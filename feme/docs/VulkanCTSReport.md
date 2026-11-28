@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP compute-statistics regression scope, not CTS
+
+Four owned/reference pipeline-statistics controls pass logical direct/indirect
+counts, overlapping intervals, zero/suppressed work, later-list resolves, full
+result bytes, guards, replay and held lifetime. Both implementations execute
+420 scalar atomic increments; stock WARP's query statistics incorrectly count
+suppressed dispatches, captured by explicit distinct reference expectations.
+Full FeMe4434 (15 skipped, 10 unsupported), callbacks65 and stock-runtime/
+coexistence627 pass with confirmed FeMe ICD identity. v37/bridge7/artifact14
+leave WARP KMD and Vulkan advertisements unchanged. No CTS or W2 closeout claim.
+
 ## Native WARP threadgroup-metadata regression scope, not CTS
 
 Bridge7 exports logical compute dimensions, including 30-thread groups with
@@ -7,7 +18,7 @@ four-lane waves, and rejects older/truncated descriptors. Compiler selectors
 pass 9 tests; full FeMe passes 4434 (15 skipped, 10 unsupported), callbacks 65
 and stock-runtime/coexistence 623 with confirmed FeMe ICD identity.
 Artifact14, WARP KMD and Vulkan advertisements are unchanged. Pipeline
-statistics remain unimplemented; no CTS or W2 closeout claim.
+statistics were still unimplemented at this step; execution evidence is above.
 
 ## Native WARP copy-timestamp regression scope, not CTS
 

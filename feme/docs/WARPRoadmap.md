@@ -104,8 +104,15 @@ snapshot into direct parents without resetting predication. Other stateful
 bundle operations remain unsupported; this does not implement graphics bundles.
 The compiler bridge also exports authoritative logical compute threadgroup
 dimensions, including partial SIMD waves, as a prerequisite for statistics
-queries. Pipeline-statistics execution itself remains open.
-The generated v36 inventory
+queries. Direct-list pipeline-statistics heaps now count executed logical
+compute threads for direct/count-buffer indirect dispatch, excluding zero and
+predicated work. Begin/end pairs stay within one list; completed slots resolve
+in a later list. Exact full structures, overlapping intervals, scalar atomic
+counts, guards, replay and held ownership pass. Stock WARP counts suppressed
+dispatches in query statistics despite executing the same scalar work; reference
+expectations record that discrepancy explicitly, not as predicated parity.
+Graphics counters and other query classes remain open.
+The generated v37 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

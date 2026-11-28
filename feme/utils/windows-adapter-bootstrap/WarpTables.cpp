@@ -663,38 +663,45 @@ void releaseEpoch(PoolEpoch *Epoch) {
     delete Epoch;
 }
 
-struct TimestampSlot {
+struct QuerySlot {
   UINT64 Value = 0;
   bool Initialized = false;
+  bool Active = false;
 };
 
 /// Recorded commands retain storage independently of runtime private memory.
-struct TimestampData {
+struct QueryData {
   std::atomic<UINT> References{1};
   SRWLOCK Lock = SRWLOCK_INIT;
   UINT Count = 0;
   bool CopyQueue = false;
-  std::unique_ptr<TimestampSlot[]> Slots;
+  bool Statistics = false;
+  std::unique_ptr<QuerySlot[]> Slots;
+
+  UINT resultSize() const {
+    return Statistics ? sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS)
+                      : sizeof(UINT64);
+  }
 };
 
-void releaseTimestamps(TimestampData *Data) {
+void releaseQueryData(QueryData *Data) {
   if (Data && --Data->References == 0)
     delete Data;
 }
 
 struct QueryHeap {
   feme::probe::WarpCpuPageableRegistration Registration;
-  TimestampData *Data;
+  QueryData *Data;
 };
 
 HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
   if (!Args || !Args->Count || Args->NodeMask != 1)
     return E_INVALIDARG;
   if constexpr (sizeof(SIZE_T) <= sizeof(UINT))
-    if (Args->Count >
-        std::numeric_limits<SIZE_T>::max() / sizeof(TimestampSlot))
+    if (Args->Count > std::numeric_limits<SIZE_T>::max() / sizeof(QuerySlot))
       return E_OUTOFMEMORY;
-  return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
+  return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS ||
+                 Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
                  Args->Type ==
                      D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP
              ? S_OK
@@ -720,10 +727,10 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
     return Result;
   if (!Owner || !Handle.pDrvPrivate)
     return E_INVALIDARG;
-  auto *Data = new (std::nothrow) TimestampData;
+  auto *Data = new (std::nothrow) QueryData;
   if (!Data)
     return E_OUTOFMEMORY;
-  Data->Slots.reset(new (std::nothrow) TimestampSlot[Args->Count]);
+  Data->Slots.reset(new (std::nothrow) QuerySlot[Args->Count]);
   if (!Data->Slots) {
     delete Data;
     return E_OUTOFMEMORY;
@@ -731,6 +738,7 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Data->Count = Args->Count;
   Data->CopyQueue =
       Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
+  Data->Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
     if (Entry->Handle == Handle.pDrvPrivate) {
@@ -768,13 +776,13 @@ void APIENTRY destroyQueryHeap(D3D12DDI_HDEVICE Device,
   *Entry = (*Entry)->Next;
   --Owner->LiveImmutableStates;
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
-  releaseTimestamps(Heap->Data);
+  releaseQueryData(Heap->Data);
   Heap->~QueryHeap();
 }
 
-TimestampData *retainTimestamps(feme::probe::WarpDeviceState *Owner,
-                                D3D12DDI_HQUERYHEAP Handle) {
-  TimestampData *Data = nullptr;
+QueryData *retainQueryData(feme::probe::WarpDeviceState *Owner,
+                           D3D12DDI_HQUERYHEAP Handle) {
+  QueryData *Data = nullptr;
   AcquireSRWLockShared(&Owner->CpuPageableLock);
   for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
     if (Entry->Handle == Handle.pDrvPrivate &&
@@ -1325,6 +1333,7 @@ struct PipelineObject {
   feme::probe::WarpDeviceState *Owner;
   void *Compiled;
   bool Compute;
+  UINT64 ThreadsPerGroup;
 };
 
 HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
@@ -1463,7 +1472,12 @@ HRESULT APIENTRY createPipeline(
   if (FAILED(Result))
     return Result;
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  new (Pipeline.pDrvPrivate) PipelineObject{Owner, Compiled, Compute};
+  UINT64 ThreadsPerGroup = 0;
+  if (Compute)
+    ThreadsPerGroup = UINT64(Vertex->Info.GroupSize[0]) *
+                      Vertex->Info.GroupSize[1] * Vertex->Info.GroupSize[2];
+  new (Pipeline.pDrvPrivate)
+      PipelineObject{Owner, Compiled, Compute, ThreadsPerGroup};
   ++Owner->LivePipelines;
   ++PipelinesCreated;
   return S_OK;
@@ -1560,6 +1574,7 @@ struct CommandQueue {
   UINT64 Submitted = 0;
   bool Stopping = false;
   std::atomic<HRESULT> Failure{S_OK};
+  UINT64 ComputeInvocations = 0;
 };
 
 DWORD WINAPI runQueue(void *Argument);
@@ -1614,11 +1629,14 @@ struct RecordedCommand {
     Predication,
     ImmediateWrite,
     Timestamp,
-    ResolveTimestamps
+    BeginStatistics,
+    EndStatistics,
+    ResolveQueries
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   bool BeginsList = false;
   void *Pipeline = nullptr;
+  UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
   std::array<RecordedBinding, MaxRootParameters> Bindings{};
@@ -1642,7 +1660,7 @@ struct RecordedCommand {
   UINT MaxCommandCount = 0;
   UINT ByteStride = 0;
   PredicationState Predicate{};
-  TimestampData *Timestamps = nullptr;
+  QueryData *Queries = nullptr;
   UINT FirstQuery = 0;
   UINT QueryCount = 0;
   UINT64 ImmediateAddress = 0;
@@ -1653,7 +1671,7 @@ struct RecordedCommand {
   ~RecordedCommand() {
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
-    releaseTimestamps(Timestamps);
+    releaseQueryData(Queries);
   }
 };
 
@@ -1693,6 +1711,8 @@ struct CommandList {
   UINT64 Generation = 0;
   bool Open = false;
   void *Pipeline = nullptr;
+  UINT64 ThreadsPerGroup = 0;
+  UINT ActiveQueries = 0;
   const void *RootIdentity = nullptr;
   UINT RootCount = 0;
   std::array<BufferRootParameter, MaxRootParameters> RootParameters{};
@@ -1713,6 +1733,8 @@ struct CommandList {
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
     Pipeline = nullptr;
+    ThreadsPerGroup = 0;
+    ActiveQueries = 0;
   }
 
   void append(RecordedCommand *Command) { appendCommand(First, Last, Command); }
@@ -2168,7 +2190,7 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
 
 void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
   auto *State = static_cast<CommandList *>(List.pDrvPrivate);
-  if (!State || !State->Open) {
+  if (!State || !State->Open || State->ActiveQueries) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }
@@ -2200,6 +2222,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     if (State->Pipeline)
       FeMeWarpDestroyComputePipeline(State->Pipeline);
     State->Pipeline = nullptr;
+    State->ThreadsPerGroup = 0;
     return;
   }
   if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
@@ -2215,6 +2238,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   if (State->Pipeline)
     FeMeWarpDestroyComputePipeline(State->Pipeline);
   State->Pipeline = Retained;
+  State->ThreadsPerGroup = Object->ThreadsPerGroup;
 }
 
 void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
@@ -2336,6 +2360,7 @@ HRESULT prepareDispatch(CommandList *State,
   if (FAILED(Result))
     return Result;
   Command->RootConstants = State->RootConstants;
+  Command->ThreadsPerGroup = State->ThreadsPerGroup;
   Command->DescriptorHeap = State->DescriptorHeap;
   Command->SamplerHeap = State->SamplerHeap;
   for (UINT I = 0; I < State->RootCount; ++I) {
@@ -2554,8 +2579,8 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   Copy->Next = nullptr;
   Copy->BeginsList = BeginsList;
   Copy->Pipeline = nullptr;
-  if (Copy->Timestamps)
-    ++Copy->Timestamps->References;
+  if (Copy->Queries)
+    ++Copy->Queries->References;
   appendCommand(Prepared.First, Prepared.Last, Copy);
   if (Command->Pipeline)
     return FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
@@ -2603,36 +2628,70 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
                                               D3D12DDI_QUERY_TYPE Type,
                                               UINT First, UINT Count,
                                               HRESULT &Result) {
-  auto *Data = retainTimestamps(State->Owner, Heap);
+  auto *Data = retainQueryData(State->Owner, Heap);
   if (!Data) {
     Result = E_INVALIDARG;
     return nullptr;
   }
-  if (Type != D3D12DDI_QUERY_TYPE_TIMESTAMP || First > Data->Count ||
+  bool Statistics = Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
+  if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics) ||
+      Statistics != Data->Statistics || First > Data->Count ||
       Count > Data->Count - First ||
-      Data->CopyQueue != (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY)) {
-    releaseTimestamps(Data);
+      (Statistics ? !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
+                  : Data->CopyQueue !=
+                        (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY))) {
+    releaseQueryData(Data);
     Result = E_INVALIDARG;
     return nullptr;
   }
   std::unique_ptr<RecordedCommand> Command(new (std::nothrow) RecordedCommand);
   if (!Command) {
-    releaseTimestamps(Data);
+    releaseQueryData(Data);
     Result = E_OUTOFMEMORY;
     return nullptr;
   }
-  Command->Timestamps = Data;
+  Command->Queries = Data;
   Command->FirstQuery = First;
   Command->QueryCount = Count;
   Result = S_OK;
   return Command;
 }
 
-void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP,
-                         D3D12DDI_QUERY_TYPE Type, UINT) {
-  if (recordingList(List))
+bool isQueryActive(CommandList *State, QueryData *Data, UINT Index) {
+  bool Active = false;
+  for (auto *Command = State->First; Command; Command = Command->Next)
+    if (Command->Queries == Data && Command->FirstQuery == Index) {
+      if (Command->Type == RecordedCommand::Kind::BeginStatistics)
+        Active = true;
+      else if (Command->Type == RecordedCommand::Kind::EndStatistics)
+        Active = false;
+    }
+  return Active;
+}
+
+void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
+                         D3D12DDI_QUERY_TYPE Type, UINT Index) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS) {
     reportObjectError(List, Type == D3D12DDI_QUERY_TYPE_TIMESTAMP ? E_INVALIDARG
                                                                   : E_NOTIMPL);
+    return;
+  }
+  HRESULT Result = S_OK;
+  auto Command = prepareQuery(State, Heap, Type, Index, 1, Result);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  if (isQueryActive(State, Command->Queries, Index)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::BeginStatistics;
+  ++State->ActiveQueries;
+  State->append(Command.release());
 }
 
 void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
@@ -2646,7 +2705,16 @@ void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
     reportObjectError(List, Result);
     return;
   }
-  Command->Type = RecordedCommand::Kind::Timestamp;
+  if (Command->Queries->Statistics) {
+    if (!isQueryActive(State, Command->Queries, Index)) {
+      reportObjectError(List, E_INVALIDARG);
+      return;
+    }
+    --State->ActiveQueries;
+  }
+  Command->Type = Command->Queries->Statistics
+                      ? RecordedCommand::Kind::EndStatistics
+                      : RecordedCommand::Kind::Timestamp;
   State->append(Command.release());
 }
 
@@ -2665,12 +2733,12 @@ void APIENTRY resolveQueries(D3D12DDI_HCOMMANDLIST List,
                  ? E_INVALIDARG
                  : feme::probe::getWarpBufferRange(
                        State->Owner, Destination, Offset,
-                       UINT64(Count) * sizeof(UINT64), Memory);
+                       UINT64(Count) * Command->Queries->resultSize(), Memory);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;
   }
-  Command->Type = RecordedCommand::Kind::ResolveTimestamps;
+  Command->Type = RecordedCommand::Kind::ResolveQueries;
   Command->Destination.BaseAddress.UMD = {Destination, Offset};
   State->append(Command.release());
 }
@@ -3213,22 +3281,36 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     // Query commands, like barriers, are not affected by predication.
     if (Command->Type == RecordedCommand::Kind::Timestamp ||
-        Command->Type == RecordedCommand::Kind::ResolveTimestamps) {
-      auto *Data = Command->Timestamps;
+        Command->Type == RecordedCommand::Kind::BeginStatistics ||
+        Command->Type == RecordedCommand::Kind::EndStatistics ||
+        Command->Type == RecordedCommand::Kind::ResolveQueries) {
+      auto *Data = Command->Queries;
       void *Destination = nullptr;
       LARGE_INTEGER Counter{};
       if (Command->Type == RecordedCommand::Kind::Timestamp) {
         if (!QueryPerformanceCounter(&Counter))
           Result = lastWindowsError();
-      } else
+      } else if (Command->Type == RecordedCommand::Kind::ResolveQueries)
         Result = Access.range(Command->Destination.BaseAddress.UMD.hResource,
                               Command->Destination.BaseAddress.UMD.Offset,
-                              UINT64(Command->QueryCount) * sizeof(UINT64),
+                              UINT64(Command->QueryCount) * Data->resultSize(),
                               Destination);
       if (FAILED(Result))
         continue;
       AcquireSRWLockExclusive(&Data->Lock);
-      if (Command->Type == RecordedCommand::Kind::Timestamp)
+      if (Command->Type == RecordedCommand::Kind::BeginStatistics) {
+        auto &Slot = Data->Slots[Command->FirstQuery];
+        if (Slot.Active)
+          Result = E_INVALIDARG;
+        else
+          Slot = {State->ComputeInvocations, false, true};
+      } else if (Command->Type == RecordedCommand::Kind::EndStatistics) {
+        auto &Slot = Data->Slots[Command->FirstQuery];
+        if (!Slot.Active)
+          Result = E_INVALIDARG;
+        else
+          Slot = {State->ComputeInvocations - Slot.Value, true, false};
+      } else if (Command->Type == RecordedCommand::Kind::Timestamp)
         Data->Slots[Command->FirstQuery] = {
             static_cast<UINT64>(Counter.QuadPart), true};
       else {
@@ -3238,10 +3320,18 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
             break;
           }
         if (SUCCEEDED(Result))
-          for (UINT I = 0; I < Command->QueryCount; ++I)
-            std::memcpy(static_cast<char *>(Destination) + I * sizeof(UINT64),
-                        &Data->Slots[Command->FirstQuery + I].Value,
-                        sizeof(UINT64));
+          for (UINT I = 0; I < Command->QueryCount; ++I) {
+            auto *Target =
+                static_cast<char *>(Destination) + I * Data->resultSize();
+            if (Data->Statistics) {
+              D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS Statistics{};
+              Statistics.CSInvocations =
+                  Data->Slots[Command->FirstQuery + I].Value;
+              std::memcpy(Target, &Statistics, sizeof(Statistics));
+            } else
+              std::memcpy(Target, &Data->Slots[Command->FirstQuery + I].Value,
+                          sizeof(UINT64));
+          }
       }
       ReleaseSRWLockExclusive(&Data->Lock);
       continue;
@@ -3315,8 +3405,13 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         if (SUCCEEDED(Result))
           Result =
               FeMeWarpDispatchCompute(Command->Pipeline, &Prepared.Dispatch);
-        if (SUCCEEDED(Result))
+        if (SUCCEEDED(Result)) {
+          UINT64 Invocations = Command->ThreadsPerGroup;
+          for (UINT Dimension : Prepared.Dispatch.GroupCount)
+            Invocations *= Dimension;
+          State->ComputeInvocations += Invocations;
           ++DispatchesExecuted;
+        }
       }
       continue;
     }

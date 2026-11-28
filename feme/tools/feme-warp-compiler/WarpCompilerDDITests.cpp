@@ -872,6 +872,77 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
               LastError == E_NOTIMPL;
       LastError = S_OK;
     }
+    {
+      D3D12DDIARG_CREATE_QUERY_HEAP_0001 StatisticsArgs{};
+      StatisticsArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+      StatisticsArgs.Count = 2;
+      StatisticsArgs.NodeMask = 1;
+      Storage StatisticsStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &StatisticsArgs));
+      D3D12DDI_HQUERYHEAP Statistics{StatisticsStorage.data()};
+      Good &=
+          Core.pfnCreateQueryHeap(Device, &StatisticsArgs, Statistics) == S_OK;
+      auto Type = D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
+      Lists.pfnBeginQuery(List, Statistics, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(List, Statistics, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      auto DirectArgs = ListArgs;
+      DirectArgs.QueueFlags = RecorderArgs.QueueFlags;
+      Storage DirectStorage(
+          Core.pfnCalcPrivateCommandListSize(Device, &DirectArgs));
+      D3D12DDI_HCOMMANDLIST Direct{DirectStorage.data()};
+      Good &= Core.pfnCreateCommandList(Device, &DirectArgs, Direct,
+                                        {&Owner}) == S_OK;
+      Storage DirectRecorderStorage(
+          Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs));
+      D3D12DDI_HCOMMANDRECORDER_0040 DirectRecorder{
+          DirectRecorderStorage.data()};
+      Good &= Core.pfnCreateCommandRecorder(Device, &RecorderArgs,
+                                            DirectRecorder) == S_OK;
+      Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, DirectRecorder,
+                                                    Pool);
+      auto DirectReset = Reset;
+      DirectReset.hDrvCommandRecorder = DirectRecorder;
+      Lists.pfnResetCommandList(Direct, &DirectReset);
+      Lists.pfnBeginQuery(Direct, Statistics, Type, 2);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnBeginQuery(Direct, Statistics, D3D12DDI_QUERY_TYPE_TIMESTAMP, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(Direct, Statistics, D3D12DDI_QUERY_TYPE_TIMESTAMP, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnResolveQueryData(Direct, Statistics, Type, 1, 2, {}, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnResolveQueryData(Direct, Statistics, Type, 0, 1, {}, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(Direct, Statistics, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnBeginQuery(Direct, Statistics, Type, 0);
+      Good &= LastError == S_OK;
+      Lists.pfnBeginQuery(Direct, Statistics, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnCloseCommandList(Direct);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(Direct, Statistics, Type, 0);
+      Good &= LastError == S_OK;
+      Core.pfnDestroyQueryHeap(Device, Statistics);
+      Lists.pfnEndQuery(Direct, Statistics, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnCloseCommandList(Direct);
+      Core.pfnDestroyCommandList(Device, Direct);
+      Core.pfnDestroyCommandRecorder(Device, DirectRecorder);
+    }
     Lists.pfnIaSetTopology(List, D3D12DDI_PRIMITIVE_TOPOLOGY_UNDEFINED);
     Lists.pfnSetDescriptorHeaps(List, 0, nullptr);
     Lists.pfnRsSetViewports(List, 0, nullptr);

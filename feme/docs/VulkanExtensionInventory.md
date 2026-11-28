@@ -1,10 +1,17 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native compute pipeline statistics pass four owned/reference gates and an
+independent 420-thread scalar atomic oracle. Full FeMe4434 (15 skipped,
+10 unsupported), callbacks65 and stock-runtime/coexistence627 pass with
+confirmed FeMe ICD identity. Stock WARP counts suppressed work in statistics;
+reference expectations explicitly record the discrepancy. v37/bridge7/artifact14
+leave WARP KMD and Vulkan advertisements unchanged. No CTS or W2 closeout claim.
+
 Bridge7 exports unrounded logical compute threadgroup dimensions; compiler
 selectors9, full FeMe4434 (15 skipped, 10 unsupported), callbacks65 and
 stock-runtime/coexistence623 pass with confirmed FeMe ICD identity.
 Artifact14, WARP KMD and Vulkan advertisements are unchanged. Pipeline
-statistics remain open; no CTS or W2 closeout claim.
+statistics were still open at this step; execution evidence is above.
 
 Native copy timestamps pass four new owned/reference gates, 20 timestamp/
 snapshot controls, 4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks

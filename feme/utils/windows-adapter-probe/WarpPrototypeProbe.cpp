@@ -1272,6 +1272,310 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   return S_OK;
 }
 
+HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
+                                   bool Reference) {
+  static const char Shader[] =
+      "RWByteAddressBuffer Output : register(u0);"
+      "[numthreads(5,3,2)] void main() { Output.InterlockedAdd(0,1); }";
+  D3D12_ROOT_PARAMETER Parameter{};
+  Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 1;
+  RootDesc.pParameters = &Parameter;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(Device, Shader, sizeof(Shader) - 1,
+                                         RootDesc, Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List, Followup;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  Result = report("Create statistics queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result = report("Create statistics allocator",
+                    Device->CreateCommandAllocator(QueueDesc.Type,
+                                                   IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create statistics list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         Pipeline.Get(), IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12QueryHeap> Queries;
+  D3D12_QUERY_HEAP_DESC QueryDesc{};
+  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  QueryDesc.Count = 4;
+  QueryDesc.NodeMask = 1;
+  Result = report("Create statistics heap",
+                  Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Queries)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_INDIRECT_ARGUMENT_DESC Argument{};
+  Argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  D3D12_COMMAND_SIGNATURE_DESC SignatureDesc{};
+  SignatureDesc.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
+  SignatureDesc.NumArgumentDescs = 1;
+  SignatureDesc.pArgumentDescs = &Argument;
+  ComPtr<ID3D12CommandSignature> Signature;
+  Result = report("Create statistics dispatch signature",
+                  Device->CreateCommandSignature(&SignatureDesc, nullptr,
+                                                 IID_PPV_ARGS(&Signature)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 320;
+  D3D12_RESOURCE_DESC BufferDesc{};
+  BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  BufferDesc.Width = Bytes;
+  BufferDesc.Height = 1;
+  BufferDesc.DepthOrArraySize = 1;
+  BufferDesc.MipLevels = 1;
+  BufferDesc.SampleDesc.Count = 1;
+  BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  ComPtr<ID3D12Resource> Readback, Upload, Counter;
+  Result = report(
+      "Create statistics output",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                                      D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                      IID_PPV_ARGS(&Readback)));
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  BufferDesc.Width = 64;
+  if (SUCCEEDED(Result))
+    Result = report("Create statistics arguments",
+                    Device->CreateCommittedResource(
+                        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                        IID_PPV_ARGS(&Upload)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  BufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  Result = report(
+      "Create statistics invocation counter",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                                      D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr,
+                                      IID_PPV_ARGS(&Counter)));
+  if (FAILED(Result))
+    return Result;
+  std::array<unsigned char, 64> Source{};
+  UINT Count = 3;
+  D3D12_DISPATCH_ARGUMENTS Dispatches[] = {{1, 2, 1}, {0, 2, 1}, {2, 1, 3}};
+  std::memcpy(Source.data() + 8, &Count, sizeof(Count));
+  std::memcpy(Source.data() + 16, Dispatches, sizeof(Dispatches));
+  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
+  void *Memory = nullptr;
+  Result = report("Map statistics arguments", Upload->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  bool Valid = Memory != nullptr;
+  if (Memory)
+    std::memcpy(Memory, Source.data(), Source.size());
+  D3D12_RANGE Written{0, Source.size()};
+  Upload->Unmap(0, &Written);
+  if (!Valid)
+    return report("Missing statistics argument memory", E_FAIL);
+  Result = report("Map statistics guards", Readback->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory != nullptr;
+  if (Memory)
+    std::memset(Memory, 0xcd, Bytes);
+  Readback->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing statistics output memory", E_FAIL);
+  auto Type = D3D12_QUERY_TYPE_PIPELINE_STATISTICS;
+  D3D12_RESOURCE_BARRIER CounterBarrier{};
+  CounterBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  CounterBarrier.Transition.pResource = Counter.Get();
+  CounterBarrier.Transition.Subresource =
+      D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+  List->ResourceBarrier(1, &CounterBarrier);
+  List->CopyBufferRegion(Counter.Get(), 0, Upload.Get(), 0, sizeof(UINT));
+  CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+  CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  List->ResourceBarrier(1, &CounterBarrier);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetComputeRootUnorderedAccessView(0, Counter->GetGPUVirtualAddress());
+  List->BeginQuery(Queries.Get(), Type, 1);
+  List->Dispatch(2, 3, 1);
+  List->BeginQuery(Queries.Get(), Type, 2);
+  List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  List->Dispatch(4, 1, 1);
+  List->EndQuery(Queries.Get(), Type, 2);
+  List->BeginQuery(Queries.Get(), Type, 3);
+  List->Dispatch(5, 1, 1);
+  List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  List->ExecuteIndirect(Signature.Get(), 3, Upload.Get(), 16, Upload.Get(), 8);
+  List->Dispatch(0, 4, 1);
+  List->EndQuery(Queries.Get(), Type, 3);
+  List->EndQuery(Queries.Get(), Type, 1);
+  CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  List->ResourceBarrier(1, &CounterBarrier);
+  List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  Result = report("Close statistics begin list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Create statistics followup",
+                  Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                            Pipeline.Get(),
+                                            IID_PPV_ARGS(&Followup)));
+  if (FAILED(Result))
+    return Result;
+  // New lists reset predication; completed queries can resolve in another list.
+  Followup->CopyBufferRegion(Readback.Get(), 304, Counter.Get(), 0,
+                             sizeof(UINT));
+  if (!Reference)
+    Followup->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  Followup->ResolveQueryData(Queries.Get(), Type, 1, 2, Readback.Get(), 8);
+  Followup->ResolveQueryData(Queries.Get(), Type, 3, 1, Readback.Get(), 192);
+  Result = report("Close statistics end list", Followup->Close());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create statistics completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create statistics gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  std::array<unsigned char, Bytes> Expected;
+  Expected.fill(0xcd);
+  D3D12_QUERY_DATA_PIPELINE_STATISTICS Statistics{};
+  // Stock WARP counts suppressed dispatches despite the scalar shader oracle.
+  UINT64 ExpectedStatistics[] = {Reference ? 690u : 420u, Reference ? 120u : 0u,
+                                 Reference ? 390u : 240u};
+  Statistics.CSInvocations = ExpectedStatistics[0];
+  std::memcpy(Expected.data() + 8, &Statistics, sizeof(Statistics));
+  Statistics.CSInvocations = ExpectedStatistics[1];
+  std::memcpy(Expected.data() + 8 + sizeof(Statistics), &Statistics,
+              sizeof(Statistics));
+  Statistics.CSInvocations = ExpectedStatistics[2];
+  std::memcpy(Expected.data() + 192, &Statistics, sizeof(Statistics));
+  UINT ExpectedInvocations = 420;
+  std::memcpy(Expected.data() + 304, &ExpectedInvocations,
+              sizeof(ExpectedInvocations));
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      if (Ordered) {
+        HRESULT Status =
+            report("Hold statistics queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get(), Followup.Get()};
+      Queue->ExecuteCommandLists(2, Lists);
+      HRESULT Status = report("Signal statistics completion",
+                              Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held statistics output",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Statistics executed before queue gate", E_FAIL);
+        if (!Reference) {
+          Queries.Reset();
+          List.Reset();
+          Followup.Reset();
+          Allocator.Reset();
+          Signature.Reset();
+          Pipeline.Reset();
+          Root.Reset();
+        }
+        Status = report("Release statistics gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      Status =
+          report("Map statistics results", Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+      if (!Valid && Memory) {
+        D3D12_QUERY_DATA_PIPELINE_STATISTICS Actual[3]{};
+        std::memcpy(Actual, static_cast<char *>(Memory) + 8,
+                    2 * sizeof(Statistics));
+        std::memcpy(Actual + 2, static_cast<char *>(Memory) + 192,
+                    sizeof(Statistics));
+        std::fprintf(stderr,
+                     "Statistics CS invocations=%llu,%llu,%llu "
+                     "expected=%llu,%llu,%llu\n",
+                     Actual[0].CSInvocations, Actual[1].CSInvocations,
+                     Actual[2].CSInvocations, ExpectedStatistics[0],
+                     ExpectedStatistics[1], ExpectedStatistics[2]);
+        UINT ActualInvocations = 0;
+        std::memcpy(&ActualInvocations, static_cast<char *>(Memory) + 304,
+                    sizeof(ActualInvocations));
+        std::fprintf(stderr, "Shader invocation counter=%u expected=420\n",
+                     ActualInvocations);
+      }
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Statistics logical counts, ranges or guards mismatch",
+                      E_FAIL);
+    }
+    return report("Statistics removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup = report("Release failed statistics gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  Result =
+      report("Map statistics source check", Upload->Map(0, &Written, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory && std::memcmp(Memory, Source.data(), Source.size()) == 0;
+  Upload->Unmap(0, &NoRead);
+  if (!Valid)
+    return report("Statistics modified their arguments", E_FAIL);
+  std::printf(
+      "Pipeline statistics logical dispatch/indirect counts, scalar atomic "
+      "oracle, zero work, "
+      "predication, cross-list resolves, partial ranges, guards, replay "
+      "and lifetime PASS (held=%u predicatedResolve=%u earlyRelease=%u "
+      "referenceCountsSuppressed=%u)\n",
+      Ordered, !Reference, Ordered && !Reference, Reference);
+  return S_OK;
+}
+
 HRESULT exerciseImmediateWrites(ID3D12Device *Device,
                                 D3D12_COMMAND_LIST_TYPE Type, bool Ordered,
                                 bool Reference) {
@@ -4152,9 +4456,20 @@ int wmain(int Argc, wchar_t **Argv) {
       TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr;
   bool CopyTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr;
-  bool Reference = ReferenceImmediateWrites || ReferenceTimestampQueries ||
-                   ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
+  bool PipelineStatistics =
+      Argc == 2 &&
+      (std::wcscmp(Argv[1], L"--pipeline-statistics") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-pipeline-statistics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-pipeline-statistics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-pipeline-statistics") == 0);
+  bool OrderedStatistics =
+      PipelineStatistics && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool ReferenceStatistics =
+      PipelineStatistics && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool Reference = ReferenceStatistics || ReferenceImmediateWrites ||
+                   ReferenceTimestampQueries || ReferenceViews ||
+                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
+                   ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -4179,12 +4494,13 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
-      !TimestampQueries && !ImmediateWrites) {
+      !TimestampQueries && !ImmediateWrites && !PipelineStatistics) {
     std::fprintf(stderr,
                  "Usage: warp-prototype-harness "
                  "[--reference|--expect-shader-rejection|--commands|"
                  "--buffer-commands|--dxil-commands FILE|"
                  "--dxil-buffer-commands FILE|--fences|"
+                 "--[reference-][ordered-]pipeline-statistics|"
                  "--timestamp-queries|--compute-timestamp-queries|"
                  "--ordered-timestamp-queries|"
                  "--ordered-compute-timestamp-queries|"
@@ -4373,6 +4689,9 @@ int wmain(int Argc, wchar_t **Argv) {
                                   : D3D12_COMMAND_LIST_TYPE_DIRECT,
         OrderedTimestampQueries, Reference, PredicateSnapshots,
         NotEqualSnapshot);
+  if (SUCCEEDED(Result) && PipelineStatistics)
+    Result =
+        exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);
@@ -4493,9 +4812,10 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = BufferCommands             ? 4
-                             : Commands || TextureViews ? 3
-                                                        : 2;
+      UINT ExpectedShaders = BufferCommands ? 4
+                             : Commands || TextureViews || PipelineStatistics
+                                 ? 3
+                                 : 2;
       ValidOwned &=
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
@@ -4557,33 +4877,34 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = PredicateSnapshots || ImmediateWrites ? 4
-                           : TimestampQueries                    ? 3
-                           : TextureViews                        ? 6
-                           : TextureCopies                       ? 4
-                           : CounterDelta                        ? 9
-                           : CBV || Indirect || Predication      ? 6
-                           : BufferCommands                      ? 4
-                           : PlacedBuffers || Footprints         ? 3
-                                                                 : 1;
-      ValidOwned &= Data.Created == ExpectedHeaps &&
-                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
-                    Data.Maps == Data.Unmaps &&
-                    Data.MakeResidentCallbacks ==
-                        (PredicateSnapshots || ImmediateWrites ? 5u
-                         : TimestampQueries                    ? 4u
-                         : TextureViews                        ? 7u
-                         : TextureCopies                       ? 5u
-                         : CounterDelta                        ? 10u
-                         : CBV || Indirect || Predication      ? 7u
-                         : BufferCommands                      ? 5u
-                         : PlacedBuffers || Footprints         ? 4u
-                                                               : 2u) &&
-                    Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
+      UINT ExpectedHeaps =
+          PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
+          : TimestampQueries                                          ? 3
+          : TextureViews                                              ? 6
+          : TextureCopies                                             ? 4
+          : CounterDelta                                              ? 9
+          : CBV || Indirect || Predication                            ? 6
+          : BufferCommands                                            ? 4
+          : PlacedBuffers || Footprints                               ? 3
+                                                                      : 1;
+      ValidOwned &=
+          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
+          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
+          Data.MakeResidentCallbacks ==
+              (PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 5u
+               : TimestampQueries                                          ? 4u
+               : TextureViews                                              ? 7u
+               : TextureCopies                                             ? 5u
+               : CounterDelta                                              ? 10u
+               : CBV || Indirect || Predication                            ? 7u
+               : BufferCommands                                            ? 5u
+               : PlacedBuffers || Footprints                               ? 4u
+                                             : 2u) &&
+          Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
-        TimestampQueries || ImmediateWrites) {
+        TimestampQueries || ImmediateWrites || PipelineStatistics) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -4615,21 +4936,23 @@ int wmain(int Argc, wchar_t **Argv) {
           (OrderedImmediateWrites ? 1u : 3u);
       ValidOwned &=
           Audit &&
-          Dispatches == (TimestampQueries || ImmediateWrites ? 0u
+          Dispatches == (PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
+                         : TimestampQueries || ImmediateWrites ? 0u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (ImmediateWrites               ? ImmediateCopiesExpected
-                     : TimestampQueries            ? TimestampCopiesExpected
-                     : TextureViews                ? TextureCopiesExpected
-                     : ArrayTexture                ? 13u
-                     : TextureCopies               ? 7u
-                     : CounterDelta                ? 10u
-                     : Indirect || Predication     ? 7u
-                     : BufferCommands              ? 4u
+          Copies == (PipelineStatistics        ? (OrderedStatistics ? 2u : 6u)
+                     : ImmediateWrites         ? ImmediateCopiesExpected
+                     : TimestampQueries        ? TimestampCopiesExpected
+                     : TextureViews            ? TextureCopiesExpected
+                     : ArrayTexture            ? 13u
+                     : TextureCopies           ? 7u
+                     : CounterDelta            ? 10u
+                     : Indirect || Predication ? 7u
+                     : BufferCommands          ? 4u
                      : PlacedBuffers || Footprints ? 2u
                                                    : 0u);
     }

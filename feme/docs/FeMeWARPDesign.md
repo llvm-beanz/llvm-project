@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v36
+implementation log and v37
 inventory.
 
 The current private compiler boundary is bridge 7/artifact ABI 14. Shader-info
@@ -1952,8 +1952,8 @@ from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
 are rejected before acquiring compiled objects. DXBC/DXIL grouped controls
 validate 5x3x2 dimensions despite four-lane waves, while singleton compute
-and vertex controls validate their distinct metadata. This supplies statistics
-query metadata, not implemented pipeline-statistics execution. Earlier bridge
+and vertex controls validate their distinct metadata. Native compute statistics
+reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
 
 Native timestamp query heaps own checked slot storage separately from runtime
@@ -1981,6 +1981,30 @@ capability is admitted only in the compiler-backed shim's eligible options
 structures. Copy controls omit public predication unsupported by this runtime;
 their second copy therefore executes and has an independent exact-byte oracle.
 Native DDI controls reject timestamp heap/issuing-queue mismatches.
+Pipeline-statistics heaps reuse the retained query storage and CPU-metadata
+ownership checks. Direct-list begin/end commands capture the serial queue's
+logical compute invocation counter; successful direct/indirect dispatches
+increment it by group count times the pipeline's unrounded logical group size.
+Suppressed and zero work contribute no invocations. Each recorded dispatch
+snapshots the retained pipeline's group size, independent of shader/PSO private
+memory lifetime. All non-compute counters are zero for this compute-only path.
+Recording rejects duplicate begins, unmatched ends and closing with open
+intervals, matching the stock runtime's same-list begin/end contract. Completed
+slots can resolve in a later compatible list. Every selected slot must be
+initialized before any full-structure result is written.
+
+Owned/reference controls independently count actual shader invocations with
+atomic increments: both execute exactly 420. Owned query intervals report
+420/0/240; system WARP instead reports 690/120/390, counting suppressed
+dispatches. Reference expectations explicitly preserve this measured
+discrepancy, while owned statistics follow the
+[compute invocation contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_query_data_pipeline_statistics).
+The controls cover overlapping intervals, 30-thread groups with partial waves,
+count-buffer indirect work, zero dispatches, unpredicated query commands,
+list-boundary predicate reset, full result bytes, partial resolves, guards,
+unchanged arguments, replay and held lifetime. Owned heap/list/allocator/root/PSO
+release remains hardening rather than a public lifetime guarantee. Graphics
+statistics and other query classes remain open.
 Other query classes, cross-queue resolves and
 the complete synchronization/removal contract remain open.
 

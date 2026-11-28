@@ -840,6 +840,48 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native compute pipeline statistics
+
+Direct-list PIPELINE_STATISTICS heaps now own retained typed slot storage.
+Recording rejects mismatched heaps/list types, duplicate begins, unmatched
+ends, invalid ranges/alignment and closing with open intervals. Begin/end
+pairs stay in one list, matching the inspected runtime's open-query contract.
+Completed results may resolve in a later compatible list. Resolve validates
+all selected initialized slots before writing any full 88-byte structure.
+
+Successful direct and count-buffer indirect dispatches increment a serial
+queue's logical invocation counter using the retained PSO's authoritative
+group size. Recorded dispatches snapshot that size; zero and suppressed work
+contribute no invocations. Non-compute counters remain zero for this path.
+Begin/end/resolve commands bypass predication. Overlapping intervals report
+420/0/240 for 30-thread groups, including partial SIMD waves, while a separate
+shader atomic counter independently verifies exactly 420 executed threads.
+
+Stock WARP instead reports 690/120/390, counting suppressed dispatches despite
+the same 420 scalar increments. Reference expectations capture this measured
+discrepancy explicitly rather than claiming predicated statistics parity.
+Reference resolves also avoid the previously recorded predication deviation.
+Owned/reference controls check every result/guard byte, unchanged arguments,
+later-list resolves and predicate reset, three-submit replay and gated work.
+Owned held controls release heap/list/allocator/signature/root/PSO definitions
+before execution; reference controls retain them through completion. This is
+owned lifetime hardening, not a public application-lifetime guarantee.
+
+Initial controls reproduced shared-allocator concurrent-recording rejection
+and Close rejection for cross-list begin/end intervals in both implementations.
+The controls now use sequential recording and same-list intervals; the native
+DDI tests use a distinct recorder for simultaneously open lists. These
+constraints and the statistics discrepancy are recorded in `.instructions.md`.
+
+Validation: native DDI **3/3**, adjacent statistics/timestamp/immediate selectors
+**40/40**, full FeMe **4434** passed / **15** skipped / **10** unsupported,
+callbacks **65/65**, stock-runtime/coexistence **627/627**, with confirmed FeMe
+ICD identity. Inventory **v37** verifies **591** unique registered required
+OS gates and **18** native fixtures. Bridge **7**, artifact **14**, WARP KMD,
+Vulkan advertisements and null complete product FL are unchanged. No CTS run.
+Graphics statistics, other query classes, compatible cross-queue timestamp
+evidence and the remaining W2 contracts stay open.
+
 #### Authoritative compute threadgroup metadata
 
 Private compiler bridge **7** extends shader-info PODs with logical XYZ group
@@ -854,7 +896,7 @@ Existing DXBC/DXIL grouped controls now verify 5x3x2 metadata, exercising
 Singleton DXIL compute and DXBC vertex controls check 1x1x1 and zero metadata,
 respectively. Historical CRLF test spans were preserved while changed checks
 use LF. This is an authoritative prerequisite for compute pipeline statistics;
-statistics query execution remains open.
+statistics query execution was still open at this step and is implemented above.
 
 Validation: compiler selectors **9/9**, full FeMe **4434** passed / **15**
 skipped / **10** unsupported, callbacks **65/65**, stock-runtime/coexistence

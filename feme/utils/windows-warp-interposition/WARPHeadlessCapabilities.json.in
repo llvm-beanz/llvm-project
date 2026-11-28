@@ -60,6 +60,8 @@
   "copy_queue_timestamp_queries_supported": true,
   "timestamp_scope": ["native timestamp and COPY_QUEUE_TIMESTAMP heap ownership and typed CPU-metadata residency", "execution-time QPC EndQuery and checked initialized-slot resolves", "retained result storage independent of runtime private heap/list memory", "direct/compute/copy queue frequency and clock calibration through the unchanged WARP KMD", "owned/reference same-queue partial ranges, ordering, replay, guards and unchanged uploads", "owned queries and resolves remain unpredicated as required by the public contract", "copy controls omit unsupported public copy-list predication", "owned held controls release the query heap before completion; reference controls retain it", "other query classes, cross-queue resolves and general synchronization remain open"],
   "timestamp_reference_limitations": ["stock WARP predicates ResolveQueryData contrary to the public contract; reference controls disable predication before resolve", "early query-heap destruction is owned lifetime-hardening evidence, not a reference or application-lifetime guarantee"],
+  "pipeline_statistics_scope": ["native PIPELINE_STATISTICS heaps on direct lists", "begin/end pairs must remain within one list; completed slots can resolve in a later list", "logical compute invocations from authoritative threadgroup metadata; no partial-wave padding", "executed direct and count-buffer indirect dispatches, including zero work and suppressed work", "initialized-slot full-structure partial resolves with zero non-compute counters", "unpredicated begin/end/resolve; stock WARP reference resolves run with predication disabled", "owned/reference exact counts, every result byte and output guard, unchanged inputs, replay and held lifetime", "owned early heap/list/allocator/root/pipeline release is hardening, not an application-lifetime guarantee", "graphics execution counters and other query classes remain open"],
+  "pipeline_statistics_reference_limitations": ["stock WARP reports suppressed dispatch invocations: query counts 690/120/390 versus owned 420/0/240; both execute exactly 420 shader atomic increments", "reference expectations explicitly capture this discrepancy and do not establish predicated statistics parity"],
   "predication_scope": ["64-bit values captured when recorded SetPredication executes", "later buffer writes do not retroactively change the captured predicate", "equal/not-equal-zero suppression", "direct/indirect dispatch and buffer copies", "disabled initial state at every submitted command-list boundary", "copy-list disable recording validated by DDI tests", "unpredicated barriers and query commands"],
   "predicate_snapshot_scope": ["owned direct/compute equal/not-equal-zero controls", "unpredicated timestamp resolve changes predicate storage after SetPredication", "independent exact copy/guard oracle preserves the originally captured decision", "two-list submissions do not leak final predicate state into an unpredicated followup list", "three-submit replay and held heap/list/allocator release", "stock WARP query-resolve deviation excludes these mutation controls from reference parity evidence"],
   "write_buffer_immediate_support_flags": ["direct", "bundle", "compute", "copy"],
@@ -80,6 +82,8 @@
     "D3D12_DISPATCH_ARGUMENTS",
     "D3D12_PREDICATION_OP",
     "D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP",
+    "D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS",
+    "D3D12_QUERY_DATA_PIPELINE_STATISTICS",
     "PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032",
     "D3D12_WRITEBUFFERIMMEDIATE_MODE",
     "D3D12_RESOURCE_STATE_COPY_DEST",
@@ -112,6 +116,10 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+    "os-routed-warp-compiler-owned-direct-normal-pipeline-statistics",
+    "os-routed-warp-compiler-owned-direct-ordered-pipeline-statistics",
+    "os-routed-warp-compiler-reference-direct-normal-pipeline-statistics",
+    "os-routed-warp-compiler-reference-direct-ordered-pipeline-statistics",
 @FEME_WARP_NARROW_IMAGE_GATES@
 @FEME_WARP_DIMENSION_IMAGE_GATES@
     "os-routed-warp-compiler-owned-texture-uav-views",
