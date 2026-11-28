@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Four cross-queue statistics controls, all8 statistics selectors and
+stock-runtime/coexistence643 pass with confirmed FeMe ICD identity. Full
+compiler baseline remains FeMe4435 (15 skipped, 10 unsupported), callbacks65.
+v41/bridge8/artifact14 leave WARP KMD and Vulkan advertisements unchanged;
+the exact full/scalar oracles, fresh replay guards and gated ownership are
+native regression evidence, not CTS or W2 closeout.
+
 Finite compute shader/root compatibility, retained wrappers and native
 pipeline accept/reject fixtures pass. Full FeMe4435 (15 skipped, 10 unsupported),
 callbacks65 and stock-runtime/coexistence639 pass with confirmed FeMe ICD

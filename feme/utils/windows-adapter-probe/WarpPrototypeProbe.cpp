@@ -1358,7 +1358,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
 }
 
 HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
-                                   bool Reference) {
+                                   bool Reference, bool CrossQueue) {
   static const char Shader[] =
       "RWByteAddressBuffer Output : register(u0);"
       "[numthreads(5,3,2)] void main() { Output.InterlockedAdd(0,1); }";
@@ -1374,8 +1374,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
                                          RootDesc, Root, Pipeline);
   if (FAILED(Result))
     return Result;
-  ComPtr<ID3D12CommandQueue> Queue;
-  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12CommandQueue> Queue, ResolveQueue;
+  ComPtr<ID3D12CommandAllocator> Allocator, ResolveAllocator;
   ComPtr<ID3D12GraphicsCommandList> List, Followup;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
   QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -1385,6 +1385,14 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     Result = report("Create statistics allocator",
                     Device->CreateCommandAllocator(QueueDesc.Type,
                                                    IID_PPV_ARGS(&Allocator)));
+  if (CrossQueue && SUCCEEDED(Result))
+    Result = report(
+        "Create statistics resolve queue",
+        Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&ResolveQueue)));
+  if (CrossQueue && SUCCEEDED(Result))
+    Result = report("Create statistics resolve allocator",
+                    Device->CreateCommandAllocator(
+                        QueueDesc.Type, IID_PPV_ARGS(&ResolveAllocator)));
   if (SUCCEEDED(Result))
     Result =
         report("Create statistics list",
@@ -1466,15 +1474,6 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   Upload->Unmap(0, &Written);
   if (!Valid)
     return report("Missing statistics argument memory", E_FAIL);
-  Result = report("Map statistics guards", Readback->Map(0, &NoRead, &Memory));
-  if (FAILED(Result))
-    return Result;
-  Valid = Memory != nullptr;
-  if (Memory)
-    std::memset(Memory, 0xcd, Bytes);
-  Readback->Unmap(0, &Full);
-  if (!Valid)
-    return report("Missing statistics output memory", E_FAIL);
   auto Type = D3D12_QUERY_TYPE_PIPELINE_STATISTICS;
   D3D12_RESOURCE_BARRIER CounterBarrier{};
   CounterBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1511,9 +1510,10 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   if (FAILED(Result))
     return Result;
   Result = report("Create statistics followup",
-                  Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
-                                            Pipeline.Get(),
-                                            IID_PPV_ARGS(&Followup)));
+                  Device->CreateCommandList(
+                      0, QueueDesc.Type,
+                      CrossQueue ? ResolveAllocator.Get() : Allocator.Get(),
+                      Pipeline.Get(), IID_PPV_ARGS(&Followup)));
   if (FAILED(Result))
     return Result;
   // New lists reset predication; completed queries can resolve in another list.
@@ -1526,7 +1526,7 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   Result = report("Close statistics end list", Followup->Close());
   if (FAILED(Result))
     return Result;
-  ComPtr<ID3D12Fence> Completion, Gate;
+  ComPtr<ID3D12Fence> Completion, Gate, ProducerComplete;
   Result = report(
       "Create statistics completion",
       Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
@@ -1534,6 +1534,10 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     Result = report(
         "Create statistics gate",
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (CrossQueue && SUCCEEDED(Result))
+    Result = report("Create statistics producer completion",
+                    Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                        IID_PPV_ARGS(&ProducerComplete)));
   if (FAILED(Result))
     return Result;
   std::array<unsigned char, Bytes> Expected;
@@ -1554,19 +1558,43 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
               sizeof(ExpectedInvocations));
   bool Held = false;
   UINT PendingCompletion = 0;
+  UINT PendingProducer = 0;
   Result = [&]() -> HRESULT {
     for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      HRESULT Status =
+          report("Reset statistics guards", Readback->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory != nullptr;
+      if (Memory)
+        std::memset(Memory, 0xcd, Bytes);
+      Readback->Unmap(0, &Full);
+      if (!Valid)
+        return report("Missing statistics output memory", E_FAIL);
       if (Ordered) {
-        HRESULT Status =
-            report("Hold statistics queue", Queue->Wait(Gate.Get(), 1));
+        Status = report("Hold statistics queue", Queue->Wait(Gate.Get(), 1));
         if (FAILED(Status))
           return Status;
         Held = true;
       }
       ID3D12CommandList *Lists[] = {List.Get(), Followup.Get()};
-      Queue->ExecuteCommandLists(2, Lists);
-      HRESULT Status = report("Signal statistics completion",
-                              Queue->Signal(Completion.Get(), Iteration));
+      Queue->ExecuteCommandLists(CrossQueue ? 1 : 2, Lists);
+      if (CrossQueue) {
+        Status = report("Signal statistics producer",
+                        Queue->Signal(ProducerComplete.Get(), Iteration));
+        if (FAILED(Status))
+          return Status;
+        PendingProducer = Iteration;
+        Status = report("Wait for statistics producer",
+                        ResolveQueue->Wait(ProducerComplete.Get(), Iteration));
+        if (FAILED(Status))
+          return Status;
+        ID3D12CommandList *ResolveLists[] = {Followup.Get()};
+        ResolveQueue->ExecuteCommandLists(1, ResolveLists);
+      }
+      Status = report("Signal statistics completion",
+                      (CrossQueue ? ResolveQueue.Get() : Queue.Get())
+                          ->Signal(Completion.Get(), Iteration));
       if (FAILED(Status))
         return Status;
       PendingCompletion = Iteration;
@@ -1580,13 +1608,15 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
           for (UINT I = 0; I < Bytes; ++I)
             Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
         Readback->Unmap(0, &NoRead);
-        if (!Valid || Completion->GetCompletedValue() != 0)
+        if (!Valid || Completion->GetCompletedValue() != 0 ||
+            (CrossQueue && ProducerComplete->GetCompletedValue() != 0))
           return report("Statistics executed before queue gate", E_FAIL);
         if (!Reference) {
           Queries.Reset();
           List.Reset();
           Followup.Reset();
           Allocator.Reset();
+          ResolveAllocator.Reset();
           Signature.Reset();
           Pipeline.Reset();
           Root.Reset();
@@ -1600,6 +1630,7 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
       if (FAILED(Status))
         return Status;
       PendingCompletion = 0;
+      PendingProducer = 0;
       Status =
           report("Map statistics results", Readback->Map(0, &Full, &Memory));
       if (FAILED(Status))
@@ -1641,6 +1672,11 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     if (FAILED(Cleanup))
       return Cleanup;
   }
+  if (PendingProducer) {
+    HRESULT Cleanup = waitFence(ProducerComplete.Get(), PendingProducer);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
   if (FAILED(Result))
     return Result;
   Result =
@@ -1656,8 +1692,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
       "oracle, zero work, "
       "predication, cross-list resolves, partial ranges, guards, replay "
       "and lifetime PASS (held=%u predicatedResolve=%u earlyRelease=%u "
-      "referenceCountsSuppressed=%u)\n",
-      Ordered, !Reference, Ordered && !Reference, Reference);
+      "referenceCountsSuppressed=%u crossQueue=%u)\n",
+      Ordered, !Reference, Ordered && !Reference, Reference, CrossQueue);
   return S_OK;
 }
 
@@ -4881,7 +4917,17 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[1], L"--pipeline-statistics") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-pipeline-statistics") == 0 ||
        std::wcscmp(Argv[1], L"--reference-pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-pipeline-statistics") == 0);
+       std::wcscmp(Argv[1], L"--reference-ordered-pipeline-statistics") == 0 ||
+       std::wcscmp(Argv[1], L"--cross-queue-pipeline-statistics") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-cross-queue-pipeline-statistics") ==
+           0 ||
+       std::wcscmp(Argv[1], L"--reference-cross-queue-pipeline-statistics") ==
+           0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-cross-queue-pipeline-statistics") ==
+           0);
+  bool CrossQueueStatistics =
+      PipelineStatistics && std::wcsstr(Argv[1], L"cross-queue") != nullptr;
   bool OrderedStatistics =
       PipelineStatistics && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceStatistics =
@@ -4934,6 +4980,7 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--[reference-][ordered-]cross-queue-timestamp-queries "
                  "direct|compute|"
                  "--[reference-][ordered-]pipeline-statistics|"
+                 "--[reference-][ordered-]cross-queue-pipeline-statistics|"
                  "--[reference-][ordered-]record-counters|"
                  "--timestamp-queries|--compute-timestamp-queries|"
                  "--ordered-timestamp-queries|"
@@ -5124,8 +5171,8 @@ int wmain(int Argc, wchar_t **Argv) {
         OrderedTimestampQueries, Reference, PredicateSnapshots,
         NotEqualSnapshot, CrossQueueTimestampQueries);
   if (SUCCEEDED(Result) && PipelineStatistics)
-    Result =
-        exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference);
+    Result = exercisePipelineStatistics(Device.Get(), OrderedStatistics,
+                                        Reference, CrossQueueStatistics);
   if (SUCCEEDED(Result) && RecordCounters)
     Result =
         exerciseRecordCounters(Device.Get(), OrderedRecordCounters, Reference);

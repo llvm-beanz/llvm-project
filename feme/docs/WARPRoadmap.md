@@ -125,7 +125,12 @@ visible array coverage, spaces/classes, raw/structured root descriptors, static
 sampler modes and native heap flags reuse the shared validator. Original-DXIL
 accept/reject fixtures also check retained wrappers and unchanged native output
 storage on failure. General/unbounded roots and the full validation matrix remain.
-The generated v40 inventory
+Pipeline statistics additionally pass two-direct-queue producer/consumer
+handoffs with explicit queue fences, exact scalar/full-structure oracles,
+per-replay output reseeding and gated retained ownership. Compute/copy lists
+cannot resolve these heaps; the reference runtime permits only timestamp heaps
+on compute resolving lists.
+The generated v41 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

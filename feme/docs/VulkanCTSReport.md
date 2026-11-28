@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native WARP cross-queue statistics regression scope, not CTS
+
+Four owned/reference controls resolve completed statistics on a second direct
+queue through explicit signal/wait ordering, with scalar/full-result oracles,
+fresh replay guards and gated retained ownership. Statistics selectors8/8
+and stock-runtime/coexistence643 pass with confirmed FeMe ICD identity.
+Unchanged compiler baseline: FeMe4435 (15 skipped, 10 unsupported), callbacks65.
+v41 verifies607 required OS gates and19 native fixtures, bridge8/artifact14.
+WARP KMD and Vulkan advertisements are unchanged; W2 and CTS remain open.
+
 ## Native WARP compute root compatibility regression scope, not CTS
 
 Captured finite compute requirements validate complete visible ranges,

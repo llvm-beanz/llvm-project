@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Compatible cross-queue pipeline-statistics resolves
+
+Four owned/reference controls resolve completed statistics intervals on a
+second direct queue using an explicit producer signal/consumer wait, not a
+CPU wait. A producer gate leaves both completion fences at zero and all
+consumer output untouched; owned submissions retain query/code snapshots after
+both lists/allocators and heap/root/PSO/signature definitions are released.
+All resources remain alive through completion.
+
+Every replay reseeds output bytes, preventing stale results from satisfying the
+existing full-structure, partial-range, guard and independent atomic-counter
+oracles. The documented reference counts690/120/390 versus owned420/0/240
+remain explicit; both execute420 atomic increments. The authorized reference
+runtime's compute resolving mask contains only timestamp heaps, so statistics
+use direct-to-direct queues rather than an incompatible compute path.
+
+All statistics selectors **8/8** and stock-runtime/coexistence **643/643**
+pass with confirmed FeMe ICD identity; unchanged compiler baseline is full
+FeMe **4435** passed / **15** skipped / **10** unsupported and callbacks
+**65/65**. Inventory **v41** verifies **607** unique registered required OS
+gates and **19** native fixtures, retaining bridge **8**, artifact **14** and
+a null complete product FL. No compiler/KMD or Vulkan advertisement changes,
+and no CTS claim. Other query classes and W2 remain open.
+
 #### Finite compute shader/root compatibility
 
 Bridge **8** captures owned primitive shader requirements before resource

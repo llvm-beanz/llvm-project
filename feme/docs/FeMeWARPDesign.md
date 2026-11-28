@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v40
+implementation log and v41
 inventory.
 
 The current private compiler boundary is bridge 8/artifact ABI 14. Shader-info
@@ -2036,6 +2036,18 @@ list-boundary predicate reset, full result bytes, partial resolves, guards,
 unchanged arguments, replay and held lifetime. Owned heap/list/allocator/root/PSO
 release remains hardening rather than a public lifetime guarantee. Graphics
 statistics and other query classes remain open.
+
+Completed pipeline-statistics slots additionally resolve on a distinct direct
+queue after an explicit producer signal/consumer wait. The producer gate holds
+both completion fences at zero and leaves every consumer output byte untouched.
+All replay iterations reseed output guards so stale prior results cannot pass.
+Exact full query structures and the independent atomic counter retain the
+documented reference discrepancy. Owned held controls release both lists and
+allocators, heap, root, PSO and signature after submission; resources remain
+alive. No CPU wait substitutes for the queue handoff. Compute resolving lists
+support only timestamp heaps in the reference runtime, so statistics remain
+direct-to-direct rather than inventing an incompatible compute/copy path.
+
 Ordinary timestamp heaps additionally pass direct-to-compute and
 compute-to-direct queue handoffs. The consumer waits on the producer's explicit
 fence before resolving; its completion fence covers both queues. Both queues'
