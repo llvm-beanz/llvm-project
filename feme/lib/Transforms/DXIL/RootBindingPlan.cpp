@@ -344,6 +344,15 @@ Error RootBindingPlan::checkShaderBindings(const Function &Entry,
                                            dxbc::ShaderVisibility Stage) const {
   if (!dxbc::isValidShaderVisibility(uint32_t(Stage)))
     return invalid("invalid shader binding visibility");
+  auto Requirements = getShaderBindingRequirements(Entry);
+  if (!Requirements)
+    return Requirements.takeError();
+  return checkShaderBindings(*Requirements, Stage);
+}
+
+Expected<ShaderBindingRequirements>
+feme::dxil::getShaderBindingRequirements(const Function &Entry) {
+  ShaderBindingRequirements Requirements;
   SmallVector<const Function *, 8> Worklist{&Entry};
   SmallPtrSet<const Function *, 8> Seen;
   while (!Worklist.empty()) {
@@ -376,13 +385,10 @@ Error RootBindingPlan::checkShaderBindings(const Function &Entry,
         bool Sampler = isa<llvm::dxil::SamplerExtType>(Ty);
         auto Required = Sampler ? dxbc::RootFlags::SamplerHeapDirectlyIndexed
                                 : dxbc::RootFlags::CBVSRVUAVHeapDirectlyIndexed;
-        if (!(Flags & uint32_t(Required)))
-          return createStringError(
-              inconvertibleErrorCode(),
-              "native %s heap access in '%s' requires root flag %s",
-              Sampler ? "sampler" : "resource", F->getName().str().c_str(),
-              Sampler ? "SAMPLER_HEAP_DIRECTLY_INDEXED"
-                      : "CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED");
+        ShaderBindingRequirement Requirement;
+        Requirement.Function = F->getName().str();
+        Requirement.RequiredRootFlags = uint32_t(Required);
+        Requirements.push_back(std::move(Requirement));
         continue;
       }
       ResourceClass Class;
@@ -419,45 +425,82 @@ Error RootBindingPlan::checkShaderBindings(const Function &Entry,
                          "constant i32 values");
         Values[N] = Value->getZExtValue();
       }
-      if (Error E = checkBindingCoverage(Class, Values[0], Values[1], Values[2],
-                                         Stage))
-        return createStringError(inconvertibleErrorCode(), "in '%s': %s",
-                                 F->getName().str().c_str(),
-                                 toString(std::move(E)).c_str());
+      ShaderBindingRequirement Requirement;
+      Requirement.Function = F->getName().str();
+      Requirement.Class = Class;
+      Requirement.Space = Values[0];
+      Requirement.Register = Values[1];
+      Requirement.Count = Values[2];
+      Requirement.IsRawBuffer = isa<llvm::dxil::RawBufferExtType>(Ty);
       if (Class == ResourceClass::Sampler)
-        if (const auto *Sampler =
-                findStaticSampler(Values[0], Values[1], Stage)) {
-          // Maximum filters also set bit 7; compare both reduction bits.
-          bool Comparison = (Sampler->Filter & 0x180) == 0x80;
-          uint32_t Mode = static_cast<uint32_t>(
-              Comparison ? llvm::dxil::SamplerType::Comparison
-                         : llvm::dxil::SamplerType::Default);
-          if (Ty->getIntParameter(0) != Mode)
-            return createStringError(
-                inconvertibleErrorCode(),
-                "static sampler mismatch: sampler space=%u register=%u in "
-                "'%s' declares mode=%u but filter=%u requires mode=%u",
-                Values[0], Values[1], F->getName().str().c_str(),
-                Ty->getIntParameter(0), Sampler->Filter, Mode);
-        }
-      if (!isa<llvm::dxil::RawBufferExtType>(Ty)) {
-        const RootBinding *Matched =
-            findBinding(Class, Values[0], Values[1], Stage);
-        for (const RootParameter &Parameter : Parameters) {
-          if (Parameter.Kind != dxbc::RootParameterType::SRV &&
-              Parameter.Kind != dxbc::RootParameterType::UAV)
-            continue;
-          if (llvm::any_of(Parameter.Bindings, [&](const RootBinding &Binding) {
-                return &Binding == Matched;
-              }))
-            return createStringError(
-                inconvertibleErrorCode(),
-                "root descriptor mismatch: %s space=%u register=%u in '%s' "
-                "requires a raw or structured buffer; use a descriptor table "
-                "for typed buffers or textures",
-                className(Class).data(), Values[0], Values[1],
-                F->getName().str().c_str());
-        }
+        Requirement.SamplerMode = Ty->getIntParameter(0);
+      Requirements.push_back(std::move(Requirement));
+    }
+  }
+  return Requirements;
+}
+
+Error RootBindingPlan::checkShaderBindings(
+    ArrayRef<ShaderBindingRequirement> Requirements,
+    dxbc::ShaderVisibility Stage) const {
+  if (!dxbc::isValidShaderVisibility(uint32_t(Stage)))
+    return invalid("invalid shader binding visibility");
+  for (const auto &Requirement : Requirements) {
+    if (Requirement.RequiredRootFlags) {
+      bool Sampler = Requirement.RequiredRootFlags ==
+                     uint32_t(dxbc::RootFlags::SamplerHeapDirectlyIndexed);
+      if (!(Flags & Requirement.RequiredRootFlags))
+        return createStringError(
+            inconvertibleErrorCode(),
+            "native %s heap access in '%s' requires root flag %s",
+            Sampler ? "sampler" : "resource", Requirement.Function.c_str(),
+            Sampler ? "SAMPLER_HEAP_DIRECTLY_INDEXED"
+                    : "CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED");
+      continue;
+    }
+    auto Class = Requirement.Class;
+    if (Class == ResourceClass::Sampler && !Requirement.SamplerMode)
+      return invalid("malformed sampler shader binding type");
+    if (Error E =
+            checkBindingCoverage(Class, Requirement.Space, Requirement.Register,
+                                 Requirement.Count, Stage))
+      return createStringError(inconvertibleErrorCode(), "in '%s': %s",
+                               Requirement.Function.c_str(),
+                               toString(std::move(E)).c_str());
+    if (Class == ResourceClass::Sampler)
+      if (const auto *Sampler = findStaticSampler(
+              Requirement.Space, Requirement.Register, Stage)) {
+        // Maximum filters also set bit 7; compare both reduction bits.
+        bool Comparison = (Sampler->Filter & 0x180) == 0x80;
+        uint32_t Mode = static_cast<uint32_t>(
+            Comparison ? llvm::dxil::SamplerType::Comparison
+                       : llvm::dxil::SamplerType::Default);
+        if (Requirement.SamplerMode != Mode)
+          return createStringError(
+              inconvertibleErrorCode(),
+              "static sampler mismatch: sampler space=%u register=%u in "
+              "'%s' declares mode=%u but filter=%u requires mode=%u",
+              Requirement.Space, Requirement.Register,
+              Requirement.Function.c_str(), *Requirement.SamplerMode,
+              Sampler->Filter, Mode);
+      }
+    if (!Requirement.IsRawBuffer) {
+      const RootBinding *Matched =
+          findBinding(Class, Requirement.Space, Requirement.Register, Stage);
+      for (const RootParameter &Parameter : Parameters) {
+        if (Parameter.Kind != dxbc::RootParameterType::SRV &&
+            Parameter.Kind != dxbc::RootParameterType::UAV)
+          continue;
+        if (llvm::any_of(Parameter.Bindings, [&](const RootBinding &Binding) {
+              return &Binding == Matched;
+            }))
+          return createStringError(
+              inconvertibleErrorCode(),
+              "root descriptor mismatch: %s space=%u register=%u in '%s' "
+              "requires a raw or structured buffer; use a descriptor table "
+              "for typed buffers or textures",
+              className(Class).data(), Requirement.Space, Requirement.Register,
+              Requirement.Function.c_str());
       }
     }
   }

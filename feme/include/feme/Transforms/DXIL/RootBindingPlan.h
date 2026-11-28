@@ -16,6 +16,7 @@
 #include "llvm/Support/Error.h"
 
 #include <optional>
+#include <string>
 
 namespace llvm {
 class Function;
@@ -40,6 +41,25 @@ struct RootParameter {
   uint32_t ConstantCount = 0;
   llvm::SmallVector<RootBinding, 1> Bindings;
 };
+
+/// Owned live shader requirements, captured before resource normalization.
+struct ShaderBindingRequirement {
+  std::string Function;
+  llvm::dxil::ResourceClass Class = llvm::dxil::ResourceClass::SRV;
+  uint32_t Space = 0;
+  uint32_t Register = 0;
+  uint32_t Count = 0;
+  uint32_t RequiredRootFlags = 0;
+  bool IsRawBuffer = false;
+  std::optional<uint32_t> SamplerMode;
+};
+
+using ShaderBindingRequirements =
+    llvm::SmallVector<ShaderBindingRequirement, 4>;
+
+/// Capture live requirements in the entry point and its reachable helpers.
+llvm::Expected<ShaderBindingRequirements>
+getShaderBindingRequirements(const llvm::Function &Entry);
 
 /// Owned, read-only reflection of a serialized Root Signature 1.0/1.1.
 /// APPEND offsets are resolved; flags remain the serialized promises.
@@ -93,6 +113,9 @@ public:
   /// compatibility are separate.
   llvm::Error checkShaderBindings(const llvm::Function &Entry,
                                   llvm::dxbc::ShaderVisibility Stage) const;
+  llvm::Error
+  checkShaderBindings(llvm::ArrayRef<ShaderBindingRequirement> Requirements,
+                      llvm::dxbc::ShaderVisibility Stage) const;
   void print(llvm::raw_ostream &OS) const;
 };
 
