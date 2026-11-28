@@ -138540,3 +138540,31 @@ driver installation or unrelated process changes.
 Continue with copy-queue timestamp admission/evidence, then other query classes
 and the remaining root/resource/barrier/indirect/removal contracts. W2 remains
 open; the completed immediate-write slice is not overall closeout.
+
+# W2 public copy-queue timestamps
+
+33be089d759c admits CopyQueueTimestampQueriesSupported only in eligible
+compiler-backed options structures. Existing checked copy timestamp heaps,
+execution-time QPC sampling and retained result storage provide the native
+path without changing the WARP KMD. Native DDI controls reject ordinary
+timestamp heaps on copy issuing lists and copy heaps on compute issuing lists.
+
+Four new owned/reference copy controls validate public support, QPC frequency
+and calibration, execution-time bounds, partial ranges, untouched bytes,
+three-submit replay, unchanged uploads and queue-held teardown. Reference heaps
+remain alive through completion; owned early heap release stays labeled as
+hardening. Copy controls omit all public predication. An ambiguous hunk left
+one disable call in the copy path and both owned/reference Close failed;
+corrected the actual second call rather than changing validation. Their second
+copy now executes, with distinct expected bytes and command counts.
+
+Timestamp/snapshot20/20, full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence623/623 pass with confirmed FeMe
+CPU Vulkan Device/vendor0x10000. v35 verifies587 unique registered required
+OS gates and18 existing native fixtures. Bridge6/artifact14, unchanged KMD,
+Vulkan advertisements and null complete product FL are preserved. No CTS,
+driver installation or unrelated process changes.
+
+Next reconcile cross-queue timestamp resolves and other query classes, tighten
+null predication validation to the runtime contract, and continue the remaining
+roots/resources/barriers/indirect/removal matrix. Full W2 remains open.
