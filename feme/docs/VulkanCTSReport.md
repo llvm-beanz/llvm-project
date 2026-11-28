@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP mixed-record counter regression scope, not CTS
+
+Four owned/reference gates append and consume mixed 16-byte uint/uint2/float
+records. Exact unordered payload bits, selected view offsets, all data/counter
+guards, final zero count, unchanged uploads, replay and held code lifetime pass.
+Full FeMe4434 (15 skipped, 10 unsupported), callbacks65 and stock-runtime/
+coexistence639 pass with confirmed FeMe ICD identity. v39 verifies603 required
+OS gates and18 native fixtures; bridge7/artifact14, WARP KMD and Vulkan
+advertisements are unchanged. Other payload/atomic combinations and W2 remain
+open; no CTS run or complete-adapter claim.
+
 ## Native WARP cross-queue timestamp regression scope, not CTS
 
 Eight owned/reference gates issue ordinary timestamps on direct or compute

@@ -68,6 +68,7 @@
   "write_buffer_immediate_support_flags": ["direct", "bundle", "compute", "copy"],
   "write_buffer_immediate_scope": ["checked four-byte-aligned live GPUVA destinations and exact four-byte extents", "whole-batch validation before appending recorded commands", "copied values/modes independent of caller arrays", "default and both marker modes with serial stronger ordering", "owned/reference direct, bundle, compute and copy execution", "direct/compute predicate-value snapshots and suppression across all three modes", "immediate-write-only bundles snapshot into direct parent recordings without resetting captured predication", "bundle handles checked for live owner, type, closed recording and current pool epoch", "other stateful bundle commands remain explicitly unsupported; no graphics inheritance claim", "last-word and untouched-byte guards, null modes, zero count, repeated addresses, replay and held list/allocator teardown", "copy controls omit predication unsupported by this runtime/DDI path", "owned held bundles release before submission as recording-snapshot hardening; reference controls retain bundles/allocators through completion"],
   "counter_scope": ["structured UAV counter resource ownership", "4096-byte-aligned counter offsets", "execution-time exact four-byte storage", "per-active-lane increment/decrement", "bounded uint append/consume with guarded data and exact counts", "divergent fixed-counter selection and non-uniform output arrays", "CPU descriptor copies and null replacement", "pending submission lifetime"],
+  "record_counter_scope": ["owned/reference append and consume of mixed 16-byte uint/uint2/float records", "selected structured view starts after two guard records", "separate 4096-byte-aligned counter storage, append/consume pipeline switch and explicit resource ordering", "exact unsigned high bits and FP32 weight bits; unordered unique-record oracles for both append storage and consumed raw output", "every payload/counter guard byte, final zero count, unchanged uploads, replay and held code lifetime", "other payload sizes/types and the complete atomic/counter matrix remain open"],
   "normative_requirements": [
     "D3D12_MAX_ROOT_COST",
     "D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT",
@@ -117,6 +118,10 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+    "os-routed-warp-compiler-owned-normal-record-counters",
+    "os-routed-warp-compiler-owned-ordered-record-counters",
+    "os-routed-warp-compiler-reference-normal-record-counters",
+    "os-routed-warp-compiler-reference-ordered-record-counters",
     "os-routed-warp-compiler-owned-direct-normal-cross-queue-timestamp-queries",
     "os-routed-warp-compiler-owned-direct-ordered-cross-queue-timestamp-queries",
     "os-routed-warp-compiler-owned-compute-normal-cross-queue-timestamp-queries",

@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Mixed 16-byte structured append/consume records pass four owned/reference
+gates, exact field bits and unordered-record oracles, data/counter guards,
+replay and held code lifetime. Full FeMe4434 (15 skipped, 10 unsupported),
+callbacks65 and stock-runtime/coexistence639 pass with confirmed FeMe ICD
+identity. v39/bridge7/artifact14 leave WARP KMD and Vulkan advertisements
+unchanged. Other payload/atomic combinations and W2 remain open; no CTS claim.
+
 Ordinary timestamps pass eight direct/compute cross-queue handoff gates,
 32 query selectors, full FeMe4434 (15 skipped, 10 unsupported), callbacks65
 and stock-runtime/coexistence635 with confirmed FeMe ICD identity. Explicit

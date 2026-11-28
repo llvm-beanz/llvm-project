@@ -116,7 +116,10 @@ compute-to-direct queue handoffs with explicit producer signal/consumer wait,
 both clock domains, execution bounds, partial ranges, guards, replay and held
 query ownership. Copy-only heaps are not used on incompatible resolving queues.
 Graphics counters, other query classes and broader synchronization remain open.
-The generated v38 inventory
+Mixed 16-byte uint/uint2/float append/consume records also pass exact unordered
+payload oracles, selected-view offsets, counter and byte guards, pipeline
+switches, replay and held code lifetime. Other payload/atomic combinations remain.
+The generated v39 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

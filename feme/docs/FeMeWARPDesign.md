@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v38
+implementation log and v39
 inventory.
 
 The current private compiler boundary is bridge 7/artifact ABI 14. Shader-info
@@ -1955,6 +1955,18 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+
+Structured counter views additionally execute mixed 16-byte records containing
+uint, uint2 and float fields. Append/consume pipelines share selected structured
+storage and a separate 4096-byte-aligned counter; explicit buffer transitions and
+UAV ordering separate the two dispatches. Independent unordered-record oracles
+check every field's bits in both append storage and raw consumed output,
+including unsigned high bits and exact FP32 values. Guard records before and
+after the selected view, all raw-output/counter padding, final zero count and
+unchanged uploads are checked through replay and held code lifetime. Descriptor
+heaps and resources stay alive through completion; owned early root/PSO/list/
+allocator release is retained-code hardening. Other payload sizes/types and the
+complete atomic/counter matrix remain open.
 
 Native timestamp query heaps own checked slot storage separately from runtime
 private memory. Recording and submission snapshots each retain it; releasing

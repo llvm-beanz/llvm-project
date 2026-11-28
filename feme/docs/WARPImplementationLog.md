@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Mixed-record append/consume payloads
+
+Four owned/reference controls append and consume mixed 16-byte records with
+uint/uint2/float fields using the existing generic compiler and native structured
+counter preparation. Separate pipelines share a selected view that starts after
+two guard records and a separate 4096-byte-aligned counter. Explicit buffer
+transitions and UAV ordering separate append and consume work.
+
+Independent unordered-record oracles verify all sixteen records exactly once
+in append storage and raw consumed output, including unsigned high-bit fields
+and exact FP32 weight bits. Every byte outside the selected payload ranges,
+all counter padding, final zero count and unchanged source upload are checked.
+Three-submit replay resets guarded resources and counters before each execution.
+Gated controls prove no early writes; owned root/PSO/list/allocator release
+stresses retained code while descriptor heaps and resources remain alive.
+Reference controls retain all definitions through completion.
+
+The initial MSVC build caught WRL's overloaded address-of operator in the
+resource-holder loop. It now uses std::addressof, with the distinction recorded
+in `.instructions.md`; no casts or disabled checks were added. Four focused
+controls, full FeMe **4434** passed / **15** skipped / **10** unsupported and all
+**639/639** stock-runtime/coexistence gates pass, along with callbacks **65/65**
+and confirmed FeMe ICD identity. Inventory **v39** verifies **603** unique
+registered required OS gates and **18** native fixtures, retaining bridge **7**,
+artifact **14** and a null complete product FL. Other payload
+sizes/types, the complete atomic/counter matrix and general W2 contracts stay
+open. No native compiler, KMD or Vulkan advertisement changes were needed.
+
 #### Compatible cross-queue timestamp resolves
 
 Eight owned/reference controls issue ordinary timestamp queries on direct or

@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1656,6 +1657,324 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
       "and lifetime PASS (held=%u predicatedResolve=%u earlyRelease=%u "
       "referenceCountsSuppressed=%u)\n",
       Ordered, !Reference, Ordered && !Reference, Reference);
+  return S_OK;
+}
+
+HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
+                               bool Reference) {
+  static const char Source[] =
+      "struct Record { uint tag; uint2 coordinates; float weight; };\n"
+      "#ifdef CONSUME\n"
+      "ConsumeStructuredBuffer<Record> records : register(u0);\n"
+      "RWByteAddressBuffer output : register(u1);\n"
+      "#else\n"
+      "AppendStructuredBuffer<Record> records : register(u0);\n"
+      "#endif\n"
+      "[numthreads(4,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
+      "#ifdef CONSUME\n"
+      "Record p = records.Consume();\n"
+      "output.Store4(32 + 16 * id.x,\n"
+      " uint4(p.tag, p.coordinates, asuint(p.weight)));\n"
+      "#else\n"
+      "Record p; p.tag = id.x;\n"
+      "p.coordinates = uint2(0x80000000u | id.x, 0xf0000000u + 17 * id.x);\n"
+      "p.weight = float(id.x) + 0.25;\n"
+      "records.Append(p);\n"
+      "#endif\n"
+      "}\n";
+  D3D12_DESCRIPTOR_RANGE Range{};
+  Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+  Range.NumDescriptors = 1;
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {1, &Range};
+  Parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[1].Descriptor.ShaderRegister = 1;
+  Parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 2;
+  RootDesc.pParameters = Parameters;
+  ComPtr<ID3D12RootSignature> AppendRoot, ConsumeRoot;
+  ComPtr<ID3D12PipelineState> Append, Consume;
+  HRESULT Result = createComputePipeline(Device, Source, sizeof(Source) - 1,
+                                         RootDesc, AppendRoot, Append);
+  D3D_SHADER_MACRO Defines[] = {{"CONSUME", "1"}, {nullptr, nullptr}};
+  if (SUCCEEDED(Result))
+    Result =
+        createComputePipeline(Device, Source, sizeof(Source) - 1, RootDesc,
+                              ConsumeRoot, Consume, nullptr, "cs_5_1", Defines);
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT PayloadBytes = 512, CounterBytes = 8192;
+  constexpr UINT CounterOffset = D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT;
+  constexpr UINT Bytes = 2 * PayloadBytes + CounterBytes;
+  ComPtr<ID3D12Resource> Upload, Readback, Records, Output, Counters;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  auto CreateBuffer = [&](UINT Size, D3D12_HEAP_TYPE Type,
+                          D3D12_RESOURCE_STATES State,
+                          ComPtr<ID3D12Resource> &Buffer) {
+    Heap.Type = Type;
+    Desc.Width = Size;
+    Desc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                     ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_FLAG_NONE;
+    return report("Create record-counter buffer",
+                  Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                                  &Desc, State, nullptr,
+                                                  IID_PPV_ARGS(&Buffer)));
+  };
+  Result = CreateBuffer(CounterBytes, D3D12_HEAP_TYPE_UPLOAD,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(Bytes, D3D12_HEAP_TYPE_READBACK,
+                          D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+  for (auto *Buffer : {std::addressof(Records), std::addressof(Output),
+                       std::addressof(Counters)})
+    if (SUCCEEDED(Result))
+      Result = CreateBuffer(
+          Buffer == std::addressof(Counters) ? CounterBytes : PayloadBytes,
+          D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_SOURCE, *Buffer);
+  if (FAILED(Result))
+    return Result;
+  std::array<unsigned char, CounterBytes> Seed;
+  Seed.fill(0xcd);
+  std::memset(Seed.data() + CounterOffset, 0, sizeof(UINT));
+  void *Memory = nullptr;
+  D3D12_RANGE NoRead{0, 0}, Written{0, CounterBytes}, Full{0, Bytes};
+  Result = report("Map record-counter seed", Upload->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  bool Valid = Memory != nullptr;
+  if (Memory)
+    std::memcpy(Memory, Seed.data(), Seed.size());
+  Upload->Unmap(0, &Written);
+  if (!Valid)
+    return report("Missing record-counter seed", E_FAIL);
+  Result =
+      report("Map record-counter guards", Readback->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory != nullptr;
+  if (Memory)
+    std::memset(Memory, 0xcd, Bytes);
+  Readback->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing record-counter output", E_FAIL);
+  ComPtr<ID3D12DescriptorHeap> Descriptors;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapDesc.NumDescriptors = 1;
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  Result = report(
+      "Create record-counter descriptors",
+      Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Descriptors)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+  View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  View.Buffer.FirstElement = 2;
+  View.Buffer.NumElements = 16;
+  View.Buffer.StructureByteStride = 16;
+  View.Buffer.CounterOffsetInBytes = CounterOffset;
+  Device->CreateUnorderedAccessView(
+      Records.Get(), Counters.Get(), &View,
+      Descriptors->GetCPUDescriptorHandleForHeapStart());
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  Result = report("Create record-counter queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result = report("Create record-counter allocator",
+                    Device->CreateCommandAllocator(QueueDesc.Type,
+                                                   IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create record-counter list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         Append.Get(), IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barriers[3]{};
+    UINT I = 0;
+    for (auto *Buffer : {Records.Get(), Output.Get(), Counters.Get()}) {
+      auto &Barrier = Barriers[I++];
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Barrier.Transition = {Buffer, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            Before, After};
+    }
+    List->ResourceBarrier(3, Barriers);
+  };
+  Transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+  List->CopyBufferRegion(Records.Get(), 0, Upload.Get(), 0, PayloadBytes);
+  List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), 0, PayloadBytes);
+  List->CopyBufferRegion(Counters.Get(), 0, Upload.Get(), 0, CounterBytes);
+  Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  ID3D12DescriptorHeap *Heaps[] = {Descriptors.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  auto Bind = [&](ID3D12RootSignature *Root) {
+    List->SetComputeRootSignature(Root);
+    List->SetComputeRootDescriptorTable(
+        0, Descriptors->GetGPUDescriptorHandleForHeapStart());
+    List->SetComputeRootUnorderedAccessView(1, Output->GetGPUVirtualAddress());
+  };
+  Bind(AppendRoot.Get());
+  List->Dispatch(4, 1, 1);
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  Barrier.UAV.pResource = Records.Get();
+  List->ResourceBarrier(1, &Barrier);
+  Barrier.UAV.pResource = Counters.Get();
+  List->ResourceBarrier(1, &Barrier);
+  List->SetPipelineState(Consume.Get());
+  Bind(ConsumeRoot.Get());
+  List->Dispatch(4, 1, 1);
+  Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Records.Get(), 0, PayloadBytes);
+  List->CopyBufferRegion(Readback.Get(), PayloadBytes, Output.Get(), 0,
+                         PayloadBytes);
+  List->CopyBufferRegion(Readback.Get(), 2 * PayloadBytes, Counters.Get(), 0,
+                         CounterBytes);
+  Result = report("Close record-counter list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create record-counter completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create record-counter gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      if (Ordered) {
+        HRESULT Status =
+            report("Hold record-counter queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      HRESULT Status = report("Signal record-counter completion",
+                              Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held record-counter output",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Record counters executed before their gate", E_FAIL);
+        if (!Reference) {
+          List.Reset();
+          Allocator.Reset();
+          Append.Reset();
+          Consume.Reset();
+          AppendRoot.Reset();
+          ConsumeRoot.Reset();
+        }
+        Status = report("Release record-counter gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      Status = report("Map record-counter results",
+                      Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory != nullptr;
+      if (Memory) {
+        const auto *Data = static_cast<const unsigned char *>(Memory);
+        for (UINT Block = 0; Block < 2; ++Block) {
+          std::array<bool, 16> Seen{};
+          for (UINT Byte = 0; Byte < PayloadBytes; ++Byte)
+            if (Byte < 32 || Byte >= 288)
+              Valid &= Data[Block * PayloadBytes + Byte] == 0xcd;
+          for (UINT I = 0; I < 16; ++I) {
+            UINT Record[4]{};
+            std::memcpy(Record, Data + Block * PayloadBytes + 32 + I * 16,
+                        sizeof(Record));
+            if (Record[0] >= Seen.size() || Seen[Record[0]]) {
+              Valid = false;
+              continue;
+            }
+            Seen[Record[0]] = true;
+            float Weight = static_cast<float>(Record[0]) + 0.25f;
+            UINT WeightBits = 0;
+            std::memcpy(&WeightBits, &Weight, sizeof(WeightBits));
+            Valid &= Record[1] == (0x80000000u | Record[0]) &&
+                     Record[2] == 0xf0000000u + 17 * Record[0] &&
+                     Record[3] == WeightBits;
+          }
+        }
+        Valid &=
+            std::memcmp(Data + 2 * PayloadBytes, Seed.data(), Seed.size()) == 0;
+      }
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report(
+            "Record-counter payload, uniqueness, count or guards mismatch",
+            E_FAIL);
+    }
+    return report("Record-counter removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup =
+        report("Release failed record-counter gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  Result = report("Map record-counter source check",
+                  Upload->Map(0, &Written, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory && std::memcmp(Memory, Seed.data(), Seed.size()) == 0;
+  Upload->Unmap(0, &NoRead);
+  if (!Valid)
+    return report("Record counters changed their seed", E_FAIL);
+  std::printf(
+      "Mixed 16-byte append/consume records, selected ranges, exact bits, "
+      "unique payloads, counter/byte guards, replay and lifetime PASS "
+      "(held=%u)\n",
+      Ordered);
   return S_OK;
 }
 
@@ -4566,10 +4885,20 @@ int wmain(int Argc, wchar_t **Argv) {
       PipelineStatistics && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceStatistics =
       PipelineStatistics && std::wcsstr(Argv[1], L"reference") != nullptr;
-  bool Reference = ReferenceStatistics || ReferenceImmediateWrites ||
-                   ReferenceTimestampQueries || ReferenceViews ||
-                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
-                   ReferenceIndirect || ReferencePredication ||
+  bool RecordCounters =
+      Argc == 2 &&
+      (std::wcscmp(Argv[1], L"--record-counters") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-record-counters") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-record-counters") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-record-counters") == 0);
+  bool OrderedRecordCounters =
+      RecordCounters && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool ReferenceRecordCounters =
+      RecordCounters && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool Reference = ReferenceRecordCounters || ReferenceStatistics ||
+                   ReferenceImmediateWrites || ReferenceTimestampQueries ||
+                   ReferenceViews || ReferenceTables || ReferenceConstants ||
+                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -4594,7 +4923,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
-      !TimestampQueries && !ImmediateWrites && !PipelineStatistics) {
+      !TimestampQueries && !ImmediateWrites && !PipelineStatistics &&
+      !RecordCounters) {
     std::fprintf(stderr,
                  "Usage: warp-prototype-harness "
                  "[--reference|--expect-shader-rejection|--commands|"
@@ -4603,6 +4933,7 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--[reference-][ordered-]cross-queue-timestamp-queries "
                  "direct|compute|"
                  "--[reference-][ordered-]pipeline-statistics|"
+                 "--[reference-][ordered-]record-counters|"
                  "--timestamp-queries|--compute-timestamp-queries|"
                  "--ordered-timestamp-queries|"
                  "--ordered-compute-timestamp-queries|"
@@ -4794,6 +5125,9 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && PipelineStatistics)
     Result =
         exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference);
+  if (SUCCEEDED(Result) && RecordCounters)
+    Result =
+        exerciseRecordCounters(Device.Get(), OrderedRecordCounters, Reference);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);
@@ -4914,7 +5248,7 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = BufferCommands ? 4
+      UINT ExpectedShaders = BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics
                                  ? 3
                                  : 2;
@@ -4980,33 +5314,37 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
       UINT ExpectedHeaps =
-          PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
-          : TimestampQueries                                          ? 3
-          : TextureViews                                              ? 6
-          : TextureCopies                                             ? 4
-          : CounterDelta                                              ? 9
-          : CBV || Indirect || Predication                            ? 6
-          : BufferCommands                                            ? 4
-          : PlacedBuffers || Footprints                               ? 3
-                                                                      : 1;
+          RecordCounters                                                ? 6
+          : PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
+          : TimestampQueries                                            ? 3
+          : TextureViews                                                ? 6
+          : TextureCopies                                               ? 4
+          : CounterDelta                                                ? 9
+          : CBV || Indirect || Predication                              ? 6
+          : BufferCommands                                              ? 4
+          : PlacedBuffers || Footprints                                 ? 3
+                                                                        : 1;
       ValidOwned &=
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
           Data.MakeResidentCallbacks ==
-              (PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 5u
-               : TimestampQueries                                          ? 4u
-               : TextureViews                                              ? 7u
-               : TextureCopies                                             ? 5u
-               : CounterDelta                                              ? 10u
-               : CBV || Indirect || Predication                            ? 7u
-               : BufferCommands                                            ? 5u
-               : PlacedBuffers || Footprints                               ? 4u
-                                             : 2u) &&
+              (RecordCounters ? 7u
+               : PredicateSnapshots || ImmediateWrites || PipelineStatistics
+                   ? 5u
+               : TimestampQueries               ? 4u
+               : TextureViews                   ? 7u
+               : TextureCopies                  ? 5u
+               : CounterDelta                   ? 10u
+               : CBV || Indirect || Predication ? 7u
+               : BufferCommands                 ? 5u
+               : PlacedBuffers || Footprints    ? 4u
+                                                : 2u) &&
           Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
-        TimestampQueries || ImmediateWrites || PipelineStatistics) {
+        TimestampQueries || ImmediateWrites || PipelineStatistics ||
+        RecordCounters) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -5038,7 +5376,8 @@ int wmain(int Argc, wchar_t **Argv) {
           (OrderedImmediateWrites ? 1u : 3u);
       ValidOwned &=
           Audit &&
-          Dispatches == (PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
+          Dispatches == (RecordCounters ? (OrderedRecordCounters ? 2u : 6u)
+                         : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                          : TimestampQueries || ImmediateWrites ? 0u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
@@ -5046,15 +5385,16 @@ int wmain(int Argc, wchar_t **Argv) {
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (PipelineStatistics        ? (OrderedStatistics ? 2u : 6u)
-                     : ImmediateWrites         ? ImmediateCopiesExpected
-                     : TimestampQueries        ? TimestampCopiesExpected
-                     : TextureViews            ? TextureCopiesExpected
-                     : ArrayTexture            ? 13u
-                     : TextureCopies           ? 7u
-                     : CounterDelta            ? 10u
-                     : Indirect || Predication ? 7u
-                     : BufferCommands          ? 4u
+          Copies == (RecordCounters       ? (OrderedRecordCounters ? 6u : 18u)
+                     : PipelineStatistics ? (OrderedStatistics ? 2u : 6u)
+                     : ImmediateWrites    ? ImmediateCopiesExpected
+                     : TimestampQueries   ? TimestampCopiesExpected
+                     : TextureViews       ? TextureCopiesExpected
+                     : ArrayTexture       ? 13u
+                     : TextureCopies      ? 7u
+                     : CounterDelta       ? 10u
+                     : Indirect || Predication     ? 7u
+                     : BufferCommands              ? 4u
                      : PlacedBuffers || Footprints ? 2u
                                                    : 0u);
     }
