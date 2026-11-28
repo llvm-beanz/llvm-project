@@ -1362,6 +1362,9 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         D3D12DDI_CROSS_NODE_SHARING_TIER_NOT_SUPPORTED;
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_1;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0031))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0031 *>(Args->pData)
+          ->CopyQueueTimestampQueriesSupported = TRUE;
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0032))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0032 *>(Args->pData)
           ->WriteBufferImmediateQueueFlags =

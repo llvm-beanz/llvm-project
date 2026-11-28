@@ -1,5 +1,12 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native copy timestamps pass four new owned/reference gates, 20 timestamp/
+snapshot controls, 4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks
+and 623 stock-runtime/coexistence gates with confirmed FeMe ICD identity.
+Copy timestamp support is admitted; other queries/cross-queue resolves remain
+open. WARP KMD, bridge6/artifact14 and Vulkan advertisements are unchanged.
+No CTS or W2 closeout claim.
+
 Native direct/bundle/compute/copy immediate writes pass sixteen owned/reference gates,
 4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 619
 stock-runtime/coexistence gates with confirmed FeMe ICD identity. All four

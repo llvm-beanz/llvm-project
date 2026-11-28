@@ -953,15 +953,26 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
-HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
-                                 bool Compute, bool Reference, bool Snapshot,
-                                 bool NotEqual) {
+HRESULT exerciseTimestampQueries(ID3D12Device *Device,
+                                 D3D12_COMMAND_LIST_TYPE Type, bool Ordered,
+                                 bool Reference, bool Snapshot, bool NotEqual) {
+  bool Copy = Type == D3D12_COMMAND_LIST_TYPE_COPY;
+  if (Copy) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 Options{};
+    HRESULT Result =
+        report("Check copy-queue timestamps",
+               Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3,
+                                           &Options, sizeof(Options)));
+    if (FAILED(Result))
+      return Result;
+    if (!Options.CopyQueueTimestampQueriesSupported)
+      return report("Missing copy-queue timestamp support", E_FAIL);
+  }
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
-  QueueDesc.Type = Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE
-                           : D3D12_COMMAND_LIST_TYPE_DIRECT;
+  QueueDesc.Type = Type;
   HRESULT Result =
       report("Create timestamp queue",
              Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
@@ -999,7 +1010,8 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
     return Result;
   ComPtr<ID3D12QueryHeap> Queries;
   D3D12_QUERY_HEAP_DESC QueryDesc{};
-  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  QueryDesc.Type = Copy ? D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP
+                        : D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
   QueryDesc.Count = 6;
   QueryDesc.NodeMask = 1;
   Result = report("Create timestamp query heap",
@@ -1082,9 +1094,10 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
     TransitionPredicate(D3D12_RESOURCE_STATE_COPY_DEST,
                         D3D12_RESOURCE_STATE_PREDICATION);
   }
-  List->SetPredication(Snapshot ? PredicateBuffer.Get() : Upload.Get(), 0,
-                       NotEqual ? D3D12_PREDICATION_OP_NOT_EQUAL_ZERO
-                                : D3D12_PREDICATION_OP_EQUAL_ZERO);
+  if (!Copy)
+    List->SetPredication(Snapshot ? PredicateBuffer.Get() : Upload.Get(), 0,
+                         NotEqual ? D3D12_PREDICATION_OP_NOT_EQUAL_ZERO
+                                  : D3D12_PREDICATION_OP_EQUAL_ZERO);
   if (Snapshot) {
     TransitionPredicate(D3D12_RESOURCE_STATE_PREDICATION,
                         D3D12_RESOURCE_STATE_COPY_DEST);
@@ -1094,11 +1107,12 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
   List->CopyBufferRegion(Readback.Get(), 48, Upload.Get(), 0, sizeof(UINT64));
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
   // System WARP predicates resolves contrary to the public query contract.
-  if (Reference)
+  if (Reference && !Copy)
     List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
                          Readback.Get(), 8);
-  List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  if (!Copy)
+    List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
   List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
                          Readback.Get(), 32);
@@ -1196,10 +1210,11 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
         return Status;
       UINT64 Values[3]{};
       auto Expected = Source;
-      if (Snapshot) {
-        if (NotEqual)
+      if (Snapshot || Copy) {
+        if (NotEqual || Copy)
           std::memset(Expected.data() + 48, 0, sizeof(UINT64));
-        std::memset(Expected.data() + 56, 0, sizeof(UINT64));
+        if (Snapshot)
+          std::memset(Expected.data() + 56, 0, sizeof(UINT64));
       }
       if (Memory) {
         const auto *Data = static_cast<const unsigned char *>(Memory);
@@ -1250,10 +1265,10 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
     return report("Timestamp queries modified their source", E_FAIL);
   std::printf("Timestamp clocks, execution, predication, partial ranges, "
               "replay and lifetime PASS "
-              "(compute=%u held=%u predicatedResolve=%u earlyHeapRelease=%u "
+              "(type=%u held=%u predicatedResolve=%u earlyHeapRelease=%u "
               "snapshot=%u notEqual=%u)\n",
-              Compute, Ordered, !Reference, Ordered && !Reference, Snapshot,
-              NotEqual);
+              Type, Ordered, !Reference && !Copy, Ordered && !Reference,
+              Snapshot, NotEqual);
   return S_OK;
 }
 
@@ -4116,6 +4131,9 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 &&
       (std::wcscmp(Argv[1], L"--reference-timestamp-queries") == 0 ||
        std::wcscmp(Argv[1], L"--reference-compute-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-copy-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-copy-timestamp-queries") ==
+           0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-timestamp-queries") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-compute-timestamp-queries") ==
            0);
@@ -4124,12 +4142,16 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--timestamp-queries") == 0 ||
            std::wcscmp(Argv[1], L"--compute-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--copy-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-copy-timestamp-queries") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-timestamp-queries") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-compute-timestamp-queries") == 0);
   bool OrderedTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ComputeTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr;
+  bool CopyTimestampQueries =
+      TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr;
   bool Reference = ReferenceImmediateWrites || ReferenceTimestampQueries ||
                    ReferenceViews || ReferenceTables || ReferenceConstants ||
                    ReferenceCBV || ReferenceIndirect || ReferencePredication ||
@@ -4170,6 +4192,7 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--reference-compute-timestamp-queries|"
                  "--reference-ordered-timestamp-queries|"
                  "--reference-ordered-compute-timestamp-queries|"
+                 "--[reference-][ordered-]copy-timestamp-queries|"
                  "--[ordered-][compute-][not-equal-]"
                  "predicate-snapshot-timestamp-queries|"
                  "--[reference-][ordered-]immediate-writes "
@@ -4343,9 +4366,13 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && TimestampQueries)
-    Result = exerciseTimestampQueries(Device.Get(), OrderedTimestampQueries,
-                                      ComputeTimestampQueries, Reference,
-                                      PredicateSnapshots, NotEqualSnapshot);
+    Result = exerciseTimestampQueries(
+        Device.Get(),
+        CopyTimestampQueries      ? D3D12_COMMAND_LIST_TYPE_COPY
+        : ComputeTimestampQueries ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                                  : D3D12_COMMAND_LIST_TYPE_DIRECT,
+        OrderedTimestampQueries, Reference, PredicateSnapshots,
+        NotEqualSnapshot);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);
@@ -4579,7 +4606,9 @@ int wmain(int Argc, wchar_t **Argv) {
           (TextureUAVViews ? 2 * TextureSubresources + 1 : 1) *
               (OrderedTextureViews ? 1 : 3);
       UINT TimestampCopiesExpected =
-          (PredicateSnapshots ? (NotEqualSnapshot ? 4u : 3u) : 1u) *
+          (PredicateSnapshots     ? (NotEqualSnapshot ? 4u : 3u)
+           : CopyTimestampQueries ? 2u
+                                  : 1u) *
           (OrderedTimestampQueries ? 1u : 3u);
       UINT ImmediateCopiesExpected =
           (ImmediateType == D3D12_COMMAND_LIST_TYPE_BUNDLE ? 3u : 2u) *

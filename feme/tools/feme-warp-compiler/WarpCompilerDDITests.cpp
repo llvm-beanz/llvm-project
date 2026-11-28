@@ -761,6 +761,32 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Lists.pfnSetPredication(CopyList, {}, 0,
                               D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
       Good &= LastError == S_OK;
+      D3D12DDIARG_CREATE_QUERY_HEAP_0001 CopyQueryArgs{};
+      CopyQueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
+      CopyQueryArgs.Count = 2;
+      CopyQueryArgs.NodeMask = 1;
+      Storage CopyQueryStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &CopyQueryArgs));
+      D3D12DDI_HQUERYHEAP CopyQuery{CopyQueryStorage.data()};
+      Good &=
+          Core.pfnCreateQueryHeap(Device, &CopyQueryArgs, CopyQuery) == S_OK;
+      Lists.pfnEndQuery(CopyList, CopyQuery, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == S_OK;
+      Lists.pfnEndQuery(List, CopyQuery, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      CopyQueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
+      Storage StandardQueryStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &CopyQueryArgs));
+      D3D12DDI_HQUERYHEAP StandardQuery{StandardQueryStorage.data()};
+      Good &= Core.pfnCreateQueryHeap(Device, &CopyQueryArgs, StandardQuery) ==
+              S_OK;
+      Lists.pfnEndQuery(CopyList, StandardQuery, D3D12DDI_QUERY_TYPE_TIMESTAMP,
+                        1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyQueryHeap(Device, StandardQuery);
+      Core.pfnDestroyQueryHeap(Device, CopyQuery);
       Lists.pfnCloseCommandList(CopyList);
       Core.pfnDestroyCommandList(Device, CopyList);
       Core.pfnDestroyCommandRecorder(Device, CopyRecorder);

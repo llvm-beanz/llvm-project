@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native WARP copy-timestamp regression scope, not CTS
+
+Four new owned/reference copy controls pass public timestamp support,
+QPC calibration, partial ranges, replay, guards and held teardown. All
+timestamp/snapshot selectors pass 20 tests; full FeMe passes 4434
+(15 skipped, 10 unsupported), callbacks 65 and stock-runtime/coexistence 623
+with confirmed FeMe ICD identity. Copy controls omit unsupported predication.
+WARP KMD, bridge6/artifact14 and Vulkan advertisements are unchanged.
+Other queries/cross-queue resolves remain open; no CTS or W2 closeout claim.
+
 ## Native WARP immediate-write regression scope, not CTS
 
 Sixteen direct/bundle/compute/copy owned/reference controls pass all immediate-write modes,

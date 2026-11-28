@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v34
+implementation log and v35
 inventory.
 
 Native timestamp query heaps own checked slot storage separately from runtime
@@ -1955,7 +1955,7 @@ and object type without creating a KMD allocation. The existing immutable
 object audit counts query-heap definitions; retained timestamp storage contains
 no device pointer.
 
-Direct/compute public queue frequency and calibration agree with QPC through
+Direct/compute/copy public queue frequency and calibration agree with QPC through
 the unchanged WARP KMD, without an additional downlevel table. Owned timestamp
 and resolve commands bypass predication, as required by the
 [public contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/predication).
@@ -1965,7 +1965,13 @@ EndQuery under false predication, check clock bounds, partial ranges, replay,
 guards and unchanged source bytes. Reference held controls retain query heaps
 through completion, while owned controls additionally stress early heap release.
 This stronger owned lifetime test is not an application-lifetime guarantee.
-Other query classes, copy-queue advertisement and
+COPY_QUEUE_TIMESTAMP heaps additionally pass owned/reference partial same-queue
+resolves, clock bounds, guards, replay and held lifetime. The copy timestamp
+capability is admitted only in the compiler-backed shim's eligible options
+structures. Copy controls omit public predication unsupported by this runtime;
+their second copy therefore executes and has an independent exact-byte oracle.
+Native DDI controls reject timestamp heap/issuing-queue mismatches.
+Other query classes, cross-queue resolves and
 the complete synchronization/removal contract remain open.
 
 SetPredication is an explicit recorded command: execution reads the live

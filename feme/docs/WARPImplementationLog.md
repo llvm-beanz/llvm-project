@@ -840,6 +840,33 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native copy-queue timestamp admission
+
+The compiler-backed shim now reports CopyQueueTimestampQueriesSupported in
+eligible options structures. Existing checked COPY_QUEUE_TIMESTAMP heaps and
+QPC execution reuse the same typed CPU-metadata residency and retained slot
+storage as direct/compute timestamp heaps. Native DDI controls reject ordinary
+timestamp heaps on copy issuing lists and copy heaps on compute issuing lists.
+
+Four owned/reference copy controls validate public feature support, queue
+frequency/calibration, execution-time clock bounds, partial ranges, guards,
+three-submit replay, unchanged uploads and queue-held teardown. Copy lists omit
+all public predication, which this runtime/DDI path rejects; the second copy
+has its own expected bytes and command audit. Initial controls accidentally
+left the second predication-disable call in the copy path; both owned and
+reference Close failed. Removed it without relaxing native validation.
+Reference heaps remain alive through completion; early heap release remains
+owned hardening only.
+
+Validation: all timestamp/snapshot selectors **20/20**, full FeMe **4434**
+passed / **15** skipped / **10** unsupported, callbacks **65/65** and
+stock-runtime/coexistence **623/623**, with confirmed FeMe ICD identity.
+Inventory **v35** verifies **587** unique registered required OS gates and
+**18** existing native fixtures. WARP KMD, bridge **6**/artifact **14**, Vulkan
+advertisements and null complete product FL are unchanged. Other query classes,
+cross-queue resolves and complete synchronization remain open; no CTS/W2
+closeout is claimed.
+
 #### Native direct/bundle immediate buffer writes
 
 Immediate-write support now covers direct and bundle command lists as well as
