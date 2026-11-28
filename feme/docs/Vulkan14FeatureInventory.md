@@ -1,5 +1,11 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native predicate-snapshot controls pass eight owned mutation gates, 4434 full
+FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 603 stock-runtime/
+coexistence gates with confirmed FeMe ICD identity. Stock WARP's resolve
+deviation excludes mutation controls from reference parity. WARP KMD,
+bridge6/artifact14 and Vulkan advertisements are unchanged. No CTS/W2 claim.
+
 Native WARP timestamp controls pass eight new gates, 4434 full FeMe tests
 (15 skipped, 10 unsupported), 65 callbacks and 595 stock-runtime/coexistence
 gates with confirmed FeMe ICD identity. Reference resolves disable predication

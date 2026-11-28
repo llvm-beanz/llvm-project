@@ -1611,10 +1611,12 @@ struct RecordedCommand {
     IndirectDispatch,
     Copy,
     Barrier,
+    Predication,
     Timestamp,
     ResolveTimestamps
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
+  bool BeginsList = false;
   void *Pipeline = nullptr;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
@@ -1695,7 +1697,6 @@ struct CommandList {
   std::array<UINT64, MaxRootParameters> RootTables{};
   D3D12DDI_HDESCRIPTORHEAP DescriptorHeap{};
   D3D12DDI_HDESCRIPTORHEAP SamplerHeap{};
-  PredicationState Predicate{};
   UINT64 Marker = 0;
   RecordedCommand *First = nullptr;
   RecordedCommand *Last = nullptr;
@@ -2126,7 +2127,6 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
   State->RootTables.fill(0);
   State->DescriptorHeap = {};
   State->SamplerHeap = {};
-  State->Predicate = {};
 }
 
 void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
@@ -2297,7 +2297,6 @@ HRESULT prepareDispatch(CommandList *State,
   Command->RootConstants = State->RootConstants;
   Command->DescriptorHeap = State->DescriptorHeap;
   Command->SamplerHeap = State->SamplerHeap;
-  Command->Predicate = State->Predicate;
   for (UINT I = 0; I < State->RootCount; ++I) {
     const auto &Parameter = State->RootParameters[I];
     if (Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
@@ -2454,7 +2453,6 @@ void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
   Command->Destination = Destination;
   Command->Source = Source;
   Command->Bytes = Bytes;
-  Command->Predicate = State->Predicate;
   State->append(Command);
 }
 
@@ -2715,7 +2713,6 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
   Command->DestinationRowPitch = Dst.RowPitch;
   Command->SourceSlicePitch = Src.SlicePitch;
   Command->DestinationSlicePitch = Dst.SlicePitch;
-  Command->Predicate = State->Predicate;
   State->append(Command);
 }
 
@@ -2919,27 +2916,30 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
   auto *State = recordingList(List);
   if (!State)
     return;
-  if (!(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
-      (Operation != D3D12DDI_PREDICATION_OP_EQUAL_ZERO &&
-       Operation != D3D12DDI_PREDICATION_OP_NOT_EQUAL_ZERO)) {
+  if (Operation != D3D12DDI_PREDICATION_OP_EQUAL_ZERO &&
+      Operation != D3D12DDI_PREDICATION_OP_NOT_EQUAL_ZERO) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  if (!Resource.pDrvPrivate) {
-    State->Predicate = {};
-    return;
-  }
   void *Data = nullptr;
-  HRESULT Result =
-      Offset % sizeof(UINT64)
-          ? E_INVALIDARG
-          : feme::probe::getWarpBufferRange(State->Owner, Resource, Offset,
-                                            sizeof(UINT64), Data);
+  HRESULT Result = S_OK;
+  if (Resource.pDrvPrivate)
+    Result = Offset % sizeof(UINT64)
+                 ? E_INVALIDARG
+                 : feme::probe::getWarpBufferRange(
+                       State->Owner, Resource, Offset, sizeof(UINT64), Data);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;
   }
-  State->Predicate = {Resource, Offset, Operation};
+  auto *Command = new (std::nothrow) RecordedCommand;
+  if (!Command) {
+    reportObjectError(List, E_OUTOFMEMORY);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::Predication;
+  Command->Predicate = {Resource, Offset, Operation};
+  State->append(Command);
 }
 
 HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
@@ -3040,9 +3040,29 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
 
 HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
   HRESULT Result = S_OK;
+  bool Predicated = false;
   for (auto *Command = Submission->First; Command && SUCCEEDED(Result);
        Command = Command->Next) {
     feme::probe::WarpBufferAccess Access(State->Owner);
+    if (Command->BeginsList)
+      Predicated = false;
+    if (Command->Type == RecordedCommand::Kind::Predication) {
+      Predicated = false;
+      if (Command->Predicate.Resource.pDrvPrivate) {
+        void *Data = nullptr;
+        Result = Access.range(Command->Predicate.Resource,
+                              Command->Predicate.Offset, sizeof(UINT64), Data);
+        if (FAILED(Result))
+          continue;
+        UINT64 Value = 0;
+        std::memcpy(&Value, Data, sizeof(Value));
+        Predicated =
+            Command->Predicate.Operation == D3D12DDI_PREDICATION_OP_EQUAL_ZERO
+                ? Value == 0
+                : Value != 0;
+      }
+      continue;
+    }
     // Query commands, like barriers, are not affected by predication.
     if (Command->Type == RecordedCommand::Kind::Timestamp ||
         Command->Type == RecordedCommand::Kind::ResolveTimestamps) {
@@ -3086,21 +3106,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         std::atomic_thread_fence(std::memory_order_seq_cst);
       continue;
     }
-    if (Command->Predicate.Resource.pDrvPrivate) {
-      void *Data = nullptr;
-      Result = Access.range(Command->Predicate.Resource,
-                            Command->Predicate.Offset, sizeof(UINT64), Data);
-      if (FAILED(Result))
-        continue;
-      UINT64 Value = 0;
-      std::memcpy(&Value, Data, sizeof(Value));
-      bool Skip =
-          Command->Predicate.Operation == D3D12DDI_PREDICATION_OP_EQUAL_ZERO
-              ? Value == 0
-              : Value != 0;
-      if (Skip)
-        continue;
-    }
+    if (Predicated)
+      continue;
     if (Command->Type == RecordedCommand::Kind::Dispatch ||
         Command->Type == RecordedCommand::Kind::IndirectDispatch) {
       DispatchBindings Prepared;
@@ -3261,6 +3268,8 @@ HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
       if (!Copy)
         return E_OUTOFMEMORY;
       Copy->Next = nullptr;
+      Copy->BeginsList =
+          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First;
       Copy->Pipeline = nullptr;
       if (Copy->Timestamps)
         ++Copy->Timestamps->References;

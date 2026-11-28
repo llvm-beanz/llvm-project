@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v31
+implementation log and v32
 inventory.
 
 Native timestamp query heaps own checked slot storage separately from runtime
@@ -1965,8 +1965,24 @@ EndQuery under false predication, check clock bounds, partial ranges, replay,
 guards and unchanged source bytes. Reference held controls retain query heaps
 through completion, while owned controls additionally stress early heap release.
 This stronger owned lifetime test is not an application-lifetime guarantee.
-Other query classes, copy-queue advertisement, predicate-value snapshots and
+Other query classes, copy-queue advertisement and
 the complete synchronization/removal contract remain open.
+
+SetPredication is an explicit recorded command: execution reads the live
+aligned 64-bit buffer value once, and subsequent predicable operations use
+the captured decision until another SetPredication. Every submission snapshot
+marks its command-list boundaries so a prior list's final predicate cannot
+leak into the next list. Queries and barriers bypass suppression. Copy-list
+disable recording is also admitted and validated through a separate recorder.
+
+Eight owned direct/compute equal/not-equal-zero controls resolve a timestamp
+into the predicate buffer after capturing zero, then check that copying still
+uses the old decision. A second list must execute its initially unpredicated
+copy despite the first list ending with a suppressing predicate. Exact gaps,
+guards, replay and held teardown are checked. Both mutation oracles fail
+against the prior owned shim and pass with captured execution state. Stock
+WARP's resolve deviation precludes reference parity for this particular
+mutation sequence; existing reference predication controls remain regressions.
 
 Recorded commands retain immutable binding identities separately from prepared
 buffer descriptors: register namespace/space, table slot, root address and inline

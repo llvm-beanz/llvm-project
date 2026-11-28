@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Execution-time predicate value snapshots
+
+SetPredication now records a command which captures the live aligned 64-bit
+value when it executes. Later buffer writes cannot change that decision;
+another SetPredication or a command-list boundary resets it. Submission copies
+mark each list's first command, preserving independent initial state when
+multiple lists are submitted together. Queries and barriers remain unpredicated.
+Copy-list disable recording is validated with a separate command recorder.
+
+Eight owned direct/compute equal/not-equal-zero controls resolve a timestamp
+into predicate storage after capturing zero. Copies must still obey the
+original decision. A followup list must execute its initially unpredicated
+copy despite the first list ending with suppression enabled. Exact bytes,
+gaps/guards, three-submit replay and held heap/list/allocator release pass.
+Both equal and not-equal mutation oracles were reproduced failing against an
+isolated copy of the preceding owned shim, then pass with the fix. Temporary
+baseline binaries are removed after validation.
+
+These mutation controls are not reference parity evidence: stock WARP's
+query-resolve predication deviation precludes the same sequence. Existing
+owned/reference direct/indirect predication and timestamp controls still pass.
+An initial copy-list DDI fixture reused an in-use recorder; it was corrected
+to use its own recorder rather than relaxing production recording ownership.
+
+Validation: focused DDI **3/3**, predicate/timestamp selectors **24/24**,
+full FeMe **4434** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, stock-runtime/coexistence **603/603**, with confirmed FeMe ICD
+identity. Inventory **v32** has **567** unique existing required OS gates and
+**18** native fixtures; bridge **6**/artifact **14**, unchanged KMD and null
+complete product FL are preserved. No shared-runtime, Vulkan advertisement
+or CTS changes. Other query classes, copy-queue advertisement, broader
+predication operations and remaining W2 contracts stay open.
+
 #### Native direct/compute timestamp queries
 
 Timestamp heap definitions participate in the live, type-checked CPU-pageable

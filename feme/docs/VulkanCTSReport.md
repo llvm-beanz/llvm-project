@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native WARP predicate-snapshot regression scope, not CTS
+
+Eight owned mutation controls preserve execution-time predicate decisions and
+reset state between submitted lists. Focused selectors pass 24 tests, full
+FeMe 4434 (15 skipped, 10 unsupported), callbacks 65 and stock-runtime/
+coexistence 603 with confirmed FeMe ICD identity. Mutation controls are not
+reference parity evidence because of stock WARP's query-resolve deviation.
+WARP KMD, bridge6/artifact14 and Vulkan advertisements remain unchanged.
+No CTS run or W2 closeout is claimed.
+
 ## Native WARP timestamp regression scope, not CTS
 
 Eight direct/compute timestamp controls pass alongside 4434 full FeMe tests

@@ -954,7 +954,8 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
 }
 
 HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
-                                 bool Compute, bool Reference) {
+                                 bool Compute, bool Reference, bool Snapshot,
+                                 bool NotEqual) {
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
@@ -1016,7 +1017,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
   BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
-  ComPtr<ID3D12Resource> Upload, Readback;
+  ComPtr<ID3D12Resource> Upload, Readback, PredicateBuffer;
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   Result = report(
       "Create timestamp source",
@@ -1030,6 +1031,14 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
                         &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                         IID_PPV_ARGS(&Readback)));
+  if (Snapshot && SUCCEEDED(Result)) {
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    Result = report("Create predicate snapshot buffer",
+                    Device->CreateCommittedResource(
+                        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                        IID_PPV_ARGS(&PredicateBuffer)));
+  }
   if (FAILED(Result))
     return Result;
   std::array<unsigned char, Bytes> Source;
@@ -1058,7 +1067,30 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
     return report("Missing timestamp output mapping", E_FAIL);
   List->CopyBufferRegion(Readback.Get(), 0, Upload.Get(), 0, Bytes);
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
-  List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  auto TransitionPredicate = [&](D3D12_RESOURCE_STATES Before,
+                                 D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition.pResource = PredicateBuffer.Get();
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Transition.StateBefore = Before;
+    Barrier.Transition.StateAfter = After;
+    List->ResourceBarrier(1, &Barrier);
+  };
+  if (Snapshot) {
+    List->CopyBufferRegion(PredicateBuffer.Get(), 0, Upload.Get(), 0, Bytes);
+    TransitionPredicate(D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PREDICATION);
+  }
+  List->SetPredication(Snapshot ? PredicateBuffer.Get() : Upload.Get(), 0,
+                       NotEqual ? D3D12_PREDICATION_OP_NOT_EQUAL_ZERO
+                                : D3D12_PREDICATION_OP_EQUAL_ZERO);
+  if (Snapshot) {
+    TransitionPredicate(D3D12_RESOURCE_STATE_PREDICATION,
+                        D3D12_RESOURCE_STATE_COPY_DEST);
+    List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 1,
+                           PredicateBuffer.Get(), 0);
+  }
   List->CopyBufferRegion(Readback.Get(), 48, Upload.Get(), 0, sizeof(UINT64));
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
   // System WARP predicates resolves contrary to the public query contract.
@@ -1070,9 +1102,31 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
   List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
                          Readback.Get(), 32);
+  if (Snapshot) {
+    TransitionPredicate(D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_PREDICATION);
+    List->SetPredication(PredicateBuffer.Get(), 0,
+                         D3D12_PREDICATION_OP_NOT_EQUAL_ZERO);
+    TransitionPredicate(D3D12_RESOURCE_STATE_PREDICATION,
+                        D3D12_RESOURCE_STATE_COPY_DEST);
+  }
   Result = report("Close timestamp list", List->Close());
   if (FAILED(Result))
     return Result;
+  ComPtr<ID3D12GraphicsCommandList> Followup;
+  if (Snapshot) {
+    Result =
+        report("Create predicate-boundary list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&Followup)));
+    if (FAILED(Result))
+      return Result;
+    Followup->CopyBufferRegion(Readback.Get(), 56, Upload.Get(), 0,
+                               sizeof(UINT64));
+    Result = report("Close predicate-boundary list", Followup->Close());
+    if (FAILED(Result))
+      return Result;
+  }
   ComPtr<ID3D12Fence> Completion, Gate;
   Result = report(
       "Create timestamp completion",
@@ -1098,8 +1152,8 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
       }
       if (!QueryPerformanceCounter(&Before))
         return report("Read timestamp execution lower bound", E_FAIL);
-      ID3D12CommandList *Lists[] = {List.Get()};
-      Queue->ExecuteCommandLists(1, Lists);
+      ID3D12CommandList *Lists[] = {List.Get(), Followup.Get()};
+      Queue->ExecuteCommandLists(Snapshot ? 2 : 1, Lists);
       HRESULT Status = report("Signal timestamp completion",
                               Queue->Signal(Completion.Get(), Iteration));
       if (FAILED(Status))
@@ -1121,6 +1175,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
         if (!Reference)
           Queries.Reset();
         List.Reset();
+        Followup.Reset();
         Allocator.Reset();
         if (!QueryPerformanceCounter(&Before))
           return report("Read timestamp gate release bound", E_FAIL);
@@ -1141,6 +1196,11 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
         return Status;
       UINT64 Values[3]{};
       auto Expected = Source;
+      if (Snapshot) {
+        if (NotEqual)
+          std::memset(Expected.data() + 48, 0, sizeof(UINT64));
+        std::memset(Expected.data() + 56, 0, sizeof(UINT64));
+      }
       if (Memory) {
         const auto *Data = static_cast<const unsigned char *>(Memory);
         std::memcpy(Values, Data + 8, 2 * sizeof(UINT64));
@@ -1190,8 +1250,10 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
     return report("Timestamp queries modified their source", E_FAIL);
   std::printf("Timestamp clocks, execution, predication, partial ranges, "
               "replay and lifetime PASS "
-              "(compute=%u held=%u predicatedResolve=%u earlyHeapRelease=%u)\n",
-              Compute, Ordered, !Reference, Ordered && !Reference);
+              "(compute=%u held=%u predicatedResolve=%u earlyHeapRelease=%u "
+              "snapshot=%u notEqual=%u)\n",
+              Compute, Ordered, !Reference, Ordered && !Reference, Snapshot,
+              NotEqual);
   return S_OK;
 }
 
@@ -3702,6 +3764,22 @@ int wmain(int Argc, wchar_t **Argv) {
       DimensionTextureViews || TextureUAVViews || SamplerViews ||
       ReferenceTextureViews || OrderedTextureViews || SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);
+  bool PredicateSnapshots = false;
+  if (Argc == 2) {
+    const wchar_t *SnapshotOptions[] = {
+        L"--predicate-snapshot-timestamp-queries",
+        L"--ordered-predicate-snapshot-timestamp-queries",
+        L"--compute-predicate-snapshot-timestamp-queries",
+        L"--ordered-compute-predicate-snapshot-timestamp-queries",
+        L"--not-equal-predicate-snapshot-timestamp-queries",
+        L"--ordered-not-equal-predicate-snapshot-timestamp-queries",
+        L"--compute-not-equal-predicate-snapshot-timestamp-queries",
+        L"--ordered-compute-not-equal-predicate-snapshot-timestamp-queries"};
+    for (const auto *Option : SnapshotOptions)
+      PredicateSnapshots |= std::wcscmp(Argv[1], Option) == 0;
+  }
+  bool NotEqualSnapshot =
+      PredicateSnapshots && std::wcsstr(Argv[1], L"not-equal") != nullptr;
   bool ReferenceTimestampQueries =
       Argc == 2 &&
       (std::wcscmp(Argv[1], L"--reference-timestamp-queries") == 0 ||
@@ -3710,7 +3788,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-compute-timestamp-queries") ==
            0);
   bool TimestampQueries =
-      ReferenceTimestampQueries ||
+      PredicateSnapshots || ReferenceTimestampQueries ||
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--timestamp-queries") == 0 ||
            std::wcscmp(Argv[1], L"--compute-timestamp-queries") == 0 ||
@@ -3760,6 +3838,8 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--reference-compute-timestamp-queries|"
                  "--reference-ordered-timestamp-queries|"
                  "--reference-ordered-compute-timestamp-queries|"
+                 "--[ordered-][compute-][not-equal-]"
+                 "predicate-snapshot-timestamp-queries|"
                  "--ordered-buffer-commands|"
                  "--reference-buffer-commands|"
                  "--indirect-commands|--reference-indirect-commands|"
@@ -3930,7 +4010,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(Device.Get(), OrderedTimestampQueries,
-                                      ComputeTimestampQueries, Reference);
+                                      ComputeTimestampQueries, Reference,
+                                      PredicateSnapshots, NotEqualSnapshot);
   if (SUCCEEDED(Result) && (Commands || TextureViews))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
@@ -4112,7 +4193,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = TimestampQueries                 ? 3
+      UINT ExpectedHeaps = PredicateSnapshots               ? 4
+                           : TimestampQueries               ? 3
                            : TextureViews                   ? 6
                            : TextureCopies                  ? 4
                            : CounterDelta                   ? 9
@@ -4123,7 +4205,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
-          Data.MakeResidentCallbacks == (TimestampQueries                 ? 4u
+          Data.MakeResidentCallbacks == (PredicateSnapshots               ? 5u
+                                         : TimestampQueries               ? 4u
                                          : TextureViews                   ? 7u
                                          : TextureCopies                  ? 5u
                                          : CounterDelta                   ? 10u
@@ -4157,6 +4240,9 @@ int wmain(int Argc, wchar_t **Argv) {
           2 * TextureSubresources + 1 +
           (TextureUAVViews ? 2 * TextureSubresources + 1 : 1) *
               (OrderedTextureViews ? 1 : 3);
+      UINT TimestampCopiesExpected =
+          (PredicateSnapshots ? (NotEqualSnapshot ? 4u : 3u) : 1u) *
+          (OrderedTimestampQueries ? 1u : 3u);
       ValidOwned &=
           Audit &&
           Dispatches == (TimestampQueries ? 0u
@@ -4166,11 +4252,11 @@ int wmain(int Argc, wchar_t **Argv) {
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (TimestampQueries ? (OrderedTimestampQueries ? 1u : 3u)
-                     : TextureViews   ? TextureCopiesExpected
-                     : ArrayTexture   ? 13u
-                     : TextureCopies  ? 7u
-                     : CounterDelta   ? 10u
+          Copies == (TimestampQueries              ? TimestampCopiesExpected
+                     : TextureViews                ? TextureCopiesExpected
+                     : ArrayTexture                ? 13u
+                     : TextureCopies               ? 7u
+                     : CounterDelta                ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
                      : PlacedBuffers || Footprints ? 2u

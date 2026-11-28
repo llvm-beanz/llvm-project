@@ -629,6 +629,32 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
     {
+      auto CopyListArgs = ListArgs;
+      CopyListArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+      Storage CopyListStorage(
+          Core.pfnCalcPrivateCommandListSize(Device, &CopyListArgs));
+      D3D12DDI_HCOMMANDLIST CopyList{CopyListStorage.data()};
+      Good &= Core.pfnCreateCommandList(Device, &CopyListArgs, CopyList,
+                                        {&Owner}) == S_OK;
+      D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 CopyRecorderArgs{};
+      CopyRecorderArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+      Storage CopyRecorderStorage(
+          Core.pfnCalcPrivateCommandRecorderSize(Device, &CopyRecorderArgs));
+      D3D12DDI_HCOMMANDRECORDER_0040 CopyRecorder{CopyRecorderStorage.data()};
+      Good &= Core.pfnCreateCommandRecorder(Device, &CopyRecorderArgs,
+                                            CopyRecorder) == S_OK;
+      Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, CopyRecorder, Pool);
+      auto CopyReset = Reset;
+      CopyReset.hDrvCommandRecorder = CopyRecorder;
+      Lists.pfnResetCommandList(CopyList, &CopyReset);
+      Lists.pfnSetPredication(CopyList, {}, 0,
+                              D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
+      Good &= LastError == S_OK;
+      Lists.pfnCloseCommandList(CopyList);
+      Core.pfnDestroyCommandList(Device, CopyList);
+      Core.pfnDestroyCommandRecorder(Device, CopyRecorder);
+    }
+    {
       D3D12DDIARG_CREATE_QUERY_HEAP_0001 QueryArgs{};
       QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
       QueryArgs.Count = 4;
