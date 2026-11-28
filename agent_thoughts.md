@@ -138599,3 +138599,33 @@ than counting SIMD padding. Then implement query begin/end/result ownership
 and exact owned/reference statistics before broadening capability claims.
 Remaining root/descriptor/view/resource/residency/barrier/indirect/removal
 contracts and full W2 acceptance remain open.
+
+# W2 authoritative threadgroup metadata prerequisite
+
+17d820e2bc2b extends private compiler bridge7 shader-info PODs with logical
+compute XYZ dimensions directly from CompiledStage. Non-compute dimensions
+remain zero. No SIMD rounding or dispatch-derived inference is used. Size
+and version validation reject previous bridge contracts and truncated info
+structures before a compiled object can be acquired. Dispatch negative tests
+also cover previous bridge5/6 descriptors.
+
+Existing DXBC/DXIL grouped execution controls verify5x3x2, including30-thread
+groups with partial four-lane waves, concurrent PSOs and retained pipelines.
+Singleton DXIL compute and vertex controls verify1x1x1 and0x0x0 respectively.
+Cached whitespace checks caught changed CRLF vertex-check lines; normalized
+only changed spans to LF while preserving unchanged historical bytes.
+
+Compiler selectors9/9, full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence623/623 pass with confirmed
+FeMe CPU Vulkan Device/vendor0x10000. The standalone shim was rebuilt against
+the new header and freshly packaged compiler. v36 verifies587 unique registered
+required OS gates,18 native fixtures, bridge7/artifact14 and complete product
+FL null. WARP KMD and Vulkan advertisements are unchanged. No CTS run,
+driver installation, unrelated process interference or vendor code copying.
+
+The prerequisite does not implement statistics queries. Next implement owned
+pipeline-statistics heap/begin/end/resolve storage, logical invocation counting
+for direct-list compute and indirect dispatch, predication exclusions and
+owned/reference replay/guard/held controls. Then continue compatible cross-queue
+query evidence and remaining W2 root/resource/view/residency/barrier/indirect/
+removal contracts. W2 and its overall closeout task remain open.
