@@ -138629,3 +138629,39 @@ for direct-list compute and indirect dispatch, predication exclusions and
 owned/reference replay/guard/held controls. Then continue compatible cross-queue
 query evidence and remaining W2 root/resource/view/residency/barrier/indirect/
 removal contracts. W2 and its overall closeout task remain open.
+
+# W2 native compute pipeline statistics
+
+fe7c00c4a64a implements retained PIPELINE_STATISTICS slots, same-list begin/end
+validation and complete typed resolves. Compute accounting uses the retained
+pipeline's logical group size and executed direct/count-buffer indirect work,
+not SIMD padding, recording-time arguments or suppressed/zero dispatches.
+All non-compute fields remain zero for the admitted compute-only execution path.
+Completed results can resolve in a later compatible list.
+
+Initial controls exposed two invalid assumptions in the test design: one
+allocator/recorder cannot record simultaneous lists, and the runtime rejects
+Close with outstanding begin/end intervals. Corrected controls use sequential
+recording and same-list intervals; native simultaneous-list tests use distinct
+recorders. These constraints are codified in FeMe instructions.
+
+Stock WARP reports 690/120/390 query invocations although its independent
+shader atomic counter executes exactly420, matching owned execution. FeMe's
+executed-work query counts are420/0/240. Explicit reference expectations
+preserve the measured discrepancy rather than weakening the owned oracle or
+claiming predicated statistics parity. Reference resolves avoid the previously
+identified stock predication discrepancy. Both paths verify complete structures,
+overlapping intervals, guards, unchanged arguments, replay and held lifetime.
+Owned early heap/list/allocator/signature/root/pipeline release is hardening,
+not an application-lifetime guarantee.
+
+Native DDI3/3, adjacent selectors40/40, full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65 and stock-runtime/coexistence627/627 pass.
+Confirmed FeMe CPU Vulkan Device/vendor0x10000 before broad runs. v37 verifies
+591 unique registered required OS gates,18 native fixtures, bridge7/artifact14
+and complete product FL null. WARP KMD and Vulkan advertisements are unchanged;
+no CTS, driver installation, vendor copying or unrelated process interference.
+
+Next add compatible cross-queue timestamp evidence with explicit fence ordering,
+then continue other query classes and remaining root/resource/view/residency/
+barrier/indirect/removal contracts. Graphics counters and W2 closeout remain open.
