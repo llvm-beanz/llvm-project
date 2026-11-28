@@ -138726,3 +138726,23 @@ Next complete the broader payload-size/type and atomic matrix, root/shader
 compatibility and visibility/volatility, sampling/format/resource/residency
 matrix, full legacy barriers/indirect signatures/removal, and other query
 classes. The three committed slices in this continuation do not close W2.
+
+# W2 owned shader binding requirement extraction
+
+The native compute root-compatibility slice needs declaration identities after
+CompiledStage normalizes resources. Rather than duplicate root matching or
+retain an LLVM context, extract owned primitive requirements from the entry
+point and reachable helpers. The existing function-based RootBindingPlan
+checker delegates to the same requirement-based checks. Arrays still require
+one complete visible range, typed resources still require tables, static
+sampler reduction modes must match, and native heap flags remain required.
+
+This independently committed refactor preserves the existing shared root
+tests. Full check-feme passed4435/15 skipped/10 unsupported with the following
+native integration slice still in the worktree. Its additional fixture also
+exercises captured requirements after original shader and pipeline wrappers
+are destroyed. No vendor code or additional LLVM context lifetime was added.
+
+Next commit the bridge8/native root snapshot and pipeline validation separately
+with its acceptance/rejection tests, profile, design and regression evidence.
+W2 remains open beyond finite compute root compatibility.
