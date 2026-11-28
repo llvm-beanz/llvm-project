@@ -1910,6 +1910,13 @@ layer guards remain intact when the selected native view contains one layer.
 Live copies, mappings, nulls, replay and held lifetime reuse the existing
 normalizer; UAV readback covers every subresource, footprint padding and upload
 guard.
+The complete currently mapped 25-format 2D-array UAV matrix also executes
+FP32/FP16 and UNORM loads/stores plus 32-bit scalar/vector integers. Independent
+packed-byte oracles check exact FP32/representable-FP16 encodings and UNORM
+clamping/nearest-even midpoint conversion. Separate numeric oracles check
+decoded loads, missing/OOB default channels and null zeros. Descriptor updates,
+selected mip/layers, replay and held teardown reuse the same full-readback
+controls. This does not complete optional or cross-dimensional format coverage.
 Owned CPU/shader-visible sampler heaps now use checked
 heap-type-specific creation/copy paths and shared canonical state validation.
 Native inactive anisotropy/comparison fields normalize before validation.
@@ -1936,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v29
+implementation log and v30
 inventory.
 
 Recorded commands retain immutable binding identities separately from prepared

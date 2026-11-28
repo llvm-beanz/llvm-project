@@ -1,5 +1,13 @@
 # Vulkan CTS status
 
+## Native WARP mapped-UAV-format regression scope, not CTS
+
+All 25 mapped typed formats now execute native 2D-array UAV controls. Forty-eight
+new FP32/FP16/UNORM/32-bit integer gates pass; full FeMe passes 4434 tests
+(15 skipped, 10 unsupported), callbacks 65 and stock-runtime/coexistence 587
+with confirmed FeMe ICD identity. Shared runtime, bridge6/artifact14 and Vulkan
+advertisements are unchanged. No CTS or complete format/sampling/W2 claim.
+
 ## Native WARP cube regression scope, not CTS
 
 Eight cube/cube-array controls cover all six face orientations at point/linear

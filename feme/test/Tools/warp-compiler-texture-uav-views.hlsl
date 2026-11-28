@@ -9,6 +9,8 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.volume.dxil -o %t.volume.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -Fo %t.signed.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.signed.dxil -o %t.signed.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -Fo %t.float.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float.dxil -o %t.float.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DONE_DIMENSION=1 -Fo %t.1d-array.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.1d-array.dxil -o %t.1d-array.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.1d.dxil %s
@@ -27,6 +29,8 @@ RWTexture1DArray<uint4> input[2] : register(u3, space7);
 #endif
 #elif defined(SCALAR_VIEW)
 RWTexture2D<uint4> input[2] : register(u3, space7);
+#elif defined(FLOATING_IMAGE)
+RWTexture2DArray<float4> input[2] : register(u3, space7);
 #elif defined(SIGNED_INTEGER)
 RWTexture2DArray<int4> input[2] : register(u3, space7);
 #else
@@ -57,7 +61,11 @@ void main(uint3 id : SV_DispatchThreadID) {
   uint3 coordinate = uint3(id.x, 0, id.x >> 1);
   uint3 outOfBounds = uint3(99, 0, 0);
 #endif
-#ifdef SIGNED_INTEGER
+#ifdef FLOATING_IMAGE
+  input[index][coordinate] = float4(
+      0.25 + 0.125 * id.x, -0.25 - 0.125 * id.x,
+      1.5 + 0.125 * id.x, 0.75 - 0.125 * id.x);
+#elif defined(SIGNED_INTEGER)
   input[index][coordinate] =
       int4(-70000 + int(id.x), 70000 + int(id.x),
            -129 - int(id.x), 129 + int(id.x));
@@ -66,7 +74,12 @@ void main(uint3 id : SV_DispatchThreadID) {
       uint4(256 + id.x, 65536 + id.x, 0xffffffff - id.x, 17 + id.x);
 #endif
   input[index][outOfBounds] = uint4(777, 777, 777, 777);
+#ifdef FLOATING_IMAGE
+  float4 loaded = input[index][coordinate] + input[index][outOfBounds];
+  uint4 value = asuint(int4(loaded * 256));
+#else
   uint4 value = input[index][coordinate] + input[index][outOfBounds];
+#endif
 #ifdef VOLUME
   input[index][uint3(id.x, 0, 2)] = uint4(777, 777, 777, 777);
   value += input[index][uint3(id.x, 0, 2)];

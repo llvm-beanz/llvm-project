@@ -840,6 +840,31 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Complete currently mapped texture-UAV format execution
+
+The remaining twelve mapped formats now have original-DXIL owned/reference
+normal and held controls: seven FP32/FP16/UNORM formats and five 32-bit integer
+scalar/vector formats. Together with the preceding integer controls, every
+currently mapped typed format (25 total) executes 2D-array UAV loads/stores.
+
+Independent byte oracles encode exact FP32 and representable FP16 payloads,
+UNORM clamping/nearest-even midpoint conversion, and preserved 32-bit integers.
+Separate numeric readback oracles check decoded loads, signed results,
+missing/OOB defaults and null zeros. Selected mip/layers, post-record descriptor
+copies, replay, held lifetime, every subresource/footprint guard and unchanged
+uploads reuse the existing harness. The signed oracle avoids a 32-bit
+left-shift overflow when calculating the destination range.
+
+Validation: new format selectors **48/48**, original-DXIL/AOT fixture **1/1**,
+full FeMe **4434** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, stock-runtime/coexistence **587/587**, with confirmed FeMe ICD
+identity and refreshed application-local compiler. Inventory **v30** verifies
+**551** unique existing required OS gates and **18** native fixtures. Bridge
+**6**/artifact **14** and null complete product FL remain unchanged. No shared
+runtime, Vulkan advertisement or CTS changes. Other optional formats, the
+full cross-dimensional/sampling/plane/MSAA matrix and general W2 contracts
+remain open.
+
 #### Native cube and cube-array sampler execution
 
 Eight owned/reference normal and held controls execute original FP32

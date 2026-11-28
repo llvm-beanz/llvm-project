@@ -976,27 +976,49 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                       Dimension == TextureViewDimension::Texture1DArray;
   bool ScalarView = Dimension == TextureViewDimension::Texture1D ||
                     Dimension == TextureViewDimension::Texture2D;
+  bool Normalized =
+      Narrow == DXGI_FORMAT_R8_UNORM || Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
+  bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
+              Narrow == DXGI_FORMAT_R16G16B16A16_FLOAT;
+  bool Floating = Normalized || Half || Narrow == DXGI_FORMAT_R32_FLOAT ||
+                  Narrow == DXGI_FORMAT_R32G32_FLOAT ||
+                  Narrow == DXGI_FORMAT_R32G32B32A32_FLOAT;
   bool Signed =
       Narrow == DXGI_FORMAT_R8_SINT || Narrow == DXGI_FORMAT_R8G8_SINT ||
       Narrow == DXGI_FORMAT_R16G16_SINT || Narrow == DXGI_FORMAT_R16_SINT ||
       Narrow == DXGI_FORMAT_R8G8B8A8_SINT ||
-      Narrow == DXGI_FORMAT_R16G16B16A16_SINT;
-  UINT ComponentBytes = Narrow == DXGI_FORMAT_UNKNOWN ? 4
-                        : Narrow == DXGI_FORMAT_R8_UINT ||
+      Narrow == DXGI_FORMAT_R16G16B16A16_SINT ||
+      Narrow == DXGI_FORMAT_R32_SINT || Narrow == DXGI_FORMAT_R32G32_SINT ||
+      Narrow == DXGI_FORMAT_R32G32B32A32_SINT;
+  UINT ComponentBytes = Normalized || Narrow == DXGI_FORMAT_R8_UINT ||
                                 Narrow == DXGI_FORMAT_R8G8_UINT ||
                                 Narrow == DXGI_FORMAT_R8G8_SINT ||
                                 Narrow == DXGI_FORMAT_R8_SINT ||
                                 Narrow == DXGI_FORMAT_R8G8B8A8_UINT ||
                                 Narrow == DXGI_FORMAT_R8G8B8A8_SINT
                             ? 1
-                            : 2;
+                        : Half || Narrow == DXGI_FORMAT_R16_UINT ||
+                                Narrow == DXGI_FORMAT_R16_SINT ||
+                                Narrow == DXGI_FORMAT_R16G16_UINT ||
+                                Narrow == DXGI_FORMAT_R16G16_SINT ||
+                                Narrow == DXGI_FORMAT_R16G16B16A16_UINT ||
+                                Narrow == DXGI_FORMAT_R16G16B16A16_SINT
+                            ? 2
+                            : 4;
   UINT Components =
       Narrow == DXGI_FORMAT_R8_UINT || Narrow == DXGI_FORMAT_R8_SINT ||
-              Narrow == DXGI_FORMAT_R16_UINT || Narrow == DXGI_FORMAT_R16_SINT
+              Narrow == DXGI_FORMAT_R16_UINT ||
+              Narrow == DXGI_FORMAT_R16_SINT ||
+              Narrow == DXGI_FORMAT_R8_UNORM ||
+              Narrow == DXGI_FORMAT_R16_FLOAT ||
+              Narrow == DXGI_FORMAT_R32_UINT ||
+              Narrow == DXGI_FORMAT_R32_SINT || Narrow == DXGI_FORMAT_R32_FLOAT
           ? 1
           : 4;
   if (Narrow == DXGI_FORMAT_R8G8_UINT || Narrow == DXGI_FORMAT_R8G8_SINT ||
-      Narrow == DXGI_FORMAT_R16G16_UINT || Narrow == DXGI_FORMAT_R16G16_SINT)
+      Narrow == DXGI_FORMAT_R16G16_UINT || Narrow == DXGI_FORMAT_R16G16_SINT ||
+      Narrow == DXGI_FORMAT_R32G32_UINT || Narrow == DXGI_FORMAT_R32G32_SINT ||
+      Narrow == DXGI_FORMAT_R32G32_FLOAT)
     Components = 2;
   UINT TexelBytes = Components * ComponentBytes;
   auto PackTexel = [&](unsigned char *Destination,
@@ -1007,10 +1029,32 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
   auto StoredTexel = [&](UINT Thread) {
     std::array<UINT, 4> Texel{256 + Thread, 65536 + Thread, UINT_MAX - Thread,
                               17 + Thread};
+    if (Floating) {
+      std::array<INT, 4> Ticks{2 + INT(Thread), -2 - INT(Thread),
+                               12 + INT(Thread), 6 - INT(Thread)};
+      constexpr UINT HalfBits[4][4] = {{0x3400, 0xb400, 0x3e00, 0x3a00},
+                                       {0x3600, 0xb600, 0x3e80, 0x3900},
+                                       {0x3800, 0xb800, 0x3f00, 0x3800},
+                                       {0x3900, 0xb900, 0x3f80, 0x3600}};
+      for (UINT C = 0; C < 4; ++C)
+        if (Normalized) {
+          UINT Numerator = std::clamp(Ticks[C], 0, 8) * 255;
+          Texel[C] = (Numerator + 4) / 8;
+          if (Numerator % 8 == 4 && Texel[C] % 2)
+            --Texel[C];
+        } else if (Half)
+          Texel[C] = HalfBits[Thread][C];
+        else {
+          float Value = Ticks[C] / 8.0f;
+          std::memcpy(&Texel[C], &Value, sizeof(Value));
+        }
+      return Texel;
+    }
     if (Signed) {
       std::array<INT, 4> Values{-70000 + INT(Thread), 70000 + INT(Thread),
                                 -129 - INT(Thread), 129 + INT(Thread)};
-      INT Maximum = (1 << (ComponentBytes * 8 - 1)) - 1;
+      INT Maximum =
+          ComponentBytes == 4 ? INT_MAX : (1 << (ComponentBytes * 8 - 1)) - 1;
       for (UINT C = 0; C < 4; ++C)
         Texel[C] =
             static_cast<UINT>(std::clamp(Values[C], -Maximum - 1, Maximum));
@@ -1116,6 +1160,15 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
             for (UINT C = 0; C < Texel.size(); ++C)
               Texel[C] = I * 1000 + Mip * 100 + (Layer + Z) * 40 + Y * 10 + X +
                          C * 10000;
+            if (Floating && !Normalized)
+              for (UINT C = 0; C < Texel.size(); ++C)
+                if (Half)
+                  Texel[C] = 0x3000 + I * 0x400 + Mip * 0x40 + Layer * 0x10 +
+                             Y * 8 + X + C * 0x100;
+                else {
+                  float Value = static_cast<float>(Texel[C]);
+                  std::memcpy(&Texel[C], &Value, sizeof(Value));
+                }
             auto Offset = Layout.Offset +
                           (UINT64(Z) * Layout.Footprint.Height + Y) *
                               Layout.Footprint.RowPitch +
@@ -1124,11 +1177,11 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
               return report("Texture-view upload span overlaps output seed",
                             E_FAIL);
             if (Sampling) {
-              std::array<float, 4> Floating{};
-              for (UINT C = 0; C < Floating.size(); ++C)
-                Floating[C] = static_cast<float>(Texel[C]);
-              std::memcpy(Data.data() + Offset, Floating.data(),
-                          sizeof(Floating));
+              std::array<float, 4> FloatingTexel{};
+              for (UINT C = 0; C < FloatingTexel.size(); ++C)
+                FloatingTexel[C] = static_cast<float>(Texel[C]);
+              std::memcpy(Data.data() + Offset, FloatingTexel.data(),
+                          sizeof(FloatingTexel));
             } else
               PackTexel(Data.data() + Offset, Texel);
           }
@@ -1522,15 +1575,24 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
       UINT Base = Index * 1000 + 100 + Slice * 40 + Thread;
       if (TextureUAV) {
         auto Texel = StoredTexel(Thread);
+        if (Floating) {
+          std::array<INT, 4> Ticks{2 + INT(Thread), -2 - INT(Thread),
+                                   12 + INT(Thread), 6 - INT(Thread)};
+          for (UINT C = 0; C < Components; ++C)
+            Texel[C] = Normalized ? (Texel[C] == 255 ? 256 : Texel[C])
+                                  : static_cast<UINT>(Ticks[C] * 32);
+        }
         for (UINT C = Components; C < 4; ++C)
-          Texel[C] = C == 3 ? 1 : 0;
+          Texel[C] = C == 3 ? (Floating ? 256 : 1) : 0;
         for (UINT C = 0; C < 4; ++C)
           Expected[1 + Thread * 8 + C] =
               (Null && !Index) || (SingleLayer && !ScalarView && Thread >= 2)
                   ? 0
                   : Texel[C] + (Volume ? 777 : 0);
         if (Components < 4)
-          Expected[1 + Thread * 8 + 3] = Null && !Index ? 0 : 2;
+          Expected[1 + Thread * 8 + 3] = Null && !Index ? 0
+                                         : Floating     ? 512
+                                                        : 2;
       } else if (Cube) {
         UINT FirstFace =
             (CubeArray ? 6 + (Thread / 4) * 6 : 0) + 2 * (Thread % 3);
@@ -3258,7 +3320,19 @@ int wmain(int Argc, wchar_t **Argv) {
                    {L"uint8x2", DXGI_FORMAT_R8G8_UINT},
                    {L"sint8x2", DXGI_FORMAT_R8G8_SINT},
                    {L"uint16x2", DXGI_FORMAT_R16G16_UINT},
-                   {L"sint16x2", DXGI_FORMAT_R16G16_SINT}};
+                   {L"sint16x2", DXGI_FORMAT_R16G16_SINT},
+                   {L"uint32", DXGI_FORMAT_R32_UINT},
+                   {L"sint32", DXGI_FORMAT_R32_SINT},
+                   {L"uint32x2", DXGI_FORMAT_R32G32_UINT},
+                   {L"sint32x2", DXGI_FORMAT_R32G32_SINT},
+                   {L"sint32x4", DXGI_FORMAT_R32G32B32A32_SINT},
+                   {L"float32", DXGI_FORMAT_R32_FLOAT},
+                   {L"float32x2", DXGI_FORMAT_R32G32_FLOAT},
+                   {L"float32x4", DXGI_FORMAT_R32G32B32A32_FLOAT},
+                   {L"float16", DXGI_FORMAT_R16_FLOAT},
+                   {L"float16x4", DXGI_FORMAT_R16G16B16A16_FLOAT},
+                   {L"unorm8", DXGI_FORMAT_R8_UNORM},
+                   {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM}};
     for (const auto &Format : Formats)
       if (!std::wcscmp(Argv[3], Format.Name))
         NarrowFormat = Format.Format;
