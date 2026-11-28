@@ -1943,8 +1943,18 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v35
+implementation log and v36
 inventory.
+
+The current private compiler boundary is bridge 7/artifact ABI 14. Shader-info
+PODs additionally export logical compute threadgroup XYZ dimensions directly
+from CompiledStage, without wave-size rounding; non-compute stages report
+zero dimensions. Older bridge versions and truncated shader-info structures
+are rejected before acquiring compiled objects. DXBC/DXIL grouped controls
+validate 5x3x2 dimensions despite four-lane waves, while singleton compute
+and vertex controls validate their distinct metadata. This supplies statistics
+query metadata, not implemented pipeline-statistics execution. Earlier bridge
+numbers in the incremental descriptions above identify historical introductions.
 
 Native timestamp query heaps own checked slot storage separately from runtime
 private memory. Recording and submission snapshots each retain it; releasing

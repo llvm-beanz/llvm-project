@@ -1,5 +1,14 @@
 # Vulkan CTS status
 
+## Native WARP threadgroup-metadata regression scope, not CTS
+
+Bridge7 exports logical compute dimensions, including 30-thread groups with
+four-lane waves, and rejects older/truncated descriptors. Compiler selectors
+pass 9 tests; full FeMe passes 4434 (15 skipped, 10 unsupported), callbacks 65
+and stock-runtime/coexistence 623 with confirmed FeMe ICD identity.
+Artifact14, WARP KMD and Vulkan advertisements are unchanged. Pipeline
+statistics remain unimplemented; no CTS or W2 closeout claim.
+
 ## Native WARP copy-timestamp regression scope, not CTS
 
 Four new owned/reference copy controls pass public timestamp support,

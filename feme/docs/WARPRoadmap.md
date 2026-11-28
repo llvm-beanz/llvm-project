@@ -74,7 +74,7 @@ the existing masked image-store helpers rather than reaching SIMD unlowered.
 Shared DXIL image/sampler bindings now use independent checked heap prefixes,
 qualified SRV/UAV image identity and artifact ABI 14. Native CPU JIT/scalar/AOT
 controls distinguish image namespaces and sampler arrays. Private Windows
-bridge 6 now prepares checked borrowed image views and finite sampler arrays,
+bridge 7 now prepares checked borrowed image views and finite sampler arrays,
 with copied mip layouts, SRV load mappings and explicit native-heap rejection.
 Owned finite texture SRV/UAV and sampler-table preparation reuse this bridge;
 static sampler state is copied through root, recording and submission ownership.
@@ -102,7 +102,10 @@ null modes, guards, replay and held teardown pass; direct/compute controls also
 prove predicate snapshot and suppression behavior. Immediate-write-only bundles
 snapshot into direct parents without resetting predication. Other stateful
 bundle operations remain unsupported; this does not implement graphics bundles.
-The generated v35 inventory
+The compiler bridge also exports authoritative logical compute threadgroup
+dimensions, including partial SIMD waves, as a prerequisite for statistics
+queries. Pipeline-statistics execution itself remains open.
+The generated v36 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -140,7 +143,7 @@ not a device or runtime.
 
 W2 remaining work is tracked without deeper milestone nesting:
 
-The shared typed-buffer runtime and Windows bridge 6 execute descriptor-backed
+The shared typed-buffer runtime and Windows bridge 7 execute descriptor-backed
 typed SRV component mappings (artifact ABI 14), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing
 decoders with exact physical element geometry. All 25 mapped formats execute

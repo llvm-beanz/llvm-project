@@ -189,8 +189,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
 void main() {}
 #endif
 
-// CHECK: native stage=5 wave=4 artifact={{[1-9][0-9]*}}
-// CHECK-NEXT: native stage=5 wave=4 artifact={{[1-9][0-9]*}}
+// CHECK: native stage=5 wave=4 artifact={{[1-9][0-9]*}} group=1,1,1
+// CHECK-NEXT: native stage=5 wave=4 artifact={{[1-9][0-9]*}} group=1,1,1
 // CHECK-NEXT: compiled and released twice
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS

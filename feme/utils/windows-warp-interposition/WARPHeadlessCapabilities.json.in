@@ -9,7 +9,8 @@
     "command_list": "D3D12DDI_COMMAND_LIST_FUNCS_3D_0062",
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
-  "compiler_bridge_version": 6,
+  "compiler_bridge_version": 7,
+  "compute_group_metadata": "authoritative logical XYZ dimensions from CompiledStage; no SIMD rounding, zero for non-compute stages",
   "artifact_abi_version": 14,
   "input_profiles": ["released SM 5.1", "released SM 6.0"],
   "shader_scope": ["application compute subset", "initialization vertex only"],

@@ -419,6 +419,11 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   Output.Stage = static_cast<std::uint32_t>(Object->Stage->getStage());
   Output.WaveSize = Object->Stage->getWaveSize();
   Output.HasNativeEntry = 1;
+  if (Object->Stage->getStage() == feme::ShaderStage::Compute) {
+    auto GroupSize = Object->Stage->getGroupSize();
+    for (unsigned I = 0; I != 3; ++I)
+      Output.GroupSize[I] = GroupSize[I];
+  }
   *Info = Output;
   *Compiled = Object;
   return 0;

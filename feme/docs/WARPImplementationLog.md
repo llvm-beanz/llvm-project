@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Authoritative compute threadgroup metadata
+
+Private compiler bridge **7** extends shader-info PODs with logical XYZ group
+dimensions obtained from CompiledStage. Compute metadata is not rounded to
+the four-lane wave size; non-compute stages report zero dimensions. Strict
+size/version validation rejects older bridges and truncated shader-info
+structures before compilation acquires an object. Dispatch compatibility
+tests also reject bridge 5/6 descriptors.
+
+Existing DXBC/DXIL grouped controls now verify 5x3x2 metadata, exercising
+30-thread groups with partial four-lane waves and retained/concurrent pipelines.
+Singleton DXIL compute and DXBC vertex controls check 1x1x1 and zero metadata,
+respectively. Historical CRLF test spans were preserved while changed checks
+use LF. This is an authoritative prerequisite for compute pipeline statistics;
+statistics query execution remains open.
+
+Validation: compiler selectors **9/9**, full FeMe **4434** passed / **15**
+skipped / **10** unsupported, callbacks **65/65**, stock-runtime/coexistence
+**623/623**, with confirmed FeMe ICD identity. Inventory **v36** verifies
+**587** unique registered required OS gates and **18** existing native fixtures.
+Artifact ABI **14**, WARP KMD, Vulkan advertisements and null complete product
+FL are unchanged. The application-local shim was rebuilt against bridge 7 and
+its freshly packaged compiler.
+
 #### Null predication validation
 
 Native SetPredication now rejects a null resource unless offset is zero and

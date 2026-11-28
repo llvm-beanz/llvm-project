@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 6;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 7;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
 inline constexpr std::uint32_t FeMeWarpDefaultComponentMapping = 0x1688;
@@ -42,6 +42,8 @@ struct FeMeWarpCompiledShaderInfo {
   std::uint32_t Stage = 0;
   std::uint32_t WaveSize = 0;
   std::uint32_t HasNativeEntry = 0;
+  /// Logical compute dimensions, without SIMD padding; zero for other stages.
+  std::uint32_t GroupSize[3] = {};
 };
 
 /// Normalized vertex-only pipeline with no attachment or fragment stage.

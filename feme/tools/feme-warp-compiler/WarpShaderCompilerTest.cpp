@@ -13,6 +13,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -30,7 +31,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   auto Compile = DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
-  for (auto Version : {1u, 2u, 3u, 4u, 5u}) {
+  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u}) {
     auto OldInfo = Info;
     OldInfo.BridgeVersion = Version;
     if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
@@ -38,10 +39,22 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
         Shader)
       return false;
   }
+  auto ShortInfo = Info;
+  ShortInfo.Size = offsetof(FeMeWarpCompiledShaderInfo, GroupSize);
+  if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()), &Shader,
+              &ShortInfo) >= 0 ||
+      Shader)
+    return false;
   if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()), &Shader,
               &Info) ||
       FeMeWarpCreateComputePipeline(Shader, &Pipeline))
     return false;
+  if (Info.GroupSize[0] != 5 || Info.GroupSize[1] != 3 ||
+      Info.GroupSize[2] != 2) {
+    FeMeWarpDestroyCompiledShader(Shader);
+    FeMeWarpDestroyComputePipeline(Pipeline);
+    return false;
+  }
   FeMeWarpDestroyCompiledShader(Shader);
   std::vector<std::uint32_t> Words(196, 0x5a5a5a5a);
   for (unsigned I = 0; I != 180; ++I)
@@ -78,6 +91,10 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Bad.Version = 3;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 4;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 5;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 6;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -306,8 +323,9 @@ int main(int Argc, char **Argv) {
                    static_cast<unsigned>(Result));
       return 1;
     }
-    std::printf("native stage=%u wave=%u artifact=%u\n", Info.Stage,
-                Info.WaveSize, Info.ArtifactVersion);
+    std::printf("native stage=%u wave=%u artifact=%u group=%u,%u,%u\n",
+                Info.Stage, Info.WaveSize, Info.ArtifactVersion,
+                Info.GroupSize[0], Info.GroupSize[1], Info.GroupSize[2]);
     void *Pipeline = nullptr;
     FeMeWarpVertexPipelineDesc Desc;
     Result = FeMeWarpCreateVertexPipeline(Compiled, &Desc, &Pipeline);

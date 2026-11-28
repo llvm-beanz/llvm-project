@@ -1,5 +1,11 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Bridge7 exports unrounded logical compute threadgroup dimensions; compiler
+selectors9, full FeMe4434 (15 skipped, 10 unsupported), callbacks65 and
+stock-runtime/coexistence623 pass with confirmed FeMe ICD identity.
+Artifact14, WARP KMD and Vulkan advertisements are unchanged. Pipeline
+statistics remain open; no CTS or W2 closeout claim.
+
 Native copy timestamps pass four new owned/reference gates, 20 timestamp/
 snapshot controls, 4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks
 and 623 stock-runtime/coexistence gates with confirmed FeMe ICD identity.
