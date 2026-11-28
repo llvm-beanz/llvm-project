@@ -33,10 +33,11 @@ struct WarpUserModeContext {
   UINT32 CommandBufferSize = 0;
 };
 
-/// Live CPU descriptor metadata admitted by the pageable-object callbacks.
-struct WarpDescriptorHeapRegistration {
-  WarpDescriptorHeapRegistration *Next = nullptr;
+/// Live CPU metadata admitted by the pageable-object callbacks.
+struct WarpCpuPageableRegistration {
+  WarpCpuPageableRegistration *Next = nullptr;
   void *Handle = nullptr;
+  D3D12DDI_HANDLETYPE Type = D3D12DDI_HT_DESCRIPTOR_HEAP;
 };
 
 /// Runtime-owned private device storage and its retained KMD objects.
@@ -64,8 +65,8 @@ struct WarpDeviceState {
   std::atomic<SIZE_T> LiveResources{0};
   SRWLOCK ResourceLock = SRWLOCK_INIT;
   void *ResourceList = nullptr;
-  SRWLOCK DescriptorLock = SRWLOCK_INIT;
-  WarpDescriptorHeapRegistration *DescriptorList = nullptr;
+  SRWLOCK CpuPageableLock = SRWLOCK_INIT;
+  WarpCpuPageableRegistration *CpuPageableList = nullptr;
   std::atomic<SIZE_T> LiveRootSignatures{0};
   std::atomic<SIZE_T> LiveNullShaders{0};
   std::atomic<SIZE_T> LiveCompiledShaders{0};

@@ -1,5 +1,14 @@
 # Vulkan CTS status
 
+## Native WARP timestamp regression scope, not CTS
+
+Eight direct/compute timestamp controls pass alongside 4434 full FeMe tests
+(15 skipped, 10 unsupported), 65 callbacks and 595 stock-runtime/coexistence
+gates with confirmed FeMe ICD identity. Stock WARP reference resolves disable
+predication to avoid its public-contract deviation; only owned controls stress
+early query-heap release. WARP KMD, bridge6/artifact14 and Vulkan advertisements
+are unchanged. No CTS run, complete query support or W2 closeout is claimed.
+
 ## Native WARP mapped-UAV-format regression scope, not CTS
 
 All 25 mapped typed formats now execute native 2D-array UAV controls. Forty-eight

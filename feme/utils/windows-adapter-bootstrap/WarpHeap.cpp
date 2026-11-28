@@ -697,12 +697,14 @@ HRESULT validateObjects(WarpDeviceState *Owner, UINT Count,
   if (!Owner || (Count && !Objects))
     return E_INVALIDARG;
   for (UINT I = 0; I < Count; ++I) {
-    if (Objects[I].Type == D3D12DDI_HT_DESCRIPTOR_HEAP) {
+    if (Objects[I].Type == D3D12DDI_HT_DESCRIPTOR_HEAP ||
+        Objects[I].Type == D3D12DDI_HT_QUERY_HEAP) {
       bool Found = false;
-      AcquireSRWLockShared(&Owner->DescriptorLock);
-      for (auto *Entry = Owner->DescriptorList; Entry; Entry = Entry->Next)
-        Found |= Entry->Handle == Objects[I].Handle;
-      ReleaseSRWLockShared(&Owner->DescriptorLock);
+      AcquireSRWLockShared(&Owner->CpuPageableLock);
+      for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+        Found |= Entry->Handle == Objects[I].Handle &&
+                 Entry->Type == Objects[I].Type;
+      ReleaseSRWLockShared(&Owner->CpuPageableLock);
       if (!Found)
         return E_INVALIDARG;
       continue;
@@ -731,7 +733,7 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
   UINT HeapCount = 0;
   for (UINT I = 0; I < Args->NumObjects; ++I)
     HeapCount += Args->pObjects[I].Type == D3D12DDI_HT_HEAP;
-  // Descriptor heaps are live CPU metadata, not KMD allocations.
+  // CPU metadata has no KMD allocation to page.
   if (!HeapCount) {
     Args->WaitMask = 0;
     Args->pPagingFenceValue[0] = 0;

@@ -1,5 +1,12 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native WARP timestamp controls pass eight new gates, 4434 full FeMe tests
+(15 skipped, 10 unsupported), 65 callbacks and 595 stock-runtime/coexistence
+gates with confirmed FeMe ICD identity. Reference resolves disable predication
+to avoid a stock WARP deviation; early heap release is owned-only hardening.
+WARP KMD, bridge6/artifact14 and Vulkan advertisements are unchanged. No CTS
+or complete query/W2 claim.
+
 The native mapped-UAV-format matrix passes 48 new gates, 4434 full FeMe tests
 (15 skipped, 10 unsupported), 65 callbacks and 587 stock-runtime/coexistence
 gates with confirmed FeMe ICD identity. Shared runtime, bridge6/artifact14 and

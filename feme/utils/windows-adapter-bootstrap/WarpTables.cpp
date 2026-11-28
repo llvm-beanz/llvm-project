@@ -663,6 +663,130 @@ void releaseEpoch(PoolEpoch *Epoch) {
     delete Epoch;
 }
 
+struct TimestampSlot {
+  UINT64 Value = 0;
+  bool Initialized = false;
+};
+
+/// Recorded commands retain storage independently of runtime private memory.
+struct TimestampData {
+  std::atomic<UINT> References{1};
+  SRWLOCK Lock = SRWLOCK_INIT;
+  UINT Count = 0;
+  bool CopyQueue = false;
+  std::unique_ptr<TimestampSlot[]> Slots;
+};
+
+void releaseTimestamps(TimestampData *Data) {
+  if (Data && --Data->References == 0)
+    delete Data;
+}
+
+struct QueryHeap {
+  feme::probe::WarpCpuPageableRegistration Registration;
+  TimestampData *Data;
+};
+
+HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
+  if (!Args || !Args->Count || Args->NodeMask != 1)
+    return E_INVALIDARG;
+  if constexpr (sizeof(SIZE_T) <= sizeof(UINT))
+    if (Args->Count >
+        std::numeric_limits<SIZE_T>::max() / sizeof(TimestampSlot))
+      return E_OUTOFMEMORY;
+  return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
+                 Args->Type ==
+                     D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP
+             ? S_OK
+             : E_NOTIMPL;
+}
+
+SIZE_T APIENTRY queryHeapSize(D3D12DDI_HDEVICE Device,
+                              const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
+  HRESULT Result = validateQueryHeap(Args);
+  if (FAILED(Result)) {
+    reportError(Device, Result);
+    return 0;
+  }
+  return sizeof(QueryHeap);
+}
+
+HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
+                                 const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args,
+                                 D3D12DDI_HQUERYHEAP Handle) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  HRESULT Result = validateQueryHeap(Args);
+  if (FAILED(Result))
+    return Result;
+  if (!Owner || !Handle.pDrvPrivate)
+    return E_INVALIDARG;
+  auto *Data = new (std::nothrow) TimestampData;
+  if (!Data)
+    return E_OUTOFMEMORY;
+  Data->Slots.reset(new (std::nothrow) TimestampSlot[Args->Count]);
+  if (!Data->Slots) {
+    delete Data;
+    return E_OUTOFMEMORY;
+  }
+  Data->Count = Args->Count;
+  Data->CopyQueue =
+      Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+    if (Entry->Handle == Handle.pDrvPrivate) {
+      ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+      delete Data;
+      return E_INVALIDARG;
+    }
+  auto *Heap = new (Handle.pDrvPrivate) QueryHeap{
+      {Owner->CpuPageableList, Handle.pDrvPrivate, D3D12DDI_HT_QUERY_HEAP},
+      Data};
+  Owner->CpuPageableList = &Heap->Registration;
+  ++Owner->LiveImmutableStates;
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+  return S_OK;
+}
+
+void APIENTRY destroyQueryHeap(D3D12DDI_HDEVICE Device,
+                               D3D12DDI_HQUERYHEAP Handle) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  auto **Entry = &Owner->CpuPageableList;
+  while (*Entry && ((*Entry)->Handle != Handle.pDrvPrivate ||
+                    (*Entry)->Type != D3D12DDI_HT_QUERY_HEAP))
+    Entry = &(*Entry)->Next;
+  if (!*Entry) {
+    ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  auto *Heap = static_cast<QueryHeap *>((*Entry)->Handle);
+  *Entry = (*Entry)->Next;
+  --Owner->LiveImmutableStates;
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+  releaseTimestamps(Heap->Data);
+  Heap->~QueryHeap();
+}
+
+TimestampData *retainTimestamps(feme::probe::WarpDeviceState *Owner,
+                                D3D12DDI_HQUERYHEAP Handle) {
+  TimestampData *Data = nullptr;
+  AcquireSRWLockShared(&Owner->CpuPageableLock);
+  for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+    if (Entry->Handle == Handle.pDrvPrivate &&
+        Entry->Type == D3D12DDI_HT_QUERY_HEAP) {
+      Data = static_cast<QueryHeap *>(Entry->Handle)->Data;
+      ++Data->References;
+      break;
+    }
+  ReleaseSRWLockShared(&Owner->CpuPageableLock);
+  return Data;
+}
+
 struct CommandPool {
   feme::probe::WarpDeviceState *Owner;
   std::vector<UINT8> Bytes;
@@ -743,7 +867,7 @@ struct DescriptorHeap {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 Desc;
   std::unique_ptr<DescriptorSlot[]> Slots;
-  feme::probe::WarpDescriptorHeapRegistration Registration{};
+  feme::probe::WarpCpuPageableRegistration Registration{};
 };
 
 SRWLOCK DescriptorLock = SRWLOCK_INIT;
@@ -850,10 +974,10 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
   auto *State = new (Heap.pDrvPrivate)
       DescriptorHeap{DescriptorHeaps, Owner, *Args, std::move(Slots)};
   DescriptorHeaps = State;
-  AcquireSRWLockExclusive(&Owner->DescriptorLock);
-  State->Registration = {Owner->DescriptorList, Heap.pDrvPrivate};
-  Owner->DescriptorList = &State->Registration;
-  ReleaseSRWLockExclusive(&Owner->DescriptorLock);
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate};
+  Owner->CpuPageableList = &State->Registration;
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
   ++Owner->LiveImmutableStates;
   return S_OK;
 }
@@ -869,12 +993,12 @@ void APIENTRY destroyDescriptorHeap(D3D12DDI_HDEVICE Device,
   }
   auto *State = *Entry;
   *Entry = State->Next;
-  AcquireSRWLockExclusive(&Owner->DescriptorLock);
-  auto **Registration = &Owner->DescriptorList;
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  auto **Registration = &Owner->CpuPageableList;
   while (*Registration != &State->Registration)
     Registration = &(*Registration)->Next;
   *Registration = State->Registration.Next;
-  ReleaseSRWLockExclusive(&Owner->DescriptorLock);
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
   State->~DescriptorHeap();
   --Owner->LiveImmutableStates;
 }
@@ -1486,7 +1610,9 @@ struct RecordedCommand {
     Dispatch,
     IndirectDispatch,
     Copy,
-    Barrier
+    Barrier,
+    Timestamp,
+    ResolveTimestamps
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -1513,10 +1639,14 @@ struct RecordedCommand {
   UINT MaxCommandCount = 0;
   UINT ByteStride = 0;
   PredicationState Predicate{};
+  TimestampData *Timestamps = nullptr;
+  UINT FirstQuery = 0;
+  UINT QueryCount = 0;
 
   ~RecordedCommand() {
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
+    releaseTimestamps(Timestamps);
   }
 };
 
@@ -2328,6 +2458,83 @@ void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
   State->append(Command);
 }
 
+std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
+                                              D3D12DDI_HQUERYHEAP Heap,
+                                              D3D12DDI_QUERY_TYPE Type,
+                                              UINT First, UINT Count,
+                                              HRESULT &Result) {
+  auto *Data = retainTimestamps(State->Owner, Heap);
+  if (!Data) {
+    Result = E_INVALIDARG;
+    return nullptr;
+  }
+  if (Type != D3D12DDI_QUERY_TYPE_TIMESTAMP || First > Data->Count ||
+      Count > Data->Count - First ||
+      Data->CopyQueue != (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY)) {
+    releaseTimestamps(Data);
+    Result = E_INVALIDARG;
+    return nullptr;
+  }
+  std::unique_ptr<RecordedCommand> Command(new (std::nothrow) RecordedCommand);
+  if (!Command) {
+    releaseTimestamps(Data);
+    Result = E_OUTOFMEMORY;
+    return nullptr;
+  }
+  Command->Timestamps = Data;
+  Command->FirstQuery = First;
+  Command->QueryCount = Count;
+  Result = S_OK;
+  return Command;
+}
+
+void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP,
+                         D3D12DDI_QUERY_TYPE Type, UINT) {
+  if (recordingList(List))
+    reportObjectError(List, Type == D3D12DDI_QUERY_TYPE_TIMESTAMP ? E_INVALIDARG
+                                                                  : E_NOTIMPL);
+}
+
+void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
+                       D3D12DDI_QUERY_TYPE Type, UINT Index) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = S_OK;
+  auto Command = prepareQuery(State, Heap, Type, Index, 1, Result);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::Timestamp;
+  State->append(Command.release());
+}
+
+void APIENTRY resolveQueries(D3D12DDI_HCOMMANDLIST List,
+                             D3D12DDI_HQUERYHEAP Heap, D3D12DDI_QUERY_TYPE Type,
+                             UINT First, UINT Count,
+                             D3D12DDI_HRESOURCE Destination, UINT64 Offset) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  HRESULT Result = S_OK;
+  auto Command = prepareQuery(State, Heap, Type, First, Count, Result);
+  void *Memory = nullptr;
+  if (SUCCEEDED(Result))
+    Result = Offset % sizeof(UINT64)
+                 ? E_INVALIDARG
+                 : feme::probe::getWarpBufferRange(
+                       State->Owner, Destination, Offset,
+                       UINT64(Count) * sizeof(UINT64), Memory);
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::ResolveTimestamps;
+  Command->Destination.BaseAddress.UMD = {Destination, Offset};
+  State->append(Command.release());
+}
+
 struct PitchedCopyLayout {
   DXGI_FORMAT Format;
   UINT Width, Height, Depth, RowPitch, SlicePitch;
@@ -2836,6 +3043,41 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
   for (auto *Command = Submission->First; Command && SUCCEEDED(Result);
        Command = Command->Next) {
     feme::probe::WarpBufferAccess Access(State->Owner);
+    // Query commands, like barriers, are not affected by predication.
+    if (Command->Type == RecordedCommand::Kind::Timestamp ||
+        Command->Type == RecordedCommand::Kind::ResolveTimestamps) {
+      auto *Data = Command->Timestamps;
+      void *Destination = nullptr;
+      LARGE_INTEGER Counter{};
+      if (Command->Type == RecordedCommand::Kind::Timestamp) {
+        if (!QueryPerformanceCounter(&Counter))
+          Result = lastWindowsError();
+      } else
+        Result = Access.range(Command->Destination.BaseAddress.UMD.hResource,
+                              Command->Destination.BaseAddress.UMD.Offset,
+                              UINT64(Command->QueryCount) * sizeof(UINT64),
+                              Destination);
+      if (FAILED(Result))
+        continue;
+      AcquireSRWLockExclusive(&Data->Lock);
+      if (Command->Type == RecordedCommand::Kind::Timestamp)
+        Data->Slots[Command->FirstQuery] = {
+            static_cast<UINT64>(Counter.QuadPart), true};
+      else {
+        for (UINT I = 0; I < Command->QueryCount; ++I)
+          if (!Data->Slots[Command->FirstQuery + I].Initialized) {
+            Result = E_INVALIDARG;
+            break;
+          }
+        if (SUCCEEDED(Result))
+          for (UINT I = 0; I < Command->QueryCount; ++I)
+            std::memcpy(static_cast<char *>(Destination) + I * sizeof(UINT64),
+                        &Data->Slots[Command->FirstQuery + I].Value,
+                        sizeof(UINT64));
+      }
+      ReleaseSRWLockExclusive(&Data->Lock);
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::Barrier) {
       void *Data = nullptr;
       if (Command->BarrierResource.pDrvPrivate)
@@ -3020,6 +3262,8 @@ HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
         return E_OUTOFMEMORY;
       Copy->Next = nullptr;
       Copy->Pipeline = nullptr;
+      if (Copy->Timestamps)
+        ++Copy->Timestamps->References;
       appendCommand(Submission.First, Submission.Last, Copy);
       if (Command->Pipeline) {
         HRESULT Result =
@@ -3218,6 +3462,9 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCalcPrivateCommandSignatureSize = commandSignatureSize;
     Table.pfnCreateCommandSignature = createCommandSignature;
     Table.pfnDestroyCommandSignature = destroyCommandSignature;
+    Table.pfnCalcPrivateQueryHeapSize = queryHeapSize;
+    Table.pfnCreateQueryHeap = createQueryHeap;
+    Table.pfnDestroyQueryHeap = destroyQueryHeap;
 #endif
     return publish(Destination, Size, Table, 0);
   }
@@ -3280,6 +3527,9 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSOSetTargets = setStreamOutput;
     Table.pfnOMSetRenderTargets = setRenderTargets;
     Table.pfnSetPredication = setPredication;
+    Table.pfnBeginQuery = beginQuery;
+    Table.pfnEndQuery = endQuery;
+    Table.pfnResolveQueryData = resolveQueries;
 #endif
     return publish(Destination, Size, Table, 2);
   }

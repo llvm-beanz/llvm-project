@@ -477,9 +477,9 @@ bool residency() {
                      F.Errors.EvictCalls == 1,
                  "only validated heap handles reach KMD paging callbacks");
   int DescriptorHandle = 0;
-  feme::probe::WarpDescriptorHeapRegistration Descriptor{nullptr,
-                                                         &DescriptorHandle};
-  F.State.DescriptorList = &Descriptor;
+  feme::probe::WarpCpuPageableRegistration Descriptor{nullptr,
+                                                      &DescriptorHandle};
+  F.State.CpuPageableList = &Descriptor;
   D3D12DDI_HANDLE_AND_TYPE Mixed[2]{};
   Mixed[0].Handle = F.Heap.pDrvPrivate;
   Mixed[0].Type = D3D12DDI_HT_HEAP;
@@ -502,7 +502,16 @@ bool residency() {
                      Resident.WaitMask == 0 && F.Errors.ResidentCalls == 4 &&
                      F.Errors.EvictCalls == 2,
                  "live CPU descriptors need no KMD paging operation");
-  F.State.DescriptorList = nullptr;
+  Descriptor.Type = D3D12DDI_HT_QUERY_HEAP;
+  Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
+                     F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG,
+                 "CPU metadata handle types must match their registration");
+  Mixed[1].Type = D3D12DDI_HT_QUERY_HEAP;
+  Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == S_OK &&
+                     F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
+                     F.Errors.ResidentCalls == 4 && F.Errors.EvictCalls == 2,
+                 "live CPU query heaps need no KMD paging operation");
+  F.State.CpuPageableList = nullptr;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
                      F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG,
                  "stale descriptor residency is rejected without dereference");

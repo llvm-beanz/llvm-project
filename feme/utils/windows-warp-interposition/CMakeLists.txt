@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 30)
+  set(FEME_WARP_PROFILE_VERSION 31)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -547,6 +547,26 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --buffer-commands)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-fences
     COMMAND warp-compiler-harness --fences)
+  foreach(ownership IN ITEMS owned reference)
+    foreach(queue IN ITEMS direct compute)
+      foreach(ordering IN ITEMS normal ordered)
+        set(timestamp_flag "--")
+        if(ownership STREQUAL "reference")
+          string(APPEND timestamp_flag "reference-")
+        endif()
+        if(ordering STREQUAL "ordered")
+          string(APPEND timestamp_flag "ordered-")
+        endif()
+        if(queue STREQUAL "compute")
+          string(APPEND timestamp_flag "compute-")
+        endif()
+        string(APPEND timestamp_flag "timestamp-queries")
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${ownership}-${queue}-${ordering}-timestamp-queries
+          COMMAND warp-compiler-harness "${timestamp_flag}")
+      endforeach()
+    endforeach()
+  endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-ordered-buffer-commands
     COMMAND warp-compiler-harness --ordered-buffer-commands)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-buffer-commands

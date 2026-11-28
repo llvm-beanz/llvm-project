@@ -953,6 +953,248 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
+HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
+                                 bool Compute, bool Reference) {
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                           : D3D12_COMMAND_LIST_TYPE_DIRECT;
+  HRESULT Result =
+      report("Create timestamp queue",
+             Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (FAILED(Result))
+    return Result;
+  UINT64 Frequency = 0, GpuClock = 0, CpuClock = 0;
+  LARGE_INTEGER CpuFrequency{}, CalibrationBefore{}, CalibrationAfter{};
+  if (!QueryPerformanceFrequency(&CpuFrequency) ||
+      !QueryPerformanceCounter(&CalibrationBefore))
+    return report("Read timestamp CPU clock", E_FAIL);
+  Result = report("Get timestamp frequency",
+                  Queue->GetTimestampFrequency(&Frequency));
+  if (SUCCEEDED(Result))
+    Result = report("Get timestamp clock calibration",
+                    Queue->GetClockCalibration(&GpuClock, &CpuClock));
+  if (FAILED(Result))
+    return Result;
+  if (!QueryPerformanceCounter(&CalibrationAfter))
+    return report("Read timestamp calibration bound", E_FAIL);
+  if (Frequency != static_cast<UINT64>(CpuFrequency.QuadPart) ||
+      GpuClock < static_cast<UINT64>(CalibrationBefore.QuadPart) ||
+      GpuClock > static_cast<UINT64>(CalibrationAfter.QuadPart) ||
+      CpuClock < static_cast<UINT64>(CalibrationBefore.QuadPart) ||
+      CpuClock > static_cast<UINT64>(CalibrationAfter.QuadPart))
+    return report("WARP timestamp clock domain mismatch", E_FAIL);
+  Result = report(
+      "Create timestamp allocator",
+      Device->CreateCommandAllocator(QueueDesc.Type, IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create timestamp list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12QueryHeap> Queries;
+  D3D12_QUERY_HEAP_DESC QueryDesc{};
+  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  QueryDesc.Count = 6;
+  QueryDesc.NodeMask = 1;
+  Result = report("Create timestamp query heap",
+                  Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Queries)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 64;
+  D3D12_RESOURCE_DESC BufferDesc{};
+  BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  BufferDesc.Width = Bytes;
+  BufferDesc.Height = 1;
+  BufferDesc.DepthOrArraySize = 1;
+  BufferDesc.MipLevels = 1;
+  BufferDesc.SampleDesc.Count = 1;
+  BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  ComPtr<ID3D12Resource> Upload, Readback;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result = report(
+      "Create timestamp source",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                                      D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      nullptr, IID_PPV_ARGS(&Upload)));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = report("Create timestamp output",
+                    Device->CreateCommittedResource(
+                        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                        IID_PPV_ARGS(&Readback)));
+  if (FAILED(Result))
+    return Result;
+  std::array<unsigned char, Bytes> Source;
+  Source.fill(0xcd);
+  std::memset(Source.data(), 0, sizeof(UINT64));
+  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
+  void *Memory = nullptr;
+  Result = report("Map timestamp source", Upload->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  bool Valid = Memory != nullptr;
+  if (Memory)
+    std::memcpy(Memory, Source.data(), Bytes);
+  Upload->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing timestamp source mapping", E_FAIL);
+  Result =
+      report("Map timestamp output seed", Readback->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory != nullptr;
+  if (Memory)
+    std::memset(Memory, 0xcd, Bytes);
+  Readback->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing timestamp output mapping", E_FAIL);
+  List->CopyBufferRegion(Readback.Get(), 0, Upload.Get(), 0, Bytes);
+  List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+  List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  List->CopyBufferRegion(Readback.Get(), 48, Upload.Get(), 0, sizeof(UINT64));
+  List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
+  // System WARP predicates resolves contrary to the public query contract.
+  if (Reference)
+    List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
+                         Readback.Get(), 8);
+  List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
+  List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
+                         Readback.Get(), 32);
+  Result = report("Close timestamp list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create timestamp completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create timestamp gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    UINT64 Previous = 0;
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      LARGE_INTEGER Before{}, After{};
+      if (Ordered) {
+        HRESULT Status =
+            report("Hold timestamp queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      if (!QueryPerformanceCounter(&Before))
+        return report("Read timestamp execution lower bound", E_FAIL);
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      HRESULT Status = report("Signal timestamp completion",
+                              Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held timestamp output",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Timestamp queries ran before their queue gate",
+                        E_FAIL);
+        if (!Reference)
+          Queries.Reset();
+        List.Reset();
+        Allocator.Reset();
+        if (!QueryPerformanceCounter(&Before))
+          return report("Read timestamp gate release bound", E_FAIL);
+        Status = report("Release timestamp gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      if (!QueryPerformanceCounter(&After))
+        return report("Read timestamp execution upper bound", E_FAIL);
+      Status =
+          report("Map timestamp results", Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      UINT64 Values[3]{};
+      auto Expected = Source;
+      if (Memory) {
+        const auto *Data = static_cast<const unsigned char *>(Memory);
+        std::memcpy(Values, Data + 8, 2 * sizeof(UINT64));
+        std::memcpy(Values + 2, Data + 32, sizeof(UINT64));
+        std::memcpy(Expected.data() + 8, Values, 2 * sizeof(UINT64));
+        std::memcpy(Expected.data() + 32, Values + 2, sizeof(UINT64));
+      }
+      Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0 &&
+              Values[0] >= static_cast<UINT64>(Before.QuadPart) &&
+              Values[0] >= Previous && Values[0] <= Values[1] &&
+              Values[1] <= Values[2] &&
+              Values[2] <= static_cast<UINT64>(After.QuadPart);
+      Readback->Unmap(0, &NoRead);
+      if (!Valid) {
+        std::fprintf(stderr,
+                     "Timestamp bounds=%llu..%llu previous=%llu "
+                     "values=%llu,%llu,%llu\n",
+                     static_cast<UINT64>(Before.QuadPart),
+                     static_cast<UINT64>(After.QuadPart), Previous, Values[0],
+                     Values[1], Values[2]);
+        return report(
+            "Timestamp execution, predication, ranges or guards mismatch",
+            E_FAIL);
+      }
+      Previous = Values[2];
+    }
+    return report("Timestamp removal status", Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup = report("Release failed timestamp gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  Result = report("Map timestamp source check", Upload->Map(0, &Full, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory && std::memcmp(Memory, Source.data(), Bytes) == 0;
+  Upload->Unmap(0, &NoRead);
+  if (!Valid)
+    return report("Timestamp queries modified their source", E_FAIL);
+  std::printf("Timestamp clocks, execution, predication, partial ranges, "
+              "replay and lifetime PASS "
+              "(compute=%u held=%u predicatedResolve=%u earlyHeapRelease=%u)\n",
+              Compute, Ordered, !Reference, Ordered && !Reference);
+  return S_OK;
+}
+
 enum class TextureViewDimension {
   Texture1D,
   Texture1DArray,
@@ -3460,8 +3702,27 @@ int wmain(int Argc, wchar_t **Argv) {
       DimensionTextureViews || TextureUAVViews || SamplerViews ||
       ReferenceTextureViews || OrderedTextureViews || SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);
-  bool Reference = ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
+  bool ReferenceTimestampQueries =
+      Argc == 2 &&
+      (std::wcscmp(Argv[1], L"--reference-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-compute-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-compute-timestamp-queries") ==
+           0);
+  bool TimestampQueries =
+      ReferenceTimestampQueries ||
+      Argc == 2 &&
+          (std::wcscmp(Argv[1], L"--timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--compute-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-compute-timestamp-queries") == 0);
+  bool OrderedTimestampQueries =
+      TimestampQueries && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool ComputeTimestampQueries =
+      TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr;
+  bool Reference = ReferenceTimestampQueries || ReferenceViews ||
+                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
+                   ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -3485,12 +3746,20 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ExpectShaderRejection =
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
-      !Fences && !PlacedBuffers && !Footprints && !TextureViews) {
+      !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
+      !TimestampQueries) {
     std::fprintf(stderr,
                  "Usage: warp-prototype-harness "
                  "[--reference|--expect-shader-rejection|--commands|"
                  "--buffer-commands|--dxil-commands FILE|"
                  "--dxil-buffer-commands FILE|--fences|"
+                 "--timestamp-queries|--compute-timestamp-queries|"
+                 "--ordered-timestamp-queries|"
+                 "--ordered-compute-timestamp-queries|"
+                 "--reference-timestamp-queries|"
+                 "--reference-compute-timestamp-queries|"
+                 "--reference-ordered-timestamp-queries|"
+                 "--reference-ordered-compute-timestamp-queries|"
                  "--ordered-buffer-commands|"
                  "--reference-buffer-commands|"
                  "--indirect-commands|--reference-indirect-commands|"
@@ -3659,6 +3928,9 @@ int wmain(int Argc, wchar_t **Argv) {
                                      TextureCopies, ArrayTexture);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
+  if (SUCCEEDED(Result) && TimestampQueries)
+    Result = exerciseTimestampQueries(Device.Get(), OrderedTimestampQueries,
+                                      ComputeTimestampQueries, Reference);
   if (SUCCEEDED(Result) && (Commands || TextureViews))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
@@ -3840,7 +4112,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = TextureViews                     ? 6
+      UINT ExpectedHeaps = TimestampQueries                 ? 3
+                           : TextureViews                   ? 6
                            : TextureCopies                  ? 4
                            : CounterDelta                   ? 9
                            : CBV || Indirect || Predication ? 6
@@ -3850,7 +4123,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
-          Data.MakeResidentCallbacks == (TextureViews                     ? 7u
+          Data.MakeResidentCallbacks == (TimestampQueries                 ? 4u
+                                         : TextureViews                   ? 7u
                                          : TextureCopies                  ? 5u
                                          : CounterDelta                   ? 10u
                                          : CBV || Indirect || Predication ? 7u
@@ -3860,7 +4134,8 @@ int wmain(int Argc, wchar_t **Argv) {
           Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
-    if (Commands || PlacedBuffers || Footprints || TextureViews) {
+    if (Commands || PlacedBuffers || Footprints || TextureViews ||
+        TimestampQueries) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -3884,16 +4159,18 @@ int wmain(int Argc, wchar_t **Argv) {
               (OrderedTextureViews ? 1 : 3);
       ValidOwned &=
           Audit &&
-          Dispatches == (TextureViews     ? (OrderedTextureViews ? 1u : 3u)
+          Dispatches == (TimestampQueries ? 0u
+                         : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (TextureViews                  ? TextureCopiesExpected
-                     : ArrayTexture                ? 13u
-                     : TextureCopies               ? 7u
-                     : CounterDelta                ? 10u
+          Copies == (TimestampQueries ? (OrderedTimestampQueries ? 1u : 3u)
+                     : TextureViews   ? TextureCopiesExpected
+                     : ArrayTexture   ? 13u
+                     : TextureCopies  ? 7u
+                     : CounterDelta   ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
                      : PlacedBuffers || Footprints ? 2u

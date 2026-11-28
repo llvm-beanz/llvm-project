@@ -1943,8 +1943,30 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v30
+implementation log and v31
 inventory.
+
+Native timestamp query heaps own checked slot storage separately from runtime
+private memory. Recording and submission snapshots each retain it; releasing
+a heap does not invalidate queued owned query commands. EndQuery samples QPC
+at execution, and resolve validates every selected slot before writing aligned,
+live destination-buffer ranges. CPU metadata residency checks both live handle
+and object type without creating a KMD allocation. The existing immutable
+object audit counts query-heap definitions; retained timestamp storage contains
+no device pointer.
+
+Direct/compute public queue frequency and calibration agree with QPC through
+the unchanged WARP KMD, without an additional downlevel table. Owned timestamp
+and resolve commands bypass predication, as required by the
+[public contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/predication).
+System WARP instead suppresses query resolves under false predication. Its
+controls therefore disable predication before resolve; they still execute
+EndQuery under false predication, check clock bounds, partial ranges, replay,
+guards and unchanged source bytes. Reference held controls retain query heaps
+through completion, while owned controls additionally stress early heap release.
+This stronger owned lifetime test is not an application-lifetime guarantee.
+Other query classes, copy-queue advertisement, predicate-value snapshots and
+the complete synchronization/removal contract remain open.
 
 Recorded commands retain immutable binding identities separately from prepared
 buffer descriptors: register namespace/space, table slot, root address and inline

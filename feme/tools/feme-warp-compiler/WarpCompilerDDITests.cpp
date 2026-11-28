@@ -628,6 +628,69 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Reset.hDrvCommandRecorder = Recorder;
     LastError = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
+    {
+      D3D12DDIARG_CREATE_QUERY_HEAP_0001 QueryArgs{};
+      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
+      QueryArgs.Count = 4;
+      QueryArgs.NodeMask = 1;
+      const auto ImmutableStates = Owner.LiveImmutableStates.load();
+      Storage QueryStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs));
+      D3D12DDI_HQUERYHEAP Query{QueryStorage.data()};
+      Good &= Core.pfnCreateQueryHeap(Device, &QueryArgs, Query) == S_OK;
+      Good &= Owner.LiveImmutableStates == ImmutableStates + 1;
+      Good &=
+          Core.pfnCreateQueryHeap(Device, &QueryArgs, Query) == E_INVALIDARG;
+      Core.pfnDestroyQueryHeap(OtherDevice, Query);
+      Good &= LastError == E_INVALIDARG &&
+              Owner.LiveImmutableStates == ImmutableStates + 1;
+      LastError = S_OK;
+      Lists.pfnBeginQuery(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 4);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(List, Query, D3D12DDI_QUERY_TYPE_OCCLUSION, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnResolveQueryData(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 3,
+                                2, {}, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnResolveQueryData(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1,
+                                std::numeric_limits<UINT>::max(), {}, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnResolveQueryData(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1,
+                                1, {}, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(List, {&Other}, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == S_OK;
+      Core.pfnDestroyQueryHeap(Device, Query);
+      Good &= Owner.LiveImmutableStates == ImmutableStates;
+      Lists.pfnEndQuery(List, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP, 1);
+      Good &= LastError == E_INVALIDARG;
+      Core.pfnDestroyQueryHeap(Device, Query);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      QueryArgs.Count = 0;
+      Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
+              LastError == E_INVALIDARG;
+      QueryArgs.Count = 4;
+      QueryArgs.NodeMask = 2;
+      Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
+              LastError == E_INVALIDARG;
+      QueryArgs.NodeMask = 1;
+      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
+      Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
+              LastError == E_NOTIMPL;
+      LastError = S_OK;
+    }
     Lists.pfnIaSetTopology(List, D3D12DDI_PRIMITIVE_TOPOLOGY_UNDEFINED);
     Lists.pfnSetDescriptorHeaps(List, 0, nullptr);
     Lists.pfnRsSetViewports(List, 0, nullptr);

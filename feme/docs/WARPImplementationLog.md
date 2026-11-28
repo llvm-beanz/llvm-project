@@ -840,6 +840,41 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native direct/compute timestamp queries
+
+Timestamp heap definitions participate in the live, type-checked CPU-pageable
+registry; they create no KMD allocation. Separately reference-counted slot
+storage survives recording snapshots, submission copies and owned early heap
+release, without retaining a device pointer. EndQuery captures QPC on execution.
+Resolve checks bounds/alignment/live destination storage and validates the
+entire initialized source range before writing any results. Invalid ownership,
+heap types, ranges, timestamp BeginQuery and stale handles fail explicitly.
+
+Eight normal/held owned/reference controls cover direct and compute queues,
+frequency/calibration, execution-time clock bounds, selected query ranges,
+three-submit replay, untouched gaps/guards and unchanged upload storage.
+Owned held controls release heap/list/allocator storage while the queue is
+blocked; reference controls retain the query heap through completion.
+The unchanged WARP KMD already exposes the required QPC frequency/calibration
+domain, so no downlevel table or driver modification is needed.
+
+The [public predication contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/predication)
+excludes BeginQuery, EndQuery and ResolveQueryData. Owned queries honor it.
+Stock WARP suppresses resolves under false predication; reference controls
+therefore disable predication before resolve, while still executing EndQuery
+under false predication. They are not evidence of reference resolve parity
+under predication. Early query-heap destruction is additional owned hardening,
+not a supported application-lifetime promise or a reference control.
+
+Validation: focused DDI **3/3**, timestamp controls **8/8**, full FeMe **4434**
+passed / **15** skipped / **10** unsupported, callbacks **65/65**, and
+stock-runtime/coexistence **595/595**, with confirmed FeMe ICD identity.
+Inventory **v31** has **559** unique existing required OS gates and **18**
+native fixtures; bridge **6**/artifact **14** and complete product FL null
+remain unchanged. Copy-queue advertisement, other query classes, predicate
+value snapshots and general barriers/removal/indirect/root/resource contracts
+remain open. W2 is not complete.
+
 #### Complete currently mapped texture-UAV format execution
 
 The remaining twelve mapped formats now have original-DXIL owned/reference
