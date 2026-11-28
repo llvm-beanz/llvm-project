@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native direct/bundle immediate buffer writes
+
+Immediate-write support now covers direct and bundle command lists as well as
+compute/copy. Bundles use the runtime's separate list type/table and the same
+three queue flags as direct lists. ExecuteBundle checks live handle/owner/type,
+closed recording and current pool epoch, and snapshots supported commands into
+the parent without borrowing bundle private memory or resetting predication.
+Top-level submission rejects bundles and uses the same retained-command copier.
+Other stateful bundle commands stay explicitly unsupported; this is not a
+general graphics bundle implementation.
+
+The pinned runtime also initializes bundle graphics PSOs and zero descriptor
+heaps. These callbacks accept the existing initialization PSO/neutral heap state;
+compute bundle PSOs and nonempty heaps remain unsupported. Initial tests caught
+the omitted callbacks, then a patch anchored in the wrong table block; corrected
+the actual bundle table and added focused native rejection/initialization cases.
+
+Eight new owned/reference direct/bundle controls join the eight compute/copy
+controls. They cover copied arrays, all modes, last-word/untouched guards,
+three-submit replay and held work. Bundles preserve exact first-execution bytes,
+suppress a second execution against changed target values, preserve parent
+suppression afterwards and execute parent writes after predication is disabled. Owned
+held controls release bundle/allocator storage before submission as recording
+snapshot hardening; reference controls retain it through completion.
+
+Validation: DDI **3/3**, immediate writes **16/16**, full FeMe **4434** passed /
+**15** skipped / **10** unsupported, callbacks **65/65**, stock-runtime/
+coexistence **619/619**, with confirmed FeMe ICD identity. Inventory **v34**
+verifies **583** unique registered required OS gates and **18** existing native
+fixtures. Direct/bundle/compute/copy immediate support is advertised; KMD,
+bridge **6**/artifact **14**, Vulkan advertisements and null complete product
+FL remain unchanged. No CTS or W2 closeout is claimed.
+
 #### Native compute/copy immediate buffer writes
 
 WriteBufferImmediate validates every argument's mode, four-byte alignment and

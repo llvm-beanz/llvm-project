@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v33
+implementation log and v34
 inventory.
 
 Native timestamp query heaps own checked slot storage separately from runtime
@@ -1988,13 +1988,23 @@ Native WriteBufferImmediate copies each value, mode
 and GPUVA after validating the entire batch. Execution re-resolves live logical
 buffer extents, checks four-byte bounds, and applies the captured predicate
 decision. The serial worker supplies legal stronger ordering for marker-in/out.
-Compute and copy bits are advertised only after owned/reference execution
-controls; the 3D bit also maps to bundle support and remains clear until
-direct/bundle implementation and evidence. Compute controls validate predicate
+Direct/bundle/compute/copy bits are advertised after owned/reference execution
+controls. Immediate-write-only bundles have a separate list type and DDI table.
+ExecuteBundle checks live owner/type, closed recording and current pool epoch,
+then snapshots commands into the direct parent without introducing a submission
+boundary or resetting its predicate. Runtime initialization admits neutral
+bindings and owned initialization graphics PSOs; other stateful bundle
+operations stay explicitly unsupported. No general graphics inheritance is
+claimed. Direct/compute controls validate predicate
 storage changes and suppression across all three modes; copy controls omit
 predication unsupported by the current runtime/DDI path. Null modes, zero
 count, repeated marker destinations, last-word bounds, untouched bytes,
 replay, held teardown and unchanged uploads are checked.
+Bundle controls additionally preserve exact results before a suppressed second
+execution, check parent suppression afterwards and unpredicated writes after
+disable. Owned held controls release bundle/allocator storage before submission
+to prove recording snapshots; reference controls retain those objects through
+completion. This stronger owned lifetime test is not an application guarantee.
 
 Recorded commands retain immutable binding identities separately from prepared
 buffer descriptors: register namespace/space, table slot, root address and inline

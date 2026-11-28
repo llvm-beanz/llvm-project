@@ -1268,6 +1268,8 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   if (FAILED(Result))
     return Result;
   constexpr D3D12_COMMAND_LIST_SUPPORT_FLAGS Supported =
+      D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT |
+      D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE |
       D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE |
       D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
   if (!(Options.WriteBufferImmediateSupportFlags & (1u << Type)) ||
@@ -1276,18 +1278,30 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList2> List;
+  ComPtr<ID3D12CommandAllocator> BundleAllocator;
+  ComPtr<ID3D12GraphicsCommandList2> Bundle;
+  bool Bundled = Type == D3D12_COMMAND_LIST_TYPE_BUNDLE;
+  auto QueueType = Bundled ? D3D12_COMMAND_LIST_TYPE_DIRECT : Type;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
-  QueueDesc.Type = Type;
+  QueueDesc.Type = QueueType;
   Result = report("Create immediate-write queue",
                   Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
   if (SUCCEEDED(Result))
-    Result =
-        report("Create immediate-write allocator",
-               Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&Allocator)));
+    Result = report(
+        "Create immediate-write allocator",
+        Device->CreateCommandAllocator(QueueType, IID_PPV_ARGS(&Allocator)));
   if (SUCCEEDED(Result))
     Result = report("Create immediate-write list",
-                    Device->CreateCommandList(0, Type, Allocator.Get(), nullptr,
-                                              IID_PPV_ARGS(&List)));
+                    Device->CreateCommandList(0, QueueType, Allocator.Get(),
+                                              nullptr, IID_PPV_ARGS(&List)));
+  if (Bundled && SUCCEEDED(Result))
+    Result = report(
+        "Create immediate-write bundle allocator",
+        Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&BundleAllocator)));
+  if (Bundled && SUCCEEDED(Result))
+    Result = report("Create immediate-write bundle",
+                    Device->CreateCommandList(0, Type, BundleAllocator.Get(),
+                                              nullptr, IID_PPV_ARGS(&Bundle)));
   if (FAILED(Result))
     return Result;
   constexpr UINT Bytes = 64;
@@ -1315,6 +1329,8 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                         IID_PPV_ARGS(&Buffer)));
   Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  UINT OutputBytes = Bundled ? 2 * Bytes : Bytes;
+  Desc.Width = OutputBytes;
   if (SUCCEEDED(Result))
     Result = report(
         "Create immediate-write output",
@@ -1332,7 +1348,15 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   Expected[5] = 0x01020304;
   Expected[7] = 0x31415926;
   Expected[15] = 0xfedcba98;
-  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
+  const auto BundleExpected = Expected;
+  if (Bundled) {
+    Expected[2] = 0x11112222;
+    Expected[5] = 0x33334444;
+    Expected[7] = 0x55556666;
+    Expected[15] = 0x77778888;
+    Expected[13] = 0x27182818;
+  }
+  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes}, OutputRange{0, OutputBytes};
   void *Memory = nullptr;
   Result =
       report("Map immediate-write upload", Upload->Map(0, &NoRead, &Memory));
@@ -1350,8 +1374,8 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
     return Result;
   Valid = Memory != nullptr;
   if (Memory)
-    std::memset(Memory, 0xcd, Bytes);
-  Readback->Unmap(0, &Full);
+    std::memset(Memory, 0xcd, OutputBytes);
+  Readback->Unmap(0, &OutputRange);
   if (!Valid)
     return report("Missing immediate-write output mapping", E_FAIL);
   auto Transition = [&](D3D12_RESOURCE_STATES Before,
@@ -1365,6 +1389,7 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
     List->ResourceBarrier(1, &Barrier);
   };
   UINT64 Address = Buffer->GetGPUVirtualAddress();
+  auto *Writer = Bundled ? Bundle.Get() : List.Get();
   List->CopyBufferRegion(Buffer.Get(), 0, Upload.Get(), 0, Bytes);
   bool Snapshot = Type != D3D12_COMMAND_LIST_TYPE_COPY;
   if (Snapshot)
@@ -1376,7 +1401,7 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
     Transition(D3D12_RESOURCE_STATE_PREDICATION,
                D3D12_RESOURCE_STATE_COPY_DEST);
   D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Capture{Address, 1};
-  List->WriteBufferImmediate(1, &Capture, nullptr);
+  Writer->WriteBufferImmediate(1, &Capture, nullptr);
   Capture = {};
   D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Parameters[] = {
       {Address + 8, 0x12345678},
@@ -1388,14 +1413,32 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
       D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN,
       D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT,
       D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT};
-  List->WriteBufferImmediate(4, Parameters, Modes);
+  Writer->WriteBufferImmediate(4, Parameters, Modes);
   for (auto &Parameter : Parameters)
     Parameter = {};
   for (auto &Mode : Modes)
     Mode = static_cast<D3D12_WRITEBUFFERIMMEDIATE_MODE>(99);
   D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Default{Address + 28, 0x31415926};
-  List->WriteBufferImmediate(1, &Default, nullptr);
+  Writer->WriteBufferImmediate(1, &Default, nullptr);
   Default = {};
+  Writer->WriteBufferImmediate(0, nullptr, nullptr);
+  if (Bundled) {
+    Result = report("Close immediate-write bundle", Bundle->Close());
+    if (FAILED(Result))
+      return Result;
+    List->ExecuteBundle(Bundle.Get());
+    Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    List->CopyBufferRegion(Readback.Get(), Bytes, Buffer.Get(), 0, Bytes);
+    Transition(D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_WRITEBUFFERIMMEDIATE_PARAMETER BeforeSuppressedBundle[] = {
+        {Address + 8, Expected[2]},
+        {Address + 20, Expected[5]},
+        {Address + 28, Expected[7]},
+        {Address + 60, Expected[15]}};
+    List->WriteBufferImmediate(4, BeforeSuppressedBundle, nullptr);
+  }
   D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Suppressed[] = {
       {Address + 36, 0}, {Address + 40, 0}, {Address + 44, 0}};
   D3D12_WRITEBUFFERIMMEDIATE_MODE SuppressedModes[] = {
@@ -1405,16 +1448,30 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   if (Snapshot) {
     List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
     List->WriteBufferImmediate(3, Suppressed, SuppressedModes);
+    if (Bundled) {
+      List->ExecuteBundle(Bundle.Get());
+      D3D12_WRITEBUFFERIMMEDIATE_PARAMETER AfterBundle{Address + 48, 0};
+      List->WriteBufferImmediate(1, &AfterBundle, nullptr);
+    }
   }
-  List->WriteBufferImmediate(0, nullptr, nullptr);
   if (Snapshot)
     List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  if (Bundled) {
+    D3D12_WRITEBUFFERIMMEDIATE_PARAMETER AfterDisable{Address + 52, 0x27182818};
+    List->WriteBufferImmediate(1, &AfterDisable, nullptr);
+  }
   Transition(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
   List->CopyBufferRegion(Readback.Get(), 0, Buffer.Get(), 0, Bytes);
   Transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
   Result = report("Close immediate-write list", List->Close());
   if (FAILED(Result))
     return Result;
+  // Early bundle teardown is owned recording-snapshot hardening, not an
+  // application lifetime guarantee. Reference controls retain it to completion.
+  if (Bundled && Ordered && !Reference) {
+    Bundle.Reset();
+    BundleAllocator.Reset();
+  }
   ComPtr<ID3D12Fence> Completion, Gate;
   Result = report(
       "Create immediate-write completion",
@@ -1445,12 +1502,12 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
       PendingCompletion = Iteration;
       if (Ordered) {
         Status = report("Map held immediate-write output",
-                        Readback->Map(0, &Full, &Memory));
+                        Readback->Map(0, &OutputRange, &Memory));
         if (FAILED(Status))
           return Status;
         Valid = Memory != nullptr;
         if (Memory)
-          for (UINT I = 0; I < Bytes; ++I)
+          for (UINT I = 0; I < OutputBytes; ++I)
             Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
         Readback->Unmap(0, &NoRead);
         if (!Valid || Completion->GetCompletedValue() != 0)
@@ -1467,10 +1524,13 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
         return Status;
       PendingCompletion = 0;
       Status = report("Map immediate-write results",
-                      Readback->Map(0, &Full, &Memory));
+                      Readback->Map(0, &OutputRange, &Memory));
       if (FAILED(Status))
         return Status;
       Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+      if (Bundled && Memory)
+        Valid &= std::memcmp(static_cast<const char *>(Memory) + Bytes,
+                             BundleExpected.data(), Bytes) == 0;
       Readback->Unmap(0, &NoRead);
       if (!Valid)
         return report("Immediate-write modes, predication or guards mismatch",
@@ -1502,8 +1562,8 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
     return report("Immediate writes modified upload storage", E_FAIL);
   std::printf("Immediate-write modes, copied arguments, predication, "
               "guards, replay and held lifetime PASS "
-              "(type=%u held=%u snapshot=%u)\n",
-              Type, Ordered, Snapshot);
+              "(type=%u held=%u snapshot=%u bundle=%u)\n",
+              Type, Ordered, Snapshot, Bundled);
   return S_OK;
 }
 
@@ -4021,7 +4081,9 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-immediate-writes") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-immediate-writes") == 0) &&
       (std::wcscmp(Argv[2], L"compute") == 0 ||
-       std::wcscmp(Argv[2], L"copy") == 0);
+       std::wcscmp(Argv[2], L"copy") == 0 ||
+       std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"bundle") == 0);
   bool ReferenceImmediateWrites =
       ImmediateWrites && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool OrderedImmediateWrites =
@@ -4029,6 +4091,10 @@ int wmain(int Argc, wchar_t **Argv) {
   D3D12_COMMAND_LIST_TYPE ImmediateType =
       ImmediateWrites && std::wcscmp(Argv[2], L"copy") == 0
           ? D3D12_COMMAND_LIST_TYPE_COPY
+      : ImmediateWrites && std::wcscmp(Argv[2], L"bundle") == 0
+          ? D3D12_COMMAND_LIST_TYPE_BUNDLE
+      : ImmediateWrites && std::wcscmp(Argv[2], L"direct") == 0
+          ? D3D12_COMMAND_LIST_TYPE_DIRECT
           : D3D12_COMMAND_LIST_TYPE_COMPUTE;
   bool PredicateSnapshots = false;
   if (Argc == 2) {
@@ -4106,7 +4172,8 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--reference-ordered-compute-timestamp-queries|"
                  "--[ordered-][compute-][not-equal-]"
                  "predicate-snapshot-timestamp-queries|"
-                 "--[reference-][ordered-]immediate-writes compute|copy|"
+                 "--[reference-][ordered-]immediate-writes "
+                 "direct|bundle|compute|copy|"
                  "--ordered-buffer-commands|"
                  "--reference-buffer-commands|"
                  "--indirect-commands|--reference-indirect-commands|"
@@ -4514,6 +4581,9 @@ int wmain(int Argc, wchar_t **Argv) {
       UINT TimestampCopiesExpected =
           (PredicateSnapshots ? (NotEqualSnapshot ? 4u : 3u) : 1u) *
           (OrderedTimestampQueries ? 1u : 3u);
+      UINT ImmediateCopiesExpected =
+          (ImmediateType == D3D12_COMMAND_LIST_TYPE_BUNDLE ? 3u : 2u) *
+          (OrderedImmediateWrites ? 1u : 3u);
       ValidOwned &=
           Audit &&
           Dispatches == (TimestampQueries || ImmediateWrites ? 0u
@@ -4523,12 +4593,12 @@ int wmain(int Argc, wchar_t **Argv) {
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (ImmediateWrites    ? (OrderedImmediateWrites ? 2u : 6u)
-                     : TimestampQueries ? TimestampCopiesExpected
-                     : TextureViews     ? TextureCopiesExpected
-                     : ArrayTexture     ? 13u
-                     : TextureCopies    ? 7u
-                     : CounterDelta     ? 10u
+          Copies == (ImmediateWrites               ? ImmediateCopiesExpected
+                     : TimestampQueries            ? TimestampCopiesExpected
+                     : TextureViews                ? TextureCopiesExpected
+                     : ArrayTexture                ? 13u
+                     : TextureCopies               ? 7u
+                     : CounterDelta                ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
                      : PlacedBuffers || Footprints ? 2u

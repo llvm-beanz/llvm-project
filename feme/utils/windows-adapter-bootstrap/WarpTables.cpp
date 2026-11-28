@@ -1686,6 +1686,8 @@ struct PendingSubmission {
 struct CommandList {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
+  D3D12DDI_COMMAND_LIST_TYPE Type = D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
+  CommandList *Next = nullptr;
   CommandRecorder *Recorder = nullptr;
   PoolEpoch *Epoch = nullptr;
   UINT64 Generation = 0;
@@ -1715,6 +1717,22 @@ struct CommandList {
 
   void append(RecordedCommand *Command) { appendCommand(First, Last, Command); }
 };
+
+SRWLOCK CommandListLock = SRWLOCK_INIT;
+CommandList *CommandLists = nullptr;
+
+class CommandListAccess {
+public:
+  CommandListAccess() { AcquireSRWLockExclusive(&CommandListLock); }
+  ~CommandListAccess() { ReleaseSRWLockExclusive(&CommandListLock); }
+};
+
+CommandList **findCommandList(D3D12DDI_HCOMMANDLIST Handle) {
+  auto **Entry = &CommandLists;
+  while (*Entry && *Entry != Handle.pDrvPrivate)
+    Entry = &(*Entry)->Next;
+  return Entry;
+}
 
 struct CommandSignature {
   CommandSignature *Next;
@@ -2045,8 +2063,11 @@ SIZE_T APIENTRY listSize(D3D12DDI_HDEVICE Device,
                          const D3D12DDIARG_CREATE_COMMAND_LIST_0040 *Args) {
   // The runtime does not initialize creation-only flags in size queries.
   if (!Args || Args->NodeMask != 1 ||
-      Args->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
-      !validQueueFlags(Args->QueueFlags)) {
+      (Args->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT &&
+       Args->Type != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) ||
+      !validQueueFlags(Args->QueueFlags) ||
+      (Args->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE &&
+       !(Args->QueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))) {
     reportError(Device, E_INVALIDARG);
     return 0;
   }
@@ -2070,7 +2091,15 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
       !Owner->UMCallbacks->pfnSetCommandListDDITableCb ||
       !Owner->CommandListTables || !Owner->CommandListTables[Args->Type].handle)
     return E_NOINTERFACE;
-  new (List.pDrvPrivate) CommandList{Owner, Args->QueueFlags};
+  {
+    CommandListAccess Access;
+    if (*findCommandList(List))
+      return E_INVALIDARG;
+    auto *State =
+        new (List.pDrvPrivate) CommandList{Owner, Args->QueueFlags, Args->Type};
+    State->Next = CommandLists;
+    CommandLists = State;
+  }
   ++Owner->LiveCommandLists;
   Owner->UMCallbacks->pfnSetCommandListDDITableCb(
       Runtime, Owner->CommandListTables[Args->Type]);
@@ -2088,11 +2117,14 @@ void closeListState(CommandList *State) {
 
 void APIENTRY destroyList(D3D12DDI_HDEVICE Device, D3D12DDI_HCOMMANDLIST List) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandList *>(List.pDrvPrivate);
+  CommandListAccess Access;
+  auto **Entry = findCommandList(List);
+  auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner) {
     reportError(Device, E_INVALIDARG);
     return;
   }
+  *Entry = State->Next;
   closeListState(State);
   State->clear();
   releaseEpoch(State->Epoch);
@@ -2168,6 +2200,10 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     if (State->Pipeline)
       FeMeWarpDestroyComputePipeline(State->Pipeline);
     State->Pipeline = nullptr;
+    return;
+  }
+  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    reportObjectError(List, E_NOTIMPL);
     return;
   }
   void *Retained = nullptr;
@@ -2502,6 +2538,58 @@ void APIENTRY writeBufferImmediate(
     Command->ImmediateValue = Parameters[I].Value;
     Command->ImmediateMode = Mode;
     appendCommand(Prepared.First, Prepared.Last, Command);
+  }
+  if (Prepared.First) {
+    State->append(Prepared.First);
+    State->Last = Prepared.Last;
+    Prepared.First = Prepared.Last = nullptr;
+  }
+}
+
+HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
+                    bool BeginsList) {
+  auto *Copy = new (std::nothrow) RecordedCommand(*Command);
+  if (!Copy)
+    return E_OUTOFMEMORY;
+  Copy->Next = nullptr;
+  Copy->BeginsList = BeginsList;
+  Copy->Pipeline = nullptr;
+  if (Copy->Timestamps)
+    ++Copy->Timestamps->References;
+  appendCommand(Prepared.First, Prepared.Last, Copy);
+  if (Command->Pipeline)
+    return FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
+  return S_OK;
+}
+
+void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
+                            D3D12DDI_HCOMMANDLIST Bundle) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  CommandListAccess Access;
+  auto *Source = *findCommandList(Bundle);
+  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) || !Source ||
+      Source->Owner != State->Owner ||
+      Source->Type != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE || Source->Open ||
+      !Source->Epoch || !Source->Epoch->Alive ||
+      Source->Generation != Source->Epoch->Generation) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  PendingSubmission Prepared;
+  for (auto *Command = Source->First; Command; Command = Command->Next) {
+    // This bundle subset has no inherited graphics or root state.
+    if (Command->Type != RecordedCommand::Kind::ImmediateWrite) {
+      reportObjectError(List, E_NOTIMPL);
+      return;
+    }
+    HRESULT Result = copyCommand(Command, Prepared, false);
+    if (FAILED(Result)) {
+      reportObjectError(List, Result);
+      return;
+    }
   }
   if (Prepared.First) {
     State->append(Prepared.First);
@@ -2879,6 +2967,10 @@ void APIENTRY setDescriptorHeaps(D3D12DDI_HCOMMANDLIST List, UINT Count,
   auto *State = recordingList(List);
   if (!State)
     return;
+  if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE && Count) {
+    reportObjectError(List, E_NOTIMPL);
+    return;
+  }
   if (Count > 2 || (Count && !Heaps)) {
     reportObjectError(List, E_INVALIDARG);
     return;
@@ -3336,22 +3428,11 @@ HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
     for (auto *Command =
              static_cast<CommandList *>(Lists[I].pDrvPrivate)->First;
          Command; Command = Command->Next) {
-      auto *Copy = new (std::nothrow) RecordedCommand(*Command);
-      if (!Copy)
-        return E_OUTOFMEMORY;
-      Copy->Next = nullptr;
-      Copy->BeginsList =
-          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First;
-      Copy->Pipeline = nullptr;
-      if (Copy->Timestamps)
-        ++Copy->Timestamps->References;
-      appendCommand(Submission.First, Submission.Last, Copy);
-      if (Command->Pipeline) {
-        HRESULT Result =
-            FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
-        if (FAILED(Result))
-          return Result;
-      }
+      HRESULT Result = copyCommand(
+          Command, Submission,
+          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First);
+      if (FAILED(Result))
+        return Result;
     }
   return S_OK;
 }
@@ -3365,22 +3446,27 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
   }
   if (!Count)
     return;
-  for (UINT I = 0; I < Count; ++I) {
-    auto *List = static_cast<CommandList *>(Lists[I].pDrvPrivate);
-    if (!List || List->Owner != State->Owner || List->Open ||
-        List->Flags != State->Flags || !List->Epoch || !List->Epoch->Alive ||
-        List->Generation != List->Epoch->Generation) {
-      reportObjectError(Queue, E_INVALIDARG);
-      return;
-    }
-  }
   std::unique_ptr<PendingSubmission> Submission(new (std::nothrow)
                                                     PendingSubmission);
   if (!Submission) {
     reportObjectError(Queue, E_OUTOFMEMORY);
     return;
   }
-  HRESULT Result = snapshotSubmission(Count, Lists, *Submission);
+  HRESULT Result = S_OK;
+  {
+    CommandListAccess Access;
+    for (UINT I = 0; I < Count; ++I) {
+      auto *List = *findCommandList(Lists[I]);
+      if (!List || List->Owner != State->Owner || List->Open ||
+          List->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+          List->Flags != State->Flags || !List->Epoch || !List->Epoch->Alive ||
+          List->Generation != List->Epoch->Generation) {
+        reportObjectError(Queue, E_INVALIDARG);
+        return;
+      }
+    }
+    Result = snapshotSubmission(Count, Lists, *Submission);
+  }
   if (FAILED(Result)) {
     reportObjectError(Queue, Result);
     return;
@@ -3612,6 +3698,33 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnEndQuery = endQuery;
     Table.pfnResolveQueryData = resolveQueries;
     Table.pfnWriteBufferImmediate = writeBufferImmediate;
+    Table.pfnExecuteBundle = executeBundle;
+    if (TableIndex == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+      // Keep unsupported stateful bundle operations explicit. Only immediate
+      // writes and the runtime's neutral initialization are admitted.
+#define WARP_CORE_DDI(Name)
+#define WARP_LIST_DDI(Name)                                                    \
+  Table.Name = UnsupportedDDI<decltype(Table.Name), Name##ListEntry>::call;
+#include "WarpTableEntries.def"
+#undef WARP_CORE_DDI
+#undef WARP_LIST_DDI
+      Table.pfnCloseCommandList = closeList;
+      Table.pfnResetCommandList = resetList;
+      Table.pfnSetPipelineState = setPipeline;
+      Table.pfnSetDescriptorHeaps = setDescriptorHeaps;
+      Table.pfnSetMarker = setMarker;
+      Table.pfnClearRootArguments = clearRootArguments;
+      Table.pfnIaSetTopology = setTopology;
+      Table.pfnRsSetViewports = setViewports;
+      Table.pfnRsSetScissorRects = setScissors;
+      Table.pfnOmSetBlendFactor = setBlend;
+      Table.pfnOmSetStencilRef = setStencil;
+      Table.pfnIASetIndexBuffer = setIndexBuffer;
+      Table.pfnIASetVertexBuffers = setVertexBuffers;
+      Table.pfnSOSetTargets = setStreamOutput;
+      Table.pfnOMSetRenderTargets = setRenderTargets;
+      Table.pfnWriteBufferImmediate = writeBufferImmediate;
+    }
 #endif
     return publish(Destination, Size, Table, 2);
   }

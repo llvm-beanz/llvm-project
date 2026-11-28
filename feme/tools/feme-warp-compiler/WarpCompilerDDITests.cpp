@@ -449,8 +449,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   KTCallbacks.pfnSignalSynchronizationObjectFromCpuCb = signalCPU;
   KTCallbacks.pfnWaitForSynchronizationObjectFromCpuCb = waitCPU;
   Owner.KTCallbacks = &KTCallbacks;
-  D3D12DDI_HRTTABLE RuntimeTables[2] = {{&Owner}, {}};
-  Owner.CommandListTables = RuntimeTables;
+  D3D12DDI_HRTTABLE RuntimeTables[2] = {{&Owner}, {&Other}};
+  Owner.CommandListTables = Other.CommandListTables = RuntimeTables;
   Other.RTDevice = &Other;
   D3D12DDI_HDEVICE Device{&Owner}, OtherDevice{&Other};
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
@@ -628,6 +628,117 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Reset.hDrvCommandRecorder = Recorder;
     LastError = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
+    {
+      D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Bundles{};
+      Good &= feme::probe::fillWarpPrototypeTable(
+                  D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Bundles,
+                  sizeof(Bundles), 1) == S_OK;
+      auto BundleArgs = ListArgs;
+      BundleArgs.Type = D3D12DDI_COMMAND_LIST_TYPE_BUNDLE;
+      Good &= !Core.pfnCalcPrivateCommandListSize(Device, &BundleArgs) &&
+              LastError == E_INVALIDARG;
+      BundleArgs.QueueFlags = RecorderArgs.QueueFlags;
+      Storage BundleStorage(
+          Core.pfnCalcPrivateCommandListSize(Device, &BundleArgs));
+      D3D12DDI_HCOMMANDLIST Bundle{BundleStorage.data()};
+      Good &= Core.pfnCreateCommandList(Device, &BundleArgs, Bundle,
+                                        {&Other}) == S_OK;
+      Good &= LastError == S_OK;
+      Good &= Core.pfnCreateCommandList(Device, &BundleArgs, Bundle,
+                                        {&Other}) == E_INVALIDARG;
+      Storage BundlePoolStorage(
+          Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs));
+      D3D12DDI_HCOMMANDPOOL_0040 BundlePool{BundlePoolStorage.data()};
+      Good &= Core.pfnCreateCommandPool(Device, &PoolArgs, BundlePool) == S_OK;
+      Storage BundleRecorderStorage(
+          Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs));
+      D3D12DDI_HCOMMANDRECORDER_0040 BundleRecorder{
+          BundleRecorderStorage.data()};
+      Good &= Core.pfnCreateCommandRecorder(Device, &RecorderArgs,
+                                            BundleRecorder) == S_OK;
+      Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, BundleRecorder,
+                                                    BundlePool);
+      auto BundleReset = Reset;
+      BundleReset.hDrvCommandRecorder = BundleRecorder;
+      Bundles.pfnResetCommandList(Bundle, &BundleReset);
+      Good &= LastError == S_OK;
+      auto DirectArgs = ListArgs;
+      DirectArgs.QueueFlags = RecorderArgs.QueueFlags;
+      Storage DirectStorage(
+          Core.pfnCalcPrivateCommandListSize(Device, &DirectArgs));
+      D3D12DDI_HCOMMANDLIST Direct{DirectStorage.data()};
+      Good &= Core.pfnCreateCommandList(Device, &DirectArgs, Direct,
+                                        {&Owner}) == S_OK;
+      Storage DirectRecorderStorage(
+          Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs));
+      D3D12DDI_HCOMMANDRECORDER_0040 DirectRecorder{
+          DirectRecorderStorage.data()};
+      Good &= Core.pfnCreateCommandRecorder(Device, &RecorderArgs,
+                                            DirectRecorder) == S_OK;
+      Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, DirectRecorder,
+                                                    Pool);
+      auto DirectReset = Reset;
+      DirectReset.hDrvCommandRecorder = DirectRecorder;
+      Lists.pfnResetCommandList(Direct, &DirectReset);
+      Lists.pfnExecuteBundle(Direct, Bundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Bundles.pfnWriteBufferImmediate(Bundle, 0, nullptr, nullptr);
+      Good &= LastError == S_OK;
+      Bundles.pfnSetDescriptorHeaps(Bundle, 0, nullptr);
+      Good &= LastError == S_OK;
+      Bundles.pfnSetDescriptorHeaps(Bundle, 1, nullptr);
+      Good &= LastError == E_NOTIMPL;
+      LastError = S_OK;
+      Bundles.pfnSetPipelineState(Bundle, Pipeline);
+      Good &= LastError == E_NOTIMPL;
+      LastError = S_OK;
+      Bundles.pfnDispatch(Bundle, 1, 1, 1);
+      Good &= LastError == E_NOTIMPL;
+      LastError = S_OK;
+      Bundles.pfnCloseCommandList(Bundle);
+      Lists.pfnExecuteBundle(Direct, Bundle);
+      Good &= LastError == S_OK;
+      Lists.pfnExecuteBundle(List, Bundle);
+      Good &= LastError == E_INVALIDARG;
+      Lists.pfnExecuteBundle(Direct, Direct);
+      Good &= LastError == E_INVALIDARG;
+      Lists.pfnExecuteBundle(Direct, {reinterpret_cast<void *>(1)});
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Storage ForeignBundleStorage(
+          Core.pfnCalcPrivateCommandListSize(OtherDevice, &BundleArgs));
+      D3D12DDI_HCOMMANDLIST ForeignBundle{ForeignBundleStorage.data()};
+      Good &= Core.pfnCreateCommandList(OtherDevice, &BundleArgs, ForeignBundle,
+                                        {&Other}) == S_OK;
+      Lists.pfnExecuteBundle(Direct, ForeignBundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyCommandList(OtherDevice, ForeignBundle);
+      Core.pfnResetCommandPool(Device, BundlePool);
+      Lists.pfnExecuteBundle(Direct, Bundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Bundles.pfnResetCommandList(Bundle, &BundleReset);
+      Bundles.pfnCloseCommandList(Bundle);
+      Lists.pfnExecuteBundle(Direct, Bundle);
+      Good &= LastError == S_OK;
+      Queues.pfnExecuteCommandLists(Queue, 1, &Bundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyCommandList(OtherDevice, Bundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyCommandList(Device, Bundle);
+      Lists.pfnExecuteBundle(Direct, Bundle);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyCommandList(Device, Direct);
+      Core.pfnDestroyCommandRecorder(Device, DirectRecorder);
+      Core.pfnDestroyCommandRecorder(Device, BundleRecorder);
+      Core.pfnDestroyCommandPool(Device, BundlePool);
+      Good &= LastError == S_OK;
+    }
     {
       auto CopyListArgs = ListArgs;
       CopyListArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
