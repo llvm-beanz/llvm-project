@@ -138665,3 +138665,30 @@ no CTS, driver installation, vendor copying or unrelated process interference.
 Next add compatible cross-queue timestamp evidence with explicit fence ordering,
 then continue other query classes and remaining root/resource/view/residency/
 barrier/indirect/removal contracts. Graphics counters and W2 closeout remain open.
+
+# W2 compatible cross-queue timestamp handoffs
+
+096e0952a726 adds ordinary timestamp issuance on direct/compute queues and
+resolution on the other compatible queue, reusing retained native slot storage
+and the existing harness. The consumer queues an explicit producer-fence wait;
+producer signal precedes consumer results/completion. Both frequency/calibration
+domains match QPC. No incompatible copy-only heap resolves were introduced.
+
+Eight owned/reference controls validate new execution-bounded values, partial
+locations, all guards, unchanged uploads, three-submit replay and gated work.
+Holding the producer prevents its source copy and both queues' result activity.
+Owned early heap/list/allocator release retains both recording/submission
+snapshots. Reference heaps remain alive and resolve predication stays disabled
+because of the previously documented stock deviation. No native implementation,
+WARP KMD or compiler ABI changes were necessary for this validated path.
+
+All query selectors32/32, full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence635/635 pass with confirmed
+FeMe CPU Vulkan Device/vendor0x10000. v38 verifies599 unique registered
+required OS gates,18 native fixtures, bridge7/artifact14 and complete product
+FL null. Vulkan advertisements are unchanged; no CTS, driver installation,
+vendor copying or unrelated process interference.
+
+Next expand structured append/consume payload coverage beyond uint, then
+continue full root/shader compatibility, view/sampling/resource/residency,
+barrier/indirect/removal and other query contracts. W2 remains open.
