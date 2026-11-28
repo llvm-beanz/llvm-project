@@ -138317,3 +138317,34 @@ Continue with cube/cube-array native sampling and remaining image formats/
 sampling/planes/MSAA, then complete the general W2 root/resource/residency/
 atomic/barrier/query/indirect/removal contracts. W2 is not complete, and the
 user requires autonomous continuation rather than closing a finite subset.
+
+# W2 native cube and cube-array sampling
+
+Committed 1d5632ad068b. Eight owned/reference controls now execute FP32
+SampleLevel on cube and cube-array views. Eight-thread workgroups use two
+four-lane waves; all six face orientations are sampled through both point
+and linear samplers at exact texel centers. Selected cube-array elements
+prove physical first-face ranges versus logical cube counts.
+
+The existing native normalizer and shared cube runtime were reused. The
+harness now allocates actual face/mip footprints, sizes output for eight
+records, and independently encodes face values, cube dimensions and copy
+provenance. Live image/sampler copies, nulls, replay, queue-held recording
+teardown, shader guards and unchanged uploads are checked. Initial reference
+and owned failures exposed only an obsolete rectangular-height oracle; square
+mip dimensions were corrected before final validation. A misplaced patch
+was caught by the compiler and moved into view construction.
+
+Cube selectors8/8, DXIL/AOT fixture1/1, full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65, stock-runtime/coexistence539/539. FeMe ICD
+identity was confirmed before regression/coexistence runs and the application-
+local compiler refreshed after main relinking. Generated v29 verifies503
+unique existing required OS gates,18 native fixtures, bridge6/artifact14 and
+complete product FL null. No shared runtime, Vulkan advertisement or CTS
+changes.
+
+Next close the currently admitted native UAV format matrix: missing FP32,
+FP16, UNORM and 32-bit signed/scalar/pair controls should reuse the packed
+readback harness, independent numeric oracles and existing shader fixtures.
+Then continue the seam/edge/filter/dimensional sampling matrix, optional
+formats, planes/MSAA and the remaining general W2 contracts. W2 stays open.
