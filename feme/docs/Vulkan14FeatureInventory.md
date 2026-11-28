@@ -1,5 +1,10 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native cube/cube-array controls pass eight new gates, 4434 full FeMe tests
+(15 skipped, 10 unsupported), 65 callbacks and 539 stock-runtime/coexistence
+gates with confirmed FeMe ICD identity. Shared runtime, bridge6/artifact14 and
+Vulkan advertisements are unchanged. No CTS or complete sampling claim.
+
 Native WARP 1D/2D scalar/array and 3D SRV controls pass 40 new gates, 4434 full
 FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 531 stock-runtime/
 coexistence gates with confirmed FeMe ICD identity. Shared runtime semantics,

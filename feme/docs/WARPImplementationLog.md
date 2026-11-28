@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native cube and cube-array sampler execution
+
+Eight owned/reference normal and held controls execute original FP32
+`SampleLevel` DXIL on cube/cube-array views. Eight-thread workgroups use two
+four-lane waves and check all six face orientations through both point and
+linear samplers at exact texel centers. Two selected cube-array elements
+distinguish physical face ranges from logical cube dimensions.
+
+The existing normalizer and cube runtime are reused. The harness now allocates
+actual cube face/mip footprints and independently encodes expected face texels,
+dimensions, shader guards and copy provenance. Post-record image/sampler copies,
+null images, replay, held recording teardown and unchanged uploads are checked.
+The first replay correctly exposed an outdated rectangular-height oracle;
+square selected-mip dimensions are now checked for both paths.
+
+Validation: cube selectors **8/8**, original-DXIL/AOT fixture **1/1**, full
+FeMe **4434** passed / **15** skipped / **10** unsupported, callbacks **65/65**,
+stock-runtime/coexistence **539/539**, with confirmed FeMe ICD identity and
+refreshed application-local compiler. Inventory **v29** verifies **503** unique
+existing required OS gates and **18** native fixtures. Bridge **6**/artifact
+**14** and null complete product FL are unchanged. No shared runtime, Vulkan
+advertisement or CTS changes. Seam/edge/filter/format coverage and the full
+sampling matrix remain open, as do the other W2 acceptance contracts.
+
 #### Native scalar/array image-dimension execution
 
 Forty new owned/reference normal and held gates execute original DXIL through

@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 28)
+  set(FEME_WARP_PROFILE_VERSION 29)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -856,11 +856,33 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           VERBATIM)
       endforeach()
     endforeach()
+    foreach(shape IN ITEMS cube cube-array)
+      set(shape_defines -DCUBE=1)
+      if(shape STREQUAL "cube-array")
+        list(APPEND shape_defines -DCUBE_ARRAY=1)
+      endif()
+      set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-sampler-view-compute.dxil")
+      set(WARP_DXIL_DIMENSION_${shape}_FIXTURE "${fixture}")
+      list(APPEND WARP_DXIL_DIMENSION_FIXTURES "${fixture}")
+      add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${shape_defines}
+          -Fo "${fixture}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-sampler-views.hlsl"
+        DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
+        VERBATIM)
+    endforeach()
     foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
       set(gate_mode "${mode}")
       if(NOT mode MATCHES "^reference")
         set(gate_mode "owned-${mode}")
       endif()
+      foreach(shape IN ITEMS cube cube-array)
+        set(gate "os-routed-warp-compiler-${gate_mode}${shape}-texture-views")
+        feme_add_probe_test(NAME "${gate}"
+          COMMAND warp-compiler-harness "--${mode}${shape}-texture-views"
+            "${WARP_DXIL_DIMENSION_${shape}_FIXTURE}")
+        string(APPEND FEME_WARP_DIMENSION_IMAGE_GATES "    \"${gate}\",\n")
+      endforeach()
       foreach(shape IN ITEMS 1d 1d-array single-layer-1d-array 2d 3d)
         string(REPLACE "single-layer-" "" fixture_shape "${shape}")
         foreach(view IN ITEMS "" "uav-")

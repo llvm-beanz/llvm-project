@@ -1,5 +1,13 @@
 # Vulkan CTS status
 
+## Native WARP cube regression scope, not CTS
+
+Eight cube/cube-array controls cover all six face orientations at point/linear
+texel centers. Full FeMe passes 4434 tests (15 skipped, 10 unsupported), callbacks
+65 and stock-runtime/coexistence 539 with confirmed FeMe ICD identity. Existing
+normalization/runtime helpers, bridge6/artifact14 and Vulkan advertisements
+remain unchanged. No CTS run or complete cube/sampling/W2 claim.
+
 ## Native WARP image-dimension regression scope, not CTS
 
 Forty new 1D/2D scalar/array and 3D SRV controls pass alongside 4434 full FeMe

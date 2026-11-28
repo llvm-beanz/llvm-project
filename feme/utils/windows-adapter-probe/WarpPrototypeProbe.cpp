@@ -958,7 +958,9 @@ enum class TextureViewDimension {
   Texture1DArray,
   Texture2D,
   Texture2DArray,
-  Texture3D
+  Texture3D,
+  TextureCube,
+  TextureCubeArray
 };
 
 HRESULT exerciseTextureViews(ID3D12Device *Device,
@@ -968,6 +970,8 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                              TextureViewDimension Dimension,
                              DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
+  bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
+  bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
   bool OneDimension = Dimension == TextureViewDimension::Texture1D ||
                       Dimension == TextureViewDimension::Texture1DArray;
   bool ScalarView = Dimension == TextureViewDimension::Texture1D ||
@@ -1017,14 +1021,17 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     }
     return Texel;
   };
-  constexpr UINT TextureStride = 16384, UploadBytes = 2 * TextureStride,
-                 SeedOffset = UploadBytes - 512;
-  UINT SubresourceCount = Volume || ScalarView ? 2 : 6;
-  constexpr UINT Words = 34, Bytes = Words * sizeof(UINT);
+  UINT TextureStride = Cube ? 65536 : 16384, UploadBytes = 2 * TextureStride,
+       SeedOffset = UploadBytes - 512;
+  UINT SubresourceCount = CubeArray              ? 36
+                          : Cube                 ? 12
+                          : Volume || ScalarView ? 2
+                                                 : 6;
+  UINT Threads = Cube ? 8 : 4;
+  UINT Words = 2 + Threads * 8, Bytes = Words * sizeof(UINT);
   UINT OutputOffset = TextureUAV ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
-  std::array<UINT, Words> Seed;
-  Seed.fill(42);
+  std::vector<UINT> Seed(Words, 42);
   auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Size,
                           D3D12_RESOURCE_FLAGS Flags,
                           D3D12_RESOURCE_STATES State,
@@ -1059,7 +1066,9 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
   if (FAILED(Result))
     return Result;
   std::array<ComPtr<ID3D12Resource>, 2> Textures;
-  std::array<std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 6>, 2> Footprints{};
+  std::array<std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>, 2> Footprints;
+  for (auto &Layouts : Footprints)
+    Layouts.resize(SubresourceCount);
   std::vector<unsigned char> Data(UploadBytes, 0xa5);
   std::memcpy(Data.data() + SeedOffset, Seed.data(), Bytes);
   D3D12_RESOURCE_DESC TextureDesc{};
@@ -1067,8 +1076,12 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                           : Volume     ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
                                        : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   TextureDesc.Width = 8;
-  TextureDesc.Height = OneDimension ? 1 : 4;
-  TextureDesc.DepthOrArraySize = Volume ? 8 : ScalarView ? 1 : 3;
+  TextureDesc.Height = OneDimension ? 1 : Cube ? 8 : 4;
+  TextureDesc.DepthOrArraySize = CubeArray    ? 18
+                                 : Cube       ? 6
+                                 : Volume     ? 8
+                                 : ScalarView ? 1
+                                              : 3;
   TextureDesc.MipLevels = 2;
   TextureDesc.Format = Narrow != DXGI_FORMAT_UNKNOWN ? Narrow
                        : Sampling ? DXGI_FORMAT_R32G32B32A32_FLOAT
@@ -1250,7 +1263,17 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     UINT Mips = Selected ? 1 : 2;
     UINT FirstLayer = Selected && !ScalarView ? 1 : 0;
     UINT Layers = Selected ? (SingleLayer ? 1 : 2) : 3;
-    if (Volume) {
+    if (CubeArray) {
+      View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
+      View.TextureCubeArray.MostDetailedMip = FirstMip;
+      View.TextureCubeArray.MipLevels = Mips;
+      View.TextureCubeArray.First2DArrayFace = Selected ? 6 : 0;
+      View.TextureCubeArray.NumCubes = Selected ? 2 : 3;
+    } else if (Cube) {
+      View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+      View.TextureCube.MostDetailedMip = FirstMip;
+      View.TextureCube.MipLevels = Mips;
+    } else if (Volume) {
       View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
       View.Texture3D.MostDetailedMip = FirstMip;
       View.Texture3D.MipLevels = Mips;
@@ -1491,7 +1514,7 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     if (FAILED(Result))
       return report("Read texture-view results", Result);
     auto Expected = Seed;
-    for (UINT Thread = 0; Thread < 4; ++Thread) {
+    for (UINT Thread = 0; Thread < Threads; ++Thread) {
       UINT Index = Thread & 1;
       UINT Slice = ScalarView              ? 0
                    : Volume && !TextureUAV ? Thread / 2
@@ -1508,6 +1531,13 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                   : Texel[C] + (Volume ? 777 : 0);
         if (Components < 4)
           Expected[1 + Thread * 8 + 3] = Null && !Index ? 0 : 2;
+      } else if (Cube) {
+        UINT FirstFace =
+            (CubeArray ? 6 + (Thread / 4) * 6 : 0) + 2 * (Thread % 3);
+        UINT CubeBase = Index * 1000 + 100 + FirstFace * 40 + (Thread & 3);
+        for (UINT C = 0; C < 4; ++C)
+          Expected[1 + Thread * 8 + C] =
+              Null && !Index ? 0 : 2 * CubeBase + 40 + C * 20000;
       } else if (Sampling) {
         constexpr std::array<UINT, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C)
@@ -1527,13 +1557,16 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
               : C == 2 ? 1
                        : 0;
       for (UINT C = 0; C < 4; ++C)
-        Expected[5 + Thread * 8 + C] = C == 0   ? 4
-                                       : C == 1 ? (OneDimension ? 1 : 2)
-                                       : C == 2
-                                           ? (Volume                      ? 4
-                                              : SingleLayer || ScalarView ? 1
-                                                                          : 2)
-                                           : 1;
+        Expected[5 + Thread * 8 + C] =
+            C == 0   ? 4
+            : C == 1 ? (Cube           ? 4
+                        : OneDimension ? 1
+                                       : 2)
+            : C == 2 ? (Volume                              ? 4
+                        : CubeArray                         ? 2
+                        : Cube || SingleLayer || ScalarView ? 1
+                                                            : 2)
+                     : 1;
     }
     std::memcpy(ExpectedReadback.data() + OutputOffset, Expected.data(), Bytes);
     bool Valid = Memory && std::memcmp(Memory, ExpectedReadback.data(),
@@ -3260,11 +3293,17 @@ int wmain(int Argc, wchar_t **Argv) {
         {L"single-layer-1d-array", TextureViewDimension::Texture1DArray, true},
         {L"single-layer-2d-array", TextureViewDimension::Texture2DArray, true},
         {L"3d", TextureViewDimension::Texture3D, false},
+        {L"cube", TextureViewDimension::TextureCube, false},
+        {L"cube-array", TextureViewDimension::TextureCubeArray, false},
         {L"2d", TextureViewDimension::Texture2D, false}};
     for (const auto &Shape : Shapes)
       for (auto Prefix :
            {L"", L"ordered-", L"reference-", L"reference-ordered-"})
         for (bool UAV : {false, true}) {
+          if (UAV &&
+              (Shape.Dimension == TextureViewDimension::TextureCube ||
+               Shape.Dimension == TextureViewDimension::TextureCubeArray))
+            continue;
           std::wstring Mode = std::wstring(L"--") + Prefix + Shape.Name +
                               (UAV ? L"-texture-uav-views" : L"-texture-views");
           if (Mode != Argv[1])
@@ -3279,6 +3318,9 @@ int wmain(int Argc, wchar_t **Argv) {
           TextureDimension = Shape.Dimension;
         }
   }
+  SamplerViews |= DimensionTextureViews &&
+                  (TextureDimension == TextureViewDimension::TextureCube ||
+                   TextureDimension == TextureViewDimension::TextureCubeArray);
   bool VolumeTextureUAVViews =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--volume-texture-uav-views") == 0 ||
@@ -3754,7 +3796,9 @@ int wmain(int Argc, wchar_t **Argv) {
       std::printf("Native command execution: dispatches=%u copies=%u\n",
                   Dispatches, Copies);
       UINT TextureSubresources =
-          VolumeTextureUAVViews ||
+          TextureDimension == TextureViewDimension::TextureCubeArray ? 36
+          : TextureDimension == TextureViewDimension::TextureCube    ? 12
+          : VolumeTextureUAVViews ||
                   TextureDimension == TextureViewDimension::Texture3D ||
                   TextureDimension == TextureViewDimension::Texture1D ||
                   TextureDimension == TextureViewDimension::Texture2D

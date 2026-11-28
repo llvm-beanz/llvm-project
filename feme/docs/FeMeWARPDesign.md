@@ -1929,7 +1929,14 @@ covered only by scalar static samplers before issuing shader DDIs.
 Original-DXIL owned/reference controls execute point/linear filtering,
 clamp/custom-border/opaque-black addressing, copied live sampler updates, null
 images, replay and held list/allocator/CPU-heap release. Complete sampling
-operation/format coverage remains open. See the implementation log and v28
+operation/format coverage remains open. Native cube/cube-array FP32
+`SampleLevel` controls cover all six face orientations at exact texel centers
+with point and linear samplers. Eight-thread groups execute two four-lane
+waves, including non-uniform image/sampler/cube selection. Selected native
+face ranges keep physical face counts distinct from reported logical cubes;
+live copies, nulls, replay, held teardown and unchanged uploads are checked.
+Seam/edge/filter and remaining sampling/format coverage stay open. See the
+implementation log and v29
 inventory.
 
 Recorded commands retain immutable binding identities separately from prepared
