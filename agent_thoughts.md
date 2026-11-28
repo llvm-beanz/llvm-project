@@ -138835,3 +138835,37 @@ Next continue payload/atomic boundaries, roots/volatility, sampling/format,
 reserved/shared resources/residency, full barriers/indirect/removal and other
 query classes. W2 remains open. The native package must be refreshed after
 the final code/thoughts revision before it is used as current provenance.
+
+# W2 structured record boundaries and a stock ARM64 JIT crash
+
+Extended the existing counter helper rather than adding another renderer path.
+32-byte records execute on owned/reference; the public maximum2048 stride
+executes on owned. Every array-padding word has a tagged high-bit oracle,
+alongside exact uint/uint2/float fields, unordered uniqueness, selected-view
+guards, counter padding/finalzero, unchanged uploads, replay and held lifetime.
+Dynamic upload/payload sizes preserve resource bounds; counter comparison is
+limited to its separate8192-byte allocation. Readback reseeds every replay.
+
+Legacy D3DCompile rejected aggregate-array l-values in loops marked loop.
+Explicit unrolling makes the finite shader valid. Scalar and uint4 array forms
+both pass owned maximum-stride controls, but stock ARM64 crashes after submission
+with0xc0000005. An isolated task-created child under the installed ARM64 debugger
+showed JIT execution below PixelJITProcessor::ExecuteJIT: add uses xzr rather
+than sp for a large stack offset and a subsequent store addresses0x2694.
+This is observed stock JIT behavior, not a proved vendor-source fix. No system
+DLL, registered driver or unrelated process was changed.
+
+The manual --reference-[ordered-]record-counters 2048 reproducer remains
+available, but the two crashing reference cases are not positive required gates
+or a parity claim. The six new positive controls, all10 record selectors and
+661/661 stock-runtime/coexistence gates pass with confirmed FeMe ICD identity.
+The unchanged compiler baseline is4435 passed/15 skipped/10 unsupported,
+callbacks65/65. v43 verifies625 unique registered required OS gates and19
+native fixtures, bridge8/artifact14, complete product FL null; no CTS or
+KMD/Vulkan advertisement changes.
+
+Next keep maximum-stride reference parity explicitly blocked pending an
+independent fixed stock driver, and continue remaining payload/atomic,
+roots/volatility, sampling/formats, reserved/shared/residency, full barriers,
+indirect/removal and other query classes. W2 remains open. Refresh the native
+compiler/package at this final revision before reporting persistent provenance.
