@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Same-type cross-queue timestamp handoffs
+
+Twelve owned/reference controls extend existing timestamp acceptance to
+distinct direct/direct, compute/compute and copy/copy queues. Together with
+the existing direct/compute and compute/direct controls, all five admitted
+pairings use explicit producer signal/consumer wait and consumer completion,
+not a CPU handoff wait. Direct/compute pairs use ordinary timestamp heaps;
+copy/copy uses COPY_QUEUE_TIMESTAMP and omits unsupported copy predication.
+
+Both clock domains/calibrations, fresh CPU execution bounds, selected partial
+results, all output guards, unchanged uploads, three-submit replay and gated
+retained query ownership reuse the existing oracles. The consumer's wait is
+queued before producer execution; holding the producer prevents initial copies
+and resolved results. Owned definitions for both lists/allocators and query heap
+can be released after submission; reference heaps remain alive.
+
+All query selectors **48/48** and stock-runtime/coexistence **655/655** pass
+with confirmed FeMe ICD identity. Unchanged compiler baseline remains full
+FeMe **4435** passed / **15** skipped / **10** unsupported and callbacks
+**65/65**. Inventory **v42** verifies **619** unique registered required OS
+gates and **19** native fixtures, bridge **8**, artifact **14** and a null
+complete product FL. No compiler/KMD or Vulkan advertisement changes and no
+CTS claim. Remaining query classes and general W2 contracts stay open.
+
 #### Compatible cross-queue pipeline-statistics resolves
 
 Four owned/reference controls resolve completed statistics intervals on a

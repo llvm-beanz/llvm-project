@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v41
+implementation log and v42
 inventory.
 
 The current private compiler boundary is bridge 8/artifact ABI 14. Shader-info
@@ -2059,6 +2059,13 @@ Both recording/submission snapshots retain shared query slots; owned held
 controls release the heap and both lists/allocators before gate release.
 Reference controls retain the heap and leave resolve predication disabled.
 Copy-only heaps are not resolved on incompatible direct/compute queues.
+Distinct same-type queue controls additionally cover direct/direct,
+compute/compute and copy/copy handoffs. Direct/compute pairs use ordinary
+timestamp heaps; copy/copy uses COPY_QUEUE_TIMESTAMP and omits predication on
+both lists. Producer/consumer clock calibration, explicit fences, fresh CPU
+execution bounds, partial results, guards, unchanged source bytes, replay and
+gated query lifetime use the same existing oracles. All five admitted queue
+pairings are tested without extending incompatible heap masks.
 Other query classes, broader cross-queue contracts and
 the complete synchronization/removal contract remain open.
 

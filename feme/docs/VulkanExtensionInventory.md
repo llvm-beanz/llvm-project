@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Twelve same-type timestamp handoff gates, all48 query selectors and
+stock-runtime/coexistence655 pass with confirmed FeMe ICD identity. Compiler
+baseline remains FeMe4435 (15 skipped, 10 unsupported), callbacks65.
+v42/bridge8/artifact14 preserve WARP KMD and Vulkan advertisements.
+Compatible queue/heap pairings, clocks, fresh execution bounds, guards,
+replay and retained ownership are native regressions, not CTS or W2 closeout.
+
 Four cross-queue statistics controls, all8 statistics selectors and
 stock-runtime/coexistence643 pass with confirmed FeMe ICD identity. Full
 compiler baseline remains FeMe4435 (15 skipped, 10 unsupported), callbacks65.

@@ -958,7 +958,7 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
 HRESULT exerciseTimestampQueries(ID3D12Device *Device,
                                  D3D12_COMMAND_LIST_TYPE Type, bool Ordered,
                                  bool Reference, bool Snapshot, bool NotEqual,
-                                 bool CrossQueue) {
+                                 bool CrossQueue, bool SameType) {
   bool Copy = Type == D3D12_COMMAND_LIST_TYPE_COPY;
   if (Copy) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 Options{};
@@ -1150,7 +1150,8 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   }
   if (CrossQueue) {
     D3D12_COMMAND_QUEUE_DESC ResolveDesc{};
-    ResolveDesc.Type = Type == D3D12_COMMAND_LIST_TYPE_COMPUTE
+    ResolveDesc.Type = SameType ? Type
+                       : Type == D3D12_COMMAND_LIST_TYPE_COMPUTE
                            ? D3D12_COMMAND_LIST_TYPE_DIRECT
                            : D3D12_COMMAND_LIST_TYPE_COMPUTE;
     Result = report(
@@ -1185,7 +1186,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
         CpuClock < static_cast<UINT64>(CalibrationBefore.QuadPart) ||
         CpuClock > static_cast<UINT64>(CalibrationAfter.QuadPart))
       return report("Cross-queue timestamp clock domains mismatch", E_FAIL);
-    if (!Reference)
+    if (!Reference && !Copy)
       Followup->SetPredication(Upload.Get(), 0,
                                D3D12_PREDICATION_OP_EQUAL_ZERO);
     Followup->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
@@ -1351,9 +1352,9 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   std::printf("Timestamp clocks, execution, predication, partial ranges, "
               "replay and lifetime PASS "
               "(type=%u held=%u predicatedResolve=%u earlyHeapRelease=%u "
-              "snapshot=%u notEqual=%u crossQueue=%u)\n",
+              "snapshot=%u notEqual=%u crossQueue=%u sameType=%u)\n",
               Type, Ordered, !Reference && !Copy, Ordered && !Reference,
-              Snapshot, NotEqual, CrossQueue);
+              Snapshot, NotEqual, CrossQueue, SameType);
   return S_OK;
 }
 
@@ -4870,17 +4871,35 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool NotEqualSnapshot =
       PredicateSnapshots && std::wcsstr(Argv[1], L"not-equal") != nullptr;
-  bool CrossQueueTimestampQueries =
+  bool SameTypeCrossQueueTimestampQueries =
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--cross-queue-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-cross-queue-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-cross-queue-timestamp-queries") ==
+      (std::wcscmp(Argv[1], L"--same-type-cross-queue-timestamp-queries") ==
            0 ||
        std::wcscmp(Argv[1],
-                   L"--reference-ordered-cross-queue-timestamp-queries") ==
+                   L"--ordered-same-type-cross-queue-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-same-type-cross-queue-timestamp-queries") ==
+           0 ||
+       std::wcscmp(
+           Argv[1],
+           L"--reference-ordered-same-type-cross-queue-timestamp-queries") ==
            0) &&
       (std::wcscmp(Argv[2], L"direct") == 0 ||
-       std::wcscmp(Argv[2], L"compute") == 0);
+       std::wcscmp(Argv[2], L"compute") == 0 ||
+       std::wcscmp(Argv[2], L"copy") == 0);
+  bool CrossQueueTimestampQueries =
+      SameTypeCrossQueueTimestampQueries ||
+      Argc == 3 &&
+          (std::wcscmp(Argv[1], L"--cross-queue-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-cross-queue-timestamp-queries") ==
+               0 ||
+           std::wcscmp(Argv[1], L"--reference-cross-queue-timestamp-queries") ==
+               0 ||
+           std::wcscmp(Argv[1],
+                       L"--reference-ordered-cross-queue-timestamp-queries") ==
+               0) &&
+          (std::wcscmp(Argv[2], L"direct") == 0 ||
+           std::wcscmp(Argv[2], L"compute") == 0);
   bool ReferenceTimestampQueries =
       (CrossQueueTimestampQueries &&
        std::wcsstr(Argv[1], L"reference") != nullptr) ||
@@ -4911,7 +4930,9 @@ int wmain(int Argc, wchar_t **Argv) {
       (CrossQueueTimestampQueries && std::wcscmp(Argv[2], L"compute") == 0) ||
       (TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr);
   bool CopyTimestampQueries =
-      TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr;
+      (SameTypeCrossQueueTimestampQueries &&
+       std::wcscmp(Argv[2], L"copy") == 0) ||
+      (TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr);
   bool PipelineStatistics =
       Argc == 2 &&
       (std::wcscmp(Argv[1], L"--pipeline-statistics") == 0 ||
@@ -4972,85 +4993,88 @@ int wmain(int Argc, wchar_t **Argv) {
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !PipelineStatistics &&
       !RecordCounters) {
-    std::fprintf(stderr,
-                 "Usage: warp-prototype-harness "
-                 "[--reference|--expect-shader-rejection|--commands|"
-                 "--buffer-commands|--dxil-commands FILE|"
-                 "--dxil-buffer-commands FILE|--fences|"
-                 "--[reference-][ordered-]cross-queue-timestamp-queries "
-                 "direct|compute|"
-                 "--[reference-][ordered-]pipeline-statistics|"
-                 "--[reference-][ordered-]cross-queue-pipeline-statistics|"
-                 "--[reference-][ordered-]record-counters|"
-                 "--timestamp-queries|--compute-timestamp-queries|"
-                 "--ordered-timestamp-queries|"
-                 "--ordered-compute-timestamp-queries|"
-                 "--reference-timestamp-queries|"
-                 "--reference-compute-timestamp-queries|"
-                 "--reference-ordered-timestamp-queries|"
-                 "--reference-ordered-compute-timestamp-queries|"
-                 "--[reference-][ordered-]copy-timestamp-queries|"
-                 "--[ordered-][compute-][not-equal-]"
-                 "predicate-snapshot-timestamp-queries|"
-                 "--[reference-][ordered-]immediate-writes "
-                 "direct|bundle|compute|copy|"
-                 "--ordered-buffer-commands|"
-                 "--reference-buffer-commands|"
-                 "--indirect-commands|--reference-indirect-commands|"
-                 "--ordered-indirect-commands|"
-                 "--dxil-indirect-commands FILE|"
-                 "--predicate-commands|--reference-predicate-commands|"
-                 "--ordered-predicate-commands|"
-                 "--dxil-predicate-commands FILE|"
-                 "--predicate-indirect-commands|"
-                 "--reference-predicate-indirect-commands|"
-                 "--ordered-predicate-indirect-commands|"
-                 "--dxil-predicate-indirect-commands FILE|"
-                 "--cbv-commands|--reference-cbv-commands|"
-                 "--ordered-cbv-commands|--dxil-cbv-commands FILE|"
-                 "--constant-commands|--reference-constant-commands|"
-                 "--ordered-constant-commands|"
-                 "--dxil-constant-commands FILE|"
-                 "--visibility-commands|--reference-visibility-commands|"
-                 "--ordered-visibility-commands|"
-                 "--dxil-visibility-commands FILE|"
-                 "--table-commands|--reference-table-commands|"
-                 "--ordered-table-commands|--dxil-table-commands FILE|"
-                 "--view-commands|--reference-view-commands|"
-                 "--ordered-view-commands|--dxil-view-commands FILE|"
-                 "--structured-view-commands|"
-                 "--reference-structured-view-commands|"
-                 "--ordered-structured-view-commands|"
-                 "--dxil-structured-view-commands FILE|"
-                 "--array-commands|--reference-array-commands|"
-                 "--ordered-array-commands|--dxil-array-commands FILE|"
-                 "--structured-array-commands|"
-                 "--reference-structured-array-commands|"
-                 "--ordered-structured-array-commands|"
-                 "--dxil-structured-array-commands FILE|"
-                 "--typed-{uint,sint,float}-commands|"
-                 "--reference-typed-{uint,sint,float}-commands|"
-                 "--ordered-typed-{uint,sint,float}-commands|"
-                 "--dxil-typed-{uint,sint,float}-commands FILE|"
-                 "--placed-buffers|--reference-placed-buffers|"
-                 "--footprint-copies|--reference-footprint-copies|"
-                 "--ordered-footprint-copies|"
-                 "--reference-ordered-footprint-copies|"
-                 "--texture-copies|--ordered-texture-copies|"
-                 "--reference-texture-copies|"
-                 "--reference-ordered-texture-copies|"
-                 "--texture-array-copies|--ordered-texture-array-copies|"
-                 "--reference-texture-array-copies|"
-                 "--reference-ordered-texture-array-copies|"
-                 "--texture-views FILE|--ordered-texture-views FILE|"
-                 "--reference-texture-views FILE|"
-                 "--reference-ordered-texture-views FILE|"
-                 "--[reference-][ordered-]single-layer-texture-views FILE|"
-                 "--[reference-][ordered-]sampler-views FILE|"
-                 "--[reference-][ordered-]static-sampler-views FILE|"
-                 "--[reference-][ordered-]texture-uav-views FILE|"
-                 "--[reference-][ordered-]volume-texture-uav-views FILE|"
-                 "--coexist DXCOMPILER_DLL VULKAN_ICD_DLL]\n");
+    std::fprintf(
+        stderr,
+        "Usage: warp-prototype-harness "
+        "[--reference|--expect-shader-rejection|--commands|"
+        "--buffer-commands|--dxil-commands FILE|"
+        "--dxil-buffer-commands FILE|--fences|"
+        "--[reference-][ordered-]cross-queue-timestamp-queries "
+        "direct|compute|"
+        "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
+        "direct|compute|copy|"
+        "--[reference-][ordered-]pipeline-statistics|"
+        "--[reference-][ordered-]cross-queue-pipeline-statistics|"
+        "--[reference-][ordered-]record-counters|"
+        "--timestamp-queries|--compute-timestamp-queries|"
+        "--ordered-timestamp-queries|"
+        "--ordered-compute-timestamp-queries|"
+        "--reference-timestamp-queries|"
+        "--reference-compute-timestamp-queries|"
+        "--reference-ordered-timestamp-queries|"
+        "--reference-ordered-compute-timestamp-queries|"
+        "--[reference-][ordered-]copy-timestamp-queries|"
+        "--[ordered-][compute-][not-equal-]"
+        "predicate-snapshot-timestamp-queries|"
+        "--[reference-][ordered-]immediate-writes "
+        "direct|bundle|compute|copy|"
+        "--ordered-buffer-commands|"
+        "--reference-buffer-commands|"
+        "--indirect-commands|--reference-indirect-commands|"
+        "--ordered-indirect-commands|"
+        "--dxil-indirect-commands FILE|"
+        "--predicate-commands|--reference-predicate-commands|"
+        "--ordered-predicate-commands|"
+        "--dxil-predicate-commands FILE|"
+        "--predicate-indirect-commands|"
+        "--reference-predicate-indirect-commands|"
+        "--ordered-predicate-indirect-commands|"
+        "--dxil-predicate-indirect-commands FILE|"
+        "--cbv-commands|--reference-cbv-commands|"
+        "--ordered-cbv-commands|--dxil-cbv-commands FILE|"
+        "--constant-commands|--reference-constant-commands|"
+        "--ordered-constant-commands|"
+        "--dxil-constant-commands FILE|"
+        "--visibility-commands|--reference-visibility-commands|"
+        "--ordered-visibility-commands|"
+        "--dxil-visibility-commands FILE|"
+        "--table-commands|--reference-table-commands|"
+        "--ordered-table-commands|--dxil-table-commands FILE|"
+        "--view-commands|--reference-view-commands|"
+        "--ordered-view-commands|--dxil-view-commands FILE|"
+        "--structured-view-commands|"
+        "--reference-structured-view-commands|"
+        "--ordered-structured-view-commands|"
+        "--dxil-structured-view-commands FILE|"
+        "--array-commands|--reference-array-commands|"
+        "--ordered-array-commands|--dxil-array-commands FILE|"
+        "--structured-array-commands|"
+        "--reference-structured-array-commands|"
+        "--ordered-structured-array-commands|"
+        "--dxil-structured-array-commands FILE|"
+        "--typed-{uint,sint,float}-commands|"
+        "--reference-typed-{uint,sint,float}-commands|"
+        "--ordered-typed-{uint,sint,float}-commands|"
+        "--dxil-typed-{uint,sint,float}-commands FILE|"
+        "--placed-buffers|--reference-placed-buffers|"
+        "--footprint-copies|--reference-footprint-copies|"
+        "--ordered-footprint-copies|"
+        "--reference-ordered-footprint-copies|"
+        "--texture-copies|--ordered-texture-copies|"
+        "--reference-texture-copies|"
+        "--reference-ordered-texture-copies|"
+        "--texture-array-copies|--ordered-texture-array-copies|"
+        "--reference-texture-array-copies|"
+        "--reference-ordered-texture-array-copies|"
+        "--texture-views FILE|--ordered-texture-views FILE|"
+        "--reference-texture-views FILE|"
+        "--reference-ordered-texture-views FILE|"
+        "--[reference-][ordered-]single-layer-texture-views FILE|"
+        "--[reference-][ordered-]sampler-views FILE|"
+        "--[reference-][ordered-]static-sampler-views FILE|"
+        "--[reference-][ordered-]texture-uav-views FILE|"
+        "--[reference-][ordered-]volume-texture-uav-views FILE|"
+        "--coexist DXCOMPILER_DLL VULKAN_ICD_DLL]\n");
     return 1;
   }
   std::vector<unsigned char> DXILBytes;
@@ -5169,7 +5193,8 @@ int wmain(int Argc, wchar_t **Argv) {
         : ComputeTimestampQueries ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                   : D3D12_COMMAND_LIST_TYPE_DIRECT,
         OrderedTimestampQueries, Reference, PredicateSnapshots,
-        NotEqualSnapshot, CrossQueueTimestampQueries);
+        NotEqualSnapshot, CrossQueueTimestampQueries,
+        SameTypeCrossQueueTimestampQueries);
   if (SUCCEEDED(Result) && PipelineStatistics)
     Result = exercisePipelineStatistics(Device.Get(), OrderedStatistics,
                                         Reference, CrossQueueStatistics);

@@ -130,7 +130,11 @@ handoffs with explicit queue fences, exact scalar/full-structure oracles,
 per-replay output reseeding and gated retained ownership. Compute/copy lists
 cannot resolve these heaps; the reference runtime permits only timestamp heaps
 on compute resolving lists.
-The generated v41 inventory
+Distinct direct/direct, compute/compute and copy/copy timestamp queues also
+pass explicit signal/wait handoffs, both clock domains, fresh execution bounds,
+partial resolves, guards, replay and held query ownership. Direct/compute use
+ordinary heaps; copy/copy uses copy-only heaps without unsupported predication.
+The generated v42 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

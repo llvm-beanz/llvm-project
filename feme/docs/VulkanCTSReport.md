@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP same-type timestamp regression scope, not CTS
+
+Twelve owned/reference gates cover distinct direct/direct, compute/compute and
+copy/copy timestamp queues using compatible heaps and explicit queue fences.
+Clock domains, fresh execution bounds, exact ranges/guards, replay and held
+ownership pass. All query selectors48/48 and stock-runtime/coexistence655 pass
+with confirmed FeMe ICD identity. Unchanged compiler baseline: FeMe4435
+(15 skipped, 10 unsupported), callbacks65. v42 verifies619 required OS gates
+and19 native fixtures, bridge8/artifact14. WARP KMD and Vulkan advertisements
+are unchanged; W2 and CTS remain open.
+
 ## Native WARP cross-queue statistics regression scope, not CTS
 
 Four owned/reference controls resolve completed statistics on a second direct
