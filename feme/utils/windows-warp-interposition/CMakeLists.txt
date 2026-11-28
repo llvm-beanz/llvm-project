@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 42)
+  set(FEME_WARP_PROFILE_VERSION 43)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -560,6 +560,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(
         NAME os-routed-warp-compiler-${ownership}-${ordering}-record-counters
         COMMAND warp-compiler-harness "${record_flag}")
+      foreach(stride IN ITEMS 32 2048)
+        if(ownership STREQUAL "reference" AND stride STREQUAL "2048")
+          continue()
+        endif()
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${ownership}-${ordering}-stride-${stride}-record-counters
+          COMMAND warp-compiler-harness "${record_flag}" "${stride}")
+      endforeach()
       set(statistics_flag "--")
       if(ownership STREQUAL "reference")
         string(APPEND statistics_flag "reference-")

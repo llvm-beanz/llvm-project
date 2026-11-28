@@ -134,7 +134,12 @@ Distinct direct/direct, compute/compute and copy/copy timestamp queues also
 pass explicit signal/wait handoffs, both clock domains, fresh execution bounds,
 partial resolves, guards, replay and held query ownership. Direct/compute use
 ordinary heaps; copy/copy uses copy-only heaps without unsupported predication.
-The generated v42 inventory
+Structured append/consume additionally passes 32-byte records on owned/reference
+and the maximum 2048-byte stride on owned, checking every array-padding word,
+selected ranges, counter guards, fresh replay and held lifetime. Stock ARM64
+WARP crashes in its JIT on the isolated 2048-byte control; that manual reproducer
+is retained but not counted as positive reference parity.
+The generated v43 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

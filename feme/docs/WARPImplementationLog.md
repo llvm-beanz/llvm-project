@@ -840,6 +840,32 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Structured record stride boundaries
+
+Six new positive gates extend append/consume payloads to 32-byte records on
+owned/reference and the maximum 2048-byte structured stride on owned.
+Tagged uint4 array padding accompanies existing uint/uint2/float fields;
+independent per-word and unordered-record oracles verify every byte of selected
+payloads. Dynamic resource sizes retain all leading/trailing guards and separate
+4096-byte-aligned counter storage. All replay iterations reseed readback.
+
+The legacy compiler rejects dynamic aggregate-array l-values marked with loop,
+so finite padding operations are explicitly unrolled. Both scalar-array and
+uint4-array 2048-byte forms execute correctly on owned but crash stock ARM64
+WARP with 0xc0000005 after submission. An isolated debugger run identifies
+JIT code under PixelJITProcessor::ExecuteJIT: a low-address spill store follows
+an add using xzr instead of sp. The manual reference CLI reproducer remains;
+reference 2048-byte cases are not counted as positive parity or required gates.
+No vendor/system driver was patched or replaced.
+
+Record selectors **10/10** and stock-runtime/coexistence **661/661** pass
+with confirmed FeMe ICD identity; unchanged compiler baseline is FeMe **4435**
+passed / **15** skipped / **10** unsupported and callbacks **65/65**.
+Inventory **v43** verifies **625** unique registered required OS gates and
+**19** native fixtures, bridge **8**, artifact **14**, complete product FL null.
+Other payload/atomic combinations and the reference maximum-stride limitation
+remain open. No CTS or KMD/Vulkan advertisement changes.
+
 #### Same-type cross-queue timestamp handoffs
 
 Twelve owned/reference controls extend existing timestamp acceptance to

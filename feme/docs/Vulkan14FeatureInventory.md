@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Structured 32-byte owned/reference and 2048-byte owned records pass every
+padding-word oracle, guards, counter checks, replay and held lifetime.
+Record selectors10/10 and stock-runtime/coexistence661 pass with confirmed
+FeMe ICD identity; compiler baseline remains4435 (15 skipped, 10 unsupported),
+callbacks65. v43/bridge8/artifact14 preserve KMD/Vulkan advertisements.
+Stock ARM64 maximum-stride JIT crashes are documented, not positive parity
+or CTS evidence; W2 remains open.
+
 Twelve same-type timestamp handoff gates, all48 query selectors and
 stock-runtime/coexistence655 pass with confirmed FeMe ICD identity. Compiler
 baseline remains FeMe4435 (15 skipped, 10 unsupported), callbacks65.

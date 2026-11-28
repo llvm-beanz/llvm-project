@@ -1699,9 +1699,13 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
 }
 
 HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
-                               bool Reference) {
+                               bool Reference, UINT Stride) {
   static const char Source[] =
-      "struct Record { uint tag; uint2 coordinates; float weight; };\n"
+      "struct Record { uint tag; uint2 coordinates; float weight;\n"
+      "#if RECORD_WORDS > 4\n"
+      "uint4 padding[(RECORD_WORDS - 4) / 4];\n"
+      "#endif\n"
+      "};\n"
       "#ifdef CONSUME\n"
       "ConsumeStructuredBuffer<Record> records : register(u0);\n"
       "RWByteAddressBuffer output : register(u1);\n"
@@ -1711,12 +1715,22 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "[numthreads(4,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
       "#ifdef CONSUME\n"
       "Record p = records.Consume();\n"
-      "output.Store4(32 + 16 * id.x,\n"
+      "uint base = 4 * RECORD_WORDS * (2 + id.x);\n"
+      "output.Store4(base,\n"
       " uint4(p.tag, p.coordinates, asuint(p.weight)));\n"
+      "#if RECORD_WORDS > 4\n"
+      "[unroll] for (uint i = 0; i < (RECORD_WORDS - 4) / 4; ++i)\n"
+      "output.Store4(base + 16 + i * 16, p.padding[i]);\n"
+      "#endif\n"
       "#else\n"
       "Record p; p.tag = id.x;\n"
       "p.coordinates = uint2(0x80000000u | id.x, 0xf0000000u + 17 * id.x);\n"
       "p.weight = float(id.x) + 0.25;\n"
+      "#if RECORD_WORDS > 4\n"
+      "[unroll] for (uint i = 0; i < (RECORD_WORDS - 4) / 4; ++i)\n"
+      "p.padding[i] = 0xa0000000u | (id.x * 257 +\n"
+      "(uint4(0,1,2,3) + 4 + i * 4) * 17);\n"
+      "#endif\n"
       "records.Append(p);\n"
       "#endif\n"
       "}\n";
@@ -1735,18 +1749,25 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   RootDesc.pParameters = Parameters;
   ComPtr<ID3D12RootSignature> AppendRoot, ConsumeRoot;
   ComPtr<ID3D12PipelineState> Append, Consume;
+  std::string Words = std::to_string(Stride / sizeof(UINT));
+  D3D_SHADER_MACRO AppendDefines[] = {{"RECORD_WORDS", Words.c_str()},
+                                      {nullptr, nullptr}};
+  D3D_SHADER_MACRO Defines[] = {
+      {"RECORD_WORDS", Words.c_str()}, {"CONSUME", "1"}, {nullptr, nullptr}};
   HRESULT Result = createComputePipeline(Device, Source, sizeof(Source) - 1,
-                                         RootDesc, AppendRoot, Append);
-  D3D_SHADER_MACRO Defines[] = {{"CONSUME", "1"}, {nullptr, nullptr}};
+                                         RootDesc, AppendRoot, Append, nullptr,
+                                         "cs_5_1", AppendDefines);
   if (SUCCEEDED(Result))
     Result =
         createComputePipeline(Device, Source, sizeof(Source) - 1, RootDesc,
                               ConsumeRoot, Consume, nullptr, "cs_5_1", Defines);
   if (FAILED(Result))
     return Result;
-  constexpr UINT PayloadBytes = 512, CounterBytes = 8192;
+  UINT PayloadBytes = std::max(512u, 20 * Stride);
+  constexpr UINT CounterBytes = 8192;
+  UINT SeedBytes = std::max(PayloadBytes, CounterBytes);
   constexpr UINT CounterOffset = D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT;
-  constexpr UINT Bytes = 2 * PayloadBytes + CounterBytes;
+  UINT Bytes = 2 * PayloadBytes + CounterBytes;
   ComPtr<ID3D12Resource> Upload, Readback, Records, Output, Counters;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -1768,7 +1789,7 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
                                                   &Desc, State, nullptr,
                                                   IID_PPV_ARGS(&Buffer)));
   };
-  Result = CreateBuffer(CounterBytes, D3D12_HEAP_TYPE_UPLOAD,
+  Result = CreateBuffer(SeedBytes, D3D12_HEAP_TYPE_UPLOAD,
                         D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
   if (SUCCEEDED(Result))
     Result = CreateBuffer(Bytes, D3D12_HEAP_TYPE_READBACK,
@@ -1781,11 +1802,10 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
           D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_SOURCE, *Buffer);
   if (FAILED(Result))
     return Result;
-  std::array<unsigned char, CounterBytes> Seed;
-  Seed.fill(0xcd);
+  std::vector<unsigned char> Seed(SeedBytes, 0xcd);
   std::memset(Seed.data() + CounterOffset, 0, sizeof(UINT));
   void *Memory = nullptr;
-  D3D12_RANGE NoRead{0, 0}, Written{0, CounterBytes}, Full{0, Bytes};
+  D3D12_RANGE NoRead{0, 0}, Written{0, SeedBytes}, Full{0, Bytes};
   Result = report("Map record-counter seed", Upload->Map(0, &NoRead, &Memory));
   if (FAILED(Result))
     return Result;
@@ -1795,16 +1815,6 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   Upload->Unmap(0, &Written);
   if (!Valid)
     return report("Missing record-counter seed", E_FAIL);
-  Result =
-      report("Map record-counter guards", Readback->Map(0, &NoRead, &Memory));
-  if (FAILED(Result))
-    return Result;
-  Valid = Memory != nullptr;
-  if (Memory)
-    std::memset(Memory, 0xcd, Bytes);
-  Readback->Unmap(0, &Full);
-  if (!Valid)
-    return report("Missing record-counter output", E_FAIL);
   ComPtr<ID3D12DescriptorHeap> Descriptors;
   D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
   HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -1819,7 +1829,7 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
   View.Buffer.FirstElement = 2;
   View.Buffer.NumElements = 16;
-  View.Buffer.StructureByteStride = 16;
+  View.Buffer.StructureByteStride = Stride;
   View.Buffer.CounterOffsetInBytes = CounterOffset;
   Device->CreateUnorderedAccessView(
       Records.Get(), Counters.Get(), &View,
@@ -1903,8 +1913,18 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   UINT PendingCompletion = 0;
   Result = [&]() -> HRESULT {
     for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      HRESULT Status = report("Reset record-counter guards",
+                              Readback->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory != nullptr;
+      if (Memory)
+        std::memset(Memory, 0xcd, Bytes);
+      Readback->Unmap(0, &Full);
+      if (!Valid)
+        return report("Missing record-counter output", E_FAIL);
       if (Ordered) {
-        HRESULT Status =
+        Status =
             report("Hold record-counter queue", Queue->Wait(Gate.Get(), 1));
         if (FAILED(Status))
           return Status;
@@ -1912,8 +1932,8 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       }
       ID3D12CommandList *Lists[] = {List.Get()};
       Queue->ExecuteCommandLists(1, Lists);
-      HRESULT Status = report("Signal record-counter completion",
-                              Queue->Signal(Completion.Get(), Iteration));
+      Status = report("Signal record-counter completion",
+                      Queue->Signal(Completion.Get(), Iteration));
       if (FAILED(Status))
         return Status;
       PendingCompletion = Iteration;
@@ -1956,12 +1976,12 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
         for (UINT Block = 0; Block < 2; ++Block) {
           std::array<bool, 16> Seen{};
           for (UINT Byte = 0; Byte < PayloadBytes; ++Byte)
-            if (Byte < 32 || Byte >= 288)
+            if (Byte < 2 * Stride || Byte >= 18 * Stride)
               Valid &= Data[Block * PayloadBytes + Byte] == 0xcd;
           for (UINT I = 0; I < 16; ++I) {
             UINT Record[4]{};
-            std::memcpy(Record, Data + Block * PayloadBytes + 32 + I * 16,
-                        sizeof(Record));
+            auto *RecordBytes = Data + Block * PayloadBytes + (2 + I) * Stride;
+            std::memcpy(Record, RecordBytes, sizeof(Record));
             if (Record[0] >= Seen.size() || Seen[Record[0]]) {
               Valid = false;
               continue;
@@ -1973,10 +1993,16 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
             Valid &= Record[1] == (0x80000000u | Record[0]) &&
                      Record[2] == 0xf0000000u + 17 * Record[0] &&
                      Record[3] == WeightBits;
+            for (UINT Word = 4; Word < Stride / sizeof(UINT); ++Word) {
+              UINT Padding = 0;
+              std::memcpy(&Padding, RecordBytes + Word * sizeof(UINT),
+                          sizeof(Padding));
+              Valid &= Padding == (0xa0000000u | (Record[0] * 257 + Word * 17));
+            }
           }
         }
-        Valid &=
-            std::memcmp(Data + 2 * PayloadBytes, Seed.data(), Seed.size()) == 0;
+        Valid &= std::memcmp(Data + 2 * PayloadBytes, Seed.data(),
+                             CounterBytes) == 0;
       }
       Readback->Unmap(0, &NoRead);
       if (!Valid)
@@ -2009,10 +2035,10 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   if (!Valid)
     return report("Record counters changed their seed", E_FAIL);
   std::printf(
-      "Mixed 16-byte append/consume records, selected ranges, exact bits, "
+      "Mixed append/consume records, selected ranges, exact bits and padding, "
       "unique payloads, counter/byte guards, replay and lifetime PASS "
-      "(held=%u)\n",
-      Ordered);
+      "(stride=%u held=%u)\n",
+      Stride, Ordered);
   return S_OK;
 }
 
@@ -4954,11 +4980,15 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ReferenceStatistics =
       PipelineStatistics && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool RecordCounters =
-      Argc == 2 &&
+      (Argc == 2 || (Argc == 3 && (std::wcscmp(Argv[2], L"32") == 0 ||
+                                   std::wcscmp(Argv[2], L"2048") == 0))) &&
       (std::wcscmp(Argv[1], L"--record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--reference-record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-record-counters") == 0);
+  UINT RecordStride = RecordCounters && Argc == 3
+                          ? (std::wcscmp(Argv[2], L"32") == 0 ? 32u : 2048u)
+                          : 16u;
   bool OrderedRecordCounters =
       RecordCounters && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceRecordCounters =
@@ -5005,7 +5035,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "direct|compute|copy|"
         "--[reference-][ordered-]pipeline-statistics|"
         "--[reference-][ordered-]cross-queue-pipeline-statistics|"
-        "--[reference-][ordered-]record-counters|"
+        "--[reference-][ordered-]record-counters "
+        "[32|2048]|"
         "--timestamp-queries|--compute-timestamp-queries|"
         "--ordered-timestamp-queries|"
         "--ordered-compute-timestamp-queries|"
@@ -5199,8 +5230,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exercisePipelineStatistics(Device.Get(), OrderedStatistics,
                                         Reference, CrossQueueStatistics);
   if (SUCCEEDED(Result) && RecordCounters)
-    Result =
-        exerciseRecordCounters(Device.Get(), OrderedRecordCounters, Reference);
+    Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
+                                    Reference, RecordStride);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);

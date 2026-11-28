@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v42
+implementation log and v43
 inventory.
 
 The current private compiler boundary is bridge 8/artifact ABI 14. Shader-info
@@ -1986,6 +1986,22 @@ unchanged uploads are checked through replay and held code lifetime. Descriptor
 heaps and resources stay alive through completion; owned early root/PSO/list/
 allocator release is retained-code hardening. Other payload sizes/types and the
 complete atomic/counter matrix remain open.
+
+The same counter controls also execute 32-byte records with uint4 array padding
+on owned/reference and the maximum 2048-byte structured stride on owned.
+Every padding word has an independent tagged high-bit oracle, alongside exact
+uint/uint2/float fields and unordered uniqueness. Dynamic selected-view offsets
+and payload/readback/upload sizes preserve complete guards; counter comparison
+remains confined to its separate 8192-byte allocation. Every replay reseeds
+readback bytes. The legacy compiler requires static unrolling for aggregate
+array field writes.
+
+The isolated stock ARM64 2048-byte control crashes at runtime in JIT code.
+Debugger evidence shows a low-address store after an address calculation uses
+xzr rather than sp for a large stack offset. Scalar and uint4 array-padding
+forms both reproduce it. The CLI reproducer is retained, but this is not a
+positive reference gate or maximum-stride parity claim. No system/vendor driver
+was modified. Other payload shapes and the full atomic/counter matrix stay open.
 
 Native timestamp query heaps own checked slot storage separately from runtime
 private memory. Recording and submission snapshots each retain it; releasing

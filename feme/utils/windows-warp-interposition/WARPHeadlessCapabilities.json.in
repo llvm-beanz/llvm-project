@@ -66,6 +66,8 @@
   "pipeline_statistics_reference_limitations": ["stock WARP reports suppressed dispatch invocations: query counts 690/120/390 versus owned 420/0/240; both execute exactly 420 shader atomic increments", "reference expectations explicitly capture this discrepancy and do not establish predicated statistics parity"],
   "cross_queue_pipeline_statistics_scope": ["two distinct direct queues with producer signal and consumer wait before query resolution", "no CPU wait substitutes for the queue dependency", "exact full structures and independent shader atomic counter, partial ranges, complete guards reset each replay, unchanged uploads", "gated producer leaves both completion fences unsignaled and consumer output untouched", "owned held snapshots retain query and code lifetime after both list/allocator definitions are released", "compute and copy resolving lists are not compatible with PIPELINE_STATISTICS heaps"],
   "same_type_cross_queue_timestamp_scope": ["distinct direct/direct, compute/compute and copy/copy queue handoffs with explicit producer signal/consumer wait", "ordinary timestamp heaps for direct/compute; COPY_QUEUE_TIMESTAMP heaps only for copy/copy", "both clock domains and execution bounds, exact partial ranges and guards, unchanged uploads, replay and gated retained query ownership", "copy resolving lists omit unsupported predication"],
+  "record_counter_stride_scope": ["owned mixed 16/32/2048-byte append/consume records; 2048 is the public maximum structured stride", "reference 16/32-byte records only; stock ARM64 JIT crashes on the isolated 2048-byte control", "all tagged uint/uint2/float bits and every array padding word, unordered uniqueness, selected-view and counter guards, unchanged uploads, replay and held lifetime"],
+  "record_counter_reference_limitations": ["isolated 2048-byte append/consume reference control crashes with 0xc0000005 in stock ARM64 JIT code; invalid low-address spill store follows add using xzr instead of sp", "manual --reference-[ordered-]record-counters 2048 reproducer retained; not a required positive reference gate or parity claim"],
   "predication_scope": ["64-bit values captured when recorded SetPredication executes", "later buffer writes do not retroactively change the captured predicate", "equal/not-equal-zero suppression", "direct/indirect dispatch and buffer copies", "disabled initial state at every submitted command-list boundary", "copy-list disable recording validated by DDI tests", "unpredicated barriers and query commands"],
   "predicate_snapshot_scope": ["owned direct/compute equal/not-equal-zero controls", "unpredicated timestamp resolve changes predicate storage after SetPredication", "independent exact copy/guard oracle preserves the originally captured decision", "two-list submissions do not leak final predicate state into an unpredicated followup list", "three-submit replay and held heap/list/allocator release", "stock WARP query-resolve deviation excludes these mutation controls from reference parity evidence"],
   "write_buffer_immediate_support_flags": ["direct", "bundle", "compute", "copy"],
@@ -122,6 +124,12 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+    "os-routed-warp-compiler-owned-normal-stride-32-record-counters",
+    "os-routed-warp-compiler-owned-ordered-stride-32-record-counters",
+    "os-routed-warp-compiler-reference-normal-stride-32-record-counters",
+    "os-routed-warp-compiler-reference-ordered-stride-32-record-counters",
+    "os-routed-warp-compiler-owned-normal-stride-2048-record-counters",
+    "os-routed-warp-compiler-owned-ordered-stride-2048-record-counters",
     "os-routed-warp-compiler-owned-direct-normal-same-type-cross-queue-timestamp-queries",
     "os-routed-warp-compiler-owned-direct-ordered-same-type-cross-queue-timestamp-queries",
     "os-routed-warp-compiler-reference-direct-normal-same-type-cross-queue-timestamp-queries",

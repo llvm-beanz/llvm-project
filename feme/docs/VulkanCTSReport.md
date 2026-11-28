@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Native WARP structured stride regression scope, not CTS
+
+Six positive gates cover 32-byte append/consume records on owned/reference
+and 2048-byte records on owned, including every padding word, guards, counter
+placement, fresh replay and held lifetime. Stock ARM64 JIT crashes on the
+isolated 2048-byte reference control; it is not a positive parity gate.
+Record selectors10/10 and stock-runtime/coexistence661 pass with confirmed
+FeMe ICD identity. Unchanged compiler baseline: FeMe4435 (15 skipped,
+10 unsupported), callbacks65. v43 verifies625 required OS gates and19 native
+fixtures, bridge8/artifact14. W2/reference limitations remain open; no CTS
+or WARP KMD/Vulkan advertisement changes.
+
 ## Native WARP same-type timestamp regression scope, not CTS
 
 Twelve owned/reference gates cover distinct direct/direct, compute/compute and
