@@ -138746,3 +138746,36 @@ are destroyed. No vendor code or additional LLVM context lifetime was added.
 Next commit the bridge8/native root snapshot and pipeline validation separately
 with its acceptance/rejection tests, profile, design and regression evidence.
 W2 remains open beyond finite compute root compatibility.
+
+# W2 finite native compute shader/root compatibility
+
+Bridge8 captures the shared primitive requirements before normalization and
+retains them with shader/pipeline wrappers. Native roots own a serialized
+public-SDK blob built through explicit field conversions. The existing
+RootBindingPlan::read handles the container and shared matching validates
+before pipeline acquisition. Inactive sampler fields normalize consistently
+with descriptor preparation. This reuses the public runtime serializer, not
+vendor WARP implementation code or an implementation forward.
+
+The original-DXIL fixture validates tables, raw roots, CBVs, constants and
+static samplers; wrong spaces/visibility, short/fragmented arrays, texture
+root descriptors and comparison-mode mismatches fail explicitly. Null,
+oversized and truncated blobs fail. Shader/pipeline destruction leaves retained
+requirements valid. Native root input mutation cannot change the snapshot;
+invalid size queries report E_INVALIDARG and failed creation preserves every
+output byte and live ownership count. Older bridge7 compile/dispatch requests
+are rejected alongside earlier versions. An initial fixture used the reserved
+HLSL sampler type name as a variable; renaming it resolved the DXC failure.
+
+Native fixtures10/10, full check-feme4435 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence639/639 passed. The native compiler
+shim passed /W4 /WX. Confirmed FeMe CPU Vulkan Device/vendor0x10000 before
+each broad Vulkan/coexistence launch. Generated v40 has603 unique registered
+OS gates,19 native fixtures, bridge8/artifact14 and complete product FL null.
+No CTS, WARP KMD/Vulkan advertisement changes, driver installation, vendor
+copying or unrelated process interference.
+
+Next validate broader root/volatility, payload/atomic, sampling/format,
+reserved/shared resource/residency, legacy barrier, indirect, query and
+removal/wakeup contracts. W2 is not closed. Refresh packaged compiler
+provenance after these commits before relying on the standalone package.
