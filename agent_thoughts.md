@@ -138500,3 +138500,43 @@ No shared-runtime, Vulkan advertisement, driver installation or CTS changes.
 Continue with direct/bundle immediate-write support, then remaining query
 classes, roots/resources/barriers/indirect/removal work. W2 is still open,
 and no finite command slice should be presented as full closeout.
+
+# W2 retained direct and bundle immediate writes
+
+Completed the remaining immediate-write queue paths in 7108ccf20eed.
+Reference runtime conversion confirms that bundles use all three direct queue
+flags but a separate list type and DDI table. A live command-list registry
+allows ExecuteBundle and top-level submission to reject unknown, foreign,
+stale, wrong-type, open and invalid-epoch handles before dereferencing them.
+Immediate-write-only bundles snapshot retained commands into the parent without
+resetting captured predication or retaining runtime-private bundle storage.
+Other stateful bundle operations remain explicitly unsupported; this does not
+claim general graphics inheritance.
+
+Initial owned bundle controls exposed required initialization callbacks for
+graphics PSOs and zero descriptor heaps. A subsequent hunk hit the direct table
+instead of the bundle table and was overwritten; fixed the precise table block
+and added native initialization/rejection tests. Bundle compute PSOs and
+nonempty heaps remain unsupported. Codified the pinned runtime initialization
+contract in the FeMe instructions.
+
+Eight new direct/bundle owned/reference gates join the compute/copy gates.
+Bundles check exact first-execution output, suppression of a second execution
+against changed destination values, preserved parent suppression and parent
+writes after disable. Caller-array clobbering, all modes, last-DWORD bounds,
+untouched bytes, replay and held output remain covered. Owned held controls
+release bundle/allocator memory before submission as recording-snapshot
+hardening; reference controls retain them through completion.
+
+DDI3/3 and immediate16/16 pass. Full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence619/619 pass with confirmed
+FeMe CPU Vulkan Device, vendor0x10000. Inventory v34 verifies583 unique
+registered required OS gates and18 existing native fixtures; registrations
+must be searched recursively because several generated files live in Debug.
+All four immediate support bits are admitted. Bridge6/artifact14, the WARP KMD,
+Vulkan advertisements and complete product FL null are unchanged. No CTS run,
+driver installation or unrelated process changes.
+
+Continue with copy-queue timestamp admission/evidence, then other query classes
+and the remaining root/resource/barrier/indirect/removal contracts. W2 remains
+open; the completed immediate-write slice is not overall closeout.
