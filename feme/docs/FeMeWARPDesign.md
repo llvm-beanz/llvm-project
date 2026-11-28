@@ -1943,10 +1943,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v39
+implementation log and v40
 inventory.
 
-The current private compiler boundary is bridge 7/artifact ABI 14. Shader-info
+The current private compiler boundary is bridge 8/artifact ABI 14. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -1955,6 +1955,25 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+
+Before resource normalization, compute compilation captures owned primitive
+binding requirements from the entry point and reachable helpers. Retained
+shader/pipeline wrappers share this immutable snapshot without retaining LLVM
+IR or its context. The native DDI copies a serialized Root Signature 1.1 blob
+at root creation using explicit public-SDK field conversions and
+D3D12SerializeVersionedRootSignature, including normalized inactive sampler
+fields. This is a public runtime serializer, not a WARP implementation forward.
+
+Compute pipeline validation reads the root-owned blob through the existing
+RootBindingPlan reader and matcher before acquiring a compiled pipeline.
+It checks complete ALL-visible declaration ranges, register spaces/classes,
+raw/structured-only root SRV/UAVs, static sampler reduction modes and required
+native heap flags. Invalid signatures return E_INVALIDARG with explicit
+diagnostics; native size queries report the runtime error, and failed pipeline
+creation does not modify private output storage. Root input mutations after
+creation cannot change the snapshot. Existing finite preparation limits and
+unsupported native heap execution remain unchanged. General/unbounded root
+execution and the complete visibility/volatility/validation matrix stay open.
 
 Structured counter views additionally execute mixed 16-byte records containing
 uint, uint2 and float fields. Append/consume pipelines share selected structured

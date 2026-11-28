@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Finite compute shader/root compatibility, retained wrappers and native
+pipeline accept/reject fixtures pass. Full FeMe4435 (15 skipped, 10 unsupported),
+callbacks65 and stock-runtime/coexistence639 pass with confirmed FeMe ICD
+identity. v40/bridge8/artifact14 leave WARP KMD and Vulkan advertisements
+unchanged. General/unbounded roots, full volatility/validation and W2 remain
+open; these native regression results are not CTS evidence.
+
 Mixed 16-byte structured append/consume records pass four owned/reference
 gates, exact field bits and unordered-record oracles, data/counter guards,
 replay and held code lifetime. Full FeMe4434 (15 skipped, 10 unsupported),

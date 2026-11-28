@@ -98,6 +98,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCompileRawDXBC",
     "FeMeWarpCompilerRevision",
     "FeMeWarpCreateComputePipeline",
+    "FeMeWarpValidateComputeRootSignature",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
     "FeMeWarpDestroyComputePipeline",

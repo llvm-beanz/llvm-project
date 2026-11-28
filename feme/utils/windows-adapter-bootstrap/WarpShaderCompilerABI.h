@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 7;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 8;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
 inline constexpr std::uint32_t FeMeWarpDefaultComponentMapping = 0x1688;
@@ -185,6 +185,12 @@ FeMeWarpCreateVertexPipeline(void *CompiledShader,
 FEME_WARP_COMPILER_API void FeMeWarpDestroyVertexPipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCreateComputePipeline(void *CompiledShader, void **Pipeline);
+/// Validate a serialized Root Signature 1.0/1.1 against captured declarations.
+/// CompiledShader may also be a retained compute pipeline wrapper.
+extern "C" FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpValidateComputeRootSignature(void *CompiledShader,
+                                     const std::uint8_t *Root,
+                                     std::uint32_t RootSize);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyComputePipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained);

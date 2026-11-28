@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP compute root compatibility regression scope, not CTS
+
+Captured finite compute requirements validate complete visible ranges,
+spaces/classes, root resource eligibility and sampler modes before native
+pipeline acquisition. Original-DXIL accept/reject and retained-ownership
+fixtures pass. Full FeMe4435 (15 skipped, 10 unsupported), callbacks65 and
+stock-runtime/coexistence639 pass with confirmed FeMe ICD identity. v40
+verifies603 required OS gates and19 native fixtures, bridge8/artifact14.
+WARP KMD and Vulkan advertisements are unchanged. General/unbounded roots,
+the full volatility/validation matrix and W2 remain open; no CTS claim.
+
 ## Native WARP mixed-record counter regression scope, not CTS
 
 Four owned/reference gates append and consume mixed 16-byte uint/uint2/float

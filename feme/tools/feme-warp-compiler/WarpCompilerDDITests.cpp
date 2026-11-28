@@ -429,6 +429,90 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
 }
 } // namespace
 
+bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
+  feme::probe::WarpDeviceState Owner;
+  D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
+  Callbacks.pfnSetErrorCb = setError;
+  Owner.UMCallbacks = &Callbacks;
+  Owner.RTDevice = &Owner;
+  D3D12DDI_HDEVICE Device{&Owner};
+  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                          &Core, sizeof(Core), 0) != S_OK)
+    return false;
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 3> Ranges{{
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3, 7,
+       D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2, 9,
+       D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_VOLATILE, 0},
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 5, 8,
+       D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
+  }};
+  std::array<D3D12DDI_ROOT_PARAMETER_0013, 5> Parameters{};
+  for (UINT I = 0; I < 3; ++I) {
+    Parameters[I].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[I].DescriptorTable = {1, &Ranges[I]};
+  }
+  Parameters[3].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[3].Descriptor = {0, 0,
+                              D3D12DDI_ROOT_DESCRIPTOR_FLAG_0013_DATA_VOLATILE};
+  Parameters[4].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_CBV;
+  Parameters[4].Descriptor = {4, 6,
+                              D3D12DDI_ROOT_DESCRIPTOR_FLAG_0013_DATA_STATIC};
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  Desc.NumParameters = Parameters.size();
+  Desc.pRootParameters = Parameters.data();
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  RootArgs.pRootSignature_1_1 = &Desc;
+  RootArgs.NodeMask = 1;
+  Storage RootStorage(Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
+  D3D12DDI_HROOTSIGNATURE Root{RootStorage.data()};
+  if (Core.pfnCreateRootSignature(Device, &RootArgs, Root) != S_OK)
+    return false;
+  D3D12DDIARG_CREATE_SHADER_0026 ShaderArgs{};
+  ShaderArgs.hRootSignature = Root;
+  ShaderArgs.pShaderCode = Tokens.data();
+  Storage ShaderStorage(Core.pfnCalcPrivateShaderSize(Device, &ShaderArgs));
+  D3D12DDI_HSHADER Shader{ShaderStorage.data()};
+  LastError = S_OK;
+  Core.pfnCreateComputeShader(Device, &ShaderArgs, Shader);
+  if (LastError != S_OK || Owner.LiveCompiledShaders != 1) {
+    Core.pfnDestroyRootSignature(Device, Root);
+    return false;
+  }
+  D3D12DDIARG_CREATE_PIPELINE_STATE_0033 PipelineArgs{};
+  PipelineArgs.NodeMask = 1;
+  PipelineArgs.SampleDesc.Count = 1;
+  PipelineArgs.hRootSignature = Root;
+  PipelineArgs.hComputeShader = Shader;
+  Ranges[0].NumDescriptors = 1;
+  SIZE_T Size = Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs);
+  bool Good = Size && LastError == S_OK;
+  Storage PipelineStorage(Size);
+  D3D12DDI_HPIPELINESTATE Pipeline{PipelineStorage.data()};
+  if (Good)
+    Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
+           S_OK;
+  if (Owner.LivePipelines)
+    Core.pfnDestroyPipelineState(Device, Pipeline);
+  Core.pfnDestroyRootSignature(Device, Root);
+  Good &= Core.pfnCreateRootSignature(Device, &RootArgs, Root) == S_OK;
+  LastError = S_OK;
+  Good &= !Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs) &&
+          LastError == E_INVALIDARG && Owner.LivePipelines == 0;
+  std::memset(PipelineStorage.data(), 0x5a, Size);
+  Good &= Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
+          E_INVALIDARG;
+  for (SIZE_T I = 0; I < Size; ++I)
+    Good &=
+        static_cast<const unsigned char *>(PipelineStorage.data())[I] == 0x5a;
+  Core.pfnDestroyRootSignature(Device, Root);
+  Core.pfnDestroyShader(Device, Shader);
+  return Good && !Owner.LivePipelines && !Owner.LiveRootSignatures &&
+         !Owner.LiveCompiledShaders;
+}
+
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   NextFence = LiveFences = 0;
   LiveContexts = 0;

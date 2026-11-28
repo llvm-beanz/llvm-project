@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Finite compute shader/root compatibility
+
+Bridge **8** captures owned primitive shader requirements before resource
+normalization. The shared RootBindingPlan function checker and retained
+requirement checker use the same matching implementation; no duplicate
+validation or retained LLVM context is introduced. Native Root Signature 1.1
+creation owns a public-SDK serialized blob, with explicit DDI field conversions
+and normalized inactive sampler fields. Compute pipeline size/creation checks
+the snapshot before acquiring a pipeline, without changing the WARP KMD.
+
+An original-DXIL fixture proves valid tables, raw UAV roots, CBVs, inline
+constants and static samplers. Wrong spaces/visibility, short and fragmented
+arrays, texture root UAVs and mismatched comparison samplers return
+E_INVALIDARG. Malformed/truncated/null/oversized roots are rejected.
+Compatibility survives original shader/pipeline destruction; native caller
+root mutations do not affect the snapshot. Invalid native pipeline size queries
+report errors, creation preserves every byte of private output storage, and
+ownership counts return to zero.
+
+Native compiler fixtures **10/10**, full FeMe **4435** passed / **15** skipped /
+**10** unsupported, callbacks **65/65** and stock-runtime/coexistence **639/639**
+pass with confirmed FeMe CPU Vulkan Device/vendor0x10000. The compiler-backed
+shim builds with /W4 /WX. Inventory **v40** verifies **603** unique registered
+required OS gates and **19** native fixtures, bridge **8**, artifact **14** and
+a null complete product FL. No CTS, driver installation, vendor copying or
+Vulkan advertisement changes. General/unbounded roots, full volatility and
+the remaining validation matrix keep W2 open.
+
 #### Mixed-record append/consume payloads
 
 Four owned/reference controls append and consume mixed 16-byte records with

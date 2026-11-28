@@ -19,9 +19,11 @@
 #include <thread>
 #include <vector>
 
+#include <d3d12.h>
 #include <dxgiformat.h>
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
 
@@ -31,7 +33,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   auto Compile = DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
-  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u}) {
+  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
     auto OldInfo = Info;
     OldInfo.BridgeVersion = Version;
     if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
@@ -95,6 +97,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Bad.Version = 5;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 6;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 7;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -196,6 +200,127 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   return Good;
 }
 
+static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
+  void *Shader = nullptr, *Pipeline = nullptr, *Retained = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  bool Good = FeMeWarpCreateComputePipeline(Shader, &Pipeline) == 0;
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (!Good)
+    return false;
+  Good = FeMeWarpRetainComputePipeline(Pipeline, &Retained) == 0;
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  if (!Good)
+    return false;
+  std::array<D3D12_DESCRIPTOR_RANGE1, 3> Ranges{{
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3, 7,
+       D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, 0},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2, 9,
+       D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, 0},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 5, 8,
+       D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, 0},
+  }};
+  std::array<D3D12_ROOT_PARAMETER1, 5> Parameters{};
+  for (UINT I = 0; I < 3; ++I) {
+    Parameters[I].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[I].DescriptorTable = {1, &Ranges[I]};
+  }
+  Parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[3].Descriptor = {0, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+  Parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+  Parameters[4].Descriptor = {4, 6, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC};
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+  Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+  Desc.Desc_1_1 = {5, Parameters.data(), 0, nullptr,
+                   D3D12_ROOT_SIGNATURE_FLAG_NONE};
+  auto Check = [&](bool Accepted) {
+    ID3DBlob *Blob = nullptr;
+    HRESULT Result =
+        D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
+    if (FAILED(Result) || !Blob) {
+      if (Blob)
+        Blob->Release();
+      std::fprintf(stderr, "Cannot serialize root fixture: 0x%08lx\n", Result);
+      return false;
+    }
+    auto *Bytes = static_cast<const std::uint8_t *>(Blob->GetBufferPointer());
+    auto Size = static_cast<std::uint32_t>(Blob->GetBufferSize());
+    auto Expected = Accepted ? S_OK : E_INVALIDARG;
+    bool Passed =
+        FeMeWarpValidateComputeRootSignature(Retained, Bytes, Size) == Expected;
+    Passed &= FeMeWarpValidateComputeRootSignature(Retained, Bytes, 3) ==
+              E_INVALIDARG;
+    Blob->Release();
+    return Passed;
+  };
+  Good &= Check(true);
+  Ranges[0].RegisterSpace = 8;
+  Good &= Check(false);
+  Ranges[0].RegisterSpace = 7;
+  Ranges[0].NumDescriptors = 1;
+  Good &= Check(false);
+  Ranges[0].NumDescriptors = 2;
+  Parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+  Good &= Check(false);
+  Parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  std::array<D3D12_DESCRIPTOR_RANGE1, 2> Fragmented{Ranges[0], Ranges[0]};
+  Fragmented[0].NumDescriptors = Fragmented[1].NumDescriptors = 1;
+  Fragmented[1].BaseShaderRegister = 4;
+  Fragmented[1].OffsetInDescriptorsFromTableStart = 1;
+  Parameters[0].DescriptorTable = {2, Fragmented.data()};
+  Good &= Check(false);
+  Parameters[0].DescriptorTable = {1, &Ranges[0]};
+  auto Texture = Parameters[1];
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[1].Descriptor = {2, 9, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+  Good &= Check(false);
+  Parameters[1] = Texture;
+  auto Constants = Parameters[4];
+  Parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[4].Constants = {4, 6, 4};
+  Good &= Check(true);
+  Parameters[4] = Constants;
+  auto SamplerTable = Parameters[2];
+  Parameters[2] = Parameters[4];
+  D3D12_STATIC_SAMPLER_DESC Sampler{D3D12_FILTER_MIN_MAG_MIP_POINT,
+                                    D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                    D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                    D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                                    0,
+                                    1,
+                                    D3D12_COMPARISON_FUNC_NEVER,
+                                    D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+                                    0,
+                                    1000,
+                                    5,
+                                    8,
+                                    D3D12_SHADER_VISIBILITY_ALL};
+  Desc.Desc_1_1.NumParameters = 4;
+  Desc.Desc_1_1.NumStaticSamplers = 1;
+  Desc.Desc_1_1.pStaticSamplers = &Sampler;
+  Good &= Check(true);
+  Sampler.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+  Good &= Check(false);
+  Desc.Desc_1_1.NumParameters = 5;
+  Desc.Desc_1_1.NumStaticSamplers = 0;
+  Parameters[2] = SamplerTable;
+  Good &= Check(true);
+  const std::uint8_t Invalid[] = {1, 2, 3};
+  Good &=
+      FeMeWarpValidateComputeRootSignature(nullptr, Invalid, 3) == E_INVALIDARG;
+  Good &= FeMeWarpValidateComputeRootSignature(Retained, nullptr, 3) ==
+          E_INVALIDARG;
+  Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 0) ==
+          E_INVALIDARG;
+  Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 65537) ==
+          E_INVALIDARG;
+  FeMeWarpDestroyComputePipeline(Retained);
+  return Good;
+}
+
 int main(int Argc, char **Argv) {
   if (Argc < 2 || Argc > 3)
     return 1;
@@ -266,6 +391,14 @@ int main(int Argc, char **Argv) {
             ? "native borrowed image/sampler execution and concurrent PSOs PASS"
             : "native borrowed image/sampler execution and concurrent PSOs "
               "FAIL");
+    return Passed ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-root-compatibility") == 0) {
+    bool Passed =
+        testRootCompatibility(Tokens) && testWarpCompilerRootDDIs(Tokens);
+    std::puts(Passed
+                  ? "retained compute root compatibility and native PSOs PASS"
+                  : "retained compute root compatibility and native PSOs FAIL");
     return Passed ? 0 : 1;
   }
   if (Argc == 3 && (std::strcmp(Argv[2], "--dispatch") == 0 ||

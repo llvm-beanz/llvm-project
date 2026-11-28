@@ -17,4 +17,4 @@ add_llvm_executable(feme-warp-compiler-test PARTIAL_SOURCES_INTENDED
 target_compile_definitions(feme-warp-compiler-test PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_BOOTSTRAP_WARP_COMPILER=1)
 target_link_libraries(feme-warp-compiler-test PRIVATE
-  feme_warp_compiler FeMeImage LLVMObject)
+  feme_warp_compiler FeMeImage LLVMObject d3d12)

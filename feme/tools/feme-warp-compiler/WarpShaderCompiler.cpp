@@ -19,6 +19,7 @@
 #include "feme/Target/DXSA/BinaryParser.h"
 #include "feme/Transforms/DXIL/MetadataRaising.h"
 #include "feme/Transforms/DXIL/OpRaising.h"
+#include "feme/Transforms/DXIL/RootBindingPlan.h"
 #include "feme/Translate/DXSA/DXSATranslator.h"
 
 #include "llvm/BinaryFormat/DXContainer.h"
@@ -374,6 +375,7 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
 struct CompiledShader {
   std::shared_ptr<feme::cpu::CompiledStage> Stage;
   bool UsesNativeImageOrSamplerHeap = false;
+  std::shared_ptr<const feme::dxil::ShaderBindingRequirements> Bindings;
 };
 
 std::int32_t report(llvm::Error Error) {
@@ -388,6 +390,33 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   llvm::ModuleAnalysisManager Analyses;
   feme::dxil::OpRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
+  std::shared_ptr<const feme::dxil::ShaderBindingRequirements> Bindings;
+  if (Stage == feme::ShaderStage::Compute) {
+    const llvm::Function *Entry = nullptr;
+    for (const auto &F : Module.getLLVMModule())
+      if (feme::getShaderStage(F) == Stage) {
+        if (Entry) {
+          llvm::errs()
+              << "FeMe WARP shader compiler: ambiguous compute entry\n";
+          return CompileFailure;
+        }
+        Entry = &F;
+      }
+    if (!Entry) {
+      llvm::errs() << "FeMe WARP shader compiler: missing compute entry\n";
+      return CompileFailure;
+    }
+    auto Requirements = feme::dxil::getShaderBindingRequirements(*Entry);
+    if (!Requirements)
+      return report(Requirements.takeError());
+    auto *Captured = new (std::nothrow)
+        feme::dxil::ShaderBindingRequirements(std::move(*Requirements));
+    if (!Captured) {
+      llvm::errs() << "FeMe WARP shader compiler: binding allocation failed\n";
+      return OutOfMemory;
+    }
+    Bindings.reset(Captured);
+  }
   bool NativeImageHeap = false;
   for (const auto &F : Module.getLLVMModule())
     if (F.getIntrinsicID() == llvm::Intrinsic::dx_resource_handlefromheap)
@@ -407,8 +436,8 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     llvm::errs() << "FeMe WARP shader compiler: missing native entry point\n";
     return CompileFailure;
   }
-  auto *Object =
-      new (std::nothrow) CompiledShader{std::move(*Result), NativeImageHeap};
+  auto *Object = new (std::nothrow)
+      CompiledShader{std::move(*Result), NativeImageHeap, std::move(Bindings)};
   if (!Object) {
     llvm::errs()
         << "FeMe WARP shader compiler: native wrapper allocation failed\n";
@@ -623,10 +652,40 @@ std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
   }
   *Pipeline = new (std::nothrow) CompiledShader{
       Stage,
-      static_cast<CompiledShader *>(Shader)->UsesNativeImageOrSamplerHeap};
+      static_cast<CompiledShader *>(Shader)->UsesNativeImageOrSamplerHeap,
+      static_cast<CompiledShader *>(Shader)->Bindings};
   if (!*Pipeline) {
     llvm::errs() << "FeMe WARP compiler: compute pipeline allocation failed\n";
     return OutOfMemory;
+  }
+  return 0;
+}
+
+std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
+                                                  const std::uint8_t *Root,
+                                                  std::uint32_t RootSize) {
+  if (!Shader || !Root || !RootSize || RootSize > 64 * 1024) {
+    llvm::errs() << "FeMe WARP root signature: invalid input\n";
+    return InvalidArgument;
+  }
+  auto *Object = static_cast<CompiledShader *>(Shader);
+  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
+      !Object->Bindings) {
+    llvm::errs() << "FeMe WARP root signature: missing compute requirements\n";
+    return InvalidArgument;
+  }
+  auto Plan = feme::dxil::RootBindingPlan::read(
+      {reinterpret_cast<const char *>(Root), RootSize});
+  if (!Plan) {
+    llvm::logAllUnhandledErrors(Plan.takeError(), llvm::errs(),
+                                "FeMe WARP root signature: ");
+    return InvalidArgument;
+  }
+  if (auto Error = Plan->checkShaderBindings(
+          *Object->Bindings, llvm::dxbc::ShaderVisibility::All)) {
+    llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                "FeMe WARP root signature: ");
+    return InvalidArgument;
   }
   return 0;
 }

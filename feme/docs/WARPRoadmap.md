@@ -119,7 +119,13 @@ Graphics counters, other query classes and broader synchronization remain open.
 Mixed 16-byte uint/uint2/float append/consume records also pass exact unordered
 payload oracles, selected-view offsets, counter and byte guards, pipeline
 switches, replay and held code lifetime. Other payload/atomic combinations remain.
-The generated v39 inventory
+Finite compute pipelines now validate captured reachable shader declarations
+against root-owned serialized signatures before acquiring a pipeline. Complete
+visible array coverage, spaces/classes, raw/structured root descriptors, static
+sampler modes and native heap flags reuse the shared validator. Original-DXIL
+accept/reject fixtures also check retained wrappers and unchanged native output
+storage on failure. General/unbounded roots and the full validation matrix remain.
+The generated v40 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -157,7 +163,7 @@ not a device or runtime.
 
 W2 remaining work is tracked without deeper milestone nesting:
 
-The shared typed-buffer runtime and Windows bridge 7 execute descriptor-backed
+The shared typed-buffer runtime and Windows bridge 8 execute descriptor-backed
 typed SRV component mappings (artifact ABI 14), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing
 decoders with exact physical element geometry. All 25 mapped formats execute
@@ -171,7 +177,7 @@ W2(b) operations, still remain.
 
 | Step | Current boundary and remaining work |
 |---|---|
-| W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Independent resource/sampler heaps and copied scalar static samplers execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings; unbounded/general heaps, complete sampler operation/format coverage and shader/root compatibility remain. |
+| W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Independent resource/sampler heaps and copied scalar static samplers execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Captured finite compute shader/root requirements validate complete ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; general/unbounded roots/heaps, the full validation/volatility matrix and complete sampler operation/format coverage remain. |
 | W2(b) | Live-owner GPUVA/handle lookup, alias bounds, buffer view creation/copies, execution-time finite/non-uniform array preparation, all 25 mapped typed SRV/UAV formats including the complete additional-format buffer set and optional RG integers, typed SRV component mappings/live dimensions, Direct3D narrow-store saturation, structured UAV counters, bounded uint append/consume and null CBV/SRV/UAV views execute; other optional typed/image views, general append/consume payload coverage, volatility, unbounded ranges and complete atomic operations remain. |
 | W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 1D/2D scalar/array and 3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Singleton array shaders retain layer bounds. Volume UAV dimensions retain full mip depth while checked FirstW addressing stays inside physical storage; 3D SRVs retain zero origin. All 25 mapped typed formats execute native 2D-array UAV loads/stores with exact stored bytes and numeric/default/null oracles, including integer saturation, FP32/FP16 and UNORM clamping/rounding. SRV mappings and sampler/static point/linear/clamp/border controls also execute. Cube/cube-array FP32 controls cover all six face orientations with point/linear texel-center samples and logical cube dimensions. Seam/edge/filter, other optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
 | W2(d) | Kernel-ordered copies/direct and indirect dispatch, captured execution-time 64-bit predication, whole-buffer alias barriers and decreasing fences pass. Later writes preserve the predicate decision and every submitted list starts unpredicated. Native direct/compute/copy timestamp heaps, execution-time EndQuery/partial same-queue resolves, QPC frequency/calibration and retained query storage pass. Query commands remain unpredicated; reference direct/compute resolves disable predication to avoid a stock WARP deviation. Copy timestamp support is admitted without unsupported public copy predication. Native direct/bundle/compute/copy WriteBufferImmediate modes, copied batches, inherited bundle predication, guards, replay and held lifetime pass. Complete transitions/promotion/decay/splits, finite ranged barriers, general graphics bundles, other query classes/cross-queue resolves, broader predication execution, indirect root changes/draws and general removal wakeups remain. |

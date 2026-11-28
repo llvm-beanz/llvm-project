@@ -9,7 +9,8 @@
     "command_list": "D3D12DDI_COMMAND_LIST_FUNCS_3D_0062",
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
-  "compiler_bridge_version": 7,
+  "compiler_bridge_version": 8,
+  "compute_root_compatibility": "retained reachable binding identities, complete visible array coverage, raw/structured root SRV/UAV eligibility, static sampler mode and native heap flags; checked before native compute pipeline acquisition",
   "compute_group_metadata": "authoritative logical XYZ dimensions from CompiledStage; no SIMD rounding, zero for non-compute stages",
   "artifact_abi_version": 14,
   "input_profiles": ["released SM 5.1", "released SM 6.0"],
@@ -103,6 +104,7 @@
     "Tools/warp-compiler-dispatch.dxasm",
     "Tools/warp-compiler-dxil.hlsl",
     "Tools/warp-compiler-images.hlsl",
+    "Tools/warp-compiler-root-compatibility.hlsl",
     "Tools/warp-compiler-samplers.hlsl",
     "Tools/warp-compiler-texture-views.hlsl",
     "Tools/warp-compiler-texture-uav-views.hlsl",
