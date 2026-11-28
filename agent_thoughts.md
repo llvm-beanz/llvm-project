@@ -138809,3 +138809,29 @@ Next cover remaining compatible timestamp handoff pairings and continue the
 larger root/resource/atomic/sampling/barrier/query/removal matrix. These legal
 query handoffs do not close W2. Refresh packaged compiler provenance after
 the final code/thoughts commits.
+
+# W2 same-type timestamp queue pairing coverage
+
+Added twelve owned/reference controls for distinct direct/direct,
+compute/compute and copy/copy queues using the existing timestamp helper.
+The first two use ordinary heaps; copy/copy uses COPY_QUEUE_TIMESTAMP and
+omits unsupported predication on the resolving copy list as well as producer.
+Together with the earlier mixed direct/compute pairings, all five admitted
+queue pairings execute explicit signal/wait handoffs. No compiler, KMD or
+native query implementation extension was needed.
+
+Both queue clocks/calibrations, fresh QPC execution bounds, exact partial
+locations, complete byte guards, unchanged uploads, replay and held query
+storage pass. The consumer wait is queued before producer execution. Owned
+held controls release both list/allocator definitions and query heap, while
+reference heaps remain alive. All48 query selectors and655/655 stock-runtime/
+coexistence gates pass with confirmed FeMe ICD identity. Unchanged compiler
+baseline is4435 passed/15 skipped/10 unsupported and callbacks65/65.
+v42 verifies619 unique registered required OS gates,19 native fixtures,
+bridge8/artifact14 and complete product FL null. No CTS, driver replacement,
+vendor code or WARP/Vulkan advertisement changes.
+
+Next continue payload/atomic boundaries, roots/volatility, sampling/format,
+reserved/shared resources/residency, full barriers/indirect/removal and other
+query classes. W2 remains open. The native package must be refreshed after
+the final code/thoughts revision before it is used as current provenance.
