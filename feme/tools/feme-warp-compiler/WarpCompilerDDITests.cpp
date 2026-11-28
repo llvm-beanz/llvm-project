@@ -654,6 +654,24 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Core.pfnDestroyCommandList(Device, CopyList);
       Core.pfnDestroyCommandRecorder(Device, CopyRecorder);
     }
+    Lists.pfnWriteBufferImmediate(List, 0, nullptr, nullptr);
+    Good &= LastError == S_OK;
+    Lists.pfnWriteBufferImmediate(List, 1, nullptr, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 Immediate{1, 7};
+    Lists.pfnWriteBufferImmediate(List, 1, &Immediate, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Immediate.Dst = 0;
+    Lists.pfnWriteBufferImmediate(List, 1, &Immediate, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    auto InvalidImmediateMode =
+        static_cast<D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032>(99);
+    Lists.pfnWriteBufferImmediate(List, 1, &Immediate, &InvalidImmediateMode);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
     {
       D3D12DDIARG_CREATE_QUERY_HEAP_0001 QueryArgs{};
       QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;

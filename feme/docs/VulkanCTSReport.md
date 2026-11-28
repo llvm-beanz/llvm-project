@@ -1,5 +1,14 @@
 # Vulkan CTS status
 
+## Native WARP immediate-write regression scope, not CTS
+
+Eight compute/copy owned/reference controls pass all immediate-write modes,
+copied arguments, bounds/guards, replay and held teardown. Full FeMe passes
+4434 tests (15 skipped, 10 unsupported), callbacks 65 and stock-runtime/
+coexistence 611 with confirmed FeMe ICD identity. Only compute/copy write bits
+are advertised; direct/bundle support remains open. WARP KMD,
+bridge6/artifact14 and Vulkan advertisements are unchanged. No CTS/W2 claim.
+
 ## Native WARP predicate-snapshot regression scope, not CTS
 
 Eight owned mutation controls preserve execution-time predicate decisions and

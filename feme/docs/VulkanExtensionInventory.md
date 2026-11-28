@@ -1,5 +1,11 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native compute/copy immediate writes pass eight new owned/reference gates,
+4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 611
+stock-runtime/coexistence gates with confirmed FeMe ICD identity. Direct/
+bundle write bits stay unadvertised. WARP KMD, bridge6/artifact14 and Vulkan
+advertisements are unchanged. No CTS or W2 closeout claim.
+
 Native predicate-snapshot controls pass eight owned mutation gates, 4434 full
 FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 603 stock-runtime/
 coexistence gates with confirmed FeMe ICD identity. Stock WARP's resolve

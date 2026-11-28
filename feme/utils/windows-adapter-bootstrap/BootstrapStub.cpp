@@ -1361,6 +1361,13 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     Options->CrossNodeSharingTier =
         D3D12DDI_CROSS_NODE_SHARING_TIER_NOT_SUPPORTED;
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_1;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0032))
+      static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0032 *>(Args->pData)
+          ->WriteBufferImmediateQueueFlags =
+          D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+          D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+#endif
     return RecordResult(S_OK);
   }
   if (Args->Type == D3D12DDICAPS_TYPE_SHADER) {

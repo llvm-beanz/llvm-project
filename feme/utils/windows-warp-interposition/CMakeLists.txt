@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 32)
+  set(FEME_WARP_PROFILE_VERSION 33)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -589,6 +589,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-ordered-buffer-commands
     COMMAND warp-compiler-harness --ordered-buffer-commands)
+  foreach(ownership IN ITEMS owned reference)
+    foreach(queue IN ITEMS compute copy)
+      foreach(ordering IN ITEMS normal ordered)
+        set(immediate_flag "--")
+        if(ownership STREQUAL "reference")
+          string(APPEND immediate_flag "reference-")
+        endif()
+        if(ordering STREQUAL "ordered")
+          string(APPEND immediate_flag "ordered-")
+        endif()
+        string(APPEND immediate_flag "immediate-writes")
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${ownership}-${queue}-${ordering}-immediate-writes
+          COMMAND warp-compiler-harness "${immediate_flag}" "${queue}")
+      endforeach()
+    endforeach()
+  endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-buffer-commands
     COMMAND warp-compiler-harness --reference-buffer-commands)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-indirect-commands

@@ -840,6 +840,40 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native compute/copy immediate buffer writes
+
+WriteBufferImmediate validates every argument's mode, four-byte alignment and
+live logical GPUVA extent before appending any command in the batch. Recordings
+copy each address/value/mode; execution resolves the live destination again and
+checks its exact four-byte extent. Default and marker-in/out writes obey the
+captured predicate; the serial CPU worker provides legal stronger ordering for
+both markers. Zero count and null mode arrays preserve their API semantics.
+
+Eight owned/reference compute/copy controls cover mixed modes, repeated marker
+destinations, caller-array clobbering, the last valid DWORD, untouched bytes,
+three-submit replay, held list/allocator release and unchanged upload bytes.
+Compute controls also modify predicate storage after capturing zero and verify
+that writes retain the decision, then suppress all three modes. Copy controls
+omit predication: this runtime/DDI path rejects it, and copy lists cannot
+transition the default buffer into PREDICATION state.
+
+The first oracle seeded only the low DWORD of its 64-bit predicate with zero;
+zeroed both DWORDs. A signed/unsigned support-flag warning was corrected by
+using the SDK flag type. Copy controls were fixed to stay within the runtime's
+supported command/state contract rather than relaxing production validation.
+
+Only compute/copy write-support bits are advertised. The DDI 3D bit maps to
+both direct and bundle support; it stays clear until both execution paths have
+implementation and evidence. This is not full WriteBufferImmediate closeout.
+
+Validation: focused DDI **3/3**, immediate writes **8/8**, full FeMe **4434**
+passed / **15** skipped / **10** unsupported, callbacks **65/65**,
+stock-runtime/coexistence **611/611**, with confirmed FeMe ICD identity.
+Inventory **v33** has **575** unique existing required OS gates and **18**
+native fixtures. Bridge **6**/artifact **14**, unchanged KMD and null complete
+product FL are preserved; no shared-runtime, Vulkan advertisement or CTS
+changes. Direct/bundle writes, other queries and the rest of W2 remain open.
+
 #### Execution-time predicate value snapshots
 
 SetPredication now records a command which captures the live aligned 64-bit

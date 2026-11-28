@@ -1257,6 +1257,256 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
+HRESULT exerciseImmediateWrites(ID3D12Device *Device,
+                                D3D12_COMMAND_LIST_TYPE Type, bool Ordered,
+                                bool Reference) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS3 Options{};
+  HRESULT Result =
+      report("Check immediate-write support",
+             Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &Options,
+                                         sizeof(Options)));
+  if (FAILED(Result))
+    return Result;
+  constexpr D3D12_COMMAND_LIST_SUPPORT_FLAGS Supported =
+      D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE |
+      D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
+  if (!(Options.WriteBufferImmediateSupportFlags & (1u << Type)) ||
+      (!Reference && Options.WriteBufferImmediateSupportFlags != Supported))
+    return report("Immediate-write queue support mismatch", E_FAIL);
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList2> List;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = Type;
+  Result = report("Create immediate-write queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create immediate-write allocator",
+               Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result = report("Create immediate-write list",
+                    Device->CreateCommandList(0, Type, Allocator.Get(), nullptr,
+                                              IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 64;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = Bytes;
+  Desc.Height = 1;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  ComPtr<ID3D12Resource> Upload, Buffer, Readback;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result =
+      report("Create immediate-write upload",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_GENERIC_READ,
+                                             nullptr, IID_PPV_ARGS(&Upload)));
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  if (SUCCEEDED(Result))
+    Result = report(
+        "Create immediate-write target",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                        IID_PPV_ARGS(&Buffer)));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = report(
+        "Create immediate-write output",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                        IID_PPV_ARGS(&Readback)));
+  if (FAILED(Result))
+    return Result;
+  std::array<UINT32, Bytes / sizeof(UINT32)> Source;
+  for (UINT I = 0; I < Source.size(); ++I)
+    Source[I] = I > 1 ? 0xa5a50000u + I : 0;
+  auto Expected = Source;
+  Expected[0] = 1;
+  Expected[2] = 0x12345678;
+  Expected[5] = 0x01020304;
+  Expected[7] = 0x31415926;
+  Expected[15] = 0xfedcba98;
+  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
+  void *Memory = nullptr;
+  Result =
+      report("Map immediate-write upload", Upload->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  bool Valid = Memory != nullptr;
+  if (Memory)
+    std::memcpy(Memory, Source.data(), Bytes);
+  Upload->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing immediate-write upload mapping", E_FAIL);
+  Result =
+      report("Map immediate-write seed", Readback->Map(0, &NoRead, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory != nullptr;
+  if (Memory)
+    std::memset(Memory, 0xcd, Bytes);
+  Readback->Unmap(0, &Full);
+  if (!Valid)
+    return report("Missing immediate-write output mapping", E_FAIL);
+  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition.pResource = Buffer.Get();
+    Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    Barrier.Transition.StateBefore = Before;
+    Barrier.Transition.StateAfter = After;
+    List->ResourceBarrier(1, &Barrier);
+  };
+  UINT64 Address = Buffer->GetGPUVirtualAddress();
+  List->CopyBufferRegion(Buffer.Get(), 0, Upload.Get(), 0, Bytes);
+  bool Snapshot = Type != D3D12_COMMAND_LIST_TYPE_COPY;
+  if (Snapshot)
+    Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_PREDICATION);
+  if (Snapshot)
+    List->SetPredication(Buffer.Get(), 0, D3D12_PREDICATION_OP_NOT_EQUAL_ZERO);
+  if (Snapshot)
+    Transition(D3D12_RESOURCE_STATE_PREDICATION,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+  D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Capture{Address, 1};
+  List->WriteBufferImmediate(1, &Capture, nullptr);
+  Capture = {};
+  D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Parameters[] = {
+      {Address + 8, 0x12345678},
+      {Address + 20, 0x89abcdef},
+      {Address + 20, 0x01020304},
+      {Address + 60, 0xfedcba98}};
+  D3D12_WRITEBUFFERIMMEDIATE_MODE Modes[] = {
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT,
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN,
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT,
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT};
+  List->WriteBufferImmediate(4, Parameters, Modes);
+  for (auto &Parameter : Parameters)
+    Parameter = {};
+  for (auto &Mode : Modes)
+    Mode = static_cast<D3D12_WRITEBUFFERIMMEDIATE_MODE>(99);
+  D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Default{Address + 28, 0x31415926};
+  List->WriteBufferImmediate(1, &Default, nullptr);
+  Default = {};
+  D3D12_WRITEBUFFERIMMEDIATE_PARAMETER Suppressed[] = {
+      {Address + 36, 0}, {Address + 40, 0}, {Address + 44, 0}};
+  D3D12_WRITEBUFFERIMMEDIATE_MODE SuppressedModes[] = {
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT,
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN,
+      D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT};
+  if (Snapshot) {
+    List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+    List->WriteBufferImmediate(3, Suppressed, SuppressedModes);
+  }
+  List->WriteBufferImmediate(0, nullptr, nullptr);
+  if (Snapshot)
+    List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  Transition(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Buffer.Get(), 0, Bytes);
+  Transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+  Result = report("Close immediate-write list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create immediate-write completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create immediate-write gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      if (Ordered) {
+        HRESULT Status =
+            report("Hold immediate-write queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      HRESULT Status = report("Signal immediate-write completion",
+                              Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held immediate-write output",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Immediate writes ran before their queue gate", E_FAIL);
+        List.Reset();
+        Allocator.Reset();
+        Status = report("Release immediate-write gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      Status = report("Map immediate-write results",
+                      Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Immediate-write modes, predication or guards mismatch",
+                      E_FAIL);
+    }
+    return report("Immediate-write removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup =
+        report("Release failed immediate-write gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  Result = report("Map immediate-write source check",
+                  Upload->Map(0, &Full, &Memory));
+  if (FAILED(Result))
+    return Result;
+  Valid = Memory && std::memcmp(Memory, Source.data(), Bytes) == 0;
+  Upload->Unmap(0, &NoRead);
+  if (!Valid)
+    return report("Immediate writes modified upload storage", E_FAIL);
+  std::printf("Immediate-write modes, copied arguments, predication, "
+              "guards, replay and held lifetime PASS "
+              "(type=%u held=%u snapshot=%u)\n",
+              Type, Ordered, Snapshot);
+  return S_OK;
+}
+
 enum class TextureViewDimension {
   Texture1D,
   Texture1DArray,
@@ -3764,6 +4014,22 @@ int wmain(int Argc, wchar_t **Argv) {
       DimensionTextureViews || TextureUAVViews || SamplerViews ||
       ReferenceTextureViews || OrderedTextureViews || SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);
+  bool ImmediateWrites =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--immediate-writes") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-immediate-writes") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-immediate-writes") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-immediate-writes") == 0) &&
+      (std::wcscmp(Argv[2], L"compute") == 0 ||
+       std::wcscmp(Argv[2], L"copy") == 0);
+  bool ReferenceImmediateWrites =
+      ImmediateWrites && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool OrderedImmediateWrites =
+      ImmediateWrites && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  D3D12_COMMAND_LIST_TYPE ImmediateType =
+      ImmediateWrites && std::wcscmp(Argv[2], L"copy") == 0
+          ? D3D12_COMMAND_LIST_TYPE_COPY
+          : D3D12_COMMAND_LIST_TYPE_COMPUTE;
   bool PredicateSnapshots = false;
   if (Argc == 2) {
     const wchar_t *SnapshotOptions[] = {
@@ -3798,9 +4064,9 @@ int wmain(int Argc, wchar_t **Argv) {
       TimestampQueries && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ComputeTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr;
-  bool Reference = ReferenceTimestampQueries || ReferenceViews ||
-                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
-                   ReferenceIndirect || ReferencePredication ||
+  bool Reference = ReferenceImmediateWrites || ReferenceTimestampQueries ||
+                   ReferenceViews || ReferenceTables || ReferenceConstants ||
+                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -3825,7 +4091,7 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
-      !TimestampQueries) {
+      !TimestampQueries && !ImmediateWrites) {
     std::fprintf(stderr,
                  "Usage: warp-prototype-harness "
                  "[--reference|--expect-shader-rejection|--commands|"
@@ -3840,6 +4106,7 @@ int wmain(int Argc, wchar_t **Argv) {
                  "--reference-ordered-compute-timestamp-queries|"
                  "--[ordered-][compute-][not-equal-]"
                  "predicate-snapshot-timestamp-queries|"
+                 "--[reference-][ordered-]immediate-writes compute|copy|"
                  "--ordered-buffer-commands|"
                  "--reference-buffer-commands|"
                  "--indirect-commands|--reference-indirect-commands|"
@@ -4012,6 +4279,9 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseTimestampQueries(Device.Get(), OrderedTimestampQueries,
                                       ComputeTimestampQueries, Reference,
                                       PredicateSnapshots, NotEqualSnapshot);
+  if (SUCCEEDED(Result) && ImmediateWrites)
+    Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
+                                     OrderedImmediateWrites, Reference);
   if (SUCCEEDED(Result) && (Commands || TextureViews))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
@@ -4193,32 +4463,33 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = PredicateSnapshots               ? 4
-                           : TimestampQueries               ? 3
-                           : TextureViews                   ? 6
-                           : TextureCopies                  ? 4
-                           : CounterDelta                   ? 9
-                           : CBV || Indirect || Predication ? 6
-                           : BufferCommands                 ? 4
-                           : PlacedBuffers || Footprints    ? 3
-                                                            : 1;
-      ValidOwned &=
-          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
-          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
-          Data.MakeResidentCallbacks == (PredicateSnapshots               ? 5u
-                                         : TimestampQueries               ? 4u
-                                         : TextureViews                   ? 7u
-                                         : TextureCopies                  ? 5u
-                                         : CounterDelta                   ? 10u
-                                         : CBV || Indirect || Predication ? 7u
-                                         : BufferCommands                 ? 5u
-                                         : PlacedBuffers || Footprints    ? 4u
-                                                                       : 2u) &&
-          Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
+      UINT ExpectedHeaps = PredicateSnapshots || ImmediateWrites ? 4
+                           : TimestampQueries                    ? 3
+                           : TextureViews                        ? 6
+                           : TextureCopies                       ? 4
+                           : CounterDelta                        ? 9
+                           : CBV || Indirect || Predication      ? 6
+                           : BufferCommands                      ? 4
+                           : PlacedBuffers || Footprints         ? 3
+                                                                 : 1;
+      ValidOwned &= Data.Created == ExpectedHeaps &&
+                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
+                    Data.Maps == Data.Unmaps &&
+                    Data.MakeResidentCallbacks ==
+                        (PredicateSnapshots || ImmediateWrites ? 5u
+                         : TimestampQueries                    ? 4u
+                         : TextureViews                        ? 7u
+                         : TextureCopies                       ? 5u
+                         : CounterDelta                        ? 10u
+                         : CBV || Indirect || Predication      ? 7u
+                         : BufferCommands                      ? 5u
+                         : PlacedBuffers || Footprints         ? 4u
+                                                               : 2u) &&
+                    Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
-        TimestampQueries) {
+        TimestampQueries || ImmediateWrites) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -4245,18 +4516,19 @@ int wmain(int Argc, wchar_t **Argv) {
           (OrderedTimestampQueries ? 1u : 3u);
       ValidOwned &=
           Audit &&
-          Dispatches == (TimestampQueries ? 0u
+          Dispatches == (TimestampQueries || ImmediateWrites ? 0u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (TimestampQueries              ? TimestampCopiesExpected
-                     : TextureViews                ? TextureCopiesExpected
-                     : ArrayTexture                ? 13u
-                     : TextureCopies               ? 7u
-                     : CounterDelta                ? 10u
+          Copies == (ImmediateWrites    ? (OrderedImmediateWrites ? 2u : 6u)
+                     : TimestampQueries ? TimestampCopiesExpected
+                     : TextureViews     ? TextureCopiesExpected
+                     : ArrayTexture     ? 13u
+                     : TextureCopies    ? 7u
+                     : CounterDelta     ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
                      : PlacedBuffers || Footprints ? 2u

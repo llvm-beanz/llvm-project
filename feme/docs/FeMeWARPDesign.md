@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v32
+implementation log and v33
 inventory.
 
 Native timestamp query heaps own checked slot storage separately from runtime
@@ -1983,6 +1983,18 @@ guards, replay and held teardown are checked. Both mutation oracles fail
 against the prior owned shim and pass with captured execution state. Stock
 WARP's resolve deviation precludes reference parity for this particular
 mutation sequence; existing reference predication controls remain regressions.
+
+Native WriteBufferImmediate copies each value, mode
+and GPUVA after validating the entire batch. Execution re-resolves live logical
+buffer extents, checks four-byte bounds, and applies the captured predicate
+decision. The serial worker supplies legal stronger ordering for marker-in/out.
+Compute and copy bits are advertised only after owned/reference execution
+controls; the 3D bit also maps to bundle support and remains clear until
+direct/bundle implementation and evidence. Compute controls validate predicate
+storage changes and suppression across all three modes; copy controls omit
+predication unsupported by the current runtime/DDI path. Null modes, zero
+count, repeated marker destinations, last-word bounds, untouched bytes,
+replay, held teardown and unchanged uploads are checked.
 
 Recorded commands retain immutable binding identities separately from prepared
 buffer descriptors: register namespace/space, table slot, root address and inline

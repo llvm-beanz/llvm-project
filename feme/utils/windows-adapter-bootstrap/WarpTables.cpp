@@ -1612,6 +1612,7 @@ struct RecordedCommand {
     Copy,
     Barrier,
     Predication,
+    ImmediateWrite,
     Timestamp,
     ResolveTimestamps
   } Type = Kind::Dispatch;
@@ -1644,6 +1645,10 @@ struct RecordedCommand {
   TimestampData *Timestamps = nullptr;
   UINT FirstQuery = 0;
   UINT QueryCount = 0;
+  UINT64 ImmediateAddress = 0;
+  UINT32 ImmediateValue = 0;
+  D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 ImmediateMode =
+      D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -2456,6 +2461,55 @@ void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
   State->append(Command);
 }
 
+void APIENTRY writeBufferImmediate(
+    D3D12DDI_HCOMMANDLIST List, UINT Count,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *Parameters,
+    const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *Modes) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (Count && !Parameters) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  PendingSubmission Prepared;
+  for (UINT I = 0; I < Count; ++I) {
+    auto Mode = Modes ? Modes[I] : D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+    if (Parameters[I].Dst % sizeof(UINT32) ||
+        (Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT &&
+         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN &&
+         Mode != D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT)) {
+      reportObjectError(List, E_INVALIDARG);
+      return;
+    }
+    void *Data = nullptr;
+    UINT64 Size = 0;
+    HRESULT Result = feme::probe::getWarpBufferAddress(
+        State->Owner, Parameters[I].Dst, Data, Size);
+    if (SUCCEEDED(Result) && Size < sizeof(UINT32))
+      Result = E_INVALIDARG;
+    if (FAILED(Result)) {
+      reportObjectError(List, Result);
+      return;
+    }
+    auto *Command = new (std::nothrow) RecordedCommand;
+    if (!Command) {
+      reportObjectError(List, E_OUTOFMEMORY);
+      return;
+    }
+    Command->Type = RecordedCommand::Kind::ImmediateWrite;
+    Command->ImmediateAddress = Parameters[I].Dst;
+    Command->ImmediateValue = Parameters[I].Value;
+    Command->ImmediateMode = Mode;
+    appendCommand(Prepared.First, Prepared.Last, Command);
+  }
+  if (Prepared.First) {
+    State->append(Prepared.First);
+    State->Last = Prepared.Last;
+    Prepared.First = Prepared.Last = nullptr;
+  }
+}
+
 std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
                                               D3D12DDI_HQUERYHEAP Heap,
                                               D3D12DDI_QUERY_TYPE Type,
@@ -3108,6 +3162,24 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     if (Predicated)
       continue;
+    if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
+      void *Data = nullptr;
+      UINT64 Size = 0;
+      Result = Access.address(Command->ImmediateAddress, Data, Size);
+      if (SUCCEEDED(Result) && Size < sizeof(UINT32))
+        Result = E_INVALIDARG;
+      if (SUCCEEDED(Result)) {
+        // Serial execution provides legal stronger ordering for both markers.
+        if (Command->ImmediateMode !=
+            D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT)
+          std::atomic_thread_fence(std::memory_order_seq_cst);
+        std::memcpy(Data, &Command->ImmediateValue, sizeof(UINT32));
+        if (Command->ImmediateMode !=
+            D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT)
+          std::atomic_thread_fence(std::memory_order_seq_cst);
+      }
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::Dispatch ||
         Command->Type == RecordedCommand::Kind::IndirectDispatch) {
       DispatchBindings Prepared;
@@ -3539,6 +3611,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnBeginQuery = beginQuery;
     Table.pfnEndQuery = endQuery;
     Table.pfnResolveQueryData = resolveQueries;
+    Table.pfnWriteBufferImmediate = writeBufferImmediate;
 #endif
     return publish(Destination, Size, Table, 2);
   }
