@@ -138281,3 +138281,39 @@ finite subset. Next work is native image-dimensional execution using the
 existing complete-readback harness, followed by other optional formats,
 sampling/planes/MSAA, atomics and the remaining general W2 roots/resources/
 residency/barrier/query/indirect/removal contracts. W2 remains in progress.
+
+# W2 native scalar and array image dimensions
+
+Committed 8d6837363d4e. Forty owned/reference gates now execute UINT 1D/2D
+scalar and array SRVs/UAVs, singleton 1D/2D array UAVs and selected 3D SRVs.
+Original-DXIL/AOT fixture runs cover the added shapes. The existing native
+normalizer and shared runtime needed no new behavior; the harness supplies
+the actual resource/view dimensions and distinguishes scalar two-subresource
+storage from array six-subresource storage.
+
+Live descriptor copies, mappings, dimensions, nulls, replay and queue-held
+recording teardown are checked. Singleton array shaders retain their layer
+guard rather than becoming scalar shaders. UAV readback checks every
+subresource, untouched texels, footprint padding and upload guards. 3D SRVs
+keep full selected-mip depth and zero origin, not a UAV FirstW offset.
+
+Initial scalar shader/readback success was correctly rejected by obsolete
+array-only copy-provenance counts. Expected copies now follow the actual
+subresource count. A later ambiguous patch accidentally marked every 3D view
+as a UAV. A standalone stock PSO passed; a temporary per-process debug-layer
+diagnostic then showed the harness's mismatched UAV root range. Corrected
+the predicate and removed all temporary diagnostics and reproducer files.
+Locally built executables required explicit paths even though linking had
+succeeded; the environment instruction is recorded in feme/.instructions.md.
+
+Dimensional selectors40/40, DXIL/AOT fixtures2/2, full FeMe4434 passed/15
+skipped/10 unsupported, callbacks65/65, stock-runtime/coexistence531/531.
+Confirmed FeMe ICD identity before the full regression and coexistence runs.
+Generated v28 verifies495 unique existing required OS gates,18 native
+fixtures, bridge6/artifact14, complete product FL null. No shared runtime,
+Vulkan advertisement or CTS changes.
+
+Continue with cube/cube-array native sampling and remaining image formats/
+sampling/planes/MSAA, then complete the general W2 root/resource/residency/
+atomic/barrier/query/indirect/removal contracts. W2 is not complete, and the
+user requires autonomous continuation rather than closing a finite subset.
