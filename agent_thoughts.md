@@ -138348,3 +138348,32 @@ FP16, UNORM and 32-bit signed/scalar/pair controls should reuse the packed
 readback harness, independent numeric oracles and existing shader fixtures.
 Then continue the seam/edge/filter/dimensional sampling matrix, optional
 formats, planes/MSAA and the remaining general W2 contracts. W2 stays open.
+
+# W2 complete currently mapped texture UAV format execution
+
+Committed ec31b8186cd0. Forty-eight owned/reference controls close the
+currently mapped 25-format 2D-array UAV execution set: the remaining seven
+FP32/FP16/UNORM and five 32-bit integer scalar/vector formats now accompany
+the previously proven integer formats. No additional production mapping or
+shared runtime change was needed.
+
+The floating fixture uses representable eighth-step payloads, negative
+components, UNORM overflow and a nearest-even midpoint. Independent stored-
+byte oracles encode FP32 values, literal exact FP16 encodings and integer
+UNORM quantization. Separate numeric load oracles validate signed results,
+missing/OOB defaults and null zeros after scaling. Every subresource,
+footprint/upload guard, live copied view, replay and held lifetime is checked.
+The signed destination oracle avoids undefined 32-bit shifts; a local name
+shadowing warning was fixed before execution.
+
+New selectors48/48, DXIL/AOT fixture1/1, full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65, stock-runtime/coexistence587/587. Confirmed
+FeMe ICD identity and refreshed the application-local compiler after main
+relinking. Generated v30 verifies551 unique existing required OS gates,
+18 native fixtures, bridge6/artifact14 and complete product FL null. No
+Vulkan advertisements or CTS changes.
+
+The full cross-dimensional/sampling/optional-format/plane/MSAA matrix remains
+open. Continue implementation rather than marking W2 complete. Native query
+and general synchronization/indirect/root/resource contracts also still
+require production implementation and owned/reference acceptance.
