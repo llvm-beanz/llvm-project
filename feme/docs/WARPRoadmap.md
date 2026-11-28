@@ -111,8 +111,12 @@ in a later list. Exact full structures, overlapping intervals, scalar atomic
 counts, guards, replay and held ownership pass. Stock WARP counts suppressed
 dispatches in query statistics despite executing the same scalar work; reference
 expectations record that discrepancy explicitly, not as predicated parity.
-Graphics counters and other query classes remain open.
-The generated v37 inventory
+Compatible ordinary timestamp heaps now pass direct-to-compute and
+compute-to-direct queue handoffs with explicit producer signal/consumer wait,
+both clock domains, execution bounds, partial ranges, guards, replay and held
+query ownership. Copy-only heaps are not used on incompatible resolving queues.
+Graphics counters, other query classes and broader synchronization remain open.
+The generated v38 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

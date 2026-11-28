@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v37
+implementation log and v38
 inventory.
 
 The current private compiler boundary is bridge 7/artifact ABI 14. Shader-info
@@ -2005,7 +2005,18 @@ list-boundary predicate reset, full result bytes, partial resolves, guards,
 unchanged arguments, replay and held lifetime. Owned heap/list/allocator/root/PSO
 release remains hardening rather than a public lifetime guarantee. Graphics
 statistics and other query classes remain open.
-Other query classes, cross-queue resolves and
+Ordinary timestamp heaps additionally pass direct-to-compute and
+compute-to-direct queue handoffs. The consumer waits on the producer's explicit
+fence before resolving; its completion fence covers both queues. Both queues'
+frequency/calibration match QPC. Controls bound newly sampled values by CPU
+execution timestamps and verify partial ranges, every guard byte, unchanged
+uploads, three-submit replay and gated producer work. The producer gate prevents
+both its initial source copy and the consumer's results from executing early.
+Both recording/submission snapshots retain shared query slots; owned held
+controls release the heap and both lists/allocators before gate release.
+Reference controls retain the heap and leave resolve predication disabled.
+Copy-only heaps are not resolved on incompatible direct/compute queues.
+Other query classes, broader cross-queue contracts and
 the complete synchronization/removal contract remain open.
 
 SetPredication is an explicit recorded command: execution reads the live

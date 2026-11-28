@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Compatible cross-queue timestamp resolves
+
+Eight owned/reference controls issue ordinary timestamp queries on direct or
+compute queues and resolve on the other compatible queue. The consumer submits
+its wait before producer execution, then the producer signals an explicit
+handoff fence and the consumer resolves and signals completion. This avoids
+CPU-wait substitution for the tested cross-queue dependency.
+
+Both queue frequency/calibration domains agree with QPC. Each replay requires
+newly sampled results within CPU execution bounds, monotonic values, exact
+partial-range locations, unchanged uploads and complete output guards. Holding
+the producer behind a separate gate leaves every output byte untouched and
+consumer completion unsignaled. Owned held controls release query/list/allocator
+definitions for both queues before gate release; retained snapshots continue.
+Reference controls retain the query heap and omit predicated resolves to avoid
+the documented stock discrepancy.
+
+The controls reuse the existing timestamp harness and native retained query
+storage, without changing KMD or inventing direct/compute resolution of copy-only
+heaps. Issuing and resolving lists use compatible public heap masks.
+Validation: all query selectors **32/32**, full FeMe **4434** passed / **15**
+skipped / **10** unsupported, callbacks **65/65**,
+stock-runtime/coexistence **635/635**, with confirmed FeMe ICD identity.
+Inventory **v38** verifies **599** unique registered required OS gates and
+**18** native fixtures; bridge **7**, artifact **14**, Vulkan advertisements
+and null complete product FL are unchanged. Other query classes and the remaining W2 contracts stay
+open; no CTS or W2 closeout claim.
+
 #### Native compute pipeline statistics
 
 Direct-list PIPELINE_STATISTICS heaps now own retained typed slot storage.

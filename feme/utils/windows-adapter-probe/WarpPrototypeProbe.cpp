@@ -955,7 +955,8 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
 
 HRESULT exerciseTimestampQueries(ID3D12Device *Device,
                                  D3D12_COMMAND_LIST_TYPE Type, bool Ordered,
-                                 bool Reference, bool Snapshot, bool NotEqual) {
+                                 bool Reference, bool Snapshot, bool NotEqual,
+                                 bool CrossQueue) {
   bool Copy = Type == D3D12_COMMAND_LIST_TYPE_COPY;
   if (Copy) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 Options{};
@@ -1109,13 +1110,15 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   // System WARP predicates resolves contrary to the public query contract.
   if (Reference && !Copy)
     List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
-  List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
-                         Readback.Get(), 8);
+  if (!CrossQueue)
+    List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
+                           Readback.Get(), 8);
   if (!Copy)
     List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   List->EndQuery(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4);
-  List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
-                         Readback.Get(), 32);
+  if (!CrossQueue)
+    List->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
+                           Readback.Get(), 32);
   if (Snapshot) {
     TransitionPredicate(D3D12_RESOURCE_STATE_COPY_DEST,
                         D3D12_RESOURCE_STATE_PREDICATION);
@@ -1128,6 +1131,8 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12GraphicsCommandList> Followup;
+  ComPtr<ID3D12CommandQueue> ResolveQueue;
+  ComPtr<ID3D12CommandAllocator> ResolveAllocator;
   if (Snapshot) {
     Result =
         report("Create predicate-boundary list",
@@ -1141,7 +1146,55 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
     if (FAILED(Result))
       return Result;
   }
-  ComPtr<ID3D12Fence> Completion, Gate;
+  if (CrossQueue) {
+    D3D12_COMMAND_QUEUE_DESC ResolveDesc{};
+    ResolveDesc.Type = Type == D3D12_COMMAND_LIST_TYPE_COMPUTE
+                           ? D3D12_COMMAND_LIST_TYPE_DIRECT
+                           : D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    Result = report(
+        "Create cross-queue timestamp resolver",
+        Device->CreateCommandQueue(&ResolveDesc, IID_PPV_ARGS(&ResolveQueue)));
+    if (SUCCEEDED(Result))
+      Result = report("Create cross-queue timestamp allocator",
+                      Device->CreateCommandAllocator(
+                          ResolveDesc.Type, IID_PPV_ARGS(&ResolveAllocator)));
+    if (SUCCEEDED(Result))
+      Result = report("Create cross-queue timestamp list",
+                      Device->CreateCommandList(0, ResolveDesc.Type,
+                                                ResolveAllocator.Get(), nullptr,
+                                                IID_PPV_ARGS(&Followup)));
+    if (FAILED(Result))
+      return Result;
+    UINT64 ResolveFrequency = 0;
+    if (!QueryPerformanceCounter(&CalibrationBefore))
+      return report("Read resolver calibration lower bound", E_FAIL);
+    Result = report("Get resolver timestamp frequency",
+                    ResolveQueue->GetTimestampFrequency(&ResolveFrequency));
+    if (SUCCEEDED(Result))
+      Result = report("Get resolver timestamp calibration",
+                      ResolveQueue->GetClockCalibration(&GpuClock, &CpuClock));
+    if (FAILED(Result))
+      return Result;
+    if (!QueryPerformanceCounter(&CalibrationAfter))
+      return report("Read resolver calibration upper bound", E_FAIL);
+    if (ResolveFrequency != Frequency ||
+        GpuClock < static_cast<UINT64>(CalibrationBefore.QuadPart) ||
+        GpuClock > static_cast<UINT64>(CalibrationAfter.QuadPart) ||
+        CpuClock < static_cast<UINT64>(CalibrationBefore.QuadPart) ||
+        CpuClock > static_cast<UINT64>(CalibrationAfter.QuadPart))
+      return report("Cross-queue timestamp clock domains mismatch", E_FAIL);
+    if (!Reference)
+      Followup->SetPredication(Upload.Get(), 0,
+                               D3D12_PREDICATION_OP_EQUAL_ZERO);
+    Followup->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1, 2,
+                               Readback.Get(), 8);
+    Followup->ResolveQueryData(Queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 4, 1,
+                               Readback.Get(), 32);
+    Result = report("Close cross-queue timestamp resolver", Followup->Close());
+    if (FAILED(Result))
+      return Result;
+  }
+  ComPtr<ID3D12Fence> Completion, Gate, ProducerComplete;
   Result = report(
       "Create timestamp completion",
       Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
@@ -1149,10 +1202,15 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
     Result = report(
         "Create timestamp gate",
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (CrossQueue && SUCCEEDED(Result))
+    Result = report("Create cross-queue timestamp handoff",
+                    Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                        IID_PPV_ARGS(&ProducerComplete)));
   if (FAILED(Result))
     return Result;
   bool Held = false;
   UINT PendingCompletion = 0;
+  UINT PendingProducer = 0;
   Result = [&]() -> HRESULT {
     UINT64 Previous = 0;
     for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
@@ -1166,10 +1224,28 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
       }
       if (!QueryPerformanceCounter(&Before))
         return report("Read timestamp execution lower bound", E_FAIL);
+      if (CrossQueue) {
+        HRESULT Status =
+            report("Wait for timestamp producer",
+                   ResolveQueue->Wait(ProducerComplete.Get(), Iteration));
+        if (FAILED(Status))
+          return Status;
+      }
       ID3D12CommandList *Lists[] = {List.Get(), Followup.Get()};
       Queue->ExecuteCommandLists(Snapshot ? 2 : 1, Lists);
+      if (CrossQueue) {
+        HRESULT Status =
+            report("Signal timestamp producer",
+                   Queue->Signal(ProducerComplete.Get(), Iteration));
+        if (FAILED(Status))
+          return Status;
+        PendingProducer = Iteration;
+        ID3D12CommandList *ResolveLists[] = {Followup.Get()};
+        ResolveQueue->ExecuteCommandLists(1, ResolveLists);
+      }
       HRESULT Status = report("Signal timestamp completion",
-                              Queue->Signal(Completion.Get(), Iteration));
+                              (CrossQueue ? ResolveQueue.Get() : Queue.Get())
+                                  ->Signal(Completion.Get(), Iteration));
       if (FAILED(Status))
         return Status;
       PendingCompletion = Iteration;
@@ -1191,6 +1267,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
         List.Reset();
         Followup.Reset();
         Allocator.Reset();
+        ResolveAllocator.Reset();
         if (!QueryPerformanceCounter(&Before))
           return report("Read timestamp gate release bound", E_FAIL);
         Status = report("Release timestamp gate", Gate->Signal(1));
@@ -1202,6 +1279,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
       if (FAILED(Status))
         return Status;
       PendingCompletion = 0;
+      PendingProducer = 0;
       if (!QueryPerformanceCounter(&After))
         return report("Read timestamp execution upper bound", E_FAIL);
       Status =
@@ -1254,6 +1332,11 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
     if (FAILED(Cleanup))
       return Cleanup;
   }
+  if (PendingProducer) {
+    HRESULT Cleanup = waitFence(ProducerComplete.Get(), PendingProducer);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
   if (FAILED(Result))
     return Result;
   Result = report("Map timestamp source check", Upload->Map(0, &Full, &Memory));
@@ -1266,9 +1349,9 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
   std::printf("Timestamp clocks, execution, predication, partial ranges, "
               "replay and lifetime PASS "
               "(type=%u held=%u predicatedResolve=%u earlyHeapRelease=%u "
-              "snapshot=%u notEqual=%u)\n",
+              "snapshot=%u notEqual=%u crossQueue=%u)\n",
               Type, Ordered, !Reference && !Copy, Ordered && !Reference,
-              Snapshot, NotEqual);
+              Snapshot, NotEqual, CrossQueue);
   return S_OK;
 }
 
@@ -4431,18 +4514,34 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool NotEqualSnapshot =
       PredicateSnapshots && std::wcsstr(Argv[1], L"not-equal") != nullptr;
-  bool ReferenceTimestampQueries =
-      Argc == 2 &&
-      (std::wcscmp(Argv[1], L"--reference-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-compute-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-copy-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-copy-timestamp-queries") ==
+  bool CrossQueueTimestampQueries =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--cross-queue-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-cross-queue-timestamp-queries") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-cross-queue-timestamp-queries") ==
            0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-timestamp-queries") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-compute-timestamp-queries") ==
-           0);
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-cross-queue-timestamp-queries") ==
+           0) &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0);
+  bool ReferenceTimestampQueries =
+      (CrossQueueTimestampQueries &&
+       std::wcsstr(Argv[1], L"reference") != nullptr) ||
+      Argc == 2 &&
+          (std::wcscmp(Argv[1], L"--reference-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-compute-timestamp-queries") ==
+               0 ||
+           std::wcscmp(Argv[1], L"--reference-copy-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1],
+                       L"--reference-ordered-copy-timestamp-queries") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-timestamp-queries") ==
+               0 ||
+           std::wcscmp(Argv[1],
+                       L"--reference-ordered-compute-timestamp-queries") == 0);
   bool TimestampQueries =
-      PredicateSnapshots || ReferenceTimestampQueries ||
+      CrossQueueTimestampQueries || PredicateSnapshots ||
+      ReferenceTimestampQueries ||
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--timestamp-queries") == 0 ||
            std::wcscmp(Argv[1], L"--compute-timestamp-queries") == 0 ||
@@ -4453,7 +4552,8 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ComputeTimestampQueries =
-      TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr;
+      (CrossQueueTimestampQueries && std::wcscmp(Argv[2], L"compute") == 0) ||
+      (TimestampQueries && std::wcsstr(Argv[1], L"compute") != nullptr);
   bool CopyTimestampQueries =
       TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr;
   bool PipelineStatistics =
@@ -4500,6 +4600,8 @@ int wmain(int Argc, wchar_t **Argv) {
                  "[--reference|--expect-shader-rejection|--commands|"
                  "--buffer-commands|--dxil-commands FILE|"
                  "--dxil-buffer-commands FILE|--fences|"
+                 "--[reference-][ordered-]cross-queue-timestamp-queries "
+                 "direct|compute|"
                  "--[reference-][ordered-]pipeline-statistics|"
                  "--timestamp-queries|--compute-timestamp-queries|"
                  "--ordered-timestamp-queries|"
@@ -4688,7 +4790,7 @@ int wmain(int Argc, wchar_t **Argv) {
         : ComputeTimestampQueries ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                   : D3D12_COMMAND_LIST_TYPE_DIRECT,
         OrderedTimestampQueries, Reference, PredicateSnapshots,
-        NotEqualSnapshot);
+        NotEqualSnapshot, CrossQueueTimestampQueries);
   if (SUCCEEDED(Result) && PipelineStatistics)
     Result =
         exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference);

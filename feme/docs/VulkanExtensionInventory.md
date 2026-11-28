@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Ordinary timestamps pass eight direct/compute cross-queue handoff gates,
+32 query selectors, full FeMe4434 (15 skipped, 10 unsupported), callbacks65
+and stock-runtime/coexistence635 with confirmed FeMe ICD identity. Explicit
+producer/consumer fences, clock bounds, replay, guards and held query ownership
+pass in both directions. v38/bridge7/artifact14 leave WARP KMD and Vulkan
+advertisements unchanged. No CTS or W2 closeout claim.
+
 Native compute pipeline statistics pass four owned/reference gates and an
 independent 420-thread scalar atomic oracle. Full FeMe4434 (15 skipped,
 10 unsupported), callbacks65 and stock-runtime/coexistence627 pass with
