@@ -138459,3 +138459,44 @@ its direct/compute/copy capability/evidence path, then other query classes
 and the remaining root/resource/barrier/indirect/removal contracts. Compute
 pipeline statistics will need authoritative workgroup metadata rather than
 counting SIMD padding or guessing thread dimensions.
+
+# W2 checked compute/copy immediate writes
+
+Added native WriteBufferImmediate recording and execution. Validate every
+mode, four-byte alignment and live logical GPUVA extent before appending any
+part of the argument batch. Copy addresses/values/modes into recorded commands;
+execution resolves the live extent again. All three modes obey the captured
+predicate, matching the inspected reference path, and the serial worker
+provides legal stronger marker ordering. No compiler bridge/artifact or KMD
+changes are required.
+
+Eight compute/copy owned/reference normal/held controls cover mixed/default
+and marker modes, null modes, zero count, caller-array clobbering, repeated
+marker destinations, last-DWORD bounds, untouched bytes, three-submit replay,
+held list/allocator release and unchanged uploads. Compute controls modify
+predicate storage after zero was captured and verify the old decision, then
+suppress all three modes. This supplies reference snapshot evidence without
+using the stock query-resolve deviation.
+
+The initial oracle zeroed only the low DWORD of its 64-bit predicate; zeroed
+both. A support-mask warning was corrected with the SDK flag type. Copy
+controls initially used an illegal PREDICATION transition and then called
+SetPredication unsupported by this runtime/DDI path. They now use only
+copy-compatible states and omit predication; compute controls retain it.
+No production validation was relaxed to accept those invalid experiments.
+Removed the named large failure-output artifact after verification.
+
+Only compute/copy support is advertised. The DDI 3D flag maps to both public
+direct and bundle flags, so admitting direct alone would falsely advertise
+bundle support. Keep it clear until direct/bundle execution is implemented
+and validated; the complete immediate-write todo remains in progress.
+
+Focused DDI3/3, immediate8/8, full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65, stock-runtime/coexistence611/611 with confirmed FeMe ICD.
+v33 verifies575 unique existing required OS gates,18 native fixtures,
+bridge6/artifact14 and complete product FL null. Code/docs are08f3a31.
+No shared-runtime, Vulkan advertisement, driver installation or CTS changes.
+
+Continue with direct/bundle immediate-write support, then remaining query
+classes, roots/resources/barriers/indirect/removal work. W2 is still open,
+and no finite command slice should be presented as full closeout.
