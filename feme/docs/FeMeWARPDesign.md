@@ -1980,6 +1980,8 @@ the captured decision until another SetPredication. Every submission snapshot
 marks its command-list boundaries so a prior list's final predicate cannot
 leak into the next list. Queries and barriers bypass suppression. Copy-list
 disable recording is also admitted and validated through a separate recorder.
+Null-resource disable requires offset zero and EQUAL_ZERO; other null-resource
+arguments fail before appending a recorded command, matching the stock runtime.
 
 Eight owned direct/compute equal/not-equal-zero controls resolve a timestamp
 into the predicate buffer after capturing zero, then check that copying still

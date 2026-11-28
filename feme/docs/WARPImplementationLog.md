@@ -840,6 +840,21 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Null predication validation
+
+Native SetPredication now rejects a null resource unless offset is zero and
+operation is EQUAL_ZERO, matching the inspected stock runtime validation.
+The check precedes command allocation/appending; valid disable retains its
+recorded execution-time behavior. Added native invalid NOT_EQUAL_ZERO, aligned
+nonzero offset and maximum offset cases alongside a valid disable.
+
+The new cases reproduced failures in both DXBC and DXIL DDI fixtures before
+the fix, then all focused DDI **3/3** passed. Full FeMe **4434** passed /
+**15** skipped / **10** unsupported, callbacks **65/65** and stock-runtime/
+coexistence **623/623** pass with confirmed FeMe ICD identity. Inventory v35,
+bridge **6**/artifact **14**, KMD and advertisements are unchanged. W2 remains
+open.
+
 #### Native copy-queue timestamp admission
 
 The compiler-backed shim now reports CopyQueueTimestampQueriesSupported in

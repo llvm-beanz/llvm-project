@@ -901,6 +901,17 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Lists.pfnSetPredication(List, {}, 0,
                             D3D12DDI_PREDICATION_OP_NOT_EQUAL_ZERO);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Lists.pfnSetPredication(List, {}, sizeof(UINT64),
+                            D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Lists.pfnSetPredication(List, {}, std::numeric_limits<UINT64>::max(),
+                            D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Lists.pfnSetPredication(List, {}, 0, D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
     Good &= LastError == S_OK;
     D3D12DDIARG_BUFFER_PLACEMENT CopyPlacement{};
     D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT CopyLayout{

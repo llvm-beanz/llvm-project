@@ -3062,8 +3062,10 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
   auto *State = recordingList(List);
   if (!State)
     return;
-  if (Operation != D3D12DDI_PREDICATION_OP_EQUAL_ZERO &&
-      Operation != D3D12DDI_PREDICATION_OP_NOT_EQUAL_ZERO) {
+  if ((Operation != D3D12DDI_PREDICATION_OP_EQUAL_ZERO &&
+       Operation != D3D12DDI_PREDICATION_OP_NOT_EQUAL_ZERO) ||
+      (!Resource.pDrvPrivate &&
+       (Offset || Operation != D3D12DDI_PREDICATION_OP_EQUAL_ZERO))) {
     reportObjectError(List, E_INVALIDARG);
     return;
   }
