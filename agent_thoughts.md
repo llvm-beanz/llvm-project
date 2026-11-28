@@ -138377,3 +138377,44 @@ The full cross-dimensional/sampling/optional-format/plane/MSAA matrix remains
 open. Continue implementation rather than marking W2 complete. Native query
 and general synchronization/indirect/root/resource contracts also still
 require production implementation and owned/reference acceptance.
+
+# W2 native direct/compute timestamp queries
+
+Implemented a coherent native timestamp slice without changing the existing
+WARP kernel ABI, compiler bridge6/artifact14 or public product feature-level
+claims. Query-heap definitions share a typed CPU-pageable registry with
+descriptor metadata. Reference-counted result storage contains no device
+pointer and is retained by recordings and each submission snapshot, rather
+than borrowing runtime private heap memory. EndQuery samples QPC at execution;
+resolve checks live aligned destination ranges and all source initialization
+before publishing any selected values. Unsupported heaps and invalid
+ownership, ranges, types, BeginQuery and stale handles fail explicitly.
+
+The pinned SDK table uses the newer Begin/End callback order (type, index),
+not the old retained typedef's order. Compilation caught the mismatch before
+execution; the callbacks and focused DDI tests were corrected. Public direct
+and compute queue frequency/calibration already expose the QPC domain through
+the unchanged KMD, so an additional downlevel feature/table is unnecessary.
+
+Initial owned controls passed, while reference held controls faulted because
+they released a query heap before GPU completion. Corrected reference object
+lifetime; early heap release remains a labeled owned-only hardening control.
+The remaining reference results contained untouched 0xcd bytes for resolves
+under false predication. Local reference tracing and the public predication
+contract established a stock WARP deviation: Begin/End/Resolve are normatively
+unpredicated, but stock resolve is suppressed. Kept FeMe normative and disabled
+predication before reference resolves, with explicit inventory/design limits.
+No vendor implementation was copied or patched.
+
+Focused DDI3/3 and timestamp8/8 pass; full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65, stock-runtime/coexistence595/595, with verified
+FeMe ICD identity. A final targeted rerun covers bounded cleanup before source
+objects are released after held-path errors. v31 verifies559 unique existing
+required OS gates and18 native fixtures; complete product FL remains null.
+No CTS run or Vulkan advertisement changes. Code/docs are c8509ac3ea23.
+
+W2 remains open. Continue with execution-time SetPredication value snapshots,
+which the public contract requires but the current implementation still
+re-reads per operation; then complete other query classes/copy-queue support
+and the remaining root/resource/barrier/indirect/removal contracts. Do not
+report a finite timestamp slice as W2 closeout.
