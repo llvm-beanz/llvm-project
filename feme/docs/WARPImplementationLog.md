@@ -840,6 +840,36 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native scalar/array image-dimension execution
+
+Forty new owned/reference normal and held gates execute original DXIL through
+1D/2D scalar and array SRVs/UAVs, singleton 1D/2D array UAVs and selected 3D
+SRVs. Scalar resources use two actual subresources; arrays retain six, and
+singleton array shaders still guard out-of-range layers. Selected 3D SRVs
+retain full mip depth and zero storage origin, unlike the UAV's FirstW view.
+
+The existing texture normalizer, image bridge and runtime required no new
+implementation. The harness now selects the correct resource/view dimensions
+and independently derives expected copy counts from the number of subresources.
+Live copied views, mappings, nulls, dimensions, replay and held recording
+teardown remain checked. UAV readback checks every subresource, untouched
+texels, placed-footprint padding and upload guards. DXIL/AOT fixture runs
+include the new scalar, 1D-array and volume SRV variants.
+
+The initial scalar controls passed shader/readback checks but exposed obsolete
+array-only provenance copy counts. A later 3D SRV extension accidentally
+selected a UAV root range; an isolated stock-runtime PSO and per-process debug
+messages identified the harness mismatch. Both errors were corrected, all
+temporary diagnostics removed, and the complete suite rerun.
+
+Validation: dimensional selectors **40/40**, original-DXIL/AOT fixtures **2/2**,
+full FeMe **4434** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, stock-runtime/coexistence **531/531**, with confirmed FeMe ICD
+identity. Inventory **v28** verifies **495** unique existing required OS gates,
+**18** native fixtures, bridge **6**/artifact **14** and null complete product
+FL. No shared runtime, Vulkan advertisement or CTS changes. Cube and remaining
+format/sampling/plane/MSAA coverage and general W2 acceptance remain open.
+
 #### Optional RG integer buffer and image views
 
 RG8/RG16 UINT/SINT now use their exact two/four-byte geometry in shared native

@@ -1,5 +1,10 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native WARP 1D/2D scalar/array and 3D SRV controls pass 40 new gates, 4434 full
+FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 531 stock-runtime/
+coexistence gates with confirmed FeMe ICD identity. Shared runtime semantics,
+bridge6/artifact14 and Vulkan advertisements are unchanged. No CTS result.
+
 Optional WARP RG integer buffer/texture controls pass 64 new owned/reference
 gates, 4434 full FeMe tests (15 skipped, 10 unsupported), 65 callbacks and 491
 stock-runtime/coexistence gates with confirmed FeMe ICD identity. Existing

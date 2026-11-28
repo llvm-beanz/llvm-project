@@ -1,5 +1,13 @@
 # Vulkan CTS status
 
+## Native WARP image-dimension regression scope, not CTS
+
+Forty new 1D/2D scalar/array and 3D SRV controls pass alongside 4434 full FeMe
+tests (15 skipped, 10 unsupported), 65 callbacks and 531 stock-runtime/
+coexistence gates with confirmed FeMe ICD identity. Existing image normalization
+and runtime helpers are reused; bridge6/artifact14 and Vulkan advertisements
+remain unchanged. No CTS run or complete W2 claim.
+
 ## Optional WARP RG integer regression scope, not CTS
 
 RG8/RG16 UINT/SINT buffer and texture controls pass 64 new owned/reference gates,

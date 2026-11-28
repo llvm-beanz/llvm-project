@@ -1901,7 +1901,16 @@ stores/loads, saturation, missing channels and nulls. Active OOB typed-UAV loads
 retain format-default missing channels; null/masked loads remain all-zero.
 `FEME_IMAGE_OOB_FORMAT_DEFAULTS` and artifact ABI 14 gate this without changing
 Vulkan or SRV behavior. Other optional formats and remaining dimensional/format execution
-coverage stay open. Owned CPU/shader-visible sampler heaps now use checked
+coverage stay open. Additional original-DXIL controls execute UINT 1D/2D scalar
+and array SRVs/UAVs, including singleton arrays, plus selected 3D SRVs.
+Scalar resources use their actual two-subresource extent; arrays retain all
+six, including untouched layers. Shader array semantics and out-of-range
+layer guards remain intact when the selected native view contains one layer.
+3D SRVs use the selected mip's full depth without the UAV's FirstW origin.
+Live copies, mappings, nulls, replay and held lifetime reuse the existing
+normalizer; UAV readback covers every subresource, footprint padding and upload
+guard.
+Owned CPU/shader-visible sampler heaps now use checked
 heap-type-specific creation/copy paths and shared canonical state validation.
 Native inactive anisotropy/comparison fields normalize before validation.
 Resource and sampler heaps coexist, selected by type rather than bind order;
@@ -1920,7 +1929,7 @@ covered only by scalar static samplers before issuing shader DDIs.
 Original-DXIL owned/reference controls execute point/linear filtering,
 clamp/custom-border/opaque-black addressing, copied live sampler updates, null
 images, replay and held list/allocator/CPU-heap release. Complete sampling
-operation/format coverage remains open. See the implementation log and v27
+operation/format coverage remains open. See the implementation log and v28
 inventory.
 
 Recorded commands retain immutable binding identities separately from prepared

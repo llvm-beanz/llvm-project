@@ -46,15 +46,17 @@ Owned single-plane, single-sample linear texture storage now uses that shared
 geometry. Mipmapped 3D and 2D-array texture copies pass selected-subresource
 indexing, partial regions and held execution. Finite texture SRVs now resolve
 copied native views into live owned mip/layer layouts. Original DXIL executes
-divergent 2D-array and singleton-array views, mappings, live dimensions, null
+divergent 1D/2D scalar and array views, including singleton arrays, mappings,
+live dimensions, null
 loads, replay and queue-held recording teardown against independent WARP.
 Finite sampler heaps and copied scalar static samplers also execute original
 DXIL against WARP, including live point/linear and clamp/border updates, replay,
 null images and held teardown. Owned finite 1D/2D texture UAV descriptions
 reuse the checked mip/layer normalizer with write permission. Original DXIL
-2D-array stores/loads pass live updates, nulls, replay, held teardown and exact
+1D/2D scalar and array stores/loads pass live updates, nulls, replay, held teardown and exact
 readback of every subresource. Selected volume UAVs execute checked FirstW
-origins with full-mip dimensions. All twelve R/RG/RGBA 8/16-bit integer formats
+origins with full-mip dimensions; selected 3D SRVs retain zero storage origins.
+All twelve R/RG/RGBA 8/16-bit integer formats
 execute native UAV saturation and OOB/default/null channels. Remaining
 image/sampling coverage stays open.
 The shared image-store runtime now supports descriptor-opted Direct3D narrow
@@ -71,7 +73,7 @@ static sampler state is copied through root, recording and submission ownership.
 Recorded binding identities are now separate from execution descriptors, retaining
 live descriptor updates and copied inline state. Buffer/image descriptors and
 copied mip layouts are now submission-local preparation, not recording storage.
-The generated v27 inventory
+The generated v28 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -125,7 +127,7 @@ W2(b) operations, still remain.
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Independent resource/sampler heaps and copied scalar static samplers execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings; unbounded/general heaps, complete sampler operation/format coverage and shader/root compatibility remain. |
 | W2(b) | Live-owner GPUVA/handle lookup, alias bounds, buffer view creation/copies, execution-time finite/non-uniform array preparation, all 25 mapped typed SRV/UAV formats including the complete additional-format buffer set and optional RG integers, typed SRV component mappings/live dimensions, Direct3D narrow-store saturation, structured UAV counters, bounded uint append/consume and null CBV/SRV/UAV views execute; other optional typed/image views, general append/consume payload coverage, volatility, unbounded ranges and complete atomic operations remain. |
-| W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 2D-array/3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Volume dimensions retain full mip depth while checked FirstW addressing stays inside physical storage. Native R8/RG8/R16/RG16/RGBA8/RGBA16 UINT/SINT UAVs verify saturation and OOB/default/null channels. SRV singleton arrays, mappings and sampler/static point/linear/clamp/border controls also execute. Other optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
+| W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 1D/2D scalar/array and 3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Singleton array shaders retain layer bounds. Volume UAV dimensions retain full mip depth while checked FirstW addressing stays inside physical storage; 3D SRVs retain zero origin. Native R8/RG8/R16/RG16/RGBA8/RGBA16 UINT/SINT UAVs verify saturation and OOB/default/null channels. SRV mappings and sampler/static point/linear/clamp/border controls also execute. Cube, other optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
 | W2(d) | Kernel-ordered copies/direct and indirect dispatch, execution-time 64-bit predication, whole-buffer alias barriers and decreasing fences pass. Complete transitions/promotion/decay/splits, finite ranged barriers, queries, indirect root changes/draws and general removal wakeups remain. |
 
 ```text
