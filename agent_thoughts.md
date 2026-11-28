@@ -138568,3 +138568,34 @@ driver installation or unrelated process changes.
 Next reconcile cross-queue timestamp resolves and other query classes, tighten
 null predication validation to the runtime contract, and continue the remaining
 roots/resources/barriers/indirect/removal matrix. Full W2 remains open.
+
+# W2 null predication validation
+
+45612b40fd5f rejects null predicates unless offset is zero and operation is
+EQUAL_ZERO. The reference runtime validates precisely this contract, while
+native recording had accepted ignored offsets and NOT_EQUAL_ZERO. Validation
+now happens before allocating/appending a predicate command; valid disable
+retains its execution-time behavior.
+
+Added native invalid NOT_EQUAL_ZERO, aligned nonzero offset and maximum offset
+cases alongside valid disable. Both DXBC/DXIL DDI fixtures fail without the
+fix and all3 pass afterwards. Full FeMe4434 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence623/623 pass with confirmed FeMe
+CPU Vulkan Device/vendor0x10000. No inventory version, bridge/artifact, KMD
+or advertisement changes were needed.
+
+Further reference inspection found the published runtime resolve masks in
+gen_d3d12.idl: graphics admits ordinary timestamps and graphics query classes,
+compute admits ordinary timestamps, and copy adds COPY_QUEUE_TIMESTAMP only
+when supported. Do not invent support for resolving copy heaps on direct or
+compute lists. Cross-queue evidence should cover compatible issuing/resolving
+queue types and explicit fence ordering.
+
+Compute pipeline statistics still need authoritative shader threadgroup
+metadata. WarpShaderCompiler.cpp already obtains Stage.getGroupSize() when
+building its pipeline plan, but the public private-bridge shader-info structure
+does not carry those dimensions. Extend the versioned owned contract rather
+than counting SIMD padding. Then implement query begin/end/result ownership
+and exact owned/reference statistics before broadening capability claims.
+Remaining root/descriptor/view/resource/residency/barrier/indirect/removal
+contracts and full W2 acceptance remain open.
