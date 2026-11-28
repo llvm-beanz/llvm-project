@@ -138418,3 +138418,44 @@ which the public contract requires but the current implementation still
 re-reads per operation; then complete other query classes/copy-queue support
 and the remaining root/resource/barrier/indirect/removal contracts. Do not
 report a finite timestamp slice as W2 closeout.
+
+# W2 execution-time predicate snapshots
+
+The public predication contract requires capturing the buffer value when
+SetPredication executes, not re-reading storage for each following operation.
+Changed the native recorder to emit explicit predicate commands and the
+executor to keep the captured decision until it changes. Submission snapshots
+mark each list's first command so multiple lists start independently.
+Queries and barriers remain outside suppression. Copy-list disable recording
+is also accepted; a separate-recorder DDI case preserves recording ownership.
+
+Eight owned direct/compute equal/not-equal-zero controls use an unpredicated
+timestamp resolve to change predicate storage after zero was captured. Exact
+copy bytes must retain the old decision. A second submitted list must execute
+its initially unpredicated copy after the first ends with suppression enabled.
+Replay, clock bounds, guards and held heap/list/allocator teardown are checked.
+Both mutation oracles failed against an isolated preceding owned shim with
+valid timestamp bounds and wrong copy decisions, and all eight pass now.
+No reference parity is claimed for that mutation sequence because stock WARP
+predicates query resolves contrary to the contract; existing reference
+predicate and timestamp controls still pass.
+
+The first isolated MSVC build omitted NOMINMAX, unlike the CMake target;
+matched the target definitions, profile version, assertions and object cache
+rather than changing source. The initial copy-list unit fixture also reused
+an in-use recorder; gave it its own recorder instead of weakening production
+ownership. All five named baseline artifacts and their empty leaf directory
+were removed after validation.
+
+Focused DDI3/3, predicate/timestamp24/24, full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65, stock-runtime/coexistence603/603. Verified
+FeMe ICD before full Vulkan/coexistence launches. v32 verifies567 unique
+existing required OS gates and18 native fixtures, bridge6/artifact14 and
+complete product FL null. Code/docs are c1d35d6b9ec1; unchanged WARP KMD,
+shared runtime and Vulkan advertisements, and no CTS run.
+
+W2 still requires more work. Continue with native WriteBufferImmediate and
+its direct/compute/copy capability/evidence path, then other query classes
+and the remaining root/resource/barrier/indirect/removal contracts. Compute
+pipeline statistics will need authoritative workgroup metadata rather than
+counting SIMD padding or guessing thread dimensions.
