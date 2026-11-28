@@ -138692,3 +138692,37 @@ vendor copying or unrelated process interference.
 Next expand structured append/consume payload coverage beyond uint, then
 continue full root/shader compatibility, view/sampling/resource/residency,
 barrier/indirect/removal and other query contracts. W2 remains open.
+
+# W2 mixed-record append and consume payloads
+
+0b64b38b04c9 extends native acceptance beyond uint counter payloads with
+mixed16-byte uint/uint2/float records. Separate append/consume pipelines share
+a selected structured view and separate4096-byte-aligned counter. Existing
+generic compiler/counter paths handle every field without implementation or
+ABI changes. Explicit resource transitions/UAV ordering separate dispatches.
+
+Independent unordered-record oracles verify all16 records exactly once in
+append storage and raw consumed output, including high unsigned bits and
+exact FP32 weights. All byte/counter guards, finalzero count, unchanged upload,
+three-submit replay and held code lifetime pass. Descriptor heaps/resources
+stay alive through completion; early owned root/PSO/list/allocator release
+is retained-code hardening rather than an application guarantee.
+
+The initial MSVC build exposed WRL ComPtr's overloaded address-of operator
+when collecting pointers to holders. std::addressof fixes the holder loop;
+normal COM output arguments keep their existing wrappers. The distinction
+is codified in FeMe instructions. Build failures now stop the targeted command
+before any stale executable can be mistaken for rebuilt test evidence.
+
+Four owned/reference payload gates, full FeMe4434 passed/15 skipped/
+10 unsupported, callbacks65/65 and stock-runtime/coexistence639/639 pass.
+Confirmed FeMe CPU Vulkan Device/vendor0x10000 before broad launches.
+v39 verifies603 unique registered required OS gates,18 native fixtures,
+bridge7/artifact14 and complete product FL null. WARP KMD and Vulkan
+advertisements are unchanged. No CTS, driver installation, vendor copying
+or unrelated process interference.
+
+Next complete the broader payload-size/type and atomic matrix, root/shader
+compatibility and visibility/volatility, sampling/format/resource/residency
+matrix, full legacy barriers/indirect signatures/removal, and other query
+classes. The three committed slices in this continuation do not close W2.
