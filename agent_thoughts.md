@@ -138779,3 +138779,33 @@ Next validate broader root/volatility, payload/atomic, sampling/format,
 reserved/shared resource/residency, legacy barrier, indirect, query and
 removal/wakeup contracts. W2 is not closed. Refresh packaged compiler
 provenance after these commits before relying on the standalone package.
+
+# W2 compatible cross-queue statistics and fresh replay guards
+
+The authorized runtime implementation and published IDL confirm that compute
+resolving lists admit only timestamp heaps. Statistics therefore use two
+distinct direct queues; extending them to compute would invent an incompatible
+ABI rather than close W2. Existing retained query storage already supports
+this legal handoff, so no compiler or native execution change was needed.
+
+Four owned/reference controls submit producer work and signal, consumer wait,
+resolve/copy work and consumer completion without a CPU handoff wait. Gating
+the producer proves both completion fences stay zero and consumer output stays
+untouched. Owned queued snapshots survive both list/allocator, query heap and
+root/PSO/signature release, while resources remain alive. Producer signal is
+submitted before consumer wait so a failed signal cannot orphan that wait.
+
+The existing statistics readback was seeded only once, although replay expects
+identical values. Reseeding every iteration now prevents stale earlier output
+from passing. Exact three full query structures and the independent420 atomic
+increment oracle still preserve the stock690/120/390 versus owned420/0/240
+query discrepancy. All8 statistics selectors and643/643 stock-runtime/
+coexistence gates pass, with confirmed FeMe ICD identity. The unchanged compiler
+baseline remains4435 passed/15 skipped/10 unsupported, callbacks65/65.
+v41 verifies607 unique registered required OS gates and19 native fixtures,
+bridge8/artifact14 and complete product FL null. No CTS or KMD/Vulkan changes.
+
+Next cover remaining compatible timestamp handoff pairings and continue the
+larger root/resource/atomic/sampling/barrier/query/removal matrix. These legal
+query handoffs do not close W2. Refresh packaged compiler provenance after
+the final code/thoughts commits.
