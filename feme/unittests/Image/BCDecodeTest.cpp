@@ -214,6 +214,18 @@ TEST(BCDecodeTest, BC4Unsigned) {
   uint8_t Expected[8] = {200, 50, 178, 157, 135, 114, 92, 71};
   for (unsigned I = 0; I != 8; ++I)
     EXPECT_EQ(Output[I], Expected[I]) << "texel " << I;
+  std::array<uint8_t, 34> Wide;
+  Wide.fill(0x5a);
+  decodeBC4Block(Block, false, Wide.data() + 1, BC45Precision::Normalized16);
+  uint16_t Expected16[] = {51400, 12850, 45892, 40385,
+                           34878, 29371, 23864, 18357};
+  for (unsigned I = 0; I != 8; ++I) {
+    uint16_t Value;
+    std::memcpy(&Value, Wide.data() + 1 + I * 2, sizeof(Value));
+    EXPECT_EQ(Value, Expected16[I]) << "normalized16 texel " << I;
+  }
+  EXPECT_EQ(Wide.front(), 0x5a);
+  EXPECT_EQ(Wide.back(), 0x5a);
 }
 
 TEST(BCDecodeTest, BC4SignedSevenStep) {
@@ -232,6 +244,13 @@ TEST(BCDecodeTest, BC4SignedSevenStep) {
   int8_t Expected[8] = {100, -100, 71, 42, 14, -14, -42, -71};
   for (unsigned I = 0; I != 8; ++I)
     EXPECT_EQ(static_cast<int8_t>(Output[I]), Expected[I]) << "texel " << I;
+  std::array<int16_t, 16> Wide;
+  decodeBC4Block(Block, true, reinterpret_cast<uint8_t *>(Wide.data()),
+                 BC45Precision::Normalized16);
+  int16_t Expected16[] = {25800, -25800, 18429,  11057,
+                          3685,  -3685,  -11057, -18429};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(Wide[I], Expected16[I]) << "normalized16 texel " << I;
 }
 
 TEST(BCDecodeTest, BC4SignedMinMaxMode) {
@@ -247,6 +266,13 @@ TEST(BCDecodeTest, BC4SignedMinMaxMode) {
   int8_t Expected[8] = {-100, 100, -60, -20, 20, 60, -127, 127};
   for (unsigned I = 0; I != 8; ++I)
     EXPECT_EQ(static_cast<int8_t>(Output[I]), Expected[I]) << "texel " << I;
+  std::array<int16_t, 16> Wide;
+  decodeBC4Block(Block, true, reinterpret_cast<uint8_t *>(Wide.data()),
+                 BC45Precision::Normalized16);
+  int16_t Expected16[] = {-25800, 25800, -15480, -5160,
+                          5160,   15480, -32767, 32767};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(Wide[I], Expected16[I]) << "normalized16 texel " << I;
 }
 
 TEST(BCDecodeTest, BC4SignedNegative128ClampsToNegative127) {
@@ -265,6 +291,19 @@ TEST(BCDecodeTest, BC4SignedNegative128ClampsToNegative127) {
   int8_t Expected[8] = {-127, 50, -91, -56, -20, 14, -127, 127};
   for (unsigned I = 0; I != 8; ++I)
     EXPECT_EQ(static_cast<int8_t>(Output[I]), Expected[I]) << "texel " << I;
+  std::array<int16_t, 16> Wide;
+  decodeBC4Block(Block, true, reinterpret_cast<uint8_t *>(Wide.data()),
+                 BC45Precision::Normalized16);
+  int16_t Expected16[] = {-32767, 12900, -23633, -14500,
+                          -5366,  3766,  -32767, 32767};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(Wide[I], Expected16[I]) << "normalized16 texel " << I;
+  Block[0] = 129;
+  Block[1] = 128;
+  decodeBC4Block(Block, true, reinterpret_cast<uint8_t *>(Wide.data()),
+                 BC45Precision::Normalized16);
+  EXPECT_EQ(Wide[6], -32767);
+  EXPECT_EQ(Wide[7], -32767);
 }
 
 TEST(BCDecodeTest, BC5UnsignedDualChannel) {
@@ -288,6 +327,13 @@ TEST(BCDecodeTest, BC5UnsignedDualChannel) {
   EXPECT_EQ(Output[1], 0);   // texel0 G
   EXPECT_EQ(Output[2], 92);  // texel1 R
   EXPECT_EQ(Output[3], 255); // texel1 G
+  std::array<uint16_t, 32> Wide;
+  decodeBC5Block(Block, false, reinterpret_cast<uint8_t *>(Wide.data()),
+                 BC45Precision::Normalized16);
+  EXPECT_EQ(Wide[0], 45892);
+  EXPECT_EQ(Wide[1], 0);
+  EXPECT_EQ(Wide[2], 23864);
+  EXPECT_EQ(Wide[3], 65535);
 }
 
 TEST(BCDecodeTest, SamplingBridgePreservesPitchedMipArrayAndTailExtents) {

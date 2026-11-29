@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v70 inventory
+The generated v71 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -353,6 +353,14 @@ not exact thirds; equal BC1 endpoints select three-color mode. The shared
 Vulkan retains its exact-third interpolation and original equality convention.
 Independent guarded UNORM/sRGB point/linear samples retain strict tolerances.
 Native BC4-BC7, cube/edge/addressing and broader sampling remain open.
+
+Borrowed BC4/BC5 sampling now preserves WARP's normalized16 channel precision.
+The shared `BC45Precision::Normalized16` policy interpolates scaled signed/
+unsigned endpoint numerators before one truncating division; Vulkan retains
+packed8 defaults. Independent seven-step/six-value interpolation, extrema,
+signed clamping and missing-channel/border oracles cover all four formats.
+Native BC4/BC5 admission and stock sampling controls remain the next boundary;
+this shared precision fix is not native-format or W2 closure.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

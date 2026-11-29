@@ -52,6 +52,7 @@ namespace feme::image {
 
 enum class BC3AlphaRounding { Truncate, Nearest };
 enum class BCColorInterpolation { Exact, Fixed8 };
+enum class BC45Precision { Packed8, Normalized16 };
 
 /// Decodes one 8-byte (64-bit) BC1 block -- a `color0`/`color1` RGB565
 /// pair plus a 2-bit-per-texel index -- into 16 RGBA8 texels, written
@@ -109,7 +110,12 @@ void decodeBC3Block(
 /// exactly -128 is not a valid encoder output per the specification,
 /// but is still handled, per the specification's own explicit rule,
 /// identically to -127).
-void decodeBC4Block(const uint8_t Block[8], bool Signed, uint8_t *Output);
+/// Normalized16 instead writes sixteen native-endian 16-bit UNORM/SNORM
+/// values (32 bytes), truncating once after scaled endpoint interpolation.
+/// Its SNORM mode comparison uses the original signed endpoint bytes before
+/// clamping -128 to -127, matching WARP.
+void decodeBC4Block(const uint8_t Block[8], bool Signed, uint8_t *Output,
+                    BC45Precision Precision = BC45Precision::Packed8);
 
 /// Decodes one 16-byte (128-bit) BC5 block -- two independent BC4-shaped
 /// 64-bit sub-blocks, the first decoding to a red channel and the
@@ -117,7 +123,9 @@ void decodeBC4Block(const uint8_t Block[8], bool Signed, uint8_t *Output);
 /// written row-major to \p Output (which must have room for 32 bytes,
 /// R then G per texel), using the same UNORM/SNORM output convention as
 /// \c decodeBC4Block for each channel independently.
-void decodeBC5Block(const uint8_t Block[16], bool Signed, uint8_t *Output);
+/// Normalized16 writes two 16-bit channels per texel (64 bytes).
+void decodeBC5Block(const uint8_t Block[16], bool Signed, uint8_t *Output,
+                    BC45Precision Precision = BC45Precision::Packed8);
 
 } // namespace feme::image
 

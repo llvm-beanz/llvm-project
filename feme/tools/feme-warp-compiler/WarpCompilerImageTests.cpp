@@ -467,13 +467,24 @@ static bool seedBCSampleBlock(DXGI_FORMAT Format, unsigned Pass,
                                                                            : 1;
     for (unsigned C = 0; C < Channels; ++C) {
       bool Reverse = ((Pass & 1) != 0) != (C != 0);
-      unsigned Low = Signed ? 129 : 0, High = Signed ? 127 : 255;
+      unsigned Low = Signed ? 156 : 50, High = Signed ? 100 : 200;
       Write(C * 64, 8, Reverse ? Low : High);
       Write(C * 64 + 8, 8, Reverse ? High : Low);
+      double Endpoint0 = Reverse ? (Signed ? -100 : 50) : (Signed ? 100 : 200);
+      double Endpoint1 = Reverse ? (Signed ? 100 : 200) : (Signed ? -100 : 50);
+      const unsigned Codes[] = {2, 3, 6, 7};
       for (unsigned I = 0; I < 4; ++I) {
-        Write(C * 64 + 16 + Pixels[I] * 3, 3, I & 1);
-        bool Negative = Reverse != ((I & 1) != 0);
-        Values[I][C] = Negative ? (Signed ? -1 : 0) : 1;
+        unsigned Code = Codes[I];
+        Write(C * 64 + 16 + Pixels[I] * 3, 3, Code);
+        if (Reverse && Code >= 6) {
+          Values[I][C] = Code == 7 ? 1 : (Signed ? -1 : 0);
+        } else {
+          unsigned Steps = Reverse ? 5 : 7;
+          double Interpolated =
+              ((Steps + 1 - Code) * Endpoint0 + (Code - 1) * Endpoint1) / Steps;
+          double Scaled = Interpolated * (Signed ? 32767.0 / 127.0 : 257.0);
+          Values[I][C] = std::trunc(Scaled) / (Signed ? 32767.0 : 65535.0);
+        }
       }
     }
     break;

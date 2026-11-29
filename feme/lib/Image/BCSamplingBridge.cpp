@@ -26,7 +26,7 @@
 using namespace feme::cpu;
 
 feme::image::BCSamplingTarget
-feme::image::bcSamplingTarget(ResourceFormat Format) {
+feme::image::bcSamplingTarget(ResourceFormat Format, BC45Precision Precision) {
   switch (Format) {
   case ResourceFormat::BC1_RGB_UNORM:
   case ResourceFormat::BC1_RGBA_UNORM:
@@ -41,12 +41,20 @@ feme::image::bcSamplingTarget(ResourceFormat Format) {
   case ResourceFormat::BC7_SRGB:
     return {ResourceFormat::R8G8B8A8_UNORM_SRGB, 4};
   case ResourceFormat::BC4_UNORM:
+    if (Precision == BC45Precision::Normalized16)
+      return {ResourceFormat::R16_UNORM, 2};
     return {ResourceFormat::R8_UNORM, 1};
   case ResourceFormat::BC4_SNORM:
+    if (Precision == BC45Precision::Normalized16)
+      return {ResourceFormat::R16_SNORM, 2};
     return {ResourceFormat::R8_SNORM, 1};
   case ResourceFormat::BC5_UNORM:
+    if (Precision == BC45Precision::Normalized16)
+      return {ResourceFormat::R16G16_UNORM, 4};
     return {ResourceFormat::R8G8_UNORM, 2};
   case ResourceFormat::BC5_SNORM:
+    if (Precision == BC45Precision::Normalized16)
+      return {ResourceFormat::R16G16_SNORM, 4};
     return {ResourceFormat::R8G8_SNORM, 2};
   case ResourceFormat::BC6H_UFLOAT:
   case ResourceFormat::BC6H_SFLOAT:
@@ -58,7 +66,8 @@ feme::image::bcSamplingTarget(ResourceFormat Format) {
 
 void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
                                 uint8_t *Output, BC3AlphaRounding AlphaRounding,
-                                BCColorInterpolation ColorInterpolation) {
+                                BCColorInterpolation ColorInterpolation,
+                                BC45Precision Precision) {
   switch (Format) {
   case ResourceFormat::BC1_RGB_UNORM:
   case ResourceFormat::BC1_RGB_SRGB:
@@ -81,16 +90,16 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
     decodeBC7Block(Block, Output);
     return;
   case ResourceFormat::BC4_UNORM:
-    decodeBC4Block(Block, false, Output);
+    decodeBC4Block(Block, false, Output, Precision);
     return;
   case ResourceFormat::BC4_SNORM:
-    decodeBC4Block(Block, true, Output);
+    decodeBC4Block(Block, true, Output, Precision);
     return;
   case ResourceFormat::BC5_UNORM:
-    decodeBC5Block(Block, false, Output);
+    decodeBC5Block(Block, false, Output, Precision);
     return;
   case ResourceFormat::BC5_SNORM:
-    decodeBC5Block(Block, true, Output);
+    decodeBC5Block(Block, true, Output, Precision);
     return;
   case ResourceFormat::BC6H_UFLOAT:
   case ResourceFormat::BC6H_SFLOAT: {
@@ -112,11 +121,12 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
 
 bool feme::image::decodeBCImageForSampling(
     const FemeImageDescriptor &Image, DecodedBCImage &Result,
-    BC3AlphaRounding AlphaRounding, BCColorInterpolation ColorInterpolation) {
+    BC3AlphaRounding AlphaRounding, BCColorInterpolation ColorInterpolation,
+    BC45Precision Precision) {
   auto Format = static_cast<ResourceFormat>(Image.Format);
   assert(isBCFormat(Format) && Image.Data && Image.MipLayouts &&
          Image.MipLayoutCount == Image.MipLevels);
-  auto Target = bcSamplingTarget(Format);
+  auto Target = bcSamplingTarget(Format, Precision);
   bool Volume =
       Image.Dimension == static_cast<uint32_t>(ImageDimension::Texture3D);
   auto Layouts = computeSubresourceLayouts(
@@ -145,7 +155,7 @@ bool feme::image::decodeBCImageForSampling(
                               uint64_t(Y / 4) * Source.RowPitch +
                               uint64_t(X / 4) * UnitBytes;
           decodeBCBlock(Format, Input, Block.data(), AlphaRounding,
-                        ColorInterpolation);
+                        ColorInterpolation, Precision);
           uint32_t CopyWidth = std::min(4u, Width - X);
           uint32_t CopyHeight = std::min(4u, Height - Y);
           for (uint32_t Row = 0; Row < CopyHeight; ++Row)

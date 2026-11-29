@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v70
+implementation log and v71
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2308,6 +2308,16 @@ Shared tests preserve those defaults while distinguishing positive/negative
 fixed-point deltas and equal-endpoint alpha. Borrowed Windows and native
 UNORM/sRGB oracles preserve strict tolerances and complete block/footprint guards.
 Native BC4-BC7 and broader cube/edge/sampling coverage remain open.
+
+The shared `BC45Precision` policy additionally preserves WARP BC4/BC5
+normalized16 values. Windows selects `Normalized16` and matching R16/RG16
+UNORM/SNORM sampling targets; Vulkan retains `Packed8`. Signed endpoints scale
+by 32767/127 and unsigned endpoints by 257, with one truncating rational
+division after interpolation rather than pre-quantizing signed endpoints.
+Normalized16 compares original signed endpoint bytes before clamping -128.
+Independent shared tables and borrowed signed/unsigned seven-step/six-value
+oracles cover interpolation, extrema, defaults and unchanged guards. Native
+BC4/BC5 admission and stock controls remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

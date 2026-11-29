@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## WARP BC sampling regression scope, not CTS
+
+Shared Windows BC4/BC5 normalized16 interpolation preserves Vulkan packed8
+defaults; BC1-BC3 Windows palette/alpha policies likewise preserve Vulkan
+defaults. Shared BC23/23, compiler/DDI4/4, native BC1-BC3 192/192, full
+FeMe4442 (15 skipped, 10 unsupported) and native/coexistence2953/2953 pass
+with confirmed FeMe ICD identity. An earlier native matrix failed without
+diagnostics; unchanged isolated/matrix/full reruns passed, with no cause inferred.
+v71/bridge10/artifact15 leave Vulkan advertisements and WARP KMD unchanged.
+The prescribed `C:\dev\VK-GL-CTS` checkout is absent, so no CTS selection was run.
+Native BC4-BC7, broader image/binding/state/resource coverage and W2 remain open.
+
 ## Native WARP structured stride regression scope, not CTS
 
 Six positive gates cover 32-byte append/consume records on owned/reference

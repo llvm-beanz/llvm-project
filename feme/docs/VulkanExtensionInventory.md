@@ -1,5 +1,13 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Windows BC4/BC5 normalized16 sampling and BC1-BC3 palette/alpha policies leave
+Vulkan decoder defaults and extension advertisements unchanged. Shared BC23/23,
+compiler/DDI4/4, native BC1-BC3 192/192, full FeMe4442 (15 skipped,
+10 unsupported) and native/coexistence2953/2953 pass with confirmed FeMe ICD
+identity. v71/bridge10/artifact15 preserve the existing WARP KMD. The prescribed
+`C:\dev\VK-GL-CTS` checkout is absent; these results are not CTS evidence.
+Native BC4-BC7 and the remaining W2 contracts stay open.
+
 Structured 32-byte owned/reference and 2048-byte owned records pass every
 padding-word oracle, guards, counter checks, replay and held lifetime.
 Record selectors10/10 and stock-runtime/coexistence661 pass with confirmed

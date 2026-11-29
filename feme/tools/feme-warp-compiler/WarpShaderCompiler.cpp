@@ -913,14 +913,17 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       auto &Decoded = DecodedImages[I];
       if (!feme::image::decodeBCImageForSampling(
               Image, Decoded, feme::image::BC3AlphaRounding::Nearest,
-              feme::image::BCColorInterpolation::Fixed8)) {
+              feme::image::BCColorInterpolation::Fixed8,
+              feme::image::BC45Precision::Normalized16)) {
         llvm::errs() << "FeMe WARP dispatch: BC decode allocation failed\n";
         return OutOfMemory;
       }
       Image.Data = Decoded.Texels.get();
       Image.SizeInBytes = Decoded.SizeInBytes;
       Image.Format = static_cast<std::uint32_t>(
-          feme::image::bcSamplingTarget(Format).Format);
+          feme::image::bcSamplingTarget(
+              Format, feme::image::BC45Precision::Normalized16)
+              .Format);
       Image.MipLayouts = Decoded.MipLayouts.data();
       Image.BorderComponentMask =
           feme::image::compressedFormatBorderComponentMask(Format);

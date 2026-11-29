@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Shared BC4/BC5 normalized16 sampling precision
+
+The authorized WARP reference retains normalized16 BC4/BC5 channels rather
+than quantizing interpolated values to eight bits. Shared `BC45Precision`
+selects `Normalized16` explicitly for Windows materialization and its matching
+R16/RG16 UNORM/SNORM targets. Existing Vulkan callers retain `Packed8`.
+The common interpolation table now accepts scaled endpoint numerators and a
+divisor: unsigned endpoints scale by 257, signed by 32767/127, with one
+truncating rational division after interpolation. Signed mode selection uses
+original endpoint bytes before clamping -128 for Normalized16; Packed8 preserves
+its existing clamped comparison. No decoder duplication or ABI change is added.
+
+Existing shared tests retain packed8 results and additionally check all eight
+normalized16 selectors, signed positive/negative interpolation, extrema,
+negative128 mode selection, dual-channel packing and unaligned output guards.
+Borrowed original-DXIL BC4/BC5 controls now exercise independent seven-step/
+six-value interpolated and extreme values, not only endpoints, while retaining
+source/span/output/border/default-channel guards.
+
+Validation: shared BC **23/23**, compiler/DDI **4/4**, native BC1-BC3 **192/192**,
+full FeMe **4442** passed / **15** skipped / **10** unsupported, complete
+native/coexistence **2953/2953**. An earlier concurrent native matrix reported
+110 failures without command diagnostics; an exact isolated control, unchanged
+192-case selection and full native rerun passed. No cause is inferred.
+`.instructions.md` now requires verbose native failure diagnostics and clean
+full reruns. Broad shells verified FeMe Vulkan identity. The prescribed
+`C:\dev\VK-GL-CTS` checkout is absent; no CTS run is claimed, and both Vulkan
+inventories record unchanged advertisements and the actual regression scope.
+Profile **v71** verifies **2917** unique registered OS gates / **21** native
+fixtures. Bridge **10** / artifact **15**, existing WARP KMD and null complete
+product FL remain unchanged. Native BC4/BC5 admission and stock controls are
+next; native BC6/BC7, cubes and the remaining W2 contracts stay open.
+
 #### Native BC1-BC3 palette and transparency parity
 
 All four color selectors now run through the existing 192 typed/typeless,

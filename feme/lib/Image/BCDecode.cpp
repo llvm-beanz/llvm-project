@@ -9,6 +9,7 @@
 #include "feme/Image/BCDecode.h"
 
 #include <cstdint>
+#include <cstring>
 
 using namespace feme::image;
 
@@ -232,19 +233,20 @@ namespace {
 /// discrepancy is acceptable for this still-unwired slice.
 /// RoundUNorm selects nearest-integer interpolation for WARP BC3 alpha.
 void buildInterpolatedTable(int Endpoint0, int Endpoint1, int Min, int Max,
-                            int Table[8], bool RoundUNorm) {
-  Table[0] = Endpoint0;
-  Table[1] = Endpoint1;
-  if (Endpoint0 > Endpoint1) {
+                            int Table[8], bool SevenStep, bool RoundUNorm,
+                            int Divisor = 1) {
+  Table[0] = Endpoint0 / Divisor;
+  Table[1] = Endpoint1 / Divisor;
+  if (SevenStep) {
     for (int I = 0; I != 6; ++I)
-      Table[I + 2] =
-          (Endpoint0 * (6 - I) + Endpoint1 * (1 + I) + (RoundUNorm ? 3 : 0)) /
-          7;
+      Table[I + 2] = (Endpoint0 * (6 - I) + Endpoint1 * (1 + I) +
+                      (RoundUNorm ? Divisor * 7 / 2 : 0)) /
+                     (Divisor * 7);
   } else {
     for (int I = 0; I != 4; ++I)
-      Table[I + 2] =
-          (Endpoint0 * (4 - I) + Endpoint1 * (1 + I) + (RoundUNorm ? 2 : 0)) /
-          5;
+      Table[I + 2] = (Endpoint0 * (4 - I) + Endpoint1 * (1 + I) +
+                      (RoundUNorm ? Divisor * 5 / 2 : 0)) /
+                     (Divisor * 5);
     Table[6] = Min;
     Table[7] = Max;
   }
@@ -263,33 +265,56 @@ void buildInterpolatedTable(int Endpoint0, int Endpoint1, int Min, int Max,
 /// `[-127, 127]` (signed, as an `int` -- the caller narrows to
 /// `int8_t`/`uint8_t`).
 int bc4TexelValue(const uint8_t SubBlock[8], bool Signed, unsigned X,
-                  unsigned Y, bool RoundUNorm = false) {
+                  unsigned Y, bool RoundUNorm = false,
+                  BC45Precision Precision = BC45Precision::Packed8) {
   int Endpoint0, Endpoint1, Min, Max;
+  bool SevenStep;
   if (Signed) {
     auto ReadSigned = [](uint8_t B) {
-      int8_t S = static_cast<int8_t>(B);
-      // Not a valid encoder output per the specification, but a decoder
-      // must still not misbehave on it -- treated as -127, per the
-      // specification's own explicit rule (which happens to already
-      // make -127 and -128 both map to the same -1.0 endpoint value,
-      // so this clamp changes nothing else about the formula below).
-      return S == -128 ? -127 : static_cast<int>(S);
+      return B < 128 ? static_cast<int>(B) : static_cast<int>(B) - 256;
     };
     Endpoint0 = ReadSigned(SubBlock[0]);
     Endpoint1 = ReadSigned(SubBlock[1]);
+    SevenStep = Endpoint0 > Endpoint1;
+    Endpoint0 = Endpoint0 == -128 ? -127 : Endpoint0;
+    Endpoint1 = Endpoint1 == -128 ? -127 : Endpoint1;
+    if (Precision == BC45Precision::Packed8)
+      SevenStep = Endpoint0 > Endpoint1;
     Min = -127;
     Max = 127;
   } else {
     Endpoint0 = SubBlock[0];
     Endpoint1 = SubBlock[1];
+    SevenStep = Endpoint0 > Endpoint1;
     Min = 0;
     Max = 255;
   }
+  int Divisor = 1;
+  if (Precision == BC45Precision::Normalized16) {
+    // Interpolate scaled numerators before dividing: pre-quantizing signed
+    // endpoints to sixteen bits would introduce an additional rounding step.
+    int Scale = Signed ? 32767 : 257;
+    Endpoint0 *= Scale;
+    Endpoint1 *= Scale;
+    Min = Signed ? -32767 : 0;
+    Max = Signed ? 32767 : 65535;
+    Divisor = Signed ? 127 : 1;
+  }
   int Table[8];
-  buildInterpolatedTable(Endpoint0, Endpoint1, Min, Max, Table, RoundUNorm);
+  buildInterpolatedTable(Endpoint0, Endpoint1, Min, Max, Table, SevenStep,
+                         RoundUNorm, Divisor);
   uint64_t Bits = loadLE(SubBlock, 8) >> 16;
   unsigned Code = getBits(Bits, 3 * linearIndex(X, Y), 3);
   return Table[Code];
+}
+
+void writeBC45Value(uint8_t *Output, int Value, BC45Precision Precision) {
+  if (Precision == BC45Precision::Packed8) {
+    *Output = static_cast<uint8_t>(Value);
+    return;
+  }
+  uint16_t Bits = static_cast<uint16_t>(Value);
+  std::memcpy(Output, &Bits, sizeof(Bits));
 }
 
 } // namespace
@@ -308,27 +333,26 @@ void feme::image::decodeBC3Block(const uint8_t Block[16], uint8_t *Output,
 }
 
 void feme::image::decodeBC4Block(const uint8_t Block[8], bool Signed,
-                                  uint8_t *Output) {
+                                 uint8_t *Output, BC45Precision Precision) {
+  unsigned Bytes = Precision == BC45Precision::Normalized16 ? 2 : 1;
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
-      int V = bc4TexelValue(Block, Signed, X, Y);
-      Output[linearIndex(X, Y)] = static_cast<uint8_t>(
-          Signed ? static_cast<int8_t>(V) : static_cast<uint8_t>(V));
+      int V = bc4TexelValue(Block, Signed, X, Y, false, Precision);
+      writeBC45Value(Output + linearIndex(X, Y) * Bytes, V, Precision);
     }
   }
 }
 
 void feme::image::decodeBC5Block(const uint8_t Block[16], bool Signed,
-                                  uint8_t *Output) {
+                                 uint8_t *Output, BC45Precision Precision) {
+  unsigned Bytes = Precision == BC45Precision::Normalized16 ? 2 : 1;
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
-      int R = bc4TexelValue(Block, Signed, X, Y);
-      int G = bc4TexelValue(Block + 8, Signed, X, Y);
-      uint8_t *Texel = Output + linearIndex(X, Y) * 2;
-      Texel[0] = Signed ? static_cast<uint8_t>(static_cast<int8_t>(R))
-                         : static_cast<uint8_t>(R);
-      Texel[1] = Signed ? static_cast<uint8_t>(static_cast<int8_t>(G))
-                         : static_cast<uint8_t>(G);
+      int R = bc4TexelValue(Block, Signed, X, Y, false, Precision);
+      int G = bc4TexelValue(Block + 8, Signed, X, Y, false, Precision);
+      uint8_t *Texel = Output + linearIndex(X, Y) * Bytes * 2;
+      writeBC45Value(Texel, R, Precision);
+      writeBC45Value(Texel + Bytes, G, Precision);
     }
   }
 }
