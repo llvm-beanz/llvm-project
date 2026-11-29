@@ -139109,3 +139109,40 @@ states; finite-range implementation must validate the correct contract rather
 than treating it as another ordinary transition. No vendor implementation,
 KMD, system driver, Vulkan advertisement, CTS or unrelated process changes.
 Refresh and verify the main/package compiler at the final thoughts revision.
+
+# W2 checked finite ranged aliasing barriers
+
+Published SDK0022 ranged aliasing barriers are cache operations, not state
+transitions. Non-null resources narrow the cache impact; null handles require
+a global operation and ignore subresource/range hints. Ranges are nonempty
+exclusive byte intervals. Stable CPU layouts permit the existing full fence
+as stronger ordering for every admitted range.
+
+Native aliasing admission now validates finite buffer ranges against the
+selected logical resource. Placed padding and larger overlapping aliases must
+not extend that resource's own bounds. The full-range marker remains supported,
+and full texture ranges reuse existing subresource validation. Finite texture
+ranges and atomic-copy dependencies stay explicitly unsupported rather than
+adding untested geometry semantics. Existing unpredicated barrier execution,
+recorded resource checks and layout stability are unchanged.
+
+Tests use real callback-created placed/alias resources for last-byte/full
+ranges, bounds/padding, empty/reversed/oversized spans, invalid subresources,
+foreign owners and stale handles. Native DDI tests independently admit global
+nonempty range hints and reject malformed intervals. Public whole-resource
+aliasing behavior is preserved by the full OS matrix; native finite-range
+tests do not establish a new public ranged-barrier API.
+
+Validation passes callbacks65/65, compiler DDI3/3, full FeMe4438 with15 skipped/
+10 unsupported and native/coexistence785/785, with FeMe CPU Vulkan Device/
+vendor0x10000 confirmed. Profile50 verifies749 unique registered required OS
+gates and20 native fixtures, bridge9/artifact14 and product FL null.
+Implementation/docs commit:ecfee124fe77. Refresh the final compiler/package
+revision after this separate thoughts commit.
+
+W2 remains active: finite texture/atomic-copy ranged contracts, full
+transition/split/state/promotion/decay, remaining binding/volatility and sampler/
+format/atomic matrices, reserved/shared resources/residency, indirect/removal
+and other query classes remain. The stock maximum-stride reference JIT crash
+is still a separate documented limitation. No vendor implementation, system
+driver, KMD, Vulkan advertisement, CTS or unrelated process changes occurred.
