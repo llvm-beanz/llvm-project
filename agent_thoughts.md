@@ -139736,3 +139736,32 @@ proof, not complete optional-format/plane/MSAA or shader-operation conformance.
 Remaining BC/depth/stencil/plane/MSAA resources, sampler operations/filter/address
 modes, general roots/volatility, atomic payloads and full state/query/residency
 contracts keep W2 open.
+
+# W2 mapped typeless sampler dimensions
+
+Implementation76e14a4a5302 adds384 owned/reference dynamic/static normal/held
+controls for seven mapped filterable formats and sRGB on typeless1D, array1D,
+array2D,3D, cube and cube-array storage. Together with the retained scalar2D
+controls, every admitted image dimension now has mapped typeless sampling
+proof. The shared shape selector gains explicit2D-array naming so a dimension
+and typeless marker can coexist without changing array shader semantics.
+No shader, decoder, descriptor, compiler artifact or KMD ABI changes are needed.
+
+Existing dimensional shaders and independent physical depth/face, FP16/FP32/
+UNORM/sRGB oracles all passed directly without expectation adjustments.
+Selected views and typed family upload copies, live descriptors, nulls,
+dimensions, fresh replay, held ownership and complete physical guards remain
+checked. Focused384/384, full FeMe4441/15 skipped/10 unsupported, callbacks65/65
+and complete native/coexistence2649/2649 passed. Profile65 verifies2613 unique
+registered OS gates, bridge10/artifact15 and null complete product FL unchanged.
+FeMe Vulkan identity was verified before each broad shell; formatting/diff
+checks are clean. Refresh exact HEAD package/hash and rerun focused controls
+after this separate EOF notes commit.
+
+Next implement compressed resource geometry and copying before exposing BC
+sampling. Shared SubresourceLayout and CopyWalk already accept block geometry,
+and CPU BC1-BC7 decoders exist, but the Windows allocator/copy/compiler boundary
+currently assumes one pixel per element. Correct block row/slice extents,
+tail-mip edge alignment and typed/typeless family compatibility must precede
+native compressed sampling. Complete remaining W2 state/query/residency/root
+contracts rather than treating the larger gate count as milestone closure.
