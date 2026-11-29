@@ -139665,3 +139665,39 @@ materialization, but native UAV proof must not be inferred from read-only
 sampler gates. Remaining BC/depth/stencil/plane/MSAA resources, sampling
 operations/filter/address modes, general roots/volatility, atomic payloads
 and state/query/residency contracts keep W2 open.
+
+# W2 native typeless typed-UAV execution
+
+Implementation commite94eb0ac8106 adds100 owned/reference normal/held 2D-array
+controls for all25 mapped typed UAV formats on typeless texture storage.
+The independent resource-family selection now includes every integer format,
+and UAV descriptors keep the typed view format rather than inheriting the
+resource's typeless format. Typed upload/readback footprints exercise the
+existing family-compatible bit-copy path.
+
+Existing independent saturation/conversion oracles, missing/OOB default
+channels versus null zeros, live copied selected mip/layer views, fresh
+replay, held ownership and complete subresource/padding/upload/output guards
+remain checked. No CPU decoder, resource representation or ABI changes are
+needed.
+
+The first focused run passed96 and rejected the four UINT32x4 selectors.
+The explicit name was absent because earlier UINT32x4 execution used the
+default-format fixture. Added that checked name without duplicating the
+existing default gates; all100 then passed. This was a fixture admission
+omission, not a runtime mismatch or reason to relax expectations.
+
+Validation: typeless UAV100/100, full FeMe4441 passed/15 skipped/10 unsupported,
+callbacks65/65 and complete native/coexistence1465/1465. Broad shells confirmed
+FeMe CPU Vulkan Device/vendor0x10000. Profile63 verifies1429 unique registered
+required OS gates/21 native fixtures. Bridge10/artifact15, WARP KMD and null
+complete product FL remain unchanged. Formatting and diff checks are clean.
+Refresh exact HEAD package/hash and repeat controls after this separate EOF
+notes commit.
+
+Next cover native typeless sampling in remaining dimensions and extend mapped
+typed-UAV dimensional execution, preserving selected physical slice origins
+and independent copy/readback guards. The current native typeless UAV evidence
+is 2D-array only. Remaining BC/depth/stencil/plane/MSAA resources, sampler
+operations/filter/address modes, general roots/volatility, atomic payloads
+and full state/query/residency contracts still prevent closing W2.
