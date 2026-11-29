@@ -139283,3 +139283,48 @@ atomic/resource/residency coverage, full barriers and removal wakeups remain.
 The stock maximum-stride JIT crash is a separate documented limitation.
 No vendor implementation, system driver/KMD, Vulkan advertisement or unrelated
 process was changed.
+
+# W2 native indirect root buffer arguments
+
+Extended native signatures to packed root CBV/SRV/UAV addresses mixed with
+partial constants before dispatch. Typed ALL-visible root parameters and packed
+extents validate before acquisition. Per-command execution resolves live owned
+GPUVAs with UAV permission checks, without retaining caller arrays or mutating
+recorded bindings. Modified buffer roots reset to null; inherited roots survive.
+
+Initial public signatures failed on both implementations. An isolated stock
+debug-layer probe showed that root slots and nonoverlapping constant offsets
+must increase. Corrected the fixture's root order and added matching DDI checks.
+The eight-byte GPUVA remains at packed offset4, proving no artificial argument-
+field alignment. Raw source/rebound GPUVAs are four-byte, not16-byte aligned;
+ordinary and indirect raw roots now use the published4-byte requirement while
+CBVs retain256. Reference controls passed, but owned controls exposed the
+runtime's automatic null root setters: accepting zero as a checked clearing
+operation fixed recording-time removal. All issues are codified in instructions.
+
+Twelve owned/reference normal/held original-DXIL controls cover CBV/raw SRV/raw
+UAV input, mixed constants, multiple live addresses, count/zero groups, inherited
+output/constant bindings, explicit post-indirect buffer rebinding and complete
+output/root-source/upload guards. Source seeds change after recording and on
+each replay. Owned held execution releases signature/root/pipeline/list/
+allocator definitions before completion. Compiler fixtures compile/release all
+three shader variants. DDI controls check typed signatures, ordered partial
+spans, null setters and failed creation preserving private output/ownership.
+The synthetic root fixture restores its live root before destroying each
+temporary root, avoiding private-memory address reuse in its bound identity.
+
+Validation: compiler4/4, indirect16/16 including the earlierconstant4 controls,
+full FeMe4439 passed with15 skipped/10 unsupported, callbacks65/65 and complete
+native/coexistence813/813. FeMe CPU Vulkan Device/vendor0x10000 was confirmed.
+Profile54 verifies777 unique registered required OS gates and21 native fixtures,
+bridge9/artifact14, product FL null. Implementation/docs commit:4a83bf0beddf.
+The process-local debug reproducer and its five artifacts were removed.
+Refresh and verify compiler/package provenance at this separate notes revision.
+
+W2 remains open: general/unbounded bindings and volatility, structured-root
+stride validation, remaining sampler/format/atomic/resource/residency matrices,
+complete state/barrier validation, removal wakeups and other query classes.
+Graphics signatures remain unsupported. The separate stock maximum-stride JIT
+crash does not block these other implementations or justify W2 closure.
+No vendor implementation, system DLL/KMD, Vulkan advertisement or unrelated
+process was changed.
