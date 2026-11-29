@@ -3058,6 +3058,7 @@ HRESULT exerciseTextureViews(
   bool ScalarView = Dimension == TextureViewDimension::Texture1D ||
                     Dimension == TextureViewDimension::Texture2D;
   bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool FloatSamples = Sampling && !Comparison && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
   bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
@@ -3262,7 +3263,7 @@ HRESULT exerciseTextureViews(
                             E_FAIL);
             if (Comparison)
               PackTexel(Data.data() + Offset, Texel);
-            else if (Sampling && !SRGB) {
+            else if (Sampling && Narrow == DXGI_FORMAT_UNKNOWN) {
               std::array<float, 4> FloatingTexel{};
               for (UINT C = 0; C < FloatingTexel.size(); ++C)
                 FloatingTexel[C] = static_cast<float>(Texel[C]);
@@ -3514,9 +3515,13 @@ HRESULT exerciseTextureViews(
                            : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         constexpr std::array<float, 4> Border{2, 3, 5, 7};
         std::copy(Border.begin(), Border.end(), Sampler.BorderColor);
-        if (SRGB)
+        if (FloatSamples)
           for (auto &Color : Sampler.BorderColor)
             Color /= 8;
+        if (FloatSamples && Half) {
+          constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
+          std::copy(HalfBorder.begin(), HalfBorder.end(), Sampler.BorderColor);
+        }
         Device->CreateSampler(&Sampler, {Source.ptr + I * SamplerStep});
       }
       Device->CopyDescriptorsSimple(
@@ -3823,18 +3828,39 @@ HRESULT exerciseTextureViews(
                                    First + Second};
         for (UINT C = 0; C < 4; ++C)
           Expected[1 + Thread * 8 + C] = Null && !Index ? 0 : Values[C];
-      } else if (SRGB) {
+      } else if (FloatSamples) {
         constexpr std::array<double, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C) {
           auto Decode = [&](UINT Texel) {
-            double Encoded = ((Texel + C * 10000) & 255) / 255.0;
-            return C == 3 ? Encoded
-                   : Encoded <= 0.04045
-                       ? Encoded / 12.92
-                       : std::pow((Encoded + 0.055) / 1.055, 2.4);
+            if (C >= Components)
+              return C == 3 ? 1.0 : 0.0;
+            if (Normalized) {
+              double Encoded = ((Texel + C * 10000) & 255) / 255.0;
+              if (!SRGB || C == 3)
+                return Encoded;
+              return Encoded <= 0.04045
+                         ? Encoded / 12.92
+                         : std::pow((Encoded + 0.055) / 1.055, 2.4);
+            }
+            if (Half) {
+              UINT X = Texel - (Index * 1000 + 100 + Slice * 40);
+              UINT Bits =
+                  0x3000 + Index * 0x400 + 0x40 + Slice * 0x10 + X + C * 0x100;
+              return std::ldexp(1024.0 + (Bits & 1023),
+                                INT((Bits >> 10) & 31) - 25);
+            }
+            return double(Texel + C * 10000);
           };
           double LinearBorder =
               StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
+          if (C >= Components)
+            LinearBorder = C == 3 ? 1.0 : 0.0;
+          else if (Narrow == DXGI_FORMAT_R8G8B8A8_UNORM)
+            LinearBorder = std::nearbyint(LinearBorder * 255) / 255;
+          else if (Half && !StaticSampling) {
+            constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
+            LinearBorder = HalfBorder[C];
+          }
           float Value = static_cast<float>(
               Null && !Index ? 0
               : Index        ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
@@ -3874,7 +3900,7 @@ HRESULT exerciseTextureViews(
     }
     // Check float tolerances separately; byte comparison still covers guards.
     bool SamplesValid = true;
-    if (SRGB && Memory)
+    if (FloatSamples && Memory)
       for (UINT Thread = 0; Thread < Threads; ++Thread)
         for (UINT C = 0; C < 4; ++C) {
           UINT Word = 1 + Thread * 8 + C;
@@ -3884,7 +3910,8 @@ HRESULT exerciseTextureViews(
           std::memcpy(&Actual, ActualBytes, sizeof(Actual));
           std::memcpy(&Wanted, &Expected[Word], sizeof(Wanted));
           if (!std::isfinite(Actual) || std::abs(Actual - Wanted) > 0.000001) {
-            std::printf("sRGB replay %u word %u: actual=%.9g expected=%.9g\n",
+            std::printf("Floating sampler replay %u word %u: actual=%.9g "
+                        "expected=%.9g\n",
                         Repeat, Word, Actual, Wanted);
             SamplesValid = false;
           }
@@ -5574,6 +5601,22 @@ int wmain(int Argc, wchar_t **Argv) {
       return 2;
     }
   }
+  bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
+  bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
+  if (Argc == 4)
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      for (bool Static : {false, true}) {
+        std::wstring Mode = std::wstring(L"--") + Prefix +
+                            (Static ? L"static-" : L"") +
+                            L"narrow-sampler-views";
+        if (Mode != Argv[1])
+          continue;
+        NarrowSamplerViews = true;
+        StaticNarrowSamplerViews = Static;
+        ReferenceNarrowSamplerViews =
+            std::wcsstr(Prefix, L"reference") != nullptr;
+        OrderedNarrowSamplerViews = std::wcsstr(Prefix, L"ordered") != nullptr;
+      }
   bool StaticSRGBSamplerViews =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--static-srgb-sampler-views") == 0 ||
@@ -5590,7 +5633,8 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-srgb-sampler-views") ==
                0);
   bool StaticSamplerViews =
-      StaticSRGBSamplerViews || StaticComparisonSamplerViews ||
+      StaticNarrowSamplerViews || StaticSRGBSamplerViews ||
+      StaticComparisonSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--static-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
@@ -5598,13 +5642,15 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
   bool SamplerViews =
-      SRGBSamplerViews || ComparisonSamplerViews || StaticSamplerViews ||
+      NarrowSamplerViews || SRGBSamplerViews || ComparisonSamplerViews ||
+      StaticSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0);
   bool ReferenceSamplerViews =
+      ReferenceNarrowSamplerViews ||
       (SRGBSamplerViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (ComparisonSamplerViews &&
        std::wcsstr(Argv[1], L"reference") != nullptr) ||
@@ -5615,6 +5661,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
   bool OrderedSamplerViews =
+      OrderedNarrowSamplerViews ||
       (SRGBSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (ComparisonSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       SamplerViews &&
@@ -5635,7 +5682,7 @@ int wmain(int Argc, wchar_t **Argv) {
     NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   if (ComparisonSamplerViews)
     NarrowFormat = DXGI_FORMAT_R32_FLOAT;
-  if (NarrowTextureUAVViews) {
+  if (NarrowTextureUAVViews || NarrowSamplerViews) {
     const struct {
       const wchar_t *Name;
       DXGI_FORMAT Format;
@@ -5667,7 +5714,17 @@ int wmain(int Argc, wchar_t **Argv) {
       if (!std::wcscmp(Argv[3], Format.Name))
         NarrowFormat = Format.Format;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
-      report("Unknown narrow texture UAV format", E_INVALIDARG);
+      report("Unknown narrow texture format", E_INVALIDARG);
+      return 2;
+    }
+    if (NarrowSamplerViews && NarrowFormat != DXGI_FORMAT_R32_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R32G32_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R16_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R16G16B16A16_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R8_UNORM &&
+        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM) {
+      report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
   }

@@ -4029,6 +4029,14 @@ Notes and constraints:
   all-zero OOB convention. Native R8/R16/RGBA8/RGBA16 UINT/SINT execution
   covers saturation, default channels, nulls and complete subresource guards.
 
+  Direct3D SRVs set `FEME_IMAGE_D3D_BORDER_CONVERSION`. Border samples first
+  expand format-default missing channels, then RGBA8 UNORM alone quantizes
+  the remaining colors to UNORM8. Reference WARP preserves FP32 border
+  colors for R8 UNORM, R16/RGBA16 FLOAT and RGBA8 sRGB; sRGB borders are
+  already linear. Shared 2D/3D fetches apply the opt-in before SRV mapping.
+  Vulkan descriptors leave it clear and retain their existing border behavior.
+  Artifact ABI 15 invalidates cached helpers without this conversion.
+
   Storage-image integer stores can opt into
   `FEME_IMAGE_SATURATE_INTEGER_STORES`. All image dimensions reuse the same
   narrow typed-texel packer as buffers: 8-/16-bit UINT/SINT channels saturate

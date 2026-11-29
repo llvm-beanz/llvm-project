@@ -653,6 +653,9 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   /// Keep format-default missing channels on active out-of-bounds loads.
   /// Direct3D typed UAVs use this; Vulkan retains all-zero OOB results.
   FEME_IMAGE_OOB_FORMAT_DEFAULTS = 1u << 5,
+  /// Quantize RGBA8 UNORM border colors to match Direct3D WARP sampling.
+  /// Clear retains the existing Vulkan border-color behavior.
+  FEME_IMAGE_D3D_BORDER_CONVERSION = 1u << 6,
 };
 
 /// One subresource's byte layout within a `FemeImageDescriptor::Data`

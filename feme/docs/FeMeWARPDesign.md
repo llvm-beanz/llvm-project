@@ -1943,10 +1943,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v58
+implementation log and v59
 inventory.
 
-The current private compiler boundary is bridge 10/artifact ABI 14. Shader-info
+The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2141,6 +2141,20 @@ linear, not sRGB-encoded.
 Samples use 1e-6 absolute tolerance while dimensions, source/output padding and
 guards stay byte-exact. Typeless views, other dimensions/formats
 and the complete sampling matrix remain open; the product FL is unchanged.
+
+Fifty-six additional owned/reference normal/held controls extend dynamic/static
+2D-array sampling to R32/RG32/RGBA32 FLOAT, R16/RGBA16 FLOAT and R8/RGBA8
+UNORM. Uploads use each format's physical texel geometry; independent FP32,
+FP16 and UNORM oracles check point/linear filtering and default channels,
+including borders. Missing border RGB channels are zero and missing alpha is
+one. Reference WARP quantizes RGBA8 UNORM border colors to UNORM8, but
+preserves FP32 borders for R8 UNORM, FP16 and sRGB. SRVs opt into this narrowly
+scoped shared conversion with `FEME_IMAGE_D3D_BORDER_CONVERSION`; Vulkan
+leaves it clear. Nonrepresentable FP16 border colors distinguish preservation
+from half rounding. Sample tolerance remains 1e-6; dimensions, guards and all
+other output/upload bytes remain exact. Artifact ABI 15 invalidates older
+helpers; bridge 10 and the existing WARP KMD allocation ABI are unchanged.
+Other formats/dimensions/operations and the complete W2 contract remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

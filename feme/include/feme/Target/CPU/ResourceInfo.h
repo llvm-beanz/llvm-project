@@ -271,7 +271,8 @@ struct ResourceInfo {
 /// Version 12 admits SRV/UAV namespaces on image ranges.
 /// Version 13 makes single-mip 3D storage accesses honor a depth-slice origin.
 /// Version 14 admits format-default channels for Direct3D UAV OOB loads.
-constexpr uint32_t ArtifactAbiVersion = 14;
+/// Version 15 admits format-converted Direct3D RGBA8 UNORM border colors.
+constexpr uint32_t ArtifactAbiVersion = 15;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

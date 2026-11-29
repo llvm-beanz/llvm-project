@@ -4595,6 +4595,18 @@ femeRTExpandBorderColorForFormat(const float BorderColor[4], uint32_t Format,
   return Result;
 }
 
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTImageBorderColor(const FemeRTImageDescriptor *Img,
+                       const float BorderColor[4]) {
+  FemeRTv4f32 Border = femeRTExpandBorderColorForFormat(
+      BorderColor, Img->Format, Img->BorderComponentMask);
+  if (!(Img->Flags & 64u)) // FEME_IMAGE_D3D_BORDER_CONVERSION.
+    return Border;
+  if (Img->Format == 13) // R8G8B8A8_UNORM; sRGB border colors stay linear.
+    return femeRTUnpackR8G8B8A8Unorm(femeRTPackR8G8B8A8Unorm(Border));
+  return Border;
+}
+
 // The integer-format (`_UINT`/`_SINT`) counterpart of
 // `femeRTImageFormatComponentMask` above, covering exactly the format
 // codes `femeRTUnpackImageTexelI32` itself decodes (the two switches
@@ -4742,9 +4754,7 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
                    _Bool ApplySwizzle) {
   FemeRTv4f32 Zero = femeRTImageOOBValue(Img);
   if (UseBorder) {
-    FemeRTv4f32 Border =
-        femeRTExpandBorderColorForFormat(BorderColor, Img->Format,
-                                         Img->BorderComponentMask);
+    FemeRTv4f32 Border = femeRTImageBorderColor(Img, BorderColor);
     return ApplySwizzle ? femeRTApplyImageSwizzle(Border, Img->Swizzle)
                         : Border;
   }
@@ -5338,9 +5348,7 @@ femeRTFetchTexel3D(const FemeRTImageDescriptor *Img, uint32_t Level,
                    const float BorderColor[4], _Bool ApplySwizzle) {
   FemeRTv4f32 Zero = femeRTImageOOBValue(Img);
   if (UseBorder) {
-    FemeRTv4f32 Border =
-        femeRTExpandBorderColorForFormat(BorderColor, Img->Format,
-                                         Img->BorderComponentMask);
+    FemeRTv4f32 Border = femeRTImageBorderColor(Img, BorderColor);
     return ApplySwizzle ? femeRTApplyImageSwizzle(Border, Img->Swizzle)
                         : Border;
   }

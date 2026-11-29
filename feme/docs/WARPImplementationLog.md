@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native mapped filterable sampler formats and border conversion
+
+Fifty-six additional original-DXIL owned/reference normal/held controls sample
+R32/RG32/RGBA32 FLOAT, R16/RGBA16 FLOAT and R8/RGBA8 UNORM through
+dynamic/static 2D-array views. Uploads now use physical format sizes instead of
+the default sixteen-byte FP32 path. Independent conversion/filtering oracles
+check selected mips/layers, default channels, custom/opaque-black borders,
+live descriptor copies, nulls, replay and every source/output guard.
+
+Reference controls exposed two distinct expectations: missing border channels
+use format defaults, and RGBA8 UNORM quantizes border colors. Scalar R8 UNORM,
+FP16 and sRGB instead preserve FP32 borders, including nonrepresentable half
+colors. `FEME_IMAGE_D3D_BORDER_CONVERSION` opts SRVs into RGBA8-only shared
+conversion after default-channel expansion; Vulkan leaves it clear. Artifact
+ABI 15 invalidates older helpers; bridge 10 and the WARP KMD ABI are unchanged.
+One CPU regression checks both opt-in states and all five relevant formats.
+The existing artifact-version assertion was updated after the first full run
+identified its stale version14 expectation.
+
+Validation: CPU border **8/8**, compiler/image/sampler **8/8**, mapped-format
+and sRGB native gates **64/64**, full FeMe **4441** passed / **15** skipped /
+**10** unsupported, callbacks **65/65**, complete native/coexistence **917/917**.
+Broad Vulkan/coexistence shells verified FeMe CPU Vulkan Device/vendor0x10000.
+Profile **v59** verifies **881** unique registered required OS gates and **21**
+native fixtures. Integer and unknown sampler formats reject with exit2 and
+explicit diagnostics. Other dimensions/formats/operations and W2 remain open;
+the complete product feature level stays null.
+
 #### Native static sRGB sampler parity
 
 Four additional owned/reference normal/held controls execute the existing

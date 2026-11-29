@@ -1684,6 +1684,51 @@ TEST_F(ImageSamplingTest, LoadNeverAppliesImageViewSwizzle) {
   EXPECT_FLOAT_EQ(Out[3], 0.4f); // Unswizzled: raw A.
 }
 
+TEST_F(ImageSamplingTest, Direct3DBorderConversionIsOptIn) {
+  auto Fn = resolve<SampleFn>(
+      addWrapper("d3d_border", "feme.cpu.image.sample.2d.v4f32"));
+  unsigned char Storage[8]{};
+  for (auto Format :
+       {ResourceFormat::R8_UNORM, ResourceFormat::R8G8B8A8_UNORM,
+        ResourceFormat::R16_FLOAT, ResourceFormat::R16G16B16A16_FLOAT,
+        ResourceFormat::R8G8B8A8_UNORM_SRGB}) {
+    bool Half = Format == ResourceFormat::R16_FLOAT ||
+                Format == ResourceFormat::R16G16B16A16_FLOAT;
+    bool Scalar = Format == ResourceFormat::R8_UNORM ||
+                  Format == ResourceFormat::R16_FLOAT;
+    unsigned Bytes = Format == ResourceFormat::R8_UNORM             ? 1
+                     : Format == ResourceFormat::R16_FLOAT          ? 2
+                     : Format == ResourceFormat::R16G16B16A16_FLOAT ? 8
+                                                                    : 4;
+    FemeImageSubresourceLayout Layout;
+    auto Img = makeImage2D(Storage, Bytes, 1, 1, Format, Layout);
+    auto Samp =
+        makeSampler(SamplerFilter::Nearest, SamplerAddressMode::ClampToBorder);
+    constexpr float HalfColors[4] = {0.1f, 0.3f, 0.7f, 0.9f};
+    constexpr float Colors[4] = {0.5f, 0.25f, 0.375f, 0.875f};
+    constexpr float Converted[4] = {128.0f / 255, 64.0f / 255, 96.0f / 255,
+                                    223.0f / 255};
+    for (unsigned C = 0; C < 4; ++C)
+      Samp.BorderColor[C] = Half ? HalfColors[C] : Colors[C];
+    for (bool Direct3D : {false, true}) {
+      Img.Flags = FEME_IMAGE_SAMPLED |
+                  (Direct3D ? FEME_IMAGE_D3D_BORDER_CONVERSION : 0);
+      float Out[4];
+      Fn(&Img, 1, &Samp, 1, 0, 0, 2, 2, 0, 0, 0, 0, 0, true, 0, 0, 0,
+         -std::numeric_limits<float>::infinity(), true, Out);
+      for (unsigned C = 0; C < 4; ++C) {
+        float Expected = Scalar && C ? (C == 3 ? 1.0f : 0.0f)
+                         : !Direct3D || Format != ResourceFormat::R8G8B8A8_UNORM
+                             ? Samp.BorderColor[C]
+                             : Converted[C];
+        EXPECT_FLOAT_EQ(Out[C], Expected)
+            << "format=" << unsigned(Format) << " d3d=" << Direct3D
+            << " component=" << C;
+      }
+    }
+  }
+}
+
 TEST_F(ImageSamplingTest, Direct3DSRVLoadAppliesMappingButNotToOOBResults) {
   float Storage[4] = {2, 3, 4, 5};
   FemeImageSubresourceLayout Layout;

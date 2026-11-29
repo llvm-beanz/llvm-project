@@ -20,6 +20,10 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.srgb.dxil -o %t.srgb.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-srgb.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-srgb.dxil -o %t.static-srgb.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -Fo %t.float.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float.dxil -o %t.float.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-float.dxil -o %t.static-float.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 
@@ -112,7 +116,7 @@ RWByteAddressBuffer output : register(u0);
       value += input[index].SampleLevel(sampling[index], secondCoordinate, 0);
 #endif
 #endif
-#ifdef SRGB
+#if defined(SRGB) || defined(FLOAT_SAMPLES)
       output.Store4(4 + id.x * 32, asuint(value));
 #else
       output.Store4(4 + id.x * 32, uint4(value));

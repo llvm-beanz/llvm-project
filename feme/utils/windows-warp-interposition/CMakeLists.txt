@@ -503,9 +503,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 58)
+  set(FEME_WARP_PROFILE_VERSION 59)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
+  set(FEME_WARP_FLOAT_SAMPLER_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -1114,10 +1115,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/owned-srgb-sampler-view-compute.dxil")
     set(WARP_DXIL_STATIC_SRGB_SAMPLER_VIEW_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-static-srgb-sampler-view-compute.dxil")
-    foreach(sampling IN ITEMS srgb static-srgb)
+    set(WARP_DXIL_FLOAT_SAMPLER_VIEW_FIXTURE
+      "${WARP_COMPILER_OUTPUT_DIR}/owned-float-sampler-view-compute.dxil")
+    set(WARP_DXIL_STATIC_FLOAT_SAMPLER_VIEW_FIXTURE
+      "${WARP_COMPILER_OUTPUT_DIR}/owned-static-float-sampler-view-compute.dxil")
+    foreach(sampling IN ITEMS srgb static-srgb float static-float)
       set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${sampling}-sampler-view-compute.dxil")
-      set(defines -DSRGB=1)
-      if(sampling STREQUAL "static-srgb")
+      if(sampling MATCHES "srgb$")
+        set(defines -DSRGB=1)
+      else()
+        set(defines -DFLOAT_SAMPLES=1)
+      endif()
+      if(sampling MATCHES "^static-")
         list(APPEND defines -DSTATIC_SAMPLERS=1)
       endif()
       add_custom_command(OUTPUT "${fixture}"
@@ -1280,6 +1289,21 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             "${WARP_COMPILER_OUTPUT_DIR}/owned-${sampling}-sampler-view-compute.dxil")
         string(APPEND FEME_WARP_SRGB_SAMPLER_GATES "    \"${gate}\",\n")
       endforeach()
+      foreach(sampling IN ITEMS float static-float)
+        set(selector "narrow-sampler-views")
+        if(sampling STREQUAL "static-float")
+          set(selector "static-narrow-sampler-views")
+        endif()
+        foreach(format IN ITEMS float32 float32x2 float32x4 float16 float16x4
+            unorm8 unorm8x4)
+          set(gate "os-routed-warp-compiler-${gate_mode}${sampling}-${format}-sampler-views")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "--${mode}${selector}"
+              "${WARP_COMPILER_OUTPUT_DIR}/owned-${sampling}-sampler-view-compute.dxil"
+              "${format}")
+          string(APPEND FEME_WARP_FLOAT_SAMPLER_GATES "    \"${gate}\",\n")
+        endforeach()
+      endforeach()
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}static-sampler-views
         COMMAND warp-compiler-harness "--${mode}static-sampler-views"
           "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}")
@@ -1349,6 +1373,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         "${WARP_DXIL_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_SRGB_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_STATIC_SRGB_SAMPLER_VIEW_FIXTURE}"
+        "${WARP_DXIL_FLOAT_SAMPLER_VIEW_FIXTURE}"
+        "${WARP_DXIL_STATIC_FLOAT_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}"
         ${WARP_DXIL_COMPARISON_SAMPLER_FIXTURES}
         "${WARP_DXIL_FIXTURE}" "${WARP_DXIL_BUFFER_FIXTURE}"

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v58 inventory
+The generated v59 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -244,7 +244,7 @@ not a device or runtime.
 W2 remaining work is tracked without deeper milestone nesting:
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
-typed SRV component mappings (artifact ABI 14), including post-record updates,
+typed SRV component mappings (artifact ABI 15), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing
 decoders with exact physical element geometry. All 25 mapped formats execute
 typed UAV loads/stores; descriptor-gated saturation preserves existing Vulkan
@@ -258,7 +258,14 @@ pitched copies and live selected mip/layer views now execute eight owned/referen
 opaque-black alpha, nulls, replay,
 output/upload guards and held recording lifetime. Texture geometry is separate
 from typed-buffer admission; sRGB typed buffers and UAVs stay rejected. Typeless reinterpretation, other dimensions/formats and the full
-sampling matrix remain open. The complete product feature level is unchanged.
+sampling matrix remain open. Fifty-six further owned/reference normal/held
+controls cover dynamic/static 2D-array sampling for R32/RG32/RGBA32 FLOAT,
+R16/RGBA16 FLOAT and R8/RGBA8 UNORM. Physical texel sizes, independent
+conversion/filtering oracles, default channels, live copies, nulls and complete
+guards are checked. Direct3D-only RGBA8 UNORM border quantization preserves
+FP32 borders for scalar UNORM, FP16 and sRGB and leaves Vulkan unchanged.
+Other formats, dimensions and sampling operations remain open. The complete
+product feature level is unchanged.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/
