@@ -139527,3 +139527,37 @@ Narrow format; extending that format matrix requires fixing its source packing
 and using independent format-aware floating oracles. Remaining dimensions,
 typeless/BC/depth/plane/MSAA resources, general bindings and state/query/
 residency contracts keep W2 open.
+
+# W2 mapped filterable samplers and exact WARP border behavior
+
+Implementation commit25d26d7f712e adds56 independently checked dynamic/static,
+owned/reference normal/held gates for seven mapped FP32/FP16/UNORM formats.
+The existing workload now packs real physical texel sizes and preserves float
+sample outputs. Independent decoding/filtering oracles, dimensions, nulls,
+post-record copies, replay and all source/output guards remain checked.
+
+The first matrix run exposed18 failures, not grounds for wider tolerances.
+Both implementations expand missing border channels to RGB zero/alpha one.
+Further reference probes isolated RGBA8 UNORM border quantization: scalar R8,
+FP16 and sRGB preserve FP32 values. An initially broader conversion was narrowed
+to only RGBA8 UNORM. Nonrepresentable half borders0.1/0.3/0.7/0.9 prevent an
+incorrect half-rounding implementation from passing. The shared runtime's
+Direct3D flag is opt-in; Vulkan leaves it clear. Artifact15 invalidates older
+helpers without changing bridge10, descriptor layout or WARP's KMD ABI.
+
+Validation: CPU border8/8, compiler8/8, format+sRGB64/64, callbacks65/65 and
+complete native/coexistence917/917. The first full FeMe run caught the existing
+artifact-version assertion still expecting14; updating that directly dependent
+assertion yielded4441 passed/15 skipped/10 unsupported. Both broad Vulkan
+shells confirmed FeMe CPU Vulkan Device/vendor0x10000. Profile59 verifies881
+unique registered required OS gates/21 fixtures. Integer and unknown sampler
+formats explicitly reject with exit2. Formatting and diff checks are clean.
+
+Next refresh the exact-HEAD package and verify hashes/provenance, then extend
+the existing sampler workload to scalar/array1D, scalar2D and3D dimensions.
+Half upload seeding currently omits volume Z because no native half-volume
+sampler control reaches it; the dimensional extension must seed distinguishable
+depth slices and use the corresponding independent oracle. Keep W2 open for
+remaining sampler operations/formats, typeless/BC/depth/plane/MSAA resources,
+general roots/volatility, barriers, queries and residency rather than closing
+it from this finite subset.
