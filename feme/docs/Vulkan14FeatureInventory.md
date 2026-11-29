@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Windows RG16 FLOAT views reuse existing shared FP16 conversions without
+changing Vulkan behavior or core/limit advertisements. New native controls164/164,
+compiler/DDI/samplers4/4, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence4045/4045 pass with confirmed FeMe ICD
+identity. v76 audits4009 unique registered OS gates/21 native fixtures;
+bridge10/artifact15, WARP KMD and product FL null remain unchanged.
+The prescribed CTS checkout remains absent. No CTS or W2 closure is claimed.
+
 Native compressed loads retain original-format OOB defaults only through
 Windows' existing descriptor opt-in; Vulkan's OOB behavior and core/limit
 advertisements remain unchanged. Runtime2/2, compiler/DDI/original-DXIL5/5,

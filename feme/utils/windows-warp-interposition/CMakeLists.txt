@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 75)
+  set(FEME_WARP_PROFILE_VERSION 76)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -796,7 +796,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set(WARP_TYPED_FORMATS uint sint float uint2 sint2 float2 uint4 sint4 float4
     uint16 sint16 float16 uint8 sint8 unorm8
     uint16x4 sint16x4 float16x4 uint8x4 sint8x4 unorm8x4
-    uint8x2 sint8x2 uint16x2 sint16x2)
+    uint8x2 sint8x2 uint16x2 sint16x2 float16x2)
   set(FEME_WARP_PACKED_GATES "")
   set(FEME_WARP_TYPED_UAV_GATES "")
   foreach(scalar IN LISTS WARP_TYPED_FORMATS)
@@ -1346,7 +1346,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           "${WARP_DXIL_TEXTURE_UAV_VOLUME_FIXTURE}")
       foreach(format IN ITEMS uint8 sint8 uint16 sint16 uint8x4 sint8x4 uint16x4 sint16x4
           uint8x2 sint8x2 uint16x2 sint16x2 uint32 sint32 uint32x2 sint32x2 uint32x4 sint32x4
-          float32 float32x2 float32x4 float16 float16x4 unorm8 unorm8x4)
+          float32 float32x2 float32x4 float16 float16x2 float16x4 unorm8 unorm8x4)
         set(fixture "${WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE}")
         if(format MATCHES "^sint")
           set(fixture "${WARP_DXIL_SIGNED_TEXTURE_UAV_VIEW_FIXTURE}")
@@ -1425,7 +1425,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             endforeach()
           endforeach()
         endforeach()
-        foreach(format IN ITEMS float32 float32x2 float32x4 float16 float16x4
+        foreach(format IN ITEMS float32 float32x2 float32x4 float16 float16x2 float16x4
             unorm8 unorm8x4 srgb)
           set(gate "os-routed-warp-compiler-${gate_mode}typeless-${sampling}-${format}-sampler-views")
           feme_add_probe_test(NAME "${gate}"
@@ -1447,7 +1447,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           endforeach()
         endforeach()
         foreach(shape IN ITEMS 2d-array 1d 1d-array 2d 3d cube cube-array)
-          set(formats float32 float32x2 float32x4 float16 float16x4 unorm8 unorm8x4)
+          set(formats float32 float32x2 float32x4 float16 float16x2 float16x4 unorm8 unorm8x4)
           set(shape_prefix "")
           set(shape_args "")
           if(NOT shape STREQUAL "2d-array")

@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native WARP RG16 FLOAT regression scope, not CTS
+
+Windows RG16 FLOAT views reuse existing shared FP16 conversions without
+changing Vulkan behavior or advertisements. New native buffer/image/sampler
+controls164/164, compiler/DDI/samplers4/4, callbacks65/65, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence4045/4045 pass with
+confirmed FeMe ICD identity. v76 audits4009 unique registered OS gates/21
+native fixtures; bridge10/artifact15, WARP KMD and product FL null are unchanged.
+The prescribed CTS checkout remains absent. No CTS or W2 closure is claimed.
+
 ## Native WARP compressed load regression scope, not CTS
 
 All fourteen BC1-BC7 typed/typeless scalar/array2D Load formats add224

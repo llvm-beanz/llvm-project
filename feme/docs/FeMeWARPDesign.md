@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v75
+implementation log and v76
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2368,6 +2368,23 @@ opt-in and retains zero OOB results. Existing typed-UAV behavior and all ABIs
 are unchanged. Another 224 owned/reference normal/held controls preserve live
 views, selected logical tails, fresh replay and exact complete source/physical/
 readback/upload/output guards. Broader W2 acceptance stays open.
+
+Windows RG16 FLOAT buffer and texture views now reuse the existing shared
+two-channel FP16 pack/unpack implementation. The native geometry and compiler
+typed-buffer mapper retain its four-byte element size, and typeless texture
+views admit it only within the R16G16 family. DDI controls separately reject
+equal-size R32-family views and typed-resource reinterpretation while admitting
+bit-preserving copies between matching-family formats.
+
+The existing original-DXIL float2/half fixture machinery adds 164 controls:
+12 typed/mapped buffer SRV/UAV, 40 typed/typeless dimensional texture UAV and
+112 dynamic/static typed/typeless dimensional sampler controls. Independent
+half-bit and default/border oracles retain exact physical bytes, complete
+subresource/footprint/upload/output guards, selected views, live descriptor
+copies, null replacement, fresh replay and held recording lifetime. The current
+mapped typed set contains 26 formats; eight uncompressed formats and sRGB have
+bounded filterable controls. No shared conversion, Vulkan behavior or
+bridge/artifact/KMD ABI change is needed. Broader W2 acceptance stays open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

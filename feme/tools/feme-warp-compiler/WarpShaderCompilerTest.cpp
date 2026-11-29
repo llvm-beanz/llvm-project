@@ -140,10 +140,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Buffer.Kind = 2;
   Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
-  for (auto Format : {DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT}) {
-    Buffer.Format = Format;
-    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
-  }
+  Buffer.Format = DXGI_FORMAT_R32G32B32_FLOAT;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
   Buffer.Kind = Buffer.Format = 0;
   Bad = Desc;
   Bad.BufferCount = 0;

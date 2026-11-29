@@ -87,6 +87,8 @@ feme::cpu::ResourceFormat typedBufferFormat(std::uint32_t Format) {
     return feme::cpu::ResourceFormat::R16G16_UINT;
   case DXGI_FORMAT_R16G16_SINT:
     return feme::cpu::ResourceFormat::R16G16_SINT;
+  case DXGI_FORMAT_R16G16_FLOAT:
+    return feme::cpu::ResourceFormat::R16G16_FLOAT;
   case DXGI_FORMAT_R16_FLOAT:
     return feme::cpu::ResourceFormat::R16_FLOAT;
   case DXGI_FORMAT_R16_UINT:
@@ -131,6 +133,7 @@ std::uint32_t typedBufferElementSize(feme::cpu::ResourceFormat Format) {
   case ResourceFormat::R32_SINT:
   case ResourceFormat::R16G16_UINT:
   case ResourceFormat::R16G16_SINT:
+  case ResourceFormat::R16G16_FLOAT:
     return 4;
   case ResourceFormat::R32G32_FLOAT:
   case ResourceFormat::R32G32_UINT:

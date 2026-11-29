@@ -840,6 +840,36 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native RG16 FLOAT buffers and texture views
+
+Windows now maps R16G16_FLOAT through the existing shared two-channel FP16
+packer/unpacker and four-byte element geometry. Matching R16G16 typeless views
+and family-compatible bit copies are admitted; equal-size R32-family views
+and typed-resource reinterpretation remain rejected. Existing generic float2/
+half original-DXIL fixtures add 12 typed/mapped buffer SRV/UAV controls, 40
+typed/typeless dimensional texture UAV controls and 112 dynamic/static
+typed/typeless 1D/array, 2D/array, 3D and cube/array sampling controls.
+Independent half-bit, missing-channel and FP32 border oracles, exact stored
+bytes, selected views, dimensions, live descriptors, nulls, fresh replay and
+complete guards retain normal/held lifetime coverage. No shared conversion,
+Vulkan behavior or bridge/artifact/KMD ABI change is needed.
+
+Validation: compiler/DDI/samplers **4/4**, new native controls **164/164**,
+callbacks **65/65**, full FeMe **4443** passed / **15** skipped /
+**10** unsupported in 433.12 seconds, complete native/coexistence
+**4045/4045** in 320.52 seconds. Both broad phases confirm the FeMe ICD.
+Profile **v76** audits **4009** unique registered OS gates / **21** native
+fixtures. The mapped typed set is now 26 formats, with eight uncompressed
+filterable formats plus sRGB. Bridge **10** / artifact **15**, existing WARP
+KMD and complete product FL null remain unchanged. The CTS checkout remains
+absent; both Vulkan inventories/report retain actual local regression scope
+without a CTS claim. W2 remains open.
+
+The first broad shell stopped before building because PowerShell's array
+`-notmatch` guard returned unrelated summary lines despite the required device
+being present. Joining the captured lines fixes the guard; the instruction
+document records this process issue. It was not an ICD/device failure.
+
 #### Native compressed texture loads and original-format OOB defaults
 
 All fourteen BC1-BC7 typed/typeless scalar/array2D Load formats now execute

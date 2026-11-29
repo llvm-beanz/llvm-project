@@ -3226,6 +3226,7 @@ HRESULT exerciseTextureViews(
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
   bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
+              Narrow == DXGI_FORMAT_R16G16_FLOAT ||
               Narrow == DXGI_FORMAT_R16G16B16A16_FLOAT;
   bool Floating = Normalized || Half || Narrow == DXGI_FORMAT_R32_FLOAT ||
                   Narrow == DXGI_FORMAT_R32G32_FLOAT ||
@@ -3264,8 +3265,8 @@ HRESULT exerciseTextureViews(
           : 4;
   if (Narrow == DXGI_FORMAT_R8G8_UINT || Narrow == DXGI_FORMAT_R8G8_SINT ||
       Narrow == DXGI_FORMAT_R16G16_UINT || Narrow == DXGI_FORMAT_R16G16_SINT ||
-      Narrow == DXGI_FORMAT_R32G32_UINT || Narrow == DXGI_FORMAT_R32G32_SINT ||
-      Narrow == DXGI_FORMAT_R32G32_FLOAT)
+      Narrow == DXGI_FORMAT_R16G16_FLOAT || Narrow == DXGI_FORMAT_R32G32_UINT ||
+      Narrow == DXGI_FORMAT_R32G32_SINT || Narrow == DXGI_FORMAT_R32G32_FLOAT)
     Components = 2;
   if (BC4 || BC5)
     Components = BC4 ? 1 : 2;
@@ -3415,6 +3416,7 @@ HRESULT exerciseTextureViews(
       break;
     case DXGI_FORMAT_R16G16_UINT:
     case DXGI_FORMAT_R16G16_SINT:
+    case DXGI_FORMAT_R16G16_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R16G16_TYPELESS;
       break;
     case DXGI_FORMAT_R8G8B8A8_UINT:
@@ -4399,11 +4401,11 @@ HRESULT exerciseBufferCommands(
   UINT Components = 1;
   bool Normalized =
       Typed == DXGI_FORMAT_R8_UNORM || Typed == DXGI_FORMAT_R8G8B8A8_UNORM;
-  bool Floating = Typed == DXGI_FORMAT_R32_FLOAT ||
-                  Typed == DXGI_FORMAT_R32G32_FLOAT ||
-                  Typed == DXGI_FORMAT_R32G32B32A32_FLOAT ||
-                  Typed == DXGI_FORMAT_R16_FLOAT ||
-                  Typed == DXGI_FORMAT_R16G16B16A16_FLOAT || Normalized;
+  bool Floating =
+      Typed == DXGI_FORMAT_R32_FLOAT || Typed == DXGI_FORMAT_R32G32_FLOAT ||
+      Typed == DXGI_FORMAT_R32G32B32A32_FLOAT ||
+      Typed == DXGI_FORMAT_R16_FLOAT || Typed == DXGI_FORMAT_R16G16_FLOAT ||
+      Typed == DXGI_FORMAT_R16G16B16A16_FLOAT || Normalized;
   bool Signed =
       Typed == DXGI_FORMAT_R8G8_SINT || Typed == DXGI_FORMAT_R16G16_SINT ||
       Typed == DXGI_FORMAT_R32_SINT || Typed == DXGI_FORMAT_R32G32_SINT ||
@@ -4413,7 +4415,7 @@ HRESULT exerciseBufferCommands(
   if (Typed == DXGI_FORMAT_R32G32_FLOAT || Typed == DXGI_FORMAT_R32G32_UINT ||
       Typed == DXGI_FORMAT_R32G32_SINT || Typed == DXGI_FORMAT_R8G8_UINT ||
       Typed == DXGI_FORMAT_R8G8_SINT || Typed == DXGI_FORMAT_R16G16_UINT ||
-      Typed == DXGI_FORMAT_R16G16_SINT)
+      Typed == DXGI_FORMAT_R16G16_SINT || Typed == DXGI_FORMAT_R16G16_FLOAT)
     Components = 2;
   if (Typed == DXGI_FORMAT_R32G32B32A32_FLOAT ||
       Typed == DXGI_FORMAT_R32G32B32A32_UINT ||
@@ -4433,7 +4435,7 @@ HRESULT exerciseBufferCommands(
     ComponentBytes = 1;
   if (Typed == DXGI_FORMAT_R16_FLOAT || Typed == DXGI_FORMAT_R16_UINT ||
       Typed == DXGI_FORMAT_R16G16_UINT || Typed == DXGI_FORMAT_R16G16_SINT ||
-      Typed == DXGI_FORMAT_R16_SINT ||
+      Typed == DXGI_FORMAT_R16G16_FLOAT || Typed == DXGI_FORMAT_R16_SINT ||
       Typed == DXGI_FORMAT_R16G16B16A16_FLOAT ||
       Typed == DXGI_FORMAT_R16G16B16A16_UINT ||
       Typed == DXGI_FORMAT_R16G16B16A16_SINT)
@@ -5821,8 +5823,10 @@ int wmain(int Argc, wchar_t **Argv) {
       {L"--typed-uint16x2-commands", L"--reference-typed-uint16x2-commands",
        L"--ordered-typed-uint16x2-commands", L"--dxil-typed-uint16x2-commands"},
       {L"--typed-sint16x2-commands", L"--reference-typed-sint16x2-commands",
-       L"--ordered-typed-sint16x2-commands",
-       L"--dxil-typed-sint16x2-commands"}};
+       L"--ordered-typed-sint16x2-commands", L"--dxil-typed-sint16x2-commands"},
+      {L"--typed-float16x2-commands", L"--reference-typed-float16x2-commands",
+       L"--ordered-typed-float16x2-commands",
+       L"--dxil-typed-float16x2-commands"}};
   const DXGI_FORMAT TypedFormats[] = {DXGI_FORMAT_R32_UINT,
                                       DXGI_FORMAT_R32_SINT,
                                       DXGI_FORMAT_R32_FLOAT,
@@ -5847,7 +5851,8 @@ int wmain(int Argc, wchar_t **Argv) {
                                       DXGI_FORMAT_R8G8_UINT,
                                       DXGI_FORMAT_R8G8_SINT,
                                       DXGI_FORMAT_R16G16_UINT,
-                                      DXGI_FORMAT_R16G16_SINT};
+                                      DXGI_FORMAT_R16G16_SINT,
+                                      DXGI_FORMAT_R16G16_FLOAT};
   static_assert(ARRAYSIZE(TypedModes) == ARRAYSIZE(TypedFormats));
   for (UINT I = 0; I < ARRAYSIZE(TypedModes); ++I)
     for (UINT J = 0; J < 4; ++J) {
@@ -6184,6 +6189,7 @@ int wmain(int Argc, wchar_t **Argv) {
                    {L"float32x2", DXGI_FORMAT_R32G32_FLOAT},
                    {L"float32x4", DXGI_FORMAT_R32G32B32A32_FLOAT},
                    {L"float16", DXGI_FORMAT_R16_FLOAT},
+                   {L"float16x2", DXGI_FORMAT_R16G16_FLOAT},
                    {L"float16x4", DXGI_FORMAT_R16G16B16A16_FLOAT},
                    {L"unorm8", DXGI_FORMAT_R8_UNORM},
                    {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM}};
@@ -6205,6 +6211,7 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_R32G32_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R16_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_R16G16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R16G16B16A16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R8_UNORM &&
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM &&
