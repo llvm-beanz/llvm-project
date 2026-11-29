@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 77)
+  set(FEME_WARP_PROFILE_VERSION 78)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -514,6 +514,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set(FEME_WARP_BC_SAMPLER_GATES "")
   set(FEME_WARP_BC_LOAD_GATES "")
   set(FEME_WARP_FLOAT_LOAD_GATES "")
+  set(FEME_WARP_INTEGER_LOAD_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -1228,18 +1229,25 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
       VERBATIM)
     foreach(shape IN ITEMS 2d 2d-array)
-      set(defines -DFLOATING_IMAGE=1)
-      if(shape STREQUAL "2d")
-        list(APPEND defines -DSCALAR_VIEW=1)
-      endif()
-      set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-float-texture-view-compute.dxil")
-      list(APPEND WARP_DXIL_DIMENSION_FIXTURES "${fixture}")
-      add_custom_command(OUTPUT "${fixture}"
-        COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
-          -Fo "${fixture}"
-          "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-views.hlsl"
-        DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
-        VERBATIM)
+      foreach(numeric IN ITEMS float uint sint)
+        set(defines -DLOAD_BOUNDS=1)
+        if(numeric STREQUAL "float")
+          list(APPEND defines -DFLOATING_IMAGE=1)
+        elseif(numeric STREQUAL "sint")
+          list(APPEND defines -DSIGNED_INTEGER=1)
+        endif()
+        if(shape STREQUAL "2d")
+          list(APPEND defines -DSCALAR_VIEW=1)
+        endif()
+        set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${numeric}-texture-view-compute.dxil")
+        list(APPEND WARP_DXIL_DIMENSION_FIXTURES "${fixture}")
+        add_custom_command(OUTPUT "${fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+            -Fo "${fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-views.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
+          VERBATIM)
+      endforeach()
     endforeach()
     foreach(shape IN ITEMS 1d 1d-array 2d 3d)
       set(shape_defines)
@@ -1467,11 +1475,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         endforeach()
       endforeach()
       foreach(format IN ITEMS float32 float32x2 float32x4 float16 float16x2 float16x4
+          uint8 sint8 uint8x2 sint8x2 uint8x4 sint8x4
+          uint16 sint16 uint16x2 sint16x2 uint16x4 sint16x4
+          uint32 sint32 uint32x2 sint32x2 uint32x4 sint32x4
           unorm8 unorm8x4 srgb bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb
           bc4 bc4-snorm bc5 bc5-snorm bc6 bc6-sfloat bc7 bc7-srgb)
+        set(load_numeric float)
         if(format MATCHES "^bc")
           set(load_selector bc-texture-views)
           set(load_scope FEME_WARP_BC_LOAD_GATES)
+        elseif(format MATCHES "^(uint|sint)")
+          set(load_numeric "${CMAKE_MATCH_1}")
+          set(load_selector integer-texture-views)
+          set(load_scope FEME_WARP_INTEGER_LOAD_GATES)
         else()
           set(load_selector float-texture-views)
           set(load_scope FEME_WARP_FLOAT_LOAD_GATES)
@@ -1485,7 +1501,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             set(gate "os-routed-warp-compiler-${gate_mode}${storage}-${shape}-${format}-texture-load-views")
             feme_add_probe_test(NAME "${gate}"
               COMMAND warp-compiler-harness "--${mode}${load_selector}"
-                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-float-texture-view-compute.dxil"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${load_numeric}-texture-view-compute.dxil"
                 "${format}" "${shape}" ${storage_args})
             string(APPEND ${load_scope} "    \"${gate}\",\n")
           endforeach()

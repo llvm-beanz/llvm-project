@@ -840,6 +840,31 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native mapped integer SRV loads
+
+All eighteen mapped scalar/RG/RGBA 8/16/32-bit UINT/SINT formats now execute
+288 owned/reference normal/held scalar/array2D Load controls on typed/typeless
+storage. Existing original-DXIL fixtures include signed int4 variants and
+explicit negative/upper coordinate, layer and mip bounds. Independent low-bit
+extraction and sign-extension oracles cover negative signed 16/32-bit sources
+and mixed signed-byte patterns. Blue/red selection, forced one/zero,
+missing/OOB alpha defaults, nulls, selected live views and dimensions retain
+exact source/subresource/footprint/upload/output guards through fresh replay
+and held lifetime. Integer selectors reject non-integer format names.
+No production runtime, bridge/artifact/KMD ABI or Vulkan behavior change.
+
+Validation: expanded original-DXIL fixture **1/1**, new native integer loads
+**288/288**, callbacks **65/65**, full FeMe **4443** passed /
+**15** skipped / **10** unsupported in 200.03 seconds, complete native/
+coexistence **4477/4477** in 370.73 seconds. Both broad phases confirm FeMe
+ICD identity. Profile **v78** audits **4441** unique registered OS gates /
+**21** native fixtures. All 26 mapped uncompressed formats, RGBA8 sRGB and
+fourteen BC formats now have guarded typed/typeless scalar/array2D Load
+execution: **656** controls total. Bridge **10** / artifact **15**,
+unmodified WARP KMD, product FL null and Vulkan advertisements remain unchanged.
+The CTS checkout remains absent; no CTS or W2 closure is claimed. Other
+dimensions/optional formats and broader W2 acceptance remain open.
+
 #### Native uncompressed floating SRV loads and OOB defaults
 
 The eight mapped FP32/FP16/UNORM formats and RGBA8 sRGB now execute 144

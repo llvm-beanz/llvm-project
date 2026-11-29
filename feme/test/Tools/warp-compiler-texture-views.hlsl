@@ -23,6 +23,10 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-array.dxil -o %t.float-array.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DSCALAR_VIEW=1 -Fo %t.float.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.float.dxil -o %t.float.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DLOAD_BOUNDS=1 -Fo %t.sint-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.sint-array.dxil -o %t.sint-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DLOAD_BOUNDS=1 -DSCALAR_VIEW=1 -Fo %t.sint.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.sint.dxil -o %t.sint.o
 // clang-format on
 
 #ifndef IMAGE_COUNT
@@ -33,6 +37,8 @@
 #endif
 #ifdef FLOATING_IMAGE
 #define VIEW_TYPE float4
+#elif defined(SIGNED_INTEGER)
+#define VIEW_TYPE int4
 #else
 #define VIEW_TYPE uint4
 #endif
@@ -68,7 +74,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #elif defined(SCALAR_VIEW)
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, mips);
   VIEW_TYPE value = input[index].Load(int3(id.x, 0, 0));
-#ifdef FLOATING_IMAGE
+#if defined(FLOATING_IMAGE) || defined(LOAD_BOUNDS)
   int3 outside = id.x == 0 ? int3(-1, 0, 0) : id.x == 1 ? int3(4, 0, 0)
                          : id.x == 2 ? int3(0, 2, 0) : int3(0, 0, 1);
   value += input[index].Load(outside);
@@ -78,7 +84,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #else
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, layers, mips);
   VIEW_TYPE value = input[index].Load(int4(id.x, 0, id.x >> 1, 0));
-#ifdef FLOATING_IMAGE
+#if defined(FLOATING_IMAGE) || defined(LOAD_BOUNDS)
   int4 outside = id.x == 0 ? int4(-1, 0, 0, 0) : id.x == 1 ? int4(4, 0, 0, 0)
                          : id.x == 2 ? int4(0, 0, 2, 0) : int4(0, 0, 0, 1);
   value += input[index].Load(outside);
@@ -86,7 +92,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   value += input[index].Load(int4(99, 0, 0, 0));
 #endif
 #endif
-#ifdef FLOATING_IMAGE
+#if defined(FLOATING_IMAGE) || defined(SIGNED_INTEGER)
   output.Store4(4 + id.x * 32, asuint(value));
 #else
   output.Store4(4 + id.x * 32, value);

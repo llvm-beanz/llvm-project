@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native integer SRV loads leave Vulkan behavior and core/limit advertisements
+unchanged. Original-DXIL1/1, new native loads288/288, callbacks65/65,
+full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence4477/4477
+pass with confirmed FeMe ICD identity, including all656 load controls.
+v78 audits4441 unique OS gates/21 native fixtures; bridge10/artifact15,
+WARP KMD and product FL null remain unchanged. The CTS checkout remains absent;
+these local regressions do not close W2 or constitute CTS evidence.
+
 Windows uncompressed SRV OOB defaults leave Vulkan OOB behavior and core/limit
 advertisements unchanged. New native loads144, focused208/208 including64 BC
 sRGB loads, compiler/DDI5/5, callbacks65/65, full FeMe4443 (15 skipped,

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v77 inventory
+The generated v78 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -425,6 +425,17 @@ missing alpha bypasses mappings, while null/masked and Vulkan results stay zero.
 Fresh replay, held recording lifetime and all source/physical/output guards
 remain exact. Other dimensions, integer/optional formats and the remaining
 W2 sampling/resource/binding/synchronization acceptance stay open.
+
+All eighteen mapped scalar/RG/RGBA 8/16/32-bit UINT/SINT formats now also have
+288 typed/typeless scalar/array2D SRV Load controls. Original-DXIL uint4/int4
+variants preserve signed output bits. Independent low-bit extraction and
+sign-extension oracles cover negative signed values, blue/red and forced
+one/zero mappings, missing/OOB alpha, nulls and negative/upper coordinate,
+layer and mip bounds. Selected live views, dimensions, fresh replay, held
+lifetime and exact complete source/physical/output guards remain covered.
+The current 2D Load set covers all 26 mapped uncompressed formats, sRGB and
+all fourteen BC formats. Other dimensions/optional formats and broader W2
+acceptance remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

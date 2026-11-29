@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v77
+implementation log and v78
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2401,6 +2401,19 @@ mips/layers, dimensions, negative/upper x, upper y/layer and mip OOB accesses,
 descriptor copies, nulls, fresh replay and complete source/physical/output
 guards remain covered. BC and uncompressed controls share registration,
 selector parsing and fixture/oracle logic. Broader W2 acceptance stays open.
+
+The same Load fixtures now include signed int4 variants and explicit UINT/SINT
+coordinate/layer/mip bounds. Another 288 owned/reference normal/held controls
+cover all eighteen mapped scalar/RG/RGBA 8/16/32-bit integer formats on
+typed/typeless scalar/array2D storage. The probe independently extracts stored
+low bits and sign-extends signed narrow channels, with negative 16/32-bit
+source values and mixed signed-byte patterns. Blue/red selection, forced
+one/zero, missing/OOB alpha, nulls, selected live views and dimensions retain
+exact source/subresource/footprint/upload/output guards through fresh replay
+and held lifetime. Integer selectors reject non-integer names. Uncompressed
+2D SRV loads now cover all 26 mapped formats plus sRGB; other dimensions/
+optional formats and broader W2 acceptance remain open. No production runtime,
+ABI or Vulkan advertisement change is needed.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
