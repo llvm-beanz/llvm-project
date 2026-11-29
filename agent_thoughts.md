@@ -139984,3 +139984,38 @@ independent stock normalized16 oracles and all source/physical/output guards.
 Keep compressed cube/UAV/1D/3D rejection. Native BC6/BC7, broader sampler/
 plane/MSAA, general roots/volatility and complete state/query/residency/resource
 contracts continue to keep W2 open.
+
+# W2 native BC4/BC5 normalized16 sampled views
+
+Implementationcaf01b788ecc admits native BC4/BC5 UNORM/SNORM typed and matching
+typeless scalar/array2D SRVs. Another128 dynamic/static owned/reference normal/
+held controls reuse the complete source-block/footprint/readback/upload/output
+guards, live descriptors, selected logical tail mips, point/linear/custom and
+opaque-black borders, dimensions, nulls, replay and held recording teardown.
+Independent stock FP64/truncation oracles confirm normalized16 seven-step/
+six-value interpolation, signed positive/negative values, extrema, raw
+negative128 mode comparison and missing channels. Existing shared precision
+materialization suffices; no decoder or bridge/artifact/KMD change is needed.
+
+Eight-byte BC4 and sixteen-byte BC5 seeds share BC3's existing index-packing
+loop. Initial MSVC /WX errors caught shadowed Low/High locals and implicit
+UINT-to-byte narrowing; explicit channel names/casts were fixed before running
+stale binaries. DDI controls admit valid null BC4/BC5 SRVs and retain untouched
+rejected compressed cube/1D/3D and UAV descriptions. Buffers remain rejected.
+No vendor code was copied and source/default/border tolerances were not weakened.
+
+Compiler/DDI4/4, complete BC1-BC5 native320/320, callbacks65/65, full
+FeMe4442/15 skipped/10 unsupported and native/coexistence3081/3081 pass.
+Full FeMe took415.33 seconds and native443.14 seconds; broad shells checked
+FeMe ICD identity. Profile72 verifies3045 unique registered OS gates/21 native
+fixtures, bridge10/artifact15 and unchanged KMD. Product FL stays null.
+The prescribed CTS checkout remains absent; the CTS report and both Vulkan
+inventories retain actual local scope, unchanged advertisements and no CTS
+claim. Refresh exact HEAD compiler package/hash/smoke and repeat320 controls
+after this separate notes commit.
+
+Next implement native BC6/BC7 typed/typeless scalar/array2D sampling with
+independent HDR/alpha/sRGB oracles and complete guards, then compressed cubes
+and the broader sampling matrix. Depth/stencil/planes/MSAA, general roots/
+volatility and complete state/query/residency/resource contracts remain open.
+Do not equate the larger bounded gate count with W2 completion.
