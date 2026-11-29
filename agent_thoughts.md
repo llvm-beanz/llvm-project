@@ -140057,3 +140057,37 @@ uniform-color fixtures or duplicate decoder logic. Extend native shape gates
 and checked null cube descriptions, retain full source guards and dimensions,
 then continue broader sampling/planes/MSAA, roots/volatility and complete
 state/query/residency/resource acceptance work. W2 remains open.
+
+# W2 native compressed cube and cube-array sampling
+
+Implementation b275c55d5d2e admits native BC1-BC7 cube/cube-array SRVs on
+typed/matching typeless storage. Existing square/mip/physical-face validation
+and shared BC materialization already supply the necessary layout. The small
+native admission change retains compressed buffer/UAV/1D/3D rejection.
+No reference code, decoder duplication, Vulkan semantic change or
+bridge/artifact/KMD ABI change is introduced.
+
+Another448 dynamic/static owned/reference normal/held controls reuse the
+independent RGB565/normalized16/half-bit/UNORM first-row fixtures. All six face
+orientations, point/linear texel centers, square4x4 selected mips, physical
+face ranges versus logical cube dimensions, two four-lane waves, live copied
+views/samplers, nulls, replay and held recording teardown pass. Every source
+face/mip block, physical footprint and readback/upload/output guard remains
+exact. Normal cube/cube-array workloads execute100/292 copies; held50/146.
+DDI fixtures additionally reject invalid cube counts, face alignment/ranges,
+mip ranges and unsupported resource LOD clamps without modifying descriptors.
+
+Compiler/DDI4/4, all896 BC sampler controls, callbacks65/65, fullFeMe4442/
+15 skipped/10 unsupported and native/coexistence3657/3657 pass. Full FeMe
+took188.74 seconds and native409.09 seconds. Broad shells verified FeMe ICD
+identity. Profile74 verifies3621 unique registered OS gates/21 native fixtures,
+bridge10/artifact15, unchanged KMD and product FL null. CTS checkout remains
+absent; the report and both inventories retain unchanged advertisements and
+explicit local-only evidence. Refresh exact HEAD package/hash/smoke after
+this separate EOF-only notes commit.
+
+Next extend native compressed texture Load controls to independent float
+component mappings and OOB/null results, retaining complete source guards
+and shared decoding. Broader operations/filter/address/LOD/seams, planes/MSAA,
+general roots/volatility and full state/query/residency/resource acceptance
+remain. The larger bounded BC matrix is not W2 closure.
