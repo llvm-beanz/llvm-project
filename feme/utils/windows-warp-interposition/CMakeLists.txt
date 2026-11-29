@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 59)
+  set(FEME_WARP_PROFILE_VERSION 60)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -1137,6 +1137,32 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
         VERBATIM)
     endforeach()
+    foreach(shape IN ITEMS 1d 1d-array 2d 3d)
+      set(shape_defines -DFLOAT_SAMPLES=1)
+      if(shape MATCHES "1d")
+        list(APPEND shape_defines -DONE_DIMENSION=1)
+      endif()
+      if(shape STREQUAL "3d")
+        list(APPEND shape_defines -DVOLUME=1)
+      elseif(NOT shape MATCHES "array")
+        list(APPEND shape_defines -DSCALAR_VIEW=1)
+      endif()
+      foreach(sampling IN ITEMS float static-float)
+        set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${sampling}-sampler-view-compute.dxil")
+        set(defines ${shape_defines})
+        if(sampling MATCHES "^static-")
+          list(APPEND defines -DSTATIC_SAMPLERS=1)
+        endif()
+        add_custom_command(OUTPUT "${fixture}"
+          COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+            -Fo "${fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-sampler-views.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
+          VERBATIM)
+        list(APPEND WARP_DXIL_DIMENSION_SAMPLER_FIXTURES "${fixture}")
+      endforeach()
+    endforeach()
     foreach(mode IN ITEMS comparison static-comparison)
       set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${mode}-sampler-view-compute.dxil")
       set(defines -DCOMPARISON=1)
@@ -1294,14 +1320,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         if(sampling STREQUAL "static-float")
           set(selector "static-narrow-sampler-views")
         endif()
-        foreach(format IN ITEMS float32 float32x2 float32x4 float16 float16x4
-            unorm8 unorm8x4)
-          set(gate "os-routed-warp-compiler-${gate_mode}${sampling}-${format}-sampler-views")
-          feme_add_probe_test(NAME "${gate}"
-            COMMAND warp-compiler-harness "--${mode}${selector}"
-              "${WARP_COMPILER_OUTPUT_DIR}/owned-${sampling}-sampler-view-compute.dxil"
-              "${format}")
-          string(APPEND FEME_WARP_FLOAT_SAMPLER_GATES "    \"${gate}\",\n")
+        foreach(shape IN ITEMS 2d-array 1d 1d-array 2d 3d)
+          set(formats float32 float32x2 float32x4 float16 float16x4 unorm8 unorm8x4)
+          set(shape_prefix "")
+          set(shape_args "")
+          if(NOT shape STREQUAL "2d-array")
+            list(APPEND formats srgb)
+            set(shape_prefix "${shape}-")
+            set(shape_args "${shape}")
+          endif()
+          foreach(format IN LISTS formats)
+            set(gate "os-routed-warp-compiler-${gate_mode}${shape_prefix}${sampling}-${format}-sampler-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}${selector}"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape_prefix}${sampling}-sampler-view-compute.dxil"
+                "${format}" ${shape_args})
+            string(APPEND FEME_WARP_FLOAT_SAMPLER_GATES "    \"${gate}\",\n")
+          endforeach()
         endforeach()
       endforeach()
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}static-sampler-views
@@ -1375,6 +1410,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         "${WARP_DXIL_STATIC_SRGB_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_FLOAT_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_STATIC_FLOAT_SAMPLER_VIEW_FIXTURE}"
+        ${WARP_DXIL_DIMENSION_SAMPLER_FIXTURES}
         "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}"
         ${WARP_DXIL_COMPARISON_SAMPLER_FIXTURES}
         "${WARP_DXIL_FIXTURE}" "${WARP_DXIL_BUFFER_FIXTURE}"

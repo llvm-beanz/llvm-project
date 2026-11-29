@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v59 inventory
+The generated v60 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -266,6 +266,14 @@ guards are checked. Direct3D-only RGBA8 UNORM border quantization preserves
 FP32 borders for scalar UNORM, FP16 and sRGB and leaves Vulkan unchanged.
 Other formats, dimensions and sampling operations remain open. The complete
 product feature level is unchanged.
+
+The same dynamic/static sampler workload additionally executes 256
+owned/reference normal/held controls for those seven formats and sRGB in 1D,
+1D-array, 2D and 3D views. Scalar coordinates and dimension queries preserve
+non-array semantics; volume samples select distinct physical depth slices.
+Independent format/transfer-function oracles, complete guards, live copies,
+nulls and replay pass without new runtime helpers or ABI fields. Cube-format,
+remaining operation/filter/address-mode and broader resource coverage stay open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

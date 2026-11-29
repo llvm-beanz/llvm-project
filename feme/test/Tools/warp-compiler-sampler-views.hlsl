@@ -24,6 +24,22 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.float.dxil -o %t.float.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-float.dxil -o %t.static-float.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.1d.dxil -o %t.1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-1d.dxil -o %t.static-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DONE_DIMENSION=1 -Fo %t.1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.1d-array.dxil -o %t.1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DONE_DIMENSION=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-1d-array.dxil -o %t.static-1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DSCALAR_VIEW=1 -Fo %t.2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.2d.dxil -o %t.2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-2d.dxil -o %t.static-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DVOLUME=1 -Fo %t.3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.3d.dxil -o %t.3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DVOLUME=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-3d.dxil -o %t.static-3d.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 
@@ -36,6 +52,14 @@ Texture2DArray<float> input[2] : register(t3, space7);
 TextureCubeArray<float4> input[2] : register(t3, space7);
 #elif defined(CUBE)
 TextureCube<float4> input[2] : register(t3, space7);
+#elif defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
+Texture1D<float4> input[2] : register(t3, space7);
+#elif defined(ONE_DIMENSION)
+Texture1DArray<float4> input[2] : register(t3, space7);
+#elif defined(VOLUME)
+Texture3D<float4> input[2] : register(t3, space7);
+#elif defined(SCALAR_VIEW)
+Texture2D<float4> input[2] : register(t3, space7);
 #else
 Texture2DArray<float4> input[2] : register(t3, space7);
 #endif
@@ -55,8 +79,12 @@ RWByteAddressBuffer output : register(u0);
 #endif
     void main(uint3 id : SV_DispatchThreadID) {
       uint index = NonUniformResourceIndex(id.x & 1);
-      uint width, height, layers = 1, mips;
-#if defined(CUBE) && !defined(CUBE_ARRAY)
+      uint width, height = 1, layers = 1, mips;
+#if defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
+      input[1].GetDimensions(0, width, mips);
+#elif defined(ONE_DIMENSION)
+      input[1].GetDimensions(0, width, layers, mips);
+#elif defined(SCALAR_VIEW) || defined(CUBE) && !defined(CUBE_ARRAY)
       input[1].GetDimensions(0, width, height, mips);
 #else
       input[1].GetDimensions(0, width, height, layers, mips);
@@ -79,6 +107,19 @@ RWByteAddressBuffer output : register(u0);
       float3 coordinate = direction;
       float3 secondCoordinate = opposite;
 #endif
+#elif defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
+      float coordinate = (id.x + 0.25) / 4.0;
+      float secondCoordinate = -0.5;
+#elif defined(ONE_DIMENSION)
+      float2 coordinate = float2((id.x + 0.25) / 4.0, id.x >> 1);
+      float2 secondCoordinate = float2(-0.5, id.x >> 1);
+#elif defined(VOLUME)
+      float depth = (float(id.x >> 1) + 0.5) / 4.0;
+      float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, depth);
+      float3 secondCoordinate = float3(-0.5, 0.25, depth);
+#elif defined(SCALAR_VIEW)
+      float2 coordinate = float2((id.x + 0.25) / 4.0, 0.25);
+      float2 secondCoordinate = float2(-0.5, 0.25);
 #else
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, id.x >> 1);
       float3 secondCoordinate = float3(-0.5, 0.25, id.x >> 1);

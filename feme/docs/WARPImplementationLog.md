@@ -840,6 +840,29 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native filterable sampler dimensions
+
+The existing dynamic/static sampler fixture now selects scalar/array 1D,
+scalar 2D and 3D shader resources, coordinates and dimension queries.
+Two hundred fifty-six additional original-DXIL owned/reference normal/held
+controls execute seven mapped FP32/FP16/UNORM formats and sRGB through
+selected native mip/layer/depth views. Volume FP16 upload seeds include
+physical Z, preventing identical slices from masking depth-selection errors.
+Independent format/filtering/transfer-function oracles, live descriptor copies,
+null replacement, replay and exact source/output guards reuse the existing
+workload. Invalid dimensional selectors report an explicit exit2 diagnostic.
+Generated shader variants are native target dependencies and compiler fixtures.
+No runtime helper, resource representation, bridge or artifact ABI changes
+are needed.
+
+Validation: dimensional gates **256/256**, compiler/image/sampler **8/8**,
+full FeMe **4441** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, complete native/coexistence **1173/1173**, with verified FeMe
+Vulkan identity. Profile **v60** verifies **1137** unique registered required
+OS gates and **21** native fixtures, bridge **10** / artifact **15**. WARP KMD
+and null complete product FL are unchanged. Cube-format, remaining sampler
+operation/filter/address-mode and general W2 contracts remain open.
+
 #### Native mapped filterable sampler formats and border conversion
 
 Fifty-six additional original-DXIL owned/reference normal/held controls sample

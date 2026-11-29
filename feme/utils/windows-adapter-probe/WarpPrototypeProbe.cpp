@@ -3248,8 +3248,8 @@ HRESULT exerciseTextureViews(
             if (Floating && !Normalized)
               for (UINT C = 0; C < Texel.size(); ++C)
                 if (Half)
-                  Texel[C] = 0x3000 + I * 0x400 + Mip * 0x40 + Layer * 0x10 +
-                             Y * 8 + X + C * 0x100;
+                  Texel[C] = 0x3000 + I * 0x400 + Mip * 0x40 +
+                             (Layer + Z) * 0x10 + Y * 8 + X + C * 0x100;
                 else {
                   float Value = static_cast<float>(Texel[C]);
                   std::memcpy(&Texel[C], &Value, sizeof(Value));
@@ -5603,7 +5603,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
-  if (Argc == 4)
+  if (Argc == 4 || Argc == 5)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
       for (bool Static : {false, true}) {
         std::wstring Mode = std::wstring(L"--") + Prefix +
@@ -5713,6 +5713,8 @@ int wmain(int Argc, wchar_t **Argv) {
     for (const auto &Format : Formats)
       if (!std::wcscmp(Argv[3], Format.Name))
         NarrowFormat = Format.Format;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"srgb"))
+      NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
@@ -5723,7 +5725,8 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_R16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R16G16B16A16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R8_UNORM &&
-        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM) {
+        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM &&
+        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
       report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
@@ -5743,20 +5746,35 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ReferenceDimensionTextureViews = false,
        OrderedDimensionTextureViews = false;
   bool SingleLayerDimensionTextureViews = false;
+  const struct {
+    const wchar_t *Name;
+    TextureViewDimension Dimension;
+    bool SingleLayer;
+  } Shapes[] = {
+      {L"1d", TextureViewDimension::Texture1D, false},
+      {L"1d-array", TextureViewDimension::Texture1DArray, false},
+      {L"single-layer-1d-array", TextureViewDimension::Texture1DArray, true},
+      {L"single-layer-2d-array", TextureViewDimension::Texture2DArray, true},
+      {L"3d", TextureViewDimension::Texture3D, false},
+      {L"cube", TextureViewDimension::TextureCube, false},
+      {L"cube-array", TextureViewDimension::TextureCubeArray, false},
+      {L"2d", TextureViewDimension::Texture2D, false}};
+  if (NarrowSamplerViews && Argc == 5) {
+    bool Found = false;
+    for (const auto &Shape : Shapes)
+      if (!Shape.SingleLayer &&
+          Shape.Dimension != TextureViewDimension::TextureCube &&
+          Shape.Dimension != TextureViewDimension::TextureCubeArray &&
+          !std::wcscmp(Argv[4], Shape.Name)) {
+        TextureDimension = Shape.Dimension;
+        Found = true;
+      }
+    if (!Found) {
+      report("Unsupported narrow sampler dimension", E_INVALIDARG);
+      return 2;
+    }
+  }
   if (Argc == 3) {
-    const struct {
-      const wchar_t *Name;
-      TextureViewDimension Dimension;
-      bool SingleLayer;
-    } Shapes[] = {
-        {L"1d", TextureViewDimension::Texture1D, false},
-        {L"1d-array", TextureViewDimension::Texture1DArray, false},
-        {L"single-layer-1d-array", TextureViewDimension::Texture1DArray, true},
-        {L"single-layer-2d-array", TextureViewDimension::Texture2DArray, true},
-        {L"3d", TextureViewDimension::Texture3D, false},
-        {L"cube", TextureViewDimension::TextureCube, false},
-        {L"cube-array", TextureViewDimension::TextureCubeArray, false},
-        {L"2d", TextureViewDimension::Texture2D, false}};
     for (const auto &Shape : Shapes)
       for (auto Prefix :
            {L"", L"ordered-", L"reference-", L"reference-ordered-"})

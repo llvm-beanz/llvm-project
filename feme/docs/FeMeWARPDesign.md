@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v59
+implementation log and v60
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2155,6 +2155,20 @@ from half rounding. Sample tolerance remains 1e-6; dimensions, guards and all
 other output/upload bytes remain exact. Artifact ABI 15 invalidates older
 helpers; bridge 10 and the existing WARP KMD allocation ABI are unchanged.
 Other formats/dimensions/operations and the complete W2 contract remain open.
+
+The existing sampler shader and checked native workload also execute 256
+dynamic/static owned/reference normal/held controls for all seven mapped
+filterable formats and sRGB in 1D, 1D-array, 2D and 3D views. Scalar shader
+coordinates and dimension queries remain distinct from array coordinates.
+Volume depth coordinates address exact texel centers in the selected mip;
+FP16 upload seeds include physical Z so depth selection cannot pass against
+identical slices. Independent FP32/FP16/UNORM/sRGB oracles retain 1e-6 sample
+tolerance and exact dimension/guard/upload checks. Live copied views, null
+replacement, replay and held ownership reuse the same path. Generated original-
+DXIL variants are explicit native dependencies and compiler lowering fixtures.
+No runtime helper, descriptor layout, bridge or artifact ABI changes are needed.
+Cube-format, remaining operation/filter/address-mode and general W2 coverage
+stay open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
