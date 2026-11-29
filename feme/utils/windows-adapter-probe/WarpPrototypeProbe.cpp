@@ -3221,8 +3221,6 @@ HRESULT exerciseTextureViews(
               Narrow == DXGI_FORMAT_BC2_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC3_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC7_UNORM_SRGB;
-  bool FloatSamples =
-      (Sampling || Compressed) && !Comparison && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
   bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
@@ -3231,6 +3229,8 @@ HRESULT exerciseTextureViews(
   bool Floating = Normalized || Half || Narrow == DXGI_FORMAT_R32_FLOAT ||
                   Narrow == DXGI_FORMAT_R32G32_FLOAT ||
                   Narrow == DXGI_FORMAT_R32G32B32A32_FLOAT;
+  bool FloatSamples = (Sampling || Compressed || Floating) && !Comparison &&
+                      !TextureUAV && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Signed =
       Narrow == DXGI_FORMAT_R8_SINT || Narrow == DXGI_FORMAT_R8G8_SINT ||
       Narrow == DXGI_FORMAT_R16G16_SINT || Narrow == DXGI_FORMAT_R16_SINT ||
@@ -4246,21 +4246,21 @@ HRESULT exerciseTextureViews(
                                        85 / 256));
               return DecodeColor(Value / 255.0);
             }
-            if (C >= Components)
-              return C == 3 ? 1.0 : 0.0;
+            if (Channel >= Components)
+              return Channel == 3 ? 1.0 : 0.0;
             if (Normalized) {
-              double Encoded = ((Texel + C * 10000) & 255) / 255.0;
+              double Encoded = ((Texel + Channel * 10000) & 255) / 255.0;
               return DecodeColor(Encoded);
             }
             if (Half) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
               UINT Bits = 0x3000 + Index * 0x400 + 0x40 + PhysicalSlice * 0x10 +
-                          X + C * 0x100;
+                          X + Channel * 0x100;
               return std::ldexp(1024.0 + (Bits & 1023),
                                 INT((Bits >> 10) & 31) - 25);
             }
-            return double(Texel + C * 10000);
+            return double(Texel + Channel * 10000);
           };
           double LinearBorder =
               StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
@@ -6074,11 +6074,11 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
   bool TypelessTextureSRVViews =
       Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
-  bool BCTextureViews = false;
+  bool FloatTextureViews = false;
   if (Argc == 5 || TypelessTextureSRVViews)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
-      BCTextureViews |=
-          std::wstring(L"--") + Prefix + L"bc-texture-views" == Argv[1];
+      for (auto Mode : {L"bc-texture-views", L"float-texture-views"})
+        FloatTextureViews |= std::wstring(L"--") + Prefix + Mode == Argv[1];
   if (Argc == 4 || Argc == 5 || TypelessTextureSRVViews)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
       for (bool Static : {false, true}) {
@@ -6093,7 +6093,7 @@ int wmain(int Argc, wchar_t **Argv) {
             std::wcsstr(Prefix, L"reference") != nullptr;
         OrderedNarrowSamplerViews = std::wcsstr(Prefix, L"ordered") != nullptr;
       }
-  TypelessTextureSRVViews &= NarrowSamplerViews || BCTextureViews;
+  TypelessTextureSRVViews &= NarrowSamplerViews || FloatTextureViews;
   bool StaticSRGBSamplerViews =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--static-srgb-sampler-views") == 0 ||
@@ -6163,7 +6163,7 @@ int wmain(int Argc, wchar_t **Argv) {
     NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   if (ComparisonSamplerViews)
     NarrowFormat = DXGI_FORMAT_R32_FLOAT;
-  if (NarrowTextureUAVViews || NarrowSamplerViews || BCTextureViews) {
+  if (NarrowTextureUAVViews || NarrowSamplerViews || FloatTextureViews) {
     const struct {
       const wchar_t *Name;
       DXGI_FORMAT Format;
@@ -6193,13 +6193,13 @@ int wmain(int Argc, wchar_t **Argv) {
                    {L"float16x4", DXGI_FORMAT_R16G16B16A16_FLOAT},
                    {L"unorm8", DXGI_FORMAT_R8_UNORM},
                    {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM}};
-    if (!BCTextureViews)
-      for (const auto &Format : Formats)
-        if (!std::wcscmp(Argv[3], Format.Name))
-          NarrowFormat = Format.Format;
-    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"srgb"))
+    for (const auto &Format : Formats)
+      if (!std::wcscmp(Argv[3], Format.Name))
+        NarrowFormat = Format.Format;
+    if ((NarrowSamplerViews || FloatTextureViews) &&
+        !std::wcscmp(Argv[3], L"srgb"))
       NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    if (NarrowSamplerViews || BCTextureViews)
+    if (NarrowSamplerViews || FloatTextureViews)
       for (const auto &Format : BCFormats)
         if (!std::wcscmp(Argv[3], Format.Name))
           NarrowFormat = Format.Typed;
@@ -6207,7 +6207,8 @@ int wmain(int Argc, wchar_t **Argv) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
     }
-    if (NarrowSamplerViews && NarrowFormat != DXGI_FORMAT_R32_FLOAT &&
+    if ((NarrowSamplerViews || FloatTextureViews) &&
+        NarrowFormat != DXGI_FORMAT_R32_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R32G32_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R16_FLOAT &&
@@ -6263,13 +6264,13 @@ int wmain(int Argc, wchar_t **Argv) {
       {L"cube", TextureViewDimension::TextureCube, false},
       {L"cube-array", TextureViewDimension::TextureCubeArray, false},
       {L"2d", TextureViewDimension::Texture2D, false}};
-  if (BCTextureViews || (NarrowSamplerViews && Argc >= 5) ||
+  if (FloatTextureViews || (NarrowSamplerViews && Argc >= 5) ||
       (NarrowTextureUAVViews &&
        ((Argc == 5 && !TypelessTextureUAVViews) || Argc == 6))) {
     bool Found = false;
     for (const auto &Shape : Shapes)
       if (!Shape.SingleLayer &&
-          (!BCTextureViews ||
+          (!FloatTextureViews ||
            Shape.Dimension == TextureViewDimension::Texture2D ||
            Shape.Dimension == TextureViewDimension::Texture2DArray) &&
           (!NarrowTextureUAVViews ||
@@ -6391,7 +6392,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-split-texture-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-split-texture-views") == 0);
   bool ReferenceTextureViews =
-      (BCTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
+      (FloatTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (SplitTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (WideTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       ReferenceDimensionTextureViews || ReferenceSamplerViews ||
@@ -6404,7 +6405,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool OrderedTextureViews =
-      (BCTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
+      (FloatTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (SplitTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (WideTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       OrderedDimensionTextureViews || OrderedSamplerViews ||
@@ -6425,7 +6426,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool TextureViews =
-      BCTextureViews || SplitTextureViews || WideTextureViews ||
+      FloatTextureViews || SplitTextureViews || WideTextureViews ||
       DimensionTextureViews || TextureUAVViews || SamplerViews ||
       ReferenceTextureViews || OrderedTextureViews || SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);

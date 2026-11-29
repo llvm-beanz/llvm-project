@@ -1,5 +1,13 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Windows uncompressed SRV OOB defaults leave Vulkan OOB behavior and extension
+advertisements unchanged. New native loads144, focused208/208 including64 BC
+sRGB loads, compiler/DDI5/5, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence4189/4189 pass with confirmed FeMe ICD
+identity. v77 audits4153 unique OS gates/21 native fixtures; bridge10/artifact15,
+WARP KMD and product FL null are unchanged. The CTS checkout remains absent;
+these are local regressions, not CTS or W2 closure.
+
 Windows RG16 FLOAT views reuse existing shared FP16 conversions without
 changing Vulkan behavior or extension advertisements. New native controls164/164,
 compiler/DDI/samplers4/4, callbacks65/65, full FeMe4443 (15 skipped,

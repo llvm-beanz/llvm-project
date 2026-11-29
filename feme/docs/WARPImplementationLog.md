@@ -840,6 +840,36 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native uncompressed floating SRV loads and OOB defaults
+
+The eight mapped FP32/FP16/UNORM formats and RGBA8 sRGB now execute 144
+owned/reference normal/held scalar/array2D Load controls on typed/typeless
+storage. Independent FP32, half-bit and UNORM/sRGB oracles cover selected live
+mips/layers, dimensions, blue/red mappings, forced one/zero and missing channels.
+Negative/upper x, upper y/layer and mip bounds retain original-format OOB
+defaults: absent alpha bypasses the SRV's alpha-zero mapping. Windows now opts
+uncompressed SRVs into the same existing flag as compressed SRVs. Null/masked
+and Vulkan results remain zero; no runtime implementation or ABI changes.
+Fresh replay, held recording lifetime and every source/subresource/footprint/
+upload/output guard remain exact.
+
+Uncompressed and BC loads share selector parsing, fixture/oracle logic and
+one registration loop. The first CMake generation caught a duplicated loop
+inside dynamic/static sampling; moving these controls into the existing load
+registration fixes it without running stale binaries. The float oracle uses
+the mapped source channel rather than the output channel. Profile **v77**
+audits **4153** unique registered OS gates / **21** native fixtures, with
+**144** new uncompressed loads and **224** retained BC loads.
+
+Validation: compiler/DDI/original-DXIL **5/5**, focused native **208/208**
+(144 new loads plus 64 retained BC sRGB loads), callbacks **65/65**,
+full FeMe **4443** passed / **15** skipped / **10** unsupported in
+183.90 seconds, complete native/coexistence **4189/4189** in 272.29 seconds.
+Both broad phases confirm FeMe ICD identity. Bridge **10** / artifact **15**,
+unmodified WARP KMD, product FL null and Vulkan advertisements remain unchanged.
+The CTS checkout remains absent. Other dimensions, integer/optional formats and
+broader W2 acceptance stay open.
+
 #### Native RG16 FLOAT buffers and texture views
 
 Windows now maps R16G16_FLOAT through the existing shared two-channel FP16

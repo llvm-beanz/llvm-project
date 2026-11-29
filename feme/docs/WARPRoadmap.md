@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v76 inventory
+The generated v77 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -414,6 +414,17 @@ The current mapped typed-format count is 26 and the filterable uncompressed
 count is eight, plus sRGB. Same-byte-size cross-family reinterpretation remains
 rejected. Vulkan behavior, advertisements and all ABIs are unchanged; the
 remaining W2 sampling/resource/binding/synchronization acceptance stays open.
+
+Another 144 controls execute addressed scalar/array2D SRV loads for the eight
+mapped FP32/FP16/UNORM formats and RGBA8 sRGB on typed/typeless storage.
+Independent float/half-bit/UNORM/sRGB oracles cover blue/red and forced one/zero
+mappings, present/missing channels, selected live mip/layer ranges and
+negative/upper x, upper y/layer and mip OOB accesses. Windows now preserves
+original-format OOB defaults for uncompressed SRVs as well as compressed SRVs;
+missing alpha bypasses mappings, while null/masked and Vulkan results stay zero.
+Fresh replay, held recording lifetime and all source/physical/output guards
+remain exact. Other dimensions, integer/optional formats and the remaining
+W2 sampling/resource/binding/synchronization acceptance stay open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

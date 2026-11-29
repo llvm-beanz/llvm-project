@@ -318,10 +318,9 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   Descriptor.Flags = Image.Namespace == 1 ? feme::cpu::FEME_IMAGE_SAMPLED
                                           : feme::cpu::FEME_IMAGE_STORAGE;
   if (Image.Namespace == 1) {
-    Descriptor.Flags |= feme::cpu::FEME_IMAGE_LOAD_SWIZZLE;
-    if (Compressed)
-      Descriptor.Flags |= feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
-    else
+    Descriptor.Flags |= feme::cpu::FEME_IMAGE_LOAD_SWIZZLE |
+                        feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
+    if (!Compressed)
       Descriptor.Flags |= feme::cpu::FEME_IMAGE_D3D_BORDER_CONVERSION;
   } else
     Descriptor.Flags |= feme::cpu::FEME_IMAGE_SATURATE_INTEGER_STORES |

@@ -651,7 +651,7 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   /// storage-image conversion retains its Vulkan truncation behavior.
   FEME_IMAGE_SATURATE_INTEGER_STORES = 1u << 4,
   /// Keep format-default missing channels on active out-of-bounds loads.
-  /// Direct3D typed UAVs and compressed SRVs use this; Vulkan retains zeros.
+  /// Direct3D typed UAVs and SRVs use this; Vulkan retains zeros.
   FEME_IMAGE_OOB_FORMAT_DEFAULTS = 1u << 5,
   /// Quantize RGBA8 UNORM border colors to match Direct3D WARP sampling.
   /// Clear retains the existing Vulkan border-color behavior.

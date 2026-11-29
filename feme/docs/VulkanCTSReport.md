@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP uncompressed floating load regression scope, not CTS
+
+Windows uncompressed SRVs opt into existing original-format OOB defaults;
+Vulkan's OOB behavior and advertisements remain unchanged. New native loads144,
+focused208/208 (including64 retained BC sRGB loads), compiler/DDI5/5,
+callbacks65/65, full FeMe4443 (15 skipped, 10 unsupported) and native/
+coexistence4189/4189 pass with confirmed FeMe ICD identity. v77 audits4153
+unique OS gates/21 native fixtures; bridge10/artifact15, WARP KMD and product
+FL null remain unchanged. The CTS checkout remains absent; no CTS or W2
+closure is claimed.
+
 ## Native WARP RG16 FLOAT regression scope, not CTS
 
 Windows RG16 FLOAT views reuse existing shared FP16 conversions without

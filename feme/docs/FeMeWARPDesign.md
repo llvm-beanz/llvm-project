@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v76
+implementation log and v77
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2385,6 +2385,22 @@ copies, null replacement, fresh replay and held recording lifetime. The current
 mapped typed set contains 26 formats; eight uncompressed formats and sRGB have
 bounded filterable controls. No shared conversion, Vulkan behavior or
 bridge/artifact/KMD ABI change is needed. Broader W2 acceptance stays open.
+
+Windows uncompressed SRVs now also opt into original-format OOB defaults.
+Scalar/dual-channel FP32, FP16 and UNORM Load controls independently confirm
+missing alpha on active OOB loads, even when the SRV maps alpha to zero.
+Null and masked results remain zero; Vulkan does not set the flag and retains
+its existing behavior. No runtime implementation or ABI change is needed.
+
+The existing original-DXIL float Load fixture adds 144 owned/reference
+normal/held controls for the eight mapped FP32/FP16/UNORM formats and RGBA8
+sRGB, on typed/typeless scalar/array2D storage. Independent FP32/half-bit/
+UNORM/sRGB oracles use the mapped source channel, not the output channel.
+Blue/red selection, forced one/zero, present/missing channels, selected live
+mips/layers, dimensions, negative/upper x, upper y/layer and mip OOB accesses,
+descriptor copies, nulls, fresh replay and complete source/physical/output
+guards remain covered. BC and uncompressed controls share registration,
+selector parsing and fixture/oracle logic. Broader W2 acceptance stays open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
