@@ -3049,7 +3049,8 @@ HRESULT exerciseTextureViews(
     bool Wide = false, bool Atomics = false, bool Split = false,
     bool FullWide = false, bool Comparison = false,
     D3D12_COMPARISON_FUNC ComparisonFunc =
-        static_cast<D3D12_COMPARISON_FUNC>(0)) {
+        static_cast<D3D12_COMPARISON_FUNC>(0),
+    bool Typeless = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -3213,6 +3214,34 @@ HRESULT exerciseTextureViews(
   TextureDesc.Format = Narrow != DXGI_FORMAT_UNKNOWN ? Narrow
                        : Sampling ? DXGI_FORMAT_R32G32B32A32_FLOAT
                                   : DXGI_FORMAT_R32G32B32A32_UINT;
+  if (Typeless) {
+    switch (Narrow) {
+    case DXGI_FORMAT_R8_UNORM:
+      TextureDesc.Format = DXGI_FORMAT_R8_TYPELESS;
+      break;
+    case DXGI_FORMAT_R16_FLOAT:
+      TextureDesc.Format = DXGI_FORMAT_R16_TYPELESS;
+      break;
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+      TextureDesc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+      break;
+    case DXGI_FORMAT_R32_FLOAT:
+      TextureDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+      break;
+    case DXGI_FORMAT_R32G32_FLOAT:
+      TextureDesc.Format = DXGI_FORMAT_R32G32_TYPELESS;
+      break;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+      TextureDesc.Format = DXGI_FORMAT_R16G16B16A16_TYPELESS;
+      break;
+    case DXGI_FORMAT_R32G32B32A32_FLOAT:
+      TextureDesc.Format = DXGI_FORMAT_R32G32B32A32_TYPELESS;
+      break;
+    default:
+      return report("Unsupported typeless sampler format", E_INVALIDARG);
+    }
+  }
   TextureDesc.SampleDesc.Count = 1;
   if (TextureUAV)
     TextureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -3234,7 +3263,9 @@ HRESULT exerciseTextureViews(
     if (Total > TextureStride)
       return report("Unexpected texture-view upload footprint extent", E_FAIL);
     for (UINT Subresource = 0; Subresource < SubresourceCount; ++Subresource) {
-      const auto &Layout = Footprints[I][Subresource];
+      auto &Layout = Footprints[I][Subresource];
+      if (Typeless)
+        Layout.Footprint.Format = Narrow;
       UINT Mip = Subresource % 2, Layer = Subresource / 2;
       for (UINT Z = 0; Z < Layout.Footprint.Depth; ++Z)
         for (UINT Y = 0; Y < Layout.Footprint.Height; ++Y)
@@ -3404,7 +3435,7 @@ HRESULT exerciseTextureViews(
   auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
   auto GPUCPU = GPUHeap->GetCPUDescriptorHandleForHeapStart();
   D3D12_SHADER_RESOURCE_VIEW_DESC View{};
-  View.Format = TextureDesc.Format;
+  View.Format = Typeless ? Narrow : TextureDesc.Format;
   auto WriteViews = [&](bool Selected, bool Null) {
     UINT FirstMip = Selected ? 1 : 0;
     UINT Mips = Selected ? 1 : 2;
@@ -5609,7 +5640,8 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
-  if (Argc == 4 || Argc == 5)
+  bool TypelessSamplerViews = Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
+  if (Argc == 4 || Argc == 5 || TypelessSamplerViews)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
       for (bool Static : {false, true}) {
         std::wstring Mode = std::wstring(L"--") + Prefix +
@@ -5765,7 +5797,7 @@ int wmain(int Argc, wchar_t **Argv) {
       {L"cube", TextureViewDimension::TextureCube, false},
       {L"cube-array", TextureViewDimension::TextureCubeArray, false},
       {L"2d", TextureViewDimension::Texture2D, false}};
-  if (NarrowSamplerViews && Argc == 5) {
+  if (NarrowSamplerViews && Argc >= 5) {
     bool Found = false;
     for (const auto &Shape : Shapes)
       if (!Shape.SingleLayer && !std::wcscmp(Argv[4], Shape.Name)) {
@@ -6404,7 +6436,8 @@ int wmain(int Argc, wchar_t **Argv) {
         VolumeTextureUAVViews ? TextureViewDimension::Texture3D
                               : TextureDimension,
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
-        FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction);
+        FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
+        TypelessSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

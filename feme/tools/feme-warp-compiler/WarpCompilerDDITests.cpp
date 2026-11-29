@@ -7,6 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "..\..\utils\windows-adapter-bootstrap\WarpHeap.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpTables.h"
 
@@ -177,6 +178,36 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   Core.pfnCheckResourceAllocationInfo(
       Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  Desc.pRowMajorLayout = nullptr;
+  Desc.Layout = D3D12DDI_TL_UNDEFINED;
+  for (auto Format :
+       {DXGI_FORMAT_R8_TYPELESS, DXGI_FORMAT_R8G8_TYPELESS,
+        DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R8G8B8A8_TYPELESS,
+        DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R32_TYPELESS,
+        DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R32G32_TYPELESS,
+        DXGI_FORMAT_R32G32B32A32_TYPELESS}) {
+    Desc.Format = Format;
+    LastError = S_OK;
+    Core.pfnCheckResourceAllocationInfo(
+        Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+    Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  }
+  Good &=
+      feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_TYPELESS,
+                                                   DXGI_FORMAT_R32_UINT) &&
+      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_TYPELESS,
+                                                    DXGI_FORMAT_R32_TYPELESS) &&
+      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R32_FLOAT,
+                                                    DXGI_FORMAT_R32_UINT) &&
+      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_R16_TYPELESS,
+                                                    DXGI_FORMAT_R8G8_UINT) &&
+      feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R32_UINT,
+                                                    DXGI_FORMAT_R32_FLOAT) &&
+      !feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_R16_FLOAT,
+                                                     DXGI_FORMAT_R8G8_UINT);
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
+  Desc.pRowMajorLayout = &Required;
+  Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
   Required.RowPitch = 512;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(

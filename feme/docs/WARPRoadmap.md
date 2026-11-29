@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v61 inventory
+The generated v62 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -257,7 +257,7 @@ pitched copies and live selected mip/layer views now execute eight owned/referen
 2D-array dynamic/static sampler controls, including legal linear border colors,
 opaque-black alpha, nulls, replay,
 output/upload guards and held recording lifetime. Texture geometry is separate
-from typed-buffer admission; sRGB typed buffers and UAVs stay rejected. Typeless reinterpretation, other dimensions/formats and the full
+from typed-buffer admission; sRGB typed buffers and UAVs stay rejected. Broader typeless/format coverage and the full
 sampling matrix remain open. Fifty-six further owned/reference normal/held
 controls cover dynamic/static 2D-array sampling for R32/RG32/RGBA32 FLOAT,
 R16/RGBA16 FLOAT and R8/RGBA8 UNORM. Physical texel sizes, independent
@@ -281,6 +281,15 @@ orientations at texel centers, two four-lane waves and selected logical cubes.
 Independent physical-face FP16/UNORM/sRGB decoding, default channels, nulls,
 dimensions, live copies, replay and guards pass. Cube seam/edge filtering,
 remaining sampling operations/formats and general W2 contracts remain open.
+
+Mapped uncompressed typeless texture families now share checked allocation
+geometry, typed same-family views and bit-preserving family copies. Typeless
+shader views, typed-resource reinterpretation and equal-size cross-family
+copies remain rejected. Sixty-four owned/reference dynamic/static scalar2D
+controls sample seven filterable formats and sRGB from typeless storage using
+typed upload footprints, selected mips, live copies, nulls, replay, held ownership
+and complete guards. Native typeless UAV/other-dimensional execution and the
+remaining BC/depth/stencil/plane/MSAA format matrix remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

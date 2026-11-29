@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v61
+implementation log and v62
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2139,7 +2139,7 @@ lifetime. Independent transfer-function oracles verify RGB filtering and linear
 alpha; legal fractional border colors and static opaque-black alpha are already
 linear, not sRGB-encoded.
 Samples use 1e-6 absolute tolerance while dimensions, source/output padding and
-guards stay byte-exact. Typeless views, other dimensions/formats
+guards stay byte-exact. Broader typeless/format coverage
 and the complete sampling matrix remain open; the product FL is unchanged.
 
 Fifty-six additional owned/reference normal/held controls extend dynamic/static
@@ -2180,6 +2180,24 @@ offset. Float sample outputs preserve default channels and sRGB linear alpha.
 Live copies, nulls, dimensions, replay, held lifetime and complete guards remain
 checked. No runtime/bridge/artifact/KMD ABI changes are needed. Cube seam/edge
 filtering and the remaining sampling/general W2 contracts remain open.
+
+Mapped uncompressed R8/RG8/R16/RG16/RGBA8/R32/RG32/RGBA16/RGBA32 texture
+families share native byte geometry through their canonical typeless format.
+Typed-buffer admission is unchanged. Shader views must remain typed: a typed
+resource accepts only its own format, while a typeless resource admits mapped
+typed views from its family. sRGB UAV views remain rejected. Pitched copies
+preserve bits within the same mapped family, not merely between equal byte sizes.
+Sixty-four dynamic/static owned/reference normal/held scalar2D controls sample
+seven mapped filterable formats and sRGB on typeless storage. Upload footprints
+carry the typed view format, exercising typed-to-typeless copies instead of
+only identical-format copies. Selected mips, independent format/filtering
+oracles, live descriptor copies, nulls, dimensions, replay, held ownership and
+every source/output guard remain checked. DDI fixtures cover all nine typeless
+allocation families and reject typeless shader views, typed-resource
+reinterpretation and equal-size incompatible families. Bridge10/artifact15
+and the WARP KMD allocation ABI are unchanged. Native typeless UAV/other-
+dimensional execution and the remaining BC/depth/stencil/plane/MSAA matrix
+remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

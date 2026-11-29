@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Mapped typeless texture families, views and copies
+
+Native mapped uncompressed textures now share canonical typeless family
+geometry for R8/RG8/R16/RG16/RGBA8/R32/RG32/RGBA16/RGBA32. Allocation and
+pitched-copy walks reuse existing checked layouts and the unchanged WARP KMD
+ABI. Typed views may reinterpret only a matching typeless resource family;
+typeless shader views and reinterpretation of already-typed resources remain
+rejected. Copies preserve bits within a mapped family, not merely between
+equal byte sizes. Typed-buffer admission and sRGB UAV rejection are unchanged.
+
+Sixty-four dynamic/static owned/reference normal/held scalar2D sampler controls
+execute seven mapped filterable formats and sRGB from typeless storage.
+Typed upload footprints exercise typed-to-typeless copies. Independent
+conversion/filtering oracles, selected mips, live copied views, nulls,
+dimensions, replay, held ownership and every source/output guard remain checked.
+DDI fixtures cover all nine typeless allocation families and the compatibility
+rules, including equal-size incompatible families. No shared CPU decoder or
+bridge/artifact ABI change is needed.
+
+Validation: native typeless gates **64/64**, compiler/image/sampler **8/8**,
+full FeMe **4441** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, complete native/coexistence **1365/1365**, with verified FeMe Vulkan
+identity. Profile **v62** verifies **1329** unique registered required OS gates
+and **21** native fixtures, bridge **10** / artifact **15**. WARP KMD and null
+complete product FL are unchanged. Native typeless UAV/other-dimensional
+execution, BC/depth/stencil/plane/MSAA formats and general W2 contracts remain
+open.
+
 #### Native mapped cube sampler formats
 
 One hundred twenty-eight additional dynamic/static owned/reference normal/held

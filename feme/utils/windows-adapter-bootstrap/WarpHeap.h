@@ -24,6 +24,13 @@ namespace probe {
 UINT warpFormatElementSize(DXGI_FORMAT Format);
 /// Byte geometry of the mapped, uncompressed Windows texture formats.
 UINT warpTextureElementSize(DXGI_FORMAT Format);
+/// Typeless family of a mapped uncompressed texture format, or UNKNOWN.
+DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format);
+/// Typed views may reinterpret only a matching typeless resource family.
+bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View);
+/// Texture copies preserve bits within a mapped typeless format family.
+bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
+                                      DXGI_FORMAT Destination);
 
 /// Populate committed and placed resource entries, not a complete device table.
 /// These callbacks use the existing WARP KMD allocation ABI. Shared-resource

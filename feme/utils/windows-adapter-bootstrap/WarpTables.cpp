@@ -3167,7 +3167,7 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, Result);
     return;
   }
-  if (Src.Format != Dst.Format) {
+  if (!feme::probe::warpTextureCopyFormatsCompatible(Src.Format, Dst.Format)) {
     reportObjectError(List, E_NOTIMPL);
     return;
   }

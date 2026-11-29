@@ -63,10 +63,89 @@ UINT warpFormatElementSize(DXGI_FORMAT Format) {
   }
 }
 
+DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_R8_TYPELESS:
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8_SINT:
+    return DXGI_FORMAT_R8_TYPELESS;
+  case DXGI_FORMAT_R8G8_TYPELESS:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8_SINT:
+    return DXGI_FORMAT_R8G8_TYPELESS;
+  case DXGI_FORMAT_R16_TYPELESS:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_SINT:
+    return DXGI_FORMAT_R16_TYPELESS;
+  case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+    return DXGI_FORMAT_R8G8B8A8_TYPELESS;
+  case DXGI_FORMAT_R16G16_TYPELESS:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16_SINT:
+    return DXGI_FORMAT_R16G16_TYPELESS;
+  case DXGI_FORMAT_R32_TYPELESS:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32_SINT:
+    return DXGI_FORMAT_R32_TYPELESS;
+  case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+    return DXGI_FORMAT_R16G16B16A16_TYPELESS;
+  case DXGI_FORMAT_R32G32_TYPELESS:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32_SINT:
+    return DXGI_FORMAT_R32G32_TYPELESS;
+  case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+    return DXGI_FORMAT_R32G32B32A32_TYPELESS;
+  default:
+    return DXGI_FORMAT_UNKNOWN;
+  }
+}
+
 UINT warpTextureElementSize(DXGI_FORMAT Format) {
-  return Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-             ? 4
-             : warpFormatElementSize(Format);
+  switch (warpTextureFormatFamily(Format)) {
+  case DXGI_FORMAT_R8_TYPELESS:
+    return 1;
+  case DXGI_FORMAT_R8G8_TYPELESS:
+  case DXGI_FORMAT_R16_TYPELESS:
+    return 2;
+  case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+  case DXGI_FORMAT_R16G16_TYPELESS:
+  case DXGI_FORMAT_R32_TYPELESS:
+    return 4;
+  case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+  case DXGI_FORMAT_R32G32_TYPELESS:
+    return 8;
+  case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+    return 16;
+  default:
+    return 0;
+  }
+}
+
+bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
+  if (!warpFormatElementSize(View) && View != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+    return false;
+  return Resource == View || (Resource == warpTextureFormatFamily(View));
+}
+
+bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
+                                      DXGI_FORMAT Destination) {
+  auto Family = warpTextureFormatFamily(Source);
+  return Family != DXGI_FORMAT_UNKNOWN &&
+         Family == warpTextureFormatFamily(Destination);
 }
 
 namespace {
@@ -959,7 +1038,7 @@ HRESULT WarpBufferAccess::imageView(
     bool UnorderedAccess) {
   Image = {};
   Image.Namespace = UnorderedAccess ? 2 : 1;
-  if (!Owner || !warpTextureElementSize(View.Format) ||
+  if (!Owner || !warpTextureViewFormatCompatible(View.Format, View.Format) ||
       (UnorderedAccess && View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
       !FeMeWarpValidComponentMapping(View.Shader4ComponentMapping))
     return E_INVALIDARG;
@@ -1032,7 +1111,8 @@ HRESULT WarpBufferAccess::imageView(
     const auto &Desc = Entry->Desc;
     bool Volume = Type == D3D12DDI_RT_TEXTURE3D;
     UINT Layers = Volume ? 1 : Desc.DepthOrArraySize;
-    if (Desc.ResourceType != Type || Desc.Format != View.Format ||
+    if (Desc.ResourceType != Type ||
+        !warpTextureViewFormatCompatible(Desc.Format, View.Format) ||
         !(Desc.Flags &
           (UnorderedAccess ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
                            : D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE)) ||
