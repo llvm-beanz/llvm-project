@@ -140091,3 +140091,51 @@ component mappings and OOB/null results, retaining complete source guards
 and shared decoding. Broader operations/filter/address/LOD/seams, planes/MSAA,
 general roots/volatility and full state/query/residency/resource acceptance
 remain. The larger bounded BC matrix is not W2 closure.
+
+# W2 compressed addressed loads and original-format OOB defaults
+
+Implementation6c18e3c542d4 extends native BC1-BC7 typed/typeless scalar/array2D
+Load execution with224 owned/reference normal/held controls. Existing encoded
+blocks and independent first-row float oracles supply palette, normalized16,
+signed/HDR, alpha and sRGB values. Live selected4x2 tail mips/layers, blue/red
+SRV mappings and forced one/zero channels, nulls, fresh replay and held recording
+teardown preserve every source/physical/readback/upload/output guard. Original
+DXIL now independently checks negative/upper x, upper y/layer and mip bounds.
+BC copy and sampler selectors reuse one existing format-name table.
+
+The first selection passed176/224 and failed48 reference BC4/BC5/BC6 controls.
+Stock OOB loads supply original absent alpha as one, even when the SRV maps
+alpha to zero; FeMe matched the incorrect all-zero OOB oracle. The authorized
+WARP format conversion also supplies these absent channels independently of
+stored data. Windows now opts compressed SRVs into the existing format-default
+flag. The shared float OOB helper respects the retained original component
+mask instead of only the widened decoded format, fixing BC6 RGBA16 storage.
+OOB fallback bypasses SRV swizzling; null and masked results stay zero.
+Vulkan's unopted OOB behavior, existing typed-UAV semantics and all
+bridge/artifact/KMD ABIs remain unchanged.
+
+One focused runtime test covers original masks on narrow/widened decode targets,
+opted/unopted behavior, nulls, masks, swizzle bypass and all addressed bounds.
+Borrowed BC OOB expectations now also retain original missing-alpha defaults.
+Runtime2/2, compiler/DDI/original-DXIL5/5, native loads224/224, callbacks65/65,
+fullFeMe4443/15 skipped/10 unsupported and native/coexistence3881/3881 pass.
+The full native suite includes all1120 BC load/sampler controls. Full FeMe
+took394.03 seconds and native466.93 seconds; both broad shells checked FeMe ICD
+identity. Profile75 verifies3845 unique registered OS gates/21 native fixtures,
+bridge10/artifact15, unchanged KMD and product FL null. The prescribed CTS
+checkout remains absent; both inventories/report retain unchanged advertisements
+and actual local regressions without a CTS claim.
+
+The preceding cube slice's exact0f501d198a91 package/main compiler hashes
+matched and its smoke reported that exact source revision. Refresh the final
+exact HEAD compiler/package hashes and smoke, then repeat all1120 BC controls
+after this separate EOF-only notes commit. Roadmap W2(c/d) summaries additionally
+remove stale claims that compressed cubes, indirect root addresses and the
+already-tested bounded cross-queue query paths are still wholly unimplemented.
+
+W2 is not closed. Continue broader load/LOD/filter/address/edge and format
+coverage, depth/stencil/planes/MSAA, general roots/volatility/unbounded shader
+arrays, complete atomic/payload contracts, resource state/promotion/decay/split
+validation, removal wakeups, residency/shared/reserved resources and remaining
+query/indirect contracts. Keep stock ARM64 maximum-stride JIT failure separate
+from owned correctness and do not replace/patch system WARP to obtain parity.
