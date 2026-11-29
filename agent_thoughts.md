@@ -140019,3 +140019,41 @@ independent HDR/alpha/sRGB oracles and complete guards, then compressed cubes
 and the broader sampling matrix. Depth/stencil/planes/MSAA, general roots/
 volatility and complete state/query/residency/resource contracts remain open.
 Do not equate the larger bounded gate count with W2 completion.
+
+# W2 native BC6/BC7 HDR and alpha sampled views
+
+Implementation813a5090d0a8 admits the remaining native BC6 unsigned/signed HDR
+and BC7 UNORM/sRGB typed/matching typeless scalar/array2D SRVs. Another128
+dynamic/static owned/reference normal/held controls reuse complete source/
+physical/readback/upload/output guards, selected logical tails, live descriptors,
+point/linear filtering, FP32 borders, default channels, dimensions, nulls,
+replay and held recording teardown. Shared decoders/materialization suffice;
+no vendor code or bridge/artifact/KMD/Vulkan semantic change is added.
+
+Independent block/first-row oracles cover BC6 unsigned modes2/10/12 and signed
+modes9/11/13, including delta/reversed fields, subsets, subnormals and negative
+HDR values, plus BC7 modes0/1/4/6 with P-bits, subsets, rotation/index selection
+and alpha. BC6 arithmetic uses two FP32 ULPs above the existing1e-6 floor,
+appropriate to its large HDR range. Other float tolerances and exact bytes
+remain unchanged. Existing sRGB oracle conversion is reused for BC7 rather
+than duplicated. Valid null BC6/BC7 views and unchanged rejected compressed
+dimension/UAV descriptions pass DDI controls.
+
+Compiler/DDI4/4, nativeBC1-BC7 448/448, callbacks65/65, fullFeMe4442/15 skipped/
+10 unsupported and native/coexistence3209/3209 pass. Full FeMe took400.21 seconds
+and native474.57 seconds. Broad shells checked FeMe ICD identity. Profile73
+verifies3173 unique registered OS gates/21 native fixtures, bridge10/artifact15
+and unchanged KMD; product FL stays null. The prescribed CTS checkout is absent;
+the report and both inventories retain actual local scope, unchanged Vulkan
+advertisements and no CTS claim. Refresh exact HEAD package/hash/smoke and
+repeat448 controls after this separate EOF-only notes commit.
+
+Next admit compressed cube/cube-array views. Shared span validation and BC
+materialization already preserve physical face layers; the remaining native
+block-extent view gate rejects cubes. The existing cube shader samples row-zero
+texel centers on all six face orientations with eight threads/two four-lane
+waves. Existing BC first-row seeds/oracles therefore suffice without new
+uniform-color fixtures or duplicate decoder logic. Extend native shape gates
+and checked null cube descriptions, retain full source guards and dimensions,
+then continue broader sampling/planes/MSAA, roots/volatility and complete
+state/query/residency/resource acceptance work. W2 remains open.
