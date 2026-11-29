@@ -503,12 +503,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 63)
+  set(FEME_WARP_PROFILE_VERSION 64)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
   set(FEME_WARP_TYPELESS_SAMPLER_GATES "")
   set(FEME_WARP_TYPELESS_UAV_GATES "")
+  set(FEME_WARP_DIMENSION_FORMAT_UAV_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -1230,6 +1231,22 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           DEPENDS ../../test/Tools/warp-compiler-texture-${view}views.hlsl
           VERBATIM)
       endforeach()
+      foreach(numeric IN ITEMS uint sint float)
+        set(defines ${shape_defines})
+        if(numeric STREQUAL "sint")
+          list(APPEND defines -DSIGNED_INTEGER=1)
+        elseif(numeric STREQUAL "float")
+          list(APPEND defines -DFLOATING_IMAGE=1)
+        endif()
+        set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${numeric}-texture-uav-view-compute.dxil")
+        add_custom_command(OUTPUT "${fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+            -Fo "${fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-uav-views.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-texture-uav-views.hlsl
+          VERBATIM)
+        list(APPEND WARP_DXIL_MAPPED_DIMENSION_UAV_FIXTURES "${fixture}")
+      endforeach()
     endforeach()
     foreach(shape IN ITEMS cube cube-array)
       set(shape_defines -DCUBE=1)
@@ -1315,6 +1332,26 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           COMMAND warp-compiler-harness "--${mode}narrow-texture-uav-views"
             "${fixture}" "${format}" "typeless")
         string(APPEND FEME_WARP_TYPELESS_UAV_GATES "    \"${gate}\",\n")
+        set(numeric uint)
+        if(format MATCHES "^sint")
+          set(numeric sint)
+        elseif(format MATCHES "^(float|unorm)")
+          set(numeric float)
+        endif()
+        foreach(shape IN ITEMS 1d 1d-array 2d 3d)
+          foreach(storage IN ITEMS typed typeless)
+            set(storage_args "")
+            if(storage STREQUAL "typeless")
+              set(storage_args typeless)
+            endif()
+            set(gate "os-routed-warp-compiler-${gate_mode}${storage}-${shape}-${format}-texture-uav-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}narrow-texture-uav-views"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${numeric}-texture-uav-view-compute.dxil"
+                "${format}" "${shape}" ${storage_args})
+            string(APPEND FEME_WARP_DIMENSION_FORMAT_UAV_GATES "    \"${gate}\",\n")
+          endforeach()
+        endforeach()
       endforeach()
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}single-layer-texture-views
         COMMAND warp-compiler-harness "--${mode}single-layer-texture-views"
@@ -1421,6 +1458,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       VERBATIM)
     add_custom_target(warp-owned-dxil-fixture
       DEPENDS ${WARP_DXIL_TYPED_FIXTURES} ${WARP_DXIL_DIMENSION_FIXTURES}
+        ${WARP_DXIL_MAPPED_DIMENSION_UAV_FIXTURES}
         ${WARP_DXIL_IMAGE_ATOMIC_FIXTURES}
         "${WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE}"
         "${WARP_DXIL_SIGNED_TEXTURE_UAV_VIEW_FIXTURE}"

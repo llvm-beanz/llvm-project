@@ -3149,6 +3149,21 @@ HRESULT exerciseTextureViews(
     }
     return Texel;
   };
+  std::array<UINT, 4> ExtraTexel{};
+  UINT ExtraValue = Normalized            ? 1
+                    : ComponentBytes == 1 ? (Signed ? 127 : 255)
+                                          : 777;
+  if (Normalized)
+    ExtraTexel.fill(255);
+  else if (Half)
+    ExtraTexel.fill(0x6212);
+  else if (Floating) {
+    float Value = 777;
+    UINT Bits;
+    std::memcpy(&Bits, &Value, sizeof(Bits));
+    ExtraTexel.fill(Bits);
+  } else
+    ExtraTexel.fill(ExtraValue);
   UINT TextureStride = Cube ? 65536 : 16384, UploadBytes = 2 * TextureStride,
        SeedOffset = UploadBytes - 512;
   UINT SubresourceCount = CubeArray              ? 36
@@ -3348,12 +3363,10 @@ HRESULT exerciseTextureViews(
                     Thread * TexelBytes,
                 Texel);
       if (Volume) {
-        Texel.fill(777);
-        std::memcpy(ExpectedReadback.data() + Layout.Offset +
-                        3 * Layout.Footprint.RowPitch *
-                            Layout.Footprint.Height +
-                        Thread * TexelBytes,
-                    Texel.data(), sizeof(Texel));
+        PackTexel(ExpectedReadback.data() + Layout.Offset +
+                      3 * Layout.Footprint.RowPitch * Layout.Footprint.Height +
+                      Thread * TexelBytes,
+                  ExtraTexel);
       }
     }
   D3D12_RANGE NoRead{0, 0}, Full{0, ReadbackBytes}, UploadRange{0, UploadBytes};
@@ -3830,11 +3843,13 @@ HRESULT exerciseTextureViews(
           Expected[1 + Thread * 8 + C] =
               (Null && !Index) || (SingleLayer && !ScalarView && Thread >= 2)
                   ? 0
-                  : Texel[C] + (Volume ? 777 : 0);
+                  : Texel[C] + (Volume ? (C < Components ? ExtraValue
+                                          : C == 3       ? 1
+                                                         : 0)
+                                       : 0);
         if (Components < 4)
-          Expected[1 + Thread * 8 + 3] = Null && !Index ? 0
-                                         : Floating     ? 512
-                                                        : 2;
+          Expected[1 + Thread * 8 + 3] =
+              Null && !Index ? 0 : (Floating ? 512 : 2) + (Volume ? 1 : 0);
       } else if (Cube && !FloatSamples) {
         UINT FirstFace =
             (CubeArray ? 6 + (Thread / 4) * 6 : 0) + 2 * (Thread % 3);
@@ -5731,9 +5746,10 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
   bool TypelessTextureUAVViews =
-      Argc == 5 && !std::wcscmp(Argv[4], L"typeless");
+      (Argc == 5 && !std::wcscmp(Argv[4], L"typeless")) ||
+      (Argc == 6 && !std::wcscmp(Argv[5], L"typeless"));
   bool NarrowTextureUAVViews =
-      (Argc == 4 || TypelessTextureUAVViews) &&
+      (Argc == 4 || Argc == 5 || TypelessTextureUAVViews) &&
       (std::wcscmp(Argv[1], L"--narrow-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-narrow-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-narrow-texture-uav-views") == 0 ||
@@ -5823,15 +5839,21 @@ int wmain(int Argc, wchar_t **Argv) {
       {L"cube", TextureViewDimension::TextureCube, false},
       {L"cube-array", TextureViewDimension::TextureCubeArray, false},
       {L"2d", TextureViewDimension::Texture2D, false}};
-  if (NarrowSamplerViews && Argc >= 5) {
+  if ((NarrowSamplerViews && Argc >= 5) ||
+      (NarrowTextureUAVViews &&
+       ((Argc == 5 && !TypelessTextureUAVViews) || Argc == 6))) {
     bool Found = false;
     for (const auto &Shape : Shapes)
-      if (!Shape.SingleLayer && !std::wcscmp(Argv[4], Shape.Name)) {
+      if (!Shape.SingleLayer &&
+          (!NarrowTextureUAVViews ||
+           (Shape.Dimension != TextureViewDimension::TextureCube &&
+            Shape.Dimension != TextureViewDimension::TextureCubeArray)) &&
+          !std::wcscmp(Argv[4], Shape.Name)) {
         TextureDimension = Shape.Dimension;
         Found = true;
       }
     if (!Found) {
-      report("Unsupported narrow sampler dimension", E_INVALIDARG);
+      report("Unsupported narrow texture dimension", E_INVALIDARG);
       return 2;
     }
   }

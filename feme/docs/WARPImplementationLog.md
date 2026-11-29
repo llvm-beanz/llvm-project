@@ -840,6 +840,33 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Mapped typed/typeless UAV dimensional execution
+
+Eight hundred additional owned/reference normal/held controls execute all
+25 mapped typed UAV formats on typed and typeless 1D, 1D-array, 2D and 3D
+storage. The shader chooses signed/float/UINT texel type independently of
+dimension, fixing the former dimensional UINT-only declarations. Twelve
+numeric/dimensional original-DXIL variants are explicit native dependencies;
+compiler fixtures cover signed and floating dimensional lowering.
+
+The volume oracle now packs extra writes at actual texel size and models
+UNORM/integer saturation and FP16/FP32 conversion. It preserves missing-channel
+defaults in extra reads. Floating extra reads are cast before unsigned
+accumulation, avoiding loss of integer result bits. Selected W origins and
+in-resource accesses beyond WSize retain exact expected physical bytes.
+Live views, nulls, dimensions, replay, held ownership and every subresource/
+padding/upload/output guard remain checked. No CPU decoder or ABI changes
+are needed.
+
+Validation: dimensional UAV **800/800**, original-DXIL compiler fixture
+**1/1**, full FeMe **4441** passed / **15** skipped / **10** unsupported,
+callbacks **65/65**, complete native/coexistence **2265/2265**, with verified
+FeMe Vulkan identity. Profile **v64** verifies **2229** unique registered required
+OS gates and **21** native fixtures. Bridge **10** / artifact **15**, WARP KMD
+and null complete product FL are unchanged. Broader typeless sampling,
+optional/BC/depth/stencil/plane/MSAA formats and general W2 contracts remain
+open.
+
 #### Native typeless typed-UAV format execution
 
 One hundred additional owned/reference normal/held controls execute 2D-array

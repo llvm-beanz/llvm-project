@@ -2,6 +2,7 @@
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// clang-format off
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.dxil -o %t.o
@@ -17,24 +18,45 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.1d.dxil -o %t.1d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSCALAR_VIEW=1 -Fo %t.2d.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.2d.dxil -o %t.2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.float-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-1d.dxil -o %t.float-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DONE_DIMENSION=1 -Fo %t.float-1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-1d-array.dxil -o %t.float-1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DSCALAR_VIEW=1 -Fo %t.float-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-2d.dxil -o %t.float-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DVOLUME=1 -Fo %t.float-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-3d.dxil -o %t.float-3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.signed-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.signed-1d.dxil -o %t.signed-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DONE_DIMENSION=1 -Fo %t.signed-1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.signed-1d-array.dxil -o %t.signed-1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DSCALAR_VIEW=1 -Fo %t.signed-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.signed-2d.dxil -o %t.signed-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DVOLUME=1 -Fo %t.signed-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.signed-3d.dxil -o %t.signed-3d.o
 // Standalone owned/reference gates check selected writes and every subresource.
+// clang-format on
+
+#ifdef FLOATING_IMAGE
+#define IMAGE_TYPE float4
+#elif defined(SIGNED_INTEGER)
+#define IMAGE_TYPE int4
+#else
+#define IMAGE_TYPE uint4
+#endif
 
 #ifdef VOLUME
-RWTexture3D<uint4> input[2] : register(u3, space7);
+RWTexture3D<IMAGE_TYPE> input[2] : register(u3, space7);
 #elif defined(ONE_DIMENSION)
 #ifdef SCALAR_VIEW
-RWTexture1D<uint4> input[2] : register(u3, space7);
+RWTexture1D<IMAGE_TYPE> input[2] : register(u3, space7);
 #else
-RWTexture1DArray<uint4> input[2] : register(u3, space7);
+RWTexture1DArray<IMAGE_TYPE> input[2] : register(u3, space7);
 #endif
 #elif defined(SCALAR_VIEW)
-RWTexture2D<uint4> input[2] : register(u3, space7);
-#elif defined(FLOATING_IMAGE)
-RWTexture2DArray<float4> input[2] : register(u3, space7);
-#elif defined(SIGNED_INTEGER)
-RWTexture2DArray<int4> input[2] : register(u3, space7);
+RWTexture2D<IMAGE_TYPE> input[2] : register(u3, space7);
 #else
-RWTexture2DArray<uint4> input[2] : register(u3, space7);
+RWTexture2DArray<IMAGE_TYPE> input[2] : register(u3, space7);
 #endif
 RWByteAddressBuffer output : register(u0);
 
@@ -82,7 +104,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
 #ifdef VOLUME
   input[index][uint3(id.x, 0, 2)] = uint4(777, 777, 777, 777);
-  value += input[index][uint3(id.x, 0, 2)];
+  value += uint4(input[index][uint3(id.x, 0, 2)]);
 #endif
   output.Store4(4 + id.x * 32, value);
   output.Store4(20 + id.x * 32, uint4(width, height, layers, 1));

@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v63
+implementation log and v64
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2201,8 +2201,22 @@ reference normal/held 2D-array controls execute typed UAV loads/stores for all
 format; upload/readback footprints exercise family-compatible bit copies.
 Saturation, FP32/FP16/UNORM conversion, missing/OOB default channels versus null
 zeros, selected mips/layers and all subresource/padding/upload/output guards
-reuse the independent existing workload. Other-dimensional native typeless
-execution and the remaining BC/depth/stencil/plane/MSAA matrix remain open.
+reuse the independent existing workload. Broader native typeless sampling
+and the remaining BC/depth/stencil/plane/MSAA matrix remain open.
+
+Eight hundred additional owned/reference normal/held controls execute all
+25 mapped typed UAV formats on typed and typeless 1D, 1D-array, 2D and 3D
+storage. The shader selects its numeric texel type independently of dimension;
+signed/float dimensional declarations no longer inherit the UINT fallback.
+Extra volume writes use actual format saturation/conversion and physical texel
+sizes, preserving guards for narrow formats. The independent oracle includes
+missing-channel defaults in extra reads and casts floating extra reads before
+unsigned accumulation, preserving exact integer result bits. Selected W origins,
+in-resource access beyond WSize, live descriptors, nulls, dimensions, fresh replay,
+held lifetime and all upload/readback/subresource guards remain checked.
+Original-DXIL numeric/dimensional variants are explicit native dependencies and
+compiler fixtures. No runtime or ABI changes are needed. Remaining sampler/
+optional-format/plane/MSAA and general W2 contracts stay open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
