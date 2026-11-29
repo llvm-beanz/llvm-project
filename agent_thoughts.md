@@ -138910,3 +138910,35 @@ payload/atomic and sampling/format matrices, reserved/shared/residency behavior,
 complete barriers, indirect/removal and remaining query classes. The separate
 stock ARM64 maximum-stride reference JIT limitation remains explicit. Refresh
 the compiler package after this thoughts commit to establish final provenance.
+
+# W2 shared scalar 2D texture atomics
+
+Original DXIL texture atomic operations previously remained unraised despite
+the shared image runtime already implementing their masked scalar helpers.
+The compiler now reconstructs writable non-ROV scalar-i32 plain-2D pointers
+and lowers admitted atomicrmw/cmpxchg users through those existing helpers.
+A separate pointer worklist avoids deleting the next instruction underneath
+the ordinary early-increment lowering walk. Compare-exchange retains only
+the original-value result; unsupported success-flag users remain rejected.
+
+Signed and unsigned original-DXIL fixtures check every operation's previous
+value, successful and failed compare operations, final storage, OOB and null
+results, all image/output padding guards, and three fresh retained-pipeline
+replays after the original shader/pipeline wrappers are destroyed. Atomic-only
+legacy texture handles need scalar-width evidence, but applying that inference
+to buffers regressed the existing typed-buffer IR shape. The inference is now
+texture-only, and the unchanged typed-buffer regression passes.
+
+Whole-file formatting also wrapped the new HLSL RUN line and merged its
+FileCheck directive. The directive block is protected, the formatted fixture
+was rerun, and the process lesson is recorded in feme/.instructions.md.
+Validation passes all twelve selected compiler/typed-buffer fixtures and the
+required full check-feme suite: 4438 passed, 15 skipped, 10 unsupported, with
+FeMe CPU Vulkan Device/vendor0x10000 confirmed in the launching shell.
+The implementation commit is 2132b03ab428.
+
+W2 remains open. Continue immediately with owned/reference stock-D3D12 scalar
+2D texture atomic controls, selected live views, complete subresource guards,
+fresh replay and held recording lifetime; then the remaining dimensional,
+payload, sampling, binding, residency, barrier, indirect and query matrices.
+No bridge/artifact ABI, KMD or Vulkan advertisement was changed in this slice.
