@@ -140350,3 +140350,49 @@ subresources, plus removal/residency/shared/reserved resources, general roots/
 unbounded declarations, optional/depth/stencil/plane/MSAA views, full sampling
 and atomic payload/query/indirect contracts. No driver installation, vendor
 implementation copying or milestone/conformance closure occurred.
+
+# W2 pending nonshader data-access guards
+
+Implementation f384f83d7f05 adds checked nonempty command data spans to live
+split pairing. Metadata preparation is not a data access: rejecting every
+descriptor or the entire texture would break inactive descriptors and
+independent mip/layer use. Copies, atomic primary elements, predicates, query
+resolves, immediate writes and executed indirect reads now opt into precise
+buffer/physical-subresource overlap checks under the transition lock. Matching
+partial ends restore only their own spans. Empty spans remain legal.
+
+GPUVA has no logical resource identity. Preserve the largest live logical
+metadata extent, but require at least one permitted logical alias covering
+the complete actual access. A pending larger alias must not shadow an allowed
+smaller alias, and implicit allocation backing must not supply permission.
+Indirect maximum extent validation remains metadata-only; read the count,
+clamp, then check actual argument data outside the optional count-buffer
+branch. Zero executed records do not read argument data.
+
+Initial builds exposed SDK depth integral promotion and a callback-only unused
+parameter. Corrected both before running rebuilt fixtures; no stale binaries
+were accepted. Diff review caught the optional-count placement mistake before
+successful validation. Existing fixtures exercise pending metadata/empty/data,
+disjoint mip/layer access, partial ends and logical GPUVA alias eligibility.
+
+Callbacks65/65, compiler/DDI3/3 and focused native216/216 pass. Full check-feme
+passes4443 with15 skipped/10 unsupported in219.67 seconds. Full native/
+coexistence passes5129/5129 in328.09 seconds. Both broad phases confirm FeMe
+CPU Vulkan Device/vendor0x10000. Profile82 audits5093 unique registered OS
+gates/21 native fixture sources/5129 total tests; bridge10/artifact15, WARP KMD,
+product FL null and Vulkan advertisements remain unchanged. CTS is absent.
+
+The preceding notes HEAD b8dc7fb2b26da53ba2ed9784dba6ef8e06dd10d1 was rebuilt
+main-first, then packaged, with anchored exact provenance and matching SHA256
+C00533905E905083A7C144B801682003BADD417CB70FC5563EA16DDCF9B9ECB2.
+Its20 repeated split/atomic-copy controls pass. Refresh main compiler, then
+native package after this EOF-only notes commit, compare hashes, require exact
+final HEAD provenance and repeat the216 affected command controls.
+
+W2 remains open. Next address pending shader materialization/dynamic accesses
+without rejecting inactive descriptors or unrelated physical subresources,
+and ordinary state history/promotion/decay at the correct submission boundary.
+Continue removal/residency/shared/reserved resources, general roots/unbounded
+declarations, optional/depth/stencil/plane/MSAA views, full sampling and atomic
+payload/query/indirect acceptance. No vendor implementation copying, driver/
+system DLL/registry/signing changes or milestone/conformance closure occurred.
