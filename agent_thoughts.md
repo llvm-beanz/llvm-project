@@ -139561,3 +139561,37 @@ depth slices and use the corresponding independent oracle. Keep W2 open for
 remaining sampler operations/formats, typeless/BC/depth/plane/MSAA resources,
 general roots/volatility, barriers, queries and residency rather than closing
 it from this finite subset.
+
+# W2 native filterable sampler dimensional execution
+
+Implementation commite235648505c6 extends the same dynamic/static sampler
+workload to scalar1D, array1D, scalar2D and3D for seven mapped filterable
+formats and sRGB. The256 new owned/reference normal/held gates preserve
+original-DXIL scalar/array resource identities, dimension queries, selected
+mips/layers/depth and retained execution. Shared decoder/filter/border helpers
+already handle these dimensions; no new resource representation or ABI is
+needed.
+
+Half upload seeds now include physical volume Z. Previously only array Layer
+affected half seeds, making distinct volume depth slices identical. The
+independent oracle retains the physically selected slice rather than adopting
+the old upload pattern. Volume coordinates use exact depth texel centers;
+existing fractional horizontal filtering still checks independent quarter/
+three-quarter weights. All source/output guards, live descriptor copies,
+null replacement and fresh replay remain checked.
+
+Validation: new dimensional256/256, compiler/image/sampler8/8, full FeMe4441
+passed/15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence
+1173/1173. Both broad Vulkan shells confirmed FeMe CPU Vulkan Device/
+vendor0x10000. Profile60 verifies1137 unique registered OS gates/21 native
+fixtures. Invalid shape selection rejects explicitly with exit2. Formatting
+is idempotent; bridge10/artifact15, WARP KMD and null complete product FL are
+unchanged.
+
+Refresh the exact-HEAD package/hash and repeat focused controls after this
+separate notes commit. Next extend mapped-format sampling to cube/cube-array:
+reuse the existing six-face coordinates and independent face oracle, preserve
+float results/default channels and derive FP16 physical face identity rather
+than assuming array layer equals thread/2. Remaining operations/filter/address
+modes, typeless/BC/depth/plane/MSAA resources, general roots/volatility and
+state/query/residency contracts keep W2 open.
