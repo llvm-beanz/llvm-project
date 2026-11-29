@@ -626,6 +626,23 @@ TEST(RootBindingPlanTest, ValidatesResourceClassesFromCanonicalHandleTypes) {
   }
 }
 
+TEST(RootBindingPlanTest, CapturesRootBufferElementAlignment) {
+  LLVMContext C;
+  auto *I32 = Type::getInt32Ty(C);
+  for (unsigned Stride : {20u, 32u, 2048u}) {
+    Module M("root-stride", C);
+    auto *F = makeShaderFunction(M, "main");
+    auto *Element =
+        StructType::get(C, {ArrayType::get(I32, Stride / 4)}, false);
+    auto *Ty = TargetExtType::get(C, "dx.RawBuffer", {Element}, {0, 0});
+    addBinding(M, *F, Ty);
+    auto Requirements = getShaderBindingRequirements(*F);
+    ASSERT_TRUE(bool(Requirements));
+    ASSERT_EQ(Requirements->size(), 1u);
+    EXPECT_EQ(Requirements->front().RootBufferAlignment, Stride);
+  }
+}
+
 TEST(RootBindingPlanTest, RootDescriptorsRequireRawOrStructuredBuffers) {
   LLVMContext C;
   auto *I8 = Type::getInt8Ty(C);

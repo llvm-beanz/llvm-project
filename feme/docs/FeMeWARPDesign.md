@@ -1943,10 +1943,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v54
+implementation log and v55
 inventory.
 
-The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
+The current private compiler boundary is bridge 10/artifact ABI 14. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -1955,6 +1955,18 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+
+Captured reachable root-buffer requirements also retain structured element
+byte strides from the original module's data layout. No LLVM types or context
+are borrowed by compiled shader/pipeline wrappers. A private bridge validation
+entry point checks every matching declaration before direct recording and at
+direct/indirect execution: CBVs require 256-byte alignment, raw SRV/UAVs four
+bytes, and structured SRV/UAVs their declared stride. This includes non-power-
+of-two strides; aligning an offset relative to an allocation is insufficient.
+Null clearing remains valid. Owned/reference original-DXIL SRV/UAV controls at
+strides 20, 32 and 2048 preserve full source records/padding and output guards
+through replay and held definition teardown. The full root volatility matrix
+remains open.
 
 Native BEGIN_ONLY/END_ONLY transition barriers reuse checked resource and
 subresource ownership. CPU storage has stable layouts and serial command

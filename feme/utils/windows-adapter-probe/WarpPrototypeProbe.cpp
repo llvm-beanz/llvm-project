@@ -100,6 +100,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCompilerRevision",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpGetComputeBindingRequirement",
+    "FeMeWarpValidateComputeRootBufferAddress",
     "FeMeWarpValidateComputeRootSignature",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
@@ -2358,7 +2359,8 @@ enum class IndirectRootMode { Constants, CBV, SRV, UAV };
 
 HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                   D3D12_SHADER_BYTECODE Shader, bool Ordered,
-                                  bool Reference, IndirectRootMode Mode) {
+                                  bool Reference, IndirectRootMode Mode,
+                                  UINT StructuredStride) {
   bool RootBuffers = Mode != IndirectRootMode::Constants;
   D3D12_ROOT_PARAMETER1 Parameters[3]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
@@ -2406,10 +2408,12 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                                      IID_PPV_ARGS(&Pipeline)));
   if (FAILED(Result))
     return Result;
-  constexpr UINT Bytes = 256, ArgumentBytes = 128, MaxUploadBytes = 1280,
+  constexpr UINT Bytes = 256, ArgumentBytes = 128, MaxUploadBytes = 16384,
                  ArgumentUploadOffset = 256, ArgumentOffset = 16,
                  ArgumentStride = 32, WordBytes = sizeof(UINT32);
-  UINT UploadBytes = RootBuffers ? MaxUploadBytes : 512;
+  UINT UploadBytes = StructuredStride ? MaxUploadBytes
+                     : RootBuffers    ? 1280
+                                      : 512;
   UINT ReadbackBytes = Bytes + (RootBuffers ? UploadBytes : 0);
   UINT RawOffset = Mode == IndirectRootMode::CBV ? 0 : 4;
   D3D12_RESOURCE_DESC Desc{};
@@ -2505,6 +2509,16 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
     else
       List->SetComputeRootUnorderedAccessView(2, Address);
   };
+  UINT FirstDataOffset = 512 + RawOffset;
+  UINT DirectDataOffset = 1024 + RawOffset;
+  if (StructuredStride) {
+    UINT64 Base = RootData->GetGPUVirtualAddress();
+    FirstDataOffset = static_cast<UINT>(
+        ((Base + 1024 + StructuredStride - 1) / StructuredStride) *
+            StructuredStride -
+        Base);
+    DirectDataOffset = FirstDataOffset + 3 * StructuredStride;
+  }
   D3D12_RESOURCE_STATES RootState =
       Mode == IndirectRootMode::CBV
           ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
@@ -2593,7 +2607,7 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
       List->ExecuteIndirect(Signature.Get(), 3, Arguments.Get(), ArgumentOffset,
                             Arguments.Get(), 4);
       if (RootBuffers)
-        SetDataRoot(RootData->GetGPUVirtualAddress() + 1024 + RawOffset);
+        SetDataRoot(RootData->GetGPUVirtualAddress() + DirectDataOffset);
       List->Dispatch(1, 1, 1);
       Transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                  D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -2619,7 +2633,9 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
         Seed[Base + 3] = I == 0 ? 1 : I == 1 ? 2 : 0;
         Seed[Base + 4] = Seed[Base + 5] = 1;
         if (RootBuffers) {
-          UINT DataOffset = 512 + I * 256 + RawOffset;
+          UINT DataOffset = StructuredStride
+                                ? FirstDataOffset + I * StructuredStride
+                                : 512 + I * 256 + RawOffset;
           UINT64 Address = RootData->GetGPUVirtualAddress() + DataOffset;
           Seed[Base] = Seed[Base + 2];
           std::memcpy(Seed.data() + Base + 1, &Address, sizeof(Address));
@@ -2631,7 +2647,7 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
         }
       }
       if (RootBuffers) {
-        UINT DirectWord = (1024 + RawOffset) / WordBytes;
+        UINT DirectWord = DirectDataOffset / WordBytes;
         Seed[DirectWord] = 7 + Iteration;
         Seed[DirectWord + 1] = Seed[DirectWord + 2] = 0;
         Seed[DirectWord + 3] = 11;
@@ -2752,8 +2768,8 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
               "and held lifetime PASS (held=%u)\n",
               Ordered);
   if (RootBuffers)
-    std::printf("Indirect root buffer descriptor PASS (mode=%u)\n",
-                static_cast<UINT>(Mode));
+    std::printf("Indirect root buffer descriptor PASS (mode=%u stride=%u)\n",
+                static_cast<UINT>(Mode), StructuredStride);
   return S_OK;
 }
 
@@ -5788,7 +5804,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-indirect-constants") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-indirect-constants") == 0);
   IndirectRootMode IndirectMode = IndirectRootMode::Constants;
-  if (Argc == 3) {
+  UINT StructuredRootStride = 0;
+  if (Argc == 3 || Argc == 4) {
     const wchar_t *Prefixes[] = {L"--", L"--ordered-", L"--reference-",
                                  L"--reference-ordered-"};
     struct RootOption {
@@ -5801,8 +5818,18 @@ int wmain(int Argc, wchar_t **Argv) {
     for (const auto *Prefix : Prefixes)
       for (const auto &Option : Options) {
         std::wstring Selector =
-            std::wstring(Prefix) + L"indirect-root-" + Option.Name;
+            std::wstring(Prefix) +
+            (Argc == 4 ? L"indirect-structured-root-" : L"indirect-root-") +
+            Option.Name;
         if (Selector == Argv[1]) {
+          if (Argc == 4) {
+            StructuredRootStride = std::wcscmp(Argv[3], L"20") == 0     ? 20
+                                   : std::wcscmp(Argv[3], L"32") == 0   ? 32
+                                   : std::wcscmp(Argv[3], L"2048") == 0 ? 2048
+                                                                        : 0;
+            if (!StructuredRootStride || Option.Mode == IndirectRootMode::CBV)
+              continue;
+          }
           IndirectConstants = true;
           IndirectMode = Option.Mode;
         }
@@ -6195,8 +6222,9 @@ int wmain(int Argc, wchar_t **Argv) {
     Result =
         exerciseAtomicCopies(Device.Get(), AtomicType, OrderedAtomicCopies);
   if (SUCCEEDED(Result) && IndirectConstants)
-    Result = exerciseIndirectConstants(
-        Device.Get(), DXIL, OrderedIndirectConstants, Reference, IndirectMode);
+    Result = exerciseIndirectConstants(Device.Get(), DXIL,
+                                       OrderedIndirectConstants, Reference,
+                                       IndirectMode, StructuredRootStride);
   if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());

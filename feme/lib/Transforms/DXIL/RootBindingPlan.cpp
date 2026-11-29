@@ -432,6 +432,23 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
       Requirement.Register = Values[1];
       Requirement.Count = Values[2];
       Requirement.IsRawBuffer = isa<llvm::dxil::RawBufferExtType>(Ty);
+      if (Class == ResourceClass::CBuffer)
+        Requirement.RootBufferAlignment = 256;
+      if (auto *Raw = dyn_cast<llvm::dxil::RawBufferExtType>(Ty)) {
+        Requirement.RootBufferAlignment = 4;
+        if (Raw->isStructured()) {
+          Type *Element = Raw->getResourceType();
+          if (!Element->isSized())
+            return invalid("unsized structured root buffer element");
+          TypeSize Size =
+              F->getParent()->getDataLayout().getTypeStoreSize(Element);
+          if (Size.isScalable() || !Size.getFixedValue() ||
+              Size.getFixedValue() > UINT32_MAX)
+            return invalid("unsupported structured root buffer stride");
+          Requirement.RootBufferAlignment =
+              static_cast<uint32_t>(Size.getFixedValue());
+        }
+      }
       if (Class == ResourceClass::Sampler)
         Requirement.SamplerMode = Ty->getIntParameter(0);
       Requirements.push_back(std::move(Requirement));

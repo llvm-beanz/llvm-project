@@ -2670,6 +2670,11 @@ HRESULT prepareDispatch(CommandList *State,
     } else {
       void *Data = nullptr;
       UINT64 Size = 0;
+      Result = FeMeWarpValidateComputeRootBufferAddress(
+          State->Pipeline, Parameter.Namespace, Parameter.Space,
+          Parameter.Register, State->RootAddresses[I]);
+      if (FAILED(Result))
+        return Result;
       Result = feme::probe::getWarpBufferAddress(
           State->Owner, State->RootAddresses[I], Data, Size,
           Parameter.Namespace == 2);
@@ -3568,9 +3573,12 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
         return E_INVALIDARG;
       std::memcpy(&Address, Arguments + Binding.IndirectOffset,
                   sizeof(Address));
-      if (Address % (Buffer.Namespace == 3 ? 256 : 4))
-        return E_INVALIDARG;
     }
+    HRESULT Alignment = FeMeWarpValidateComputeRootBufferAddress(
+        Command->Pipeline, Buffer.Namespace, Buffer.Space, Buffer.Register,
+        Address);
+    if (FAILED(Alignment))
+      return Alignment;
     HRESULT Result = Buffers.address(Address, Buffer.Data, Buffer.SizeInBytes,
                                      Buffer.Namespace == 2);
     if (FAILED(Result))

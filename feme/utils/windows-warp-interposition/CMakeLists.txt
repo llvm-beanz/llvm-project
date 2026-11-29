@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 54)
+  set(FEME_WARP_PROFILE_VERSION 55)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -952,6 +952,37 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           COMMAND warp-compiler-harness "--${mode}indirect-root-${root_kind}"
             "${root_fixture}")
         string(APPEND FEME_WARP_INDIRECT_ROOT_GATES "    \"${gate}\",\n")
+      endforeach()
+    endforeach()
+    set(FEME_WARP_STRUCTURED_ROOT_GATES "")
+    foreach(root_kind IN ITEMS srv uav)
+      string(TOUPPER "${root_kind}" root_define)
+      foreach(stride IN ITEMS 20 32 2048)
+        set(root_fixture
+          "${WARP_COMPILER_OUTPUT_DIR}/owned-structured-root-${root_kind}-${stride}-compute.dxil")
+        add_custom_command(OUTPUT "${root_fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+            "-DINDIRECT_ROOT_${root_define}=1" "-DSTRUCTURED_STRIDE=${stride}"
+            -Fo "${root_fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-indirect-constants.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-indirect-constants.hlsl
+          VERBATIM)
+        add_custom_target(warp-structured-root-${root_kind}-${stride}-fixture
+          DEPENDS "${root_fixture}")
+        add_dependencies(warp-compiler-harness
+          warp-structured-root-${root_kind}-${stride}-fixture)
+        foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
+          set(gate_mode "owned-${mode}")
+          if(mode MATCHES "^reference")
+            set(gate_mode "${mode}")
+          endif()
+          set(gate "os-routed-warp-compiler-${gate_mode}indirect-structured-root-${root_kind}-${stride}")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness
+              "--${mode}indirect-structured-root-${root_kind}"
+              "${root_fixture}" "${stride}")
+          string(APPEND FEME_WARP_STRUCTURED_ROOT_GATES "    \"${gate}\",\n")
+        endforeach()
       endforeach()
     endforeach()
     set(WARP_DXIL_VIEW_FIXTURE

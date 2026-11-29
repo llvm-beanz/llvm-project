@@ -51,6 +51,7 @@ struct ShaderBindingRequirement {
   uint32_t Count = 0;
   uint32_t RequiredRootFlags = 0;
   bool IsRawBuffer = false;
+  uint32_t RootBufferAlignment = 0;
   std::optional<uint32_t> SamplerMode;
 };
 

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 9;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 10;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 inline constexpr std::uint32_t FeMeWarpMaxBindingCount = 256;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -205,6 +205,10 @@ FeMeWarpValidateComputeRootSignature(void *CompiledShader,
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetComputeBindingRequirement(void *CompiledShader, std::uint32_t Index,
                                      FeMeWarpBindingRequirement *Requirement);
+/// Check root GPUVA alignment against retained shader element strides.
+FEME_WARP_COMPILER_API std::int32_t FeMeWarpValidateComputeRootBufferAddress(
+    void *CompiledShader, std::uint32_t Namespace, std::uint32_t Space,
+    std::uint32_t Register, std::uint64_t Address);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyComputePipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained);

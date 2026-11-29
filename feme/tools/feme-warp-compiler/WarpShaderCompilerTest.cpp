@@ -36,7 +36,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   auto Compile = DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
-  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+  for (unsigned Version = 1; Version < FeMeWarpCompilerBridgeVersion;
+       ++Version) {
     auto OldInfo = Info;
     OldInfo.BridgeVersion = Version;
     if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
@@ -349,8 +350,41 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
   return Good;
 }
 
+static bool testRootStride(const std::vector<std::uint32_t> &Tokens,
+                           unsigned Namespace, unsigned Stride) {
+  void *Shader = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  HRESULT Result = FeMeWarpCreateComputePipeline(Shader, &Pipeline);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (FAILED(Result))
+    return false;
+  unsigned Register = Namespace == 1 ? 3 : 7;
+  UINT64 Address = UINT64{Stride} * 65536;
+  bool Good =
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               Address) == S_OK &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               Address + 4) == E_INVALIDARG &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               Address + 1) == E_INVALIDARG &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, Namespace, 0, Register,
+                                               0) == S_OK &&
+      FeMeWarpValidateComputeRootBufferAddress(nullptr, Namespace, 0, Register,
+                                               Address) == E_INVALIDARG &&
+      FeMeWarpValidateComputeRootBufferAddress(Pipeline, 4, 0, Register,
+                                               Address) == E_INVALIDARG;
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
 int main(int Argc, char **Argv) {
-  if (Argc < 2 || Argc > 3)
+  if (Argc < 2 ||
+      (Argc > 3 &&
+       !(Argc == 5 && std::strcmp(Argv[2], "--dxil-root-stride") == 0)))
     return 1;
   FILE *Input = nullptr;
   if (fopen_s(&Input, Argv[1], "rb") || !Input) {
@@ -367,7 +401,7 @@ int main(int Argc, char **Argv) {
     std::fprintf(stderr, "Cannot read shader fixture\n");
     return 1;
   }
-  bool DXIL = Argc == 3 && std::strncmp(Argv[2], "--dxil", 6) == 0;
+  bool DXIL = Argc >= 3 && std::strncmp(Argv[2], "--dxil", 6) == 0;
   if (DXIL) {
     llvm::StringRef Bytes(reinterpret_cast<const char *>(Tokens.data()),
                           Tokens.size() * sizeof(Tokens[0]));
@@ -393,6 +427,23 @@ int main(int Argc, char **Argv) {
       return 1;
     }
     Tokens = std::move(Program);
+  }
+  if (Argc == 5 && std::strcmp(Argv[2], "--dxil-root-stride") == 0) {
+    unsigned Namespace = std::strcmp(Argv[3], "srv") == 0   ? 1
+                         : std::strcmp(Argv[3], "uav") == 0 ? 2
+                                                            : 0;
+    unsigned Stride = std::strcmp(Argv[4], "20") == 0     ? 20
+                      : std::strcmp(Argv[4], "32") == 0   ? 32
+                      : std::strcmp(Argv[4], "2048") == 0 ? 2048
+                                                          : 0;
+    if (!Namespace || !Stride) {
+      std::fprintf(stderr, "Invalid root stride fixture arguments\n");
+      return 1;
+    }
+    bool Good = testRootStride(Tokens, Namespace, Stride);
+    std::printf("retained root buffer stride and GPUVA validation %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
   }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-full-image-range") == 0) {
     bool Good = testWarpCompilerFullImageRange(Tokens);

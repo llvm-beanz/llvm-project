@@ -716,6 +716,38 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
   return 0;
 }
 
+std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
+                                                      std::uint32_t Namespace,
+                                                      std::uint32_t Space,
+                                                      std::uint32_t Register,
+                                                      std::uint64_t Address) {
+  if (!Shader || Namespace < 1 || Namespace > 3) {
+    llvm::errs() << "FeMe WARP root buffer: invalid input\n";
+    return InvalidArgument;
+  }
+  auto *Object = static_cast<CompiledShader *>(Shader);
+  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
+      !Object->Bindings || Address % (Namespace == 3 ? 256 : 4)) {
+    llvm::errs() << "FeMe WARP root buffer: invalid stage or base alignment\n";
+    return InvalidArgument;
+  }
+  for (const auto &Binding : *Object->Bindings) {
+    if (static_cast<std::uint32_t>(Binding.Class) + 1 != Namespace ||
+        Binding.Space != Space || Register < Binding.Register ||
+        std::uint64_t{Register} >=
+            std::uint64_t{Binding.Register} + Binding.Count)
+      continue;
+    std::uint32_t Alignment = Binding.RootBufferAlignment;
+    if (!Alignment || (Namespace != 3 && (Alignment % 4 || Alignment > 2048)) ||
+        Address % Alignment) {
+      llvm::errs() << "FeMe WARP root buffer: incompatible element stride or "
+                      "GPUVA alignment\n";
+      return InvalidArgument;
+    }
+  }
+  return 0;
+}
+
 void FeMeWarpDestroyComputePipeline(void *Pipeline) {
   delete static_cast<CompiledShader *>(Pipeline);
 }

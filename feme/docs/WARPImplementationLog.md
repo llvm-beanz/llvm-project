@@ -840,6 +840,45 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Retained structured-root GPUVA alignment
+
+Shader binding capture owns structured element byte strides from the original
+module's data layout. Unsized, scalable, empty and overflowing element layouts
+are explicit errors. Private compiler bridge **10** adds a retained shader/
+pipeline address-validation entry point without exposing LLVM types or changing
+artifact ABI **14**. Direct recording and direct/indirect execution validate
+every matching declaration: CBV alignment256, raw SRV/UAV alignment4, and
+structured SRV/UAV alignment equal to the declared stride. Null clearing remains
+valid; unsupported structured root strides fail explicitly.
+
+Twenty-four new owned/reference original-DXIL normal/held controls execute
+structured SRV/UAV roots at strides **20**, **32** and **2048**. Record addresses
+are aligned absolutely, not relative to their allocation; four separated records
+retain all payload padding and guard bytes. Mixed partial constants, packed
+GPUVAs, optional counts, zero groups, inherited bindings and explicit direct
+rebinding reuse the previous indirect controls. Fresh upload contents are written
+after recording and change on replay. Held owned execution releases signature,
+root, pipeline, list and allocator definitions before completion. The simple
+maximum-stride root reads also pass stock WARP, independently of the previously
+isolated maximum-stride append/consume JIT failure.
+
+Shared unit coverage captures actual structured layouts. Compiler fixtures retain
+pipelines after destroying their shaders and reject four-byte-but-not-stride-
+aligned addresses, unaligned bytes, invalid namespaces and null objects.
+Initial native provenance failures correctly identified the missing new export
+in the probe's exact compiler list; the list was updated without weakening
+count or non-forwarding checks.
+
+Validation: root binding units **28/28**, compiler **4/4**, indirect controls
+**40/40**, full FeMe **4440** passed / **15** skipped / **10** unsupported,
+callbacks **65/65**, complete native/coexistence **837/837**, with confirmed
+FeMe CPU Vulkan Device/vendor0x10000. Profile **v55** verifies **801** unique
+registered required OS gates and **21** native fixtures. Bridge **10** /
+artifact **14**, product FL null; no WARP KMD or advertisement changes.
+General root volatility/unbounded binding, the remaining resource/sampling/
+atomic/residency matrices, complete state/barrier validation, removal wakeups
+and other query classes keep W2 open.
+
 #### Native indirect root buffer arguments
 
 Native signatures admit root CBV/SRV/UAV arguments mixed with partial constants
