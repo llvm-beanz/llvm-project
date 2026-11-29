@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v81 inventory
+The generated v82 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -460,7 +460,13 @@ entry. Unmatched ends, duplicate begins and conflicting normal transitions
 report explicit errors. Same-list and cross-submission original-DXIL controls
 retain source/output guards, live descriptors, replay and held recording
 lifetime; replayed end-only lists receive fresh matching begins.
-Ordinary state history, promotion/decay, pending GPU-access validation and
+Recorded copies/atomic primary elements, predication, query resolves,
+immediate writes and executed indirect argument/count reads now check
+nonempty data spans against pending buffer or physical texture mip/layer
+splits. Disjoint subresources, empty spans and metadata queries remain legal.
+Indirect maximum bounds remain metadata-validated before count-limited data
+access; GPUVAs retain logical-alias bounds without borrowing backing memory.
+Ordinary state history, promotion/decay, precise pending shader-access checks and
 removal acceptance remain open; split pairing alone does not close W2(d).
 
 The shared compiler/runtime and Windows bridge now support checked structured

@@ -3652,8 +3652,9 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       Predicated = false;
       if (Command->Predicate.Resource.pDrvPrivate) {
         void *Data = nullptr;
-        Result = Access.range(Command->Predicate.Resource,
-                              Command->Predicate.Offset, sizeof(UINT64), Data);
+        Result =
+            Access.range(Command->Predicate.Resource, Command->Predicate.Offset,
+                         sizeof(UINT64), Data, false, true);
         if (FAILED(Result))
           continue;
         UINT64 Value = 0;
@@ -3680,7 +3681,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         Result = Access.range(Command->Destination.BaseAddress.UMD.hResource,
                               Command->Destination.BaseAddress.UMD.Offset,
                               UINT64(Command->QueryCount) * Data->resultSize(),
-                              Destination);
+                              Destination, false, true);
       if (FAILED(Result))
         continue;
       AcquireSRWLockExclusive(&Data->Lock);
@@ -3755,7 +3756,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
       void *Data = nullptr;
       UINT64 Size = 0;
-      Result = Access.address(Command->ImmediateAddress, Data, Size);
+      Result = Access.address(Command->ImmediateAddress, Data, Size, false,
+                              sizeof(UINT32));
       if (SUCCEEDED(Result) && Size < sizeof(UINT32))
         Result = E_INVALIDARG;
       if (SUCCEEDED(Result)) {
@@ -3788,7 +3790,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
           void *Data = nullptr;
           Result = Access.range(Command->CountBuffer.BaseAddress.UMD.hResource,
                                 Command->CountBuffer.BaseAddress.UMD.Offset,
-                                sizeof(UINT), Data);
+                                sizeof(UINT), Data, false, true);
           if (SUCCEEDED(Result)) {
             UINT Requested = 0;
             std::memcpy(&Requested, Data, sizeof(Requested));
@@ -3796,6 +3798,11 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
               Count = Requested;
           }
         }
+        if (SUCCEEDED(Result) && Count)
+          Result = Access.range(
+              Command->ArgumentBuffer.BaseAddress.UMD.hResource,
+              Command->ArgumentBuffer.BaseAddress.UMD.Offset,
+              UINT64(Count) * Command->ByteStride, Arguments, false, true);
       }
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
         const char *Argument = Arguments
@@ -3841,7 +3848,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         UINT64(Command->CopySlices - 1) * Command->DestinationSlicePitch +
             UINT64(Command->CopyRows - 1) * Command->DestinationRowPitch +
             Command->Bytes,
-        Destination);
+        Destination, true);
     if (SUCCEEDED(Result))
       Result = Access.resourceRange(
           Command->Source.BaseAddress.UMD.hResource,
@@ -3849,7 +3856,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
           UINT64(Command->CopySlices - 1) * Command->SourceSlicePitch +
               UINT64(Command->CopyRows - 1) * Command->SourceRowPitch +
               Command->Bytes,
-          Source);
+          Source, true);
     if (SUCCEEDED(Result)) {
       if (Command->Type == RecordedCommand::Kind::AtomicCopy) {
         if (reinterpret_cast<UINT_PTR>(Source) % Command->Bytes ||

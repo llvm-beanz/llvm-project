@@ -45,7 +45,8 @@ void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table);
 class WarpBufferAccess {
   WarpDeviceState *Owner;
   HRESULT storageRange(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
-                       void *&Data, bool UnorderedAccess, bool BufferOnly);
+                       void *&Data, bool UnorderedAccess, bool BufferOnly,
+                       bool DataAccess);
 
 public:
   explicit WarpBufferAccess(WarpDeviceState *Owner);
@@ -53,10 +54,12 @@ public:
   WarpBufferAccess(const WarpBufferAccess &) = delete;
   WarpBufferAccess &operator=(const WarpBufferAccess &) = delete;
   HRESULT range(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
-                void *&Data, bool UnorderedAccess = false);
+                void *&Data, bool UnorderedAccess = false,
+                bool DataAccess = false);
   /// Resolve copy storage without admitting textures as shader buffers.
+  /// Nonempty data accesses reject overlap with pending split transitions.
   HRESULT resourceRange(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
-                        void *&Data);
+                        void *&Data, bool DataAccess = false);
   /// Translate D3D mip/array indexing into owned physical subresource metadata.
   HRESULT subresource(
       D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
@@ -85,7 +88,7 @@ public:
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> &Layouts);
 #endif
   HRESULT address(UINT64 Address, void *&Data, UINT64 &Size,
-                  bool UnorderedAccess = false);
+                  bool UnorderedAccess = false, UINT64 AccessSize = 0);
 };
 
 /// Borrow a checked, persistently locked buffer extent for CPU commands.

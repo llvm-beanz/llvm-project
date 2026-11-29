@@ -840,6 +840,43 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native pending nonshader data-access guards
+
+Recorded copies/atomic primary elements, predicates, query resolves, immediate
+writes and executed indirect argument/count reads now validate their nonempty
+data spans against pending splits. Physical texture mip/layer overlaps reuse
+the existing shared layout calculation; metadata queries, empty spans and
+disjoint subresources remain legal. Matching partial ends restore only their
+own spans. Shared transition locks protect pending metadata.
+
+GPUVA metadata retains the largest eligible live logical extent. Actual data
+requires a permitted logical alias covering the complete requested span; a
+pending larger alias cannot shadow an allowed smaller alias, and implicit
+placement backing cannot supply permission. Indirect maximum bounds remain
+metadata-checked before the count-buffer read and actual clamped argument
+access, including the no-count-buffer path. Zero executed records do not read
+the argument buffer.
+
+Existing heap fixtures cover pending metadata/data/empty distinctions,
+disjoint mip/layer access, partial-end restoration and pending GPUVA aliases.
+Initial builds caught SDK depth integer promotion and a callback-only unused
+parameter; both were corrected before executing rebuilt binaries. Review
+also caught and corrected argument checking inside the optional count-buffer
+branch rather than after it.
+
+Validation: callbacks **65/65**, compiler/DDI **3/3**, focused native
+**216/216**, full FeMe **4443** passed / **15** skipped / **10** unsupported
+in 219.67 seconds, and full native/coexistence **5129/5129** in 328.09
+seconds. Both broad phases confirm FeMe ICD identity. Profile **v82** audits
+**5093** unique registered OS gates / **21** native fixtures. Bridge **10** /
+artifact **15**, the existing WARP KMD, product FL null and Vulkan
+advertisements remain unchanged. CTS remains absent.
+
+This scope covers recorded nonshader data commands, not shader descriptor
+materialization or dynamic shader accesses. Ordinary state history,
+promotion/decay, pending shader checks, removal and broader W2 acceptance
+remain open.
+
 #### Native live split pairing and retained barrier descriptions
 
 Complete transition/UAV/ranged barrier descriptions now survive recording and

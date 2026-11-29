@@ -253,6 +253,13 @@ struct ResourceState {
   std::unique_ptr<PendingTransition[]> PendingTransitions{};
 };
 
+UINT subresourceCount(const ResourceState &Resource) {
+  return Resource.Desc.MipLevels *
+         (Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D
+              ? 1
+              : Resource.Desc.DepthOrArraySize);
+}
+
 WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
   return static_cast<WarpDeviceState *>(Device.pDrvPrivate);
 }
@@ -326,10 +333,7 @@ applyTransition(ResourceState &Resource,
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY)
     return E_INVALIDARG;
-  UINT Layers = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D
-                    ? 1
-                    : Resource.Desc.DepthOrArraySize;
-  UINT Count = Resource.Desc.MipLevels * Layers;
+  UINT Count = subresourceCount(Resource);
   bool All = Transition.Subresource == std::numeric_limits<UINT>::max();
   UINT First = All ? 0 : Transition.Subresource;
   UINT End = All ? Count : First + 1;
@@ -357,6 +361,49 @@ applyTransition(ResourceState &Resource,
         Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
         Transition.StateBefore, Transition.StateAfter};
   return S_OK;
+}
+
+HRESULT validateDataAccess(ResourceState &Resource, UINT64 Offset,
+                           UINT64 Size) {
+  if (!Size)
+    return S_OK;
+  HRESULT Result = S_OK;
+  AcquireSRWLockShared(&Resource.TransitionLock);
+  if (Resource.PendingTransitions) {
+    for (UINT I = 0, Count = subresourceCount(Resource); I < Count; ++I) {
+      if (!Resource.PendingTransitions[I].Active)
+        continue;
+      if (Resource.Desc.ResourceType == D3D12DDI_RT_BUFFER) {
+        Result = E_INVALIDARG;
+        break;
+      }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      bool Is3D = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
+      UINT Mip = I % Resource.Desc.MipLevels;
+      UINT Layer = I / Resource.Desc.MipLevels;
+      const auto &MipLayout = Resource.Geometry.Mips[Mip];
+      auto Layout = feme::image::computeSubresourceLayout(
+          Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip,
+          Layer);
+      UINT Depth =
+          Is3D ? std::max(1u,
+                          static_cast<UINT>(Resource.Desc.DepthOrArraySize) >>
+                              Mip)
+               : 1;
+      UINT64 End = Layout.Offset + MipLayout.SlicePitch * Depth;
+      if (Offset < End && Layout.Offset < Offset + Size) {
+        Result = E_INVALIDARG;
+        break;
+      }
+#else
+      (void)Offset;
+      Result = E_NOTIMPL;
+      break;
+#endif
+    }
+  }
+  ReleaseSRWLockShared(&Resource.TransitionLock);
+  return Result;
 }
 
 HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
@@ -1084,20 +1131,22 @@ WarpBufferAccess::~WarpBufferAccess() {
 }
 
 HRESULT WarpBufferAccess::range(D3D12DDI_HRESOURCE Resource, UINT64 Offset,
-                                UINT64 Size, void *&Data,
-                                bool UnorderedAccess) {
-  return storageRange(Resource, Offset, Size, Data, UnorderedAccess, true);
+                                UINT64 Size, void *&Data, bool UnorderedAccess,
+                                bool DataAccess) {
+  return storageRange(Resource, Offset, Size, Data, UnorderedAccess, true,
+                      DataAccess);
 }
 
 HRESULT WarpBufferAccess::resourceRange(D3D12DDI_HRESOURCE Resource,
-                                        UINT64 Offset, UINT64 Size,
-                                        void *&Data) {
-  return storageRange(Resource, Offset, Size, Data, false, false);
+                                        UINT64 Offset, UINT64 Size, void *&Data,
+                                        bool DataAccess) {
+  return storageRange(Resource, Offset, Size, Data, false, false, DataAccess);
 }
 
 HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
                                        UINT64 Offset, UINT64 Size, void *&Data,
-                                       bool UnorderedAccess, bool BufferOnly) {
+                                       bool UnorderedAccess, bool BufferOnly,
+                                       bool DataAccess) {
   Data = nullptr;
   if (!Owner || !Resource.pDrvPrivate)
     return E_INVALIDARG;
@@ -1112,6 +1161,11 @@ HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
         (UnorderedAccess &&
          !(Buffer->Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
+    if (DataAccess) {
+      HRESULT Result = validateDataAccess(*Buffer, Offset, Size);
+      if (FAILED(Result))
+        return Result;
+    }
     Data = static_cast<unsigned char *>(Buffer->Heap->Memory) + Buffer->Offset +
            Offset;
     return S_OK;
@@ -1418,31 +1472,47 @@ HRESULT WarpBufferAccess::imageView(
 #endif
 
 HRESULT WarpBufferAccess::address(UINT64 Address, void *&Data, UINT64 &Size,
-                                  bool UnorderedAccess) {
+                                  bool UnorderedAccess, UINT64 AccessSize) {
   Data = nullptr;
   Size = 0;
   if (!Owner || !Address)
     return E_INVALIDARG;
+  auto ExtentAtAddress = [&](const ResourceState &Buffer) -> UINT64 {
+    UINT64 Base = reinterpret_cast<UINT64>(Buffer.Heap->Memory) + Buffer.Offset;
+    if (Buffer.Desc.ResourceType != D3D12DDI_RT_BUFFER ||
+        Buffer.PlacementBacking || !Buffer.Heap->Locked || !Base ||
+        Address < Base || Address - Base >= Buffer.Desc.Width)
+      return 0;
+    if (UnorderedAccess &&
+        !(Buffer.Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+      return 0;
+    return Buffer.Desc.Width - (Address - Base);
+  };
   for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList); Buffer;
        Buffer = Buffer->Next) {
-    UINT64 Base =
-        reinterpret_cast<UINT64>(Buffer->Heap->Memory) + Buffer->Offset;
-    if (Buffer->Desc.ResourceType != D3D12DDI_RT_BUFFER ||
-        Buffer->PlacementBacking || !Buffer->Heap->Locked || !Base ||
-        Address < Base || Address - Base >= Buffer->Desc.Width)
-      continue;
-    if (UnorderedAccess &&
-        !(Buffer->Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
-      continue;
     // A root GPUVA has no resource identity. Bound overlapping aliases by the
     // largest live logical extent, never by the implicit backing allocation.
-    UINT64 Extent = Buffer->Desc.Width - (Address - Base);
-    if (Extent > Size) {
-      Data = reinterpret_cast<void *>(Address);
-      Size = Extent;
+    Size = std::max(Size, ExtentAtAddress(*Buffer));
+  }
+  if (Size && AccessSize <= Size) {
+    Data = reinterpret_cast<void *>(Address);
+    if (!AccessSize)
+      return S_OK;
+    // Any eligible logical alias may supply the complete requested data span.
+    for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList);
+         Buffer; Buffer = Buffer->Next) {
+      UINT64 Extent = ExtentAtAddress(*Buffer);
+      if (Extent >= AccessSize) {
+        HRESULT Result = validateDataAccess(
+            *Buffer, Buffer->Desc.Width - Extent, AccessSize);
+        if (SUCCEEDED(Result))
+          return Result;
+      }
     }
   }
-  return Data ? S_OK : E_INVALIDARG;
+  Data = nullptr;
+  Size = 0;
+  return E_INVALIDARG;
 }
 
 HRESULT getWarpBufferRange(WarpDeviceState *Owner, D3D12DDI_HRESOURCE Resource,

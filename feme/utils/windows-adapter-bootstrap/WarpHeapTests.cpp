@@ -254,6 +254,25 @@ bool splitTransitions(Fixture &F, UINT Count) {
           Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == E_INVALIDARG &&
           Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) == E_INVALIDARG,
       "pending splits reject duplicate and ordinary transitions");
+  void *Metadata = nullptr, *Data = nullptr;
+  Valid &= check(
+      Access.resourceRange(F.Resource, 0, sizeof(UINT), Metadata) == S_OK &&
+          Access.resourceRange(F.Resource, 0, sizeof(UINT), Data, true) ==
+              E_INVALIDARG &&
+          !Data && Access.resourceRange(F.Resource, 0, 0, Data, true) == S_OK,
+      "pending resources allow metadata and empty spans but reject data "
+      "access");
+  if (F.ResourceArgs.ResourceType == D3D12DDI_RT_BUFFER) {
+    UINT64 Address = reinterpret_cast<UINT64>(Metadata), Size = 0;
+    Valid &= check(
+        Access.range(F.Resource, 0, sizeof(UINT), Data, false, true) ==
+                E_INVALIDARG &&
+            !Data &&
+            Access.address(Address, Data, Size, false, sizeof(UINT)) ==
+                E_INVALIDARG &&
+            !Data && !Size && Access.address(Address, Data, Size) == S_OK,
+        "pending buffer data and GPUVA access preserve metadata-only queries");
+  }
   Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
   Valid &=
       check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
@@ -268,6 +287,11 @@ bool splitTransitions(Fixture &F, UINT Count) {
     Transition.Subresource = 1;
     Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) == S_OK,
                    "independent subresources may transition during a split");
+    D3D12DDI_SUBRESOURCE_INFO Info{};
+    Valid &= check(Access.subresource(F.Resource, 1, Info) == S_OK &&
+                       Access.resourceRange(F.Resource, Info.Offset,
+                                            sizeof(UINT), Data, true) == S_OK,
+                   "pending mip/layer splits allow disjoint data access");
     Transition.Subresource = std::numeric_limits<UINT>::max();
     Valid &=
         check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
@@ -285,6 +309,10 @@ bool splitTransitions(Fixture &F, UINT Count) {
   Transition.Subresource = 0;
   Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
                  "individual ends may complete whole-resource split begins");
+  Valid &= check(
+      Access.resourceRange(F.Resource, 0, sizeof(UINT), Data, true) == S_OK,
+      "partial split ends restore their own data span despite other pending "
+      "mips");
   if (Count > 1) {
     Transition.Subresource = std::numeric_limits<UINT>::max();
     Valid &=
@@ -303,6 +331,9 @@ bool splitTransitions(Fixture &F, UINT Count) {
                 Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
                 Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
             "completed splits allow fresh transitions with checked flags");
+  Valid &= check(
+      Access.resourceRange(F.Resource, 0, sizeof(UINT), Data, true) == S_OK,
+      "matching split ends restore data access");
   return Valid;
 }
 
@@ -748,6 +779,41 @@ bool placement() {
                          Bytes == 8193,
                      "larger live aliases extend GPUVA bounds");
       if (AliasCreated) {
+        {
+          feme::probe::WarpBufferAccess Access(&F.State);
+          D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+          Transition.hResource = Alias;
+          Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+          Valid &=
+              check(Access.executeTransition(
+                        Transition,
+                        D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
+                        Access.address(Address, Data, Bytes, true,
+                                       sizeof(UINT)) == S_OK &&
+                        Bytes == 8193 &&
+                        Access.address(Address + 4097, Data, Bytes, true,
+                                       sizeof(UINT)) == E_INVALIDARG &&
+                        !Data && !Bytes,
+                    "GPUVA data uses a covering live alias, not a pending "
+                    "larger alias");
+          Transition.hResource = Placed;
+          Valid &= check(
+              Access.executeTransition(
+                  Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
+                      S_OK &&
+                  Access.address(Address, Data, Bytes, true, sizeof(UINT)) ==
+                      E_INVALIDARG &&
+                  !Data && !Bytes &&
+                  Access.executeTransition(
+                      Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) ==
+                      S_OK,
+              "pending logical aliases cannot borrow the implicit backing");
+          Transition.hResource = Alias;
+          Valid &= check(
+              Access.executeTransition(
+                  Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+              "restore the larger alias after pending GPUVA checks");
+        }
         F.Table.pfnDestroyHeapAndResource(F.Device, {}, Alias);
         Valid &= check(feme::probe::getWarpBufferAddress(
                            &F.State, Address, Data, Bytes, true) == S_OK &&

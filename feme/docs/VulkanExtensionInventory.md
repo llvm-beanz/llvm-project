@@ -1,5 +1,15 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native pending nonshader data-access checks leave Vulkan behavior and extension
+advertisements unchanged. Callbacks65/65, compiler/DDI3/3, focused native216/216,
+full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence5129/5129 pass
+with confirmed FeMe ICD identity. v82 audits5093 unique registered OS gates/
+21 fixtures. Bridge10/artifact15, WARP KMD and product FL null remain unchanged.
+Metadata, empty/disjoint spans and permitted covering GPUVA aliases remain
+legal. CTS remains absent; pending shader materialization/dynamic accesses,
+ordinary state history/promotion/decay, removal and broader W2 acceptance
+remain open.
+
 Native retained barrier descriptions and live split pairing leave Vulkan
 behavior and extension advertisements unchanged. Callbacks65/65, compiler/
 DDI3/3, same-list/cross-submission split controls8/8, full FeMe4443 (15 skipped,

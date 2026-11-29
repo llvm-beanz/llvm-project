@@ -1,5 +1,18 @@
 # Vulkan CTS status
 
+## Native WARP pending data-access regression scope, not CTS
+
+Recorded nonshader commands now reject nonempty data spans overlapping pending
+buffer/physical texture subresource splits. Metadata, empty/disjoint spans,
+permitted covering GPUVA aliases and zero executed indirect records remain
+legal. Callbacks65/65, compiler/DDI3/3, focused native216/216, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with
+confirmed FeMe ICD identity. v82 audits5093 unique registered OS gates/
+21 fixtures. Vulkan advertisements, bridge10/artifact15, WARP KMD and product
+FL null remain unchanged. CTS remains absent. Pending shader materialization/
+dynamic accesses, ordinary state history/promotion/decay, removal and broader
+W2 acceptance remain open.
+
 ## Native WARP split-pairing regression scope, not CTS
 
 Retained native barrier descriptions now support live per-subresource split

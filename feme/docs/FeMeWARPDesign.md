@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v81
+implementation log and v82
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2453,8 +2453,23 @@ Replaying a captured end-only list requires a fresh matching begin; the
 cross-submission probe records a new begin preamble rather than weakening
 pair validation. These semantics follow the public
 [split-barrier contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#split-barriers).
-Ordinary state history, promotion/decay, pending GPU-access validation and
-removal acceptance remain open.
+Recorded data commands now opt into pending-split checks before copying,
+atomically publishing primary elements, reading predicates/indirect buffers,
+resolving queries or writing immediate values. Checks reuse the owned physical
+subresource layout calculation and reject only overlapping nonempty spans;
+independent mip/layers and metadata/empty-span queries remain available.
+Indirect argument maximum bounds remain metadata-validated, but the data
+check follows the actual count, so unexecuted records are not read.
+GPUVA metadata preserves the largest eligible logical extent. Since an
+address carries no resource identity, the complete requested data span must
+fit an eligible live logical alias that permits access; implicit backing
+allocations cannot satisfy it. Resource-handle checks stay alias-specific.
+
+Shader descriptor materialization and dynamic shader accesses are not yet
+checked against pending transitions. Treating descriptor preparation itself
+as data access would incorrectly reject legal inactive bindings. Precise
+shader-access validation, ordinary state history, promotion/decay and removal
+acceptance remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
