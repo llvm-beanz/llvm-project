@@ -3122,7 +3122,13 @@ HRESULT exerciseTextureViews(
                       Dimension == TextureViewDimension::Texture1DArray;
   bool ScalarView = Dimension == TextureViewDimension::Texture1D ||
                     Dimension == TextureViewDimension::Texture2D;
-  bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool BC1 =
+      Narrow == DXGI_FORMAT_BC1_UNORM || Narrow == DXGI_FORMAT_BC1_UNORM_SRGB;
+  if (BC1 && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
+    return report("Unsupported compressed sampler fixture dimension",
+                  E_INVALIDARG);
+  bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+              Narrow == DXGI_FORMAT_BC1_UNORM_SRGB;
   bool FloatSamples = Sampling && !Comparison && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -3236,7 +3242,8 @@ HRESULT exerciseTextureViews(
                                                  : 6;
   UINT Threads = Cube ? 8 : 4;
   UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
-  UINT OutputOffset = TextureUAV ? UploadBytes : 0;
+  bool CheckTextureStorage = TextureUAV || BC1;
+  UINT OutputOffset = CheckTextureStorage ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
   std::vector<UINT> Seed(Words, 42);
   auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Size,
@@ -3339,6 +3346,10 @@ HRESULT exerciseTextureViews(
     case DXGI_FORMAT_R32G32B32A32_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R32G32B32A32_TYPELESS;
       break;
+    case DXGI_FORMAT_BC1_UNORM:
+    case DXGI_FORMAT_BC1_UNORM_SRGB:
+      TextureDesc.Format = DXGI_FORMAT_BC1_TYPELESS;
+      break;
     default:
       return report("Unsupported typeless texture format", E_INVALIDARG);
     }
@@ -3368,6 +3379,21 @@ HRESULT exerciseTextureViews(
       if (Typeless)
         Layout.Footprint.Format = Narrow;
       UINT Mip = Subresource % 2, Layer = Subresource / 2;
+      if (BC1) {
+        const unsigned char Low[] = {0x81, 0x00}, High[] = {0xef, 0x7b};
+        const auto *Endpoint = (I + Mip + Layer) & 1 ? High : Low;
+        for (UINT Y = 0; Y < Layout.Footprint.Height / 4; ++Y)
+          for (UINT X = 0; X < Layout.Footprint.Width / 4; ++X) {
+            UINT64 Offset =
+                Layout.Offset + UINT64(Y) * Layout.Footprint.RowPitch + X * 8;
+            if (Offset > SeedOffset || 8 > SeedOffset - Offset)
+              return report("BC sampler block overlaps output seed", E_FAIL);
+            unsigned char Block[] = {Endpoint[0], Endpoint[1], 0xff, 0xff,
+                                     0x44,        0xee,        0x44, 0xee};
+            std::memcpy(Data.data() + Offset, Block, sizeof(Block));
+          }
+        continue;
+      }
       for (UINT Z = 0; Z < Layout.Footprint.Depth; ++Z)
         for (UINT Y = 0; Y < Layout.Footprint.Height; ++Y)
           for (UINT X = 0; X < Layout.Footprint.Width; ++X) {
@@ -3407,7 +3433,7 @@ HRESULT exerciseTextureViews(
     }
   }
   std::vector<unsigned char> ReadbackSeed(ReadbackBytes, 0xa5);
-  if (TextureUAV)
+  if (CheckTextureStorage)
     std::copy(Data.begin(), Data.end(), ReadbackSeed.begin());
   std::memcpy(ReadbackSeed.data() + OutputOffset, Seed.data(), Bytes);
   auto ExpectedReadback = ReadbackSeed;
@@ -3648,7 +3674,7 @@ HRESULT exerciseTextureViews(
         if (FloatSamples)
           for (auto &Color : Sampler.BorderColor)
             Color /= 8;
-        if (FloatSamples && Half) {
+        if (FloatSamples && (Half || BC1)) {
           constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
           std::copy(HalfBorder.begin(), HalfBorder.end(), Sampler.BorderColor);
         }
@@ -3775,10 +3801,12 @@ HRESULT exerciseTextureViews(
     List->SetDescriptorHeaps(2, Heaps);
   }
   List->Dispatch(1, 1, 1);
-  if (TextureUAV) {
+  if (CheckTextureStorage) {
     for (UINT I = 0; I < 2; ++I) {
       Barrier.Transition.pResource = Textures[I].Get();
-      Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+      Barrier.Transition.StateBefore =
+          TextureUAV ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
       Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
       List->ResourceBarrier(1, &Barrier);
       for (UINT Subresource = 0; Subresource < SubresourceCount;
@@ -3968,6 +3996,21 @@ HRESULT exerciseTextureViews(
         constexpr std::array<double, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C) {
           auto Decode = [&](UINT Texel) {
+            if (BC1) {
+              if (C == 3)
+                return 1.0;
+              UINT Offset = Texel - (Index * 1000 + 100);
+              UINT PhysicalSlice = Offset / 40, X = Offset % 40;
+              bool High = (Index + 1 + PhysicalSlice) & 1;
+              const UINT LowEndpoint[] = {0, 16, 8};
+              const UINT HighEndpoint[] = {123, 125, 123};
+              double Encoded = X & 1  ? 1.0
+                               : High ? HighEndpoint[C] / 255.0
+                                      : LowEndpoint[C] / 255.0;
+              return !SRGB || Encoded <= 0.04045
+                         ? (!SRGB ? Encoded : Encoded / 12.92)
+                         : std::pow((Encoded + 0.055) / 1.055, 2.4);
+            }
             if (C >= Components)
               return C == 3 ? 1.0 : 0.0;
             if (Normalized) {
@@ -3994,7 +4037,7 @@ HRESULT exerciseTextureViews(
             LinearBorder = C == 3 ? 1.0 : 0.0;
           else if (Narrow == DXGI_FORMAT_R8G8B8A8_UNORM)
             LinearBorder = std::nearbyint(LinearBorder * 255) / 255;
-          else if (Half && !StaticSampling) {
+          else if ((Half || BC1) && !StaticSampling) {
             constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
             LinearBorder = HalfBorder[C];
           }
@@ -4066,7 +4109,7 @@ HRESULT exerciseTextureViews(
         if (Actual[I] != Expected[I])
           std::printf("Texture-view replay %u word %u: actual=%u expected=%u\n",
                       Repeat, I, Actual[I], Expected[I]);
-      if (TextureUAV) {
+      if (CheckTextureStorage) {
         const auto *ActualBytes = static_cast<const unsigned char *>(Memory);
         for (UINT I = 0; I < UploadBytes; ++I)
           if (ActualBytes[I] != ExpectedReadback[I]) {
@@ -5901,6 +5944,10 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat = Format.Format;
     if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"srgb"))
       NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc1"))
+      NarrowFormat = DXGI_FORMAT_BC1_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc1-srgb"))
+      NarrowFormat = DXGI_FORMAT_BC1_UNORM_SRGB;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
@@ -5912,7 +5959,9 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_R16G16B16A16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R8_UNORM &&
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM &&
-        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
+        NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC1_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC1_UNORM_SRGB) {
       report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
@@ -6822,9 +6871,11 @@ int wmain(int Argc, wchar_t **Argv) {
               : 6;
       UINT TextureCopiesExpected =
           2 * TextureSubresources + 1 +
-          (TextureAtomics    ? 4 * TextureSubresources + 2
-           : TextureUAVViews ? 2 * TextureSubresources + 1
-                             : 1) *
+          (TextureAtomics ? 4 * TextureSubresources + 2
+           : TextureUAVViews || NarrowFormat == DXGI_FORMAT_BC1_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC1_UNORM_SRGB
+               ? 2 * TextureSubresources + 1
+               : 1) *
               (OrderedTextureViews ? 1 : 3);
       UINT TimestampCopiesExpected =
           (PredicateSnapshots     ? (NotEqualSnapshot ? 4u : 3u)

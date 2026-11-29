@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC1 typed/typeless sampled views
+
+Native BC1 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching typeless
+storage. Typeless shader formats, typed-resource reinterpretation, other BC
+shader formats, compressed cube/1D/3D views, buffers and UAVs remain rejected.
+Existing shared dispatch materialization handles the live compressed descriptors
+without new decoders or ABI fields.
+
+Sixty-four owned/reference dynamic/static normal/held controls reuse the
+original-DXIL sampler workload. Independently encoded RGB565 endpoints and block
+bytes cover selected logical 4x2 tail mips, point/linear filtering, sRGB transfer
+before filtering, linear alpha and original FP32 custom/opaque-black borders.
+Every source subresource is copied back after sampling, preserving exact blocks
+and all physical footprint/readback/upload/output guards. Live post-record
+descriptor copies, dimensions, null replacement, replay and held recording/
+CPU-heap teardown pass. DDI fixtures check null BC1 views and untouched rejected
+compressed dimension/UAV descriptors. An initial independent seed encoded the
+wrong green endpoint; correcting its RGB565 bytes, not relaxing the expected
+numeric values, made stock and owned controls agree.
+
+Validation: focused native BC1 **64/64**, callbacks **65/65**, complete native/
+coexistence **2825/2825**, clean full FeMe **4442** passed / **15** skipped /
+**10** unsupported. The first full FeMe run terminated with an abruptly
+terminated worker pool and no identified failing test; the complete unchanged
+rerun passed. The interruption is not counted as a completed regression and is
+recorded in `.instructions.md`. Broad shells verified FeMe Vulkan identity.
+Profile **v68** verifies **2789** unique registered OS gates / **21** native
+fixtures. Bridge **10** / artifact **15**, existing WARP KMD and null complete
+product FL are unchanged. Native BC2-BC7, cube views, transparency sampling and
+remaining W2 contracts stay open.
+
 #### Shared BC sampled-image materialization
 
 The private compiler admits all fourteen DXGI BC1-BC7 sampled formats through

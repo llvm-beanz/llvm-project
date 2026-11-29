@@ -196,12 +196,21 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   Core.pfnCheckResourceAllocationInfo(
       Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == E_INVALIDARG;
-  Good &= feme::probe::warpTextureCopyFormatsCompatible(
-              DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
-          !feme::probe::warpTextureCopyFormatsCompatible(
-              DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC4_UNORM) &&
-          !feme::probe::warpTextureViewFormatCompatible(
-              DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM);
+  Good &=
+      feme::probe::warpTextureCopyFormatsCompatible(
+          DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
+      !feme::probe::warpTextureCopyFormatsCompatible(DXGI_FORMAT_BC1_UNORM,
+                                                     DXGI_FORMAT_BC4_UNORM) &&
+      feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_BC1_TYPELESS,
+                                                   DXGI_FORMAT_BC1_UNORM) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
+      !feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB) &&
+      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_BC1_TYPELESS,
+                                                    DXGI_FORMAT_BC4_UNORM) &&
+      !feme::probe::warpTextureViewFormatCompatible(DXGI_FORMAT_BC1_TYPELESS,
+                                                    DXGI_FORMAT_BC1_TYPELESS);
   Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12DDI_TL_UNDEFINED;
@@ -2005,6 +2014,24 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     TextureView.Tex2D.MipLevels = 1;
     TextureView.Tex2D.ArraySize = 2;
+    for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB}) {
+      auto Compressed = TextureView;
+      Compressed.Format = Format;
+      LastError = S_OK;
+      Core.pfnCreateShaderResourceView(Device, &Compressed, Third);
+      Good &= LastError == S_OK;
+      std::memcpy(Before.data(), reinterpret_cast<void *>(Third.ptr), Stride);
+      for (auto Dimension : {D3D12DDI_RD_TEXTURE1D, D3D12DDI_RD_TEXTURE3D,
+                             D3D12DDI_RD_TEXTURECUBE}) {
+        auto Invalid = Compressed;
+        Invalid.ResourceDimension = Dimension;
+        LastError = S_OK;
+        Core.pfnCreateShaderResourceView(Device, &Invalid, Third);
+        Good &= LastError == E_INVALIDARG &&
+                std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),
+                            Stride) == 0;
+      }
+    }
     LastError = S_OK;
     Core.pfnCreateShaderResourceView(Device, &TextureView, Third);
     Good &= LastError == S_OK;
@@ -2044,6 +2071,16 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Core.pfnCreateUnorderedAccessView(Device, &TextureUAV, Fourth);
     Good &= LastError == S_OK;
+    std::memcpy(Before.data(), reinterpret_cast<void *>(Fourth.ptr), Stride);
+    for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB}) {
+      auto Invalid = TextureUAV;
+      Invalid.Format = Format;
+      LastError = S_OK;
+      Core.pfnCreateUnorderedAccessView(Device, &Invalid, Fourth);
+      Good &= LastError == E_INVALIDARG &&
+              std::memcmp(Before.data(), reinterpret_cast<void *>(Fourth.ptr),
+                          Stride) == 0;
+    }
     std::memcpy(Before.data(), reinterpret_cast<void *>(Fourth.ptr), Stride);
     for (UINT Case = 0; Case < 6; ++Case) {
       auto Invalid = TextureUAV;

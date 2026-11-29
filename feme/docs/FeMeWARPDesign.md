@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v67
+implementation log and v68
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2270,9 +2270,21 @@ sRGB conversion before filtering, null replacement, complete output/source
 guards and concurrent retained pipelines. Short block pitches, undersized
 spans, multi-block extents with insufficient pitches and 3D/UAV/buffer bindings
 reject before writes. A shared image fixture covers independently tagged blocks
-in padded mips/array layers and clips right/bottom tails down to 1x1. Native BC
-shader views and broader compressed sampling proof remain open; no ABI changes
-are required.
+in padded mips/array layers and clips right/bottom tails down to 1x1. No ABI
+changes are required.
+
+Native BC1 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching typeless
+storage. Other native compressed formats and cube views remain rejected, as do
+compressed buffers/UAVs. Sixty-four owned/reference dynamic/static normal/held
+controls reuse the original-DXIL sampler workload with selected logical 4x2 tail
+mips, independently encoded RGB565 endpoints and point/linear filtering. Stock
+WARP confirms original FP32 custom-border precision, opaque-black static borders,
+sRGB-before-filtering and linear alpha without relaxed numeric tolerances.
+After dispatch, complete source texture subresources are copied back; exact
+block bytes, footprint padding, output and upload guards remain unchanged.
+Live post-record descriptor copies, null replacement, dimensions, replay and
+held recording/CPU-heap teardown are retained. Native BC2-BC7, cube views,
+transparency sampling and broader compressed sampling remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

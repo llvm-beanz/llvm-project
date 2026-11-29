@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v67 inventory
+The generated v68 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -325,8 +325,17 @@ storage. Block pitches/spans validate before decoding; logical tails clip to
 actual texel extents, and original border-channel masks are retained. Borrowed
 original-DXIL tests cover point/linear filtering, loads, clamp/wrap/custom border,
 sRGB before filtering, transparency/alpha, signed/default channels, HDR, nulls, guards and
-concurrent retained pipelines. Native compressed shader views/sampling remain
-open; the decoder path does not admit compressed buffers or UAVs.
+concurrent retained pipelines. The decoder path does not admit compressed
+buffers or UAVs.
+
+Sixty-four owned/reference dynamic/static normal/held controls additionally
+sample BC1 UNORM/sRGB typed and typeless scalar/array 2D SRVs. Selected logical
+4x2 tail mips preserve independent RGB565 endpoints, sRGB-before-filtering,
+linear alpha and FP32 custom/opaque-black borders. Live descriptor copies,
+nulls, dimensions, replay and held teardown pass; readback verifies every source
+subresource and physical footprint/upload/output guard. Native BC2-BC7 and cube
+views, transparency sampling and the broader compressed operation/filter/address
+matrix remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

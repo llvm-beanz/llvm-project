@@ -188,7 +188,8 @@ UINT warpTextureBlockExtent(DXGI_FORMAT Format) {
 }
 
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
-  if (!warpFormatElementSize(View) && View != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+  if (!warpFormatElementSize(View) && View != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+      View != DXGI_FORMAT_BC1_UNORM && View != DXGI_FORMAT_BC1_UNORM_SRGB)
     return false;
   return Resource == View || (Resource == warpTextureFormatFamily(View));
 }
@@ -1105,6 +1106,8 @@ HRESULT WarpBufferAccess::imageView(
   Image.Namespace = UnorderedAccess ? 2 : 1;
   if (!Owner || !warpTextureViewFormatCompatible(View.Format, View.Format) ||
       (UnorderedAccess && View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
+      (warpTextureBlockExtent(View.Format) > 1 &&
+       (UnorderedAccess || View.ResourceDimension != D3D12DDI_RD_TEXTURE2D)) ||
       !FeMeWarpValidComponentMapping(View.Shader4ComponentMapping))
     return E_INVALIDARG;
   UINT FirstMip = 0, MipCount = 0, FirstLayer = 0, LayerCount = 1;
