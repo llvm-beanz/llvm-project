@@ -139873,3 +139873,38 @@ format-specific alpha/signed/default/HDR/sRGB oracles and complete source guards
 Native BC1 transparency/edge sampling and cube views still need proof. Broader
 filter/address/operation/plane/MSAA, general roots/volatility and complete state/
 query/residency/resource contracts remain genuine W2 acceptance work.
+
+# W2 native BC2/BC3 alpha sampling and WARP rounding
+
+Implementation1e95f10f00ad extends typed/typeless scalar/array2D SRVs to BC2/BC3
+UNORM/sRGB. Another128 dynamic/static owned/reference normal/held controls reuse
+live descriptors, selected4x2 tails, every source subresource and physical
+footprint/readback/upload/output guard, nulls, dimensions, replay and held
+recording teardown. Independent alpha encodings exercise BC2 explicit values
+and both BC3 seven-step and six-value interpolation. Compressed native BC4-BC7,
+cubes, buffers/UAVs and1D/3D remain rejected.
+
+Stock BC3 exposed a genuine decoder mismatch: the255-to0 ramp's code6 is73,
+not the shared Vulkan decoder's truncated72. The API-neutral BC3AlphaRounding
+policy now flows from Windows dispatch through shared materialization and block
+decoding. Windows opts into Nearest; Vulkan defaults remain Truncate. Borrowed
+Windows BC3 expectations now use the measured result without tolerance changes.
+Existing shared tests retain their truncation oracle and additionally check all
+eight selectors under nearest rounding in both interpolation modes. No decoder
+duplication or bridge/artifact/KMD change is needed. Reference source searches
+were confined to the user-authorized Direct3D checkout; no vendor code was copied.
+
+SharedBC23/23, compiler/DDI4/4, nativeBC1-BC3 192/192, callbacks65/65, full
+FeMe4442/15 skipped/10 unsupported and complete native/coexistence2953/2953
+pass. Profile69 verifies2917 unique registered OS gates/21 native fixtures,
+bridge10/artifact15 and unchanged WARP KMD. FeMe Vulkan identity was checked
+before broad shells. Complete product FL remains null. Diff-scoped formatting
+retains untouched CRLF source lines. Refresh exact HEAD compiler package/hash,
+smoke and repeat192 controls after this separate EOF-only notes commit.
+
+Next verify all BC1/BC2/BC3 color palette codes against stock, not only the
+endpoints used by current native coordinates. Color interpolation, BC1
+transparency/equal endpoints, cube/edge/addressing, BC4/BC5 signed interpolation,
+BC6/BC7 native formats and broader sampling remain open. Continue remaining
+plane/MSAA, roots/volatility and full state/query/residency/resource contracts
+instead of declaring W2 complete from the larger bounded gate count.
