@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v57
+implementation log and v58
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 14. Shader-info
@@ -2131,13 +2131,15 @@ point/linear wrap/clamp samples, null/OOB loads, changed source bytes and
 replayed bindings. Every pitched source and output guard remains intact.
 Native texture allocation and exact-format pitched copies now use texture byte
 geometry independently of typed-buffer admission. sRGB resource UAV flags and
-UAV descriptions are rejected before materialization. Four owned/reference
-2D-array sampler controls reuse selected mip/layer views, post-record descriptor
-copies, point/linear clamp/border sampling, nulls, replay and held recording
+UAV descriptions are rejected before materialization. Eight owned/reference
+2D-array dynamic/static sampler controls reuse selected mip/layer views,
+post-record descriptor copies, point/linear clamp/border sampling, nulls, replay
+and held recording
 lifetime. Independent transfer-function oracles verify RGB filtering and linear
-alpha; legal fractional border colors are already linear, not sRGB-encoded.
+alpha; legal fractional border colors and static opaque-black alpha are already
+linear, not sRGB-encoded.
 Samples use 1e-6 absolute tolerance while dimensions, source/output padding and
-guards stay byte-exact. Static samplers, typeless views, other dimensions/formats
+guards stay byte-exact. Typeless views, other dimensions/formats
 and the complete sampling matrix remain open; the product FL is unchanged.
 
 Compute pipeline validation reads the root-owned blob through the existing

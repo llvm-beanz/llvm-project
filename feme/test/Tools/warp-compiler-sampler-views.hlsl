@@ -18,6 +18,8 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-comparison.dxil -o %t.static-comparison.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -Fo %t.srgb.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.srgb.dxil -o %t.srgb.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-srgb.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-srgb.dxil -o %t.static-srgb.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 

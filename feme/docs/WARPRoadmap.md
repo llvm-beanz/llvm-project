@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v57 inventory
+The generated v58 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -253,11 +253,11 @@ integer conversion while matching Direct3D's narrow-store contract.
 The private compiler bridge additionally executes borrowed RGBA8 sRGB SRVs
 through the shared image decoder, including point/linear sampling, linear alpha,
 null/OOB loads and checked pitched layouts. Native texture storage, exact-format
-pitched copies and live selected mip/layer views now execute four owned/reference
-2D-array sampler controls, including legal linear border colors, nulls, replay,
+pitched copies and live selected mip/layer views now execute eight owned/reference
+2D-array dynamic/static sampler controls, including legal linear border colors,
+opaque-black alpha, nulls, replay,
 output/upload guards and held recording lifetime. Texture geometry is separate
-from typed-buffer admission; sRGB typed buffers and UAVs stay rejected. Static
-samplers, typeless reinterpretation, other dimensions/formats and the full
+from typed-buffer admission; sRGB typed buffers and UAVs stay rejected. Typeless reinterpretation, other dimensions/formats and the full
 sampling matrix remain open. The complete product feature level is unchanged.
 
 The shared compiler/runtime and Windows bridge now support checked structured

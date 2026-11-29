@@ -3833,11 +3833,13 @@ HRESULT exerciseTextureViews(
                        ? Encoded / 12.92
                        : std::pow((Encoded + 0.055) / 1.055, 2.4);
           };
+          double LinearBorder =
+              StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
           float Value = static_cast<float>(
               Null && !Index ? 0
               : Index        ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                             Decode(Base - Thread)
-                      : Decode(Base) + Border[C] / 8);
+                      : Decode(Base) + LinearBorder);
           std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
         }
       } else if (Sampling) {
@@ -5572,14 +5574,23 @@ int wmain(int Argc, wchar_t **Argv) {
       return 2;
     }
   }
-  bool SRGBSamplerViews =
+  bool StaticSRGBSamplerViews =
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--srgb-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-srgb-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-srgb-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-srgb-sampler-views") == 0);
+      (std::wcscmp(Argv[1], L"--static-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-static-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-static-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-static-srgb-sampler-views") ==
+           0);
+  bool SRGBSamplerViews =
+      StaticSRGBSamplerViews ||
+      Argc == 3 &&
+          (std::wcscmp(Argv[1], L"--srgb-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-srgb-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-srgb-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-srgb-sampler-views") ==
+               0);
   bool StaticSamplerViews =
-      StaticComparisonSamplerViews ||
+      StaticSRGBSamplerViews || StaticComparisonSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--static-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||

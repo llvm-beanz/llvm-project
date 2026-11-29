@@ -840,6 +840,25 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native static sRGB sampler parity
+
+Four additional owned/reference normal/held controls execute the existing
+sRGB 2D-array shader with copied scalar static samplers. The independent
+floating oracle distinguishes static opaque-black alpha from dynamic custom
+border colors while preserving RGB-before-filter conversion, linear alpha,
+selected mip/layers, null replacement, dimensions, exact output/upload guards
+and replay. The compiler fixture also lowers this original-DXIL static sRGB
+variant; generated dynamic/static shaders are explicit native target dependencies.
+No new runtime decoder or ABI field is needed.
+
+Validation: compiler sampler fixtures **2/2**, dynamic/static sRGB gates **8/8**,
+full FeMe **4440** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, complete native/coexistence **861/861**, with verified FeMe Vulkan
+identity. Profile **v58** verifies **825** unique registered required OS gates
+and **21** native fixtures. Bridge **10** / artifact **14**, null complete
+product FL and WARP KMD are unchanged. Other sampler formats/dimensions and
+the complete W2 contracts remain open.
+
 #### Native sRGB texture storage and sampler views
 
 Native RGBA8 sRGB texture geometry now admits read-only storage independently
