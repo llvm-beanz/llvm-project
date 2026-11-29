@@ -708,20 +708,37 @@ enum class BufferCounterOperation {
   Consume
 };
 
-HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
-                                bool TextureStorage, bool ArrayTexture) {
+HRESULT
+exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
+                        bool ArrayTexture,
+                        DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UINT,
+                        DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN) {
   constexpr UINT Bytes = 20480, SourceOffset = 512, DestinationOffset = 1024;
   constexpr UINT DestinationPitch = 512;
+  bool Compressed = Format != DXGI_FORMAT_R8G8B8A8_UINT;
+  const UINT Block = Compressed ? 4 : 1;
+  const UINT16 MipCount = Compressed ? 5 : 3;
+  const UINT UnitBytes =
+      Format == DXGI_FORMAT_BC1_UNORM || Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+              Format == DXGI_FORMAT_BC4_UNORM || Format == DXGI_FORMAT_BC4_SNORM
+          ? 8
+      : Compressed ? 16
+                   : 4;
+  const UINT SourceWidth = Compressed ? 20 : 19;
+  const UINT SourceHeight = Compressed ? 24 : 13;
+  const UINT DestinationWidth = Compressed ? 24 : 23;
+  const UINT DestinationHeight = Compressed ? 32 : 17;
   const UINT SourcePitch = ArrayTexture ? 512 : 256;
-  const UINT SourceSlicePitch = SourcePitch * 13;
-  constexpr UINT DestinationSlicePitch = DestinationPitch * 17;
+  const UINT SourceSlicePitch = SourcePitch * (SourceHeight / Block);
+  const UINT DestinationSlicePitch =
+      DestinationPitch * (DestinationHeight / Block);
   std::vector<unsigned char> SourceData(Bytes, 0xa5), Expected(Bytes, 0xcd);
   for (UINT Z = 0; Z < 2; ++Z)
-    for (UINT Y = 0; Y < 13; ++Y)
-      for (UINT X = 0; X < 19; ++X)
-        for (UINT Channel = 0; Channel < 4; ++Channel)
+    for (UINT Y = 0; Y < SourceHeight / Block; ++Y)
+      for (UINT X = 0; X < SourceWidth / Block; ++X)
+        for (UINT Channel = 0; Channel < UnitBytes; ++Channel)
           SourceData[SourceOffset + Z * SourceSlicePitch + Y * SourcePitch +
-                     X * 4 + Channel] =
+                     X * UnitBytes + Channel] =
               static_cast<unsigned char>(X * 17 + Y * 31 + Z * 113 +
                                          Channel * 53);
   D3D12_HEAP_PROPERTIES Heap{};
@@ -754,11 +771,11 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
     Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     Desc.Dimension = ArrayTexture ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
                                   : D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-    Desc.Width = 19;
-    Desc.Height = 13;
+    Desc.Width = SourceWidth;
+    Desc.Height = SourceHeight;
     Desc.DepthOrArraySize = 2;
-    Desc.MipLevels = 3;
-    Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
+    Desc.MipLevels = MipCount;
+    Desc.Format = StorageFormat == DXGI_FORMAT_UNKNOWN ? Format : StorageFormat;
     Desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     Result = report(
         "Create mipmapped copy texture",
@@ -767,6 +784,32 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
                                         IID_PPV_ARGS(&Texture)));
     if (FAILED(Result))
       return Result;
+    if (Compressed) {
+      std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> Footprints(2 * MipCount);
+      std::vector<UINT> Rows(2 * MipCount);
+      std::vector<UINT64> RowBytes(2 * MipCount);
+      UINT64 Total = 0;
+      Device->GetCopyableFootprints(&Desc, 0, 2 * MipCount, SourceOffset,
+                                    Footprints.data(), Rows.data(),
+                                    RowBytes.data(), &Total);
+      bool Valid = Total <= Bytes;
+      for (UINT I = 0; I < Footprints.size(); ++I) {
+        UINT Width = std::max(1u, SourceWidth >> (I % MipCount));
+        UINT Height = std::max(1u, SourceHeight >> (I % MipCount));
+        Valid &=
+            Rows[I] == (Height + Block - 1) / Block &&
+            RowBytes[I] == UINT64((Width + Block - 1) / Block) * UnitBytes &&
+            Footprints[I].Footprint.Width ==
+                (Width + Block - 1) / Block * Block &&
+            Footprints[I].Footprint.Height ==
+                (Height + Block - 1) / Block * Block &&
+            Footprints[I].Footprint.Depth == 1 &&
+            Footprints[I].Footprint.RowPitch == 256 &&
+            Footprints[I].Offset % 512 == 0;
+      }
+      if (!Valid)
+        return report("BC copyable footprint block geometry mismatch", E_FAIL);
+    }
   }
   D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
   void *Memory = nullptr;
@@ -807,10 +850,10 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
   Source.Type = Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
   Source.PlacedFootprint.Offset = SourceOffset;
   Destination.PlacedFootprint.Offset = DestinationOffset;
-  Source.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UINT, 19, 13, 2,
+  Source.PlacedFootprint.Footprint = {Format, SourceWidth, SourceHeight, 2,
                                       SourcePitch};
-  Destination.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UINT, 23, 17, 2,
-                                           DestinationPitch};
+  Destination.PlacedFootprint.Footprint = {
+      Format, DestinationWidth, DestinationHeight, 2, DestinationPitch};
   if (TextureStorage) {
     D3D12_TEXTURE_COPY_LOCATION Target{};
     Target.pResource = Texture.Get();
@@ -820,15 +863,19 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
       Input.PlacedFootprint.Offset += Layer * SourceSlicePitch;
       if (ArrayTexture)
         Input.PlacedFootprint.Footprint.Depth = 1;
-      Target.SubresourceIndex = Layer * 3;
+      Target.SubresourceIndex = Layer * MipCount;
       List->CopyTextureRegion(&Target, 0, 0, 0, &Input, nullptr);
-      for (UINT Mip = 1; Mip < 3; ++Mip) {
-        Target.SubresourceIndex = Layer * 3 + Mip;
+      for (UINT Mip = 1; Mip < MipCount; ++Mip) {
+        Target.SubresourceIndex = Layer * MipCount + Mip;
         Input = Source;
+        UINT SourceRow =
+            Compressed ? std::min(Mip * 2, SourceHeight / Block - 1) : Mip * 2;
         Input.PlacedFootprint.Offset +=
-            Layer * SourceSlicePitch + Mip * 2 * SourcePitch;
-        Input.PlacedFootprint.Footprint.Width = 19 >> Mip;
-        Input.PlacedFootprint.Footprint.Height = 13 >> Mip;
+            Layer * SourceSlicePitch + SourceRow * SourcePitch;
+        Input.PlacedFootprint.Footprint.Width =
+            (std::max(1u, SourceWidth >> Mip) + Block - 1) / Block * Block;
+        Input.PlacedFootprint.Footprint.Height =
+            (std::max(1u, SourceHeight >> Mip) + Block - 1) / Block * Block;
         Input.PlacedFootprint.Footprint.Depth = 1;
         List->CopyTextureRegion(&Target, 0, 0, 0, &Input, nullptr);
       }
@@ -847,42 +894,59 @@ HRESULT exerciseFootprintCopies(ID3D12Device *Device, bool Ordered,
   }
   auto UpdateExpected = [&](UINT X, UINT Y, UINT Z, const D3D12_BOX &Box) {
     for (UINT Slice = Box.front; Slice < Box.back; ++Slice)
-      for (UINT Row = Box.top; Row < Box.bottom; ++Row)
+      for (UINT Row = Box.top / Block; Row < (Box.bottom + Block - 1) / Block;
+           ++Row)
         std::memcpy(Expected.data() + DestinationOffset +
                         (Z + Slice - Box.front) * DestinationSlicePitch +
-                        (Y + Row - Box.top) * DestinationPitch + X * 4,
+                        (Y / Block + Row - Box.top / Block) * DestinationPitch +
+                        X / Block * UnitBytes,
                     SourceData.data() + SourceOffset +
                         Slice * SourceSlicePitch + Row * SourcePitch +
-                        Box.left * 4,
-                    (Box.right - Box.left) * 4);
+                        Box.left / Block * UnitBytes,
+                    (Box.right - Box.left + Block - 1) / Block * UnitBytes);
   };
+  const UINT FullX = Compressed ? 4 : 2, FullY = Compressed ? 4 : 3;
   if (ArrayTexture)
     for (UINT Layer = 0; Layer < 2; ++Layer) {
-      Source.SubresourceIndex = Layer * 3;
-      List->CopyTextureRegion(&Destination, 2, 3, Layer, &Source, nullptr);
-      UpdateExpected(2, 3, Layer, {0, 0, Layer, 19, 13, Layer + 1});
+      Source.SubresourceIndex = Layer * MipCount;
+      List->CopyTextureRegion(&Destination, FullX, FullY, Layer, &Source,
+                              nullptr);
+      UpdateExpected(FullX, FullY, Layer,
+                     {0, 0, Layer, SourceWidth, SourceHeight, Layer + 1});
     }
   else {
-    List->CopyTextureRegion(&Destination, 2, 3, 0, &Source, nullptr);
-    UpdateExpected(2, 3, 0, {0, 0, 0, 19, 13, 2});
+    List->CopyTextureRegion(&Destination, FullX, FullY, 0, &Source, nullptr);
+    UpdateExpected(FullX, FullY, 0, {0, 0, 0, SourceWidth, SourceHeight, 2});
   }
-  D3D12_BOX Box{4, 2, 1, 11, 8, 2};
+  D3D12_BOX Box =
+      Compressed ? D3D12_BOX{4, 4, 1, 12, 12, 2} : D3D12_BOX{4, 2, 1, 11, 8, 2};
+  D3D12_BOX ExpectedBox = Box;
   if (ArrayTexture) {
-    Source.SubresourceIndex = 3;
+    Source.SubresourceIndex = MipCount;
     Box.front = 0;
     Box.back = 1;
   }
-  List->CopyTextureRegion(&Destination, 3, 5, 0, &Source, &Box);
-  UpdateExpected(3, 5, 0, {4, 2, 1, 11, 8, 2});
+  const UINT RegionX = Compressed ? 8 : 3, RegionY = Compressed ? 12 : 5;
+  List->CopyTextureRegion(&Destination, RegionX, RegionY, 0, &Source, &Box);
+  UpdateExpected(RegionX, RegionY, 0, ExpectedBox);
   if (TextureStorage)
     for (UINT Layer = 0; Layer < (ArrayTexture ? 2u : 1u); ++Layer)
-      for (UINT Mip = 1; Mip < 3; ++Mip) {
-        Source.SubresourceIndex = Layer * 3 + Mip;
-        List->CopyTextureRegion(&Destination, 4 + Mip * 2, 2 + Mip * 2,
+      for (UINT Mip = 1; Mip < MipCount; ++Mip) {
+        Source.SubresourceIndex = Layer * MipCount + Mip;
+        UINT MipX = Compressed ? 8 : 4 + Mip * 2;
+        UINT MipY = Compressed ? 12 + Mip * 4 : 2 + Mip * 2;
+        UINT SourceRow =
+            Compressed ? std::min(Mip * 2, SourceHeight / Block - 1) : Mip * 2;
+        List->CopyTextureRegion(&Destination, MipX, MipY,
                                 ArrayTexture ? Layer : 1, &Source, nullptr);
         UpdateExpected(
-            4 + Mip * 2, 2 + Mip * 2, ArrayTexture ? Layer : 1,
-            {0, Mip * 2, Layer, 19u >> Mip, Mip * 2 + (13u >> Mip), Layer + 1});
+            MipX, MipY, ArrayTexture ? Layer : 1,
+            {0, SourceRow * Block, Layer,
+             (std::max(1u, SourceWidth >> Mip) + Block - 1) / Block * Block,
+             SourceRow * Block +
+                 (std::max(1u, SourceHeight >> Mip) + Block - 1) / Block *
+                     Block,
+             Layer + 1});
       }
   Box = {};
   Source.PlacedFootprint.Footprint = {};
@@ -5603,12 +5667,52 @@ int wmain(int Argc, wchar_t **Argv) {
   bool PlacedBuffers =
       ReferencePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-buffers") == 0);
+  bool BCCopies = false;
+  DXGI_FORMAT BCFormat = DXGI_FORMAT_UNKNOWN, BCStorage = DXGI_FORMAT_UNKNOWN;
+  if (Argc == 3 || Argc == 4)
+    for (auto Prefix :
+         {L"", L"ordered-", L"reference-", L"reference-ordered-"}) {
+      std::wstring Mode = std::wstring(L"--") + Prefix + L"bc-texture-copies";
+      BCCopies |= Mode == Argv[1];
+    }
+  if (BCCopies) {
+    const struct {
+      const wchar_t *Name;
+      DXGI_FORMAT Typed, Typeless;
+    } Formats[] = {
+        {L"bc1", DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_TYPELESS},
+        {L"bc1-srgb", DXGI_FORMAT_BC1_UNORM_SRGB, DXGI_FORMAT_BC1_TYPELESS},
+        {L"bc2", DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_TYPELESS},
+        {L"bc2-srgb", DXGI_FORMAT_BC2_UNORM_SRGB, DXGI_FORMAT_BC2_TYPELESS},
+        {L"bc3", DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_TYPELESS},
+        {L"bc3-srgb", DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC3_TYPELESS},
+        {L"bc4", DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_TYPELESS},
+        {L"bc4-snorm", DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC4_TYPELESS},
+        {L"bc5", DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_TYPELESS},
+        {L"bc5-snorm", DXGI_FORMAT_BC5_SNORM, DXGI_FORMAT_BC5_TYPELESS},
+        {L"bc6", DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC6H_TYPELESS},
+        {L"bc6-sfloat", DXGI_FORMAT_BC6H_SF16, DXGI_FORMAT_BC6H_TYPELESS},
+        {L"bc7", DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_TYPELESS},
+        {L"bc7-srgb", DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_BC7_TYPELESS}};
+    for (const auto &Format : Formats)
+      if (!std::wcscmp(Argv[2], Format.Name)) {
+        BCFormat = Format.Typed;
+        BCStorage = Argc == 4 ? Format.Typeless : Format.Typed;
+      }
+    if (BCFormat == DXGI_FORMAT_UNKNOWN ||
+        (Argc == 4 && std::wcscmp(Argv[3], L"typeless"))) {
+      report("Unsupported BC copy format or storage", E_INVALIDARG);
+      return 2;
+    }
+  }
   bool ArrayTexture =
+      BCCopies ||
       Argc == 2 &&
-      (std::wcscmp(Argv[1], L"--texture-array-copies") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-texture-array-copies") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") == 0);
+          (std::wcscmp(Argv[1], L"--texture-array-copies") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-texture-array-copies") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") ==
+               0);
   bool TextureCopies =
       ArrayTexture ||
       Argc == 2 &&
@@ -5632,6 +5736,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-texture-copies") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") == 0);
+  ReferenceFootprints |= BCCopies && std::wcsstr(Argv[1], L"reference");
+  OrderedFootprints |= BCCopies && std::wcsstr(Argv[1], L"ordered");
   bool Footprints =
       TextureCopies || ReferenceFootprints || OrderedFootprints ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--footprint-copies") == 0);
@@ -6445,8 +6551,9 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get());
   if (SUCCEEDED(Result) && Footprints)
-    Result = exerciseFootprintCopies(Device.Get(), OrderedFootprints,
-                                     TextureCopies, ArrayTexture);
+    Result = exerciseFootprintCopies(
+        Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
+        BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && TimestampQueries)
@@ -6749,6 +6856,7 @@ int wmain(int Argc, wchar_t **Argv) {
                      : ImmediateWrites    ? ImmediateCopiesExpected
                      : TimestampQueries   ? TimestampCopiesExpected
                      : TextureViews       ? TextureCopiesExpected
+                     : BCCopies           ? 21u
                      : ArrayTexture       ? 13u
                      : TextureCopies      ? 7u
                      : CounterDelta       ? 10u

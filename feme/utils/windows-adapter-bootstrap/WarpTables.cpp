@@ -130,6 +130,7 @@ UINT APIENTRY implicitAdapterMask(D3D12DDI_HDEVICE) { return 0; }
 static_assert(FeMeWarpDefaultComponentMapping ==
               D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING);
 using feme::probe::warpFormatElementSize;
+using feme::probe::warpTextureBlockExtent;
 using feme::probe::warpTextureElementSize;
 
 bool typedBufferUAVSupported(DXGI_FORMAT Format) {
@@ -3129,14 +3130,17 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
   } else
     return E_NOTIMPL;
   UINT ElementSize = warpTextureElementSize(Layout.Format);
+  UINT Block = warpTextureBlockExtent(Layout.Format);
   if (!ElementSize)
     return E_NOTIMPL;
   if (!Layout.Width || !Layout.Height || !Layout.Depth ||
       Layout.Width > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
       Layout.Height > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
       Layout.Depth > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
-      UINT64(Layout.Width) * ElementSize > Layout.RowPitch ||
-      UINT64(Layout.Height) * Layout.RowPitch > Layout.SlicePitch)
+      ((UINT64(Layout.Width) + Block - 1) / Block) * ElementSize >
+          Layout.RowPitch ||
+      ((UINT64(Layout.Height) + Block - 1) / Block) * Layout.RowPitch >
+          Layout.SlicePitch)
     return E_INVALIDARG;
   return S_OK;
 }
@@ -3191,28 +3195,42 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
+  UINT Block = warpTextureBlockExtent(Src.Format);
+  UINT Width = static_cast<UINT>(Region.Right - Region.Left);
+  UINT Height = static_cast<UINT>(Region.Bottom - Region.Top);
+  if (static_cast<UINT>(Region.Left) % Block ||
+      static_cast<UINT>(Region.Top) % Block || X % Block || Y % Block ||
+      (Width % Block && (static_cast<UINT>(Region.Right) != Src.Width ||
+                         X + Width != Dst.Width)) ||
+      (Height % Block && (static_cast<UINT>(Region.Bottom) != Src.Height ||
+                          Y + Height != Dst.Height))) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
   auto Walk = feme::image::computeImageCopyRegionWalk(
-      1, 1, 1, 1, warpTextureElementSize(Src.Format), 1, true, true,
-      static_cast<UINT>(Region.Right - Region.Left),
+      Block, Block, Block, Block, warpTextureElementSize(Src.Format), 1, true,
+      true, static_cast<UINT>(Region.Right - Region.Left),
       static_cast<UINT>(Region.Bottom - Region.Top),
       static_cast<UINT>(Region.Back - Region.Front),
       static_cast<UINT>(Region.Left), static_cast<UINT>(Region.Top), X, Y, 1);
   void *Data = nullptr;
-  Result = Access.resourceRange(SrcPlacement.BaseAddress.UMD.hResource,
-                                SrcPlacement.BaseAddress.UMD.Offset,
-                                UINT64(Src.Depth - 1) * Src.SlicePitch +
-                                    UINT64(Src.Height - 1) * Src.RowPitch +
-                                    UINT64(Src.Width) *
-                                        warpTextureElementSize(Src.Format),
-                                Data);
+  Result = Access.resourceRange(
+      SrcPlacement.BaseAddress.UMD.hResource,
+      SrcPlacement.BaseAddress.UMD.Offset,
+      UINT64(Src.Depth - 1) * Src.SlicePitch +
+          UINT64((Src.Height + Block - 1) / Block - 1) * Src.RowPitch +
+          UINT64((Src.Width + Block - 1) / Block) *
+              warpTextureElementSize(Src.Format),
+      Data);
   if (SUCCEEDED(Result))
-    Result = Access.resourceRange(DstPlacement.BaseAddress.UMD.hResource,
-                                  DstPlacement.BaseAddress.UMD.Offset,
-                                  UINT64(Dst.Depth - 1) * Dst.SlicePitch +
-                                      UINT64(Dst.Height - 1) * Dst.RowPitch +
-                                      UINT64(Dst.Width) *
-                                          warpTextureElementSize(Dst.Format),
-                                  Data);
+    Result = Access.resourceRange(
+        DstPlacement.BaseAddress.UMD.hResource,
+        DstPlacement.BaseAddress.UMD.Offset,
+        UINT64(Dst.Depth - 1) * Dst.SlicePitch +
+            UINT64((Dst.Height + Block - 1) / Block - 1) * Dst.RowPitch +
+            UINT64((Dst.Width + Block - 1) / Block) *
+                warpTextureElementSize(Dst.Format),
+        Data);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;

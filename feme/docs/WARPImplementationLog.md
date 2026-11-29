@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### BC typed/typeless allocation and copying
+
+BC1-BC7 allocation and pitched copies now share 4x4 block geometry with
+eight/sixteen-byte units. Shared subresource layouts and copy walks count block
+rows/slices, not pixels. Selected physical tail mips round to whole blocks;
+logical dimensions are unchanged. Region offsets and partial-block edge
+conditions, block pitches and complete source/destination spans are checked.
+Compressed 1D/3D, UAV and multisample resources remain rejected.
+
+One hundred twelve owned/reference normal/held controls cover all fourteen
+typed BC formats on typed and typeless 2D-array storage. Public copyable-footprint
+queries, five selected mips down to logical 1x1, exact independent block bytes,
+aligned subregions and all readback/upload guards pass. DDI fixtures cover all
+twenty-one typed/typeless allocation formats, meaningful large mip/array sizes,
+short block pitches and misaligned offsets/extents. No compressed shader views,
+typed buffers or decoder admission follows from this storage-first slice.
+
+Validation: BC **112/112**, DDI/compiler **2/2**, retained copy matrix
+**124/124**, callbacks **65/65**, complete native/coexistence **2761/2761**,
+clean full FeMe **4441** passed / **15** skipped / **10** unsupported.
+The first full FeMe run failed before test execution in a Windows LIT `rm`
+cleanup access violation; the unchanged CTS-runner fixture passed in isolation
+and the full suite passed on rerun. This handling is recorded in `.instructions.md`;
+the failed run is not counted as passing. Broad shells verified FeMe Vulkan
+identity. Profile **v66** verifies **2725** unique registered OS gates / **21**
+native fixtures. Bridge **10** / artifact **15**, existing WARP KMD and null
+complete product FL are unchanged. Compressed sampling and remaining W2
+contracts stay open.
+
 #### Mapped typeless sampler dimensional execution
 
 Three hundred eighty-four additional owned/reference dynamic/static normal/held

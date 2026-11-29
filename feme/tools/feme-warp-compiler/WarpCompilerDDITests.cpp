@@ -141,15 +141,70 @@ void APIENTRY setListTable(D3D12DDI_HRTCOMMANDLIST List,
 
 bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
                                const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  bool Good = true;
+  D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Info{};
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
   Desc.Width = 131;
   Desc.Height = 7;
   Desc.DepthOrArraySize = 3;
   Desc.MipLevels = 3;
+  auto BCDesc = Desc;
+  BCDesc.Width = BCDesc.Height = 1024;
+  BCDesc.DepthOrArraySize = 2;
+  BCDesc.MipLevels = 3;
+  BCDesc.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  BCDesc.SampleDesc.Count = 1;
+  BCDesc.Layout = D3D12DDI_TL_UNDEFINED;
+  for (auto Format : {DXGI_FORMAT_BC1_TYPELESS,   DXGI_FORMAT_BC1_UNORM,
+                      DXGI_FORMAT_BC1_UNORM_SRGB, DXGI_FORMAT_BC2_TYPELESS,
+                      DXGI_FORMAT_BC2_UNORM,      DXGI_FORMAT_BC2_UNORM_SRGB,
+                      DXGI_FORMAT_BC3_TYPELESS,   DXGI_FORMAT_BC3_UNORM,
+                      DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC4_TYPELESS,
+                      DXGI_FORMAT_BC4_UNORM,      DXGI_FORMAT_BC4_SNORM,
+                      DXGI_FORMAT_BC5_TYPELESS,   DXGI_FORMAT_BC5_UNORM,
+                      DXGI_FORMAT_BC5_SNORM,      DXGI_FORMAT_BC6H_TYPELESS,
+                      DXGI_FORMAT_BC6H_UF16,      DXGI_FORMAT_BC6H_SF16,
+                      DXGI_FORMAT_BC7_TYPELESS,   DXGI_FORMAT_BC7_UNORM,
+                      DXGI_FORMAT_BC7_UNORM_SRGB}) {
+    BCDesc.Format = Format;
+    bool EightBytes =
+        Format == DXGI_FORMAT_BC1_TYPELESS || Format == DXGI_FORMAT_BC1_UNORM ||
+        Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+        Format == DXGI_FORMAT_BC4_TYPELESS || Format == DXGI_FORMAT_BC4_UNORM ||
+        Format == DXGI_FORMAT_BC4_SNORM;
+    LastError = S_OK;
+    Core.pfnCheckResourceAllocationInfo(
+        Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+    Good &= LastError == S_OK &&
+            Info.ResourceDataSize == (EightBytes ? 1376256u : 2752512u);
+  }
+  BCDesc.Format = DXGI_FORMAT_BC1_UNORM;
+  BCDesc.Width = 7;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == E_INVALIDARG;
+  BCDesc.Width = 1024;
+  BCDesc.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == E_INVALIDARG;
+  BCDesc.Flags = {};
+  BCDesc.ResourceType = D3D12DDI_RT_TEXTURE3D;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &BCDesc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == E_INVALIDARG;
+  Good &= feme::probe::warpTextureCopyFormatsCompatible(
+              DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM_SRGB) &&
+          !feme::probe::warpTextureCopyFormatsCompatible(
+              DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC4_UNORM) &&
+          !feme::probe::warpTextureViewFormatCompatible(
+              DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM);
   Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12DDI_TL_UNDEFINED;
-  bool Good = true;
   for (auto Type :
        {D3D12DDI_RT_TEXTURE1D, D3D12DDI_RT_TEXTURE2D, D3D12DDI_RT_TEXTURE3D}) {
     Desc.ResourceType = Type;
@@ -164,7 +219,6 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   }
   Desc.ResourceType = D3D12DDI_RT_TEXTURE2D;
   Desc.MipLevels = 9;
-  D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Info{};
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(
       Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
@@ -1184,6 +1238,32 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Lists.pfnCopyTextureRegion(List, &CopyPlacement, PlacedCopy, 0, 0, 0,
                                &CopyPlacement, PlacedCopy, nullptr);
     Good &= LastError == E_NOTIMPL;
+    CopyLayout = {DXGI_FORMAT_BC1_UNORM, 12, 12, 1, 24, 72};
+    const struct {
+      D3D12DDI_BOX Box;
+      UINT X, Y;
+    } UnalignedBC[] = {{{1, 0, 0, 5, 4, 1}, 0, 0}, {{0, 1, 0, 4, 5, 1}, 0, 0},
+                       {{0, 0, 0, 4, 4, 1}, 2, 0}, {{0, 0, 0, 4, 4, 1}, 0, 2},
+                       {{0, 0, 0, 5, 4, 1}, 0, 0}, {{0, 0, 0, 4, 5, 1}, 0, 0}};
+    for (const auto &Case : UnalignedBC) {
+      LastError = S_OK;
+      Lists.pfnCopyTextureRegion(List, &CopyPlacement, PlacedCopy, Case.X,
+                                 Case.Y, 0, &CopyPlacement, PlacedCopy,
+                                 &Case.Box);
+      Good &= LastError == E_INVALIDARG;
+    }
+    CopyLayout.Pitch = 23;
+    LastError = S_OK;
+    Lists.pfnCopyTextureRegion(List, &CopyPlacement, PlacedCopy, 0, 0, 0,
+                               &CopyPlacement, PlacedCopy, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    CopyLayout.Pitch = 24;
+    CopyLayout.SlicePitch = 71;
+    LastError = S_OK;
+    Lists.pfnCopyTextureRegion(List, &CopyPlacement, PlacedCopy, 0, 0, 0,
+                               &CopyPlacement, PlacedCopy, nullptr);
+    Good &= LastError == E_INVALIDARG;
+    CopyLayout = {DXGI_FORMAT_R8G8B8A8_UINT, 4, 3, 2, 16, 48};
     CopyLayout.Format = DXGI_FORMAT_R8G8B8A8_UINT;
     D3D12DDI_BOX CopyBox{0, 0, 0, 5, 3, 2};
     LastError = S_OK;

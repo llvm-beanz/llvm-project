@@ -22,9 +22,11 @@ namespace probe {
 
 /// Byte geometry of the mapped Windows typed-buffer formats.
 UINT warpFormatElementSize(DXGI_FORMAT Format);
-/// Byte geometry of the mapped, uncompressed Windows texture formats.
+/// Bytes per texel or compressed block of a mapped Windows texture format.
 UINT warpTextureElementSize(DXGI_FORMAT Format);
-/// Typeless family of a mapped uncompressed texture format, or UNKNOWN.
+/// Square block extent; one for uncompressed or unknown formats.
+UINT warpTextureBlockExtent(DXGI_FORMAT Format);
+/// Typeless family of a mapped texture format, or UNKNOWN.
 DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format);
 /// Typed views may reinterpret only a matching typeless resource family.
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View);

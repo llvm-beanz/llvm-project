@@ -503,13 +503,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 65)
+  set(FEME_WARP_PROFILE_VERSION 66)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
   set(FEME_WARP_TYPELESS_SAMPLER_GATES "")
   set(FEME_WARP_TYPELESS_UAV_GATES "")
   set(FEME_WARP_DIMENSION_FORMAT_UAV_GATES "")
+  set(FEME_WARP_BC_COPY_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -545,6 +546,22 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reference-texture-array-copies)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-ordered-texture-array-copies
     COMMAND warp-compiler-harness --reference-ordered-texture-array-copies)
+  foreach(mode IN ITEMS "" ordered- reference- reference-ordered-)
+    foreach(format IN ITEMS bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb bc4 bc4-snorm
+        bc5 bc5-snorm bc6 bc6-sfloat bc7 bc7-srgb)
+      foreach(storage IN ITEMS typed typeless)
+        set(storage_args "")
+        if(storage STREQUAL "typeless")
+          set(storage_args typeless)
+        endif()
+        set(gate "os-routed-warp-compiler-${mode}${storage}-${format}-texture-copies")
+        feme_add_probe_test(NAME "${gate}"
+          COMMAND warp-compiler-harness "--${mode}bc-texture-copies"
+            "${format}" ${storage_args})
+        string(APPEND FEME_WARP_BC_COPY_GATES "    \"${gate}\",\n")
+      endforeach()
+    endforeach()
+  endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-placed-buffers
     COMMAND warp-compiler-harness --reference-placed-buffers)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-commands

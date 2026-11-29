@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v65 inventory
+The generated v66 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -308,6 +308,16 @@ controls sample seven mapped filterable formats and sRGB on typeless 1D,
 mapped typeless sampling covers all admitted image dimensions using the same
 independent format/depth/face oracles and complete guards. Other sampler
 operations, filtering/address modes and optional/plane/MSAA formats remain open.
+
+BC1-BC7 typed/typeless 2D-array allocation and pitched copies now use checked
+4x4 block geometry, eight/sixteen-byte units and rounded physical tail mips.
+One hundred twelve owned/reference normal/held controls preserve exact blocks,
+typed/typeless family copies, five selected mips down to 1x1, aligned regions,
+public copyable-footprint queries and every readback/upload guard. DDI controls
+reject misaligned offsets/extents, short block pitches, cross-family copies,
+invalid base dimensions, UAV and 3D compressed allocation. Compressed shader
+views/sampling, other formats/planes/MSAA and broader W2 resource classes remain
+open; no new decoder or KMD ABI is introduced.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

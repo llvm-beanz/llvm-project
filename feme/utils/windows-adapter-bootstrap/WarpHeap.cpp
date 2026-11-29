@@ -65,6 +65,34 @@ UINT warpFormatElementSize(DXGI_FORMAT Format) {
 
 DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   switch (Format) {
+  case DXGI_FORMAT_BC1_TYPELESS:
+  case DXGI_FORMAT_BC1_UNORM:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+    return DXGI_FORMAT_BC1_TYPELESS;
+  case DXGI_FORMAT_BC2_TYPELESS:
+  case DXGI_FORMAT_BC2_UNORM:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+    return DXGI_FORMAT_BC2_TYPELESS;
+  case DXGI_FORMAT_BC3_TYPELESS:
+  case DXGI_FORMAT_BC3_UNORM:
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+    return DXGI_FORMAT_BC3_TYPELESS;
+  case DXGI_FORMAT_BC4_TYPELESS:
+  case DXGI_FORMAT_BC4_UNORM:
+  case DXGI_FORMAT_BC4_SNORM:
+    return DXGI_FORMAT_BC4_TYPELESS;
+  case DXGI_FORMAT_BC5_TYPELESS:
+  case DXGI_FORMAT_BC5_UNORM:
+  case DXGI_FORMAT_BC5_SNORM:
+    return DXGI_FORMAT_BC5_TYPELESS;
+  case DXGI_FORMAT_BC6H_TYPELESS:
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16:
+    return DXGI_FORMAT_BC6H_TYPELESS;
+  case DXGI_FORMAT_BC7_TYPELESS:
+  case DXGI_FORMAT_BC7_UNORM:
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
+    return DXGI_FORMAT_BC7_TYPELESS;
   case DXGI_FORMAT_R8_TYPELESS:
   case DXGI_FORMAT_R8_UNORM:
   case DXGI_FORMAT_R8_UINT:
@@ -116,6 +144,15 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
 
 UINT warpTextureElementSize(DXGI_FORMAT Format) {
   switch (warpTextureFormatFamily(Format)) {
+  case DXGI_FORMAT_BC1_TYPELESS:
+  case DXGI_FORMAT_BC4_TYPELESS:
+    return 8;
+  case DXGI_FORMAT_BC2_TYPELESS:
+  case DXGI_FORMAT_BC3_TYPELESS:
+  case DXGI_FORMAT_BC5_TYPELESS:
+  case DXGI_FORMAT_BC6H_TYPELESS:
+  case DXGI_FORMAT_BC7_TYPELESS:
+    return 16;
   case DXGI_FORMAT_R8_TYPELESS:
     return 1;
   case DXGI_FORMAT_R8G8_TYPELESS:
@@ -132,6 +169,21 @@ UINT warpTextureElementSize(DXGI_FORMAT Format) {
     return 16;
   default:
     return 0;
+  }
+}
+
+UINT warpTextureBlockExtent(DXGI_FORMAT Format) {
+  switch (warpTextureFormatFamily(Format)) {
+  case DXGI_FORMAT_BC1_TYPELESS:
+  case DXGI_FORMAT_BC2_TYPELESS:
+  case DXGI_FORMAT_BC3_TYPELESS:
+  case DXGI_FORMAT_BC4_TYPELESS:
+  case DXGI_FORMAT_BC5_TYPELESS:
+  case DXGI_FORMAT_BC6H_TYPELESS:
+  case DXGI_FORMAT_BC7_TYPELESS:
+    return 4;
+  default:
+    return 1;
   }
 }
 
@@ -236,8 +288,14 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
         Args->Layout != D3D12DDI_TL_ROW_MAJOR)
       return E_NOTIMPL;
     UINT ElementSize = warpTextureElementSize(Args->Format);
+    UINT Block = warpTextureBlockExtent(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
+    if (Block > 1 &&
+        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % Block ||
+         Args->Height % Block ||
+         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
+      return E_INVALIDARG;
     if (Args->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
       return E_INVALIDARG;
@@ -258,7 +316,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     auto Layout = feme::image::computeSubresourceLayouts(
         Is3D, static_cast<UINT>(Args->Width), Args->Height,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
-        Is3D ? 1 : Args->DepthOrArraySize, 1, 1, 1, ElementSize, 256, 512);
+        Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize, 256,
+        512);
     if (Args->pRowMajorLayout) {
       if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->MipLevels != 1 ||
           (!Is3D && Args->DepthOrArraySize != 1))
@@ -267,12 +326,14 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       const auto &Required = *Args->pRowMajorLayout;
       if (Required.RowPitch)
         Mip.RowPitch = Required.RowPitch;
-      if (Mip.RowPitch % 256 || Mip.RowPitch < Args->Width * ElementSize)
+      UINT64 Rows = (Args->Height + Block - 1) / Block;
+      UINT64 RowBytes = ((Args->Width + Block - 1) / Block) * ElementSize;
+      if (Mip.RowPitch % 256 || Mip.RowPitch < RowBytes)
         return E_INVALIDARG;
-      Mip.SlicePitch = Mip.RowPitch * Args->Height;
+      Mip.SlicePitch = Mip.RowPitch * Rows;
       if (Required.SlicePitch)
         Mip.SlicePitch = Required.SlicePitch;
-      if (Mip.SlicePitch % 256 || Mip.SlicePitch < Mip.RowPitch * Args->Height)
+      if (Mip.SlicePitch % 256 || Mip.SlicePitch < Mip.RowPitch * Rows)
         return E_INVALIDARG;
       Layout.second = Mip.SlicePitch * (Is3D ? Args->DepthOrArraySize : 1);
     }
@@ -1015,13 +1076,17 @@ HRESULT WarpBufferAccess::subresource(
     Info.Offset = Layout.Offset;
     Info.RowStride = MipLayout.RowPitch;
     Info.DepthStride = MipLayout.SlicePitch;
-    if (Pitched)
+    if (Pitched) {
+      UINT Block = warpTextureBlockExtent(Desc.Format);
+      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Mip);
+      UINT Height = std::max(1u, Desc.Height >> Mip);
       *Pitched = {Desc.Format,
-                  std::max(1u, static_cast<UINT>(Desc.Width) >> Mip),
-                  std::max(1u, Desc.Height >> Mip),
+                  (Width + Block - 1) / Block * Block,
+                  (Height + Block - 1) / Block * Block,
                   Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> Mip) : 1,
                   static_cast<UINT>(MipLayout.RowPitch),
                   static_cast<UINT>(MipLayout.SlicePitch)};
+    }
     return S_OK;
 #else
     return E_NOTIMPL;

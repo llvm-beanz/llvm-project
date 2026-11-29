@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v65
+implementation log and v66
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2229,6 +2229,25 @@ complete guards are reused. Together with scalar2D controls, all admitted image
 dimensions have mapped typeless sampling proof. No decoder or ABI changes are
 needed; other sampling operations/filter/address modes and optional/plane/MSAA
 formats remain open.
+
+BC1-BC7 typed/typeless 2D-array allocation and copying reuse shared subresource
+layouts and copy walks with 4x4 blocks and eight/sixteen-byte units. Rows and
+slices count blocks, not pixels; selected physical tail-mip extents round to
+whole blocks while logical resource dimensions remain unchanged. Copy layouts
+and complete resource spans validate block pitches. Source/destination offsets
+must be block-aligned; partial-block extents require both resource edges.
+Base compressed dimensions must be block-aligned; 1D/3D, UAV and multisample
+compressed resources are rejected.
+
+One hundred twelve owned/reference normal/held controls cover all fourteen
+typed BC formats on typed and typeless storage. They query public copyable
+footprints, upload/copy five selected mips in two array layers down to logical
+1x1, preserve independent exact block bytes, exercise aligned subregions and
+check every readback/upload guard plus held recording teardown. DDI fixtures
+check all twenty-one typed/typeless allocation formats, meaningful large mip/
+array sizes and misaligned coordinate/extent/pitch rejection. Compressed views,
+buffers and sampling remain unsupported in this storage-first slice. The shared
+BC decoders and WARP KMD allocation ABI are unchanged.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
