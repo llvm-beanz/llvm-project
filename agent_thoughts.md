@@ -139241,3 +139241,45 @@ The stock maximum-stride reference JIT crash remains separately documented.
 No 64-bit shader atomic capability or general contention/conformance is
 inferred, and no vendor implementation, system driver/KMD, CTS, Vulkan
 advertisement or unrelated process was changed.
+
+# W2 native indirect inline-constant ranges
+
+The public indirect-drawing contract requires tightly packed argument fields,
+a matching root when root arguments change, execution-time command/count reads
+and post-indirect reset of modified root arguments. Native signatures now copy
+up to64 partial constant actions followed by dispatch, validating owned roots,
+ALL visibility, parameter spans and padded stride before acquisition. Recording
+captures the layout and inherited constants, then clears only modified DWORDs.
+Submission-local constant storage lets each indirect command update its values
+without modifying the retained recording or losing unmodified inherited fields.
+
+The original-DXIL probe changes two partial constant roots, overwrites caller
+descriptor/value arrays after the API calls, seeds source data after list close
+and changes counts across three replays. Its independent direct dispatch checks
+post-indirect zeroing while inherited DWORDs remain intact. Zero-count and
+zero-group commands, padded strides, every output guard, unchanged upload bytes
+and queue-held signature/root/pipeline/list/allocator lifetimes are covered.
+All four owned/reference normal/held controls pass against stock D3D12/DXGI
+and the existing unmodified WARP KMD.
+
+The compiler lifecycle fixture initially failed because --dxil also dispatches
+with no resources. Added explicit compile-only mode for this resource-bearing
+fixture; real binding/execution coverage remains in the native controls.
+Compiler DDI tests additionally cover valid partial signatures and malformed
+root/parameter/span/stride cases. Protected HLSL directives retained CRLF even
+with clang-format LineEnding:LF; explicitly normalized the new file and codified
+that process detail in feme's instructions.
+
+Validation: focused compiler4/4, native indirect4/4, full FeMe4439 passed with
+15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence801/801.
+FeMe CPU Vulkan Device/vendor0x10000 was confirmed in the launching shell.
+Profile53 has765 unique registered required OS gates and21 native fixtures,
+bridge9/artifact14, product FL null. Implementation/docs commit:d1ecf87d5431.
+
+W2 is not complete. Next extend packed indirect arguments to checked root
+CBV/SRV/UAV addresses, retaining execution-time GPUVA lookup and required root
+reset. General/unbounded bindings and volatility, remaining sampler/format/
+atomic/resource/residency coverage, full barriers and removal wakeups remain.
+The stock maximum-stride JIT crash is a separate documented limitation.
+No vendor implementation, system driver/KMD, Vulkan advertisement or unrelated
+process was changed.
