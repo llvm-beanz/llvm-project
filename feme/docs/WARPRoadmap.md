@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v79 inventory
+The generated v80 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -446,6 +446,15 @@ oracles retain live dimensions, nulls, fresh replay, held lifetime and every
 source/physical/output guard. The mapped dimensional Load matrix now has
 1080 controls, plus 224 BC 2D controls. Optional/depth/stencil/plane/MSAA,
 sampling and broader resource/binding/synchronization acceptance keep W2 open.
+
+Owned initial resource states and both transition before/after masks now share
+validation. Combined read-only masks remain legal; writes must be exclusive,
+unknown bits are rejected and UAV state requires UAV resource eligibility.
+Known unsupported graphics/depth/resolve/video/ray/shading-rate states report
+explicit errors rather than being ignored. Normal and split descriptions retain
+checked owned subresource selection and existing conservative CPU ordering.
+Execution-time state tracking, promotion/decay, split pairing and removal
+acceptance remain open; state-mask validation alone does not close W2(d).
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

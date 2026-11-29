@@ -362,6 +362,15 @@ bool validation() {
   F.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
   Valid &= check(F.create() == E_NOTIMPL, "reject unimplemented texture");
   F.ResourceArgs.ResourceType = D3D12DDI_RT_BUFFER;
+  for (auto State :
+       {D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE,
+        D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS,
+        static_cast<D3D12DDI_RESOURCE_STATES>(0x80000000u)}) {
+    F.ResourceArgs.InitialResourceState = State;
+    Valid &= check(F.create() == E_INVALIDARG,
+                   "reject invalid initial resource state");
+  }
+  F.ResourceArgs.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
   F.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
   Valid &= check(F.create() == S_OK, "create nonmappable buffer");
   if (!F.Created)
@@ -822,6 +831,51 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
       Valid &= check(F.Errors.Result == E_INVALIDARG,
                      "native texture barrier rejects the next subresource");
     }
+    Barrier = {};
+    Barrier.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition.hResource = F.Resource;
+    Barrier.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+    for (auto Flags : {D3D12DDI_RESOURCE_BARRIER_FLAG_NONE,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY}) {
+      Barrier.Flags = Flags;
+      F.Errors.Result = S_OK;
+      Lists.pfnResourceBarrier(List, 1, &Barrier);
+      Valid &= check(F.Errors.Result == S_OK,
+                     "admit supported transition state masks");
+    }
+    Barrier.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_NONE;
+    Barrier.Transition.StateBefore =
+        D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
+        D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Barrier.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COMMON;
+    F.Errors.Result = S_OK;
+    Lists.pfnResourceBarrier(List, 1, &Barrier);
+    Valid &= check(F.Errors.Result == S_OK,
+                   "allow combined read-only transition states");
+    Barrier.Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+    for (auto State : {D3D12DDI_RESOURCE_STATE_COPY_DEST |
+                           D3D12DDI_RESOURCE_STATE_COPY_SOURCE,
+                       D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS,
+                       static_cast<D3D12DDI_RESOURCE_STATES>(0x80000000u)}) {
+      Barrier.Transition.StateAfter = State;
+      F.Errors.Result = S_OK;
+      Lists.pfnResourceBarrier(List, 1, &Barrier);
+      Valid &= check(F.Errors.Result == E_INVALIDARG,
+                     "reject malformed or ineligible transition states");
+      Barrier.Transition.StateBefore = State;
+      Barrier.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COMMON;
+      F.Errors.Result = S_OK;
+      Lists.pfnResourceBarrier(List, 1, &Barrier);
+      Valid &= check(F.Errors.Result == E_INVALIDARG,
+                     "validate transition before states as well as after");
+      Barrier.Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+    }
+    Barrier.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_DEPTH_WRITE;
+    F.Errors.Result = S_OK;
+    Lists.pfnResourceBarrier(List, 1, &Barrier);
+    Valid &= check(F.Errors.Result == E_NOTIMPL,
+                   "reject unsupported depth transition states explicitly");
     D3D12DDIARG_BUFFER_PLACEMENT Texture{};
     Texture.BaseAddress.UMD.hResource = F.Resource;
     F.Errors.Result = S_OK;

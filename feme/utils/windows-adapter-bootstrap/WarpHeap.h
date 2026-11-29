@@ -64,6 +64,9 @@ public:
   /// Check nonempty byte ranges against owned buffer or texture subresources.
   HRESULT validateBarrierRange(D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                const D3D12DDI_RANGE &Range);
+  /// Validate transition state masks and the selected owned subresource.
+  HRESULT validateTransition(
+      const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   /// Resolve a selected image view without exposing texture storage as a
   /// buffer.

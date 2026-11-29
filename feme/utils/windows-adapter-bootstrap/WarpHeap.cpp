@@ -263,6 +263,52 @@ void reportError(WarpDeviceState *State, HRESULT Result) {
       "FeMe WARP heap DDI failed without a runtime error callback.\n");
 }
 
+HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                              D3D12DDI_RESOURCE_STATES State) {
+  constexpr UINT Supported =
+      D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+      D3D12DDI_RESOURCE_STATE_INDEX_BUFFER |
+      D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS |
+      D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+      D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+      D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
+      D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  constexpr UINT Unsupported =
+      D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
+      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ |
+      D3D12DDI_RESOURCE_STATE_STREAM_OUT |
+      D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
+      D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_READ |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_READ |
+      D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_WRITE |
+      D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_READ |
+      D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_WRITE |
+      D3D12DDI_RESOURCE_STATE_0062_SHADING_RATE_SOURCE |
+      D3D12DDI_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+  UINT Bits = static_cast<UINT>(State);
+  if (Bits & ~(Supported | Unsupported))
+    return E_INVALIDARG;
+  constexpr UINT Writes = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS |
+                          D3D12DDI_RESOURCE_STATE_COPY_DEST |
+                          D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
+                          D3D12DDI_RESOURCE_STATE_DEPTH_WRITE |
+                          D3D12DDI_RESOURCE_STATE_STREAM_OUT |
+                          D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
+                          D3D12DDI_RESOURCE_STATE_0020_VIDEO_DECODE_WRITE |
+                          D3D12DDI_RESOURCE_STATE_0020_VIDEO_PROCESS_WRITE |
+                          D3D12DDI_RESOURCE_STATE_0060_VIDEO_ENCODE_WRITE;
+  if ((Bits & Writes) && (Bits & (Bits - 1)))
+    return E_INVALIDARG;
+  if (Bits & Unsupported)
+    return E_NOTIMPL;
+  if ((Bits & D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) &&
+      !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+    return E_INVALIDARG;
+  return S_OK;
+}
+
 HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
                          UINT64 &Size, ResourceGeometry *Geometry = nullptr) {
   if (!Args)
@@ -276,6 +322,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
   if (static_cast<UINT>(Args->Flags) & ~AllowedFlags)
     return E_NOTIMPL;
+  HRESULT StateResult =
+      validateResourceState(*Args, Args->InitialResourceState);
+  if (FAILED(StateResult))
+    return StateResult;
   if (!Args->Width || Args->SampleDesc.Count != 1 || Args->SampleDesc.Quality)
     return E_INVALIDARG;
   ResourceGeometry Result;
@@ -1015,6 +1065,30 @@ HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
     Data = static_cast<unsigned char *>(Buffer->Heap->Memory) + Buffer->Offset +
            Offset;
     return S_OK;
+  }
+  return E_INVALIDARG;
+}
+
+HRESULT WarpBufferAccess::validateTransition(
+    const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition) {
+  if (!Owner || !Transition.hResource.pDrvPrivate)
+    return E_INVALIDARG;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next) {
+    if (Entry != Transition.hResource.pDrvPrivate)
+      continue;
+    for (auto State : {Transition.StateBefore, Transition.StateAfter}) {
+      HRESULT Result = validateResourceState(Entry->Desc, State);
+      if (FAILED(Result))
+        return Result;
+    }
+    D3D12DDI_SUBRESOURCE_INFO Info{};
+    return subresource(Transition.hResource,
+                       Transition.Subresource ==
+                               std::numeric_limits<UINT>::max()
+                           ? 0
+                           : Transition.Subresource,
+                       Info);
   }
   return E_INVALIDARG;
 }

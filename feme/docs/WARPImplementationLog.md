@@ -840,6 +840,27 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native initial and transition state-mask validation
+
+Owned initial resource states and both transition before/after masks now
+reuse checked common/read/copy/UAV admission. Read-only combinations remain
+legal; writes must be exclusive and UAV state requires resource eligibility.
+Unknown bits report E_INVALIDARG; known unsupported graphics/depth/resolve/
+video/ray/shading-rate states report E_NOTIMPL rather than being ignored.
+Normal/split descriptions retain checked ownership and selected physical
+subresources. CPU ordering and KMD/compiler/Vulkan ABIs are unchanged.
+This validates masks, not execution-time state history or split pairing.
+
+Validation: callbacks **65/65**, compiler/DDI **3/3**, selected native copy/
+indirect/load controls **1432/1432**, full FeMe **4443** passed /
+**15** skipped / **10** unsupported in 189.11 seconds and full native/
+coexistence **5125/5125** in 300.97 seconds. Both broad phases confirm FeMe
+ICD identity. Profile **v80** audits **5089** unique registered OS gates /
+**21** native fixtures without expanding the matrix. Bridge **10** /
+artifact **15**, unmodified WARP KMD, product FL null and Vulkan advertisements
+remain unchanged. The CTS checkout remains absent. State tracking, promotion/
+decay, split pairing, removal and broader W2 acceptance remain open.
+
 #### Native mapped 1D and 3D SRV loads
 
 Another 648 typed/typeless owned/reference normal/held controls extend all

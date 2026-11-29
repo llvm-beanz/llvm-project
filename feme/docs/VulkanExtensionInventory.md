@@ -1,5 +1,13 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native initial/transition state-mask validation leaves Vulkan behavior and
+extension advertisements unchanged. Callbacks65/65, compiler/DDI3/3,
+focused native1432/1432, full FeMe4443 (15 skipped, 10 unsupported) and native/
+coexistence5125/5125 pass with confirmed FeMe ICD identity. v80 audits5089
+unique registered OS gates/21 fixtures; bridge10/artifact15, WARP KMD and
+product FL null are unchanged. CTS remains absent. State tracking, promotion/
+decay, split pairing and broader W2 acceptance remain open.
+
 Native mapped 1D/array and3D SRV loads leave Vulkan behavior and extension
 advertisements unchanged. Original-DXIL1/1, new native648/648, callbacks65/65,
 full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence5125/5125

@@ -3321,13 +3321,7 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
       }
       Resource = Barrier.Transition.hResource;
       feme::probe::WarpBufferAccess Access(State->Owner);
-      D3D12DDI_SUBRESOURCE_INFO Info{};
-      HRESULT Result = Access.subresource(
-          Resource,
-          Barrier.Transition.Subresource == std::numeric_limits<UINT>::max()
-              ? 0
-              : Barrier.Transition.Subresource,
-          Info);
+      HRESULT Result = Access.validateTransition(Barrier.Transition);
       if (FAILED(Result)) {
         reportObjectError(List, Result);
         return;

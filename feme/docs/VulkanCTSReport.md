@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP state-mask validation regression scope, not CTS
+
+Owned initial/transition masks now share checked read combinations, exclusive
+writes and UAV eligibility, with explicit unknown/unsupported-state errors.
+Callbacks65/65, compiler/DDI3/3, focused native1432/1432, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5125/5125 pass with
+confirmed FeMe ICD identity. v80 audits5089 unique registered OS gates/
+21 fixtures. Vulkan behavior/advertisements, bridge10/artifact15, WARP KMD
+and product FL null are unchanged. CTS remains absent. Execution-time state
+tracking, promotion/decay, split pairing and broader W2 acceptance remain open.
+
 ## Native WARP dimensional SRV load regression scope, not CTS
 
 All26 mapped formats and sRGB add648 guarded typed/typeless 1D/array and3D

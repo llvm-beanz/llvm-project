@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v79
+implementation log and v80
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2425,6 +2425,16 @@ descriptor copies, nulls, fresh replay and complete source/physical/output
 guards remain exact. Compressed loads retain 2D-only admission, and cube Load
 remains rejected. No production runtime or ABI change is needed; optional
 formats, planes/MSAA, sampling and broader W2 acceptance remain open.
+
+Owned initial resource states and native transition before/after masks now
+reuse one checked state validator. It admits common, combined read-only,
+copy and eligible UAV states, rejects unknown bits and combined write states,
+and explicitly gates unsupported graphics/depth/resolve/video/ray/shading-rate
+states. Transition validation also retains checked live resource ownership
+and selected physical subresources for both normal and split descriptions.
+This tightens previously ignored state metadata without changing CPU ordering,
+Vulkan behavior or KMD/compiler ABIs. Execution-time state history,
+promotion/decay, split pairing and removal validation remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
