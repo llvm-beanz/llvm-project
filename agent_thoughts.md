@@ -139908,3 +139908,38 @@ transparency/equal endpoints, cube/edge/addressing, BC4/BC5 signed interpolation
 BC6/BC7 native formats and broader sampling remain open. Continue remaining
 plane/MSAA, roots/volatility and full state/query/residency/resource contracts
 instead of declaring W2 complete from the larger bounded gate count.
+
+# W2 native BC1-BC3 palette and transparency parity
+
+Implementation2d631fe46603 closes the measured BC1-BC3 color-palette mismatch,
+not W2. Stock controls with all four selectors failed the exact-third oracle.
+The authorized WARP reference confirms signed-delta interpolation scaled by
+85/256 and floored, plus a strict BC1 color0 > color1 four-color comparison.
+The API-neutral BCColorInterpolation policy selects Fixed8 only for Windows,
+preserving Vulkan Exact defaults and the existing equality convention. Portable
+negative-delta arithmetic avoids implementation-defined signed shifts. No vendor
+code was copied and bridge10/artifact15/KMD remain unchanged.
+
+Independent native FP64/floor expectations cover positive/negative deltas,
+BC1 three-color transparency and equal endpoints, including linear-filter
+contributions. Existing192 typed/typeless dynamic/static owned/reference normal/
+held controls retain complete source blocks and every physical/output guard,
+live descriptors, nulls, dimensions, replay and recording teardown. Shared tests
+preserve old default oracles while checking Fixed8; borrowed Windows expectations
+now use the independently derived palette results without tolerance changes.
+
+SharedBC23/23, compiler sampler1/1, focused native192/192, full FeMe4442/15
+skipped/10 unsupported and complete native/coexistence2953/2953 pass. The latter
+full runs took610.90 and697.63 seconds. Callback code is unchanged from its prior
+65/65 pass. Profile70 verifies2917 unique registered OS gates/21 native fixtures.
+Broad shells checked FeMe Vulkan identity. Product FL stays null. Refresh exact
+HEAD package/hash/smoke and repeat192 controls after this separate notes commit.
+
+Next address native BC4/BC5 signed/unsigned sampling precision. The authorized
+ShadowSurfaces.cpp reference defines the previously unresolved decoder routines:
+BC4/BC5 retain normalized16-bit values, with a single truncating rational
+interpolation (signed endpoints scale by32767/127; unsigned by257). Existing
+packed8 borrowed endpoint tests cannot establish interpolation parity. Preserve
+Vulkan packed8 behavior and use explicit shared precision policy plus independent
+stock controls. BC6/BC7, compressed cubes and the broader sampler/plane/MSAA,
+root/volatility, state/query/residency/resource acceptance work remain open.
