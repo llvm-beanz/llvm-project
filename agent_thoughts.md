@@ -140139,3 +140139,37 @@ arrays, complete atomic/payload contracts, resource state/promotion/decay/split
 validation, removal wakeups, residency/shared/reserved resources and remaining
 query/indirect contracts. Keep stock ARM64 maximum-stride JIT failure separate
 from owned correctness and do not replace/patch system WARP to obtain parity.
+
+# W2 RG16 FLOAT typed buffers and texture views
+
+Implementation847e7e33dbba admits R16G16_FLOAT through Windows' typed-buffer
+mapper, four-byte element geometry and matching R16G16 typeless texture family.
+The shared runtime already supplies two-channel FP16 conversion and default
+channels, so no decoder or ABI change is needed. Existing generic float2/half
+fixtures add164 owned/reference controls:12 typed/mapped buffer SRV/UAV,
+40 typed/typeless dimensional texture UAV and112 dynamic/static dimensional
+sampler controls. Independent half-bit, default and FP32 border oracles retain
+exact physical bytes, every source/subresource/footprint/output/upload guard,
+selected views, live descriptors, dimensions, nulls, fresh replay and held
+recording lifetime. DDI tests reject equal-size cross-family and typed-resource
+reinterpretation while permitting matching-family copies.
+
+Compiler/DDI/samplers4/4, native164/164, callbacks65/65, full FeMe4443
+(15 skipped,10 unsupported) in433.12 seconds and complete native/coexistence
+4045/4045 in320.52 seconds pass. Both broad phases confirm FeMe ICD identity.
+Profile76 audits4009 unique registered OS gates/21 native fixtures; typed
+formats26 and uncompressed filterable formats8 plus sRGB. Bridge10/artifact15,
+unmodified WARP KMD, Vulkan behavior/advertisements and product FL null remain
+unchanged. The CTS checkout remains absent; inventories/report retain local
+scope without a CTS claim.
+
+The first broad shell stopped before its build because array-valued PowerShell
+-notmatch returned nonmatching Vulkan summary lines despite the FeMe identity
+being present. Joining output into scalar text fixes the guard; instructions
+now preserve this process lesson. It was not an ICD/device failure.
+
+Refresh the exact-HEAD package/hash/smoke and repeat RG16 controls after this
+separate EOF-only notes commit. Continue uncompressed floating SRV loads and
+their mappings/OOB defaults, then the remaining sampling/format/plane/MSAA,
+root/volatility, atomic/payload, state/removal/residency and query/indirect
+acceptance. This bounded format slice does not close W2.
