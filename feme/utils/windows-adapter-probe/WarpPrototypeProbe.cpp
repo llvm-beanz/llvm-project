@@ -2354,6 +2354,254 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   return S_OK;
 }
 
+HRESULT exerciseAtomicCopies(ID3D12Device *Device, D3D12_COMMAND_LIST_TYPE Type,
+                             bool Ordered) {
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList1> List;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = Type;
+  HRESULT Result =
+      report("Create atomic-copy queue",
+             Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create atomic-copy allocator",
+               Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result = report("Create atomic-copy list",
+                    Device->CreateCommandList(0, Type, Allocator.Get(), nullptr,
+                                              IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 128, PayloadBytes = 32,
+                 SnapshotOffset = Bytes + PayloadBytes,
+                 OutputBytes = SnapshotOffset + sizeof(UINT32) + PayloadBytes;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  auto CreateBuffer = [&](D3D12_HEAP_TYPE HeapType, UINT Size,
+                          D3D12_RESOURCE_STATES State,
+                          ComPtr<ID3D12Resource> &Resource) {
+    Heap.Type = HeapType;
+    Desc.Width = Size;
+    return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                           State, nullptr,
+                                           IID_PPV_ARGS(&Resource));
+  };
+  ComPtr<ID3D12Resource> Upload, Buffer, Payload, Readback;
+  Result = report("Create atomic-copy upload",
+                  CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Bytes,
+                               D3D12_RESOURCE_STATE_GENERIC_READ, Upload));
+  if (SUCCEEDED(Result))
+    Result = report("Create atomic-copy target",
+                    CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, Buffer));
+  if (SUCCEEDED(Result))
+    Result = report("Create atomic-copy payload",
+                    CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, PayloadBytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, Payload));
+  if (SUCCEEDED(Result))
+    Result = report("Create atomic-copy readback",
+                    CreateBuffer(D3D12_HEAP_TYPE_READBACK, OutputBytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, Readback));
+  if (FAILED(Result))
+    return Result;
+  auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  List->CopyBufferRegion(Buffer.Get(), 0, Upload.Get(), 0, Bytes);
+  List->CopyBufferRegion(Payload.Get(), 0, Upload.Get(), 64, PayloadBytes);
+  ID3D12Resource *Dependencies[] = {Payload.Get(), Buffer.Get()};
+  D3D12_SUBRESOURCE_RANGE_UINT64 Ranges[] = {{0, {0, PayloadBytes}},
+                                             {0, {64, 80}}};
+  List->AtomicCopyBufferUINT(Buffer.Get(), 32, Upload.Get(), 96, 2,
+                             Dependencies, Ranges);
+  Transition(Buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  Transition(Payload.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), SnapshotOffset, Buffer.Get(), 32,
+                         sizeof(UINT32));
+  List->CopyBufferRegion(Readback.Get(), SnapshotOffset + sizeof(UINT32),
+                         Payload.Get(), 0, PayloadBytes);
+  Transition(Buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+             D3D12_RESOURCE_STATE_COPY_DEST);
+  Transition(Payload.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+             D3D12_RESOURCE_STATE_COPY_DEST);
+  List->AtomicCopyBufferUINT64(Buffer.Get(), 40, Upload.Get(), 104, 2,
+                               Dependencies, Ranges);
+  for (auto &Dependency : Dependencies)
+    Dependency = nullptr;
+  for (auto &Range : Ranges)
+    Range = {};
+  List->AtomicCopyBufferUINT(Buffer.Get(), 60, Upload.Get(), 100, 0, nullptr,
+                             nullptr);
+  List->AtomicCopyBufferUINT64(Buffer.Get(), 120, Upload.Get(), 112, 0, nullptr,
+                               nullptr);
+  List->AtomicCopyBufferUINT(Buffer.Get(), 32, Upload.Get(), 100, 0, nullptr,
+                             nullptr);
+  bool Predication = Type != D3D12_COMMAND_LIST_TYPE_COPY;
+  if (Predication) {
+    List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+    List->AtomicCopyBufferUINT(Buffer.Get(), 88, Upload.Get(), 96, 0, nullptr,
+                               nullptr);
+    List->AtomicCopyBufferUINT64(Buffer.Get(), 80, Upload.Get(), 104, 0,
+                                 nullptr, nullptr);
+    List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  }
+  Transition(Buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  Transition(Payload.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Buffer.Get(), 0, Bytes);
+  List->CopyBufferRegion(Readback.Get(), Bytes, Payload.Get(), 0, PayloadBytes);
+  Transition(Buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+             D3D12_RESOURCE_STATE_COPY_DEST);
+  Transition(Payload.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+             D3D12_RESOURCE_STATE_COPY_DEST);
+  Result = report("Close atomic-copy list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create atomic-copy completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create atomic-copy gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  std::array<UINT32, Bytes / sizeof(UINT32)> Seed{}, Expected{};
+  D3D12_RANGE NoRead{}, Full{0, Bytes}, Output{0, OutputBytes};
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      for (UINT I = 0; I < Seed.size(); ++I)
+        Seed[I] = 0x93579bdfu + I * 0x01020304u + Iteration * 0x01234567u;
+      Seed[0] = Seed[1] = 0;
+      Expected = Seed;
+      Expected[8] = Expected[15] = Seed[25];
+      Expected[10] = Seed[26];
+      Expected[11] = Seed[27];
+      Expected[30] = Seed[28];
+      Expected[31] = Seed[29];
+      void *Memory = nullptr;
+      HRESULT Status = report("Map fresh atomic-copy source",
+                              Upload->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      bool Valid = Memory != nullptr;
+      if (Memory)
+        std::memcpy(Memory, Seed.data(), Bytes);
+      Upload->Unmap(0, &Full);
+      if (!Valid)
+        return report("Missing atomic-copy source mapping", E_FAIL);
+      Status = report("Map fresh atomic-copy guards",
+                      Readback->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory != nullptr;
+      if (Memory)
+        std::memset(Memory, 0xcd, OutputBytes);
+      Readback->Unmap(0, &Output);
+      if (!Valid)
+        return report("Missing atomic-copy guard mapping", E_FAIL);
+      if (Ordered) {
+        Status = report("Hold atomic-copy queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      Status = report("Signal atomic-copy completion",
+                      Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held atomic-copy output",
+                        Readback->Map(0, &Output, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < OutputBytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Atomic copy ran before its queue gate", E_FAIL);
+        List.Reset();
+        Allocator.Reset();
+        Status = report("Release atomic-copy gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      Status =
+          report("Map atomic-copy results", Readback->Map(0, &Output, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0 &&
+              std::memcmp(static_cast<const char *>(Memory) + Bytes,
+                          Seed.data() + 16, PayloadBytes) == 0 &&
+              std::memcmp(static_cast<const char *>(Memory) + SnapshotOffset,
+                          Seed.data() + 24, sizeof(UINT32)) == 0 &&
+              std::memcmp(static_cast<const char *>(Memory) + SnapshotOffset +
+                              sizeof(UINT32),
+                          Seed.data() + 16, PayloadBytes) == 0;
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Atomic primary, payload, predication or guards mismatch",
+                      E_FAIL);
+      Status = report("Check unchanged atomic-copy source",
+                      Upload->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Seed.data(), Bytes) == 0;
+      Upload->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Atomic copy changed source storage", E_FAIL);
+    }
+    return report("Atomic-copy removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup =
+        report("Release failed atomic-copy gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  std::printf("Atomic UINT/UINT64 primaries, dependent payload, copied ranges, "
+              "predication, guards, fresh replay and held lifetime PASS "
+              "(type=%u held=%u)\n",
+              Type, Ordered);
+  return S_OK;
+}
+
 enum class TextureViewDimension {
   Texture1D,
   Texture1DArray,
@@ -5117,6 +5365,25 @@ int wmain(int Argc, wchar_t **Argv) {
       ImmediateWrites && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool OrderedImmediateWrites =
       ImmediateWrites && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool AtomicCopies =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--atomic-copies") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-atomic-copies") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-atomic-copies") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-atomic-copies") == 0) &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0 ||
+       std::wcscmp(Argv[2], L"copy") == 0);
+  bool ReferenceAtomicCopies =
+      AtomicCopies && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool OrderedAtomicCopies =
+      AtomicCopies && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  D3D12_COMMAND_LIST_TYPE AtomicType =
+      AtomicCopies && std::wcscmp(Argv[2], L"copy") == 0
+          ? D3D12_COMMAND_LIST_TYPE_COPY
+      : AtomicCopies && std::wcscmp(Argv[2], L"compute") == 0
+          ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+          : D3D12_COMMAND_LIST_TYPE_DIRECT;
   D3D12_COMMAND_LIST_TYPE ImmediateType =
       ImmediateWrites && std::wcscmp(Argv[2], L"copy") == 0
           ? D3D12_COMMAND_LIST_TYPE_COPY
@@ -5238,9 +5505,10 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ReferenceRecordCounters =
       RecordCounters && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool Reference = ReferenceRecordCounters || ReferenceStatistics ||
-                   ReferenceImmediateWrites || ReferenceTimestampQueries ||
-                   ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
+                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
+                   ReferenceTimestampQueries || ReferenceViews ||
+                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
+                   ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -5265,8 +5533,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
-      !TimestampQueries && !ImmediateWrites && !PipelineStatistics &&
-      !RecordCounters) {
+      !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
+      !PipelineStatistics && !RecordCounters) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -5300,6 +5568,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "predicate-snapshot-timestamp-queries|"
         "--[reference-][ordered-]immediate-writes "
         "direct|bundle|compute|copy|"
+        "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
         "--indirect-commands|--reference-indirect-commands|"
@@ -5486,6 +5755,9 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);
+  if (SUCCEEDED(Result) && AtomicCopies)
+    Result =
+        exerciseAtomicCopies(Device.Get(), AtomicType, OrderedAtomicCopies);
   if (SUCCEEDED(Result) && (Commands || TextureViews))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
@@ -5670,7 +5942,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
       UINT ExpectedHeaps =
-          RecordCounters                                                ? 6
+          AtomicCopies                                                  ? 5
+          : RecordCounters                                              ? 6
           : PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
           : TimestampQueries                                            ? 3
           : TextureViews                                                ? 6
@@ -5684,7 +5957,8 @@ int wmain(int Argc, wchar_t **Argv) {
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
           Data.MakeResidentCallbacks ==
-              (RecordCounters ? 7u
+              (AtomicCopies     ? 6u
+               : RecordCounters ? 7u
                : PredicateSnapshots || ImmediateWrites || PipelineStatistics
                    ? 5u
                : TimestampQueries               ? 4u
@@ -5699,8 +5973,8 @@ int wmain(int Argc, wchar_t **Argv) {
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
-        TimestampQueries || ImmediateWrites || PipelineStatistics ||
-        RecordCounters) {
+        TimestampQueries || ImmediateWrites || AtomicCopies ||
+        PipelineStatistics || RecordCounters) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -5736,14 +6010,16 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit &&
           Dispatches == (RecordCounters ? (OrderedRecordCounters ? 2u : 6u)
                          : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
-                         : TimestampQueries || ImmediateWrites ? 0u
+                         : TimestampQueries || ImmediateWrites || AtomicCopies
+                             ? 0u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (RecordCounters       ? (OrderedRecordCounters ? 6u : 18u)
+          Copies == (AtomicCopies         ? (OrderedAtomicCopies ? 11u : 33u)
+                     : RecordCounters     ? (OrderedRecordCounters ? 6u : 18u)
                      : PipelineStatistics ? (OrderedStatistics ? 2u : 6u)
                      : ImmediateWrites    ? ImmediateCopiesExpected
                      : TimestampQueries   ? TimestampCopiesExpected

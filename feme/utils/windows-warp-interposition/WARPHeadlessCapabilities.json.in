@@ -58,7 +58,8 @@
   "resource_scope": ["committed L0 buffers", "placed L0 buffers", "upload", "readback", "default UAV", "single-plane single-sample uncompressed linear texture storage; checked mip/array metadata and finite SRVs/UAVs", "owned/reference 2D-array and 3D UAV stores/loads with selected mip/layer/W-slice origin, complete subresource guards, replay, nulls and held lifetime", "3D UAV dimensions report full mip depth; compute coordinates add FirstW and remain bounded by physical mip depth; WSize is creation-validated, not a compute clamp"],
   "copy_scope": ["buffer byte regions", "exact-format uncompressed placed buffer footprints", "selected texture subresources translated from D3D mip/array indices", "pitched row/depth region copies", "recorded layout and box snapshots"],
   "root_gpuva_alias_bounds": "largest matching live logical buffer extent; excludes implicit backing allocations",
-  "barrier_scope": ["buffer transition", "buffer UAV", "0022 aliasing barriers with checked finite logical buffer and selected row-major texture subresource ranges", "physical slice pitch includes default native 512-byte alignment and selected 3D mip depth; array subresources retain individual layer extents", "adapter-dependent texture layouts require the full-range marker", "null ranged resources use conservative global fences; nonempty ranges required", "atomic-copy ranged flags remain unsupported"],
+  "barrier_scope": ["buffer transition", "buffer UAV", "0022 ranged cache barriers with ordinary, aliasing and atomic-copy qualifiers and checked finite logical buffer and selected row-major texture subresource ranges", "physical slice pitch includes default native 512-byte alignment and selected 3D mip depth; array subresources retain individual layer extents", "adapter-dependent texture layouts require the full-range marker", "null ranged resources use conservative global fences; nonempty ranges required", "acquire/release halves use unpredicated full CPU fences; simultaneous halves and unknown flags rejected"],
+  "atomic_copy_scope": ["published pfnAtomicCopyBufferRegion callback for naturally aligned four/eight-byte primary buffer elements", "checked logical source/destination bounds and ownership at recording, live storage checked at execution", "Windows interlocked atomic load/exchange and dependent ranged cache fences order preceding payload updates before primary publication", "owned/reference direct/compute/copy UINT and UINT64 execution with two dependent resource ranges and zero dependencies", "repeated destinations, last-element and complete byte guards, unchanged uploads, fresh execution-time source replay and held list/allocator lifetime", "direct/compute suppression; copy lists omit unsupported predication", "no 64-bit shader atomic capability is inferred"],
   "split_transition_scope": ["BEGIN_ONLY/END_ONLY transitions retain checked resource/subresource ownership and execute conservative full CPU fences", "simultaneous begin/end flags rejected", "owned/reference split texture upload transitions, live selected views, guards, nulls, replay and held recording lifetime", "no layout conversion or asynchronous transition optimization; complete state/validation/barrier matrix remains open"],
   "indirect_scope": ["dispatch-only signatures", "four-byte-aligned padded strides", "execution-time arguments and optional clamped count"],
   "synchronization": "runtime monitored fences and per-queue kernel Ready/Done gates",
@@ -89,6 +90,9 @@
     "D3D12DDI_SHADER_CAPS_0012",
     "D3D11.3 functional specification 3.2.3.13 integer conversion",
     "D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING",
+    "D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ATOMIC_COPY",
+    "ID3D12GraphicsCommandList1::AtomicCopyBufferUINT",
+    "ID3D12GraphicsCommandList1::AtomicCopyBufferUINT64",
     "D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001",
     "D3D12_DISPATCH_ARGUMENTS",
     "D3D12_PREDICATION_OP",
@@ -129,6 +133,7 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+@FEME_WARP_ATOMIC_COPY_GATES@
 @FEME_WARP_COMPARISON_SAMPLER_GATES@    "os-routed-warp-compiler-owned-full-wide-texture-views",
     "os-routed-warp-compiler-owned-ordered-full-wide-texture-views",
     "os-routed-warp-compiler-reference-full-wide-texture-views",

@@ -731,8 +731,8 @@ void APIENTRY setRangeListTable(D3D12DDI_HRTCOMMANDLIST List,
   Errors->ValidCallbacks &= Table.handle == Errors;
 }
 
-bool recordTextureBarrierRanges(Fixture &F, UINT Count,
-                                const UINT64 (&Extents)[3]) {
+template <typename Record>
+bool withRecordingList(Fixture &F, Record RecordCommands) {
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
   if (!check(
@@ -741,7 +741,7 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
               feme::probe::fillWarpPrototypeTable(
                   D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Lists, sizeof(Lists),
                   0) == S_OK,
-          "create native ranged-barrier recording tables"))
+          "create native resource recording tables"))
     return false;
   D3D12DDI_HRTTABLE Tables[4]{};
   for (auto &Table : Tables)
@@ -779,14 +779,32 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
       RecorderLive &&
       Core.pfnCreateCommandList(F.Device, &ListArgs, List, {&F.Errors}) == S_OK;
   bool Valid = check(PoolLive && RecorderLive && ListLive,
-                     "create native texture range recording objects");
+                     "create native resource recording objects");
   if (ListLive) {
     D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
     Reset.hDrvCommandRecorder = Recorder;
     F.Errors.Result = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
-    Valid &= check(F.Errors.Result == S_OK,
-                   "reset native texture range command list");
+    Valid &=
+        check(F.Errors.Result == S_OK, "reset native resource command list");
+    if (Valid)
+      Valid &= RecordCommands(Lists, List);
+    Lists.pfnCloseCommandList(List);
+    Core.pfnDestroyCommandList(F.Device, List);
+  }
+  if (RecorderLive)
+    Core.pfnDestroyCommandRecorder(F.Device, Recorder);
+  if (PoolLive)
+    Core.pfnDestroyCommandPool(F.Device, Pool);
+  F.State.CommandListTables = nullptr;
+  F.Callbacks.pfnSetCommandListDDITableCb = nullptr;
+  return Valid;
+}
+
+bool recordTextureBarrierRanges(Fixture &F, UINT Count,
+                                const UINT64 (&Extents)[3]) {
+  return withRecordingList(F, [&](const auto &Lists, auto List) {
+    bool Valid = true;
     D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
     Barrier.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
     Barrier.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
@@ -804,16 +822,68 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
       Valid &= check(F.Errors.Result == E_INVALIDARG,
                      "native texture barrier rejects the next subresource");
     }
-    Lists.pfnCloseCommandList(List);
-    Core.pfnDestroyCommandList(F.Device, List);
-  }
-  if (RecorderLive)
-    Core.pfnDestroyCommandRecorder(F.Device, Recorder);
-  if (PoolLive)
-    Core.pfnDestroyCommandPool(F.Device, Pool);
-  F.State.CommandListTables = nullptr;
-  F.Callbacks.pfnSetCommandListDDITableCb = nullptr;
-  return Valid;
+    D3D12DDIARG_BUFFER_PLACEMENT Texture{};
+    Texture.BaseAddress.UMD.hResource = F.Resource;
+    F.Errors.Result = S_OK;
+    Lists.pfnAtomicCopyBufferRegion(List, Texture, Texture, sizeof(UINT32));
+    Valid &= check(F.Errors.Result == E_INVALIDARG,
+                   "atomic primary copies require buffers, not textures");
+    return Valid;
+  });
+}
+
+bool atomicCopyBounds() {
+  Fixture F, Foreign;
+  F.ResourceArgs.Width = 64;
+  if (!check(F.create() == S_OK && Foreign.create() == S_OK,
+             "create atomic copy buffer bounds controls"))
+    return false;
+  bool Valid = withRecordingList(F, [&](const auto &Lists, auto List) {
+    bool Valid = true;
+    D3D12DDIARG_BUFFER_PLACEMENT Source{}, Destination{};
+    Source.BaseAddress.UMD.hResource = F.Resource;
+    Destination.BaseAddress.UMD.hResource = F.Resource;
+    auto Expect = [&](UINT64 Bytes, HRESULT Expected, const char *Message) {
+      F.Errors.Result = S_OK;
+      Lists.pfnAtomicCopyBufferRegion(List, Destination, Source, Bytes);
+      Valid &= check(F.Errors.Result == Expected, Message);
+    };
+    for (UINT64 Bytes : {UINT64{4}, UINT64{8}}) {
+      Source.BaseAddress.UMD.Offset = 0;
+      Destination.BaseAddress.UMD.Offset = F.ResourceArgs.Width - Bytes;
+      Expect(Bytes, S_OK, "record naturally aligned last-byte atomic copy");
+      ++Source.BaseAddress.UMD.Offset;
+      Expect(Bytes, E_INVALIDARG, "reject unaligned atomic copy source");
+      Source.BaseAddress.UMD.Offset = 0;
+      ++Destination.BaseAddress.UMD.Offset;
+      Expect(Bytes, E_INVALIDARG, "reject unaligned atomic copy destination");
+      Destination.BaseAddress.UMD.Offset = F.ResourceArgs.Width;
+      Expect(Bytes, E_INVALIDARG, "reject atomic copy into allocation padding");
+    }
+    Destination.BaseAddress.UMD.Offset = 16;
+    for (UINT64 Bytes :
+         {UINT64{0}, UINT64{1}, UINT64{16}, std::numeric_limits<UINT64>::max()})
+      Expect(Bytes, E_INVALIDARG, "reject non-primary atomic copy sizes");
+    Source.BaseAddress.UMD.Offset = std::numeric_limits<UINT64>::max();
+    Expect(8, E_INVALIDARG, "reject overflowing atomic source offsets");
+    Source.BaseAddress.UMD = {Foreign.Resource, 0};
+    Expect(8, E_INVALIDARG, "reject foreign atomic source resource");
+    Source.BaseAddress.UMD = {};
+    Expect(8, E_INVALIDARG, "reject null atomic source resource");
+    Source.BaseAddress.UMD = {F.Resource, 0};
+    Destination.BaseAddress.UMD = {Foreign.Resource, 0};
+    Expect(8, E_INVALIDARG, "reject foreign atomic destination resource");
+    Destination.BaseAddress.UMD = {};
+    Expect(8, E_INVALIDARG, "reject null atomic destination resource");
+    return Valid;
+  });
+  F.destroy();
+  Foreign.destroy();
+  return Valid &&
+         check(F.Errors.ValidCallbacks && Foreign.Errors.ValidCallbacks &&
+                   !F.State.LiveResources && !F.State.LiveHeaps &&
+                   !Foreign.State.LiveResources && !Foreign.State.LiveHeaps,
+               "atomic copy bounds controls balance lifetimes");
 }
 
 bool textureBarrierRanges() {
@@ -941,7 +1011,8 @@ bool textureBarrierRanges() {
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
 bool testWarpHeapRangeBounds() {
-  return runHeapScenario(L"placement") && textureBarrierRanges();
+  return runHeapScenario(L"placement") && textureBarrierRanges() &&
+         atomicCopyBounds();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

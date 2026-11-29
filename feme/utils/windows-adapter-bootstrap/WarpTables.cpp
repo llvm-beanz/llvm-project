@@ -1742,6 +1742,7 @@ struct RecordedCommand {
     Dispatch,
     IndirectDispatch,
     Copy,
+    AtomicCopy,
     Barrier,
     Predication,
     ImmediateWrite,
@@ -2637,20 +2638,29 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
   State->append(Command.release());
 }
 
-void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
-                         D3D12DDIARG_BUFFER_PLACEMENT Destination,
-                         D3D12DDIARG_BUFFER_PLACEMENT Source, UINT64 Bytes) {
+void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
+                      D3D12DDIARG_BUFFER_PLACEMENT Destination,
+                      D3D12DDIARG_BUFFER_PLACEMENT Source, UINT64 Bytes,
+                      bool Atomic) {
   auto *State = recordingList(List);
   if (!State)
     return;
-  void *Data = nullptr;
-  HRESULT Result = feme::probe::getWarpBufferRange(
-      State->Owner, Destination.BaseAddress.UMD.hResource,
-      Destination.BaseAddress.UMD.Offset, Bytes, Data);
+  if (Atomic && Bytes != sizeof(UINT32) && Bytes != sizeof(UINT64)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  auto Validate = [&](D3D12DDIARG_BUFFER_PLACEMENT Placement) {
+    void *Data = nullptr;
+    HRESULT Result = feme::probe::getWarpBufferRange(
+        State->Owner, Placement.BaseAddress.UMD.hResource,
+        Placement.BaseAddress.UMD.Offset, Bytes, Data);
+    if (SUCCEEDED(Result) && Atomic && reinterpret_cast<UINT_PTR>(Data) % Bytes)
+      Result = E_INVALIDARG;
+    return Result;
+  };
+  HRESULT Result = Validate(Destination);
   if (SUCCEEDED(Result))
-    Result = feme::probe::getWarpBufferRange(
-        State->Owner, Source.BaseAddress.UMD.hResource,
-        Source.BaseAddress.UMD.Offset, Bytes, Data);
+    Result = Validate(Source);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;
@@ -2660,11 +2670,25 @@ void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_OUTOFMEMORY);
     return;
   }
-  Command->Type = RecordedCommand::Kind::Copy;
+  Command->Type =
+      Atomic ? RecordedCommand::Kind::AtomicCopy : RecordedCommand::Kind::Copy;
   Command->Destination = Destination;
   Command->Source = Source;
   Command->Bytes = Bytes;
   State->append(Command);
+}
+
+void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
+                         D3D12DDIARG_BUFFER_PLACEMENT Destination,
+                         D3D12DDIARG_BUFFER_PLACEMENT Source, UINT64 Bytes) {
+  recordBufferCopy(List, Destination, Source, Bytes, false);
+}
+
+void APIENTRY atomicCopyBuffer(D3D12DDI_HCOMMANDLIST List,
+                               D3D12DDIARG_BUFFER_PLACEMENT Destination,
+                               D3D12DDIARG_BUFFER_PLACEMENT Source,
+                               UINT64 Bytes) {
+  recordBufferCopy(List, Destination, Source, Bytes, true);
 }
 
 void APIENTRY writeBufferImmediate(
@@ -3084,9 +3108,7 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
   for (UINT I = 0; I < Count; ++I) {
     const auto &Barrier = Barriers[I];
     D3D12DDI_HRESOURCE Resource{};
-    bool Aliasing =
-        Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED &&
-        (Barrier.Flags & D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING);
+    bool Ranged = Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
     bool SplitTransition =
         Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION &&
         (Barrier.Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ||
@@ -3096,7 +3118,7 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
       reportObjectError(List, E_INVALIDARG);
       return;
     }
-    if (!Aliasing && !SplitTransition &&
+    if (!Ranged && !SplitTransition &&
         Barrier.Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) {
       reportObjectError(List, E_NOTIMPL);
       return;
@@ -3121,9 +3143,11 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
       }
     } else if (Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_UAV)
       Resource = Barrier.UAV.hResource;
-    else if (Aliasing) {
-      auto Flags =
-          Barrier.Flags & ~D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
+    else if (Ranged) {
+      constexpr UINT QualifierMask =
+          D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING |
+          D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ATOMIC_COPY;
+      UINT Flags = Barrier.Flags & ~QualifierMask;
       if ((Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
            Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
            Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) ||
@@ -3595,6 +3619,26 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
               Command->Bytes,
           Source);
     if (SUCCEEDED(Result)) {
+      if (Command->Type == RecordedCommand::Kind::AtomicCopy) {
+        if (reinterpret_cast<UINT_PTR>(Source) % Command->Bytes ||
+            reinterpret_cast<UINT_PTR>(Destination) % Command->Bytes) {
+          Result = E_INVALIDARG;
+          continue;
+        }
+        // Publish the primary element atomically after preceding payload
+        // commands and their unpredicated ranged cache fences.
+        if (Command->Bytes == sizeof(UINT32))
+          InterlockedExchange(static_cast<volatile LONG *>(Destination),
+                              InterlockedCompareExchange(
+                                  static_cast<volatile LONG *>(Source), 0, 0));
+        else
+          InterlockedExchange64(
+              static_cast<volatile LONG64 *>(Destination),
+              InterlockedCompareExchange64(
+                  static_cast<volatile LONG64 *>(Source), 0, 0));
+        ++CopiesExecuted;
+        continue;
+      }
       for (UINT Slice = 0; Slice < Command->CopySlices; ++Slice)
         for (UINT Row = 0; Row < Command->CopyRows; ++Row)
           std::memmove(static_cast<unsigned char *>(Destination) +
@@ -3939,6 +3983,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnDispatch = dispatch;
     Table.pfnExecuteIndirect = executeIndirect;
     Table.pfnCopyBufferRegion = copyBuffer;
+    Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
     Table.pfnCopyTextureRegion = copyTextureRegion;
     Table.pfnResourceBarrier = resourceBarrier;
     Table.pfnSetMarker = setMarker;

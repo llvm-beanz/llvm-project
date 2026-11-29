@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v51
+implementation log and v52
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -2019,11 +2019,26 @@ layers have individual subresource extents; 3D mips include their shrinking
 depth. The existing real callback allocation fixtures also build into compiler
 DDI tests, preserving standalone scenarios while testing actual native resource
 geometry and command-list ranged-barrier admission across all five ordinary
-texture shapes. Atomic-copy flags remain explicitly unsupported; full
-transition/split/state/promotion/decay validation is separate.
+texture shapes. Full transition/split/state/promotion/decay validation is
+separate.
 Adapter-dependent texture layouts retain the required full-range marker rather
 than accepting finite byte hints merely because FeMe internally stores them
 linearly.
+
+The published atomic-copy DDI reuses the buffer-region callback signature,
+with a four/eight-byte primary element. Recording shares ordinary copy
+ownership/bounds validation and additionally requires natural source and
+destination alignment. Execution uses Windows interlocked load/exchange,
+not an ordinary byte copy. Ranged cache barriers admit ordinary, aliasing and
+atomic-copy qualifiers with acquire/release halves, conservatively fencing
+before primary publication; unknown flags and simultaneous halves are rejected.
+Twelve owned/reference direct/compute/copy controls execute UINT and UINT64
+copies with two dependent resource ranges and zero dependencies. Independent
+primary/payload snapshots precede repeated primary replacement. Complete
+guards, high bits, fresh post-recording source seeds, unchanged uploads,
+direct/compute predication and held list/allocator lifetimes pass. Copy lists
+omit unsupported predication. This does not advertise 64-bit shader atomics
+or establish general contention/conformance.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

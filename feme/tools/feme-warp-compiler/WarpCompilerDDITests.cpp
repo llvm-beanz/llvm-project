@@ -1216,6 +1216,25 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Alias.Ranged.Range.End = std::numeric_limits<UINT64>::max();
     Lists.pfnResourceBarrier(List, 1, &Alias);
     Good &= LastError == S_OK;
+    for (auto Flags : {D3D12DDI_RESOURCE_BARRIER_FLAG_NONE,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY}) {
+      Alias.Flags = Flags;
+      Lists.pfnResourceBarrier(List, 1, &Alias);
+      Good &= LastError == S_OK;
+      Alias.Flags = Flags | D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ATOMIC_COPY;
+      Lists.pfnResourceBarrier(List, 1, &Alias);
+      Good &= LastError == S_OK;
+    }
+    Alias.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ATOMIC_COPY |
+                  D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
+    Lists.pfnResourceBarrier(List, 1, &Alias);
+    Good &= LastError == S_OK;
+    Alias.Flags = static_cast<D3D12DDI_RESOURCE_BARRIER_FLAGS>(16);
+    Lists.pfnResourceBarrier(List, 1, &Alias);
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Alias.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
     Alias.Ranged.Subresource = 3;
     Alias.Ranged.Range = {1, 64};
     Lists.pfnResourceBarrier(List, 1, &Alias);

@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native atomic buffer copies and dependent ranged barriers
+
+The pinned command-list table's atomic-copy member uses
+PFND3D12DDI_COPYBUFFERREGION_0003, not separate UINT/UINT64 callback signatures.
+Native primary copies validate four/eight-byte size, natural source/destination
+alignment, logical bounds and owned buffer identities using the shared
+ordinary-copy recorder. Execution uses Windows interlocked load/exchange rather
+than memmove. Ranged cache barriers now admit ordinary, aliasing and atomic-copy
+qualifiers and acquire/release halves with conservative unpredicated fences.
+Unknown flags and simultaneous halves remain rejected.
+
+Twelve stock-runtime owned/reference direct/compute/copy controls execute both
+UINT and UINT64 primary elements with two dependent resource ranges and zero
+dependencies. Independent first-primary/payload snapshots precede repeated
+replacement; exact final bytes include signed-high-bit patterns, last elements,
+all guards and unchanged source storage. Caller dependency arrays are cleared
+after recording, fresh source/guard seeds change each replay, direct/compute
+predication suppresses both widths, and held queues preserve list/allocator
+snapshots. Copy queues omit unsupported predication. Native real heap fixtures
+also validate aligned last-element copies and reject non-primary sizes,
+unaligned addresses, logical padding, overflowing offsets, null/foreign resources
+and texture primary resources.
+
+Validation: atomic controls **12/12**, compiler DDI **3/3**, callbacks **65/65**,
+full FeMe **4438** passed / **15** skipped / **10** unsupported, and complete
+stock-runtime/coexistence **797/797**, with confirmed FeMe CPU Vulkan Device/
+vendor0x10000. Inventory **v52** verifies **761** unique registered required OS
+gates and **20** native fixtures, bridge **9** / artifact **14**, product FL null.
+No 64-bit shader atomic capability, general contention conformance or complete
+W2 closure is inferred from these copy controls.
+
 #### Finite row-major texture ranged barriers
 
 Native 0022 ranged aliasing barriers now admit finite byte ranges for
