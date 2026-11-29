@@ -139595,3 +139595,36 @@ float results/default channels and derive FP16 physical face identity rather
 than assuming array layer equals thread/2. Remaining operations/filter/address
 modes, typeless/BC/depth/plane/MSAA resources, general roots/volatility and
 state/query/residency contracts keep W2 open.
+
+# W2 mapped cube sampler format parity
+
+Implementation commit9bc6c5435a06 adds128 dynamic/static owned/reference
+normal/held cube/cube-array controls for seven mapped filterable formats and
+sRGB. It reuses the existing six-face texel-center directions, selected
+logical cubes, two four-lane waves and non-uniform sampler choice. Floating
+sample outputs preserve default channels and sRGB linear alpha rather than
+reusing integer-truncated FP32 expectations.
+
+The independent half oracle now derives physical face and within-face X from
+the seeded texel identity. Adding40 to that identity selects the opposite face;
+it must not become an X increment of40. This generalized decoder also preserves
+all prior scalar/array/volume cases. Live copies, nulls, dimensions, fresh
+replay, held lifetime and complete upload/output guards remain checked. No
+new runtime helper, resource representation or ABI field is needed.
+
+Validation: mapped cube128/128, compiler/image/sampler8/8, full FeMe4441 passed/
+15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence
+1301/1301. Both broad Vulkan shells confirmed FeMe CPU Vulkan Device/
+vendor0x10000. Profile61 verifies1265 unique registered required OS gates/
+21 native fixtures; bridge10/artifact15, WARP KMD and complete product FL null
+are unchanged. Formatting is idempotent and diff checks are clean.
+
+Refresh exact HEAD compiler/package hashes and repeat cube controls after
+this separate append-only notes commit. The seven mapped filterable formats
+and sRGB now have native dynamic/static controls across all existing image
+dimensions, but this is not complete sampling conformance. Next prioritize
+typeless resource/view compatibility and format-family copy geometry; remaining
+BC/depth/stencil/plane/MSAA resources, sampling operations/filter/address modes,
+general roots/volatility, atomic payloads and state/query/residency contracts
+still prevent closing W2. Preserve the existing isolated stock2048 append/
+consume ARM64 reference failure without using it to block unrelated work.
