@@ -139146,3 +139146,49 @@ format/atomic matrices, reserved/shared resources/residency, indirect/removal
 and other query classes remain. The stock maximum-stride reference JIT crash
 is still a separate documented limitation. No vendor implementation, system
 driver, KMD, Vulkan advertisement, CTS or unrelated process changes occurred.
+
+# W2 finite row-major texture ranged barriers
+
+Finite ranged cache operations must use selected native physical subresource
+extents, not active texel bytes or row pitch times height. The shared native
+layout uses default 256-byte rows and 512-byte slices; selected 3D mips also
+shrink depth, while array layers have independent extents. The first test
+oracle incorrectly expected 256-byte slices and failed seventeen cases.
+Reading the shared layout confirmed the independent expected sizes. The SDK
+pitched layout member is PhysicalDepth, not Depth.
+
+The existing real allocation/heap callback fixture now also builds as a
+compiler DDI test library, preserving its standalone entry and scenarios.
+Allocation expectations remain buffers by default but can describe actual
+texture dimension/height/depth/layers/mips. Five ordinary texture shapes cover
+all three mips, array layers, 3D depth, selected/full/last-byte bounds, backing
+padding, malformed ranges and indices, foreign owners and destroyed resources.
+Real command pool/recorder/list callbacks independently record finite aliasing
+ranges and reject crossing into an adjacent subresource.
+
+The published ranged-barrier contract requires the whole-range marker for
+adapter-dependent texture layouts. Internal linear storage does not waive
+that requirement: finite ranges are admitted only for well-specified row-major
+layouts, and an adapter-dependent control independently checks the retained
+full marker. All admitted barriers keep the conservative unpredicated CPU
+fence. No layout conversion or feature-level advertisement was added.
+
+Validation passes compiler DDI3/3, standalone callbacks65/65, full FeMe4438
+with15 skipped/10 unsupported, and native/coexistence785/785 with FeMe CPU
+Vulkan Device/vendor0x10000 confirmed. Profile51 has749 unique registered
+required OS gates and20 native fixtures, bridge9/artifact14, product FL null.
+Implementation/docs commit:5b2419e2d5b7. CMake unchanged mixed line endings
+were preserved after formatting the added lines. The standalone callback
+target is not a main LLVM target; the corrected invocation is now recorded
+in the instructions document.
+
+W2 remains open. Continue with native atomic-copy buffer operations and
+dependent ranged cache barriers, using the actual published table's
+PFND3D12DDI_COPYBUFFERREGION_0003 member rather than guessing separate UINT/
+UINT64 DDI callbacks. The public atomic copy API requires naturally aligned
+32/64-bit primary elements and dependent payload visibility before publication.
+Remaining binding/volatility, sampling/format/atomic, reserved/shared/residency,
+state/barrier, indirect/removal and query work is not closed by this slice.
+Refresh the compiler/package at this final thoughts revision and verify exact
+revision and matching hashes before further implementation. No vendor source,
+system driver, KMD, CTS, Vulkan advertisement or unrelated process was changed.
