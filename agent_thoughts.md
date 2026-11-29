@@ -140312,3 +140312,41 @@ removal/residency/shared/reserved resources, general roots and unbounded
 declarations, optional/depth/stencil/plane/MSAA views, complete sampling,
 atomic payload and query/indirect acceptance without substituting bounded
 regression matrices for milestone closure.
+
+# W2 retained barrier descriptions and live split pairing
+
+Implementation72d15d0d34c9 retains complete transition/UAV/ranged descriptions
+through native recording/submission copies and revalidates execution metadata.
+Per-resource SRW locks protect lazily allocated pending entries for each
+physical mip/layer. Split ends match both states, with whole-resource checks
+completed before any mutation. Duplicate begins, unmatched ends and conflicting
+ordinary transitions report explicit errors. Logical resources retain separate
+metadata and either half keeps stronger full CPU ordering. Private UMD sizes
+are negotiated normally; the existing96-byte WARP KMD and bridge10/artifact15
+remain unchanged.
+
+Four new owned/reference normal/held controls match begins and ends across
+submissions before original-DXIL SRV execution. Same-list controls remain.
+The first focused7/8 result caught cached END_ONLY commands replayed without
+fresh begins. Fresh begin preambles now make replay valid; pair validation
+was not relaxed. Live copied/null descriptors and all byte guards remain exact.
+
+Callbacks65/65, compiler/DDI3/3, split controls8/8, full FeMe4443 (15 skipped,
+10 unsupported) in204.84 seconds and native/coexistence5129/5129 in315.20
+seconds pass. Both broad phases confirm FeMe ICD identity. Profile81 audits
+5093 unique registered OS gates/21 native fixtures. Product FL null, Vulkan
+advertisements and the absence of CTS evidence remain unchanged.
+
+The previous state-mask slice passed exactf819fcd8 compiler/package provenance
+with matching SHA256
+BDAE192FB6B3C2D5FE643EB2E94835D6E2CD8AE233B38562FEC0FFDEB536A20B
+and1420 repeated copies/loads. Refresh the main compiler first, then the native
+package, compare hashes and require exact final HEAD provenance after this
+separate EOF-only notes commit.
+
+W2 remains open. Continue ordinary state/promotion/decay and precise pending
+GPU-access acceptance without rejecting legal inactive descriptors or unrelated
+subresources, plus removal/residency/shared/reserved resources, general roots/
+unbounded declarations, optional/depth/stencil/plane/MSAA views, full sampling
+and atomic payload/query/indirect contracts. No driver installation, vendor
+implementation copying or milestone/conformance closure occurred.
