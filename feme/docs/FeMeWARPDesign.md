@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v46
+implementation log and v47
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -1955,6 +1955,16 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+
+Native BEGIN_ONLY/END_ONLY transition barriers reuse checked resource and
+subresource ownership. CPU storage has stable layouts and serial command
+execution, so each half conservatively emits the existing full CPU memory
+fence instead of asynchronous layout conversion. Simultaneous begin/end flags
+are invalid. Four owned/reference controls split texture upload transitions
+around independent resource uploads before executing original DXIL with live
+selected views, full guards, nulls, replay and held recording lifetime.
+This does not claim complete state/transition validation or the full barrier
+matrix.
 
 Bridge 9 enumerates captured primitive compute binding requirements into caller
 POD storage, including from retained pipeline wrappers. Native table preparation

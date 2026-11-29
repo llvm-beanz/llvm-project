@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Conservative split texture transitions
+
+Native transition barriers now accept individual BEGIN_ONLY/END_ONLY flags
+without bypassing resource/subresource validation. The stable CPU resource
+layout and serial executor conservatively use a full memory fence for each
+half; simultaneous begin/end flags are rejected. Other unsupported barrier
+flags/types remain explicitly rejected.
+
+Four owned/reference original-DXIL texture-view controls issue split upload
+transitions around independent resource copies. Exact selected-view metadata,
+all data/guard bytes, null replacement, replay and held recording lifetime
+reuse the existing harness. Native DDI fixtures reject missing split resources
+and simultaneous flags.
+
+Validation: native DDI **3/3**, split controls **4/4**, full FeMe **4438**
+passed / **15** skipped / **10** unsupported and stock-runtime/coexistence
+**709/709**, with confirmed FeMe CPU Vulkan Device/vendor0x10000. Inventory
+**v47** adds four required gates, retaining bridge **9** / artifact **14**,
+**20** native fixtures and a null complete product FL. Complete state,
+promotion/decay, split validation and the remaining barrier/W2 matrix stay
+open; no KMD, system-driver, Vulkan advertisement or CTS changes.
+
 #### Dimensional scalar texture atomics
 
 The scalar R32_UINT/R32_SINT atomic path now additionally admits 1D/array,

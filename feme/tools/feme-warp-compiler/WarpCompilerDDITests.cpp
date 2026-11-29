@@ -1195,6 +1195,18 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
             LastError == E_NOTIMPL;
     LastError = S_OK;
     D3D12DDIARG_RESOURCE_BARRIER_0022 Alias{};
+    D3D12DDIARG_RESOURCE_BARRIER_0022 Transition{};
+    Transition.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Transition.Transition.Subresource = std::numeric_limits<UINT>::max();
+    for (auto Flags : {D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY,
+                       D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY |
+                           D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY}) {
+      Transition.Flags = Flags;
+      Lists.pfnResourceBarrier(List, 1, &Transition);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+    }
     Alias.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
     Alias.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
     Alias.Ranged.Subresource = std::numeric_limits<UINT>::max();

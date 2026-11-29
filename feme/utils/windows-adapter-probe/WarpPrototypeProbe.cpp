@@ -2363,13 +2363,11 @@ enum class TextureViewDimension {
   TextureCubeArray
 };
 
-HRESULT exerciseTextureViews(ID3D12Device *Device,
-                             const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
-                             bool SingleLayer, bool Sampling,
-                             bool StaticSampling, bool TextureUAV,
-                             TextureViewDimension Dimension,
-                             DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
-                             bool Wide = false, bool Atomics = false) {
+HRESULT exerciseTextureViews(
+    ID3D12Device *Device, const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
+    bool SingleLayer, bool Sampling, bool StaticSampling, bool TextureUAV,
+    TextureViewDimension Dimension, DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
+    bool Wide = false, bool Atomics = false, bool Split = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -2851,6 +2849,8 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
   Barrier.Transition.StateAfter =
       TextureUAV ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
                  : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  Barrier.Flags = Split ? D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY
+                        : D3D12_RESOURCE_BARRIER_FLAG_NONE;
   for (UINT I = 0; I < 2; ++I) {
     for (UINT Subresource = 0; Subresource < SubresourceCount; ++Subresource) {
       D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
@@ -2864,6 +2864,14 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     }
     Barrier.Transition.pResource = Textures[I].Get();
     List->ResourceBarrier(1, &Barrier);
+  }
+  if (Split) {
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    for (const auto &Texture : Textures) {
+      Barrier.Transition.pResource = Texture.Get();
+      List->ResourceBarrier(1, &Barrier);
+    }
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
   }
   List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
   Barrier.Transition.pResource = Output.Get();
@@ -4926,7 +4934,14 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--ordered-wide-texture-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") == 0);
+  bool SplitTextureViews =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-split-texture-views") == 0);
   bool ReferenceTextureViews =
+      (SplitTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (WideTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       ReferenceDimensionTextureViews || ReferenceSamplerViews ||
       ReferenceTextureUAVViews ||
@@ -4938,6 +4953,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool OrderedTextureViews =
+      (SplitTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (WideTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       OrderedDimensionTextureViews || OrderedSamplerViews ||
       OrderedTextureUAVViews ||
@@ -4957,9 +4973,9 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool TextureViews =
-      WideTextureViews || DimensionTextureViews || TextureUAVViews ||
-      SamplerViews || ReferenceTextureViews || OrderedTextureViews ||
-      SingleLayerTextureViews ||
+      SplitTextureViews || WideTextureViews || DimensionTextureViews ||
+      TextureUAVViews || SamplerViews || ReferenceTextureViews ||
+      OrderedTextureViews || SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);
   bool ImmediateWrites =
       Argc == 3 &&
@@ -5140,6 +5156,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
+        "--[reference-][ordered-]split-texture-views FILE|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
         "--timestamp-queries|--compute-timestamp-queries|"
@@ -5349,7 +5366,7 @@ int wmain(int Argc, wchar_t **Argv) {
         SamplerViews, StaticSamplerViews, TextureUAVViews,
         VolumeTextureUAVViews ? TextureViewDimension::Texture3D
                               : TextureDimension,
-        NarrowFormat, WideTextureViews, TextureAtomics);
+        NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

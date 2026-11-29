@@ -58,6 +58,7 @@
   "copy_scope": ["buffer byte regions", "exact-format uncompressed placed buffer footprints", "selected texture subresources translated from D3D mip/array indices", "pitched row/depth region copies", "recorded layout and box snapshots"],
   "root_gpuva_alias_bounds": "largest matching live logical buffer extent; excludes implicit backing allocations",
   "barrier_scope": ["buffer transition", "buffer UAV", "whole-buffer aliasing via 0022 ranged flags"],
+  "split_transition_scope": ["BEGIN_ONLY/END_ONLY transitions retain checked resource/subresource ownership and execute conservative full CPU fences", "simultaneous begin/end flags rejected", "owned/reference split texture upload transitions, live selected views, guards, nulls, replay and held recording lifetime", "no layout conversion or asynchronous transition optimization; complete state/validation/barrier matrix remains open"],
   "indirect_scope": ["dispatch-only signatures", "four-byte-aligned padded strides", "execution-time arguments and optional clamped count"],
   "synchronization": "runtime monitored fences and per-queue kernel Ready/Done gates",
   "copy_queue_timestamp_queries_supported": true,
@@ -127,6 +128,10 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+    "os-routed-warp-compiler-owned-split-texture-views",
+    "os-routed-warp-compiler-owned-ordered-split-texture-views",
+    "os-routed-warp-compiler-reference-split-texture-views",
+    "os-routed-warp-compiler-reference-ordered-split-texture-views",
 @FEME_WARP_IMAGE_ATOMIC_GATES@
     "os-routed-warp-compiler-owned-uint-texture-atomics",
     "os-routed-warp-compiler-owned-ordered-uint-texture-atomics",

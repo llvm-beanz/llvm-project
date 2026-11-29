@@ -3087,7 +3087,17 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
     bool Aliasing =
         Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED &&
         (Barrier.Flags & D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING);
-    if (!Aliasing && Barrier.Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) {
+    bool SplitTransition =
+        Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION &&
+        (Barrier.Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY ||
+         Barrier.Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY);
+    if ((Barrier.Flags & D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) &&
+        (Barrier.Flags & D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY)) {
+      reportObjectError(List, E_INVALIDARG);
+      return;
+    }
+    if (!Aliasing && !SplitTransition &&
+        Barrier.Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) {
       reportObjectError(List, E_NOTIMPL);
       return;
     }
@@ -3482,6 +3492,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::Barrier) {
+      // CPU resource layouts do not change. A full fence for either split
+      // transition half conservatively orders the serial executor.
       void *Data = nullptr;
       if (Command->BarrierResource.pDrvPrivate)
         Result = Access.resourceRange(Command->BarrierResource, 0, 0, Data);

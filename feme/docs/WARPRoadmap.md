@@ -156,7 +156,11 @@ and padding guards, and held recording lifetime. The same scalar-i32 atomic
 path also executes 1D/array, 2D-array and 3D textures, with thirty-two further
 owned/reference controls checking selected layers/W origins and OOB layer/depth
 zeros. ROV, 64-bit operations and the full atomic matrix remain open.
-The generated v46 inventory
+Native split texture transitions also execute BEGIN_ONLY/END_ONLY pairs with
+checked ownership and conservative CPU fences. Four owned/reference controls
+cover independent intervening uploads, selected views, complete guards, nulls,
+replay and held recording lifetime; complete transition validation remains open.
+The generated v47 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
