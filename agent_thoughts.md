@@ -140280,3 +140280,35 @@ declarations, atomic/payload contracts, complete state/promotion/decay/split/
 removal validation, residency/shared/reserved resources and remaining
 query/indirect acceptance. The current mapped Load matrix closes one bounded
 acceptance surface, not these broader production contracts.
+
+# W2 native initial and transition state-mask validation
+
+Implementation4ef9f0562919 shares checked state admission between owned
+resource creation and transition recording. Combined read-only masks remain
+legal; writes must be exclusive and UAV state requires resource eligibility.
+Unknown bits report E_INVALIDARG, while known unsupported graphics/depth/
+resolve/video/ray/shading-rate states report E_NOTIMPL rather than being
+silently ignored. Both transition masks and live owned subresources are
+checked for normal and split descriptions. CPU ordering, resource layouts,
+the existing WARP KMD and compiler/Vulkan ABIs remain unchanged.
+
+Callbacks65/65, compiler/DDI3/3, focused native1432/1432, full FeMe4443
+(15 skipped,10 unsupported) in189.11 seconds and complete native/coexistence
+5125/5125 in300.97 seconds pass. Both broad phases confirm FeMe ICD identity.
+Profile80 audits5089 unique registered OS gates and21 unique existing native
+fixture sources, with5125 total registered native tests. Bridge10/artifact15,
+product FL null and Vulkan advertisements remain unchanged. CTS is absent.
+
+The prior dimensional slice also passed exact34ecd6b7 compiler/package
+provenance, matching SHA256
+A65FA2FFD33FEC67EAA183EB3D3C8218D57F0410B80713C3DE0FA35CD318FD7B,
+and all1304 repeated loads. Refresh the main compiler first, then the native
+package, compare hashes and require exact final HEAD provenance after this
+separate EOF-only notes commit.
+
+This is mask validation, not execution-time state history, promotion/decay
+or split pairing. W2 remains open. Continue those ordering contracts,
+removal/residency/shared/reserved resources, general roots and unbounded
+declarations, optional/depth/stencil/plane/MSAA views, complete sampling,
+atomic payload and query/indirect acceptance without substituting bounded
+regression matrices for milestone closure.
