@@ -139425,3 +139425,36 @@ W2 remains open for other query classes, complete state/barrier/removal handling
 general/unbounded bindings and volatility, and the remaining resource/residency/
 sampling/format/atomic matrices. Continue implementing rather than treating
 zero-raster query evidence as W2 or graphics closure.
+
+# W2 borrowed sRGB image compiler prerequisite
+
+Implementation commit29df6f4ca8ae admits RGBA8 sRGB only in borrowed SRV image
+preparation. Typed-buffer admission stays unchanged and sRGB image UAVs are
+explicitly rejected, including null descriptions. The existing shared CPU
+image decoder already converts RGB before filtering and leaves alpha linear;
+there is no new decoder, ABI field, native advertisement or KMD change.
+
+The original-DXIL sampler fixture now also compiles a float4 sRGB variant.
+Two independent concurrent pipelines retain execution after destroying the
+shader and original pipeline definitions. Independent double-precision sRGB
+oracles check every RGB/alpha channel for point/linear wrap/clamp samples and
+loads spanning the decoding breakpoint. Four passes mutate source bytes,
+replace/restore a null image, check OOB loads and preserve complete pitched
+source and output guards. Extra sRGB UAV/typed-buffer bindings reject without
+writing output. New RUN lines are protected from HLSL comment reflow.
+
+An initial patch attached the new test function inside the old NativeHeap
+branch. Compilation caught this before any dependent test ran; the function
+was moved to file scope and rebuilt. Focused compiler/image/sampler6/6,
+full FeMe4440 passed/15 skipped/10 unsupported, callbacks65/65 and complete
+native/coexistence853/853 pass. Both broad run shells confirmed FeMe CPU
+Vulkan Device/vendor0x10000. Staged clang-format is idempotent.
+
+This is a compiler prerequisite, not native sRGB completion. Profile56,
+bridge10/artifact14,817 required OS gates/21 native fixtures and null complete
+product FL remain unchanged. Read-only native investigation found that texture
+allocation/views/copies still reuse typed-buffer geometry admission. Next
+separate texture geometry from typed-buffer admission while preserving sRGB
+UAV rejection, then extend the existing native sampler workload with independent
+gamma/alpha and source/guard oracles plus owned/reference normal/held gates.
+Other W2 work remains open; do not close the roadmap from this narrow result.
