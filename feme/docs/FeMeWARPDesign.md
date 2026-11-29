@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v84
+implementation log and v85
 inventory.
 
-The current private compiler boundary is bridge 11/artifact ABI 16. Shader-info
+The current private compiler boundary is bridge 12/artifact ABI 17. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2491,10 +2491,24 @@ Artifact16 changes buffer descriptor stride, so older artifacts require
 recompilation. The existing WARP KMD ABI and default Vulkan behavior remain
 unchanged.
 
-Pending shader image access and BC materialization are not yet guarded.
-Treating descriptor preparation itself as data access would incorrectly
-reject legal inactive bindings. Those checks, ordinary state history,
-promotion/decay and complete removal acceptance remain open.
+Image descriptors borrow the same optional resource guard. Actual texel
+loads/stores/samples/atomics validate original-resource spans after bounds and
+active-lane checks; metadata, null/OOB and border-only operations do not consume
+data. The native callback preserves independent physical mip/layer access.
+Guarded BC bindings allocate decoded storage without reading compressed bytes.
+An executed texel validates its original block before synchronized lazy decoding;
+per-dispatch block caching prevents uninitialized reads and concurrent writes to
+already visible decoded blocks. Inactive bindings, empty dispatches and metadata
+queries cannot trigger BC source reads. Unguarded borrowed bindings retain the
+eager decode path and default Vulkan behavior remains unchanged.
+
+Protected inaccessible-source controls cover denied/empty/dormant bindings and
+all fourteen BC formats. Owned five-thread selected-mip controls validate two
+active texels, dormant dimensions, independent pending mips, denied selected mips,
+matching-END restoration and complete source/output padding. Bridge12 extends
+the private image-validator POD; artifact17 changes image descriptor stride and
+requires rebuilding older hosts/artifacts. WARP KMD remains unchanged. Ordinary
+state history, promotion/decay and complete removal acceptance remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

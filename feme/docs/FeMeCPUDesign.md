@@ -2233,7 +2233,7 @@ typedef struct {
                       uint32_t Flags);
   void (*RecordFailure)(void *Context, int32_t Result);
   void *Context;
-} FemeBufferAccessGuard;
+} FemeResourceAccessGuard;
 
 /// One descriptor. Layout is part of the CPU target ABI; see
 /// feme/include/feme/Target/CPU/RuntimeABI.h.
@@ -2246,9 +2246,20 @@ typedef struct {
   uint32_t Flags;       // UAV vs SRV, ROV, counter present, trusted, ...
   void    *Counter;     // append/consume/counter UAV, else null
   uint32_t Swizzle;     // typed-load component mapping, zero is identity
-  const FemeBufferAccessGuard *AccessGuard; // optional executed-access guard
+  const FemeResourceAccessGuard *AccessGuard; // optional executed-access guard
 } FemeDescriptor;
 ```
+
+Artifact ABI17 appends the same default-null `AccessGuard` pointer to
+`FemeImageDescriptor` (image stride80 to88 bytes on ARM64). Executed texel
+loads/stores/samples/atomics validate after bounds/masks; metadata, OOB/null and
+border-only paths do not call the guard. Failed validation records an explicit
+frontend-owned error and suppresses the denied data access. Native guarded BC
+images allocate decoded storage without source reads, validate original blocks
+on actual texel access and lazily decode each block once under a per-image lock.
+No pending/inactive source is decoded and no uninitialized decoded block can
+be read. Unguarded BC bindings retain eager decoding. ABI17 requires rebuilding
+older hosts/artifacts; default-null Vulkan descriptors preserve existing behavior.
 
 The executable receives two physical heaps — the resource heap and the
 sampler heap — as flat arrays of `FemeDescriptor` with explicit counts. The

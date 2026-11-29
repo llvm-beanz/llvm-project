@@ -273,7 +273,8 @@ struct ResourceInfo {
 /// Version 14 admits format-default channels for Direct3D UAV OOB loads.
 /// Version 15 admits format-converted Direct3D RGBA8 UNORM border colors.
 /// Version 16 adds an optional executed-access guard to buffer descriptors.
-constexpr uint32_t ArtifactAbiVersion = 16;
+/// Version 17 extends executed-access guards to image descriptors.
+constexpr uint32_t ArtifactAbiVersion = 17;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

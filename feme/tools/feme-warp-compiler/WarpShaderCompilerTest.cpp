@@ -33,6 +33,7 @@ bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
+bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 
 struct BufferAccessPolicy {
   unsigned BlockedIndex = ~0u;
@@ -129,11 +130,19 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 10;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 11;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateBufferAccess);
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.BufferAccessContext = &Words;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateImageAccess);
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.ImageAccessContext = &Words;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -553,6 +562,23 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-counter-guard") == 0) {
     bool Good = testCounterGuard(Tokens);
     std::printf("executed counter guard %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-owned-image-access") == 0) {
+    void *Shader = nullptr, *Pipeline = nullptr;
+    FeMeWarpCompiledShaderInfo Info;
+    if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                   static_cast<std::uint32_t>(Tokens.size()),
+                                   &Shader, &Info))
+      return 1;
+    auto Result = FeMeWarpCreateComputePipeline(Shader, &Pipeline);
+    FeMeWarpDestroyCompiledShader(Shader);
+    if (Result)
+      return 1;
+    bool Good = testWarpHeapPendingImageShaderAccess(Pipeline);
+    FeMeWarpDestroyComputePipeline(Pipeline);
+    std::printf("owned pending image access and independent subresources %s\n",
+                Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
   if (Argc == 3 && (std::strcmp(Argv[2], "--ddi") == 0 ||

@@ -591,7 +591,7 @@ enum FemeDescriptorFlagBits : uint32_t {
 /// A nonzero validation result must be recorded by RecordFailure. Metadata,
 /// out-of-bounds and inactive accesses do not invoke either callback.
 /// Callbacks and context must remain alive for every borrowed dispatch.
-struct FemeBufferAccessGuard {
+struct FemeResourceAccessGuard {
   int32_t (*Validate)(void *Context, uint64_t Offset, uint64_t Size,
                       uint32_t Flags);
   void (*RecordFailure)(void *Context, int32_t Result);
@@ -629,7 +629,7 @@ struct FemeDescriptor {
   uint32_t Swizzle;
   /// Null preserves ordinary buffer access. Non-null guards must have both
   /// callbacks, with failure reporting owned by the invoking frontend.
-  const FemeBufferAccessGuard *AccessGuard = nullptr;
+  const FemeResourceAccessGuard *AccessGuard = nullptr;
 };
 
 /// The dimensionality of a `FemeImageDescriptor`, mirroring the DXIL/SPIR-V
@@ -793,6 +793,8 @@ struct FemeImageDescriptor {
   /// still report the full mip depth; accesses cannot leave that depth.
   /// Zero preserves ordinary image addressing. Uses former Reserved[1].
   uint32_t FirstDepthSlice;
+  /// Optional executed texel-access validation; metadata queries ignore it.
+  const FemeResourceAccessGuard *AccessGuard = nullptr;
 };
 
 /// The minification/magnification/mip filter a `FemeSamplerDescriptor`

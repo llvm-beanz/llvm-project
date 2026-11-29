@@ -1,5 +1,20 @@
 # Vulkan CTS status
 
+## Native WARP image guards and lazy BC decoding, not CTS
+
+Optional executed image guards validate original-resource spans after
+bounds/masks; metadata, null/OOB/inactive and border-only paths remain legal.
+Guarded BC storage allocates without source reads and lazily decodes only
+validated actual blocks. Protected denied/empty/dormant sources cover all
+fourteen BC formats; owned selected-mip controls retain independent pending
+mips, dormant dimensions, END restoration and complete source/output guards.
+Compiler fixtures12/12, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence5129/5129 pass with confirmed FeMe ICD
+identity. v85 audits5093 unique registered OS gates/21 fixtures. Bridge12/
+artifact17 require rebuilding older hosts/artifacts; WARP KMD, product FL null,
+default Vulkan behavior and advertisements remain unchanged. CTS remains absent.
+Ordinary state history/promotion/decay and broader W2 acceptance remain open.
+
 ## Native WARP shader buffer/counter guards, not CTS
 
 Optional executed-access guards reject pending buffer/counter spans after

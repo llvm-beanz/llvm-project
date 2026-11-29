@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v84 inventory
+The generated v85 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -466,8 +466,9 @@ nonempty data spans against pending buffer or physical texture mip/layer
 splits. Disjoint subresources, empty spans and metadata queries remain legal.
 Indirect maximum bounds remain metadata-validated before count-limited data
 access; GPUVAs retain logical-alias bounds without borrowing backing memory.
-Ordinary state history, promotion/decay, precise pending shader-access checks and
-removal acceptance remain open; split pairing alone does not close W2(d).
+Executed supported shader buffer/image/counter spans now receive the guards
+described below. Ordinary state history, promotion/decay and removal acceptance
+remain open; split pairing alone does not close W2(d).
 
 Queue-observed DXGI removal/hung/reset/internal errors now retain the first
 device-wide status and wake other queues' readiness waits through a shared
@@ -487,8 +488,18 @@ and returned by the bridge after the group, stopping subsequent groups.
 Existing DXBC/DXIL fixtures cover guarded partial waves, inactive CBVs, empty
 dispatches and owned pending-buffer rejection/restoration with complete guards.
 Bridge11 and artifact16 reject old layouts/artifacts; existing WARP KMD and
-default Vulkan behavior remain unchanged. Pending shader image accesses and
-BC materialization, ordinary state history/promotion/decay and broader W2 remain.
+default Vulkan behavior remain unchanged.
+
+Executed image texel loads/stores/samples/atomics now reuse optional resource
+guards for exact original-resource spans. Guarded BC bindings allocate without
+reading source bytes and decode accessed blocks only after successful validation,
+with synchronized per-dispatch caching. Empty/denied/dormant protected-source
+controls cover all fourteen BC formats. Owned selected-mip five-thread controls
+retain independent pending mips, deny actual pending reads, preserve dormant
+dimensions and restore reads on matching END with full source/output guards.
+Bridge12/artifact17 version the private image callback and descriptor stride,
+requiring host/artifact rebuilds without changing WARP KMD or default Vulkan
+behavior. Ordinary state history/promotion/decay and broader W2 remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

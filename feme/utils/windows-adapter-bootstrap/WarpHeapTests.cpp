@@ -14,6 +14,7 @@
 #include "WarpTables.h"
 #endif
 
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -1201,6 +1202,128 @@ bool textureBarrierRanges() {
 } // namespace
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
+bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
+  Fixture F;
+  F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+  F.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  F.ResourceArgs.Width = F.ResourceArgs.Height = 4;
+  F.ResourceArgs.DepthOrArraySize = F.ResourceArgs.MipLevels = 2;
+  F.ResourceArgs.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+  F.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  F.Errors.ExpectedHeight = 4;
+  F.Errors.ExpectedArraySize = F.Errors.ExpectedMipLevels = 2;
+  if (!check(F.create() == S_OK, "create pending shader image fixture"))
+    return false;
+  bool Valid = true;
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 View{};
+    View.hDrvResource = F.Resource;
+    View.Format = F.ResourceArgs.Format;
+    View.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
+    View.Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
+    View.Tex2D.MostDetailedMip = 1;
+    View.Tex2D.MipLevels = 1;
+    View.Tex2D.ArraySize = 2;
+    std::array<FeMeWarpImageBinding, 2> Images{};
+    std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> Layouts{};
+    if (!check(Access.imageView(View, Images[0], Layouts) == S_OK,
+               "prepare selected owned shader mip"))
+      return false;
+    Images[0].Space = 7;
+    Images[0].Register = 3;
+    Images[1] = Images[0];
+    Images[1].Register = 9;
+    auto *Data = static_cast<unsigned char *>(Images[0].Data);
+    std::memset(Data, 0x5a, static_cast<SIZE_T>(Images[0].SizeInBytes));
+    for (UINT X = 0; X < 2; ++X) {
+      UINT Values[] = {100 + X, 200 + X, 300 + X, 400 + X};
+      std::memcpy(Data + Layouts[0].Offset + Layouts[0].SlicePitch +
+                      X * sizeof(Values),
+                  Values, sizeof(Values));
+    }
+    std::vector<unsigned char> Before(Data, Data + Images[0].SizeInBytes);
+    struct Context {
+      feme::probe::WarpBufferAccess *Access;
+      D3D12DDI_HRESOURCE Resource;
+      std::array<std::atomic<unsigned>, 2> Calls{};
+      static std::int32_t validate(void *Opaque, std::uint32_t Index,
+                                   std::uint64_t Offset, std::uint64_t Size,
+                                   std::uint32_t Flags) {
+        auto &State = *static_cast<Context *>(Opaque);
+        if (Index >= State.Calls.size() || Flags)
+          return E_INVALIDARG;
+        ++State.Calls[Index];
+        if (Index)
+          return E_ACCESSDENIED;
+        void *Data = nullptr;
+        return State.Access->resourceRange(State.Resource, Offset, Size, Data,
+                                           true);
+      }
+    } Guard{&Access, F.Resource};
+    std::array<UINT, 32> Output{};
+    FeMeWarpBufferBinding Buffer;
+    Buffer.Data = Output.data();
+    Buffer.SizeInBytes = 24 * sizeof(UINT);
+    FeMeWarpDispatchDesc Dispatch;
+    Dispatch.BufferCount = 1;
+    Dispatch.Buffers = &Buffer;
+    Dispatch.ImageCount = Images.size();
+    Dispatch.Images = Images.data();
+    Dispatch.ValidateImageAccess = Context::validate;
+    Dispatch.ImageAccessContext = &Guard;
+    auto Run = [&] {
+      Output.fill(0x5a5a5a5a);
+      Guard.Calls[0] = Guard.Calls[1] = 0;
+      bool Good = FeMeWarpDispatchCompute(Pipeline, &Dispatch) == S_OK &&
+                  Guard.Calls[0] == 2 && Guard.Calls[1] == 0;
+      for (UINT I = 0; I < 20; ++I)
+        Good &= Output[I] == (I < 8 ? 100 * (I % 4 + 1) + I / 4 : 0);
+      Good &= Output[20] == 2 && Output[21] == 2 && Output[22] == 2 &&
+              Output[23] == 1;
+      for (UINT I = 24; I < Output.size(); ++I)
+        Good &= Output[I] == 0x5a5a5a5a;
+      return Good && std::memcmp(Data, Before.data(), Before.size()) == 0;
+    };
+    D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+    Transition.hResource = F.Resource;
+    Transition.Subresource = 2;
+    Transition.StateAfter = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Valid &= check(Access.executeTransition(
+                       Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
+                           S_OK &&
+                       Run(),
+                   "pending independent mip permits actual selected-mip reads");
+    Transition.Subresource = 3;
+    Valid &= check(
+        Access.executeTransition(
+            Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
+            FeMeWarpDispatchCompute(Pipeline, &Dispatch) == E_INVALIDARG &&
+            std::memcmp(Data, Before.data(), Before.size()) == 0,
+        "pending selected shader mip rejects actual texel reads");
+    auto PreviousCalls = Guard.Calls[0].load();
+    Dispatch.GroupCount[0] = 0;
+    Valid &= check(FeMeWarpDispatchCompute(Pipeline, &Dispatch) == S_OK &&
+                       Guard.Calls[0] == PreviousCalls && Guard.Calls[1] == 0,
+                   "empty dispatch and dormant metadata do not consume images");
+    Dispatch.GroupCount[0] = 1;
+    Valid &= check(
+        Access.executeTransition(
+            Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK &&
+            Run(),
+        "matching image split end restores guarded reads and padding");
+    Transition.Subresource = 2;
+    Valid &=
+        check(Access.executeTransition(
+                  Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+              "complete independent shader mip split");
+  }
+  F.destroy();
+  return Valid && F.Errors.ValidCallbacks && !F.State.LiveResources &&
+         !F.State.LiveHeaps;
+}
+
 bool testWarpHeapPendingShaderAccess(void *Pipeline) {
   Fixture F;
   F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;

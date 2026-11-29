@@ -840,6 +840,46 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native executed shader image guards and lazy BC decoding
+
+Image descriptors now borrow the same optional resource guard as buffers.
+All nineteen central runtime texel fetch/store/atomic address helpers validate
+after existing bounds/mask checks. Metadata, null/OOB/inactive accesses and
+border-only samples do not consume data. Native dispatch retains original image
+resource handles and validates exact physical byte spans through the borrowed
+resource-access context; selected mips/layers remain independent.
+
+Guarded BC bindings allocate decoded storage without reading compressed bytes.
+Actual texel access maps back to the original block, validates its span, then
+decodes/cache-publishes that block under a per-image lock. Cached accesses still
+validate source permission. This handles permission becoming available between
+preparation and execution without an eager read or deferred-zero fallback.
+Unguarded BC bindings retain existing eager decoding.
+
+Protected PAGE_NOACCESS fixtures cover denied/empty/dormant bindings for all
+fourteen BC formats, with existing independent numeric/source/output oracles.
+An isolated original-DXIL five-thread owned texture fixture checks two selected
+mip texels, three OOB lanes, dormant dimensions, independent pending mips,
+denied selected-mip access, zero groups and matching-END restoration. Its first
+run exposed buffer-shaped mock KMD allocation expectations; the fixture now
+requires the precise texture dimension/height/array/mip shape, without weakening
+the mock. Conditional declarations preserve unrelated entry-point reflection.
+
+Artifact ABI **17** changes image descriptor stride from80 to88 bytes on ARM64
+and requires rebuilding older hosts/artifacts. Private bridge **12** rejects
+old/truncated image callback PODs. Buffer guard semantics, existing WARP KMD ABI,
+default Vulkan behavior and capability advertisements remain unchanged.
+
+Validation: compiler fixtures **12/12** in48.81 seconds, callbacks **65/65**
+in10.82 seconds, full FeMe **4443** passed / **15** skipped / **10** unsupported
+in197.59 seconds, and full native/coexistence **5129/5129** in338.94 seconds.
+Both broad phases confirm FeMe ICD identity. Profile **v85** audits **5093**
+unique registered OS gates / **21** existing unique native fixtures / **5129**
+registrations, with bridge12/artifact17 and product FL null. CTS remains absent.
+Ordinary state history/promotion/decay, broader resource/root/format/sampling
+contracts and remaining removal/residency/shared/reserved/DRED acceptance keep
+W2 open.
+
 #### Native executed shader buffer/counter access guards
 
 Optional CPU descriptor guards validate actual buffer byte spans only after

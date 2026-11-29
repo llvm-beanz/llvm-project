@@ -257,7 +257,7 @@ typedef struct {
                       uint32_t Flags);
   void (*RecordFailure)(void *Context, int32_t Result);
   void *Context;
-} FemeRTBufferAccessGuard;
+} FemeRTResourceAccessGuard;
 
 // Mirrors `feme::cpu::FemeDescriptor` (RuntimeABI.h).
 typedef struct {
@@ -269,7 +269,7 @@ typedef struct {
   uint32_t Flags;
   void *Counter;
   uint32_t Swizzle;
-  const FemeRTBufferAccessGuard *AccessGuard;
+  const FemeRTResourceAccessGuard *AccessGuard;
 } FemeRTDescriptor;
 
 // An internal, already-bounds-checked view of one descriptor's fields --
@@ -288,7 +288,7 @@ typedef struct {
   uint32_t Flags;
   uint32_t Swizzle;
   _Bool IndexOK;
-  const FemeRTBufferAccessGuard *AccessGuard;
+  const FemeRTResourceAccessGuard *AccessGuard;
 } FemeRTLoaded;
 
 //--- Shared helpers ----------------------------------------------------------
@@ -316,16 +316,21 @@ femeRTLoadDescriptor(const FemeRTDescriptor *Heap, uint32_t HeapCount,
 }
 
 __attribute__((always_inline)) static _Bool
-femeRTValidateBufferAccess(FemeRTLoaded Desc, uint64_t Offset, uint64_t Size,
-                           uint32_t Flags) {
-  if (!Desc.AccessGuard)
+femeRTValidateResourceAccess(const FemeRTResourceAccessGuard *Guard,
+                             uint64_t Offset, uint64_t Size, uint32_t Flags) {
+  if (!Guard)
     return 1;
-  const FemeRTBufferAccessGuard *Guard = Desc.AccessGuard;
   int32_t Result = Guard->Validate(Guard->Context, Offset, Size, Flags);
   if (!Result)
     return 1;
   Guard->RecordFailure(Guard->Context, Result);
   return 0;
+}
+
+__attribute__((always_inline)) static _Bool
+femeRTValidateBufferAccess(FemeRTLoaded Desc, uint64_t Offset, uint64_t Size,
+                           uint32_t Flags) {
+  return femeRTValidateResourceAccess(Desc.AccessGuard, Offset, Size, Flags);
 }
 
 // Whether an access of `AccessSize` bytes at `Offset` through a descriptor
@@ -2118,6 +2123,7 @@ typedef struct {
   // block-compressed format's widened decode-target `Format` needs this.
   uint32_t BorderComponentMask;
   uint32_t FirstDepthSlice;
+  const FemeRTResourceAccessGuard *AccessGuard;
 } FemeRTImageDescriptor;
 
 __attribute__((always_inline)) static uint32_t
@@ -4848,7 +4854,8 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
   const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
   FemeRTv4f32 Texel = femeRTUnpackImageTexel(Img->Format, Ptr);
@@ -4891,7 +4898,8 @@ femeRTFetchTexel2DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
   const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
   FemeRTv4i32 Texel = femeRTUnpackImageTexelI32(Img->Format, Ptr);
@@ -4928,7 +4936,8 @@ femeRTStoreTexel2D(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
                              : ElemSize;
   uint64_t Offset =
       Layout->Offset + (uint64_t)Y * Layout->RowPitch + (uint64_t)X * TexelStride;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackImageTexel(Img->Format, Ptr, Texel);
@@ -4952,7 +4961,8 @@ femeRTStoreTexel2DI32(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
                              : ElemSize;
   uint64_t Offset =
       Layout->Offset + (uint64_t)Y * Layout->RowPitch + (uint64_t)X * TexelStride;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackTypedTexelI32(Img->Format, Ptr, Texel, Img->Flags);
@@ -4991,7 +5001,8 @@ femeRTAtomicTexelAddress2D(const FemeRTImageDescriptor *Img, int32_t X,
                              : ElemSize;
   uint64_t Offset =
       Layout->Offset + (uint64_t)Y * Layout->RowPitch + (uint64_t)X * TexelStride;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Img->Data + Offset);
 }
@@ -5029,7 +5040,8 @@ femeRTAtomicTexelAddress2DArray(const FemeRTImageDescriptor *Img, int32_t X,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[0];
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Img->Data + Offset);
 }
@@ -5067,7 +5079,8 @@ femeRTAtomicTexelAddress3D(const FemeRTImageDescriptor *Img, int32_t X,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[0];
   uint64_t Offset = Layout->Offset + (uint64_t)Slice * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Img->Data + Offset);
 }
@@ -5098,7 +5111,8 @@ femeRTAtomicTexelAddress2DMS(const FemeRTImageDescriptor *Img, int32_t X,
   uint64_t SampleOffset = (uint64_t)Sample * Layout->SampleStride;
   uint64_t Offset = Layout->Offset + (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Img->Data + Offset);
 }
@@ -5130,7 +5144,8 @@ femeRTAtomicTexelAddress2DArrayMS(const FemeRTImageDescriptor *Img, int32_t X,
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Img->Data + Offset);
 }
@@ -5159,7 +5174,8 @@ femeRTStoreTexel2DArray(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
                              : ElemSize;
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * TexelStride;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackImageTexel(Img->Format, Ptr, Texel);
@@ -5183,7 +5199,8 @@ femeRTStoreTexel2DArrayI32(const FemeRTImageDescriptor *Img, int32_t X,
                              : ElemSize;
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * TexelStride;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackTypedTexelI32(Img->Format, Ptr, Texel, Img->Flags);
@@ -5218,7 +5235,8 @@ femeRTStoreTexel2DMS(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
   uint64_t SampleOffset = (uint64_t)Sample * Layout->SampleStride;
   uint64_t Offset = Layout->Offset + (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackImageTexel(Img->Format, Ptr, Texel);
@@ -5244,7 +5262,8 @@ femeRTStoreTexel2DMSI32(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
   uint64_t SampleOffset = (uint64_t)Sample * Layout->SampleStride;
   uint64_t Offset = Layout->Offset + (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackTypedTexelI32(Img->Format, Ptr, Texel, Img->Flags);
@@ -5282,7 +5301,8 @@ femeRTStoreTexel2DArrayMS(const FemeRTImageDescriptor *Img, int32_t X,
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackImageTexel(Img->Format, Ptr, Texel);
@@ -5310,7 +5330,8 @@ femeRTStoreTexel2DArrayMSI32(const FemeRTImageDescriptor *Img, int32_t X,
   uint64_t Offset = Layout->Offset + (uint64_t)Layer * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch +
                     (uint64_t)X * TexelStride + SampleOffset;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackTypedTexelI32(Img->Format, Ptr, Texel, Img->Flags);
@@ -5440,7 +5461,8 @@ femeRTFetchTexel3D(const FemeRTImageDescriptor *Img, uint32_t Level,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[Level];
   uint64_t Offset = Layout->Offset + (uint64_t)Slice * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
   const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
   FemeRTv4f32 Texel = femeRTUnpackImageTexel(Img->Format, Ptr);
@@ -5466,7 +5488,8 @@ femeRTFetchTexel3DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[Level];
   uint64_t Offset = Layout->Offset + (uint64_t)Slice * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
   const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
   FemeRTv4i32 Texel = femeRTUnpackImageTexelI32(Img->Format, Ptr);
@@ -5496,7 +5519,8 @@ femeRTStoreTexel3D(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[0];
   uint64_t Offset = Layout->Offset + (uint64_t)Slice * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackImageTexel(Img->Format, Ptr, Texel);
@@ -5521,7 +5545,8 @@ femeRTStoreTexel3DI32(const FemeRTImageDescriptor *Img, int32_t X, int32_t Y,
   const FemeRTImageSubresourceLayout *Layout = &Img->MipLayouts[0];
   uint64_t Offset = Layout->Offset + (uint64_t)Slice * Layout->SlicePitch +
                     (uint64_t)Y * Layout->RowPitch + (uint64_t)X * ElemSize;
-  if (Offset + ElemSize > Img->SizeInBytes)
+  if (Offset + ElemSize > Img->SizeInBytes ||
+      !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return;
   unsigned char *Ptr = (unsigned char *)Img->Data + Offset;
   femeRTPackTypedTexelI32(Img->Format, Ptr, Texel, Img->Flags);

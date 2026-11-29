@@ -119,10 +119,9 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
   }
 }
 
-bool feme::image::decodeBCImageForSampling(
-    const FemeImageDescriptor &Image, DecodedBCImage &Result,
-    BC3AlphaRounding AlphaRounding, BCColorInterpolation ColorInterpolation,
-    BC45Precision Precision) {
+bool feme::image::allocateBCImageForSampling(const FemeImageDescriptor &Image,
+                                             DecodedBCImage &Result,
+                                             BC45Precision Precision) {
   auto Format = static_cast<ResourceFormat>(Image.Format);
   assert(isBCFormat(Format) && Image.Data && Image.MipLayouts &&
          Image.MipLayoutCount == Image.MipLevels);
@@ -138,37 +137,60 @@ bool feme::image::decodeBCImageForSampling(
       std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[Layouts.second]);
   if (!Texels)
     return false;
+  Result.Texels = std::move(Texels);
+  Result.SizeInBytes = Layouts.second;
+  Result.MipLayouts = std::move(Layouts.first);
+  return true;
+}
+
+void feme::image::decodeBCImageBlockForSampling(
+    const FemeImageDescriptor &Image, DecodedBCImage &Result, uint32_t Level,
+    uint32_t Slice, uint32_t X, uint32_t Y, BC3AlphaRounding AlphaRounding,
+    BCColorInterpolation ColorInterpolation, BC45Precision Precision) {
+  auto Format = static_cast<ResourceFormat>(Image.Format);
+  auto Target = bcSamplingTarget(Format, Precision);
+  uint32_t Width = std::max(1u, Image.Width >> Level);
+  uint32_t Height = std::max(1u, Image.Height >> Level);
+  assert(X < Width && Y < Height && X % 4 == 0 && Y % 4 == 0);
   alignas(uint16_t) std::array<uint8_t, 128> Block{};
-  uint32_t UnitBytes = bytesPerBlock(Format);
+  const auto &Source = Image.MipLayouts[Level];
+  const auto &Destination = Result.MipLayouts[Level];
+  const auto *Input = static_cast<const uint8_t *>(Image.Data) + Source.Offset +
+                      uint64_t(Slice) * Source.SlicePitch +
+                      uint64_t(Y / 4) * Source.RowPitch +
+                      uint64_t(X / 4) * bytesPerBlock(Format);
+  decodeBCBlock(Format, Input, Block.data(), AlphaRounding, ColorInterpolation,
+                Precision);
+  uint32_t CopyWidth = std::min(4u, Width - X);
+  uint32_t CopyHeight = std::min(4u, Height - Y);
+  for (uint32_t Row = 0; Row < CopyHeight; ++Row)
+    std::memcpy(Result.Texels.get() + Destination.Offset +
+                    uint64_t(Slice) * Destination.SlicePitch +
+                    uint64_t(Y + Row) * Destination.RowPitch +
+                    uint64_t(X) * Target.BytesPerTexel,
+                Block.data() + Row * 4 * Target.BytesPerTexel,
+                CopyWidth * Target.BytesPerTexel);
+}
+
+bool feme::image::decodeBCImageForSampling(
+    const FemeImageDescriptor &Image, DecodedBCImage &Result,
+    BC3AlphaRounding AlphaRounding, BCColorInterpolation ColorInterpolation,
+    BC45Precision Precision) {
+  if (!allocateBCImageForSampling(Image, Result, Precision))
+    return false;
+  bool Volume =
+      Image.Dimension == static_cast<uint32_t>(ImageDimension::Texture3D);
   for (uint32_t L = 0; L < Image.MipLevels; ++L) {
     uint32_t Width = std::max(1u, Image.Width >> L);
     uint32_t Height = std::max(1u, Image.Height >> L);
     uint32_t Slices =
         Volume ? std::max(1u, Image.Depth >> L) : Image.ArrayLayers;
-    const auto &Source = Image.MipLayouts[L];
-    const auto &Destination = Layouts.first[L];
     for (uint32_t S = 0; S < Slices; ++S)
       for (uint32_t Y = 0; Y < Height; Y += 4)
-        for (uint32_t X = 0; X < Width; X += 4) {
-          const auto *Input = static_cast<const uint8_t *>(Image.Data) +
-                              Source.Offset + uint64_t(S) * Source.SlicePitch +
-                              uint64_t(Y / 4) * Source.RowPitch +
-                              uint64_t(X / 4) * UnitBytes;
-          decodeBCBlock(Format, Input, Block.data(), AlphaRounding,
-                        ColorInterpolation, Precision);
-          uint32_t CopyWidth = std::min(4u, Width - X);
-          uint32_t CopyHeight = std::min(4u, Height - Y);
-          for (uint32_t Row = 0; Row < CopyHeight; ++Row)
-            std::memcpy(Texels.get() + Destination.Offset +
-                            uint64_t(S) * Destination.SlicePitch +
-                            uint64_t(Y + Row) * Destination.RowPitch +
-                            uint64_t(X) * Target.BytesPerTexel,
-                        Block.data() + Row * 4 * Target.BytesPerTexel,
-                        CopyWidth * Target.BytesPerTexel);
-        }
+        for (uint32_t X = 0; X < Width; X += 4)
+          decodeBCImageBlockForSampling(Image, Result, L, S, X, Y,
+                                        AlphaRounding, ColorInterpolation,
+                                        Precision);
   }
-  Result.Texels = std::move(Texels);
-  Result.SizeInBytes = Layouts.second;
-  Result.MipLayouts = std::move(Layouts.first);
   return true;
 }

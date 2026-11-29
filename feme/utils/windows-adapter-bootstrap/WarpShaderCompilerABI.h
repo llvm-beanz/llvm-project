@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 11;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 12;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 inline constexpr std::uint32_t FeMeWarpMaxBindingCount = 256;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -183,6 +183,12 @@ struct FeMeWarpDispatchDesc {
                                        std::uint64_t Offset, std::uint64_t Size,
                                        std::uint32_t Flags) = nullptr;
   void *BufferAccessContext = nullptr;
+  /// Validate an executed original-storage image byte span (Flags is zero).
+  /// Compressed texels validate their original block before lazy decoding.
+  std::int32_t (*ValidateImageAccess)(void *Context, std::uint32_t ImageIndex,
+                                      std::uint64_t Offset, std::uint64_t Size,
+                                      std::uint32_t Flags) = nullptr;
+  void *ImageAccessContext = nullptr;
 };
 
 extern "C" {

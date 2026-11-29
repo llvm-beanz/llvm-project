@@ -1761,6 +1761,7 @@ struct DispatchBindings {
   FeMeWarpDispatchDesc Dispatch;
   std::array<FeMeWarpBufferBinding, FeMeWarpMaxBindingCount> Buffers{};
   std::array<FeMeWarpImageBinding, FeMeWarpMaxBindingCount> Images{};
+  std::array<D3D12DDI_HRESOURCE, FeMeWarpMaxBindingCount> ImageResources{};
   std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
   feme::probe::WarpBufferAccess *Access = nullptr;
@@ -1807,6 +1808,19 @@ struct DispatchBindings {
                                       Span.UnorderedAccess, Size);
     }
     return Span.InlineConstants ? S_OK : E_INVALIDARG;
+  }
+
+  static std::int32_t validateImageAccess(void *Context, std::uint32_t Index,
+                                          std::uint64_t Offset,
+                                          std::uint64_t Size,
+                                          std::uint32_t Flags) {
+    auto &Prepared = *static_cast<DispatchBindings *>(Context);
+    if (!Prepared.Access || Index >= Prepared.Dispatch.ImageCount || Flags ||
+        !Prepared.ImageResources[Index].pDrvPrivate)
+      return E_INVALIDARG;
+    void *Data = nullptr;
+    return Prepared.Access->resourceRange(Prepared.ImageResources[Index],
+                                          Offset, Size, Data, true);
   }
 };
 
@@ -3622,6 +3636,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.Dispatch.ValidateBufferAccess =
       DispatchBindings::validateBufferAccess;
   Prepared.Dispatch.BufferAccessContext = &Prepared;
+  Prepared.Dispatch.ValidateImageAccess = DispatchBindings::validateImageAccess;
+  Prepared.Dispatch.ImageAccessContext = &Prepared;
   Prepared.RootConstants = Command->RootConstants;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
@@ -3646,6 +3662,9 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
     if (Slot && Slot->Image) {
       UINT Index = Prepared.Dispatch.ImageCount++;
       auto &Image = Prepared.Images[Index];
+      Prepared.ImageResources[Index] = Slot->Namespace == 2
+                                           ? Slot->UAVImageView.hDrvResource
+                                           : Slot->ImageView.hDrvResource;
       HRESULT Result = Slot->Namespace == 2
                            ? Buffers.imageView(Slot->UAVImageView, Image,
                                                Prepared.ImageLayouts[Index])

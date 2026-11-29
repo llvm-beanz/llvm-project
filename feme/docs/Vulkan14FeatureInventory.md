@@ -1,5 +1,17 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Optional image guards and actual-access lazy BC decoding preserve default
+Vulkan behavior and core/limit advertisements. Original-resource spans validate
+after bounds/masks; metadata, null/OOB/inactive and border-only paths remain
+legal. Protected sources cover all fourteen BC formats; owned selected-mip
+controls cover independent pending mips, denied reads and END restoration.
+Compiler fixtures12/12, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence5129/5129 pass with confirmed FeMe ICD
+identity. v85 audits5093 unique registered OS gates/21 fixtures. Bridge12/
+artifact17 require rebuilding older hosts/artifacts; WARP KMD and product FL
+null remain unchanged. CTS remains absent; ordinary state history/promotion/
+decay and broader W2 acceptance remain open.
+
 Optional shader buffer/counter guards preserve default Vulkan behavior and
 core/limit advertisements. Executed native spans validate pending splits;
 metadata, null/OOB/inactive operations and zero groups remain legal. Compiler

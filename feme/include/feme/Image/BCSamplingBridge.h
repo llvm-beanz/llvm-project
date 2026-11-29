@@ -39,6 +39,21 @@ struct DecodedBCImage {
   std::vector<feme::cpu::FemeImageSubresourceLayout> MipLayouts;
 };
 
+/// Allocate packed texels/layouts without reading any compressed source data.
+/// Texels must be decoded before use. Returns false on allocation failure.
+bool allocateBCImageForSampling(
+    const feme::cpu::FemeImageDescriptor &Image, DecodedBCImage &Result,
+    BC45Precision Precision = BC45Precision::Packed8);
+
+/// Decode one block of an already span-validated image into allocated Result.
+/// X/Y are block-aligned texel coordinates; logical tail texels are clipped.
+void decodeBCImageBlockForSampling(
+    const feme::cpu::FemeImageDescriptor &Image, DecodedBCImage &Result,
+    uint32_t Level, uint32_t Slice, uint32_t X, uint32_t Y,
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact,
+    BC45Precision Precision = BC45Precision::Packed8);
+
 /// Decode an already span-validated, non-null BC descriptor into packed texels.
 /// Returns false on allocation failure. The caller retains Result through use
 /// of its texels/layouts and applies bcSamplingTarget and the original format's

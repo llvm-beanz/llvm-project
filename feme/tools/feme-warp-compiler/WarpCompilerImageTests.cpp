@@ -10,13 +10,110 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <vector>
 
+#include <windows.h>
+
 #include <dxgiformat.h>
+
+struct ImageAccessPolicy {
+  const FeMeWarpImageBinding *Images = nullptr;
+  unsigned Count = 0;
+  bool Deny = false;
+  unsigned DeniedIndex = ~0u;
+  std::array<std::atomic<unsigned>, 4> Calls{};
+
+  static std::int32_t validate(void *Context, std::uint32_t Index,
+                               std::uint64_t Offset, std::uint64_t Size,
+                               std::uint32_t Flags) {
+    auto &Policy = *static_cast<ImageAccessPolicy *>(Context);
+    if (Index >= Policy.Count || Index >= Policy.Calls.size() || Flags ||
+        Offset > Policy.Images[Index].SizeInBytes ||
+        Size > Policy.Images[Index].SizeInBytes - Offset)
+      return E_INVALIDARG;
+    ++Policy.Calls[Index];
+    return Policy.Deny || Index == Policy.DeniedIndex ? E_ACCESSDENIED : S_OK;
+  }
+};
+
+static bool testDeniedImageAccess(void *Pipeline,
+                                  const FeMeWarpDispatchDesc &Desc) {
+  if (!Desc.ImageCount || Desc.ImageCount > 4 || !Desc.Images[0].SizeInBytes)
+    return false;
+  std::array<FeMeWarpImageBinding, 4> Images{};
+  for (unsigned I = 0; I < Desc.ImageCount; ++I)
+    Images[I] = Desc.Images[I];
+  void *Inaccessible =
+      VirtualAlloc(nullptr, static_cast<SIZE_T>(Images[0].SizeInBytes),
+                   MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
+  if (!Inaccessible) {
+    std::fprintf(stderr, "Cannot allocate protected image fixture: %lu\n",
+                 GetLastError());
+    return false;
+  }
+  Images[0].Data = Inaccessible;
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Desc.ImageCount;
+  Policy.Deny = true;
+  auto Guarded = Desc;
+  Guarded.Images = Images.data();
+  Guarded.ValidateImageAccess = ImageAccessPolicy::validate;
+  Guarded.ImageAccessContext = &Policy;
+  Guarded.GroupCount[0] = 0;
+  bool Good = FeMeWarpDispatchCompute(Pipeline, &Guarded) == S_OK;
+  for (auto &Calls : Policy.Calls)
+    Good &= Calls == 0;
+  Guarded.GroupCount[0] = Desc.GroupCount[0];
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Guarded) == E_ACCESSDENIED &&
+          Policy.Calls[0] != 0;
+  if (!VirtualFree(Inaccessible, 0, MEM_RELEASE)) {
+    std::fprintf(stderr, "Cannot free protected image fixture: %lu\n",
+                 GetLastError());
+    return false;
+  }
+  return Good;
+}
+
+static bool testUnusedImageAccess(void *Pipeline,
+                                  const FeMeWarpDispatchDesc &Desc) {
+  if (Desc.ImageCount != 2)
+    return false;
+  std::array<FeMeWarpImageBinding, 3> Images{Desc.Images[0], Desc.Images[1],
+                                             Desc.Images[0]};
+  void *Inaccessible =
+      VirtualAlloc(nullptr, static_cast<SIZE_T>(Images[2].SizeInBytes),
+                   MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
+  if (!Inaccessible) {
+    std::fprintf(stderr, "Cannot allocate unused image fixture: %lu\n",
+                 GetLastError());
+    return false;
+  }
+  Images[2].Data = Inaccessible;
+  Images[2].Register = 9;
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Images.size();
+  Policy.DeniedIndex = 2;
+  auto Guarded = Desc;
+  Guarded.Images = Images.data();
+  Guarded.ImageCount = Images.size();
+  Guarded.ValidateImageAccess = ImageAccessPolicy::validate;
+  Guarded.ImageAccessContext = &Policy;
+  bool Good = FeMeWarpDispatchCompute(Pipeline, &Guarded) == S_OK &&
+              Policy.Calls[2] == 0;
+  if (!VirtualFree(Inaccessible, 0, MEM_RELEASE)) {
+    std::fprintf(stderr, "Cannot free unused image fixture: %lu\n",
+                 GetLastError());
+    return false;
+  }
+  return Good;
+}
 
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens) {
   void *Shader = nullptr, *Pipeline = nullptr;
@@ -97,7 +194,12 @@ bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
   Desc.Buffers = &Buffer;
   Desc.ImageCount = Images.size();
   Desc.Images = Images.data();
-  bool Good = true;
+  bool Good = testDeniedImageAccess(Pipeline, Desc);
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Desc.ImageCount;
+  Desc.ValidateImageAccess = ImageAccessPolicy::validate;
+  Desc.ImageAccessContext = &Policy;
   for (unsigned Repeat = 0; Repeat < 3; ++Repeat) {
     Output.fill(0x5a5a5a5a);
     for (auto &Data : Storage) {
@@ -343,6 +445,12 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
     Samplers[0] = SavedSampler;
   }
+  Good &= testDeniedImageAccess(Pipeline, Desc);
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Desc.ImageCount;
+  Desc.ValidateImageAccess = ImageAccessPolicy::validate;
+  Desc.ImageAccessContext = &Policy;
   auto Before = Storage;
   for (unsigned Repeat = 0; Repeat < 3 && Good; ++Repeat) {
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
@@ -644,6 +752,12 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
     for (auto Word : Output)
       Good &= Word == 0x5a5a5a5a;
   }
+  Good &= testDeniedImageAccess(Pipeline, Desc);
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Desc.ImageCount;
+  Desc.ValidateImageAccess = ImageAccessPolicy::validate;
+  Desc.ImageAccessContext = &Policy;
   for (unsigned Pass = 0; Pass < 5 && Good; ++Pass) {
     std::array<std::array<double, 4>, 4> Values{};
     Texels[0][0] = Pass;
@@ -681,6 +795,8 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
       Images[0].Format = Format;
     }
     Output.fill(0x5a5a5a5a);
+    if (Pass == 0)
+      Good &= testUnusedImageAccess(Pipeline, Desc);
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
     auto Decode = [&](unsigned Pixel, unsigned Channel) {
       double Encoded = Values[Pixel][Channel];
