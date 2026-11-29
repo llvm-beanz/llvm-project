@@ -140446,3 +140446,50 @@ indirect acceptance. Existing KMD, bridge10/artifact15, product FL null and
 Vulkan advertisements are unchanged. CTS is absent; no vendor implementation
 copying, driver/system DLL/registry/signing changes or milestone/conformance
 closure occurred.
+
+# W2 executed shader buffer and counter guards
+
+Committed26c7ddf9c3fc6e46b00c54214bb124091eccd6d0 adds optional executed
+buffer/counter guards after kind/bounds/active-lane/UAV checks, with explicit
+failure recording and first-error propagation after each group. Native exact
+handle/GPUVA/counter spans borrow the existing resource-access context; inline
+constants are explicitly private storage. Metadata, null/OOB/inactive accesses
+and zero groups remain legal. Actual data/counter pointers are preserved.
+
+Artifact16 changes buffer descriptor stride; bridge11 adds versioned dispatch
+callbacks and rejects old/truncated layouts. Dependent hosts/artifacts were
+rebuilt; the existing WARP KMD ABI and default Vulkan behavior remain unchanged.
+All52 ordinary data helpers and the counter atomic path are guarded. Existing
+DXBC/DXIL fixtures cover30-thread partial waves, denied unchanged buffers,
+inactive CBVs, pending owned buffers and matching-END restoration. An isolated
+five-thread original-DXIL counter-only entry checks exact flags/extents, denied
+counter preservation, later-group cancellation, inactive lanes and all payload/
+counter guards. Its conditional declaration preserves other entry reflection.
+
+The first full run exposed the coupled ABI15 unit expectation; update to16.
+The first counter fixture revision changed unused-entry reflection and failed
+the DDI control; isolate its declaration without weakening the expectation.
+Corrected focused counter/ABI checks pass. Compiler fixtures12/12, callbacks
+65/65 and native216/216 pass. Full check-feme passes4443 with15 skipped/
+10 unsupported in202.82 seconds; native/coexistence passes5129/5129 in572.75
+seconds, with FeMe CPU Vulkan Device/vendor0x10000 confirmed before each broad
+phase. Profile84 audits5093 unique registered OS gates/21 existing unique
+native fixtures/5129 registrations, bridge11/artifact16 and product FL null.
+This is correctness evidence, not a performance benchmark or CTS run.
+
+Previous notes HEAD6a92be3a376f89b64e1101500794edfde84589f0 had exact anchored
+source provenance and matching main/package SHA256
+484A33B119BEB29BC28AADDB5FD7496AEBD8A5DF36189CA46878505E14C1DCEE,
+followed by216/216 repeated controls in7.09 seconds. After this separate
+EOF-only notes commit, rebuild main first, then package; verify matching
+hashes and anchored exact final HEAD provenance and repeat affected controls.
+
+Continue precise pending shader images and eager BC materialization without
+rejecting unused descriptors or independent subresources. BC permission must
+be metadata-only: do not read pending source bytes while decoding, and do not
+turn an executed denied texel read into successful zero-result dispatch.
+Then finish ordinary state history/promotion/decay at ExecuteCommandLists
+boundaries, remaining roots/volatility/unbounded declarations, formats/sampling/
+atomic/query/indirect contracts and removal/residency/shared/reserved/DRED.
+W2 remains open; CTS remains absent. No vendor implementation copying,
+driver/system DLL/registry/signing changes, push or conformance closure occurred.
