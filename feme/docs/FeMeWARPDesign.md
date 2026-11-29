@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v69
+implementation log and v70
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2283,8 +2283,8 @@ sRGB-before-filtering and linear alpha without relaxed numeric tolerances.
 After dispatch, complete source texture subresources are copied back; exact
 block bytes, footprint padding, output and upload guards remain unchanged.
 Live post-record descriptor copies, null replacement, dimensions, replay and
-held recording/CPU-heap teardown are retained. Native BC4-BC7, cube views,
-transparency sampling and broader compressed sampling remain open.
+held recording/CPU-heap teardown are retained. Native BC4-BC7, cube views
+and broader compressed sampling remain open.
 
 The same native workload adds 128 controls for BC2/BC3 UNORM/sRGB typed/typeless
 2D scalar/array SRVs, checking explicit and interpolated alpha independently.
@@ -2296,6 +2296,18 @@ the `Truncate` default. Borrowed Windows BC3 oracles follow the measured WARP
 result without changing numeric tolerances. Shared tests cover all eight
 selectors in seven-step and six-value modes while preserving old default tests.
 Native BC4-BC7, cube views and broader compressed sampling remain open.
+
+The 192 native BC1-BC3 controls now exercise every color palette code, both BC1
+four-color and transparent modes and equal-endpoint transparency. Measured
+stock outputs and the authorized WARP reference establish signed-delta
+fixed-point interpolation with fraction 85/256 and floor, rather than exact
+thirds. `BCColorInterpolation::Fixed8` selects this portable policy and BC1's
+strict color0 > color1 mode comparison for Windows dispatch. Existing Vulkan
+callers retain exact thirds and their existing equal-endpoint convention.
+Shared tests preserve those defaults while distinguishing positive/negative
+fixed-point deltas and equal-endpoint alpha. Borrowed Windows and native
+UNORM/sRGB oracles preserve strict tolerances and complete block/footprint guards.
+Native BC4-BC7 and broader cube/edge/sampling coverage remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

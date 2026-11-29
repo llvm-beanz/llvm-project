@@ -25,9 +25,10 @@ struct BCSamplingTarget {
 
 /// Format must be a BC format. Output must hold sixteen target texels.
 BCSamplingTarget bcSamplingTarget(feme::cpu::ResourceFormat Format);
-void decodeBCBlock(feme::cpu::ResourceFormat Format, const uint8_t *Block,
-                   uint8_t *Output,
-                   BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
+void decodeBCBlock(
+    feme::cpu::ResourceFormat Format, const uint8_t *Block, uint8_t *Output,
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact);
 
 struct DecodedBCImage {
   std::unique_ptr<uint8_t[]> Texels;
@@ -41,7 +42,8 @@ struct DecodedBCImage {
 /// compressedFormatBorderComponentMask to its runtime descriptor.
 bool decodeBCImageForSampling(
     const feme::cpu::FemeImageDescriptor &Image, DecodedBCImage &Result,
-    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact);
 
 } // namespace feme::image
 

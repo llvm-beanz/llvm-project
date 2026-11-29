@@ -3397,6 +3397,11 @@ HRESULT exerciseTextureViews(
       if (Compressed) {
         const unsigned char Low[] = {0x81, 0x00}, High[] = {0xef, 0x7b};
         const auto *Endpoint = (I + Mip + Layer) & 1 ? High : Low;
+        const unsigned char White[] = {0xff, 0xff};
+        bool Equal = BC1 && (I + Mip + Layer) % 3 == 0;
+        bool Four = BC1 && !Equal && ((I + Mip + Layer) & 1) == 0;
+        const auto *First = Four ? White : Endpoint;
+        const auto *Second = Four || Equal ? Endpoint : White;
         const unsigned BlockBytes = BC1 ? 8 : 16;
         for (UINT Y = 0; Y < Layout.Footprint.Height / 4; ++Y)
           for (UINT X = 0; X < Layout.Footprint.Width / 4; ++X) {
@@ -3407,8 +3412,9 @@ HRESULT exerciseTextureViews(
               return report("BC sampler block overlaps output seed", E_FAIL);
             unsigned char Block[16]{};
             unsigned ColorOffset = BC1 ? 0 : 8;
-            const unsigned char Color[] = {
-                Endpoint[0], Endpoint[1], 0xff, 0xff, 0x44, 0xee, 0x44, 0xee};
+            const unsigned char Color[] = {First[0],  First[1], Second[0],
+                                           Second[1], 0x4e,     0xee,
+                                           0x4e,      0xee};
             std::memcpy(Block + ColorOffset, Color, sizeof(Color));
             if (BC2) {
               const unsigned char Alpha[] = {0x51, 0x51, 0xfa, 0xfa,
@@ -4035,18 +4041,36 @@ HRESULT exerciseTextureViews(
             if (Compressed) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
-              bool High = (Index + 1 + PhysicalSlice) & 1;
+              UINT Case = Index + 1 + PhysicalSlice;
+              bool High = Case & 1;
+              bool Equal = BC1 && Case % 3 == 0;
+              bool Four = BC1 && !Equal && !High;
+              UINT Code = (X + 2) & 3;
               if (C == 3)
-                return BC1   ? 1.0
+                return BC1   ? (Code == 3 && !Four ? 0.0 : 1.0)
                        : BC2 ? (X & 1 ? 5.0 : 1.0) / 15
                              : (High ? (X & 1 ? 3.0 : 2.0)
                                      : (X & 1 ? 36.0 : 73.0)) /
                                    255;
               const UINT LowEndpoint[] = {0, 16, 8};
               const UINT HighEndpoint[] = {123, 125, 123};
-              double Encoded = X & 1  ? 1.0
-                               : High ? HighEndpoint[C] / 255.0
-                                      : LowEndpoint[C] / 255.0;
+              UINT Low = High ? HighEndpoint[C] : LowEndpoint[C];
+              UINT First = Four ? 255 : Low;
+              UINT Second = Four || Equal ? Low : 255;
+              UINT Value =
+                  Code == 0      ? First
+                  : Code == 1    ? Second
+                  : BC1 && !Four ? (Code == 2 ? (First + Second) / 2 : 0)
+                  : Code == 2
+                      ? static_cast<UINT>(
+                            First +
+                            std::floor((static_cast<double>(Second) - First) *
+                                       85 / 256))
+                      : static_cast<UINT>(
+                            Second +
+                            std::floor((static_cast<double>(First) - Second) *
+                                       85 / 256));
+              double Encoded = Value / 255.0;
               return !SRGB || Encoded <= 0.04045
                          ? (!SRGB ? Encoded : Encoded / 12.92)
                          : std::pow((Encoded + 0.055) / 1.055, 2.4);

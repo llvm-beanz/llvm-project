@@ -57,24 +57,24 @@ feme::image::bcSamplingTarget(ResourceFormat Format) {
 }
 
 void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
-                                uint8_t *Output,
-                                BC3AlphaRounding AlphaRounding) {
+                                uint8_t *Output, BC3AlphaRounding AlphaRounding,
+                                BCColorInterpolation ColorInterpolation) {
   switch (Format) {
   case ResourceFormat::BC1_RGB_UNORM:
   case ResourceFormat::BC1_RGB_SRGB:
-    decodeBC1Block(Block, false, Output);
+    decodeBC1Block(Block, false, Output, ColorInterpolation);
     return;
   case ResourceFormat::BC1_RGBA_UNORM:
   case ResourceFormat::BC1_RGBA_SRGB:
-    decodeBC1Block(Block, true, Output);
+    decodeBC1Block(Block, true, Output, ColorInterpolation);
     return;
   case ResourceFormat::BC2_UNORM:
   case ResourceFormat::BC2_SRGB:
-    decodeBC2Block(Block, Output);
+    decodeBC2Block(Block, Output, ColorInterpolation);
     return;
   case ResourceFormat::BC3_UNORM:
   case ResourceFormat::BC3_SRGB:
-    decodeBC3Block(Block, Output, AlphaRounding);
+    decodeBC3Block(Block, Output, AlphaRounding, ColorInterpolation);
     return;
   case ResourceFormat::BC7_UNORM:
   case ResourceFormat::BC7_SRGB:
@@ -110,9 +110,9 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
   }
 }
 
-bool feme::image::decodeBCImageForSampling(const FemeImageDescriptor &Image,
-                                           DecodedBCImage &Result,
-                                           BC3AlphaRounding AlphaRounding) {
+bool feme::image::decodeBCImageForSampling(
+    const FemeImageDescriptor &Image, DecodedBCImage &Result,
+    BC3AlphaRounding AlphaRounding, BCColorInterpolation ColorInterpolation) {
   auto Format = static_cast<ResourceFormat>(Image.Format);
   assert(isBCFormat(Format) && Image.Data && Image.MipLayouts &&
          Image.MipLayoutCount == Image.MipLevels);
@@ -144,7 +144,8 @@ bool feme::image::decodeBCImageForSampling(const FemeImageDescriptor &Image,
                               Source.Offset + uint64_t(S) * Source.SlicePitch +
                               uint64_t(Y / 4) * Source.RowPitch +
                               uint64_t(X / 4) * UnitBytes;
-          decodeBCBlock(Format, Input, Block.data(), AlphaRounding);
+          decodeBCBlock(Format, Input, Block.data(), AlphaRounding,
+                        ColorInterpolation);
           uint32_t CopyWidth = std::min(4u, Width - X);
           uint32_t CopyHeight = std::min(4u, Height - Y);
           for (uint32_t Row = 0; Row < CopyHeight; ++Row)

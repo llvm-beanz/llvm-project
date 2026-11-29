@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC1-BC3 palette and transparency parity
+
+All four color selectors now run through the existing 192 typed/typeless,
+dynamic/static, owned/reference normal/held native sampler controls. BC1
+additionally covers three-color transparency and equal endpoints, including
+transparent linear-filter contributions. Complete source blocks, padded
+footprints and readback/upload/output guards remain exact.
+
+Stock BC2/BC3 controls exposed a genuine exact-third interpolation mismatch:
+WARP floors the signed endpoint difference scaled by 85/256. The authorized
+reference implementation confirms this mathematical behavior and BC1's strict
+`color0 > color1` four-color comparison. The shared `BCColorInterpolation`
+policy selects `Fixed8` explicitly for Windows; Vulkan retains its existing
+`Exact` default and equality convention. The implementation uses portable
+integer arithmetic for negative deltas. Independent native FP64/floor oracles,
+borrowed Windows expectations and existing shared tests cover both delta signs,
+all palette selectors and equality/transparency without weakening tolerances.
+No vendor code, duplicate decoder or bridge/artifact/KMD ABI change is added.
+
+Validation: shared BC **23/23**, compiler sampler fixture **1/1**, native BC1-BC3
+**192/192**, full FeMe **4442** passed / **15** skipped / **10** unsupported,
+complete native/coexistence **2953/2953**. Callback implementation is unchanged
+from the preceding **65/65** run. Broad shells verified FeMe Vulkan identity.
+Profile **v70** verifies **2917** unique registered OS gates / **21** native
+fixtures. Bridge **10** / artifact **15**, existing WARP KMD and null complete
+product FL remain unchanged. Native BC4-BC7, compressed cubes, broader sampling,
+planes/MSAA, general roots/volatility and complete state/query/residency/resource
+contracts remain open; this is not W2 closure.
+
 #### Native BC2/BC3 alpha sampling and WARP rounding
 
 Native BC2/BC3 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching

@@ -435,8 +435,8 @@ static bool seedBCSampleBlock(DXGI_FORMAT Format, unsigned Pass,
         unsigned Value = I == 0   ? Low
                          : I == 1 ? 255
                          : BC1    ? (I == 2 ? (Low + 255) / 2 : 0)
-                         : I == 2 ? (2 * Low + 255) / 3
-                                  : (Low + 510) / 3;
+                         : I == 2 ? Low + (255 - Low) * 85 / 256
+                                  : 255 - ((255 - Low) * 85 + 255) / 256;
         Values[I][C] = Value / 255.0;
       }
       if (BC1) {

@@ -70,8 +70,14 @@ RGB unpack565(uint32_t Color) {
 /// literal formula but also this project's own reference decoder for
 /// this exact format family (`VK-GL-CTS`'s `tcuCompressedTexture.cpp`'s
 /// `interpolateColor`, cross-checked directly while writing this).
-RGB interpolateThird(RGB A, RGB B) {
-  auto Mix = [](uint8_t A, uint8_t B) {
+/// Fixed8 instead floors a signed delta scaled by 85/256, as WARP does.
+RGB interpolateThird(RGB A, RGB B, BCColorInterpolation Interpolation) {
+  auto Mix = [Interpolation](uint8_t A, uint8_t B) {
+    if (Interpolation == BCColorInterpolation::Fixed8) {
+      int Delta = (static_cast<int>(B) - A) * 85;
+      int Step = Delta >= 0 ? Delta / 256 : -((-Delta + 255) / 256);
+      return static_cast<uint8_t>(A + Step);
+    }
     return static_cast<uint8_t>((2u * A + B) / 3u);
   };
   return {Mix(A.R, B.R), Mix(A.G, B.G), Mix(A.B, B.B)};
@@ -107,14 +113,18 @@ struct BC1Header {
   bool FourColorMode;
 };
 
-BC1Header decodeBC1Header(const uint8_t Block[8]) {
+BC1Header decodeBC1Header(
+    const uint8_t Block[8],
+    BCColorInterpolation Interpolation = BCColorInterpolation::Exact) {
   uint32_t Color0 = static_cast<uint32_t>(loadLE(Block, 2));
   uint32_t Color1 = static_cast<uint32_t>(loadLE(Block + 2, 2));
   BC1Header H;
   H.Color0 = unpack565(Color0);
   H.Color1 = unpack565(Color1);
   H.Indices = static_cast<uint32_t>(loadLE(Block + 4, 4));
-  H.FourColorMode = !(Color1 > Color0);
+  H.FourColorMode = Interpolation == BCColorInterpolation::Fixed8
+                        ? Color0 > Color1
+                        : !(Color1 > Color0);
   return H;
 }
 
@@ -127,8 +137,9 @@ BC1Header decodeBC1Header(const uint8_t Block[8]) {
 /// `{0, 0, 0}` (black); the caller (only `decodeBC1Block`, since
 /// `ForceFourColorMode` is always true for BC2/BC3) is responsible for
 /// deciding whether that also means transparent.
-RGB bc1TexelColor(const BC1Header &H, unsigned X, unsigned Y,
-                   bool ForceFourColorMode) {
+RGB bc1TexelColor(
+    const BC1Header &H, unsigned X, unsigned Y, bool ForceFourColorMode,
+    BCColorInterpolation Interpolation = BCColorInterpolation::Exact) {
   unsigned Code = getBits(H.Indices, 2 * linearIndex(X, Y), 2);
   bool FourColorMode = ForceFourColorMode || H.FourColorMode;
   switch (Code) {
@@ -137,23 +148,25 @@ RGB bc1TexelColor(const BC1Header &H, unsigned X, unsigned Y,
   case 1:
     return H.Color1;
   case 2:
-    return FourColorMode ? interpolateThird(H.Color0, H.Color1)
-                          : average(H.Color0, H.Color1);
+    return FourColorMode ? interpolateThird(H.Color0, H.Color1, Interpolation)
+                         : average(H.Color0, H.Color1);
   default:
-    return FourColorMode ? interpolateThird(H.Color1, H.Color0)
-                          : RGB{0, 0, 0};
+    return FourColorMode ? interpolateThird(H.Color1, H.Color0, Interpolation)
+                         : RGB{0, 0, 0};
   }
 }
 
 } // namespace
 
 void feme::image::decodeBC1Block(const uint8_t Block[8], bool HasAlpha,
-                                  uint8_t *Output) {
-  BC1Header H = decodeBC1Header(Block);
+                                 uint8_t *Output,
+                                 BCColorInterpolation ColorInterpolation) {
+  BC1Header H = decodeBC1Header(Block, ColorInterpolation);
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
       unsigned Code = getBits(H.Indices, 2 * linearIndex(X, Y), 2);
-      RGB C = bc1TexelColor(H, X, Y, /*ForceFourColorMode=*/false);
+      RGB C = bc1TexelColor(H, X, Y, /*ForceFourColorMode=*/false,
+                            ColorInterpolation);
       uint8_t *Texel = Output + linearIndex(X, Y) * 4;
       bool Transparent = HasAlpha && !H.FourColorMode && Code == 3;
       Texel[0] = Transparent ? 0 : C.R;
@@ -169,11 +182,13 @@ namespace {
 /// Writes the BC1-shaped color half of a BC2/BC3 block (always 4-color
 /// mode) into \p Output's RGB channels, leaving alpha untouched -- the
 /// shared second half of both formats' own block layout.
-void writeForcedFourColorRGB(const uint8_t ColorBlock[8], uint8_t *Output) {
+void writeForcedFourColorRGB(const uint8_t ColorBlock[8], uint8_t *Output,
+                             BCColorInterpolation Interpolation) {
   BC1Header H = decodeBC1Header(ColorBlock);
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
-      RGB C = bc1TexelColor(H, X, Y, /*ForceFourColorMode=*/true);
+      RGB C =
+          bc1TexelColor(H, X, Y, /*ForceFourColorMode=*/true, Interpolation);
       uint8_t *Texel = Output + linearIndex(X, Y) * 4;
       Texel[0] = C.R;
       Texel[1] = C.G;
@@ -184,8 +199,9 @@ void writeForcedFourColorRGB(const uint8_t ColorBlock[8], uint8_t *Output) {
 
 } // namespace
 
-void feme::image::decodeBC2Block(const uint8_t Block[16], uint8_t *Output) {
-  writeForcedFourColorRGB(Block + 8, Output);
+void feme::image::decodeBC2Block(const uint8_t Block[16], uint8_t *Output,
+                                 BCColorInterpolation ColorInterpolation) {
+  writeForcedFourColorRGB(Block + 8, Output, ColorInterpolation);
   uint64_t AlphaBits = loadLE(Block, 8);
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
@@ -279,8 +295,9 @@ int bc4TexelValue(const uint8_t SubBlock[8], bool Signed, unsigned X,
 } // namespace
 
 void feme::image::decodeBC3Block(const uint8_t Block[16], uint8_t *Output,
-                                 BC3AlphaRounding AlphaRounding) {
-  writeForcedFourColorRGB(Block + 8, Output);
+                                 BC3AlphaRounding AlphaRounding,
+                                 BCColorInterpolation ColorInterpolation) {
+  writeForcedFourColorRGB(Block + 8, Output, ColorInterpolation);
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
       int Alpha = bc4TexelValue(Block, /*Signed=*/false, X, Y,

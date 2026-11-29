@@ -92,6 +92,10 @@ TEST(BCDecodeTest, BC1FourColorMode) {
   expectRGBA(Output, 1, 0, 0, 0, 0, 255);
   expectRGBA(Output, 2, 0, 170, 170, 170, 255);
   expectRGBA(Output, 3, 0, 85, 85, 85, 255);
+  decodeBC1Block(Block, /*HasAlpha=*/false, Output,
+                 BCColorInterpolation::Fixed8);
+  expectRGBA(Output, 2, 0, 170, 170, 170, 255);
+  expectRGBA(Output, 3, 0, 84, 84, 84, 255);
 }
 
 TEST(BCDecodeTest, BC1ThreeColorModeWithAlpha) {
@@ -109,6 +113,13 @@ TEST(BCDecodeTest, BC1ThreeColorModeWithAlpha) {
   expectRGBA(Output, 0, 0, 0, 0, 0, 255);
   expectRGBA(Output, 1, 0, 255, 255, 255, 255);
   expectRGBA(Output, 2, 0, 127, 127, 127, 255);
+  expectRGBA(Output, 3, 0, 0, 0, 0, 0);
+  putU16LE(Block, 0x7bef);
+  putU16LE(Block + 2, 0x7bef);
+  decodeBC1Block(Block, /*HasAlpha=*/true, Output);
+  expectRGBA(Output, 3, 0, 123, 125, 123, 255);
+  decodeBC1Block(Block, /*HasAlpha=*/true, Output,
+                 BCColorInterpolation::Fixed8);
   expectRGBA(Output, 3, 0, 0, 0, 0, 0);
 }
 
@@ -149,6 +160,12 @@ TEST(BCDecodeTest, BC2ExplicitAlphaAndForcedFourColorColor) {
   // Forced four-color mode: code 3 -> (2*color1 + color0)/3 = 170, not
   // black -- the whole point of this test.
   expectRGBA(Output, 3, 0, 170, 170, 170, 0);
+  decodeBC2Block(Block, Output, BCColorInterpolation::Fixed8);
+  expectRGBA(Output, 2, 0, 84, 84, 84, 136);
+  putU16LE(Block + 8, 0x7bef);
+  decodeBC2Block(Block, Output, BCColorInterpolation::Fixed8);
+  expectRGBA(Output, 2, 0, 166, 168, 166, 136);
+  expectRGBA(Output, 3, 0, 211, 211, 211, 0);
 }
 
 TEST(BCDecodeTest, BC3InterpolatedAlphaAndForcedFourColorColor) {

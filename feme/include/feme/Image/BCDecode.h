@@ -51,6 +51,7 @@
 namespace feme::image {
 
 enum class BC3AlphaRounding { Truncate, Nearest };
+enum class BCColorInterpolation { Exact, Fixed8 };
 
 /// Decodes one 8-byte (64-bit) BC1 block -- a `color0`/`color1` RGB565
 /// pair plus a 2-bit-per-texel index -- into 16 RGBA8 texels, written
@@ -69,15 +70,21 @@ enum class BC3AlphaRounding { Truncate, Nearest };
 /// (`VK_FORMAT_BC1_RGB_*_BLOCK`), that same texel instead decodes to
 /// opaque black (RGBA = `{0, 0, 0, 255}`). Every other texel is fully
 /// opaque.
-void decodeBC1Block(const uint8_t Block[8], bool HasAlpha, uint8_t *Output);
+/// Fixed8 selects WARP color interpolation and its strict color0 > color1
+/// four-color test; Exact preserves the existing Khronos-reference behavior.
+void decodeBC1Block(
+    const uint8_t Block[8], bool HasAlpha, uint8_t *Output,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact);
 
 /// Decodes one 16-byte (128-bit) BC2 block -- 64 bits of explicit 4-bit-
 /// per-texel alpha followed by a 64-bit BC1-shaped color block, always
 /// treated as 4-color (opaque) mode regardless of the color block's own
 /// `color0`/`color1` comparison -- into 16 RGBA8 texels, same row-major
 /// output convention as \c decodeBC1Block; \p Output must have room for
-/// 64 bytes.
-void decodeBC2Block(const uint8_t Block[16], uint8_t *Output);
+/// 64 bytes. Exact retains integer thirds; Fixed8 uses WARP's 85/256 fraction.
+void decodeBC2Block(
+    const uint8_t Block[16], uint8_t *Output,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact);
 
 /// Decodes one 16-byte (128-bit) BC3 block -- 64 bits of interpolated
 /// (BC4-shaped) alpha followed by a 64-bit BC1-shaped color block,
@@ -88,7 +95,8 @@ void decodeBC2Block(const uint8_t Block[16], uint8_t *Output);
 /// truncation; Nearest selects WARP-compatible UNORM alpha interpolation.
 void decodeBC3Block(
     const uint8_t Block[16], uint8_t *Output,
-    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate,
+    BCColorInterpolation ColorInterpolation = BCColorInterpolation::Exact);
 
 /// Decodes one 8-byte (64-bit) BC4 block -- an `endpoint0`/`endpoint1`
 /// pair plus a 3-bit-per-texel index selecting one of 8 interpolated
