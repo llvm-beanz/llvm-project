@@ -840,6 +840,31 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Finite row-major texture ranged barriers
+
+Native 0022 ranged aliasing barriers now admit finite byte ranges for
+well-specified row-major textures. Selected subresource bounds use the physical
+slice pitch and selected mip depth, including default 256-byte row and
+512-byte slice alignment. Array layers retain independent extents; 3D mip
+depth shrinks. Whole-resource ranges exclude backing heap padding. Textures
+with adapter-dependent layouts retain the published full-range requirement.
+
+The existing real heap callback fixtures also build as a compiler DDI test
+library rather than duplicating mock texture allocations. Five ordinary
+1D/2D scalar/array and 3D shapes test all three mips, selected last bytes,
+adjacent-subresource rejection, whole-resource bounds, malformed intervals,
+invalid indices, foreign owners and stale resources. Real command pool,
+recorder and list DDIs independently exercise finite aliasing admission and
+rejection. Standalone heap scenarios remain intact and all allocations balance.
+
+Validation: compiler DDI fixtures **3/3**, callbacks **65/65**, full FeMe
+**4438** passed / **15** skipped / **10** unsupported, stock-runtime/coexistence
+**785/785**, with confirmed FeMe CPU Vulkan Device/vendor0x10000.
+Inventory **v51** retains **749** required OS gates, **20** native fixtures,
+bridge **9** / artifact **14** and a null complete product FL. Finite byte-range
+evidence is at the native DDI, not a new public API or full W2 closure.
+Atomic-copy dependencies and complete state/barrier validation remain open.
+
 #### Checked finite ranged aliasing barriers
 
 Native 0022 aliasing barriers now admit checked finite buffer byte ranges,

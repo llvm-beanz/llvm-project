@@ -19,6 +19,8 @@
 #include <limits>
 #include <vector>
 
+bool testWarpHeapRangeBounds();
+
 namespace {
 std::atomic<HRESULT> LastError{S_OK};
 std::atomic<UINT64> FenceValues[2]{};
@@ -655,6 +657,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= LastError == E_INVALIDARG && Owner.LivePipelines == 1;
   if (Compute) {
     Good &= testTextureAllocationInfo(Device, Core);
+    Good &= testWarpHeapRangeBounds();
     D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
     D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
     Good &=

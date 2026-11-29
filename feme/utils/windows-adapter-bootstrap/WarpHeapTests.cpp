@@ -10,10 +10,16 @@
 #include "WarpAllocationInfo.h"
 #include "WarpHeap.h"
 
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+#include "WarpTables.h"
+#endif
+
+#include <cstddef>
 #include <cstdio>
 #include <cwchar>
 #include <limits>
 #include <thread>
+#include <vector>
 
 namespace {
 struct ErrorState {
@@ -33,6 +39,9 @@ struct ErrorState {
   HRESULT ResidentResult = S_OK;
   HRESULT EvictResult = S_OK;
   UINT32 ExpectedSize = 65536;
+  D3D10DDIRESOURCE_TYPE ExpectedDimension = D3D10DDIRESOURCE_BUFFER;
+  UINT ExpectedHeight = 1, ExpectedDepth = 1, ExpectedArraySize = 1,
+       ExpectedMipLevels = 1;
   UINT32 ResidentFlags = 0;
 };
 
@@ -54,9 +63,12 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
   }
   auto *Info = static_cast<feme::probe::WarpKmdAllocationInfo *>(
       Args->pAllocationInfo->pPrivateDriverData);
-  if (!Info || Info->ResourceDimension != D3D10DDIRESOURCE_BUFFER ||
-      Info->TotalSize != State->ExpectedSize || Info->Height != 1 ||
-      Info->Depth != 1 || Info->ArraySize != 1 || Info->MipLevels != 1 ||
+  if (!Info || Info->ResourceDimension != State->ExpectedDimension ||
+      Info->TotalSize != State->ExpectedSize ||
+      Info->Height != State->ExpectedHeight ||
+      Info->Depth != State->ExpectedDepth ||
+      Info->ArraySize != State->ExpectedArraySize ||
+      Info->MipLevels != State->ExpectedMipLevels ||
       !(Info->Flags & feme::probe::WarpAllocationFlagShared) ||
       !(Info->Flags & feme::probe::WarpAllocationFlagInAperture)) {
     State->ValidCallbacks = false;
@@ -695,23 +707,247 @@ bool placement() {
                  "placed resources release one physical allocation");
   return Valid;
 }
-} // namespace
-
-int wmain(int Argc, wchar_t **Argv) {
-  if (Argc != 2)
-    return 1;
+bool runHeapScenario(const wchar_t *Name) {
   bool Passed = false;
-  if (std::wcscmp(Argv[1], L"lifecycle") == 0)
+  if (std::wcscmp(Name, L"lifecycle") == 0)
     Passed = lifecycle();
-  else if (std::wcscmp(Argv[1], L"validation") == 0)
+  else if (std::wcscmp(Name, L"validation") == 0)
     Passed = validation();
-  else if (std::wcscmp(Argv[1], L"residency") == 0)
+  else if (std::wcscmp(Name, L"residency") == 0)
     Passed = residency();
-  else if (std::wcscmp(Argv[1], L"placement") == 0)
+  else if (std::wcscmp(Name, L"placement") == 0)
     Passed = placement();
   else {
     std::fprintf(stderr, "Unknown WARP heap fixture scenario.\n");
-    return 1;
+    return false;
   }
+  return Passed;
+}
+
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+void APIENTRY setRangeListTable(D3D12DDI_HRTCOMMANDLIST List,
+                                D3D12DDI_HRTTABLE Table) {
+  auto *Errors = static_cast<ErrorState *>(List.handle);
+  Errors->ValidCallbacks &= Table.handle == Errors;
+}
+
+bool recordTextureBarrierRanges(Fixture &F, UINT Count,
+                                const UINT64 (&Extents)[3]) {
+  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  if (!check(
+          feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                              &Core, sizeof(Core), 0) == S_OK &&
+              feme::probe::fillWarpPrototypeTable(
+                  D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D, &Lists, sizeof(Lists),
+                  0) == S_OK,
+          "create native ranged-barrier recording tables"))
+    return false;
+  D3D12DDI_HRTTABLE Tables[4]{};
+  for (auto &Table : Tables)
+    Table.handle = &F.Errors;
+  F.State.CommandListTables = Tables;
+  F.Callbacks.pfnSetCommandListDDITableCb = setRangeListTable;
+  auto Storage = [](SIZE_T Size) {
+    return std::vector<std::max_align_t>((Size + sizeof(std::max_align_t) - 1) /
+                                         sizeof(std::max_align_t));
+  };
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  auto PoolStorage =
+      Storage(Core.pfnCalcPrivateCommandPoolSize(F.Device, &PoolArgs));
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolStorage.data()};
+  bool PoolLive = Core.pfnCreateCommandPool(F.Device, &PoolArgs, Pool) == S_OK;
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  auto RecorderStorage =
+      Storage(Core.pfnCalcPrivateCommandRecorderSize(F.Device, &RecorderArgs));
+  D3D12DDI_HCOMMANDRECORDER_0040 Recorder{RecorderStorage.data()};
+  bool RecorderLive =
+      PoolLive &&
+      Core.pfnCreateCommandRecorder(F.Device, &RecorderArgs, Recorder) == S_OK;
+  if (RecorderLive)
+    Core.pfnCommandRecorderSetCommandPoolAsTarget(F.Device, Recorder, Pool);
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = RecorderArgs.QueueFlags;
+  auto ListStorage =
+      Storage(Core.pfnCalcPrivateCommandListSize(F.Device, &ListArgs));
+  D3D12DDI_HCOMMANDLIST List{ListStorage.data()};
+  bool ListLive =
+      RecorderLive &&
+      Core.pfnCreateCommandList(F.Device, &ListArgs, List, {&F.Errors}) == S_OK;
+  bool Valid = check(PoolLive && RecorderLive && ListLive,
+                     "create native texture range recording objects");
+  if (ListLive) {
+    D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+    Reset.hDrvCommandRecorder = Recorder;
+    F.Errors.Result = S_OK;
+    Lists.pfnResetCommandList(List, &Reset);
+    Valid &= check(F.Errors.Result == S_OK,
+                   "reset native texture range command list");
+    D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
+    Barrier.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED;
+    Barrier.Flags = D3D12DDI_RESOURCE_BARRIER_FLAG_0022_ALIASING;
+    Barrier.Ranged.hResource = F.Resource;
+    for (UINT Index = 0; Index < Count; ++Index) {
+      UINT64 Extent = Extents[Index % 3];
+      Barrier.Ranged.Subresource = Index;
+      Barrier.Ranged.Range = {Extent - 1, Extent};
+      F.Errors.Result = S_OK;
+      Lists.pfnResourceBarrier(List, 1, &Barrier);
+      Valid &= check(F.Errors.Result == S_OK,
+                     "record finite selected texture byte barrier");
+      Barrier.Ranged.Range = {0, Extent + 1};
+      Lists.pfnResourceBarrier(List, 1, &Barrier);
+      Valid &= check(F.Errors.Result == E_INVALIDARG,
+                     "native texture barrier rejects the next subresource");
+    }
+    Lists.pfnCloseCommandList(List);
+    Core.pfnDestroyCommandList(F.Device, List);
+  }
+  if (RecorderLive)
+    Core.pfnDestroyCommandRecorder(F.Device, Recorder);
+  if (PoolLive)
+    Core.pfnDestroyCommandPool(F.Device, Pool);
+  F.State.CommandListTables = nullptr;
+  F.Callbacks.pfnSetCommandListDDITableCb = nullptr;
+  return Valid;
+}
+
+bool textureBarrierRanges() {
+  const struct {
+    D3D12DDI_RESOURCE_TYPE Type;
+    UINT Height, DepthOrLayers;
+    UINT64 MipExtents[3];
+  } Shapes[] = {{D3D12DDI_RT_TEXTURE1D, 1, 1, {512, 512, 512}},
+                {D3D12DDI_RT_TEXTURE1D, 1, 3, {512, 512, 512}},
+                {D3D12DDI_RT_TEXTURE2D, 4, 1, {1024, 512, 512}},
+                {D3D12DDI_RT_TEXTURE2D, 4, 3, {1024, 512, 512}},
+                {D3D12DDI_RT_TEXTURE3D, 4, 4, {4096, 1024, 512}}};
+  bool Valid = true;
+  for (const auto &Shape : Shapes) {
+    Fixture F;
+    F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+    F.ResourceArgs.ResourceType = Shape.Type;
+    F.ResourceArgs.Width = 8;
+    F.ResourceArgs.Height = Shape.Height;
+    F.ResourceArgs.DepthOrArraySize = Shape.DepthOrLayers;
+    F.ResourceArgs.MipLevels = 3;
+    F.ResourceArgs.Format = DXGI_FORMAT_R32_UINT;
+    F.ResourceArgs.Layout = D3D12DDI_TL_ROW_MAJOR;
+    F.Errors.ExpectedDimension = static_cast<D3D10DDIRESOURCE_TYPE>(Shape.Type);
+    F.Errors.ExpectedHeight = Shape.Height;
+    F.Errors.ExpectedDepth =
+        Shape.Type == D3D12DDI_RT_TEXTURE3D ? Shape.DepthOrLayers : 1;
+    F.Errors.ExpectedArraySize =
+        Shape.Type == D3D12DDI_RT_TEXTURE3D ? 1 : Shape.DepthOrLayers;
+    F.Errors.ExpectedMipLevels = 3;
+    if (!check(F.create() == S_OK, "create linear mip/array/depth texture"))
+      return false;
+    UINT Count =
+        Shape.Type == D3D12DDI_RT_TEXTURE3D ? 3 : 3 * Shape.DepthOrLayers;
+    UINT64 TotalExtent = 0;
+    for (UINT Index = 0; Index < Count; ++Index)
+      TotalExtent += Shape.MipExtents[Index % 3];
+    {
+      feme::probe::WarpBufferAccess Access(&F.State);
+      for (UINT Index = 0; Index < Count; ++Index) {
+        UINT64 Extent = Shape.MipExtents[Index % 3];
+        Valid &= check(
+            Access.validateBarrierRange(F.Resource, Index, {0, Extent}) ==
+                    S_OK &&
+                Access.validateBarrierRange(F.Resource, Index,
+                                            {Extent - 1, Extent}) == S_OK &&
+                Access.validateBarrierRange(F.Resource, Index,
+                                            {0, Extent + 1}) == E_INVALIDARG &&
+                Access.validateBarrierRange(
+                    F.Resource, Index,
+                    {0, std::numeric_limits<UINT64>::max()}) == S_OK,
+            "texture barrier ranges retain selected mip/layer/depth extents");
+      }
+      for (auto Range : {D3D12DDI_RANGE{1, 1},
+                         {2, 1},
+                         {1, std::numeric_limits<UINT64>::max()}})
+        Valid &= check(
+            Access.validateBarrierRange(F.Resource, 0, Range) == E_INVALIDARG,
+            "texture barriers reject empty, reversed and overflowing spans");
+      Valid &= check(
+          Access.validateBarrierRange(F.Resource, Count, {0, 1}) ==
+                  E_INVALIDARG &&
+              Access.validateBarrierRange(
+                  F.Resource, Count, {0, std::numeric_limits<UINT64>::max()}) ==
+                  E_INVALIDARG,
+          "finite and full texture ranges reject invalid subresources");
+      Valid &= check(Access.validateBarrierRange(
+                         F.Resource, std::numeric_limits<UINT>::max(),
+                         {0, TotalExtent}) == S_OK &&
+                         Access.validateBarrierRange(
+                             F.Resource, std::numeric_limits<UINT>::max(),
+                             {0, TotalExtent + 1}) == E_INVALIDARG,
+                     "whole texture ranges exclude backing allocation padding");
+      feme::probe::WarpDeviceState Foreign;
+      feme::probe::WarpBufferAccess ForeignAccess(&Foreign);
+      Valid &= check(ForeignAccess.validateBarrierRange(F.Resource, 0,
+                                                        {0, 1}) == E_INVALIDARG,
+                     "foreign owners cannot validate texture ranges");
+    }
+    Valid &= recordTextureBarrierRanges(F, Count, Shape.MipExtents);
+    F.destroy();
+    {
+      feme::probe::WarpBufferAccess Access(&F.State);
+      Valid &= check(
+          Access.validateBarrierRange(F.Resource, 0, {0, 1}) == E_INVALIDARG &&
+              Access.validateBarrierRange(
+                  F.Resource, 0, {0, std::numeric_limits<UINT64>::max()}) ==
+                  E_INVALIDARG,
+          "destroyed textures reject finite and full barrier ranges");
+    }
+    Valid &= check(F.Errors.ValidCallbacks && !F.State.LiveResources &&
+                       !F.State.LiveHeaps && F.Errors.Deallocations == 1,
+                   "texture range validation balances allocation lifetimes");
+  }
+  Fixture AdapterDependent;
+  AdapterDependent.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+  AdapterDependent.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  AdapterDependent.ResourceArgs.Width = 8;
+  AdapterDependent.ResourceArgs.Format = DXGI_FORMAT_R32_UINT;
+  AdapterDependent.ResourceArgs.Layout = D3D12DDI_TL_UNDEFINED;
+  AdapterDependent.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  if (!check(AdapterDependent.create() == S_OK,
+             "create adapter-dependent texture range control"))
+    return false;
+  {
+    feme::probe::WarpBufferAccess Access(&AdapterDependent.State);
+    Valid &= check(
+        Access.validateBarrierRange(AdapterDependent.Resource, 0, {0, 512}) ==
+                E_NOTIMPL &&
+            Access.validateBarrierRange(
+                AdapterDependent.Resource, 0,
+                {0, std::numeric_limits<UINT64>::max()}) == S_OK,
+        "adapter-dependent texture layout requires the whole range marker");
+  }
+  AdapterDependent.destroy();
+  Valid &= check(AdapterDependent.Errors.ValidCallbacks &&
+                     !AdapterDependent.State.LiveResources &&
+                     !AdapterDependent.State.LiveHeaps &&
+                     AdapterDependent.Errors.Deallocations == 1,
+                 "adapter-dependent texture control balances lifetimes");
+  return Valid;
+}
+#endif
+} // namespace
+
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+bool testWarpHeapRangeBounds() {
+  return runHeapScenario(L"placement") && textureBarrierRanges();
+}
+#else
+int wmain(int Argc, wchar_t **Argv) {
+  if (Argc != 2)
+    return 1;
+  bool Passed = runHeapScenario(Argv[1]);
   return Passed ? 0 : 1;
 }
+#endif

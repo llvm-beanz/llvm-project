@@ -874,13 +874,19 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
     bool FullRange =
         !Range.Begin && Range.End == std::numeric_limits<UINT64>::max();
     if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER) {
-      if (!FullRange)
+      if (!FullRange && Entry->Desc.Layout != D3D12DDI_TL_ROW_MAJOR)
         return E_NOTIMPL;
-      D3D12DDI_SUBRESOURCE_INFO Info{};
-      return subresource(
-          Resource,
-          Subresource == std::numeric_limits<UINT>::max() ? 0 : Subresource,
-          Info);
+      if (Subresource != std::numeric_limits<UINT>::max()) {
+        D3D12DDI_SUBRESOURCE_INFO Info{};
+        D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};
+        HRESULT Result = subresource(Resource, Subresource, Info, &Layout);
+        if (FAILED(Result))
+          return Result;
+        Extent = UINT64{Layout.PhysicalDepth} * Layout.SlicePitch;
+      }
+      if (FullRange)
+        return S_OK;
+      return Range.End <= Extent ? S_OK : E_INVALIDARG;
     }
     if (Subresource && Subresource != std::numeric_limits<UINT>::max())
       return E_INVALIDARG;

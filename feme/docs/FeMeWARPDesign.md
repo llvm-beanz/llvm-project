@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v50
+implementation log and v51
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -2012,8 +2012,18 @@ retained; full texture ranges validate their selected native subresource.
 Null resource handles require a global cache operation and ignore subresource
 and nonempty range hints. Stable CPU layouts permit conservative full fences
 for every admitted range, with existing unpredicated execution and resource
-ownership checks. Finite texture ranges and atomic-copy flags remain explicitly
-unsupported; full transition/split/state/promotion/decay validation is separate.
+ownership checks. Finite row-major texture ranges additionally use the selected
+physical subresource's slice pitch and mip depth, not just active texel bytes or
+row pitch times height. Default native slice pitch includes 512-byte alignment. Array
+layers have individual subresource extents; 3D mips include their shrinking
+depth. The existing real callback allocation fixtures also build into compiler
+DDI tests, preserving standalone scenarios while testing actual native resource
+geometry and command-list ranged-barrier admission across all five ordinary
+texture shapes. Atomic-copy flags remain explicitly unsupported; full
+transition/split/state/promotion/decay validation is separate.
+Adapter-dependent texture layouts retain the required full-range marker rather
+than accepting finite byte hints merely because FeMe internally stores them
+linearly.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

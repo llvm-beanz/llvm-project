@@ -13,8 +13,10 @@ add_dependencies(feme_warp_compiler llvm_vcsrevision_h)
 add_llvm_executable(feme-warp-compiler-test PARTIAL_SOURCES_INTENDED
   WarpShaderCompilerTest.cpp WarpCompilerDDITests.cpp WarpCompilerImageTests.cpp
   ../../utils/windows-adapter-bootstrap/WarpTables.cpp
-  ../../utils/windows-adapter-bootstrap/WarpHeap.cpp)
+  ../../utils/windows-adapter-bootstrap/WarpHeap.cpp
+  ../../utils/windows-adapter-bootstrap/WarpHeapTests.cpp)
 target_compile_definitions(feme-warp-compiler-test PRIVATE
-  NOMINMAX WIN32_LEAN_AND_MEAN FEME_BOOTSTRAP_WARP_COMPILER=1)
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_BOOTSTRAP_WARP_COMPILER=1
+  FEME_WARP_HEAP_TEST_LIBRARY=1)
 target_link_libraries(feme-warp-compiler-test PRIVATE
   feme_warp_compiler FeMeImage LLVMObject d3d12)
