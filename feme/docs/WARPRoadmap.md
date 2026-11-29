@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v60 inventory
+The generated v61 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -274,6 +274,13 @@ non-array semantics; volume samples select distinct physical depth slices.
 Independent format/transfer-function oracles, complete guards, live copies,
 nulls and replay pass without new runtime helpers or ABI fields. Cube-format,
 remaining operation/filter/address-mode and broader resource coverage stay open.
+
+Cube/cube-array sampling additionally executes 128 dynamic/static
+owned/reference normal/held controls for the same formats, checking all six face
+orientations at texel centers, two four-lane waves and selected logical cubes.
+Independent physical-face FP16/UNORM/sRGB decoding, default channels, nulls,
+dimensions, live copies, replay and guards pass. Cube seam/edge filtering,
+remaining sampling operations/formats and general W2 contracts remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

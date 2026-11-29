@@ -3758,6 +3758,10 @@ HRESULT exerciseTextureViews(
                    : Volume && !TextureUAV ? Thread / 2
                                            : 1 + Thread / 2;
       UINT Base = Index * 1000 + 100 + Slice * 40 + Thread;
+      if (Cube) {
+        Slice = (CubeArray ? 6 + (Thread / 4) * 6 : 0) + 2 * (Thread % 3);
+        Base = Index * 1000 + 100 + Slice * 40 + (Thread & 3);
+      }
       if (TextureUAV) {
         auto Texel = StoredTexel(Thread);
         if (Floating) {
@@ -3778,7 +3782,7 @@ HRESULT exerciseTextureViews(
           Expected[1 + Thread * 8 + 3] = Null && !Index ? 0
                                          : Floating     ? 512
                                                         : 2;
-      } else if (Cube) {
+      } else if (Cube && !FloatSamples) {
         UINT FirstFace =
             (CubeArray ? 6 + (Thread / 4) * 6 : 0) + 2 * (Thread % 3);
         UINT CubeBase = Index * 1000 + 100 + FirstFace * 40 + (Thread & 3);
@@ -3843,9 +3847,10 @@ HRESULT exerciseTextureViews(
                          : std::pow((Encoded + 0.055) / 1.055, 2.4);
             }
             if (Half) {
-              UINT X = Texel - (Index * 1000 + 100 + Slice * 40);
-              UINT Bits =
-                  0x3000 + Index * 0x400 + 0x40 + Slice * 0x10 + X + C * 0x100;
+              UINT Offset = Texel - (Index * 1000 + 100);
+              UINT PhysicalSlice = Offset / 40, X = Offset % 40;
+              UINT Bits = 0x3000 + Index * 0x400 + 0x40 + PhysicalSlice * 0x10 +
+                          X + C * 0x100;
               return std::ldexp(1024.0 + (Bits & 1023),
                                 INT((Bits >> 10) & 31) - 25);
             }
@@ -3863,6 +3868,7 @@ HRESULT exerciseTextureViews(
           }
           float Value = static_cast<float>(
               Null && !Index ? 0
+              : Cube         ? Decode(Base) + Decode(Base + 40)
               : Index        ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                             Decode(Base - Thread)
                       : Decode(Base) + LinearBorder);
@@ -5762,10 +5768,7 @@ int wmain(int Argc, wchar_t **Argv) {
   if (NarrowSamplerViews && Argc == 5) {
     bool Found = false;
     for (const auto &Shape : Shapes)
-      if (!Shape.SingleLayer &&
-          Shape.Dimension != TextureViewDimension::TextureCube &&
-          Shape.Dimension != TextureViewDimension::TextureCubeArray &&
-          !std::wcscmp(Argv[4], Shape.Name)) {
+      if (!Shape.SingleLayer && !std::wcscmp(Argv[4], Shape.Name)) {
         TextureDimension = Shape.Dimension;
         Found = true;
       }

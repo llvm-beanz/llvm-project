@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v60
+implementation log and v61
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2169,6 +2169,17 @@ DXIL variants are explicit native dependencies and compiler lowering fixtures.
 No runtime helper, descriptor layout, bridge or artifact ABI changes are needed.
 Cube-format, remaining operation/filter/address-mode and general W2 coverage
 stay open.
+
+Another 128 dynamic/static owned/reference normal/held controls extend mapped
+FP32/FP16/UNORM and sRGB sampling to cubes/cube arrays. The existing shader's
+six-face orientations, exact texel-center coordinates and non-uniform sampler/
+logical-cube selection execute across two four-lane waves. Independent format
+oracles derive both opposite physical faces; FP16 decoding separates physical
+face identity from within-face X rather than treating the second face as an X
+offset. Float sample outputs preserve default channels and sRGB linear alpha.
+Live copies, nulls, dimensions, replay, held lifetime and complete guards remain
+checked. No runtime/bridge/artifact/KMD ABI changes are needed. Cube seam/edge
+filtering and the remaining sampling/general W2 contracts remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

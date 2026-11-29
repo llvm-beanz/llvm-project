@@ -840,6 +840,27 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native mapped cube sampler formats
+
+One hundred twenty-eight additional dynamic/static owned/reference normal/held
+controls sample seven mapped FP32/FP16/UNORM formats and sRGB through cube/
+cube-array views. The existing six-face texel-center coordinates, selected
+logical cubes and non-uniform sampler choice execute across two four-lane
+waves. Float outputs preserve missing-channel defaults and sRGB linear alpha.
+Independent FP16 decoding derives physical face and within-face X separately,
+so the opposite face is not incorrectly treated as an X offset. Live copied
+views, nulls, dimensions, replay, held ownership and every guard reuse the
+existing workload; four original-DXIL variants are native dependencies and
+compiler fixtures. No runtime helper or ABI changes are needed.
+
+Validation: mapped cube gates **128/128**, compiler/image/sampler **8/8**,
+full FeMe **4441** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, complete native/coexistence **1301/1301**, with verified FeMe Vulkan
+identity. Profile **v61** verifies **1265** unique registered required OS gates
+and **21** native fixtures, bridge **10** / artifact **15**. WARP KMD and null
+complete product FL are unchanged. Cube seam/edge filtering, other sampler
+operations/formats and the general W2 contract remain open.
+
 #### Native filterable sampler dimensions
 
 The existing dynamic/static sampler fixture now selects scalar/array 1D,

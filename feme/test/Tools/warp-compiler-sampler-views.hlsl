@@ -40,6 +40,14 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.3d.dxil -o %t.3d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DVOLUME=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-3d.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-3d.dxil -o %t.static-3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -Fo %t.float-cube.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-cube.dxil -o %t.float-cube.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float-cube.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-float-cube.dxil -o %t.static-float-cube.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -Fo %t.float-cube-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-cube-array.dxil -o %t.float-cube-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float-cube-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-float-cube-array.dxil -o %t.static-float-cube-array.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 
