@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v71
+implementation log and v72
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2316,8 +2316,17 @@ by 32767/127 and unsigned endpoints by 257, with one truncating rational
 division after interpolation rather than pre-quantizing signed endpoints.
 Normalized16 compares original signed endpoint bytes before clamping -128.
 Independent shared tables and borrowed signed/unsigned seven-step/six-value
-oracles cover interpolation, extrema, defaults and unchanged guards. Native
-BC4/BC5 admission and stock controls remain open.
+oracles cover interpolation, extrema, defaults and unchanged guards.
+
+Native BC4/BC5 UNORM/SNORM typed and matching typeless scalar/array2D SRVs
+additionally execute 128 guarded dynamic/static owned/reference normal/held
+controls. Independent stock oracles establish normalized16 seven-step/six-value
+interpolation, positive/negative signed values, extrema, raw negative128 mode
+comparison and missing-channel defaults. They reuse selected logical tail mips,
+live descriptor copies, point/linear/custom-border samples, dimensions, nulls,
+replay, held recording teardown and complete source/physical/output guards.
+All 320 BC1-BC5 controls pass. Compressed UAV/buffer/cube/1D/3D rejection is
+retained; native BC6/BC7 and the broader sampling matrix remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

@@ -2016,7 +2016,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     TextureView.Tex2D.ArraySize = 2;
     for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
                         DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
-                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB}) {
+                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
+                        DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM,
+                        DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_SNORM}) {
       auto Compressed = TextureView;
       Compressed.Format = Format;
       LastError = S_OK;
@@ -2076,7 +2078,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     std::memcpy(Before.data(), reinterpret_cast<void *>(Fourth.ptr), Stride);
     for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
                         DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
-                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB}) {
+                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
+                        DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM,
+                        DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_SNORM}) {
       auto Invalid = TextureUAV;
       Invalid.Format = Format;
       LastError = S_OK;

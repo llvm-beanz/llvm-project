@@ -3128,7 +3128,11 @@ HRESULT exerciseTextureViews(
       Narrow == DXGI_FORMAT_BC2_UNORM || Narrow == DXGI_FORMAT_BC2_UNORM_SRGB;
   bool BC3 =
       Narrow == DXGI_FORMAT_BC3_UNORM || Narrow == DXGI_FORMAT_BC3_UNORM_SRGB;
-  bool Compressed = BC1 || BC2 || BC3;
+  bool BC4 = Narrow == DXGI_FORMAT_BC4_UNORM || Narrow == DXGI_FORMAT_BC4_SNORM;
+  bool BC5 = Narrow == DXGI_FORMAT_BC5_UNORM || Narrow == DXGI_FORMAT_BC5_SNORM;
+  bool BC45Signed =
+      Narrow == DXGI_FORMAT_BC4_SNORM || Narrow == DXGI_FORMAT_BC5_SNORM;
+  bool Compressed = BC1 || BC2 || BC3 || BC4 || BC5;
   if (Compressed && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
     return report("Unsupported compressed sampler fixture dimension",
                   E_INVALIDARG);
@@ -3181,6 +3185,8 @@ HRESULT exerciseTextureViews(
       Narrow == DXGI_FORMAT_R32G32_UINT || Narrow == DXGI_FORMAT_R32G32_SINT ||
       Narrow == DXGI_FORMAT_R32G32_FLOAT)
     Components = 2;
+  if (BC4 || BC5)
+    Components = BC4 ? 1 : 2;
   UINT TexelBytes = Components * ComponentBytes;
   auto PackTexel = [&](unsigned char *Destination,
                        const std::array<UINT, 4> &Texel) {
@@ -3365,6 +3371,14 @@ HRESULT exerciseTextureViews(
     case DXGI_FORMAT_BC3_UNORM_SRGB:
       TextureDesc.Format = DXGI_FORMAT_BC3_TYPELESS;
       break;
+    case DXGI_FORMAT_BC4_UNORM:
+    case DXGI_FORMAT_BC4_SNORM:
+      TextureDesc.Format = DXGI_FORMAT_BC4_TYPELESS;
+      break;
+    case DXGI_FORMAT_BC5_UNORM:
+    case DXGI_FORMAT_BC5_SNORM:
+      TextureDesc.Format = DXGI_FORMAT_BC5_TYPELESS;
+      break;
     default:
       return report("Unsupported typeless texture format", E_INVALIDARG);
     }
@@ -3402,7 +3416,7 @@ HRESULT exerciseTextureViews(
         bool Four = BC1 && !Equal && ((I + Mip + Layer) & 1) == 0;
         const auto *First = Four ? White : Endpoint;
         const auto *Second = Four || Equal ? Endpoint : White;
-        const unsigned BlockBytes = BC1 ? 8 : 16;
+        const unsigned BlockBytes = BC1 || BC4 ? 8 : 16;
         for (UINT Y = 0; Y < Layout.Footprint.Height / 4; ++Y)
           for (UINT X = 0; X < Layout.Footprint.Width / 4; ++X) {
             UINT64 Offset = Layout.Offset +
@@ -3411,26 +3425,46 @@ HRESULT exerciseTextureViews(
             if (Offset > SeedOffset || BlockBytes > SeedOffset - Offset)
               return report("BC sampler block overlaps output seed", E_FAIL);
             unsigned char Block[16]{};
-            unsigned ColorOffset = BC1 ? 0 : 8;
-            const unsigned char Color[] = {First[0],  First[1], Second[0],
-                                           Second[1], 0x4e,     0xee,
-                                           0x4e,      0xee};
-            std::memcpy(Block + ColorOffset, Color, sizeof(Color));
+            if (BC1 || BC2 || BC3) {
+              unsigned ColorOffset = BC1 ? 0 : 8;
+              const unsigned char Color[] = {First[0],  First[1], Second[0],
+                                             Second[1], 0x4e,     0xee,
+                                             0x4e,      0xee};
+              std::memcpy(Block + ColorOffset, Color, sizeof(Color));
+            }
             if (BC2) {
               const unsigned char Alpha[] = {0x51, 0x51, 0xfa, 0xfa,
                                              0x51, 0x51, 0xfa, 0xfa};
               std::memcpy(Block, Alpha, sizeof(Alpha));
-            } else if (BC3) {
-              bool Seven = ((I + Mip + Layer) & 1) == 0;
-              Block[0] = Seven ? 255 : 1;
-              Block[1] = Seven ? 0 : 3;
-              for (UINT Pixel = 0; Pixel < 16; ++Pixel)
-                for (UINT Bit = 0; Bit < 3; ++Bit) {
-                  UINT BitOffset = 16 + Pixel * 3 + Bit;
-                  UINT Code = Seven ? (Pixel & 1 ? 7 : 6) : (Pixel & 1 ? 5 : 3);
-                  Block[BitOffset / 8] |= static_cast<unsigned char>(
-                      ((Code >> Bit) & 1) << (BitOffset % 8));
+            } else if (BC3 || BC4 || BC5) {
+              for (UINT C = 0; C < (BC5 ? 2u : 1u); ++C) {
+                UINT Case = I + Mip + Layer + C;
+                bool Seven = (Case & 1) == 0;
+                bool Clamp = BC45Signed && Case % 3 == 0;
+                UINT ChannelLow = BC45Signed ? 156 : 50;
+                UINT ChannelHigh = BC45Signed ? 100 : 200;
+                Block[C * 8] =
+                    static_cast<unsigned char>(BC3     ? (Seven ? 255 : 1)
+                                               : Clamp ? 129
+                                               : Seven ? ChannelHigh
+                                                       : ChannelLow);
+                Block[C * 8 + 1] =
+                    static_cast<unsigned char>(BC3     ? (Seven ? 0 : 3)
+                                               : Clamp ? 128
+                                               : Seven ? ChannelLow
+                                                       : ChannelHigh);
+                for (UINT Pixel = 0; Pixel < 16; ++Pixel) {
+                  const UINT Codes[] = {Clamp ? 0u : 2u, Clamp ? 1u : 3u, 6, 7};
+                  UINT Code =
+                      BC3 ? (Seven ? (Pixel & 1 ? 7 : 6) : (Pixel & 1 ? 5 : 3))
+                          : Codes[Pixel & 3];
+                  for (UINT Bit = 0; Bit < 3; ++Bit) {
+                    UINT BitOffset = C * 64 + 16 + Pixel * 3 + Bit;
+                    Block[BitOffset / 8] |= static_cast<unsigned char>(
+                        ((Code >> Bit) & 1) << (BitOffset % 8));
+                  }
                 }
+              }
             }
             std::memcpy(Data.data() + Offset, Block, BlockBytes);
           }
@@ -4042,6 +4076,28 @@ HRESULT exerciseTextureViews(
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
               UINT Case = Index + 1 + PhysicalSlice;
+              if (BC4 || BC5) {
+                if (C >= Components)
+                  return C == 3 ? 1.0 : 0.0;
+                Case += C;
+                bool Clamp = BC45Signed && Case % 3 == 0;
+                if (Clamp)
+                  return -1.0;
+                bool Seven = (Case & 1) == 0;
+                const UINT Codes[] = {2, 3, 6, 7};
+                UINT Code = Codes[X & 3];
+                if (!Seven && Code >= 6)
+                  return Code == 7 ? 1.0 : (BC45Signed ? -1.0 : 0.0);
+                double Low = BC45Signed ? -100 : 50;
+                double High = BC45Signed ? 100 : 200;
+                double First = Seven ? High : Low;
+                double Second = Seven ? Low : High;
+                UINT Steps = Seven ? 7 : 5;
+                double Value =
+                    ((Steps + 1 - Code) * First + (Code - 1) * Second) / Steps;
+                double Scaled = Value * (BC45Signed ? 32767.0 / 127.0 : 257.0);
+                return std::trunc(Scaled) / (BC45Signed ? 32767.0 : 65535.0);
+              }
               bool High = Case & 1;
               bool Equal = BC1 && Case % 3 == 0;
               bool Four = BC1 && !Equal && !High;
@@ -6020,6 +6076,14 @@ int wmain(int Argc, wchar_t **Argv) {
       NarrowFormat = DXGI_FORMAT_BC3_UNORM;
     if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc3-srgb"))
       NarrowFormat = DXGI_FORMAT_BC3_UNORM_SRGB;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc4"))
+      NarrowFormat = DXGI_FORMAT_BC4_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc4-snorm"))
+      NarrowFormat = DXGI_FORMAT_BC4_SNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc5"))
+      NarrowFormat = DXGI_FORMAT_BC5_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc5-snorm"))
+      NarrowFormat = DXGI_FORMAT_BC5_SNORM;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
@@ -6037,7 +6101,11 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_BC2_UNORM &&
         NarrowFormat != DXGI_FORMAT_BC2_UNORM_SRGB &&
         NarrowFormat != DXGI_FORMAT_BC3_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC3_UNORM_SRGB) {
+        NarrowFormat != DXGI_FORMAT_BC3_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC4_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC4_SNORM &&
+        NarrowFormat != DXGI_FORMAT_BC5_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC5_SNORM) {
       report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
@@ -6953,7 +7021,11 @@ int wmain(int Argc, wchar_t **Argv) {
                    NarrowFormat == DXGI_FORMAT_BC2_UNORM ||
                    NarrowFormat == DXGI_FORMAT_BC2_UNORM_SRGB ||
                    NarrowFormat == DXGI_FORMAT_BC3_UNORM ||
-                   NarrowFormat == DXGI_FORMAT_BC3_UNORM_SRGB
+                   NarrowFormat == DXGI_FORMAT_BC3_UNORM_SRGB ||
+                   NarrowFormat == DXGI_FORMAT_BC4_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC4_SNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC5_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC5_SNORM
                ? 2 * TextureSubresources + 1
                : 1) *
               (OrderedTextureViews ? 1 : 3);

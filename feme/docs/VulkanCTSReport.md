@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP BC4/BC5 regression scope, not CTS
+
+Native typed/typeless scalar/array2D BC4/BC5 UNORM/SNORM sampling adds128
+owned/reference dynamic/static normal/held controls, confirming normalized16
+interpolation, signed values/extrema/raw clamping and defaults with full source/
+physical/output guards. Compiler/DDI4/4, native BC1-BC5 320/320, callbacks65/65,
+full FeMe4442 (15 skipped, 10 unsupported) and native/coexistence3081/3081
+pass with confirmed FeMe ICD identity. v72/bridge10/artifact15 preserve Vulkan
+advertisements and the existing WARP KMD. The prescribed CTS checkout remains
+absent; no CTS run is claimed. Native BC6/BC7 and broader W2 work remain open.
+
 ## WARP BC sampling regression scope, not CTS
 
 Shared Windows BC4/BC5 normalized16 interpolation preserves Vulkan packed8

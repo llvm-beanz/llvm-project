@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native BC4/BC5 normalized16 sampling confirms stock parity without changing
+Vulkan decoder defaults or extension advertisements. Compiler/DDI4/4,
+native BC1-BC5 320/320, callbacks65/65, full FeMe4442 (15 skipped,
+10 unsupported) and native/coexistence3081/3081 pass with confirmed FeMe ICD
+identity. v72/bridge10/artifact15 preserve the existing WARP KMD. The prescribed
+CTS checkout remains absent; these results are not CTS or W2 closure evidence.
+
 Windows BC4/BC5 normalized16 sampling and BC1-BC3 palette/alpha policies leave
 Vulkan decoder defaults and extension advertisements unchanged. Shared BC23/23,
 compiler/DDI4/4, native BC1-BC3 192/192, full FeMe4442 (15 skipped,

@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC4/BC5 normalized16 sampled views
+
+Native BC4/BC5 UNORM/SNORM typed and matching typeless scalar/array2D SRVs
+now reuse the guarded compressed sampler workload. One hundred twenty-eight
+additional dynamic/static owned/reference normal/held controls confirm
+normalized16 precision against stock WARP, including independent seven-step/
+six-value interpolation, signed positive/negative values, extrema, original
+negative128 mode comparison and missing-channel defaults. Logical tail mips,
+live copied views/samplers, point/linear and FP32 custom/opaque-black borders,
+dimensions, nulls, replay and held recording teardown retain strict tolerances.
+Every source subresource and physical footprint/readback/upload/output guard
+remains exact. Shared materialization already supplies the needed precision;
+no decoder or bridge/artifact/KMD ABI change is required.
+
+BC4 uses eight-byte blocks, BC5 sixteen. Existing alpha-index packing is shared
+with BC3 fixture construction rather than duplicated. DDI fixtures admit null
+views for the four formats while preserving untouched rejected compressed
+cube/1D/3D and UAV descriptors; compressed buffers remain rejected. Initial
+MSVC /WX failures in the probe caught shadowed local names and implicit byte
+narrowing. Explicit channel names/casts fix those warnings before any stale
+binary execution.
+
+Validation: compiler/DDI **4/4**, complete native BC1-BC5 matrix **320/320**,
+callbacks **65/65**, full FeMe **4442** passed / **15** skipped /
+**10** unsupported, complete native/coexistence **3081/3081**. Broad shells
+verified FeMe Vulkan identity. Profile **v72** verifies **3045** unique
+registered OS gates / **21** native fixtures. Bridge **10** / artifact **15**,
+existing WARP KMD and null complete product FL remain unchanged. The prescribed
+CTS checkout remains absent; the CTS report and both Vulkan inventories retain
+unchanged advertisements and no CTS claim. Native BC6/BC7, compressed cubes,
+broader sampling/planes/MSAA, general roots/volatility and complete
+state/query/residency/resource contracts still keep W2 open.
+
 #### Shared BC4/BC5 normalized16 sampling precision
 
 The authorized WARP reference retains normalized16 BC4/BC5 channels rather
