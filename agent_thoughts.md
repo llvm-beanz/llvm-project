@@ -139701,3 +139701,38 @@ and independent copy/readback guards. The current native typeless UAV evidence
 is 2D-array only. Remaining BC/depth/stencil/plane/MSAA resources, sampler
 operations/filter/address modes, general roots/volatility, atomic payloads
 and full state/query/residency contracts still prevent closing W2.
+
+# W2 mapped typed/typeless UAV dimensions
+
+Implementation commit80629f07e88e adds800 owned/reference normal/held controls
+for all25 mapped typed UAV formats on typed/typeless scalar1D, array1D,
+scalar2D and3D storage. Signed/float texel types now follow numeric type
+independently of dimension; the old dimensional declarations unconditionally
+selected UINT. Twelve original-DXIL numeric/dimensional variants are explicit
+native dependencies, with signed/float compiler lowering fixtures.
+
+The inherited volume extra-write oracle copied16 bytes and expected raw777
+for every format. It now uses actual physical texel packing and independently
+models narrow integer saturation, UNORM clamping, half777 and FP32 bits.
+Extra reads preserve missing-channel defaults. Explicitly casting floating
+extra reads before unsigned accumulation prevents large negative-result bit
+patterns from losing precision through implicit UINT-to-float conversion.
+Selected W origins and in-resource access beyond WSize retain independently
+checked physical bytes and every untouched subresource/padding/upload guard.
+
+Validation: new dimensional UAV800/800, original-DXIL compiler fixture1/1,
+full FeMe4441 passed/15 skipped/10 unsupported, callbacks65/65 and complete
+native/coexistence2265/2265. Broad shells confirmed FeMe CPU Vulkan Device/
+vendor0x10000. Profile64 verifies2229 unique registered required OS gates/
+21 native fixtures; bridge10/artifact15, WARP KMD and null complete product
+FL are unchanged. Formatting and diff checks are clean. Refresh exact HEAD
+package/hash and repeat dimensional controls after this separate EOF notes
+commit.
+
+Next complete mapped typeless sampler dimensional proof using the existing
+floating shader/face oracles, then prioritize compressed texture geometry and
+shared decoders. All25 mapped typed UAV formats now have native dimensional
+proof, not complete optional-format/plane/MSAA or shader-operation conformance.
+Remaining BC/depth/stencil/plane/MSAA resources, sampler operations/filter/address
+modes, general roots/volatility, atomic payloads and full state/query/residency
+contracts keep W2 open.
