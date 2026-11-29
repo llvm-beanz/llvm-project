@@ -139392,3 +139392,36 @@ W2 remains open for general/unbounded binding and volatility, resource/residency
 classes, remaining sampling/format/atomic matrices, complete state/barrier
 validation, other queries and removal wakeups. Existing WARP KMD/ABI reuse,
 system DLLs, advertisements and unrelated processes remain untouched.
+
+# W2 native occlusion query intervals
+
+Implemented typed occlusion/binary-occlusion heaps and generic interval commands
+in0f75a2cd91ef. Captured query types prevent mismatched ends and incompatible
+initialized-slot resolves. Direct-list, family, range, active-interval and
+retained storage checks reuse the existing query ownership model.
+
+The headless executor admits no raster commands, so compute work does not
+increase its raster sample count. Sixteen owned/reference normal/held controls
+verify exact zero UINT64 results alongside an independent420 shader-invocation
+counter. Nested intervals, predication, count-buffer indirect and zero work,
+partial cross-list resolves and explicit direct-queue handoffs preserve every
+output guard and source byte through replay and owned early definition release.
+Stock reference resolution keeps the documented predication workaround.
+Nonzero raster sample accumulation remains W3 work, not inferred compute work.
+
+DDI fixtures validate both query types, wrong families/types, bounds, duplicate
+begins, absent/mismatched ends and closing with active intervals. The historical
+unsupported-occlusion oracle was moved to the still-unsupported stream-output
+heap; new occlusion admission is now covered positively.
+
+Validation: compiler4/4, interval24/24, full FeMe4440 passed/15 skipped/
+10 unsupported, callbacks65/65, complete native/coexistence853/853.
+Confirmed FeMe CPU Vulkan Device/vendor0x10000 before broad runs. Profile56
+verifies817 unique registered OS gates/21 native fixtures; bridge10/artifact14,
+product FL null and unchanged WARP KMD/advertisements. Formatting passes.
+Refresh exact HEAD package provenance after this separate notes commit.
+
+W2 remains open for other query classes, complete state/barrier/removal handling,
+general/unbounded bindings and volatility, and the remaining resource/residency/
+sampling/format/atomic matrices. Continue implementing rather than treating
+zero-raster query evidence as W2 or graphics closure.
