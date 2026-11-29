@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v64 inventory
+The generated v65 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -301,6 +301,13 @@ Format-aware extra volume stores preserve saturation/conversion and complete
 physical guards, including selected W origins and in-resource access beyond
 WSize. Native mapped UAV dimensional coverage is proven; other sampler,
 optional format, plane/MSAA and general W2 contracts remain open.
+
+Three hundred eighty-four further owned/reference dynamic/static normal/held
+controls sample seven mapped filterable formats and sRGB on typeless 1D,
+1D-array, 2D-array, 3D, cube and cube-array storage. Together with scalar2D,
+mapped typeless sampling covers all admitted image dimensions using the same
+independent format/depth/face oracles and complete guards. Other sampler
+operations, filtering/address modes and optional/plane/MSAA formats remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

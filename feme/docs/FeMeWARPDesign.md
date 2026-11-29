@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v64
+implementation log and v65
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2217,6 +2217,18 @@ held lifetime and all upload/readback/subresource guards remain checked.
 Original-DXIL numeric/dimensional variants are explicit native dependencies and
 compiler fixtures. No runtime or ABI changes are needed. Remaining sampler/
 optional-format/plane/MSAA and general W2 contracts stay open.
+
+Three hundred eighty-four further owned/reference dynamic/static normal/held
+controls sample the seven mapped filterable formats and sRGB on typeless 1D,
+1D-array, 2D-array, 3D, cube and cube-array storage. An explicit 2D-array narrow
+selector preserves array semantics while carrying the typeless storage flag.
+Existing original-DXIL dimensional shader dependencies, independent physical
+depth/face and numeric/transfer-function oracles, selected views, typed family
+copies, live descriptors, nulls, dimensions, fresh replay, held lifetime and
+complete guards are reused. Together with scalar2D controls, all admitted image
+dimensions have mapped typeless sampling proof. No decoder or ABI changes are
+needed; other sampling operations/filter/address modes and optional/plane/MSAA
+formats remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

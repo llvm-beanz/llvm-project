@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Mapped typeless sampler dimensional execution
+
+Three hundred eighty-four additional owned/reference dynamic/static normal/held
+controls sample seven mapped filterable formats and sRGB on typeless 1D,
+1D-array, 2D-array, 3D, cube and cube-array storage. Together with the retained
+scalar2D controls, all admitted image dimensions have mapped typeless sampling
+proof. The explicit narrow 2D-array selector carries the typeless storage flag
+without changing array semantics.
+
+Existing original-DXIL shaders, physical depth/face and numeric/transfer-function
+oracles, selected views, typed family copies, live descriptors, nulls, dimensions,
+fresh replay, held ownership and complete guards are reused. No runtime decoder
+or ABI changes are needed.
+
+Validation: new dimensional sampler **384/384**, full FeMe **4441** passed /
+**15** skipped / **10** unsupported, callbacks **65/65**, complete native/
+coexistence **2649/2649**, with verified FeMe Vulkan identity. Profile **v65**
+verifies **2613** unique registered required OS gates; bridge **10** / artifact
+**15**, WARP KMD and null complete product FL are unchanged. Other sampler
+operations/filter/address modes, optional/BC/depth/stencil/plane/MSAA formats
+and general W2 contracts remain open.
+
 #### Mapped typed/typeless UAV dimensional execution
 
 Eight hundred additional owned/reference normal/held controls execute all

@@ -5833,6 +5833,7 @@ int wmain(int Argc, wchar_t **Argv) {
   } Shapes[] = {
       {L"1d", TextureViewDimension::Texture1D, false},
       {L"1d-array", TextureViewDimension::Texture1DArray, false},
+      {L"2d-array", TextureViewDimension::Texture2DArray, false},
       {L"single-layer-1d-array", TextureViewDimension::Texture1DArray, true},
       {L"single-layer-2d-array", TextureViewDimension::Texture2DArray, true},
       {L"3d", TextureViewDimension::Texture3D, false},

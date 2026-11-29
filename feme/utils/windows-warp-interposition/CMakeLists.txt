@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 64)
+  set(FEME_WARP_PROFILE_VERSION 65)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -1379,6 +1379,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
               "${WARP_COMPILER_OUTPUT_DIR}/owned-2d-${sampling}-sampler-view-compute.dxil"
               "${format}" "2d" "typeless")
           string(APPEND FEME_WARP_TYPELESS_SAMPLER_GATES "    \"${gate}\",\n")
+          foreach(shape IN ITEMS 2d-array 1d 1d-array 3d cube cube-array)
+            set(shape_prefix "${shape}-")
+            if(shape STREQUAL "2d-array")
+              set(shape_prefix "")
+            endif()
+            set(gate "os-routed-warp-compiler-${gate_mode}typeless-${shape}-${sampling}-${format}-sampler-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}${selector}"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape_prefix}${sampling}-sampler-view-compute.dxil"
+                "${format}" "${shape}" "typeless")
+            string(APPEND FEME_WARP_TYPELESS_SAMPLER_GATES "    \"${gate}\",\n")
+          endforeach()
         endforeach()
         foreach(shape IN ITEMS 2d-array 1d 1d-array 2d 3d cube cube-array)
           set(formats float32 float32x2 float32x4 float16 float16x4 unorm8 unorm8x4)
