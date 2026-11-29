@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Generation-safe native root identity
+
+Native command-list root coalescing and indirect signature identity no longer
+use a borrowed driver-private address. Each successfully serialized root receives
+a checked monotonic generation, captured by lists/signatures/recording snapshots.
+Private storage reuse therefore refreshes root metadata instead of retaining
+the previous definition's namespace, constants or table layout. Exhaustion
+fails explicitly; identities never wrap or require an extra allocation.
+
+The existing native DDI fixture now deliberately reconstructs CBV, SRV and UAV
+roots in one storage block without an intervening unbind. Both DXBC and DXIL
+fixtures reproduced SRV/UAV null-setter failures before the fix; the four
+adjacent compiler fixtures pass afterward. Restoring the original root only
+after the loop preserves later tests without hiding address reuse.
+This is owned snapshot hardening, not a new public application-lifetime promise.
+
+Validation: compiler **4/4**, full FeMe **4440** passed / **15** skipped /
+**10** unsupported, callbacks **65/65**, complete native/coexistence **837/837**,
+with verified FeMe Vulkan identity. Profile **v55**, **801** required OS gates,
+**21** native fixtures, bridge **10** / artifact **14** and null complete
+product FL are unchanged. The remaining W2 contracts stay open.
+
 #### Retained structured-root GPUVA alignment
 
 Shader binding capture owns structured element byte strides from the original

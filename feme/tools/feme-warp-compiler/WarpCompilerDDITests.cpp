@@ -1229,6 +1229,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
             LastError == E_INVALIDARG;
     LastError = S_OK;
     Core.pfnDestroyRootSignature(Device, ConstantRoot);
+    Storage BufferRootStorage(
+        Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
     for (auto Type : {D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW,
                       D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW,
                       D3D12DDI_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW}) {
@@ -1244,8 +1246,6 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       BufferDesc.pRootParameters = &BufferParameter;
       auto BufferRootArgs = RootArgs;
       BufferRootArgs.pRootSignature_1_1 = &BufferDesc;
-      Storage BufferRootStorage(
-          Core.pfnCalcPrivateRootSignatureSize(Device, &BufferRootArgs));
       D3D12DDI_HROOTSIGNATURE BufferRoot{BufferRootStorage.data()};
       Good &= Core.pfnCreateRootSignature(Device, &BufferRootArgs,
                                           BufferRoot) == S_OK;
@@ -1302,9 +1302,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                                                        &BufferSignatureArgs) &&
               LastError == E_INVALIDARG;
       LastError = S_OK;
-      Lists.pfnSetComputeRootSignature(List, Root);
       Core.pfnDestroyRootSignature(Device, BufferRoot);
     }
+    Lists.pfnSetComputeRootSignature(List, Root);
     D3D12DDI_INDIRECT_ARGUMENT_DESC IndirectArgument{};
     IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
     D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 SignatureArgs{};

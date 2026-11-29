@@ -198,6 +198,8 @@ validate each captured shader element stride after pipeline retention.
 Owned/reference strides 20, 32 and 2048 cover absolute GPUVA alignment,
 record padding, source/output guards, replay and held lifetime. General root
 volatility validation and graphics signatures remain open.
+Native root/signature identity uses checked generations so reused private storage
+cannot coalesce a new definition with stale bound metadata.
 The generated v55 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.

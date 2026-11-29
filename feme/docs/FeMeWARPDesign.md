@@ -1968,6 +1968,15 @@ strides 20, 32 and 2048 preserve full source records/padding and output guards
 through replay and held definition teardown. The full root volatility matrix
 remains open.
 
+Native root identity is a checked monotonic generation, not the driver-private
+storage address. Command lists and indirect layouts capture that value alongside
+their owned parameter snapshots. Recreating a root at the same private address
+must refresh bound metadata and cannot satisfy an older signature's identity.
+Generation exhaustion fails explicitly rather than wrapping to a live identity.
+Native DDI fixtures deliberately reuse one storage block across CBV/SRV/UAV root
+definitions. This hardens owned snapshots without extending public application
+object-lifetime guarantees.
+
 Native BEGIN_ONLY/END_ONLY transition barriers reuse checked resource and
 subresource ownership. CPU storage has stable layouts and serial command
 execution, so each half conservatively emits the existing full CPU memory

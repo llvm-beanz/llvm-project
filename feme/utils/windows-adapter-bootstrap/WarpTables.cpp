@@ -272,6 +272,10 @@ HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER &Desc,
 }
 #endif
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+std::atomic<UINT64> RootSignatureGeneration{0};
+#endif
+
 struct RootSignature {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_ROOT_SIGNATURE_FLAGS Flags;
@@ -280,6 +284,7 @@ struct RootSignature {
   UINT RangeCount = 0;
   std::array<BufferTableRange, MaxRootParameters> Ranges{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  UINT64 Identity = 0;
   std::unique_ptr<UINT8[]> Serialized{};
   UINT SerializedSize = 0;
   UINT StaticSamplerCount = 0;
@@ -601,9 +606,20 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   Result = serializeRoot(*Args->pRootSignature_1_1, Serialized, SerializedSize);
   if (FAILED(Result))
     return Result;
+  UINT64 Generation = RootSignatureGeneration.load(std::memory_order_relaxed);
+  do {
+    if (Generation == std::numeric_limits<UINT64>::max()) {
+      std::fprintf(stderr, "FeMe WARP root identity exhausted\n");
+      return E_OUTOFMEMORY;
+    }
+  } while (!RootSignatureGeneration.compare_exchange_weak(
+      Generation, Generation + 1, std::memory_order_relaxed));
 #endif
   auto *State = new (Root.pDrvPrivate)
       RootSignature{Owner, Args->pRootSignature_1_1->Flags};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  State->Identity = Generation + 1;
+#endif
   State->Count = Args->pRootSignature_1_1->NumParameters;
   UINT ConstantOffset = 0;
   for (UINT I = 0; I < State->Count; ++I) {
@@ -1752,7 +1768,7 @@ struct IndirectBufferArgument {
 };
 
 struct IndirectDispatchLayout {
-  const void *RootIdentity = nullptr;
+  UINT64 RootIdentity = 0;
   UINT DispatchOffset = 0;
   UINT ConstantArgumentCount = 0;
   std::array<IndirectConstantArgument, MaxRootParameters> Constants{};
@@ -1855,7 +1871,7 @@ struct CommandList {
   void *Pipeline = nullptr;
   UINT64 ThreadsPerGroup = 0;
   UINT ActiveQueries = 0;
-  const void *RootIdentity = nullptr;
+  UINT64 RootIdentity = 0;
   UINT RootCount = 0;
   std::array<BufferRootParameter, MaxRootParameters> RootParameters{};
   std::array<UINT64, MaxRootParameters> RootAddresses{};
@@ -1940,7 +1956,7 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     return Root ? E_INVALIDARG : S_OK;
   if (!Root || !Owner || Root->Owner != Owner)
     return E_INVALIDARG;
-  Layout.RootIdentity = Root;
+  Layout.RootIdentity = Root->Identity;
   constexpr UINT WordBytes = sizeof(UINT);
   bool HasPreviousRoot = false;
   UINT PreviousRoot = 0, PreviousConstantEnd = 0;
@@ -2404,7 +2420,7 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
   Recorder->InUse = true;
   ++State->Epoch->Recording;
   State->Open = true;
-  State->RootIdentity = nullptr;
+  State->RootIdentity = 0;
   State->RootCount = 0;
   State->StaticSamplerCount = 0;
   State->RootAddresses.fill(0);
@@ -2477,9 +2493,10 @@ void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  if (State->RootIdentity == Signature)
+  UINT64 Identity = Signature ? Signature->Identity : 0;
+  if (State->RootIdentity == Identity)
     return;
-  State->RootIdentity = Signature;
+  State->RootIdentity = Identity;
   State->RootCount = Signature ? Signature->Count : 0;
   State->StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
   if (Signature) {
