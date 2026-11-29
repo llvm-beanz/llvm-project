@@ -138942,3 +138942,36 @@ W2 remains open. Continue immediately with owned/reference stock-D3D12 scalar
 fresh replay and held recording lifetime; then the remaining dimensional,
 payload, sampling, binding, residency, barrier, indirect and query matrices.
 No bridge/artifact ABI, KMD or Vulkan advertisement was changed in this slice.
+
+# W2 native scalar texture atomic execution
+
+The shared scalar 2D atomic lowering now has eight independent owned/reference
+stock-D3D12 controls, covering signed/unsigned normal and gated execution.
+These reuse the existing texture-view harness rather than introducing another
+resource/queue/fence implementation. Original DXIL selects divergent images;
+CPU descriptors are copied to selected mip views after command recording.
+Exact previous values distinguish signed/unsigned min/max, and successful/
+failed compare operations end at the independently expected texel66.
+
+Atomic replay cannot reuse deterministic store-test assumptions: each dispatch
+must start from original image/output seeds. The recorded control therefore
+reseeds every image subresource and the whole guarded output before dispatch,
+with existing transitions and copies. Null replacement on the third replay
+restores the formerly written image's original contents and returns zero.
+Separate x/y OOB accesses, untouched mips/rows/texels, physical footprint padding,
+all output record padding and unchanged upload storage are compared exactly.
+Gated controls release list/allocator/CPU-heap definitions while retaining
+resources, GPU heaps, roots and PSOs through completion.
+
+Validation passes compiler/typed-buffer fixtures12/12, atomic controls8/8,
+callbacks65/65 and stock-runtime/coexistence673/673 after confirming FeMe CPU
+Vulkan Device/vendor0x10000. The preceding full FeMe compiler suite passes4438,
+with15 skipped and10 unsupported. Profile45 verifies637 unique registered
+required OS gates and20 native fixtures, bridge9/artifact14, product FL null.
+Main and packaged compiler hashes match before the native commit cda2363ce746.
+Refresh both after this thoughts commit for persistent revision provenance.
+
+Continue the remaining W2 dimensions/atomic, sampling/format, binding/volatility,
+reserved/shared/residency, complete barriers, indirect/removal and query work.
+Scalar 2D evidence does not close those matrices. No vendor implementation,
+system driver, KMD, Vulkan advertisement or CTS change was made.
