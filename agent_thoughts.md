@@ -139765,3 +139765,42 @@ currently assumes one pixel per element. Correct block row/slice extents,
 tail-mip edge alignment and typed/typeless family compatibility must precede
 native compressed sampling. Complete remaining W2 state/query/residency/root
 contracts rather than treating the larger gate count as milestone closure.
+
+# W2 BC typed/typeless allocation and copies
+
+Implementation9a0e3d8140d4 introduces seven compressed families and shared
+four-by-four block geometry. Allocation and copy walks now count eight/sixteen
+bytes per block, ceil-divide logical widths/heights for physical rows, and round
+selected physical tail extents while keeping logical image dimensions unchanged.
+Offsets and non-edge extents must align to blocks; complete layout/resource spans
+are validated in block units. Existing uncompressed geometry/copies are unchanged.
+BC buffers/UAVs,1D/3D and multisample resources remain rejected; no sampling
+capability is inferred from copy-only support.
+
+The existing independently seeded pitched-copy workload is parameterized for BC
+instead of adding another lifecycle implementation. It uploads/copies five mips
+in two layers down to logical1x1, queries public copyable footprints and checks
+exact block bytes plus every readback/upload guard. Selected physical tail mips
+match stock WARP without weakened expectations. All14 typed formats run against
+typed and typeless storage in normal/held owned/reference modes112/112. Native
+command audits require21 copies for the five-mip BC path while retaining13 for
+the old three-mip uncompressed path. Narrowing MipCount to its actual UINT16
+descriptor type fixed an initial /WX conversion failure before any stale run.
+
+DDI/compiler2/2, retained+BC copy matrix124/124, callback65/65, full native/
+coexistence2761/2761 and clean full FeMe4441/15 skipped/10 unsupported pass.
+The first full main run failed in run-vulkan-cts.test's initial rm cleanup with
+an access violation, before Python execution; the unchanged fixture passed
+alone and the required complete main rerun passed. Environment handling is
+codified in .instructions.md; failed runs are not counted as passing. Profile66
+verifies2725 unique registered OS gates/21 native fixtures, bridge10/artifact15
+and existing WARP KMD unchanged. FeMe Vulkan identity was checked before each
+broad shell; formatting/diff checks are clean. Refresh exact HEAD package/hash
+and repeat BC controls after this separate EOF-only notes commit.
+
+Next map compressed sampled image bindings into the existing shared BC decoders,
+using block-based borrowed mip validation and typed/typeless native SRVs. Keep
+compressed typed buffers/UAVs rejected. Add independent endpoint/palette/native
+reference sampling oracles before advertising that path. Remaining sampler
+operations/filter/address modes, depth/stencil/planes/MSAA, general roots/
+volatility and full state/query/residency/resource contracts still keep W2 open.
