@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v44
+implementation log and v45
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -1980,15 +1980,22 @@ D3D12SerializeVersionedRootSignature, including normalized inactive sampler
 fields. This is a public runtime serializer, not a WARP implementation forward.
 
 Shared DXIL raising/lowering additionally accepts scalar R32_UINT/R32_SINT
-plain-2D UAV atomics. Atomic-only legacy handles infer one component rather
+plain-2D UAV atomics. Atomic-only legacy texture handles infer one component rather
 than the unrelated four-component fallback. Shape-checked image pointers lower
 to existing shared add/bitwise/signed-or-unsigned min/max/exchange/CAS helpers;
 the Direct3D original-value result is preserved without exposing an LLVM CAS
 success flag. Borrowed-image original-DXIL controls check the complete operation
 chain, successful/failed compare exchange/store, non-uniform selection, nulls,
 out-of-bounds accesses, every image/output guard and fresh retained replay.
-This is shared compiler/borrowed-image evidence, not yet a native OS texture
-atomic matrix or additional format, dimension, ROV or 64-bit atomic admission.
+Eight additional owned/reference stock-D3D12 controls execute the same signed
+and unsigned operation chain through live copied native mip views. Separate
+x/y OOB accesses and null replacement preserve zero results. Each recorded
+replay reseeds all image subresources and output before dispatch, preventing
+previous atomic results from satisfying the oracle. Exact previous values,
+final texels, every untouched subresource/padding/upload byte and gated
+recording lifetime pass. Resources, GPU heaps, roots and PSOs stay alive
+through completion. This does not admit additional dimensions, ROV or 64-bit
+atomics, nor close the full atomic matrix.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

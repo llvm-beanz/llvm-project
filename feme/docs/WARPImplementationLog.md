@@ -840,6 +840,33 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Scalar 2D texture atomics
+
+DXIL raising reconstructs writable non-ROV scalar-i32 plain-2D texture
+pointers; checked atomicrmw/cmpxchg users reuse existing shared masked image
+helpers. Compare-exchange preserves the original value without exposing its
+LLVM success flag. Atomic-only legacy texture width inference is scalar;
+historical typed-buffer inference remains unchanged.
+
+Borrowed-image signed/unsigned original-DXIL controls verify add, bitwise,
+signed/unsigned min/max, exchange, successful/failed compare-exchange/store,
+final texels, null/OOB zeros, complete guards and fresh retained replay.
+Eight additional owned/reference stock-D3D12 controls reuse the native
+texture-view harness with live copied selected mip descriptors and independent
+previous-value/final-storage oracles. Recorded image/output reseeding prevents
+stale atomic results across three replays; separate x/y OOB and live null
+replacement remain zero. Full subresources, physical padding, unchanged
+uploads and held list/allocator/CPU-heap release are checked. Resources,
+GPU heaps, roots and PSOs remain alive through completion.
+
+Validation: compiler/typed-buffer fixtures **12/12**, native atomic controls
+**8/8**, full FeMe **4438** passed / **15** skipped / **10** unsupported, and
+stock-runtime/coexistence **673/673** with confirmed FeMe ICD identity.
+Inventory **v45** verifies **637** unique registered required OS gates and
+**20** native fixtures, bridge **9** / artifact **14**, complete product FL
+null. Other dimensions, ROV, 64-bit atomics and the full atomic/resource matrix
+keep W2 open. No KMD, system-driver, Vulkan advertisement or CTS changes.
+
 #### Wide root ranges and live declaration preparation
 
 Bridge 9 exposes owned primitive compute binding requirements through a

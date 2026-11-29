@@ -18,12 +18,19 @@
 #define Element uint
 #define OrValue 0x100u
 #endif
+#ifdef NATIVE
+RWTexture2D<Element> images[2] : register(u3, space7);
+#else
 RWTexture2D<Element> images[3] : register(u3, space7);
+#endif
 RWByteAddressBuffer output : register(u0);
 
 [numthreads(4, 1, 1)] void main(uint3 id : SV_DispatchThreadID) {
   uint index = NonUniformResourceIndex(id.x & 1);
-  uint2 coordinate = uint2(2 + id.x, 0);
+  uint2 coordinate = uint2(id.x, 0);
+#ifndef NATIVE
+  coordinate.x += 2;
+#endif
   Element old[12];
   InterlockedAdd(images[index][coordinate], Element(3), old[0]);
   InterlockedAnd(images[index][coordinate], Element(0xff), old[1]);
@@ -40,8 +47,13 @@ RWByteAddressBuffer output : register(u0);
   InterlockedCompareStore(images[index][coordinate], Element(55), Element(99));
   old[9] = images[index][coordinate];
   InterlockedAdd(images[index][uint2(99, 0)], Element(3), old[10]);
+#ifdef NATIVE
+  InterlockedAdd(images[index][uint2(0, 99)], Element(3), old[11]);
+  uint base = 4 + 64 * id.x;
+#else
   InterlockedAdd(images[2][coordinate], Element(3), old[11]);
   uint base = 64 * (2 + id.x);
+#endif
   [unroll] for (uint i = 0; i < 12; ++i)
       output.Store(base + 4 * i, uint(old[i]));
 }

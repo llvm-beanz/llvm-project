@@ -2369,7 +2369,7 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                              bool StaticSampling, bool TextureUAV,
                              TextureViewDimension Dimension,
                              DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
-                             bool Wide = false) {
+                             bool Wide = false, bool Atomics = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -2473,7 +2473,7 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                           : Volume || ScalarView ? 2
                                                  : 6;
   UINT Threads = Cube ? 8 : 4;
-  UINT Words = 2 + Threads * 8, Bytes = Words * sizeof(UINT);
+  UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
   UINT OutputOffset = TextureUAV ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
   std::vector<UINT> Seed(Words, 42);
@@ -2561,6 +2561,8 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
             for (UINT C = 0; C < Texel.size(); ++C)
               Texel[C] = I * 1000 + Mip * 100 + (Layer + Z) * 40 + Y * 10 + X +
                          C * 10000;
+            if (Atomics)
+              Texel[0] = 0x80000010u + X;
             if (Floating && !Normalized)
               for (UINT C = 0; C < Texel.size(); ++C)
                 if (Half)
@@ -2593,7 +2595,7 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     std::copy(Data.begin(), Data.end(), ReadbackSeed.begin());
   std::memcpy(ReadbackSeed.data() + OutputOffset, Seed.data(), Bytes);
   auto ExpectedReadback = ReadbackSeed;
-  if (TextureUAV)
+  if (TextureUAV && !Atomics)
     for (UINT Thread = 0; Thread < 4; ++Thread) {
       if (SingleLayer && !ScalarView && Thread >= 2)
         continue;
@@ -2887,6 +2889,34 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
   List->SetComputeRootUnorderedAccessView(0, Output->GetGPUVirtualAddress());
   List->SetComputeRootDescriptorTable(
       1, GPUHeap->GetGPUDescriptorHandleForHeapStart());
+  if (Atomics) {
+    for (UINT I = 0; I < 2; ++I) {
+      Barrier.Transition.pResource = Textures[I].Get();
+      Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+      Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+      List->ResourceBarrier(1, &Barrier);
+      for (UINT Subresource = 0; Subresource < SubresourceCount;
+           ++Subresource) {
+        D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
+        Source.pResource = Upload.Get();
+        Source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        Source.PlacedFootprint = Footprints[I][Subresource];
+        Destination.pResource = Textures[I].Get();
+        Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        Destination.SubresourceIndex = Subresource;
+        List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+      }
+      std::swap(Barrier.Transition.StateBefore, Barrier.Transition.StateAfter);
+      List->ResourceBarrier(1, &Barrier);
+    }
+    Barrier.Transition.pResource = Output.Get();
+    Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+    List->ResourceBarrier(1, &Barrier);
+    List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
+    std::swap(Barrier.Transition.StateBefore, Barrier.Transition.StateAfter);
+    List->ResourceBarrier(1, &Barrier);
+  }
   if (Sampling && !StaticSampling)
     List->SetComputeRootDescriptorTable(
         2, GPUSamplers->GetGPUDescriptorHandleForHeapStart());
@@ -2968,8 +2998,36 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     if (FAILED(Result))
       return report("Read texture-view results", Result);
     auto Expected = Seed;
+    if (Atomics)
+      ExpectedReadback = ReadbackSeed;
     for (UINT Thread = 0; Thread < Threads; ++Thread) {
       UINT Index = Thread & 1;
+      if (Atomics) {
+        UINT Or = (Signed ? 0x80000113u : 0x113u) + Thread;
+        UINT Xor = Or ^ 0x80u;
+        std::array<UINT, 12> Values{0x80000010u + Thread,
+                                    0x80000013u + Thread,
+                                    0x13u + Thread,
+                                    Or,
+                                    Xor,
+                                    Signed ? Xor : 8u,
+                                    20,
+                                    33,
+                                    33,
+                                    66,
+                                    0,
+                                    0};
+        for (UINT C = 0; C < Values.size(); ++C)
+          Expected[1 + Thread * 16 + C] = Null && !Index ? 0 : Values[C];
+        if (!Null || Index) {
+          const auto &Layout = Footprints[Index][1];
+          UINT Value = 66;
+          std::memcpy(ExpectedReadback.data() + Layout.Offset +
+                          Thread * sizeof(UINT),
+                      &Value, sizeof(Value));
+        }
+        continue;
+      }
       UINT Slice = ScalarView              ? 0
                    : Volume && !TextureUAV ? Thread / 2
                                            : 1 + Thread / 2;
@@ -3066,8 +3124,9 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
     return report("Texture-view execution changed upload storage", E_FAIL);
   std::printf("Live texture views, dimensions, guards and "
               "lifetime PASS (ordered=%u single-layer=%u sampling=%u static=%u "
-              "uav=%u)\n",
-              Ordered, SingleLayer, Sampling, StaticSampling, TextureUAV);
+              "uav=%u atomics=%u)\n",
+              Ordered, SingleLayer, Sampling, StaticSampling, TextureUAV,
+              Atomics);
   return S_OK;
 }
 
@@ -4803,8 +4862,19 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-volume-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-volume-texture-uav-views") ==
            0);
+  bool TextureAtomics =
+      Argc == 4 &&
+      (std::wcscmp(Argv[1], L"--texture-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-texture-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-texture-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-texture-atomics") == 0) &&
+      (std::wcscmp(Argv[3], L"uint") == 0 ||
+       std::wcscmp(Argv[3], L"sint") == 0);
+  if (TextureAtomics)
+    NarrowFormat = std::wcscmp(Argv[3], L"sint") == 0 ? DXGI_FORMAT_R32_SINT
+                                                      : DXGI_FORMAT_R32_UINT;
   bool TextureUAVViews =
-      DimensionTextureUAVViews || NarrowTextureUAVViews ||
+      TextureAtomics || DimensionTextureUAVViews || NarrowTextureUAVViews ||
       VolumeTextureUAVViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--texture-uav-views") == 0 ||
@@ -4812,6 +4882,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-texture-uav-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-texture-uav-views") == 0);
   bool ReferenceTextureUAVViews =
+      (TextureAtomics && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       ReferenceNarrowTextureUAVViews ||
       TextureUAVViews &&
           (std::wcscmp(Argv[1], L"--reference-texture-uav-views") == 0 ||
@@ -4821,6 +4892,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-volume-texture-uav-views") == 0);
   bool OrderedTextureUAVViews =
+      (TextureAtomics && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       OrderedNarrowTextureUAVViews ||
       TextureUAVViews &&
           (std::wcscmp(Argv[1], L"--ordered-texture-uav-views") == 0 ||
@@ -5049,6 +5121,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
+        "--[reference-][ordered-]texture-atomics FILE uint|sint|"
         "--timestamp-queries|--compute-timestamp-queries|"
         "--ordered-timestamp-queries|"
         "--ordered-compute-timestamp-queries|"
@@ -5254,9 +5327,10 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
         SamplerViews, StaticSamplerViews, TextureUAVViews,
-        VolumeTextureUAVViews ? TextureViewDimension::Texture3D
-                              : TextureDimension,
-        NarrowFormat, WideTextureViews);
+        TextureAtomics          ? TextureViewDimension::Texture2D
+        : VolumeTextureUAVViews ? TextureViewDimension::Texture3D
+                                : TextureDimension,
+        NarrowFormat, WideTextureViews, TextureAtomics);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);
@@ -5470,8 +5544,9 @@ int wmain(int Argc, wchar_t **Argv) {
       std::printf("Native command execution: dispatches=%u copies=%u\n",
                   Dispatches, Copies);
       UINT TextureSubresources =
-          TextureDimension == TextureViewDimension::TextureCubeArray ? 36
-          : TextureDimension == TextureViewDimension::TextureCube    ? 12
+          TextureAtomics                                               ? 2
+          : TextureDimension == TextureViewDimension::TextureCubeArray ? 36
+          : TextureDimension == TextureViewDimension::TextureCube      ? 12
           : VolumeTextureUAVViews ||
                   TextureDimension == TextureViewDimension::Texture3D ||
                   TextureDimension == TextureViewDimension::Texture1D ||
@@ -5480,7 +5555,9 @@ int wmain(int Argc, wchar_t **Argv) {
               : 6;
       UINT TextureCopiesExpected =
           2 * TextureSubresources + 1 +
-          (TextureUAVViews ? 2 * TextureSubresources + 1 : 1) *
+          (TextureAtomics    ? 4 * TextureSubresources + 2
+           : TextureUAVViews ? 2 * TextureSubresources + 1
+                             : 1) *
               (OrderedTextureViews ? 1 : 3);
       UINT TimestampCopiesExpected =
           (PredicateSnapshots     ? (NotEqualSnapshot ? 4u : 3u)

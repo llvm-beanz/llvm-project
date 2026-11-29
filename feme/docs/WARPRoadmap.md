@@ -148,8 +148,13 @@ The 64 prepared-binding limit and unbounded shader arrays remain open.
 Shared scalar R32_UINT/R32_SINT 2D texture atomics additionally pass
 original-DXIL borrowed-image operation/result, null/OOB, guard and retained
 replay controls. Native OS atomic and remaining dimension/format matrices
-are not inferred from those shared compiler controls.
-The generated v44 inventory
+are not inferred from those shared compiler controls. Eight additional
+owned/reference stock-D3D12 controls execute the scalar 2D atomic chain with
+signed/unsigned previous-value and final-texel oracles, selected live mip views,
+x/y OOB zeros, null replacement, freshly seeded replay, complete subresource
+and padding guards, and held recording lifetime. Other dimensions, ROV,
+64-bit operations and the full atomic matrix remain open.
+The generated v45 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

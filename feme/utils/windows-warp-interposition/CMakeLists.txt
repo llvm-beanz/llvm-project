@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 44)
+  set(FEME_WARP_PROFILE_VERSION 45)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -892,6 +892,29 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/owned-structured-array-compute.dxil")
     set(WARP_DXIL_TEXTURE_VIEW_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-texture-view-compute.dxil")
+    foreach(format IN ITEMS uint sint)
+      set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${format}-texture-atomics.dxil")
+      set(defines -DNATIVE=1)
+      if(format STREQUAL "sint")
+        list(APPEND defines -DSIGNED=1)
+      endif()
+      add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+        COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+          -Fo "${fixture}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-image-atomics.hlsl"
+        DEPENDS ../../test/Tools/warp-compiler-image-atomics.hlsl
+        VERBATIM)
+      list(APPEND WARP_DXIL_IMAGE_ATOMIC_FIXTURES "${fixture}")
+      foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
+        set(gate_mode "owned-${mode}")
+        if(mode MATCHES "^reference")
+          set(gate_mode "${mode}")
+        endif()
+        feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}${format}-texture-atomics
+          COMMAND warp-compiler-harness "--${mode}texture-atomics" "${fixture}" "${format}")
+      endforeach()
+    endforeach()
     set(WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-texture-uav-view-compute.dxil")
     set(WARP_DXIL_SIGNED_TEXTURE_UAV_VIEW_FIXTURE
@@ -1099,6 +1122,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       VERBATIM)
     add_custom_target(warp-owned-dxil-fixture
       DEPENDS ${WARP_DXIL_TYPED_FIXTURES} ${WARP_DXIL_DIMENSION_FIXTURES}
+        ${WARP_DXIL_IMAGE_ATOMIC_FIXTURES}
         "${WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE}"
         "${WARP_DXIL_SIGNED_TEXTURE_UAV_VIEW_FIXTURE}"
         "${WARP_DXIL_FLOAT_TEXTURE_UAV_VIEW_FIXTURE}"
