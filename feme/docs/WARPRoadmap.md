@@ -188,9 +188,14 @@ Native indirect dispatch signatures additionally accept packed partial inline
 constant updates across multiple roots. Owned/reference original-DXIL controls
 verify inherited DWORDs, per-command values, count/zero-work cases, post-indirect
 reset of only the modified ranges, complete guards, fresh replay and held
-recording/code lifetime. Indirect root descriptors and graphics signatures
-remain open.
-The generated v53 inventory
+recording/code lifetime. Mixed indirect constant and root CBV/raw SRV/UAV
+signatures additionally resolve live owned addresses with checked root types
+and permissions. Ordered slots/spans, packed eight-byte addresses at four-byte
+offsets, legal raw four-byte GPUVAs, runtime null resets, inherited bindings,
+explicit rebinding and every source/output guard pass owned/reference replay
+and held controls. General structured-root/volatility validation and graphics
+signatures remain open.
+The generated v54 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -198,7 +203,7 @@ conformance. W2-W7 remain open.
 |---|---|---|
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
-| W2 — Binding, resources, synchronization | **In progress** | Committed/placed buffers, raw roots and CBVs, bounded aliases, buffer copies/alias barriers, decreasing monitored fences and indirect dispatch with partial inline constants are proven. Complete roots/descriptors/views, images, resource classes, barriers, queries and other indirect signatures remain. |
+| W2 — Binding, resources, synchronization | **In progress** | Committed/placed buffers, raw roots and CBVs, bounded aliases, buffer copies/alias barriers, decreasing monitored fences and indirect dispatch with partial constants and root CBV/raw SRV/UAV updates are proven. Complete roots/descriptors/views, images, resource classes, barriers, queries and other indirect signatures remain. |
 | W3 — Conventional graphics | **Open** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
 | W4 — FL 12_2 advanced graphics/resources | **Open** | Portable capability and mesh-dispatch plans exist; no advanced-feature implementation or conformance evidence. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |

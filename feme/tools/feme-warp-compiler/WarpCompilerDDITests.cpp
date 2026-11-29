@@ -1202,12 +1202,109 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
             LastError == E_INVALIDARG;
     LastError = S_OK;
     ConstantSignatureArgs.ByteStride = 24;
+    D3D12DDI_INDIRECT_ARGUMENT_DESC OrderedArguments[3]{};
+    OrderedArguments[0].Type = OrderedArguments[1].Type =
+        D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    OrderedArguments[0].Constant = {0, 1, 1};
+    OrderedArguments[1].Constant = {0, 2, 1};
+    OrderedArguments[2].Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    ConstantSignatureArgs.NumArgumentDescs = 3;
+    ConstantSignatureArgs.pArgumentDescs = OrderedArguments;
+    Good &= Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                    &ConstantSignatureArgs) &&
+            LastError == S_OK;
+    OrderedArguments[1].Constant.DestOffsetIn32BitValues = 0;
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                     &ConstantSignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    OrderedArguments[1].Constant.DestOffsetIn32BitValues = 1;
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                     &ConstantSignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
     ConstantSignatureArgs.hRootSignature = {};
     Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
                                                      &ConstantSignatureArgs) &&
             LastError == E_INVALIDARG;
     LastError = S_OK;
     Core.pfnDestroyRootSignature(Device, ConstantRoot);
+    for (auto Type : {D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW,
+                      D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW,
+                      D3D12DDI_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW}) {
+      D3D12DDI_ROOT_PARAMETER_0013 BufferParameter{};
+      BufferParameter.ParameterType =
+          Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW
+              ? D3D12DDI_ROOT_PARAMETER_TYPE_CBV
+          : Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
+              ? D3D12DDI_ROOT_PARAMETER_TYPE_SRV
+              : D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
+      D3D12DDI_ROOT_SIGNATURE_0013 BufferDesc{};
+      BufferDesc.NumParameters = 1;
+      BufferDesc.pRootParameters = &BufferParameter;
+      auto BufferRootArgs = RootArgs;
+      BufferRootArgs.pRootSignature_1_1 = &BufferDesc;
+      Storage BufferRootStorage(
+          Core.pfnCalcPrivateRootSignatureSize(Device, &BufferRootArgs));
+      D3D12DDI_HROOTSIGNATURE BufferRoot{BufferRootStorage.data()};
+      Good &= Core.pfnCreateRootSignature(Device, &BufferRootArgs,
+                                          BufferRoot) == S_OK;
+      Lists.pfnSetComputeRootSignature(List, BufferRoot);
+      auto SetBuffer =
+          Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW
+              ? Lists.pfnSetComputeRootConstantBufferView
+          : Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
+              ? Lists.pfnSetComputeRootShaderResourceView
+              : Lists.pfnSetComputeRootUnorderedAccessView;
+      SetBuffer(List, 0, 0);
+      if (LastError != S_OK)
+        std::fprintf(stderr, "Null indirect root type=%u failed: 0x%08x\n",
+                     static_cast<UINT>(Type), static_cast<UINT>(LastError));
+      Good &= LastError == S_OK;
+      D3D12DDI_INDIRECT_ARGUMENT_DESC BufferArguments[2]{};
+      BufferArguments[0].Type = Type;
+      BufferArguments[1].Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+      D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 BufferSignatureArgs{};
+      BufferSignatureArgs.NodeMask = 1;
+      BufferSignatureArgs.ByteStride = 24;
+      BufferSignatureArgs.NumArgumentDescs = 2;
+      BufferSignatureArgs.pArgumentDescs = BufferArguments;
+      BufferSignatureArgs.hRootSignature = BufferRoot;
+      SIZE_T BufferSignatureSize =
+          Core.pfnCalcPrivateCommandSignatureSize(Device, &BufferSignatureArgs);
+      Good &= BufferSignatureSize && LastError == S_OK;
+      Storage BufferSignatureStorage(BufferSignatureSize);
+      D3D12DDI_HCOMMANDSIGNATURE BufferSignature{BufferSignatureStorage.data()};
+      std::memset(BufferSignatureStorage.data(), 0x5a, BufferSignatureSize);
+      BufferSignatureArgs.ByteStride = 16;
+      UINT LiveStates = Owner.LiveImmutableStates;
+      Good &= Core.pfnCreateCommandSignature(Device, &BufferSignatureArgs,
+                                             BufferSignature) == E_INVALIDARG &&
+              Owner.LiveImmutableStates == LiveStates;
+      for (SIZE_T I = 0; I < BufferSignatureSize; ++I)
+        Good &= static_cast<unsigned char *>(
+                    BufferSignatureStorage.data())[I] == 0x5a;
+      BufferSignatureArgs.ByteStride = 24;
+      Good &= Core.pfnCreateCommandSignature(Device, &BufferSignatureArgs,
+                                             BufferSignature) == S_OK;
+      Core.pfnDestroyCommandSignature(Device, BufferSignature);
+      BufferArguments[0].Type =
+          Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW
+              ? D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
+              : D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW;
+      Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                       &BufferSignatureArgs) &&
+              LastError == E_INVALIDARG;
+      LastError = S_OK;
+      BufferArguments[0].Type = Type;
+      BufferSignatureArgs.hRootSignature = Root;
+      Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                       &BufferSignatureArgs) &&
+              LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnSetComputeRootSignature(List, Root);
+      Core.pfnDestroyRootSignature(Device, BufferRoot);
+    }
     D3D12DDI_INDIRECT_ARGUMENT_DESC IndirectArgument{};
     IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
     D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 SignatureArgs{};

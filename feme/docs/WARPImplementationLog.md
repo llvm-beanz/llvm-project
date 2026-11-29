@@ -840,6 +840,42 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native indirect root buffer arguments
+
+Native signatures admit root CBV/SRV/UAV arguments mixed with partial constants
+before DISPATCH. Compatible ALL-visible root parameters and packed field extents
+validate before acquisition. Each command resolves live owned GPUVAs and UAV
+permissions without retaining or mutating caller arrays/recorded bindings.
+Submission-local binding preparation runs per command; modified buffer roots
+reset to null while inherited roots survive. Null root setters are valid clearing
+operations, including the stock runtime's automatic post-indirect resets.
+
+The first public controls isolated two real admission issues: stock D3D12
+requires increasing root slots and nonoverlapping constant offsets, confirmed
+with a process-local debug-layer reproducer; and its automatic null root resets
+must not be treated as invalid GPUVAs. Matching native validation/null handling
+now passes. Raw root addresses additionally use the published four-byte alignment
+rather than the earlier artificial 16-byte restriction; CBVs remain aligned256.
+
+Twelve owned/reference original-DXIL normal/held controls mix a partial constant
+with each root buffer type. The packed eight-byte address starts at offset four.
+Raw input and rebound GPUVAs are four-byte but not 16-byte aligned. Count limits,
+zero groups, multiple live addresses, inherited output/constant bindings,
+post-indirect buffer rebinding, exact output and complete unchanged root-source/
+upload bytes pass across fresh replay and held signature/root/pipeline/list/
+allocator lifetime. Compiler fixtures compile/release all three original-DXIL
+variants. DDI fixtures validate typed signatures, ordered partial constant spans,
+null setters and failed creation preserving output bytes/ownership counts.
+
+Validation: compiler **4/4**, indirect controls **16/16** including the existing
+four constant controls, full FeMe **4439** passed / **15** skipped / **10**
+unsupported, callbacks **65/65**, and complete native/coexistence **813/813**,
+with verified FeMe CPU Vulkan Device/vendor0x10000. Profile **v54** verifies
+**777** unique registered required OS gates and **21** native fixtures,
+bridge **9** / artifact **14**, product FL null.
+Structured-root stride/volatility validation, graphics signatures and other W2
+contracts remain open.
+
 #### Native indirect inline-constant ranges
 
 Native signatures admit packed CONSTANT arguments followed by DISPATCH, with

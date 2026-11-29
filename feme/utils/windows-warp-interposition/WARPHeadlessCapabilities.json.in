@@ -39,7 +39,7 @@
     "max_static_sampler_bindings": 64,
     "max_structured_buffer_stride": 2048,
     "root_dwords": 64,
-    "root_gpuva_alignment": 16,
+    "root_gpuva_alignment": 4,
     "root_cbv_gpuva_alignment": 256,
     "buffer_allocation_alignment": 65536,
     "max_buffer_allocation_bytes": 4294901760,
@@ -61,7 +61,7 @@
   "barrier_scope": ["buffer transition", "buffer UAV", "0022 ranged cache barriers with ordinary, aliasing and atomic-copy qualifiers and checked finite logical buffer and selected row-major texture subresource ranges", "physical slice pitch includes default native 512-byte alignment and selected 3D mip depth; array subresources retain individual layer extents", "adapter-dependent texture layouts require the full-range marker", "null ranged resources use conservative global fences; nonempty ranges required", "acquire/release halves use unpredicated full CPU fences; simultaneous halves and unknown flags rejected"],
   "atomic_copy_scope": ["published pfnAtomicCopyBufferRegion callback for naturally aligned four/eight-byte primary buffer elements", "checked logical source/destination bounds and ownership at recording, live storage checked at execution", "Windows interlocked atomic load/exchange and dependent ranged cache fences order preceding payload updates before primary publication", "owned/reference direct/compute/copy UINT and UINT64 execution with two dependent resource ranges and zero dependencies", "repeated destinations, last-element and complete byte guards, unchanged uploads, fresh execution-time source replay and held list/allocator lifetime", "direct/compute suppression; copy lists omit unsupported predication", "no 64-bit shader atomic capability is inferred"],
   "split_transition_scope": ["BEGIN_ONLY/END_ONLY transitions retain checked resource/subresource ownership and execute conservative full CPU fences", "simultaneous begin/end flags rejected", "owned/reference split texture upload transitions, live selected views, guards, nulls, replay and held recording lifetime", "no layout conversion or asynchronous transition optimization; complete state/validation/barrier matrix remains open"],
-  "indirect_scope": ["dispatch signatures with inherited bindings or preceding finite inline-constant ranges", "signature/root identity, visible constant parameter ranges and packed argument extents checked", "four-byte-aligned padded strides", "execution-time arguments and optional clamped count", "per-command submission-local constants preserve unmodified inherited DWORDs", "only modified constant ranges reset to zero after indirect recording, including zero count", "owned/reference original-DXIL multiple partial root ranges, caller descriptor snapshots, count/zero-dispatch cases, direct post-indirect reset oracle, complete guards, fresh source replay and held code/signature lifetime", "indirect root descriptors and graphics signatures remain unsupported"],
+  "indirect_scope": ["dispatch signatures with inherited bindings, preceding finite inline-constant ranges and root CBV/SRV/UAV addresses", "signature/root identity, visible compatible root parameters and packed argument extents checked", "root slots and nonoverlapping constant offsets must increase", "four-byte-aligned padded strides; packed eight-byte addresses can start at four-byte offsets", "execution-time arguments, optional clamped count and live owned GPUVA lookup with buffer permission checks", "CBV addresses aligned256; raw SRV/UAV addresses aligned4, including non16-aligned controls", "per-command submission-local constants and buffer bindings preserve recording snapshots and unmodified inherited state", "only modified constant ranges and buffer roots reset to zero after indirect recording, including zero count; runtime null root-clearing setters accepted", "owned/reference original-DXIL partial constant roots and mixed constant/CBV/SRV/UAV signatures, caller descriptor snapshots, count/zero-dispatch cases, direct post-indirect constant reset and buffer rebinding, complete output/root-source/guard bytes, fresh source replay and held code/signature lifetime", "structured-root stride/volatility matrix and graphics signatures remain open"],
   "synchronization": "runtime monitored fences and per-queue kernel Ready/Done gates",
   "copy_queue_timestamp_queries_supported": true,
   "timestamp_scope": ["native timestamp and COPY_QUEUE_TIMESTAMP heap ownership and typed CPU-metadata residency", "execution-time QPC EndQuery and checked initialized-slot resolves", "retained result storage independent of runtime private heap/list memory", "direct/compute/copy queue frequency and clock calibration through the unchanged WARP KMD", "owned/reference same-queue partial ranges, ordering, replay, guards and unchanged uploads", "owned queries and resolves remain unpredicated as required by the public contract", "copy controls omit unsupported public copy-list predication", "owned held controls release the query heap before completion; reference controls retain it", "other query classes, cross-queue resolves and general synchronization remain open"],
@@ -96,6 +96,9 @@
     "D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001",
     "D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT",
     "D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT",
+    "D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW",
+    "D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW",
+    "D3D12DDI_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW",
     "D3D12_DISPATCH_ARGUMENTS",
     "D3D12_PREDICATION_OP",
     "D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP",
@@ -138,6 +141,7 @@
   "os_required_gates": [
 @FEME_WARP_ATOMIC_COPY_GATES@
 @FEME_WARP_INDIRECT_CONSTANT_GATES@
+@FEME_WARP_INDIRECT_ROOT_GATES@
 @FEME_WARP_COMPARISON_SAMPLER_GATES@    "os-routed-warp-compiler-owned-full-wide-texture-views",
     "os-routed-warp-compiler-owned-ordered-full-wide-texture-views",
     "os-routed-warp-compiler-reference-full-wide-texture-views",

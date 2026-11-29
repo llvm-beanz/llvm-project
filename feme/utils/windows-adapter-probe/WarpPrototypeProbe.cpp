@@ -2354,9 +2354,12 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   return S_OK;
 }
 
+enum class IndirectRootMode { Constants, CBV, SRV, UAV };
+
 HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                   D3D12_SHADER_BYTECODE Shader, bool Ordered,
-                                  bool Reference) {
+                                  bool Reference, IndirectRootMode Mode) {
+  bool RootBuffers = Mode != IndirectRootMode::Constants;
   D3D12_ROOT_PARAMETER1 Parameters[3]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
   Parameters[0].Descriptor.ShaderRegister = 3;
@@ -2364,6 +2367,15 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
       D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
   Parameters[1].Constants = {3, 0, 4};
   Parameters[2].Constants = {3, 7, 2};
+  if (RootBuffers) {
+    std::swap(Parameters[1], Parameters[2]);
+    Parameters[2].ParameterType =
+        Mode == IndirectRootMode::CBV   ? D3D12_ROOT_PARAMETER_TYPE_CBV
+        : Mode == IndirectRootMode::SRV ? D3D12_ROOT_PARAMETER_TYPE_SRV
+                                        : D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Parameters[2].Descriptor = {Mode == IndirectRootMode::UAV ? 7u : 3u, 0,
+                                D3D12_ROOT_DESCRIPTOR_FLAG_NONE};
+  }
   D3D12_VERSIONED_ROOT_SIGNATURE_DESC RootDesc{};
   RootDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
   RootDesc.Desc_1_1.NumParameters = ARRAYSIZE(Parameters);
@@ -2394,9 +2406,12 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                                      IID_PPV_ARGS(&Pipeline)));
   if (FAILED(Result))
     return Result;
-  constexpr UINT Bytes = 256, ArgumentBytes = 128, UploadBytes = 512,
+  constexpr UINT Bytes = 256, ArgumentBytes = 128, MaxUploadBytes = 1280,
                  ArgumentUploadOffset = 256, ArgumentOffset = 16,
                  ArgumentStride = 32, WordBytes = sizeof(UINT32);
+  UINT UploadBytes = RootBuffers ? MaxUploadBytes : 512;
+  UINT ReadbackBytes = Bytes + (RootBuffers ? UploadBytes : 0);
+  UINT RawOffset = Mode == IndirectRootMode::CBV ? 0 : 4;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
   Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
@@ -2414,7 +2429,7 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                                &Desc, State, nullptr,
                                                IID_PPV_ARGS(&Resource));
       };
-  ComPtr<ID3D12Resource> Upload, Arguments, Output, Readback;
+  ComPtr<ID3D12Resource> Upload, Arguments, Output, Readback, RootData;
   Result = report("Create indirect constant upload",
                   CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, UploadBytes,
                                D3D12_RESOURCE_STATE_GENERIC_READ,
@@ -2432,9 +2447,18 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                  Output));
   if (SUCCEEDED(Result))
     Result = report("Create indirect constant readback",
-                    CreateBuffer(D3D12_HEAP_TYPE_READBACK, Bytes,
+                    CreateBuffer(D3D12_HEAP_TYPE_READBACK, ReadbackBytes,
                                  D3D12_RESOURCE_STATE_COPY_DEST,
                                  D3D12_RESOURCE_FLAG_NONE, Readback));
+  if (RootBuffers && SUCCEEDED(Result))
+    Result =
+        report("Create indirect root data",
+               CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, UploadBytes,
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                            Mode == IndirectRootMode::UAV
+                                ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                : D3D12_RESOURCE_FLAG_NONE,
+                            RootData));
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12CommandQueue> Queue;
@@ -2473,8 +2497,22 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                           Before, After};
     List->ResourceBarrier(1, &Barrier);
   };
-  D3D12_RANGE NoRead{}, Full{0, Bytes}, UploadRange{0, UploadBytes};
-  std::array<UINT32, UploadBytes / sizeof(UINT32)> Seed{};
+  auto SetDataRoot = [&](UINT64 Address) {
+    if (Mode == IndirectRootMode::CBV)
+      List->SetComputeRootConstantBufferView(2, Address);
+    else if (Mode == IndirectRootMode::SRV)
+      List->SetComputeRootShaderResourceView(2, Address);
+    else
+      List->SetComputeRootUnorderedAccessView(2, Address);
+  };
+  D3D12_RESOURCE_STATES RootState =
+      Mode == IndirectRootMode::CBV
+          ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+      : Mode == IndirectRootMode::SRV
+          ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+          : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  D3D12_RANGE NoRead{}, Full{0, ReadbackBytes}, UploadRange{0, UploadBytes};
+  std::array<UINT32, MaxUploadBytes / sizeof(UINT32)> Seed{};
   std::array<UINT32, Bytes / sizeof(UINT32)> Expected{};
   bool Held = false;
   UINT PendingCompletion = 0;
@@ -2492,12 +2530,31 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                    D3D12_RESOURCE_STATE_COPY_DEST);
         Transition(Arguments.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
                    D3D12_RESOURCE_STATE_COPY_DEST);
+        if (RootBuffers)
+          Transition(RootData.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                     D3D12_RESOURCE_STATE_COPY_DEST);
       }
       D3D12_INDIRECT_ARGUMENT_DESC Descriptors[3]{};
       Descriptors[0].Type = Descriptors[1].Type =
           D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
       Descriptors[0].Constant = {1, 1, 2};
       Descriptors[1].Constant = {2, 1, 1};
+      if (RootBuffers) {
+        Descriptors[0] = Descriptors[1];
+        Descriptors[0].Constant.RootParameterIndex = 1;
+        Descriptors[1].Type =
+            Mode == IndirectRootMode::CBV
+                ? D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW
+            : Mode == IndirectRootMode::SRV
+                ? D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
+                : D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW;
+        if (Mode == IndirectRootMode::CBV)
+          Descriptors[1].ConstantBufferView.RootParameterIndex = 2;
+        else if (Mode == IndirectRootMode::SRV)
+          Descriptors[1].ShaderResourceView.RootParameterIndex = 2;
+        else
+          Descriptors[1].UnorderedAccessView.RootParameterIndex = 2;
+      }
       Descriptors[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
       D3D12_COMMAND_SIGNATURE_DESC SignatureDesc{};
       SignatureDesc.ByteStride = ArgumentStride;
@@ -2515,6 +2572,10 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
       List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), 0, Bytes);
       List->CopyBufferRegion(Arguments.Get(), 0, Upload.Get(),
                              ArgumentUploadOffset, ArgumentBytes);
+      if (RootBuffers) {
+        List->CopyBufferRegion(RootData.Get(), 0, Upload.Get(), 0, UploadBytes);
+        Transition(RootData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, RootState);
+      }
       Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
       Transition(Arguments.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -2524,15 +2585,24 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
                                               Output->GetGPUVirtualAddress());
       UINT ValuesA[] = {7 + Iteration, 999, 888, 11};
       UINT ValuesB[] = {13, 777};
-      List->SetComputeRoot32BitConstants(1, ARRAYSIZE(ValuesA), ValuesA, 0);
-      List->SetComputeRoot32BitConstants(2, ARRAYSIZE(ValuesB), ValuesB, 0);
+      if (!RootBuffers)
+        List->SetComputeRoot32BitConstants(1, ARRAYSIZE(ValuesA), ValuesA, 0);
+      List->SetComputeRoot32BitConstants(RootBuffers ? 1 : 2,
+                                         ARRAYSIZE(ValuesB), ValuesB, 0);
       ValuesA[0] = ValuesB[0] = 0xefefefef;
       List->ExecuteIndirect(Signature.Get(), 3, Arguments.Get(), ArgumentOffset,
                             Arguments.Get(), 4);
+      if (RootBuffers)
+        SetDataRoot(RootData->GetGPUVirtualAddress() + 1024 + RawOffset);
       List->Dispatch(1, 1, 1);
       Transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                  D3D12_RESOURCE_STATE_COPY_SOURCE);
       List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, Bytes);
+      if (RootBuffers) {
+        Transition(RootData.Get(), RootState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        List->CopyBufferRegion(Readback.Get(), Bytes, RootData.Get(), 0,
+                               UploadBytes);
+      }
       Status = report("Close indirect constant list", List->Close());
       if (FAILED(Status))
         return Status;
@@ -2548,6 +2618,23 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
         Seed[Base + 2] = 151 + I * 100 + Iteration * 20;
         Seed[Base + 3] = I == 0 ? 1 : I == 1 ? 2 : 0;
         Seed[Base + 4] = Seed[Base + 5] = 1;
+        if (RootBuffers) {
+          UINT DataOffset = 512 + I * 256 + RawOffset;
+          UINT64 Address = RootData->GetGPUVirtualAddress() + DataOffset;
+          Seed[Base] = Seed[Base + 2];
+          std::memcpy(Seed.data() + Base + 1, &Address, sizeof(Address));
+          UINT DataWord = DataOffset / WordBytes;
+          Seed[DataWord] = 7 + Iteration;
+          Seed[DataWord + 1] = I == 0 ? 8 : I == 1 ? 16 : 40;
+          Seed[DataWord + 2] = 101 + I * 100 + Iteration * 10;
+          Seed[DataWord + 3] = 11;
+        }
+      }
+      if (RootBuffers) {
+        UINT DirectWord = (1024 + RawOffset) / WordBytes;
+        Seed[DirectWord] = 7 + Iteration;
+        Seed[DirectWord + 1] = Seed[DirectWord + 2] = 0;
+        Seed[DirectWord + 3] = 11;
       }
       Expected.fill(0xcdcdcdcd);
       UINT Inherited = (7 + Iteration) * 13 + 11 * 23 + 13 * 29;
@@ -2577,7 +2664,7 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
         return Status;
       Valid = Memory != nullptr;
       if (Memory)
-        std::memset(Memory, 0xcd, Bytes);
+        std::memset(Memory, 0xcd, ReadbackBytes);
       Readback->Unmap(0, &Full);
       if (!Valid)
         return report("Missing indirect constant guard mapping", E_FAIL);
@@ -2602,7 +2689,7 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
           return Status;
         Valid = Memory != nullptr;
         if (Memory)
-          for (UINT I = 0; I < Expected.size(); ++I)
+          for (UINT I = 0; I < ReadbackBytes / WordBytes; ++I)
             Valid &= static_cast<const UINT32 *>(Memory)[I] == 0xcdcdcdcd;
         Readback->Unmap(0, &NoRead);
         if (!Valid || Completion->GetCompletedValue() != 0)
@@ -2628,6 +2715,9 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
       if (FAILED(Status))
         return Status;
       Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+      if (RootBuffers && Memory)
+        Valid &= std::memcmp(static_cast<const char *>(Memory) + Bytes,
+                             Seed.data(), UploadBytes) == 0;
       Readback->Unmap(0, &NoRead);
       if (!Valid)
         return report("Indirect constants, root reset or byte guards mismatch",
@@ -2661,6 +2751,9 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
               "zero/count limits, inherited values, root reset, byte guards "
               "and held lifetime PASS (held=%u)\n",
               Ordered);
+  if (RootBuffers)
+    std::printf("Indirect root buffer descriptor PASS (mode=%u)\n",
+                static_cast<UINT>(Mode));
   return S_OK;
 }
 
@@ -5694,6 +5787,28 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--ordered-indirect-constants") == 0 ||
        std::wcscmp(Argv[1], L"--reference-indirect-constants") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-indirect-constants") == 0);
+  IndirectRootMode IndirectMode = IndirectRootMode::Constants;
+  if (Argc == 3) {
+    const wchar_t *Prefixes[] = {L"--", L"--ordered-", L"--reference-",
+                                 L"--reference-ordered-"};
+    struct RootOption {
+      const wchar_t *Name;
+      IndirectRootMode Mode;
+    };
+    const RootOption Options[] = {{L"cbv", IndirectRootMode::CBV},
+                                  {L"srv", IndirectRootMode::SRV},
+                                  {L"uav", IndirectRootMode::UAV}};
+    for (const auto *Prefix : Prefixes)
+      for (const auto &Option : Options) {
+        std::wstring Selector =
+            std::wstring(Prefix) + L"indirect-root-" + Option.Name;
+        if (Selector == Argv[1]) {
+          IndirectConstants = true;
+          IndirectMode = Option.Mode;
+        }
+      }
+  }
+  bool IndirectBuffers = IndirectMode != IndirectRootMode::Constants;
   bool ReferenceIndirectConstants =
       IndirectConstants && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool OrderedIndirectConstants =
@@ -6080,8 +6195,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result =
         exerciseAtomicCopies(Device.Get(), AtomicType, OrderedAtomicCopies);
   if (SUCCEEDED(Result) && IndirectConstants)
-    Result = exerciseIndirectConstants(Device.Get(), DXIL,
-                                       OrderedIndirectConstants, Reference);
+    Result = exerciseIndirectConstants(
+        Device.Get(), DXIL, OrderedIndirectConstants, Reference, IndirectMode);
   if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
@@ -6267,7 +6382,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
       UINT ExpectedHeaps =
-          AtomicCopies || IndirectConstants                             ? 5
+          IndirectBuffers                                               ? 6
+          : AtomicCopies || IndirectConstants                           ? 5
           : RecordCounters                                              ? 6
           : PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
           : TimestampQueries                                            ? 3
@@ -6282,8 +6398,9 @@ int wmain(int Argc, wchar_t **Argv) {
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
           Data.MakeResidentCallbacks ==
-              (AtomicCopies || IndirectConstants ? 6u
-               : RecordCounters                  ? 7u
+              (IndirectBuffers                     ? 7u
+               : AtomicCopies || IndirectConstants ? 6u
+               : RecordCounters                    ? 7u
                : PredicateSnapshots || ImmediateWrites || PipelineStatistics
                    ? 5u
                : TimestampQueries               ? 4u
@@ -6344,7 +6461,9 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (IndirectConstants    ? (OrderedIndirectConstants ? 3u : 9u)
+          Copies == (IndirectConstants
+                         ? (IndirectBuffers ? 5u : 3u) *
+                               (OrderedIndirectConstants ? 1u : 3u)
                      : AtomicCopies       ? (OrderedAtomicCopies ? 11u : 33u)
                      : RecordCounters     ? (OrderedRecordCounters ? 6u : 18u)
                      : PipelineStatistics ? (OrderedStatistics ? 2u : 6u)

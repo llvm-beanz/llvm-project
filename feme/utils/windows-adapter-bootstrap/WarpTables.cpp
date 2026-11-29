@@ -1719,6 +1719,8 @@ struct RecordedBinding {
   UINT64 Address = 0;
   UINT ConstantOffset = 0;
   UINT ConstantCount = 0;
+  bool IndirectAddress = false;
+  UINT IndirectOffset = 0;
 };
 
 struct DispatchBindings {
@@ -1744,11 +1746,18 @@ struct IndirectConstantArgument {
   UINT ConstantCount = 0;
 };
 
+struct IndirectBufferArgument {
+  UINT RootParameterIndex = 0;
+  UINT SourceOffset = 0;
+};
+
 struct IndirectDispatchLayout {
   const void *RootIdentity = nullptr;
   UINT DispatchOffset = 0;
   UINT ConstantArgumentCount = 0;
   std::array<IndirectConstantArgument, MaxRootParameters> Constants{};
+  UINT BufferArgumentCount = 0;
+  std::array<IndirectBufferArgument, MaxRootParameters> Buffers{};
 };
 
 struct RecordedCommand {
@@ -1933,12 +1942,45 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     return E_INVALIDARG;
   Layout.RootIdentity = Root;
   constexpr UINT WordBytes = sizeof(UINT);
+  bool HasPreviousRoot = false;
+  UINT PreviousRoot = 0, PreviousConstantEnd = 0;
   for (UINT I = 0; I + 1 < Args->NumArgumentDescs; ++I) {
     const auto &Argument = Args->pArgumentDescs[I];
     if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
       return E_INVALIDARG;
-    if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT)
-      return E_NOTIMPL;
+    if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT) {
+      UINT Index = 0, Namespace = 0;
+      switch (Argument.Type) {
+      case D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
+        Index = Argument.ConstantBufferView.RootParameterIndex;
+        Namespace = 3;
+        break;
+      case D3D12DDI_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW:
+        Index = Argument.ShaderResourceView.RootParameterIndex;
+        Namespace = 1;
+        break;
+      case D3D12DDI_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW:
+        Index = Argument.UnorderedAccessView.RootParameterIndex;
+        Namespace = 2;
+        break;
+      default:
+        return E_NOTIMPL;
+      }
+      if (Index >= Root->Count || (HasPreviousRoot && Index <= PreviousRoot))
+        return E_INVALIDARG;
+      const auto &Parameter = Root->Parameters[Index];
+      if (Parameter.Namespace != Namespace || Parameter.ConstantCount ||
+          Parameter.RangeCount ||
+          Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
+        return E_INVALIDARG;
+      Layout.Buffers[Layout.BufferArgumentCount++] = {Index,
+                                                      Layout.DispatchOffset};
+      Layout.DispatchOffset += 2 * WordBytes;
+      HasPreviousRoot = true;
+      PreviousRoot = Index;
+      PreviousConstantEnd = std::numeric_limits<UINT>::max();
+      continue;
+    }
     const auto &Constant = Argument.Constant;
     if (Constant.RootParameterIndex >= Root->Count ||
         !Constant.Num32BitValuesToSet)
@@ -1950,11 +1992,20 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
         Constant.Num32BitValuesToSet >
             Parameter.ConstantCount - Constant.DestOffsetIn32BitValues)
       return E_INVALIDARG;
+    if (HasPreviousRoot &&
+        (Constant.RootParameterIndex < PreviousRoot ||
+         (Constant.RootParameterIndex == PreviousRoot &&
+          Constant.DestOffsetIn32BitValues < PreviousConstantEnd)))
+      return E_INVALIDARG;
     Layout.Constants[Layout.ConstantArgumentCount++] = {
         Layout.DispatchOffset,
         Parameter.ConstantOffset + Constant.DestOffsetIn32BitValues,
         Constant.Num32BitValuesToSet};
     Layout.DispatchOffset += Constant.Num32BitValuesToSet * WordBytes;
+    HasPreviousRoot = true;
+    PreviousRoot = Constant.RootParameterIndex;
+    PreviousConstantEnd =
+        Constant.DestOffsetIn32BitValues + Constant.Num32BitValuesToSet;
   }
   return Args->ByteStride >= Layout.DispatchOffset + 3 * sizeof(UINT)
              ? S_OK
@@ -2448,9 +2499,11 @@ void setRootBuffer(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT64 Address,
     return;
   void *Data = nullptr;
   UINT64 Size = 0;
-  HRESULT Result = feme::probe::getWarpBufferAddress(
-      State->Owner, Address, Data, Size, Namespace == 2);
-  if (Index >= State->RootCount || Address % (Namespace == 3 ? 256 : 16) ||
+  HRESULT Result =
+      Address ? feme::probe::getWarpBufferAddress(State->Owner, Address, Data,
+                                                  Size, Namespace == 2)
+              : S_OK;
+  if (Index >= State->RootCount || Address % (Namespace == 3 ? 256 : 4) ||
       State->RootParameters[Index].Namespace != Namespace ||
       State->RootParameters[Index].ConstantCount ||
       State->RootParameters[Index].RangeCount || FAILED(Result)) {
@@ -2523,7 +2576,8 @@ void APIENTRY setRootTable(D3D12DDI_HCOMMANDLIST List, UINT Index,
 }
 
 HRESULT prepareDispatch(CommandList *State,
-                        std::unique_ptr<RecordedCommand> &Command) {
+                        std::unique_ptr<RecordedCommand> &Command,
+                        const IndirectDispatchLayout *Indirect = nullptr) {
   if (!State->Pipeline)
     return E_INVALIDARG;
   Command.reset(new (std::nothrow) RecordedCommand);
@@ -2597,7 +2651,12 @@ HRESULT prepareDispatch(CommandList *State,
       }
       continue;
     }
-    if (!Parameter.ConstantCount && !State->RootAddresses[I])
+    const IndirectBufferArgument *IndirectBuffer = nullptr;
+    if (Indirect)
+      for (UINT J = 0; J < Indirect->BufferArgumentCount; ++J)
+        if (Indirect->Buffers[J].RootParameterIndex == I)
+          IndirectBuffer = &Indirect->Buffers[J];
+    if (!Parameter.ConstantCount && !State->RootAddresses[I] && !IndirectBuffer)
       continue;
     if (Command->BindingCount == Command->Bindings.size())
       return E_INVALIDARG;
@@ -2605,6 +2664,9 @@ HRESULT prepareDispatch(CommandList *State,
     if (Parameter.ConstantCount) {
       Binding.ConstantOffset = Parameter.ConstantOffset;
       Binding.ConstantCount = Parameter.ConstantCount;
+    } else if (IndirectBuffer) {
+      Binding.IndirectAddress = true;
+      Binding.IndirectOffset = IndirectBuffer->SourceOffset;
     } else {
       void *Data = nullptr;
       UINT64 Size = 0;
@@ -2687,7 +2749,7 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
         CountBuffer.BaseAddress.UMD.Offset, sizeof(UINT), Data);
   std::unique_ptr<RecordedCommand> Command;
   if (SUCCEEDED(Result))
-    Result = prepareDispatch(State, Command);
+    Result = prepareDispatch(State, Command, &Layout);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;
@@ -2704,6 +2766,8 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
     std::fill_n(State->RootConstants.data() + Constant.ConstantOffset,
                 Constant.ConstantCount, 0);
   }
+  for (UINT I = 0; I < Layout.BufferArgumentCount; ++I)
+    State->RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
 }
 
 void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
@@ -3413,7 +3477,8 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
 
 HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                                 feme::probe::WarpBufferAccess &Buffers,
-                                DispatchBindings &Prepared) {
+                                DispatchBindings &Prepared,
+                                const char *Arguments) {
   DescriptorAccess Descriptors;
   Prepared.Dispatch.BufferCount = Prepared.Dispatch.ImageCount =
       Prepared.Dispatch.SamplerCount = 0;
@@ -3497,8 +3562,17 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       }
       continue;
     }
-    HRESULT Result = Buffers.address(Binding.Address, Buffer.Data,
-                                     Buffer.SizeInBytes, Buffer.Namespace == 2);
+    UINT64 Address = Binding.Address;
+    if (Binding.IndirectAddress) {
+      if (!Arguments)
+        return E_INVALIDARG;
+      std::memcpy(&Address, Arguments + Binding.IndirectOffset,
+                  sizeof(Address));
+      if (Address % (Buffer.Namespace == 3 ? 256 : 4))
+        return E_INVALIDARG;
+    }
+    HRESULT Result = Buffers.address(Address, Buffer.Data, Buffer.SizeInBytes,
+                                     Buffer.Namespace == 2);
     if (FAILED(Result))
       return Result;
   }
@@ -3625,7 +3699,6 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       DispatchBindings Prepared;
       std::memcpy(Prepared.Dispatch.GroupCount, Command->Dispatch.GroupCount,
                   sizeof(Prepared.Dispatch.GroupCount));
-      Result = resolveDispatchBindings(State, Command, Access, Prepared);
       UINT Count = 1;
       void *Arguments = nullptr;
       if (SUCCEEDED(Result) &&
@@ -3649,9 +3722,15 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         }
       }
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
+        const char *Argument = Arguments
+                                   ? static_cast<const char *>(Arguments) +
+                                         UINT64(I) * Command->ByteStride
+                                   : nullptr;
+        Result =
+            resolveDispatchBindings(State, Command, Access, Prepared, Argument);
+        if (FAILED(Result))
+          break;
         if (Arguments) {
-          auto *Argument = static_cast<const char *>(Arguments) +
-                           UINT64(I) * Command->ByteStride;
           for (UINT J = 0; J < Command->IndirectLayout.ConstantArgumentCount;
                ++J) {
             const auto &Constant = Command->IndirectLayout.Constants[J];

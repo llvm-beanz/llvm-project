@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v53
+implementation log and v54
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -2052,7 +2052,22 @@ DWORDs and bindings remain inherited. Four original-DXIL owned/reference control
 check two partially modified roots, tight fields with padded stride, fresh
 execution-time arguments, count limits and zero groups, an independent direct
 post-indirect reset oracle, every guard byte, replay and held signature/code
-lifetime. Indirect root descriptors and graphics signatures remain unsupported.
+lifetime.
+
+Packed CBV/SRV/UAV root arguments additionally resolve each command's live owned
+GPUVA at execution, with compatible ALL-visible buffer parameters and UAV
+permission checks. Only modified buffer roots reset to null; the runtime's null
+clearing setters are accepted without looking up address zero. Root slots and
+nonoverlapping constant ranges must increase, matching stock runtime validation.
+CBVs retain 256-byte address alignment; raw SRV/UAV roots use the required four
+bytes rather than an artificial 16-byte restriction. Twelve original-DXIL
+owned/reference controls combine a partial constant update with each root
+descriptor type. An eight-byte address starts at packed offset four, while raw
+source and rebound addresses are four-byte but not 16-byte aligned. Multiple
+live addresses, count/zero-group cases, inherited output/constant roots, explicit
+post-indirect buffer rebinding, full input/output/guard bytes, fresh replay and
+held code/signature lifetime pass. Structured-root stride/volatility validation
+and graphics signatures remain open.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained
