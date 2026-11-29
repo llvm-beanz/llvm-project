@@ -10,6 +10,7 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -240,6 +241,7 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     FeMeWarpDestroyComputePipeline(Pipeline);
     return Good;
   }
+
   auto Bad = Desc;
   Bad.Version = 5;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
@@ -396,6 +398,137 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   for (unsigned Thread : {0u, 2u})
     for (unsigned C = 0; C < (Sampling ? 1u : 4u); ++C)
       Good &= Output[Sampling ? Thread : Thread * 8 + C] == 0;
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
+bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
+  void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Original);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  Result = FeMeWarpRetainComputePipeline(Original, &Pipeline);
+  FeMeWarpDestroyComputePipeline(Original);
+  if (Result)
+    return false;
+
+  std::array<unsigned char, 32> Storage;
+  Storage.fill(0x5a);
+  std::array<std::array<unsigned char, 4>, 4> Texels{{{0, 32, 255, 20},
+                                                      {10, 64, 192, 64},
+                                                      {11, 128, 128, 128},
+                                                      {255, 200, 64, 255}}};
+  std::array<std::uint32_t, 56> Output;
+  Output.fill(0x5a5a5a5a);
+  std::array<FeMeWarpBufferBinding, 2> Buffers{};
+  Buffers[0].Data = Output.data();
+  Buffers[0].SizeInBytes = 48 * sizeof(Output[0]);
+  FeMeWarpImageMipLayout Layout{4, 12, 24};
+  std::array<FeMeWarpImageBinding, 3> Images{};
+  std::array<FeMeWarpSamplerBinding, 2> Samplers{};
+  for (unsigned I = 0; I < 2; ++I) {
+    auto &Image = Images[I];
+    Image.Data = Storage.data();
+    Image.SizeInBytes = Storage.size();
+    Image.Space = 7;
+    Image.Register = 3 + I;
+    Image.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    Image.Width = Image.Height = 2;
+    Image.Depth = 1;
+    Image.MipLevels = Image.MipLayoutCount = 1;
+    Image.MipLayouts = &Layout;
+    Samplers[I].Space = 7;
+    Samplers[I].Register = 3 + I;
+    Samplers[I].Filter = I ? 0x15 : 0;
+  }
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 1;
+  Desc.Buffers = Buffers.data();
+  Desc.ImageCount = 2;
+  Desc.Images = Images.data();
+  Desc.SamplerCount = Samplers.size();
+  Desc.Samplers = Samplers.data();
+  Images[2] = Images[0];
+  Images[2].Namespace = 2;
+  Images[2].Register = 9;
+  Desc.ImageCount = 3;
+  bool Good = FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+  Desc.ImageCount = 2;
+  Buffers[1].Data = Storage.data();
+  Buffers[1].SizeInBytes = Storage.size();
+  Buffers[1].Namespace = 1;
+  Buffers[1].Register = 9;
+  Buffers[1].Kind = 2;
+  Buffers[1].Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  Desc.BufferCount = 2;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+  Desc.BufferCount = 1;
+  for (auto Word : Output)
+    Good &= Word == 0x5a5a5a5a;
+
+  auto OriginalImage = Images[0];
+  for (unsigned Pass = 0; Pass < 4 && Good; ++Pass) {
+    Texels[0][0] = Pass;
+    for (unsigned Pixel = 0; Pixel < Texels.size(); ++Pixel)
+      std::memcpy(Storage.data() + 4 + Pixel / 2 * 12 + Pixel % 2 * 4,
+                  Texels[Pixel].data(), 4);
+    auto Before = Storage;
+    bool Clamp = Pass == 1 || Pass == 2;
+    for (auto &Sampler : Samplers)
+      Sampler.AddressU = Sampler.AddressV = Clamp ? 3 : 1;
+    Images[0] = OriginalImage;
+    if (Pass == 2) {
+      Images[0] = {};
+      Images[0].Space = 7;
+      Images[0].Register = 3;
+      Images[0].Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    }
+    Output.fill(0x5a5a5a5a);
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    auto Decode = [&](unsigned Pixel, unsigned Channel) {
+      double Encoded = Texels[Pixel][Channel] / 255.0;
+      if (Channel == 3)
+        return Encoded;
+      return Encoded <= 0.04045 ? Encoded / 12.92
+                                : std::pow((Encoded + 0.055) / 1.055, 2.4);
+    };
+    for (unsigned Thread = 0; Thread < 4; ++Thread)
+      for (unsigned Operation = 0; Operation < 3; ++Operation)
+        for (unsigned Channel = 0; Channel < 4; ++Channel) {
+          double Expected = 0;
+          if (!(Pass == 2 && !(Thread & 1)) &&
+              !(Operation == 2 && Thread == 3)) {
+            if (Operation == 2)
+              Expected = Decode(Thread, Channel);
+            else if (Operation == 1 && Clamp)
+              Expected = Decode(1, Channel);
+            else if (Thread & 1)
+              for (unsigned Pixel = 0; Pixel < 4; ++Pixel)
+                Expected += Decode(Pixel, Channel) / 4;
+            else
+              Expected = Decode(3, Channel);
+          }
+          unsigned Word = Thread * 12 + Operation * 4 + Channel;
+          float Actual;
+          std::memcpy(&Actual, &Output[Word], sizeof(Actual));
+          if (!std::isfinite(Actual) ||
+              std::abs(Actual - Expected) > 0.000001) {
+            std::fprintf(stderr,
+                         "sRGB pass %u word %u: got %.9g, expected %.9g\n",
+                         Pass, Word, Actual, Expected);
+            Good = false;
+          }
+        }
+    for (unsigned I = 48; I < Output.size(); ++I)
+      Good &= Output[I] == 0x5a5a5a5a;
+    Good &= Storage == Before;
+  }
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;
 }

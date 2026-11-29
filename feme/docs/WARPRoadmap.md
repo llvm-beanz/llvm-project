@@ -250,6 +250,13 @@ decoders with exact physical element geometry. All 25 mapped formats execute
 typed UAV loads/stores; descriptor-gated saturation preserves existing Vulkan
 integer conversion while matching Direct3D's narrow-store contract.
 
+The private compiler bridge additionally executes borrowed RGBA8 sRGB SRVs
+through the shared image decoder, including point/linear sampling, linear alpha,
+null/OOB loads and checked pitched layouts. This is a compiler prerequisite,
+not native format admission: owned texture allocation/view/copy integration and
+owned/reference native sRGB gates still remain. sRGB typed buffers and UAVs stay
+rejected; the native profile and complete product feature level are unchanged.
+
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/
 consume. General payload coverage and dynamically indexed counter-expression parity, plus the other

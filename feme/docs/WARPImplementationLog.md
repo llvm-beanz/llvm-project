@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Borrowed sRGB image compiler prerequisite
+
+Image preparation now maps read-only RGBA8 sRGB independently of typed-buffer
+admission, using the existing shared four-byte image decoder and sampler.
+sRGB UAVs are explicitly rejected; typed-buffer format admission is unchanged.
+The existing sampler fixture adds an original-DXIL float4 variant with two
+independent concurrent retained pipelines after shader/original-pipeline
+destruction. Four passes cover point/linear wrap/clamp sampling, loads on both
+sides of the RGB transfer-function breakpoint, linear alpha, OOB reads, null
+replacement/restoration, changed source bytes and guarded pitched storage.
+An independent double-precision transfer-function oracle verifies all channels
+within 1e-6; source bytes and every output guard remain exact. Extra sRGB UAV
+and typed-buffer bindings fail without touching output.
+
+Validation: compiler/image/sampler fixtures **6/6**, full FeMe **4440** passed /
+**15** skipped / **10** unsupported, callbacks **65/65**, complete native/
+coexistence **853/853**, with verified FeMe Vulkan identity. Bridge **10**,
+artifact **14**, profile **v56**, **817** required OS gates and **21** native
+fixtures remain unchanged. Native texture storage/view/copy integration and
+owned/reference sRGB controls are not claimed by this compiler-only step.
+W2 remains open.
+
 #### Native occlusion and binary-occlusion intervals
 
 OCCLUSION heaps now retain typed occlusion/binary-occlusion slots independently

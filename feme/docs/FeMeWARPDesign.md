@@ -2121,6 +2121,17 @@ physical storage offsets, with OOB layer/depth zeros and full-subresource
 guards. ROV and 64-bit atomics remain unsupported; the full atomic matrix
 is not closed.
 
+Borrowed RGBA8 sRGB SRVs use the existing shared CPU image decoder and sampler:
+RGB conversion precedes filtering, while alpha stays linear. Image preparation
+admits this four-byte format independently of typed-buffer formats and rejects
+sRGB UAVs, including null UAV descriptions. Original-DXIL retained/concurrent
+pipeline controls check all channels against an independent double-precision
+sRGB transfer-function oracle, including both sides of the decoding breakpoint,
+point/linear wrap/clamp samples, null/OOB loads, changed source bytes and
+replayed bindings. Every pitched source and output guard remains intact.
+Native texture allocation, views, copies and owned/reference sRGB gates remain
+separate W2 work; neither native format admission nor the product FL changes.
+
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
 It checks complete ALL-visible declaration ranges, register spaces/classes,

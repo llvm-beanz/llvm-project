@@ -26,6 +26,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
+bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
@@ -462,17 +463,21 @@ int main(int Argc, char **Argv) {
   }
   if (Argc == 3 &&
       (std::strcmp(Argv[2], "--dxil-images") == 0 ||
+       std::strcmp(Argv[2], "--dxil-srgb-images") == 0 ||
        std::strcmp(Argv[2], "--dxil-samplers") == 0 ||
        std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0)) {
     bool Sampling = std::strcmp(Argv[2], "--dxil-images") != 0;
     bool NativeHeap =
         std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0;
+    bool SRGB = std::strcmp(Argv[2], "--dxil-srgb-images") == 0;
     bool Good[2]{};
     std::thread First([&] {
-      Good[0] = testWarpCompilerImages(Tokens, Sampling, NativeHeap);
+      Good[0] = SRGB ? testWarpCompilerSRGBImages(Tokens)
+                     : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
     });
     std::thread Second([&] {
-      Good[1] = testWarpCompilerImages(Tokens, Sampling, NativeHeap);
+      Good[1] = SRGB ? testWarpCompilerSRGBImages(Tokens)
+                     : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
     });
     First.join();
     Second.join();

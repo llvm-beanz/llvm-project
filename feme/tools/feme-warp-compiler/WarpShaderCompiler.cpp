@@ -187,11 +187,13 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                   std::array<feme::cpu::FemeImageSubresourceLayout,
                              FeMeWarpMaxImageMipLevels> &Layouts) {
   auto Dimension = imageDimension(Image.Dimension);
-  auto Format = typedBufferFormat(Image.Format);
-  auto ElementSize = typedBufferElementSize(Format);
+  bool SRGB = Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  auto Format = SRGB ? feme::cpu::ResourceFormat::R8G8B8A8_UNORM_SRGB
+                     : typedBufferFormat(Image.Format);
+  auto ElementSize = SRGB ? 4u : typedBufferElementSize(Format);
   if (!Dimension || Image.Namespace < 1 || Image.Namespace > 2 ||
-      (!Image.Data != !Image.SizeInBytes) || Image.PlaneCount != 1 ||
-      Image.SampleCount != 1 ||
+      (SRGB && Image.Namespace != 1) || (!Image.Data != !Image.SizeInBytes) ||
+      Image.PlaneCount != 1 || Image.SampleCount != 1 ||
       !FeMeWarpValidComponentMapping(Image.Shader4ComponentMapping) ||
       (Image.Namespace == 2 &&
        Image.Shader4ComponentMapping != FeMeWarpDefaultComponentMapping))
