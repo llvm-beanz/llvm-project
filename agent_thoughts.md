@@ -140493,3 +140493,60 @@ boundaries, remaining roots/volatility/unbounded declarations, formats/sampling/
 atomic/query/indirect contracts and removal/residency/shared/reserved/DRED.
 W2 remains open; CTS remains absent. No vendor implementation copying,
 driver/system DLL/registry/signing changes, push or conformance closure occurred.
+
+# W2 executed image guards and actual-access lazy BC decoding
+
+Implemented and committed the bounded image-access slice as e6f93a4ae38b.
+The optional shared resource guard now covers all19 central CPU texel
+fetch/store/atomic address helpers after bounds/masks, with native exact
+original-resource spans and physical selected-mip/layer independence. Metadata,
+OOB/null/inactive and border-only paths remain data-access-free. First errors
+still propagate after a group and stop later groups.
+
+I did not introduce a metadata-permission probe followed by deferred zero
+storage: permission may change between preparation and executed access. Guarded
+BC bindings instead allocate decoded storage without source reads, map actual
+texels back to compressed blocks, validate before decode, and publish each block
+once under a per-image mutex. Cached accesses still validate source permission.
+This avoids both eager pending-source reads and successful uninitialized/zero
+fallbacks. Unguarded BC callers retain the existing eager decoder.
+
+Protected PAGE_NOACCESS tests cover denied/empty/dormant sources for all14 BC
+formats, retaining independent conversion/source/output oracles. The owned
+five-thread selected-mip fixture has two actual reads, three OOB lanes, dormant
+dimensions, independent pending mips, denied selected-mip access, zero groups
+and matching-END restoration. Its initial allocation mismatch was a buffer-
+shaped mock expectation; I corrected the fixture's precise texture shape rather
+than weakening the mock. Conditional declarations preserve other reflection.
+
+Artifact17 changes image descriptor stride80 to88 on ARM64; private bridge12
+adds image callback/context fields and rejects older/truncated layouts. Older
+hosts/artifacts require rebuilding. Existing WARP KMD ABI, default Vulkan
+behavior and advertisements remain unchanged.
+
+Validation: all12 compiler fixtures pass48.81 seconds, callback probes65/65
+pass10.82 seconds, full check-feme passes4443 with15 skipped/10 unsupported
+in197.59 seconds, and full native/coexistence5129/5129 passes338.94 seconds.
+Both broad phases confirm FeMe CPU Vulkan Device/vendor0x10000. Profile85
+audits5093 unique registered OS gates/21 existing unique native sources/5129
+registrations, bridge12/artifact17 and product FL null. Formatting changes
+nothing and staged diff-check passes. This is not CTS or performance evidence.
+
+Previous notes HEAD7fc928375306a12f7ace669de2d49af0a5fe34e1 had anchored exact
+source provenance and matching main/package SHA256
+212F5352FBA26FD4629D0E382E22153C7580B3F901013A10280E001E2ECEE1B3,
+followed by216/216 repeated controls in5.27 seconds. After this separate
+EOF-only notes commit, rebuild main first, then package, compare hashes and
+require anchored exact final-HEAD provenance before repeating affected controls.
+
+Ordinary state history remains absent: applyTransition currently validates
+split pairing but does not track normal states, and validateDataAccess only
+checks pending overlaps. PendingSubmission represents one ExecuteCommandLists
+batch, while BeginsList only resets predication; promotion/decay must not be
+inserted between lists in that batch or applied to unrelated resources. Finish
+actual access-role/subresource tracking and batch-boundary state acceptance,
+then remaining roots/volatility/unbounded declarations, format/sampling/atomic/
+query/indirect contracts and removal/residency/shared/reserved/DRED. W2 remains
+open. CTS is absent; the isolated stock ARM64 maximum-stride JIT crash is not
+resolved by changing system WARP. No vendor implementation copying, driver/
+system DLL/registry/signing changes, push or conformance closure occurred.
