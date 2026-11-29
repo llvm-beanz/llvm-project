@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC2/BC3 alpha sampling and WARP rounding
+
+Native BC2/BC3 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching
+typeless storage. One hundred twenty-eight additional dynamic/static owned/
+reference normal/held controls reuse the BC1 live-descriptor and complete
+source-block/footprint/readback/upload/output guard workload. Independent
+explicit BC2 alpha and seven-step/six-value BC3 alpha oracles preserve strict
+point/linear, sRGB, FP32 custom/opaque-black border, null, dimension, replay and
+held-lifetime expectations. Other compressed native formats and cube views,
+buffers and UAVs remain rejected.
+
+The initial stock BC3 control exposed a real rounding difference: code 6 on a
+255-to-0 alpha ramp produces 73 in WARP, not the shared Vulkan decoder's
+truncated 72. The shared decoder and sampling bridge now expose
+`BC3AlphaRounding`; Windows selects `Nearest`, while existing Vulkan callers
+retain the `Truncate` default. Native and borrowed Windows oracles use the
+measured result without weakening tolerances. Shared tests cover all eight
+selectors, preserved truncating results and nearest seven-step/six-value modes.
+No decoder duplication or bridge/artifact/KMD ABI change is introduced.
+
+Validation: shared BC **23/23**, compiler/DDI fixtures **4/4**, complete native
+BC1-BC3 matrix **192/192**, callbacks **65/65**, full FeMe **4442** passed /
+**15** skipped / **10** unsupported, complete native/coexistence **2953/2953**.
+Broad shells verified FeMe Vulkan identity. Profile **v69** verifies **2917**
+unique registered OS gates / **21** native fixtures. Bridge **10** / artifact
+**15**, existing WARP KMD and null complete product FL are unchanged. Native
+BC4-BC7, compressed palette/edge/transparency/cube coverage and broader W2
+contracts remain open.
+
 #### Native BC1 typed/typeless sampled views
 
 Native BC1 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching typeless

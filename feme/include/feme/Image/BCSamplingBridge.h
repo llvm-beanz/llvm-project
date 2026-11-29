@@ -9,6 +9,7 @@
 #ifndef FEME_IMAGE_BCSAMPLINGBRIDGE_H
 #define FEME_IMAGE_BCSAMPLINGBRIDGE_H
 
+#include "feme/Image/BCDecode.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
 #include <cstdint>
@@ -25,7 +26,8 @@ struct BCSamplingTarget {
 /// Format must be a BC format. Output must hold sixteen target texels.
 BCSamplingTarget bcSamplingTarget(feme::cpu::ResourceFormat Format);
 void decodeBCBlock(feme::cpu::ResourceFormat Format, const uint8_t *Block,
-                   uint8_t *Output);
+                   uint8_t *Output,
+                   BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
 
 struct DecodedBCImage {
   std::unique_ptr<uint8_t[]> Texels;
@@ -37,8 +39,9 @@ struct DecodedBCImage {
 /// Returns false on allocation failure. The caller retains Result through use
 /// of its texels/layouts and applies bcSamplingTarget and the original format's
 /// compressedFormatBorderComponentMask to its runtime descriptor.
-bool decodeBCImageForSampling(const feme::cpu::FemeImageDescriptor &Image,
-                              DecodedBCImage &Result);
+bool decodeBCImageForSampling(
+    const feme::cpu::FemeImageDescriptor &Image, DecodedBCImage &Result,
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
 
 } // namespace feme::image
 

@@ -170,6 +170,18 @@ TEST(BCDecodeTest, BC3InterpolatedAlphaAndForcedFourColorColor) {
   uint8_t Expected[8] = {200, 50, 178, 157, 135, 114, 92, 71};
   for (unsigned I = 0; I != 8; ++I)
     EXPECT_EQ(texelAt(Output, I, 0).A, Expected[I]) << "alpha texel " << I;
+  decodeBC3Block(Block, Output, BC3AlphaRounding::Nearest);
+  uint8_t Rounded[8] = {200, 50, 179, 157, 136, 114, 93, 71};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(texelAt(Output, I, 0).A, Rounded[I])
+        << "rounded alpha texel " << I;
+  Block[0] = 1;
+  Block[1] = 3;
+  decodeBC3Block(Block, Output, BC3AlphaRounding::Nearest);
+  uint8_t SixValue[8] = {1, 3, 1, 2, 2, 3, 0, 255};
+  for (unsigned I = 0; I != 8; ++I)
+    EXPECT_EQ(texelAt(Output, I, 0).A, SixValue[I])
+        << "six-value alpha texel " << I;
 }
 
 TEST(BCDecodeTest, BC4Unsigned) {

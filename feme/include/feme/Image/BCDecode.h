@@ -50,6 +50,8 @@
 
 namespace feme::image {
 
+enum class BC3AlphaRounding { Truncate, Nearest };
+
 /// Decodes one 8-byte (64-bit) BC1 block -- a `color0`/`color1` RGB565
 /// pair plus a 2-bit-per-texel index -- into 16 RGBA8 texels, written
 /// row-major (row 0 first, left to right) to \p Output as 4 bytes (R, G,
@@ -82,8 +84,11 @@ void decodeBC2Block(const uint8_t Block[16], uint8_t *Output);
 /// always treated as 4-color (opaque) mode regardless of the color
 /// block's own `color0`/`color1` comparison -- into 16 RGBA8 texels,
 /// same row-major output convention as \c decodeBC1Block; \p Output
-/// must have room for 64 bytes.
-void decodeBC3Block(const uint8_t Block[16], uint8_t *Output);
+/// must have room for 64 bytes. The default preserves Khronos-reference
+/// truncation; Nearest selects WARP-compatible UNORM alpha interpolation.
+void decodeBC3Block(
+    const uint8_t Block[16], uint8_t *Output,
+    BC3AlphaRounding AlphaRounding = BC3AlphaRounding::Truncate);
 
 /// Decodes one 8-byte (64-bit) BC4 block -- an `endpoint0`/`endpoint1`
 /// pair plus a 3-bit-per-texel index selecting one of 8 interpolated

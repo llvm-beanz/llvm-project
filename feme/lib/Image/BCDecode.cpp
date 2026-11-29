@@ -205,8 +205,8 @@ namespace {
 /// domain by the caller for the signed case -- see
 /// `decodeBC4Block`/`decodeBC5Block`'s own comments): 8 values if
 /// `Endpoint0 > Endpoint1` (a smooth 7-step ramp), or 6 interpolated
-/// values plus the two fixed extremes (`Min`/`Max`) otherwise. Every
-/// division here is plain truncating integer division, matching this
+/// values plus the two fixed extremes (`Min`/`Max`) otherwise. Default
+/// division is plain truncating integer division, matching this
 /// format family's own reference decoder
 /// (`tcuCompressedTexture.cpp`'s `decompressBc3`/`decompressBc4`)
 /// exactly for the truncating-division *shape* of the formula -- that
@@ -214,16 +214,21 @@ namespace {
 /// so this integer table's own final-bit rounding is not guaranteed
 /// bit-identical to it; see `BCDecode.h`'s own file comment on why that
 /// discrepancy is acceptable for this still-unwired slice.
+/// RoundUNorm selects nearest-integer interpolation for WARP BC3 alpha.
 void buildInterpolatedTable(int Endpoint0, int Endpoint1, int Min, int Max,
-                             int Table[8]) {
+                            int Table[8], bool RoundUNorm) {
   Table[0] = Endpoint0;
   Table[1] = Endpoint1;
   if (Endpoint0 > Endpoint1) {
     for (int I = 0; I != 6; ++I)
-      Table[I + 2] = (Endpoint0 * (6 - I) + Endpoint1 * (1 + I)) / 7;
+      Table[I + 2] =
+          (Endpoint0 * (6 - I) + Endpoint1 * (1 + I) + (RoundUNorm ? 3 : 0)) /
+          7;
   } else {
     for (int I = 0; I != 4; ++I)
-      Table[I + 2] = (Endpoint0 * (4 - I) + Endpoint1 * (1 + I)) / 5;
+      Table[I + 2] =
+          (Endpoint0 * (4 - I) + Endpoint1 * (1 + I) + (RoundUNorm ? 2 : 0)) /
+          5;
     Table[6] = Min;
     Table[7] = Max;
   }
@@ -242,7 +247,7 @@ void buildInterpolatedTable(int Endpoint0, int Endpoint1, int Min, int Max,
 /// `[-127, 127]` (signed, as an `int` -- the caller narrows to
 /// `int8_t`/`uint8_t`).
 int bc4TexelValue(const uint8_t SubBlock[8], bool Signed, unsigned X,
-                   unsigned Y) {
+                  unsigned Y, bool RoundUNorm = false) {
   int Endpoint0, Endpoint1, Min, Max;
   if (Signed) {
     auto ReadSigned = [](uint8_t B) {
@@ -265,7 +270,7 @@ int bc4TexelValue(const uint8_t SubBlock[8], bool Signed, unsigned X,
     Max = 255;
   }
   int Table[8];
-  buildInterpolatedTable(Endpoint0, Endpoint1, Min, Max, Table);
+  buildInterpolatedTable(Endpoint0, Endpoint1, Min, Max, Table, RoundUNorm);
   uint64_t Bits = loadLE(SubBlock, 8) >> 16;
   unsigned Code = getBits(Bits, 3 * linearIndex(X, Y), 3);
   return Table[Code];
@@ -273,11 +278,13 @@ int bc4TexelValue(const uint8_t SubBlock[8], bool Signed, unsigned X,
 
 } // namespace
 
-void feme::image::decodeBC3Block(const uint8_t Block[16], uint8_t *Output) {
+void feme::image::decodeBC3Block(const uint8_t Block[16], uint8_t *Output,
+                                 BC3AlphaRounding AlphaRounding) {
   writeForcedFourColorRGB(Block + 8, Output);
   for (unsigned Y = 0; Y != 4; ++Y) {
     for (unsigned X = 0; X != 4; ++X) {
-      int Alpha = bc4TexelValue(Block, /*Signed=*/false, X, Y);
+      int Alpha = bc4TexelValue(Block, /*Signed=*/false, X, Y,
+                                AlphaRounding == BC3AlphaRounding::Nearest);
       Output[linearIndex(X, Y) * 4 + 3] = static_cast<uint8_t>(Alpha);
     }
   }

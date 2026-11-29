@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v68
+implementation log and v69
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2274,7 +2274,7 @@ in padded mips/array layers and clips right/bottom tails down to 1x1. No ABI
 changes are required.
 
 Native BC1 UNORM/sRGB 2D scalar/array SRVs now admit typed and matching typeless
-storage. Other native compressed formats and cube views remain rejected, as do
+storage. BC4-BC7 native compressed formats and cube views remain rejected, as do
 compressed buffers/UAVs. Sixty-four owned/reference dynamic/static normal/held
 controls reuse the original-DXIL sampler workload with selected logical 4x2 tail
 mips, independently encoded RGB565 endpoints and point/linear filtering. Stock
@@ -2283,8 +2283,19 @@ sRGB-before-filtering and linear alpha without relaxed numeric tolerances.
 After dispatch, complete source texture subresources are copied back; exact
 block bytes, footprint padding, output and upload guards remain unchanged.
 Live post-record descriptor copies, null replacement, dimensions, replay and
-held recording/CPU-heap teardown are retained. Native BC2-BC7, cube views,
+held recording/CPU-heap teardown are retained. Native BC4-BC7, cube views,
 transparency sampling and broader compressed sampling remain open.
+
+The same native workload adds 128 controls for BC2/BC3 UNORM/sRGB typed/typeless
+2D scalar/array SRVs, checking explicit and interpolated alpha independently.
+Measured stock BC3 alpha interpolation rounds to the nearest UNORM integer:
+the 255-to-0 ramp produces 73 rather than the Vulkan decoder's truncated 72
+at code 6. `BC3AlphaRounding` makes this policy explicit in the shared decoder
+and sampling bridge. Windows selects `Nearest`; existing Vulkan callers retain
+the `Truncate` default. Borrowed Windows BC3 oracles follow the measured WARP
+result without changing numeric tolerances. Shared tests cover all eight
+selectors in seven-step and six-value modes while preserving old default tests.
+Native BC4-BC7, cube views and broader compressed sampling remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

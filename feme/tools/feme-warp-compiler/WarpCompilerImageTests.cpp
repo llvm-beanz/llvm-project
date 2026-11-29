@@ -448,7 +448,7 @@ static bool seedBCSampleBlock(DXGI_FORMAT Format, unsigned Pass,
         Values[I][3] = Alpha[I] / 15.0;
       } else {
         const unsigned Codes[] = {0, 1, 6, 7};
-        const unsigned Alpha[] = {255, 0, 72, 36};
+        const unsigned Alpha[] = {255, 0, 73, 36};
         Write(0, 8, 255);
         Write(16 + Pixels[I] * 3, 3, Codes[I]);
         Values[I][3] = Alpha[I] / 255.0;

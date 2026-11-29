@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v68 inventory
+The generated v69 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -333,9 +333,17 @@ sample BC1 UNORM/sRGB typed and typeless scalar/array 2D SRVs. Selected logical
 4x2 tail mips preserve independent RGB565 endpoints, sRGB-before-filtering,
 linear alpha and FP32 custom/opaque-black borders. Live descriptor copies,
 nulls, dimensions, replay and held teardown pass; readback verifies every source
-subresource and physical footprint/upload/output guard. Native BC2-BC7 and cube
+subresource and physical footprint/upload/output guard. Native BC4-BC7 and cube
 views, transparency sampling and the broader compressed operation/filter/address
 matrix remain open.
+
+One hundred twenty-eight further controls extend that guarded native workload
+to BC2/BC3 UNORM/sRGB typed/typeless 2D scalar/array SRVs. Independent explicit
+and interpolated alpha oracles retain strict stock/owned parity. WARP BC3 alpha
+uses nearest-integer UNORM interpolation; the shared decoder exposes an explicit
+policy, with Windows selecting nearest and Vulkan retaining its existing
+truncating default. Native BC4-BC7, cubes, transparency and broader compressed
+sampling remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

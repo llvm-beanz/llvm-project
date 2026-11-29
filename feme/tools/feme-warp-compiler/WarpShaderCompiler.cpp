@@ -911,7 +911,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     auto Format = static_cast<feme::cpu::ResourceFormat>(Image.Format);
     if (Image.Data && feme::cpu::isBCFormat(Format)) {
       auto &Decoded = DecodedImages[I];
-      if (!feme::image::decodeBCImageForSampling(Image, Decoded)) {
+      if (!feme::image::decodeBCImageForSampling(
+              Image, Decoded, feme::image::BC3AlphaRounding::Nearest)) {
         llvm::errs() << "FeMe WARP dispatch: BC decode allocation failed\n";
         return OutOfMemory;
       }

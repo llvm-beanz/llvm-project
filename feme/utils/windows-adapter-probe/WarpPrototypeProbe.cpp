@@ -3124,11 +3124,18 @@ HRESULT exerciseTextureViews(
                     Dimension == TextureViewDimension::Texture2D;
   bool BC1 =
       Narrow == DXGI_FORMAT_BC1_UNORM || Narrow == DXGI_FORMAT_BC1_UNORM_SRGB;
-  if (BC1 && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
+  bool BC2 =
+      Narrow == DXGI_FORMAT_BC2_UNORM || Narrow == DXGI_FORMAT_BC2_UNORM_SRGB;
+  bool BC3 =
+      Narrow == DXGI_FORMAT_BC3_UNORM || Narrow == DXGI_FORMAT_BC3_UNORM_SRGB;
+  bool Compressed = BC1 || BC2 || BC3;
+  if (Compressed && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
     return report("Unsupported compressed sampler fixture dimension",
                   E_INVALIDARG);
   bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
-              Narrow == DXGI_FORMAT_BC1_UNORM_SRGB;
+              Narrow == DXGI_FORMAT_BC1_UNORM_SRGB ||
+              Narrow == DXGI_FORMAT_BC2_UNORM_SRGB ||
+              Narrow == DXGI_FORMAT_BC3_UNORM_SRGB;
   bool FloatSamples = Sampling && !Comparison && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -3242,7 +3249,7 @@ HRESULT exerciseTextureViews(
                                                  : 6;
   UINT Threads = Cube ? 8 : 4;
   UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
-  bool CheckTextureStorage = TextureUAV || BC1;
+  bool CheckTextureStorage = TextureUAV || Compressed;
   UINT OutputOffset = CheckTextureStorage ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
   std::vector<UINT> Seed(Words, 42);
@@ -3350,6 +3357,14 @@ HRESULT exerciseTextureViews(
     case DXGI_FORMAT_BC1_UNORM_SRGB:
       TextureDesc.Format = DXGI_FORMAT_BC1_TYPELESS;
       break;
+    case DXGI_FORMAT_BC2_UNORM:
+    case DXGI_FORMAT_BC2_UNORM_SRGB:
+      TextureDesc.Format = DXGI_FORMAT_BC2_TYPELESS;
+      break;
+    case DXGI_FORMAT_BC3_UNORM:
+    case DXGI_FORMAT_BC3_UNORM_SRGB:
+      TextureDesc.Format = DXGI_FORMAT_BC3_TYPELESS;
+      break;
     default:
       return report("Unsupported typeless texture format", E_INVALIDARG);
     }
@@ -3379,18 +3394,39 @@ HRESULT exerciseTextureViews(
       if (Typeless)
         Layout.Footprint.Format = Narrow;
       UINT Mip = Subresource % 2, Layer = Subresource / 2;
-      if (BC1) {
+      if (Compressed) {
         const unsigned char Low[] = {0x81, 0x00}, High[] = {0xef, 0x7b};
         const auto *Endpoint = (I + Mip + Layer) & 1 ? High : Low;
+        const unsigned BlockBytes = BC1 ? 8 : 16;
         for (UINT Y = 0; Y < Layout.Footprint.Height / 4; ++Y)
           for (UINT X = 0; X < Layout.Footprint.Width / 4; ++X) {
-            UINT64 Offset =
-                Layout.Offset + UINT64(Y) * Layout.Footprint.RowPitch + X * 8;
-            if (Offset > SeedOffset || 8 > SeedOffset - Offset)
+            UINT64 Offset = Layout.Offset +
+                            UINT64(Y) * Layout.Footprint.RowPitch +
+                            X * BlockBytes;
+            if (Offset > SeedOffset || BlockBytes > SeedOffset - Offset)
               return report("BC sampler block overlaps output seed", E_FAIL);
-            unsigned char Block[] = {Endpoint[0], Endpoint[1], 0xff, 0xff,
-                                     0x44,        0xee,        0x44, 0xee};
-            std::memcpy(Data.data() + Offset, Block, sizeof(Block));
+            unsigned char Block[16]{};
+            unsigned ColorOffset = BC1 ? 0 : 8;
+            const unsigned char Color[] = {
+                Endpoint[0], Endpoint[1], 0xff, 0xff, 0x44, 0xee, 0x44, 0xee};
+            std::memcpy(Block + ColorOffset, Color, sizeof(Color));
+            if (BC2) {
+              const unsigned char Alpha[] = {0x51, 0x51, 0xfa, 0xfa,
+                                             0x51, 0x51, 0xfa, 0xfa};
+              std::memcpy(Block, Alpha, sizeof(Alpha));
+            } else if (BC3) {
+              bool Seven = ((I + Mip + Layer) & 1) == 0;
+              Block[0] = Seven ? 255 : 1;
+              Block[1] = Seven ? 0 : 3;
+              for (UINT Pixel = 0; Pixel < 16; ++Pixel)
+                for (UINT Bit = 0; Bit < 3; ++Bit) {
+                  UINT BitOffset = 16 + Pixel * 3 + Bit;
+                  UINT Code = Seven ? (Pixel & 1 ? 7 : 6) : (Pixel & 1 ? 5 : 3);
+                  Block[BitOffset / 8] |= static_cast<unsigned char>(
+                      ((Code >> Bit) & 1) << (BitOffset % 8));
+                }
+            }
+            std::memcpy(Data.data() + Offset, Block, BlockBytes);
           }
         continue;
       }
@@ -3674,7 +3710,7 @@ HRESULT exerciseTextureViews(
         if (FloatSamples)
           for (auto &Color : Sampler.BorderColor)
             Color /= 8;
-        if (FloatSamples && (Half || BC1)) {
+        if (FloatSamples && (Half || Compressed)) {
           constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
           std::copy(HalfBorder.begin(), HalfBorder.end(), Sampler.BorderColor);
         }
@@ -3996,12 +4032,16 @@ HRESULT exerciseTextureViews(
         constexpr std::array<double, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C) {
           auto Decode = [&](UINT Texel) {
-            if (BC1) {
-              if (C == 3)
-                return 1.0;
+            if (Compressed) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
               bool High = (Index + 1 + PhysicalSlice) & 1;
+              if (C == 3)
+                return BC1   ? 1.0
+                       : BC2 ? (X & 1 ? 5.0 : 1.0) / 15
+                             : (High ? (X & 1 ? 3.0 : 2.0)
+                                     : (X & 1 ? 36.0 : 73.0)) /
+                                   255;
               const UINT LowEndpoint[] = {0, 16, 8};
               const UINT HighEndpoint[] = {123, 125, 123};
               double Encoded = X & 1  ? 1.0
@@ -4037,7 +4077,7 @@ HRESULT exerciseTextureViews(
             LinearBorder = C == 3 ? 1.0 : 0.0;
           else if (Narrow == DXGI_FORMAT_R8G8B8A8_UNORM)
             LinearBorder = std::nearbyint(LinearBorder * 255) / 255;
-          else if ((Half || BC1) && !StaticSampling) {
+          else if ((Half || Compressed) && !StaticSampling) {
             constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
             LinearBorder = HalfBorder[C];
           }
@@ -5948,6 +5988,14 @@ int wmain(int Argc, wchar_t **Argv) {
       NarrowFormat = DXGI_FORMAT_BC1_UNORM;
     if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc1-srgb"))
       NarrowFormat = DXGI_FORMAT_BC1_UNORM_SRGB;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc2"))
+      NarrowFormat = DXGI_FORMAT_BC2_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc2-srgb"))
+      NarrowFormat = DXGI_FORMAT_BC2_UNORM_SRGB;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc3"))
+      NarrowFormat = DXGI_FORMAT_BC3_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc3-srgb"))
+      NarrowFormat = DXGI_FORMAT_BC3_UNORM_SRGB;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
@@ -5961,7 +6009,11 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM &&
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
         NarrowFormat != DXGI_FORMAT_BC1_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC1_UNORM_SRGB) {
+        NarrowFormat != DXGI_FORMAT_BC1_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC2_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC2_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC3_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC3_UNORM_SRGB) {
       report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
@@ -6873,7 +6925,11 @@ int wmain(int Argc, wchar_t **Argv) {
           2 * TextureSubresources + 1 +
           (TextureAtomics ? 4 * TextureSubresources + 2
            : TextureUAVViews || NarrowFormat == DXGI_FORMAT_BC1_UNORM ||
-                   NarrowFormat == DXGI_FORMAT_BC1_UNORM_SRGB
+                   NarrowFormat == DXGI_FORMAT_BC1_UNORM_SRGB ||
+                   NarrowFormat == DXGI_FORMAT_BC2_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC2_UNORM_SRGB ||
+                   NarrowFormat == DXGI_FORMAT_BC3_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC3_UNORM_SRGB
                ? 2 * TextureSubresources + 1
                : 1) *
               (OrderedTextureViews ? 1 : 3);

@@ -57,7 +57,8 @@ feme::image::bcSamplingTarget(ResourceFormat Format) {
 }
 
 void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
-                                uint8_t *Output) {
+                                uint8_t *Output,
+                                BC3AlphaRounding AlphaRounding) {
   switch (Format) {
   case ResourceFormat::BC1_RGB_UNORM:
   case ResourceFormat::BC1_RGB_SRGB:
@@ -73,7 +74,7 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
     return;
   case ResourceFormat::BC3_UNORM:
   case ResourceFormat::BC3_SRGB:
-    decodeBC3Block(Block, Output);
+    decodeBC3Block(Block, Output, AlphaRounding);
     return;
   case ResourceFormat::BC7_UNORM:
   case ResourceFormat::BC7_SRGB:
@@ -110,7 +111,8 @@ void feme::image::decodeBCBlock(ResourceFormat Format, const uint8_t *Block,
 }
 
 bool feme::image::decodeBCImageForSampling(const FemeImageDescriptor &Image,
-                                           DecodedBCImage &Result) {
+                                           DecodedBCImage &Result,
+                                           BC3AlphaRounding AlphaRounding) {
   auto Format = static_cast<ResourceFormat>(Image.Format);
   assert(isBCFormat(Format) && Image.Data && Image.MipLayouts &&
          Image.MipLayoutCount == Image.MipLevels);
@@ -142,7 +144,7 @@ bool feme::image::decodeBCImageForSampling(const FemeImageDescriptor &Image,
                               Source.Offset + uint64_t(S) * Source.SlicePitch +
                               uint64_t(Y / 4) * Source.RowPitch +
                               uint64_t(X / 4) * UnitBytes;
-          decodeBCBlock(Format, Input, Block.data());
+          decodeBCBlock(Format, Input, Block.data(), AlphaRounding);
           uint32_t CopyWidth = std::min(4u, Width - X);
           uint32_t CopyHeight = std::min(4u, Height - Y);
           for (uint32_t Row = 0; Row < CopyHeight; ++Row)
