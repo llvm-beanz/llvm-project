@@ -459,7 +459,10 @@ int main(int Argc, char **Argv) {
                      : "native grouped dispatch and concurrent PSOs FAIL");
     return Passed ? 0 : 1;
   }
-  bool Reject = Argc == 3 && std::strcmp(Argv[2], "--dxil") != 0;
+  bool CompileOnly =
+      Argc == 3 && std::strcmp(Argv[2], "--dxil-compile-only") == 0;
+  bool Reject =
+      Argc == 3 && std::strcmp(Argv[2], "--dxil") != 0 && !CompileOnly;
   if (Reject) {
     if (std::strcmp(Argv[2], "--bad-length") == 0 ||
         std::strcmp(Argv[2], "--dxil-bad-length") == 0)
@@ -513,7 +516,7 @@ int main(int Argc, char **Argv) {
         return 1;
     }
     FeMeWarpDestroyCompiledShader(Compiled);
-    if (DXIL && Info.Stage == 5) {
+    if (DXIL && Info.Stage == 5 && !CompileOnly) {
       FeMeWarpDispatchDesc Dispatch;
       Dispatch.GroupCount[0] = 2;
       Dispatch.GroupCount[1] = 3;

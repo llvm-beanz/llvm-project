@@ -840,6 +840,41 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native indirect inline-constant ranges
+
+Native signatures admit packed CONSTANT arguments followed by DISPATCH, with
+up to 64 constant actions, owned/matching root identity, ALL-visible constant
+parameters, checked partial spans and sufficient padded stride. Signatures
+copy the action layout rather than retaining caller descriptors. Recording
+captures inherited values and resets only modified DWORDs afterward. Each
+submitted indirect command updates submission-local constants from live argument
+storage, leaving recorded snapshots and unmodified inherited values intact.
+
+Four original-DXIL owned/reference normal/held controls update two partial root
+ranges before dispatch. Padded command strides retain tightly packed fields;
+execution-time counts select three, one and zero commands, including a zero-group
+entry. An independent direct dispatch proves modified ranges reset to zero while
+other DWORDs survive. Descriptor/value arrays are overwritten after API calls,
+source data changes only after recording and on each replay, complete output
+guards and unchanged uploads are checked, and owned held execution releases
+signature/root/pipeline handles before completion. Reference retains its code
+objects through completion.
+
+Compiler DDI fixtures additionally check valid partial signatures, foreign and
+mismatched roots, zero counts, parameter/span/offset overflow, missing roots and
+short strides. The new original-DXIL compile/release fixture uses compile-only
+mode because its required resources are supplied by the native execution probes,
+not by the resource-free compiler lifecycle fixture.
+
+Validation: focused compiler fixtures **4/4**, native indirect controls **4/4**,
+full FeMe **4439** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, and complete stock-runtime/coexistence **801/801**, with confirmed
+FeMe CPU Vulkan Device/vendor0x10000.
+Inventory **v53** verifies **765** unique registered required OS gates and **21**
+native fixtures, bridge **9** / artifact **14**, product FL null.
+Indirect root descriptors, graphics signatures
+and the remaining W2 contracts stay open.
+
 #### Native atomic buffer copies and dependent ranged barriers
 
 The pinned command-list table's atomic-copy member uses

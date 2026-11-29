@@ -2354,6 +2354,316 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   return S_OK;
 }
 
+HRESULT exerciseIndirectConstants(ID3D12Device *Device,
+                                  D3D12_SHADER_BYTECODE Shader, bool Ordered,
+                                  bool Reference) {
+  D3D12_ROOT_PARAMETER1 Parameters[3]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[0].Descriptor.ShaderRegister = 3;
+  Parameters[1].ParameterType = Parameters[2].ParameterType =
+      D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[1].Constants = {3, 0, 4};
+  Parameters[2].Constants = {3, 7, 2};
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+  RootDesc.Desc_1_1.NumParameters = ARRAYSIZE(Parameters);
+  RootDesc.Desc_1_1.pParameters = Parameters;
+  ComPtr<ID3DBlob> Blob, Errors;
+  HRESULT Result =
+      report("Serialize indirect constant root",
+             D3D12SerializeVersionedRootSignature(&RootDesc, &Blob, &Errors));
+  if (FAILED(Result)) {
+    if (Errors)
+      std::fprintf(stderr, "%s\n",
+                   static_cast<const char *>(Errors->GetBufferPointer()));
+    return Result;
+  }
+  ComPtr<ID3D12RootSignature> Root;
+  Result = report("Create indirect constant root",
+                  Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                              Blob->GetBufferSize(),
+                                              IID_PPV_ARGS(&Root)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+  PipelineDesc.pRootSignature = Root.Get();
+  PipelineDesc.CS = Shader;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  Result = report("Create indirect constant pipeline",
+                  Device->CreateComputePipelineState(&PipelineDesc,
+                                                     IID_PPV_ARGS(&Pipeline)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 256, ArgumentBytes = 128, UploadBytes = 512,
+                 ArgumentUploadOffset = 256, ArgumentOffset = 16,
+                 ArgumentStride = 32, WordBytes = sizeof(UINT32);
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  auto CreateBuffer =
+      [&](D3D12_HEAP_TYPE Type, UINT Size, D3D12_RESOURCE_STATES State,
+          D3D12_RESOURCE_FLAGS Flags, ComPtr<ID3D12Resource> &Resource) {
+        Heap.Type = Type;
+        Desc.Width = Size;
+        Desc.Flags = Flags;
+        return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                               &Desc, State, nullptr,
+                                               IID_PPV_ARGS(&Resource));
+      };
+  ComPtr<ID3D12Resource> Upload, Arguments, Output, Readback;
+  Result = report("Create indirect constant upload",
+                  CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, UploadBytes,
+                               D3D12_RESOURCE_STATE_GENERIC_READ,
+                               D3D12_RESOURCE_FLAG_NONE, Upload));
+  if (SUCCEEDED(Result))
+    Result = report("Create indirect constant arguments",
+                    CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, ArgumentBytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST,
+                                 D3D12_RESOURCE_FLAG_NONE, Arguments));
+  if (SUCCEEDED(Result))
+    Result = report("Create indirect constant output",
+                    CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST,
+                                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                 Output));
+  if (SUCCEEDED(Result))
+    Result = report("Create indirect constant readback",
+                    CreateBuffer(D3D12_HEAP_TYPE_READBACK, Bytes,
+                                 D3D12_RESOURCE_STATE_COPY_DEST,
+                                 D3D12_RESOURCE_FLAG_NONE, Readback));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  Result = report("Create indirect constant queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result = report("Create indirect constant allocator",
+                    Device->CreateCommandAllocator(QueueDesc.Type,
+                                                   IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create indirect constant list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         Pipeline.Get(), IID_PPV_ARGS(&List)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report(
+      "Create indirect constant completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (Ordered && SUCCEEDED(Result))
+    Result = report(
+        "Create indirect constant gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  D3D12_RANGE NoRead{}, Full{0, Bytes}, UploadRange{0, UploadBytes};
+  std::array<UINT32, UploadBytes / sizeof(UINT32)> Seed{};
+  std::array<UINT32, Bytes / sizeof(UINT32)> Expected{};
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      if (Iteration > 1) {
+        HRESULT Status =
+            report("Reset indirect constant allocator", Allocator->Reset());
+        if (SUCCEEDED(Status))
+          Status = report("Reset indirect constant list",
+                          List->Reset(Allocator.Get(), Pipeline.Get()));
+        if (FAILED(Status))
+          return Status;
+        Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_COPY_DEST);
+        Transition(Arguments.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                   D3D12_RESOURCE_STATE_COPY_DEST);
+      }
+      D3D12_INDIRECT_ARGUMENT_DESC Descriptors[3]{};
+      Descriptors[0].Type = Descriptors[1].Type =
+          D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+      Descriptors[0].Constant = {1, 1, 2};
+      Descriptors[1].Constant = {2, 1, 1};
+      Descriptors[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+      D3D12_COMMAND_SIGNATURE_DESC SignatureDesc{};
+      SignatureDesc.ByteStride = ArgumentStride;
+      SignatureDesc.NumArgumentDescs = ARRAYSIZE(Descriptors);
+      SignatureDesc.pArgumentDescs = Descriptors;
+      ComPtr<ID3D12CommandSignature> Signature;
+      HRESULT Status =
+          report("Create indirect constant signature",
+                 Device->CreateCommandSignature(&SignatureDesc, Root.Get(),
+                                                IID_PPV_ARGS(&Signature)));
+      if (FAILED(Status))
+        return Status;
+      for (auto &Descriptor : Descriptors)
+        Descriptor = {};
+      List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), 0, Bytes);
+      List->CopyBufferRegion(Arguments.Get(), 0, Upload.Get(),
+                             ArgumentUploadOffset, ArgumentBytes);
+      Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      Transition(Arguments.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                 D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+      List->SetComputeRootSignature(Root.Get());
+      List->SetComputeRootUnorderedAccessView(0,
+                                              Output->GetGPUVirtualAddress());
+      UINT ValuesA[] = {7 + Iteration, 999, 888, 11};
+      UINT ValuesB[] = {13, 777};
+      List->SetComputeRoot32BitConstants(1, ARRAYSIZE(ValuesA), ValuesA, 0);
+      List->SetComputeRoot32BitConstants(2, ARRAYSIZE(ValuesB), ValuesB, 0);
+      ValuesA[0] = ValuesB[0] = 0xefefefef;
+      List->ExecuteIndirect(Signature.Get(), 3, Arguments.Get(), ArgumentOffset,
+                            Arguments.Get(), 4);
+      List->Dispatch(1, 1, 1);
+      Transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COPY_SOURCE);
+      List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, Bytes);
+      Status = report("Close indirect constant list", List->Close());
+      if (FAILED(Status))
+        return Status;
+      Seed.fill(0xcdcdcdcd);
+      UINT Count = Iteration == 1 ? 3 : Iteration == 2 ? 1 : 0;
+      Seed[ArgumentUploadOffset / sizeof(UINT32) + 1] = Count;
+      for (UINT I = 0; I < 3; ++I) {
+        UINT Base =
+            (ArgumentUploadOffset + ArgumentOffset + I * ArgumentStride) /
+            WordBytes;
+        Seed[Base] = I == 0 ? 8 : I == 1 ? 16 : 40;
+        Seed[Base + 1] = 101 + I * 100 + Iteration * 10;
+        Seed[Base + 2] = 151 + I * 100 + Iteration * 20;
+        Seed[Base + 3] = I == 0 ? 1 : I == 1 ? 2 : 0;
+        Seed[Base + 4] = Seed[Base + 5] = 1;
+      }
+      Expected.fill(0xcdcdcdcd);
+      UINT Inherited = (7 + Iteration) * 13 + 11 * 23 + 13 * 29;
+      for (UINT I = 0; I < 4; ++I)
+        Expected[I] = Inherited + I;
+      for (UINT Command = 0; Command < std::min(Count, 2u); ++Command) {
+        UINT Base = Command == 0 ? 8 : 16;
+        UINT Value = Inherited + (101 + Command * 100 + Iteration * 10) * 19 +
+                     (151 + Command * 100 + Iteration * 20) * 31;
+        for (UINT I = 0; I < 4 * (Command + 1); ++I)
+          Expected[Base + I] = Value + I;
+      }
+      void *Memory = nullptr;
+      Status = report("Map fresh indirect constant source",
+                      Upload->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      bool Valid = Memory != nullptr;
+      if (Memory)
+        std::memcpy(Memory, Seed.data(), UploadBytes);
+      Upload->Unmap(0, &UploadRange);
+      if (!Valid)
+        return report("Missing indirect constant source mapping", E_FAIL);
+      Status = report("Seed indirect constant guards",
+                      Readback->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory != nullptr;
+      if (Memory)
+        std::memset(Memory, 0xcd, Bytes);
+      Readback->Unmap(0, &Full);
+      if (!Valid)
+        return report("Missing indirect constant guard mapping", E_FAIL);
+      if (Ordered) {
+        Status =
+            report("Hold indirect constant queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      Status = report("Signal indirect constant completion",
+                      Queue->Signal(Completion.Get(), Iteration));
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = Iteration;
+      if (Ordered) {
+        Status = report("Map held indirect constant output",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Expected.size(); ++I)
+            Valid &= static_cast<const UINT32 *>(Memory)[I] == 0xcdcdcdcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Indirect constants ran before their gate", E_FAIL);
+        List.Reset();
+        Allocator.Reset();
+        if (!Reference) {
+          Signature.Reset();
+          Pipeline.Reset();
+          Root.Reset();
+        }
+        Status = report("Release indirect constant gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      PendingCompletion = 0;
+      Status = report("Map indirect constant results",
+                      Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Indirect constants, root reset or byte guards mismatch",
+                      E_FAIL);
+      Status = report("Check unchanged indirect constant source",
+                      Upload->Map(0, &UploadRange, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Seed.data(), UploadBytes) == 0;
+      Upload->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Indirect constants changed source storage", E_FAIL);
+    }
+    return report("Indirect constant removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup =
+        report("Release failed indirect constant gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Completion.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  std::printf("Indirect constant ranges, signature snapshots, live arguments, "
+              "zero/count limits, inherited values, root reset, byte guards "
+              "and held lifetime PASS (held=%u)\n",
+              Ordered);
+  return S_OK;
+}
+
 HRESULT exerciseAtomicCopies(ID3D12Device *Device, D3D12_COMMAND_LIST_TYPE Type,
                              bool Ordered) {
   ComPtr<ID3D12CommandQueue> Queue;
@@ -5378,6 +5688,16 @@ int wmain(int Argc, wchar_t **Argv) {
       AtomicCopies && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool OrderedAtomicCopies =
       AtomicCopies && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool IndirectConstants =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--indirect-constants") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-indirect-constants") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-indirect-constants") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-indirect-constants") == 0);
+  bool ReferenceIndirectConstants =
+      IndirectConstants && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool OrderedIndirectConstants =
+      IndirectConstants && std::wcsstr(Argv[1], L"ordered") != nullptr;
   D3D12_COMMAND_LIST_TYPE AtomicType =
       AtomicCopies && std::wcscmp(Argv[2], L"copy") == 0
           ? D3D12_COMMAND_LIST_TYPE_COPY
@@ -5506,9 +5826,9 @@ int wmain(int Argc, wchar_t **Argv) {
       RecordCounters && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool Reference = ReferenceRecordCounters || ReferenceStatistics ||
                    ReferenceImmediateWrites || ReferenceAtomicCopies ||
-                   ReferenceTimestampQueries || ReferenceViews ||
-                   ReferenceTables || ReferenceConstants || ReferenceCBV ||
-                   ReferenceIndirect || ReferencePredication ||
+                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
+                   ReferenceViews || ReferenceTables || ReferenceConstants ||
+                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
                    ReferenceBufferCommands || ReferencePlacedBuffers ||
                    ReferenceFootprints || ReferenceTextureViews ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
@@ -5534,7 +5854,7 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
-      !PipelineStatistics && !RecordCounters) {
+      !IndirectConstants && !PipelineStatistics && !RecordCounters) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -5569,6 +5889,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]immediate-writes "
         "direct|bundle|compute|copy|"
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
+        "--[reference-][ordered-]indirect-constants FILE|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
         "--indirect-commands|--reference-indirect-commands|"
@@ -5638,7 +5959,7 @@ int wmain(int Argc, wchar_t **Argv) {
             Coexistence.Shader->GetBufferSize()};
   }
 #endif
-  if (DXILCommands || DXILBufferCommands || TextureViews) {
+  if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants) {
     FILE *Input = nullptr;
     if (_wfopen_s(&Input, Argv[2], L"rb") || !Input) {
       report("Open original DXC shader", E_FAIL);
@@ -5758,7 +6079,10 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && AtomicCopies)
     Result =
         exerciseAtomicCopies(Device.Get(), AtomicType, OrderedAtomicCopies);
-  if (SUCCEEDED(Result) && (Commands || TextureViews))
+  if (SUCCEEDED(Result) && IndirectConstants)
+    Result = exerciseIndirectConstants(Device.Get(), DXIL,
+                                       OrderedIndirectConstants, Reference);
+  if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && TextureViews)
@@ -5876,10 +6200,11 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = BufferCommands || RecordCounters ? 4
-                             : Commands || TextureViews || PipelineStatistics
-                                 ? 3
-                                 : 2;
+      UINT ExpectedShaders =
+          BufferCommands || RecordCounters ? 4
+          : Commands || TextureViews || PipelineStatistics || IndirectConstants
+              ? 3
+              : 2;
       ValidOwned &=
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
@@ -5942,7 +6267,7 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
       UINT ExpectedHeaps =
-          AtomicCopies                                                  ? 5
+          AtomicCopies || IndirectConstants                             ? 5
           : RecordCounters                                              ? 6
           : PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
           : TimestampQueries                                            ? 3
@@ -5957,8 +6282,8 @@ int wmain(int Argc, wchar_t **Argv) {
           Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
           Data.Maps > 0 && Data.Maps == Data.Unmaps &&
           Data.MakeResidentCallbacks ==
-              (AtomicCopies     ? 6u
-               : RecordCounters ? 7u
+              (AtomicCopies || IndirectConstants ? 6u
+               : RecordCounters                  ? 7u
                : PredicateSnapshots || ImmediateWrites || PipelineStatistics
                    ? 5u
                : TimestampQueries               ? 4u
@@ -5974,7 +6299,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
         TimestampQueries || ImmediateWrites || AtomicCopies ||
-        PipelineStatistics || RecordCounters) {
+        IndirectConstants || PipelineStatistics || RecordCounters) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -6008,17 +6333,19 @@ int wmain(int Argc, wchar_t **Argv) {
           (OrderedImmediateWrites ? 1u : 3u);
       ValidOwned &=
           Audit &&
-          Dispatches == (RecordCounters ? (OrderedRecordCounters ? 2u : 6u)
-                         : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
-                         : TimestampQueries || ImmediateWrites || AtomicCopies
-                             ? 0u
-                         : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
-                         : Predication    ? 11u
-                         : Indirect       ? 10u
-                         : BufferCommands ? 9u
-                         : PlacedBuffers || Footprints ? 0u
-                                                       : 6u) &&
-          Copies == (AtomicCopies         ? (OrderedAtomicCopies ? 11u : 33u)
+          Dispatches ==
+              (IndirectConstants    ? (OrderedIndirectConstants ? 4u : 7u)
+               : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
+               : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
+               : TimestampQueries || ImmediateWrites || AtomicCopies ? 0u
+               : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
+               : Predication                 ? 11u
+               : Indirect                    ? 10u
+               : BufferCommands              ? 9u
+               : PlacedBuffers || Footprints ? 0u
+                                             : 6u) &&
+          Copies == (IndirectConstants    ? (OrderedIndirectConstants ? 3u : 9u)
+                     : AtomicCopies       ? (OrderedAtomicCopies ? 11u : 33u)
                      : RecordCounters     ? (OrderedRecordCounters ? 6u : 18u)
                      : PipelineStatistics ? (OrderedStatistics ? 2u : 6u)
                      : ImmediateWrites    ? ImmediateCopiesExpected

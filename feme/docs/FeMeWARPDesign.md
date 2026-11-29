@@ -17,7 +17,7 @@ KMD-backed buffers, typed queues/lists, asynchronous kernel-ordered compute
 and copies, monitored fences, completed readback and pending teardown.
 The W1 v1 inventory records the completed internal headless subset. W2 now
 adds owned placed buffers, bounded aliases, whole-buffer alias barriers,
-decreasing monitored fences, dispatch-only indirect commands and multiple
+decreasing monitored fences, indirect dispatch with partial inline constants and multiple
 root CBVs, inline constants, finite CBV/raw/structured descriptor tables and
 R32_UINT/R32_SINT/R32_FLOAT typed buffer views, two/four-component R32 SRVs
 and buffer-command predication, plus checked structured-UAV counters and bounded
@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v52
+implementation log and v53
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -2039,6 +2039,20 @@ guards, high bits, fresh post-recording source seeds, unchanged uploads,
 direct/compute predication and held list/allocator lifetimes pass. Copy lists
 omit unsupported predication. This does not advertise 64-bit shader atomics
 or establish general contention/conformance.
+
+Native command signatures additionally admit up to 64 packed inline-constant
+arguments followed by DISPATCH. The signature's owned root, ALL-visible constant
+parameter indices/spans and padded stride validate before acquisition. The
+signature copies its action layout; ExecuteIndirect requires the matching root
+identity and captures the layout and inherited bindings without retaining caller
+descriptors. Submission-local constant storage supplies each command's packed
+updates without mutating the recorded snapshot. After recording, only the
+modified constant ranges reset to zero, including a zero execution count; other
+DWORDs and bindings remain inherited. Four original-DXIL owned/reference controls
+check two partially modified roots, tight fields with padded stride, fresh
+execution-time arguments, count limits and zero groups, an independent direct
+post-indirect reset oracle, every guard byte, replay and held signature/code
+lifetime. Indirect root descriptors and graphics signatures remain unsupported.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

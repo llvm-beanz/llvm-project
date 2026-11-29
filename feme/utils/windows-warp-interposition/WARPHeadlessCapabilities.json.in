@@ -61,7 +61,7 @@
   "barrier_scope": ["buffer transition", "buffer UAV", "0022 ranged cache barriers with ordinary, aliasing and atomic-copy qualifiers and checked finite logical buffer and selected row-major texture subresource ranges", "physical slice pitch includes default native 512-byte alignment and selected 3D mip depth; array subresources retain individual layer extents", "adapter-dependent texture layouts require the full-range marker", "null ranged resources use conservative global fences; nonempty ranges required", "acquire/release halves use unpredicated full CPU fences; simultaneous halves and unknown flags rejected"],
   "atomic_copy_scope": ["published pfnAtomicCopyBufferRegion callback for naturally aligned four/eight-byte primary buffer elements", "checked logical source/destination bounds and ownership at recording, live storage checked at execution", "Windows interlocked atomic load/exchange and dependent ranged cache fences order preceding payload updates before primary publication", "owned/reference direct/compute/copy UINT and UINT64 execution with two dependent resource ranges and zero dependencies", "repeated destinations, last-element and complete byte guards, unchanged uploads, fresh execution-time source replay and held list/allocator lifetime", "direct/compute suppression; copy lists omit unsupported predication", "no 64-bit shader atomic capability is inferred"],
   "split_transition_scope": ["BEGIN_ONLY/END_ONLY transitions retain checked resource/subresource ownership and execute conservative full CPU fences", "simultaneous begin/end flags rejected", "owned/reference split texture upload transitions, live selected views, guards, nulls, replay and held recording lifetime", "no layout conversion or asynchronous transition optimization; complete state/validation/barrier matrix remains open"],
-  "indirect_scope": ["dispatch-only signatures", "four-byte-aligned padded strides", "execution-time arguments and optional clamped count"],
+  "indirect_scope": ["dispatch signatures with inherited bindings or preceding finite inline-constant ranges", "signature/root identity, visible constant parameter ranges and packed argument extents checked", "four-byte-aligned padded strides", "execution-time arguments and optional clamped count", "per-command submission-local constants preserve unmodified inherited DWORDs", "only modified constant ranges reset to zero after indirect recording, including zero count", "owned/reference original-DXIL multiple partial root ranges, caller descriptor snapshots, count/zero-dispatch cases, direct post-indirect reset oracle, complete guards, fresh source replay and held code/signature lifetime", "indirect root descriptors and graphics signatures remain unsupported"],
   "synchronization": "runtime monitored fences and per-queue kernel Ready/Done gates",
   "copy_queue_timestamp_queries_supported": true,
   "timestamp_scope": ["native timestamp and COPY_QUEUE_TIMESTAMP heap ownership and typed CPU-metadata residency", "execution-time QPC EndQuery and checked initialized-slot resolves", "retained result storage independent of runtime private heap/list memory", "direct/compute/copy queue frequency and clock calibration through the unchanged WARP KMD", "owned/reference same-queue partial ranges, ordering, replay, guards and unchanged uploads", "owned queries and resolves remain unpredicated as required by the public contract", "copy controls omit unsupported public copy-list predication", "owned held controls release the query heap before completion; reference controls retain it", "other query classes, cross-queue resolves and general synchronization remain open"],
@@ -94,6 +94,8 @@
     "ID3D12GraphicsCommandList1::AtomicCopyBufferUINT",
     "ID3D12GraphicsCommandList1::AtomicCopyBufferUINT64",
     "D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001",
+    "D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT",
+    "D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT",
     "D3D12_DISPATCH_ARGUMENTS",
     "D3D12_PREDICATION_OP",
     "D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP",
@@ -115,6 +117,7 @@
     "Tools/warp-compiler-vertex.dxasm",
     "Tools/warp-compiler-dispatch.dxasm",
     "Tools/warp-compiler-dxil.hlsl",
+    "Tools/warp-compiler-indirect-constants.hlsl",
     "Tools/warp-compiler-images.hlsl",
     "Tools/warp-compiler-image-atomics.hlsl",
     "Tools/warp-compiler-root-compatibility.hlsl",
@@ -134,6 +137,7 @@
   ],
   "os_required_gates": [
 @FEME_WARP_ATOMIC_COPY_GATES@
+@FEME_WARP_INDIRECT_CONSTANT_GATES@
 @FEME_WARP_COMPARISON_SAMPLER_GATES@    "os-routed-warp-compiler-owned-full-wide-texture-views",
     "os-routed-warp-compiler-owned-ordered-full-wide-texture-views",
     "os-routed-warp-compiler-reference-full-wide-texture-views",

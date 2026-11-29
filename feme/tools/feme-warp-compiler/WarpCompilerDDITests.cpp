@@ -1159,6 +1159,54 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Good &= LastError == E_INVALIDARG;
     LastError = S_OK;
     Lists.pfnSetComputeRootSignature(List, Root);
+    D3D12DDI_INDIRECT_ARGUMENT_DESC ConstantArguments[2]{};
+    ConstantArguments[0].Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    ConstantArguments[0].Constant = {0, 3, 2};
+    ConstantArguments[1].Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 ConstantSignatureArgs{};
+    ConstantSignatureArgs.NodeMask = 1;
+    ConstantSignatureArgs.ByteStride = 24;
+    ConstantSignatureArgs.NumArgumentDescs = 2;
+    ConstantSignatureArgs.pArgumentDescs = ConstantArguments;
+    ConstantSignatureArgs.hRootSignature = ConstantRoot;
+    SIZE_T ConstantSignatureSize =
+        Core.pfnCalcPrivateCommandSignatureSize(Device, &ConstantSignatureArgs);
+    Good &= ConstantSignatureSize && LastError == S_OK;
+    Storage ConstantSignatureStorage(ConstantSignatureSize);
+    D3D12DDI_HCOMMANDSIGNATURE ConstantSignature{
+        ConstantSignatureStorage.data()};
+    Good &= Core.pfnCreateCommandSignature(Device, &ConstantSignatureArgs,
+                                           ConstantSignature) == S_OK;
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(OtherDevice,
+                                                     &ConstantSignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Lists.pfnExecuteIndirect(List, ConstantSignature, 0, {}, {});
+    Good &= LastError == E_INVALIDARG;
+    LastError = S_OK;
+    Core.pfnDestroyCommandSignature(Device, ConstantSignature);
+    for (auto Constant : {decltype(ConstantArguments[0].Constant){0, 0, 0},
+                          {1, 0, 1},
+                          {0, 4, 2},
+                          {0, std::numeric_limits<UINT>::max(), 1}}) {
+      ConstantArguments[0].Constant = Constant;
+      Good &= !Core.pfnCalcPrivateCommandSignatureSize(
+                  Device, &ConstantSignatureArgs) &&
+              LastError == E_INVALIDARG;
+      LastError = S_OK;
+    }
+    ConstantArguments[0].Constant = {0, 3, 2};
+    ConstantSignatureArgs.ByteStride = 16;
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                     &ConstantSignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
+    ConstantSignatureArgs.ByteStride = 24;
+    ConstantSignatureArgs.hRootSignature = {};
+    Good &= !Core.pfnCalcPrivateCommandSignatureSize(Device,
+                                                     &ConstantSignatureArgs) &&
+            LastError == E_INVALIDARG;
+    LastError = S_OK;
     Core.pfnDestroyRootSignature(Device, ConstantRoot);
     D3D12DDI_INDIRECT_ARGUMENT_DESC IndirectArgument{};
     IndirectArgument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;

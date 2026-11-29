@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 52)
+  set(FEME_WARP_PROFILE_VERSION 53)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -901,6 +901,29 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/owned-cbv-compute.dxil")
     set(WARP_DXIL_CONSTANT_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-constant-compute.dxil")
+    set(WARP_DXIL_INDIRECT_CONSTANT_FIXTURE
+      "${WARP_COMPILER_OUTPUT_DIR}/owned-indirect-constant-compute.dxil")
+    add_custom_command(OUTPUT "${WARP_DXIL_INDIRECT_CONSTANT_FIXTURE}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+      COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+        -Fo "${WARP_DXIL_INDIRECT_CONSTANT_FIXTURE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-indirect-constants.hlsl"
+      DEPENDS ../../test/Tools/warp-compiler-indirect-constants.hlsl
+      VERBATIM)
+    add_custom_target(warp-indirect-constant-fixture
+      DEPENDS "${WARP_DXIL_INDIRECT_CONSTANT_FIXTURE}")
+    add_dependencies(warp-compiler-harness warp-indirect-constant-fixture)
+    foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
+      set(gate_mode "owned-${mode}")
+      if(mode MATCHES "^reference")
+        set(gate_mode "${mode}")
+      endif()
+      set(gate "os-routed-warp-compiler-${gate_mode}indirect-constants")
+      feme_add_probe_test(NAME "${gate}"
+        COMMAND warp-compiler-harness "--${mode}indirect-constants"
+          "${WARP_DXIL_INDIRECT_CONSTANT_FIXTURE}")
+      string(APPEND FEME_WARP_INDIRECT_CONSTANT_GATES "    \"${gate}\",\n")
+    endforeach()
     set(WARP_DXIL_VIEW_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-view-compute.dxil")
     set(WARP_DXIL_STRUCTURED_VIEW_FIXTURE

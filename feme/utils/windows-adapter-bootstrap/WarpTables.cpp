@@ -1726,6 +1726,7 @@ struct DispatchBindings {
   std::array<FeMeWarpBufferBinding, FeMeWarpMaxBindingCount> Buffers{};
   std::array<FeMeWarpImageBinding, FeMeWarpMaxBindingCount> Images{};
   std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
+  std::array<UINT, MaxRootDwords> RootConstants{};
   std::array<std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>,
              FeMeWarpMaxBindingCount>
       ImageLayouts{};
@@ -1735,6 +1736,19 @@ struct DispatchBindings {
     Dispatch.Images = Images.data();
     Dispatch.Samplers = Samplers.data();
   }
+};
+
+struct IndirectConstantArgument {
+  UINT SourceOffset = 0;
+  UINT ConstantOffset = 0;
+  UINT ConstantCount = 0;
+};
+
+struct IndirectDispatchLayout {
+  const void *RootIdentity = nullptr;
+  UINT DispatchOffset = 0;
+  UINT ConstantArgumentCount = 0;
+  std::array<IndirectConstantArgument, MaxRootParameters> Constants{};
 };
 
 struct RecordedCommand {
@@ -1777,6 +1791,7 @@ struct RecordedCommand {
   D3D12DDIARG_BUFFER_PLACEMENT CountBuffer{};
   UINT MaxCommandCount = 0;
   UINT ByteStride = 0;
+  IndirectDispatchLayout IndirectLayout{};
   PredicationState Predicate{};
   QueryData *Queries = nullptr;
   UINT FirstQuery = 0;
@@ -1878,6 +1893,7 @@ struct CommandSignature {
   CommandSignature *Next;
   feme::probe::WarpDeviceState *Owner;
   UINT ByteStride;
+  IndirectDispatchLayout Layout;
 };
 
 SRWLOCK CommandSignatureLock = SRWLOCK_INIT;
@@ -1896,22 +1912,62 @@ CommandSignature **findCommandSignature(D3D12DDI_HCOMMANDSIGNATURE Handle) {
   return Entry;
 }
 
-HRESULT validateCommandSignature(
-    const D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 *Args) {
+HRESULT
+validateCommandSignature(feme::probe::WarpDeviceState *Owner,
+                         const D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 *Args,
+                         IndirectDispatchLayout &Layout) {
   if (!Args || Args->NodeMask != 1 || !Args->NumArgumentDescs ||
       !Args->pArgumentDescs || Args->ByteStride < 3 * sizeof(UINT) ||
       Args->ByteStride % sizeof(UINT))
     return E_INVALIDARG;
-  if (Args->NumArgumentDescs != 1 ||
-      Args->pArgumentDescs[0].Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
+  if (Args->NumArgumentDescs > MaxRootParameters + 1)
     return E_NOTIMPL;
-  return Args->hRootSignature.pDrvPrivate ? E_INVALIDARG : S_OK;
+  if (Args->pArgumentDescs[Args->NumArgumentDescs - 1].Type !=
+      D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
+    return E_NOTIMPL;
+  Layout = {};
+  auto *Root = static_cast<RootSignature *>(Args->hRootSignature.pDrvPrivate);
+  if (Args->NumArgumentDescs == 1)
+    return Root ? E_INVALIDARG : S_OK;
+  if (!Root || !Owner || Root->Owner != Owner)
+    return E_INVALIDARG;
+  Layout.RootIdentity = Root;
+  constexpr UINT WordBytes = sizeof(UINT);
+  for (UINT I = 0; I + 1 < Args->NumArgumentDescs; ++I) {
+    const auto &Argument = Args->pArgumentDescs[I];
+    if (Argument.Type == D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
+      return E_INVALIDARG;
+    if (Argument.Type != D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT)
+      return E_NOTIMPL;
+    const auto &Constant = Argument.Constant;
+    if (Constant.RootParameterIndex >= Root->Count ||
+        !Constant.Num32BitValuesToSet)
+      return E_INVALIDARG;
+    const auto &Parameter = Root->Parameters[Constant.RootParameterIndex];
+    if (!Parameter.ConstantCount ||
+        Parameter.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL ||
+        Constant.DestOffsetIn32BitValues > Parameter.ConstantCount ||
+        Constant.Num32BitValuesToSet >
+            Parameter.ConstantCount - Constant.DestOffsetIn32BitValues)
+      return E_INVALIDARG;
+    Layout.Constants[Layout.ConstantArgumentCount++] = {
+        Layout.DispatchOffset,
+        Parameter.ConstantOffset + Constant.DestOffsetIn32BitValues,
+        Constant.Num32BitValuesToSet};
+    Layout.DispatchOffset += Constant.Num32BitValuesToSet * WordBytes;
+  }
+  return Args->ByteStride >= Layout.DispatchOffset + 3 * sizeof(UINT)
+             ? S_OK
+             : E_INVALIDARG;
 }
 
 SIZE_T APIENTRY
 commandSignatureSize(D3D12DDI_HDEVICE Device,
                      const D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 *Args) {
-  HRESULT Result = validateCommandSignature(Args);
+  IndirectDispatchLayout Layout;
+  HRESULT Result = validateCommandSignature(
+      static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate), Args,
+      Layout);
   if (FAILED(Result)) {
     reportError(Device, Result);
     return 0;
@@ -1923,17 +1979,18 @@ HRESULT APIENTRY
 createCommandSignature(D3D12DDI_HDEVICE Device,
                        const D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 *Args,
                        D3D12DDI_HCOMMANDSIGNATURE Handle) {
-  HRESULT Result = validateCommandSignature(Args);
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  IndirectDispatchLayout Layout;
+  HRESULT Result = validateCommandSignature(Owner, Args, Layout);
   if (FAILED(Result))
     return Result;
-  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Handle.pDrvPrivate)
     return E_INVALIDARG;
   CommandSignatureAccess Access;
   if (*findCommandSignature(Handle))
     return E_INVALIDARG;
   auto *Signature = new (Handle.pDrvPrivate)
-      CommandSignature{CommandSignatures, Owner, Args->ByteStride};
+      CommandSignature{CommandSignatures, Owner, Args->ByteStride, Layout};
   CommandSignatures = Signature;
   ++Owner->LiveImmutableStates;
   return S_OK;
@@ -2601,13 +2658,18 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
   if (!State)
     return;
   UINT ByteStride = 0;
+  IndirectDispatchLayout Layout;
   {
     CommandSignatureAccess Access;
     auto *Object = *findCommandSignature(Signature);
-    if (Object && Object->Owner == State->Owner)
+    if (Object && Object->Owner == State->Owner) {
       ByteStride = Object->ByteStride;
+      Layout = Object->Layout;
+    }
   }
-  if (!ByteStride || ArgumentBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
+  if (!ByteStride ||
+      (Layout.RootIdentity && Layout.RootIdentity != State->RootIdentity) ||
+      ArgumentBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       CountBuffer.BaseAddress.UMD.Offset % sizeof(UINT) ||
       (!CountBuffer.BaseAddress.UMD.hResource.pDrvPrivate &&
        CountBuffer.BaseAddress.UMD.Offset)) {
@@ -2635,7 +2697,13 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
   Command->CountBuffer = CountBuffer;
   Command->MaxCommandCount = MaxCommandCount;
   Command->ByteStride = ByteStride;
+  Command->IndirectLayout = Layout;
   State->append(Command.release());
+  for (UINT I = 0; I < Layout.ConstantArgumentCount; ++I) {
+    const auto &Constant = Layout.Constants[I];
+    std::fill_n(State->RootConstants.data() + Constant.ConstantOffset,
+                Constant.ConstantCount, 0);
+  }
 }
 
 void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
@@ -3349,6 +3417,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   DescriptorAccess Descriptors;
   Prepared.Dispatch.BufferCount = Prepared.Dispatch.ImageCount =
       Prepared.Dispatch.SamplerCount = 0;
+  Prepared.RootConstants = Command->RootConstants;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
     DescriptorSlot *Slot = nullptr;
@@ -3390,7 +3459,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
     Buffer.Space = Binding.Space;
     Buffer.Register = Binding.Register;
     if (Binding.ConstantCount) {
-      Buffer.Data = Command->RootConstants.data() + Binding.ConstantOffset;
+      Buffer.Data = Prepared.RootConstants.data() + Binding.ConstantOffset;
       Buffer.SizeInBytes = UINT64(Binding.ConstantCount) * sizeof(UINT);
       continue;
     }
@@ -3581,9 +3650,17 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       }
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
         if (Arguments) {
+          auto *Argument = static_cast<const char *>(Arguments) +
+                           UINT64(I) * Command->ByteStride;
+          for (UINT J = 0; J < Command->IndirectLayout.ConstantArgumentCount;
+               ++J) {
+            const auto &Constant = Command->IndirectLayout.Constants[J];
+            std::memcpy(Prepared.RootConstants.data() + Constant.ConstantOffset,
+                        Argument + Constant.SourceOffset,
+                        UINT64(Constant.ConstantCount) * sizeof(UINT));
+          }
           std::memcpy(Prepared.Dispatch.GroupCount,
-                      static_cast<const char *>(Arguments) +
-                          UINT64(I) * Command->ByteStride,
+                      Argument + Command->IndirectLayout.DispatchOffset,
                       sizeof(Prepared.Dispatch.GroupCount));
           for (UINT Dimension : Prepared.Dispatch.GroupCount)
             if (Dimension > 65535)
