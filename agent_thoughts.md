@@ -139038,3 +139038,36 @@ declare only two shader resources, not a complete128-element shader array.
 Separate root parameter/DWORD limits from descriptor preparation capacity,
 validate full live shader declarations and preserve truthful tier limits.
 Refresh the compiler package at the final revision before reporting provenance.
+
+# W2 complete finite shader descriptor arrays
+
+The earlier wide-root controls declared only two shader resources. Preparing
+a full128-element SRV declaration exposed the unrelated64 root-parameter
+budget in native recording and compiler borrowed bindings. A shared256-element
+private-ABI constant now sizes those arrays and validates caller counts before
+reading storage; root parameter/DWORD limits remain64 and POD layouts/bridge9/
+artifact14 are unchanged. Finite complete ranges are still required.
+
+Four new owned/reference original-DXIL controls select divergent indices126/127.
+All128 heap slots are initialized and copied, alternating two independently
+checked textures. Existing selected mip/layer metadata, null, guard, fresh replay
+and held recording-lifetime oracles apply unchanged. A compiler test verifies
+retained requirement metadata after shader destruction. Repeated matching128
+requirements reflect helper uses and are legitimate; native preparation already
+deduplicates their descriptor identities. Rejecting repeated requirements in
+the initial test was an incorrect oracle, not a production binding defect.
+
+Validation passes compiler fixtures11/11, new native controls4/4, full FeMe4438
+with15 skipped/10 unsupported and native/coexistence713/713, with FeMe CPU
+Vulkan Device/vendor0x10000 confirmed in the launching shell. Generated profile48
+has677 unique registered required OS gates and20 existing native fixtures;
+bridge9/artifact14 and complete product FL null remain truthful. Formatting
+and staged whitespace checks pass. Implementation/docs commit:ce6c19d091b0.
+Refresh main/package provenance after this separate thoughts commit.
+
+W2 remains active, not closed: general/unbounded binding, volatility/validation,
+remaining sampling/format/atomic matrices, reserved/shared resources/residency,
+full state/promotion/decay/split validation, indirect/removal and other query
+contracts remain. Continue implementation rather than treating this bounded
+slice as W2 completion. No vendor implementation, system DLL, KMD, Vulkan
+advertisement, CTS or unrelated process changes were made.
