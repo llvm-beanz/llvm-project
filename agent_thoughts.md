@@ -140247,3 +140247,36 @@ plane/MSAA, sampling/LOD/filter/address/seam, general roots/volatility,
 atomic/payload, state/promotion/decay/split/removal, residency/shared/reserved
 and remaining query/indirect acceptance still keeps W2 open. Keep the isolated
 stock ARM64 maximum-stride JIT crash separate from owned correctness.
+
+# W2 mapped 1D and 3D SRV loads
+
+Implementation2298b7e8a6cd extends all26 mapped uncompressed formats and
+RGBA8 sRGB to typed/typeless 1D/array and3D SRV loads through648 additional
+owned/reference normal/held controls. Dimension-specific bounds cover
+negative/upper x, upper array layer/full volume depth and mip ranges;
+scalar1D also checks negative mip. Volume SRVs preserve zero origin and full
+selected-mip depth. Existing independent numeric/signed/mapping/default
+oracles retain live dimensions, nulls, fresh replay, held lifetime and every
+source/physical/output guard. Compressed loads remain2D-only and cube Load
+remains rejected. No production runtime, ABI or Vulkan behavior change.
+
+Expanded original-DXIL1/1, native648/648, callbacks65/65, full FeMe4443
+(15 skipped,10 unsupported) in344.86 seconds and native/coexistence5125/5125
+in516.46 seconds pass. Both broad phases confirm FeMe ICD identity.
+Profile79 audits5089 unique registered OS gates/21 fixtures:1080 mapped
+uncompressed/sRGB dimensional loads plus224 BC loads,1304 total.
+Bridge10/artifact15, unmodified WARP KMD, product FL null and Vulkan
+advertisements remain unchanged. CTS remains absent; no milestone/CTS claim.
+
+The preceding integer slice's exact50fe3ea6 package/main SHA256 matched
+5E2B96273A38B29227FF040B657A7AD13F436C725D94F81168FE348A9DDA05CE;
+its no-argument provenance gate and repeated656 loads passed. Refresh the
+new exact HEAD compiler/package/hash/provenance and repeat all1304 loads
+after this separate EOF-only notes commit.
+
+W2 remains open. Continue optional/depth/stencil/plane/MSAA views and sampling/
+LOD/filter/address/seam coverage, general roots/volatility/unbounded shader
+declarations, atomic/payload contracts, complete state/promotion/decay/split/
+removal validation, residency/shared/reserved resources and remaining
+query/indirect acceptance. The current mapped Load matrix closes one bounded
+acceptance surface, not these broader production contracts.
