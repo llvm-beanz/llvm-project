@@ -503,7 +503,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 55)
+  set(FEME_WARP_PROFILE_VERSION 56)
+  set(FEME_WARP_OCCLUSION_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -584,6 +585,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(
         NAME os-routed-warp-compiler-${ownership}-direct-${ordering}-cross-queue-pipeline-statistics
         COMMAND warp-compiler-harness "${cross_statistics_flag}")
+      foreach(query_kind IN ITEMS occlusion binary-occlusion)
+        foreach(cross_queue IN ITEMS "" "cross-queue-")
+          string(REPLACE "pipeline-statistics"
+            "${cross_queue}${query_kind}-queries"
+            query_flag "${statistics_flag}")
+          set(gate "os-routed-warp-compiler-${ownership}-direct-${ordering}-${cross_queue}${query_kind}-queries")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "${query_flag}")
+          string(APPEND FEME_WARP_OCCLUSION_GATES "    \"${gate}\",\n")
+        endforeach()
+      endforeach()
     endforeach()
     foreach(queue IN ITEMS direct compute copy)
       foreach(ordering IN ITEMS normal ordered)

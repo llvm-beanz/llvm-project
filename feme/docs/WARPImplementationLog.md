@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native occlusion and binary-occlusion intervals
+
+OCCLUSION heaps now retain typed occlusion/binary-occlusion slots independently
+of runtime private memory. Generic begin/end interval commands preserve query
+type and validate heap family, direct-list capability, ranges, duplicate begins,
+unmatched/mismatched ends and closing with active intervals. Execution checks
+active slot type and requires every selected resolve slot to be initialized
+with the requested type before writing any result bytes. Binary results
+normalize the interval's sample count to zero or one. The admitted headless
+stream has no raster commands; compute invocations do not create raster samples.
+
+Sixteen owned/reference normal/held controls reuse the statistics workload's
+nested intervals, predicated/direct/indirect dispatches, 30-thread groups,
+zero work, partial cross-list resolves and explicit direct-queue handoffs.
+All three query results are exact UINT64 zero values, while the independent
+shader atomic counter remains420. Every payload/guard byte and unchanged upload
+is checked on replay. Owned held execution releases query/code/list/allocator
+definitions before completion. Reference query resolution retains the existing
+stock WARP predication workaround and application lifetimes.
+
+DDI fixtures check both query types, wrong type/family, ranges, duplicate begins,
+missing/mismatched ends and incomplete intervals. The previous unsupported
+occlusion-heap oracle now uses the still-unsupported stream-output heap instead.
+Validation: compiler **4/4**, interval controls **24/24** including statistics,
+full FeMe **4440** passed / **15** skipped / **10** unsupported, callbacks
+**65/65**, complete native/coexistence **853/853**, with verified FeMe Vulkan
+identity. Profile **v56** verifies **817** unique registered required OS gates
+and **21** native fixtures. Bridge **10** / artifact **14**, null complete product
+FL, existing WARP KMD and advertisements are unchanged. Nonzero raster sample
+accumulation remains W3 work; other query classes and full W2 remain open.
+
 #### Generation-safe native root identity
 
 Native command-list root coalescing and indirect signature identity no longer

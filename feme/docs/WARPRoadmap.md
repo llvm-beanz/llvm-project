@@ -200,7 +200,12 @@ record padding, source/output guards, replay and held lifetime. General root
 volatility validation and graphics signatures remain open.
 Native root/signature identity uses checked generations so reused private storage
 cannot coalesce a new definition with stale bound metadata.
-The generated v55 inventory
+Native occlusion/binary-occlusion intervals additionally validate matching types,
+initialized UINT64 results and zero raster samples around compute/indirect work.
+Owned/reference same-queue and direct-queue handoff controls preserve every
+result/guard byte, shader invocation counts, replay and held query ownership.
+Nonzero raster sample accumulation remains W3 work.
+The generated v56 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

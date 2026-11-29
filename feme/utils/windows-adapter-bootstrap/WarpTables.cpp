@@ -799,6 +799,7 @@ struct QuerySlot {
   UINT64 Value = 0;
   bool Initialized = false;
   bool Active = false;
+  D3D12DDI_QUERY_TYPE Type = D3D12DDI_QUERY_TYPE_TIMESTAMP;
 };
 
 /// Recorded commands retain storage independently of runtime private memory.
@@ -808,6 +809,7 @@ struct QueryData {
   UINT Count = 0;
   bool CopyQueue = false;
   bool Statistics = false;
+  bool Occlusion = false;
   std::unique_ptr<QuerySlot[]> Slots;
 
   UINT resultSize() const {
@@ -833,6 +835,7 @@ HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
     if (Args->Count > std::numeric_limits<SIZE_T>::max() / sizeof(QuerySlot))
       return E_OUTOFMEMORY;
   return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS ||
+                 Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
                  Args->Type ==
                      D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP
@@ -871,6 +874,7 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
   Data->CopyQueue =
       Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
   Data->Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  Data->Occlusion = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
     if (Entry->Handle == Handle.pDrvPrivate) {
@@ -1708,6 +1712,7 @@ struct CommandQueue {
   bool Stopping = false;
   std::atomic<HRESULT> Failure{S_OK};
   UINT64 ComputeInvocations = 0;
+  UINT64 RasterSamples = 0;
 };
 
 DWORD WINAPI runQueue(void *Argument);
@@ -1786,8 +1791,8 @@ struct RecordedCommand {
     Predication,
     ImmediateWrite,
     Timestamp,
-    BeginStatistics,
-    EndStatistics,
+    BeginQuery,
+    EndQuery,
     ResolveQueries
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
@@ -1821,6 +1826,7 @@ struct RecordedCommand {
   QueryData *Queries = nullptr;
   UINT FirstQuery = 0;
   UINT QueryCount = 0;
+  D3D12DDI_QUERY_TYPE QueryType = D3D12DDI_QUERY_TYPE_TIMESTAMP;
   UINT64 ImmediateAddress = 0;
   UINT32 ImmediateValue = 0;
   D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 ImmediateMode =
@@ -2957,12 +2963,16 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
     return nullptr;
   }
   bool Statistics = Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
-  if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics) ||
-      Statistics != Data->Statistics || First > Data->Count ||
-      Count > Data->Count - First ||
-      (Statistics ? !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
-                  : Data->CopyQueue !=
-                        (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY))) {
+  bool Occlusion = Type == D3D12DDI_QUERY_TYPE_OCCLUSION ||
+                   Type == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION;
+  if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics && !Occlusion) ||
+      Statistics != Data->Statistics || Occlusion != Data->Occlusion ||
+      (Occlusion && State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT) ||
+      First > Data->Count || Count > Data->Count - First ||
+      (Statistics || Occlusion
+           ? !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
+           : Data->CopyQueue !=
+                 (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY))) {
     releaseQueryData(Data);
     Result = E_INVALIDARG;
     return nullptr;
@@ -2976,17 +2986,21 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
   Command->Queries = Data;
   Command->FirstQuery = First;
   Command->QueryCount = Count;
+  Command->QueryType = Type;
   Result = S_OK;
   return Command;
 }
 
-bool isQueryActive(CommandList *State, QueryData *Data, UINT Index) {
+bool isQueryActive(CommandList *State, QueryData *Data, UINT Index,
+                   D3D12DDI_QUERY_TYPE *Type = nullptr) {
   bool Active = false;
   for (auto *Command = State->First; Command; Command = Command->Next)
     if (Command->Queries == Data && Command->FirstQuery == Index) {
-      if (Command->Type == RecordedCommand::Kind::BeginStatistics)
+      if (Command->Type == RecordedCommand::Kind::BeginQuery) {
         Active = true;
-      else if (Command->Type == RecordedCommand::Kind::EndStatistics)
+        if (Type)
+          *Type = Command->QueryType;
+      } else if (Command->Type == RecordedCommand::Kind::EndQuery)
         Active = false;
     }
   return Active;
@@ -2997,7 +3011,9 @@ void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
   auto *State = recordingList(List);
   if (!State)
     return;
-  if (Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS) {
+  if (Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS &&
+      Type != D3D12DDI_QUERY_TYPE_OCCLUSION &&
+      Type != D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION) {
     reportObjectError(List, Type == D3D12DDI_QUERY_TYPE_TIMESTAMP ? E_INVALIDARG
                                                                   : E_NOTIMPL);
     return;
@@ -3012,7 +3028,7 @@ void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  Command->Type = RecordedCommand::Kind::BeginStatistics;
+  Command->Type = RecordedCommand::Kind::BeginQuery;
   ++State->ActiveQueries;
   State->append(Command.release());
 }
@@ -3028,16 +3044,18 @@ void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
     reportObjectError(List, Result);
     return;
   }
-  if (Command->Queries->Statistics) {
-    if (!isQueryActive(State, Command->Queries, Index)) {
+  bool Interval = Command->Queries->Statistics || Command->Queries->Occlusion;
+  if (Interval) {
+    D3D12DDI_QUERY_TYPE ActiveType{};
+    if (!isQueryActive(State, Command->Queries, Index, &ActiveType) ||
+        ActiveType != Type) {
       reportObjectError(List, E_INVALIDARG);
       return;
     }
     --State->ActiveQueries;
   }
-  Command->Type = Command->Queries->Statistics
-                      ? RecordedCommand::Kind::EndStatistics
-                      : RecordedCommand::Kind::Timestamp;
+  Command->Type = Interval ? RecordedCommand::Kind::EndQuery
+                           : RecordedCommand::Kind::Timestamp;
   State->append(Command.release());
 }
 
@@ -3634,8 +3652,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     // Query commands, like barriers, are not affected by predication.
     if (Command->Type == RecordedCommand::Kind::Timestamp ||
-        Command->Type == RecordedCommand::Kind::BeginStatistics ||
-        Command->Type == RecordedCommand::Kind::EndStatistics ||
+        Command->Type == RecordedCommand::Kind::BeginQuery ||
+        Command->Type == RecordedCommand::Kind::EndQuery ||
         Command->Type == RecordedCommand::Kind::ResolveQueries) {
       auto *Data = Command->Queries;
       void *Destination = nullptr;
@@ -3651,24 +3669,33 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       if (FAILED(Result))
         continue;
       AcquireSRWLockExclusive(&Data->Lock);
-      if (Command->Type == RecordedCommand::Kind::BeginStatistics) {
+      if (Command->Type == RecordedCommand::Kind::BeginQuery) {
         auto &Slot = Data->Slots[Command->FirstQuery];
         if (Slot.Active)
           Result = E_INVALIDARG;
         else
-          Slot = {State->ComputeInvocations, false, true};
-      } else if (Command->Type == RecordedCommand::Kind::EndStatistics) {
+          Slot = {Data->Statistics ? State->ComputeInvocations
+                                   : State->RasterSamples,
+                  false, true, Command->QueryType};
+      } else if (Command->Type == RecordedCommand::Kind::EndQuery) {
         auto &Slot = Data->Slots[Command->FirstQuery];
-        if (!Slot.Active)
+        if (!Slot.Active || Slot.Type != Command->QueryType)
           Result = E_INVALIDARG;
-        else
-          Slot = {State->ComputeInvocations - Slot.Value, true, false};
+        else {
+          UINT64 Value = (Data->Statistics ? State->ComputeInvocations
+                                           : State->RasterSamples) -
+                         Slot.Value;
+          if (Command->QueryType == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION)
+            Value = Value != 0;
+          Slot = {Value, true, false, Command->QueryType};
+        }
       } else if (Command->Type == RecordedCommand::Kind::Timestamp)
         Data->Slots[Command->FirstQuery] = {
             static_cast<UINT64>(Counter.QuadPart), true};
       else {
         for (UINT I = 0; I < Command->QueryCount; ++I)
-          if (!Data->Slots[Command->FirstQuery + I].Initialized) {
+          if (!Data->Slots[Command->FirstQuery + I].Initialized ||
+              Data->Slots[Command->FirstQuery + I].Type != Command->QueryType) {
             Result = E_INVALIDARG;
             break;
           }

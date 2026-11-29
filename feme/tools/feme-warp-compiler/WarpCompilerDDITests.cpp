@@ -961,7 +961,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
               LastError == E_INVALIDARG;
       QueryArgs.NodeMask = 1;
-      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
+      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
       Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
               LastError == E_NOTIMPL;
       LastError = S_OK;
@@ -1033,6 +1033,45 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Lists.pfnEndQuery(Direct, Statistics, Type, 0);
       Good &= LastError == E_INVALIDARG;
       LastError = S_OK;
+      auto OcclusionArgs = StatisticsArgs;
+      OcclusionArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
+      Storage OcclusionStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &OcclusionArgs));
+      D3D12DDI_HQUERYHEAP Occlusion{OcclusionStorage.data()};
+      Good &=
+          Core.pfnCreateQueryHeap(Device, &OcclusionArgs, Occlusion) == S_OK;
+      for (auto OcclusionType : {D3D12DDI_QUERY_TYPE_OCCLUSION,
+                                 D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION}) {
+        Lists.pfnBeginQuery(List, Occlusion, OcclusionType, 0);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        Lists.pfnBeginQuery(Direct, Occlusion, OcclusionType, 2);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        Lists.pfnEndQuery(Direct, Occlusion, OcclusionType, 0);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        Lists.pfnBeginQuery(Direct, Occlusion, OcclusionType, 0);
+        Good &= LastError == S_OK;
+        Lists.pfnBeginQuery(Direct, Occlusion, OcclusionType, 0);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        auto WrongType = OcclusionType == D3D12DDI_QUERY_TYPE_OCCLUSION
+                             ? D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION
+                             : D3D12DDI_QUERY_TYPE_OCCLUSION;
+        Lists.pfnEndQuery(Direct, Occlusion, WrongType, 0);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        Lists.pfnCloseCommandList(Direct);
+        Good &= LastError == E_INVALIDARG;
+        LastError = S_OK;
+        Lists.pfnEndQuery(Direct, Occlusion, OcclusionType, 0);
+        Good &= LastError == S_OK;
+      }
+      Lists.pfnBeginQuery(Direct, Occlusion, Type, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Core.pfnDestroyQueryHeap(Device, Occlusion);
       Lists.pfnCloseCommandList(Direct);
       Core.pfnDestroyCommandList(Device, Direct);
       Core.pfnDestroyCommandRecorder(Device, DirectRecorder);

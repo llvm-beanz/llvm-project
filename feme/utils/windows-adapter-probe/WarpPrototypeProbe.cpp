@@ -1362,7 +1362,10 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
 }
 
 HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
-                                   bool Reference, bool CrossQueue) {
+                                   bool Reference, bool CrossQueue,
+                                   D3D12_QUERY_TYPE Type) {
+  bool Occlusion = Type == D3D12_QUERY_TYPE_OCCLUSION ||
+                   Type == D3D12_QUERY_TYPE_BINARY_OCCLUSION;
   static const char Shader[] =
       "RWByteAddressBuffer Output : register(u0);"
       "[numthreads(5,3,2)] void main() { Output.InterlockedAdd(0,1); }";
@@ -1406,7 +1409,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     return Result;
   ComPtr<ID3D12QueryHeap> Queries;
   D3D12_QUERY_HEAP_DESC QueryDesc{};
-  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  QueryDesc.Type = Occlusion ? D3D12_QUERY_HEAP_TYPE_OCCLUSION
+                             : D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
   QueryDesc.Count = 4;
   QueryDesc.NodeMask = 1;
   Result = report("Create statistics heap",
@@ -1478,7 +1482,6 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   Upload->Unmap(0, &Written);
   if (!Valid)
     return report("Missing statistics argument memory", E_FAIL);
-  auto Type = D3D12_QUERY_TYPE_PIPELINE_STATISTICS;
   D3D12_RESOURCE_BARRIER CounterBarrier{};
   CounterBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
   CounterBarrier.Transition.pResource = Counter.Get();
@@ -1557,6 +1560,12 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
               sizeof(Statistics));
   Statistics.CSInvocations = ExpectedStatistics[2];
   std::memcpy(Expected.data() + 192, &Statistics, sizeof(Statistics));
+  if (Occlusion) {
+    Expected.fill(0xcd);
+    UINT64 Values[2]{};
+    std::memcpy(Expected.data() + 8, Values, sizeof(Values));
+    std::memcpy(Expected.data() + 192, Values, sizeof(Values[0]));
+  }
   UINT ExpectedInvocations = 420;
   std::memcpy(Expected.data() + 304, &ExpectedInvocations,
               sizeof(ExpectedInvocations));
@@ -1640,7 +1649,7 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
       if (FAILED(Status))
         return Status;
       Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
-      if (!Valid && Memory) {
+      if (!Valid && Memory && !Occlusion) {
         D3D12_QUERY_DATA_PIPELINE_STATISTICS Actual[3]{};
         std::memcpy(Actual, static_cast<char *>(Memory) + 8,
                     2 * sizeof(Statistics));
@@ -1692,12 +1701,13 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   if (!Valid)
     return report("Statistics modified their arguments", E_FAIL);
   std::printf(
-      "Pipeline statistics logical dispatch/indirect counts, scalar atomic "
+      "Interval query type=%u logical dispatch/indirect counts, scalar atomic "
       "oracle, zero work, "
       "predication, cross-list resolves, partial ranges, guards, replay "
       "and lifetime PASS (held=%u predicatedResolve=%u earlyRelease=%u "
       "referenceCountsSuppressed=%u crossQueue=%u)\n",
-      Ordered, !Reference, Ordered && !Reference, Reference, CrossQueue);
+      static_cast<UINT>(Type), Ordered, !Reference, Ordered && !Reference,
+      !Occlusion && Reference, CrossQueue);
   return S_OK;
 }
 
@@ -5946,6 +5956,24 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1],
                    L"--reference-ordered-cross-queue-pipeline-statistics") ==
            0);
+  D3D12_QUERY_TYPE IntervalType = D3D12_QUERY_TYPE_PIPELINE_STATISTICS;
+  if (Argc == 2) {
+    for (const wchar_t *Prefix :
+         {L"--", L"--ordered-", L"--reference-", L"--reference-ordered-",
+          L"--cross-queue-", L"--ordered-cross-queue-",
+          L"--reference-cross-queue-", L"--reference-ordered-cross-queue-"}) {
+      for (bool Binary : {false, true}) {
+        std::wstring Selector =
+            std::wstring(Prefix) +
+            (Binary ? L"binary-occlusion-queries" : L"occlusion-queries");
+        if (Selector == Argv[1]) {
+          PipelineStatistics = true;
+          IntervalType = Binary ? D3D12_QUERY_TYPE_BINARY_OCCLUSION
+                                : D3D12_QUERY_TYPE_OCCLUSION;
+        }
+      }
+    }
+  }
   bool CrossQueueStatistics =
       PipelineStatistics && std::wcsstr(Argv[1], L"cross-queue") != nullptr;
   bool OrderedStatistics =
@@ -6210,8 +6238,9 @@ int wmain(int Argc, wchar_t **Argv) {
         NotEqualSnapshot, CrossQueueTimestampQueries,
         SameTypeCrossQueueTimestampQueries);
   if (SUCCEEDED(Result) && PipelineStatistics)
-    Result = exercisePipelineStatistics(Device.Get(), OrderedStatistics,
-                                        Reference, CrossQueueStatistics);
+    Result =
+        exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference,
+                                   CrossQueueStatistics, IntervalType);
   if (SUCCEEDED(Result) && RecordCounters)
     Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
                                     Reference, RecordStride);

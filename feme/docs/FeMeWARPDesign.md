@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v55
+implementation log and v56
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 14. Shader-info
@@ -2220,6 +2220,19 @@ allocators, heap, root, PSO and signature after submission; resources remain
 alive. No CPU wait substitutes for the queue handoff. Compute resolving lists
 support only timestamp heaps in the reference runtime, so statistics remain
 direct-to-direct rather than inventing an incompatible compute/copy path.
+
+Occlusion heaps reuse this retained storage for occlusion and binary-occlusion
+intervals on direct lists. Recorded intervals and initialized slots retain their
+query type; begin/end mismatches and incompatible resolved slot types fail
+explicitly. The admitted headless stream has no raster commands, so its sample
+counter remains zero even when compute invocations occur. Binary results convert
+the interval's sample count to zero or one. Nonzero sample accumulation must be
+connected to W3 raster execution, not inferred from compute invocation counts.
+Sixteen owned/reference normal/held same-queue and direct-queue handoff controls
+cover nested intervals, predicated/direct/indirect compute, exact UINT64 payloads
+and every guard byte, the independent 420-invocation atomic oracle, replay and
+retained query/code definitions. Reference resolves use the existing documented
+predication workaround. Stream-output and other query coverage remains open.
 
 Ordinary timestamp heaps additionally pass direct-to-compute and
 compute-to-direct queue handoffs. The consumer waits on the producer's explicit
