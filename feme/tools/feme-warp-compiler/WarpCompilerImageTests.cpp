@@ -402,7 +402,133 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   return Good;
 }
 
-bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
+static bool seedBCSampleBlock(DXGI_FORMAT Format, unsigned Pass,
+                              unsigned char *Block,
+                              std::array<std::array<double, 4>, 4> &Values) {
+  auto Write = [&](unsigned Offset, unsigned Count, unsigned Value) {
+    for (unsigned I = 0; I < Count; ++I)
+      Block[(Offset + I) / 8] |=
+          static_cast<unsigned char>(((Value >> I) & 1) << ((Offset + I) % 8));
+  };
+  const unsigned Pixels[] = {0, 1, 4, 5};
+  for (auto &Value : Values)
+    Value = {0, 0, 0, 1};
+  switch (Format) {
+  case DXGI_FORMAT_BC1_UNORM:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+  case DXGI_FORMAT_BC2_UNORM:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+  case DXGI_FORMAT_BC3_UNORM:
+  case DXGI_FORMAT_BC3_UNORM_SRGB: {
+    bool BC1 =
+        Format == DXGI_FORMAT_BC1_UNORM || Format == DXGI_FORMAT_BC1_UNORM_SRGB;
+    bool BC2 =
+        Format == DXGI_FORMAT_BC2_UNORM || Format == DXGI_FORMAT_BC2_UNORM_SRGB;
+    unsigned ColorOffset = BC1 ? 0 : 64;
+    unsigned Red = Pass & 1 ? 255 : 0;
+    Write(ColorOffset, 16, Pass & 1 ? 0xf800 : 0);
+    Write(ColorOffset + 16, 16, 0xffff);
+    for (unsigned I = 0; I < 4; ++I) {
+      Write(ColorOffset + 32 + Pixels[I] * 2, 2, I);
+      for (unsigned C = 0; C < 3; ++C) {
+        unsigned Low = C == 0 ? Red : 0;
+        unsigned Value = I == 0   ? Low
+                         : I == 1 ? 255
+                         : BC1    ? (I == 2 ? (Low + 255) / 2 : 0)
+                         : I == 2 ? (2 * Low + 255) / 3
+                                  : (Low + 510) / 3;
+        Values[I][C] = Value / 255.0;
+      }
+      if (BC1) {
+        if (I == 3)
+          Values[I][3] = 0;
+      } else if (BC2) {
+        const unsigned Alpha[] = {1, 5, 10, 15};
+        Write(Pixels[I] * 4, 4, Alpha[I]);
+        Values[I][3] = Alpha[I] / 15.0;
+      } else {
+        const unsigned Codes[] = {0, 1, 6, 7};
+        const unsigned Alpha[] = {255, 0, 72, 36};
+        Write(0, 8, 255);
+        Write(16 + Pixels[I] * 3, 3, Codes[I]);
+        Values[I][3] = Alpha[I] / 255.0;
+      }
+    }
+    break;
+  }
+  case DXGI_FORMAT_BC4_UNORM:
+  case DXGI_FORMAT_BC4_SNORM:
+  case DXGI_FORMAT_BC5_UNORM:
+  case DXGI_FORMAT_BC5_SNORM: {
+    bool Signed =
+        Format == DXGI_FORMAT_BC4_SNORM || Format == DXGI_FORMAT_BC5_SNORM;
+    unsigned Channels =
+        Format == DXGI_FORMAT_BC5_UNORM || Format == DXGI_FORMAT_BC5_SNORM ? 2
+                                                                           : 1;
+    for (unsigned C = 0; C < Channels; ++C) {
+      bool Reverse = ((Pass & 1) != 0) != (C != 0);
+      unsigned Low = Signed ? 129 : 0, High = Signed ? 127 : 255;
+      Write(C * 64, 8, Reverse ? Low : High);
+      Write(C * 64 + 8, 8, Reverse ? High : Low);
+      for (unsigned I = 0; I < 4; ++I) {
+        Write(C * 64 + 16 + Pixels[I] * 3, 3, I & 1);
+        bool Negative = Reverse != ((I & 1) != 0);
+        Values[I][C] = Negative ? (Signed ? -1 : 0) : 1;
+      }
+    }
+    break;
+  }
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16: {
+    bool Signed = Format == DXGI_FORMAT_BC6H_SF16;
+    Write(0, 5, 3);
+    for (unsigned Endpoint = 0; Endpoint < 2; ++Endpoint)
+      for (unsigned C = 0; C < 3; ++C) {
+        unsigned Value =
+            Signed ? (C == 0   ? 512
+                      : C == 1 ? 511
+                               : 0)
+                   : (C == 0 || (C == 1) == bool(Pass & 1) ? 1023 : 0);
+        Write(5 + Endpoint * 30 + C * 10, 10, Value);
+        for (auto &Texel : Values)
+          Texel[C] = Signed ? (C == 0   ? -65504
+                               : C == 1 ? 65504
+                                        : 0)
+                            : (Value ? 65504 : 0);
+      }
+    break;
+  }
+  case DXGI_FORMAT_BC7_UNORM:
+  case DXGI_FORMAT_BC7_UNORM_SRGB: {
+    const unsigned char Encoded[] = {0x40, 0x19, 0x99, 0x02, 0x55, 0xf0,
+                                     0x90, 0xa8, 0x10, 0x32, 0x54, 0x76,
+                                     0x98, 0xba, 0xdc, 0xfe};
+    const unsigned Texels[4][4] = {{101, 41, 21, 145},
+                                   {107, 48, 27, 141},
+                                   {127, 73, 47, 128},
+                                   {133, 80, 53, 124}};
+    std::memcpy(Block, Encoded, sizeof(Encoded));
+    for (unsigned I = 0; I < 4; ++I)
+      for (unsigned C = 0; C < 4; ++C)
+        Values[I][C] = Texels[I][C] / 255.0;
+    break;
+  }
+  default:
+    std::fprintf(stderr, "Unsupported BC fixture format %u\n", Format);
+    return false;
+  }
+  return true;
+}
+
+static bool
+testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
+                              DXGI_FORMAT Format) {
+  bool Compressed = Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool SRGB = Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+              Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+              Format == DXGI_FORMAT_BC2_UNORM_SRGB ||
+              Format == DXGI_FORMAT_BC3_UNORM_SRGB ||
+              Format == DXGI_FORMAT_BC7_UNORM_SRGB;
   void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   if (FeMeWarpCompileDXILProgram(Tokens.data(),
@@ -429,7 +555,8 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
   std::array<FeMeWarpBufferBinding, 2> Buffers{};
   Buffers[0].Data = Output.data();
   Buffers[0].SizeInBytes = 48 * sizeof(Output[0]);
-  FeMeWarpImageMipLayout Layout{4, 12, 24};
+  FeMeWarpImageMipLayout Layout{4, Compressed ? 20u : 12u,
+                                Compressed ? 20u : 24u};
   std::array<FeMeWarpImageBinding, 3> Images{};
   std::array<FeMeWarpSamplerBinding, 2> Samplers{};
   for (unsigned I = 0; I < 2; ++I) {
@@ -438,7 +565,7 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
     Image.SizeInBytes = Storage.size();
     Image.Space = 7;
     Image.Register = 3 + I;
-    Image.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    Image.Format = Format;
     Image.Width = Image.Height = 2;
     Image.Depth = 1;
     Image.MipLevels = Image.MipLayoutCount = 1;
@@ -465,7 +592,7 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
   Buffers[1].Namespace = 1;
   Buffers[1].Register = 9;
   Buffers[1].Kind = 2;
-  Buffers[1].Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  Buffers[1].Format = Format;
   Desc.BufferCount = 2;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
   Desc.BufferCount = 1;
@@ -473,27 +600,80 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
     Good &= Word == 0x5a5a5a5a;
 
   auto OriginalImage = Images[0];
-  for (unsigned Pass = 0; Pass < 4 && Good; ++Pass) {
+  if (Compressed) {
+    unsigned UnitBytes = Format == DXGI_FORMAT_BC1_UNORM ||
+                                 Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+                                 Format == DXGI_FORMAT_BC4_UNORM ||
+                                 Format == DXGI_FORMAT_BC4_SNORM
+                             ? 8
+                             : 16;
+    for (unsigned Case = 0; Case < 6; ++Case) {
+      auto BadLayout = Layout;
+      Images[0] = OriginalImage;
+      Images[0].MipLayouts = &BadLayout;
+      if (Case == 0)
+        BadLayout.RowPitch = UnitBytes - 1;
+      if (Case == 1)
+        BadLayout.SlicePitch = UnitBytes - 1;
+      if (Case == 2)
+        BadLayout.Offset = Storage.size() - UnitBytes + 1;
+      if (Case == 3) {
+        Images[0].Width = 5;
+        BadLayout.RowPitch = UnitBytes;
+      }
+      if (Case == 4) {
+        Images[0].Height = 5;
+        BadLayout.SlicePitch = UnitBytes;
+      }
+      if (Case == 5)
+        Images[0].Dimension = FeMeWarpImageDimension::Texture3D;
+      Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
+    }
+    Images[0] = OriginalImage;
+    for (auto Word : Output)
+      Good &= Word == 0x5a5a5a5a;
+  }
+  for (unsigned Pass = 0; Pass < 5 && Good; ++Pass) {
+    std::array<std::array<double, 4>, 4> Values{};
     Texels[0][0] = Pass;
-    for (unsigned Pixel = 0; Pixel < Texels.size(); ++Pixel)
-      std::memcpy(Storage.data() + 4 + Pixel / 2 * 12 + Pixel % 2 * 4,
-                  Texels[Pixel].data(), 4);
+    if (Compressed) {
+      std::array<unsigned char, 16> Block{};
+      Good &= seedBCSampleBlock(Format, Pass, Block.data(), Values);
+      unsigned UnitBytes = Format == DXGI_FORMAT_BC1_UNORM ||
+                                   Format == DXGI_FORMAT_BC1_UNORM_SRGB ||
+                                   Format == DXGI_FORMAT_BC4_UNORM ||
+                                   Format == DXGI_FORMAT_BC4_SNORM
+                               ? 8
+                               : 16;
+      std::memcpy(Storage.data() + 4, Block.data(), UnitBytes);
+    } else {
+      for (unsigned Pixel = 0; Pixel < Texels.size(); ++Pixel) {
+        std::memcpy(Storage.data() + 4 + Pixel / 2 * 12 + Pixel % 2 * 4,
+                    Texels[Pixel].data(), 4);
+        for (unsigned C = 0; C < 4; ++C)
+          Values[Pixel][C] = Texels[Pixel][C] / 255.0;
+      }
+    }
     auto Before = Storage;
     bool Clamp = Pass == 1 || Pass == 2;
-    for (auto &Sampler : Samplers)
-      Sampler.AddressU = Sampler.AddressV = Clamp ? 3 : 1;
+    bool Border = Pass == 4;
+    for (auto &Sampler : Samplers) {
+      Sampler.AddressU = Sampler.AddressV = Border ? 4 : Clamp ? 3 : 1;
+      const float Colors[] = {0.1f, 0.3f, 0.7f, 0.9f};
+      std::copy(std::begin(Colors), std::end(Colors), Sampler.BorderColor);
+    }
     Images[0] = OriginalImage;
     if (Pass == 2) {
       Images[0] = {};
       Images[0].Space = 7;
       Images[0].Register = 3;
-      Images[0].Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+      Images[0].Format = Format;
     }
     Output.fill(0x5a5a5a5a);
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
     auto Decode = [&](unsigned Pixel, unsigned Channel) {
-      double Encoded = Texels[Pixel][Channel] / 255.0;
-      if (Channel == 3)
+      double Encoded = Values[Pixel][Channel];
+      if (!SRGB || Channel == 3)
         return Encoded;
       return Encoded <= 0.04045 ? Encoded / 12.92
                                 : std::pow((Encoded + 0.055) / 1.055, 2.4);
@@ -506,7 +686,19 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
               !(Operation == 2 && Thread == 3)) {
             if (Operation == 2)
               Expected = Decode(Thread, Channel);
-            else if (Operation == 1 && Clamp)
+            else if (Operation == 1 && Border) {
+              const double Colors[] = {0.1, 0.3, 0.7, 0.9};
+              bool Scalar = Format == DXGI_FORMAT_BC4_UNORM ||
+                            Format == DXGI_FORMAT_BC4_SNORM;
+              bool Dual = Format == DXGI_FORMAT_BC5_UNORM ||
+                          Format == DXGI_FORMAT_BC5_SNORM;
+              bool RGB = Format == DXGI_FORMAT_BC6H_UF16 ||
+                         Format == DXGI_FORMAT_BC6H_SF16;
+              Expected = Colors[Channel];
+              if ((Scalar && Channel > 0) || (Dual && Channel > 1) ||
+                  (RGB && Channel == 3))
+                Expected = Channel == 3 ? 1 : 0;
+            } else if (Operation == 1 && Clamp)
               Expected = Decode(1, Channel);
             else if (Thread & 1)
               for (unsigned Pixel = 0; Pixel < 4; ++Pixel)
@@ -519,9 +711,10 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
           std::memcpy(&Actual, &Output[Word], sizeof(Actual));
           if (!std::isfinite(Actual) ||
               std::abs(Actual - Expected) > 0.000001) {
-            std::fprintf(stderr,
-                         "sRGB pass %u word %u: got %.9g, expected %.9g\n",
-                         Pass, Word, Actual, Expected);
+            std::fprintf(
+                stderr,
+                "sampled format %u pass %u word %u: got %.9g, expected %.9g\n",
+                Format, Pass, Word, Actual, Expected);
             Good = false;
           }
         }
@@ -531,4 +724,21 @@ bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
   }
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;
+}
+
+bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens) {
+  return testWarpCompilerSampledImages(Tokens, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+}
+
+bool testWarpCompilerBCImages(const std::vector<std::uint32_t> &Tokens) {
+  for (auto Format :
+       {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
+        DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
+        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
+        DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC5_UNORM,
+        DXGI_FORMAT_BC5_SNORM, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC6H_SF16,
+        DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB})
+    if (!testWarpCompilerSampledImages(Tokens, Format))
+      return false;
+  return true;
 }

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v66 inventory
+The generated v67 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -318,6 +318,15 @@ reject misaligned offsets/extents, short block pitches, cross-family copies,
 invalid base dimensions, UAV and 3D compressed allocation. Compressed shader
 views/sampling, other formats/planes/MSAA and broader W2 resource classes remain
 open; no new decoder or KMD ABI is introduced.
+
+The private compiler additionally maps all fourteen DXGI BC1-BC7 sampled formats
+through API-neutral host-side decoding into retained uncompressed mip/array
+storage. Block pitches/spans validate before decoding; logical tails clip to
+actual texel extents, and original border-channel masks are retained. Borrowed
+original-DXIL tests cover point/linear filtering, loads, clamp/wrap/custom border,
+sRGB before filtering, transparency/alpha, signed/default channels, HDR, nulls, guards and
+concurrent retained pipelines. Native compressed shader views/sampling remain
+open; the decoder path does not admit compressed buffers or UAVs.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

@@ -27,6 +27,7 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
 bool testWarpCompilerSRGBImages(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerBCImages(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
@@ -464,20 +465,24 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 &&
       (std::strcmp(Argv[2], "--dxil-images") == 0 ||
        std::strcmp(Argv[2], "--dxil-srgb-images") == 0 ||
+       std::strcmp(Argv[2], "--dxil-bc-images") == 0 ||
        std::strcmp(Argv[2], "--dxil-samplers") == 0 ||
        std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0)) {
     bool Sampling = std::strcmp(Argv[2], "--dxil-images") != 0;
     bool NativeHeap =
         std::strcmp(Argv[2], "--dxil-native-image-heap-reject") == 0;
     bool SRGB = std::strcmp(Argv[2], "--dxil-srgb-images") == 0;
+    bool BC = std::strcmp(Argv[2], "--dxil-bc-images") == 0;
     bool Good[2]{};
     std::thread First([&] {
-      Good[0] = SRGB ? testWarpCompilerSRGBImages(Tokens)
-                     : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
+      Good[0] = BC     ? testWarpCompilerBCImages(Tokens)
+                : SRGB ? testWarpCompilerSRGBImages(Tokens)
+                       : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
     });
     std::thread Second([&] {
-      Good[1] = SRGB ? testWarpCompilerSRGBImages(Tokens)
-                     : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
+      Good[1] = BC     ? testWarpCompilerBCImages(Tokens)
+                : SRGB ? testWarpCompilerSRGBImages(Tokens)
+                       : testWarpCompilerImages(Tokens, Sampling, NativeHeap);
     });
     First.join();
     Second.join();

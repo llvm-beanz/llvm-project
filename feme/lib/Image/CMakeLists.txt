@@ -3,6 +3,7 @@ add_feme_library(FeMeImage
   BC7Decode.cpp
   BCDecode.cpp
   BCPartitionTables.cpp
+  BCSamplingBridge.cpp
   BlockGeometry.cpp
   CopyWalk.cpp
   SubresourceLayout.cpp

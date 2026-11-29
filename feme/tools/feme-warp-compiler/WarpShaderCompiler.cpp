@@ -14,6 +14,9 @@
 #include "feme/Dialect/DXSA/IR/DXSA.h"
 #include "feme/Direct3D/ComputePlan.h"
 #include "feme/Graphics/Pipeline.h"
+#include "feme/Image/BCSamplingBridge.h"
+#include "feme/Image/BlockGeometry.h"
+#include "feme/Image/ViewMaterialization.h"
 #include "feme/Import/DXIL/DXILImporter.h"
 #include "feme/Target/CPU/CompiledStage.h"
 #include "feme/Target/DXSA/BinaryParser.h"
@@ -160,6 +163,44 @@ std::uint32_t componentSwizzle(std::uint32_t Mapping) {
   return Swizzle;
 }
 
+feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
+  using F = feme::cpu::ResourceFormat;
+  switch (Format) {
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    return F::R8G8B8A8_UNORM_SRGB;
+  case DXGI_FORMAT_BC1_UNORM:
+    return F::BC1_RGBA_UNORM;
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+    return F::BC1_RGBA_SRGB;
+  case DXGI_FORMAT_BC2_UNORM:
+    return F::BC2_UNORM;
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+    return F::BC2_SRGB;
+  case DXGI_FORMAT_BC3_UNORM:
+    return F::BC3_UNORM;
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+    return F::BC3_SRGB;
+  case DXGI_FORMAT_BC4_UNORM:
+    return F::BC4_UNORM;
+  case DXGI_FORMAT_BC4_SNORM:
+    return F::BC4_SNORM;
+  case DXGI_FORMAT_BC5_UNORM:
+    return F::BC5_UNORM;
+  case DXGI_FORMAT_BC5_SNORM:
+    return F::BC5_SNORM;
+  case DXGI_FORMAT_BC6H_UF16:
+    return F::BC6H_UFLOAT;
+  case DXGI_FORMAT_BC6H_SF16:
+    return F::BC6H_SFLOAT;
+  case DXGI_FORMAT_BC7_UNORM:
+    return F::BC7_UNORM;
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
+    return F::BC7_SRGB;
+  default:
+    return typedBufferFormat(Format);
+  }
+}
+
 std::optional<feme::cpu::ImageDimension>
 imageDimension(FeMeWarpImageDimension Dimension) {
   using D = feme::cpu::ImageDimension;
@@ -188,12 +229,16 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                              FeMeWarpMaxImageMipLevels> &Layouts) {
   auto Dimension = imageDimension(Image.Dimension);
   bool SRGB = Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-  auto Format = SRGB ? feme::cpu::ResourceFormat::R8G8B8A8_UNORM_SRGB
-                     : typedBufferFormat(Image.Format);
-  auto ElementSize = SRGB ? 4u : typedBufferElementSize(Format);
+  auto Format = sampledImageFormat(Image.Format);
+  bool Compressed = feme::cpu::isBCFormat(Format);
+  auto ElementSize = Compressed ? feme::image::bytesPerBlock(Format)
+                     : SRGB     ? 4u
+                                : typedBufferElementSize(Format);
+  auto Block = Compressed ? 4u : 1u;
   if (!Dimension || Image.Namespace < 1 || Image.Namespace > 2 ||
-      (SRGB && Image.Namespace != 1) || (!Image.Data != !Image.SizeInBytes) ||
-      Image.PlaneCount != 1 || Image.SampleCount != 1 ||
+      ((SRGB || Compressed) && Image.Namespace != 1) ||
+      (!Image.Data != !Image.SizeInBytes) || Image.PlaneCount != 1 ||
+      Image.SampleCount != 1 ||
       !FeMeWarpValidComponentMapping(Image.Shader4ComponentMapping) ||
       (Image.Namespace == 2 &&
        Image.Shader4ComponentMapping != FeMeWarpDefaultComponentMapping))
@@ -209,6 +254,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   bool Cube = *Dimension == D::TextureCube || *Dimension == D::TextureCubeArray;
   bool Array = *Dimension == D::Texture1DArray ||
                *Dimension == D::Texture2DArray || Cube;
+  if (Compressed && (Volume || OneDimensional))
+    return false;
   if (!ElementSize || !Image.Width || !Image.Height || !Image.Depth ||
       Image.Width > (Volume ? 2048u : 16384u) ||
       Image.Height > (Volume ? 2048u : 16384u) || Image.Depth > 2048 ||
@@ -234,9 +281,10 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   for (unsigned I = 0; I < Image.MipLevels; ++I) {
     const auto &Layout = Image.MipLayouts[I];
     auto Width = std::max(1u, Image.Width >> I);
-    auto Height = std::max(1u, Image.Height >> I);
+    auto Height = (std::max(1u, Image.Height >> I) + Block - 1) / Block;
     auto Slices = Volume ? std::max(1u, Image.Depth >> I) : Image.ArrayLayers;
-    std::uint64_t RowBytes = std::uint64_t(Width) * ElementSize;
+    std::uint64_t RowBytes =
+        ((std::uint64_t(Width) + Block - 1) / Block) * ElementSize;
     if (Layout.Offset >= Image.SizeInBytes || Layout.RowPitch < RowBytes ||
         Layout.RowPitch > Image.SizeInBytes ||
         Layout.SlicePitch > Image.SizeInBytes)
@@ -266,10 +314,11 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   Descriptor.PlaneCount = Descriptor.SampleCount = 1;
   Descriptor.Flags = Image.Namespace == 1 ? feme::cpu::FEME_IMAGE_SAMPLED
                                           : feme::cpu::FEME_IMAGE_STORAGE;
-  if (Image.Namespace == 1)
-    Descriptor.Flags |= feme::cpu::FEME_IMAGE_LOAD_SWIZZLE |
-                        feme::cpu::FEME_IMAGE_D3D_BORDER_CONVERSION;
-  else
+  if (Image.Namespace == 1) {
+    Descriptor.Flags |= feme::cpu::FEME_IMAGE_LOAD_SWIZZLE;
+    if (!Compressed)
+      Descriptor.Flags |= feme::cpu::FEME_IMAGE_D3D_BORDER_CONVERSION;
+  } else
     Descriptor.Flags |= feme::cpu::FEME_IMAGE_SATURATE_INTEGER_STORES |
                         feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
   Descriptor.MipLayouts = Layouts.data();
@@ -845,17 +894,36 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
                         FeMeWarpMaxImageMipLevels>,
              FeMeWarpMaxBindingCount>
       ImageLayouts{};
+  std::array<feme::image::DecodedBCImage, FeMeWarpMaxBindingCount>
+      DecodedImages{};
   std::array<feme::cpu::BoundImageBinding, FeMeWarpMaxBindingCount>
       ImageBindings{};
   std::array<feme::cpu::FemeSamplerDescriptor, FeMeWarpMaxBindingCount>
       InputSamplers{}, Samplers{};
   std::array<feme::cpu::BoundSamplerBinding, FeMeWarpMaxBindingCount>
       SamplerBindings{};
-  for (unsigned I = 0; I < Desc->ImageCount; ++I)
+  for (unsigned I = 0; I < Desc->ImageCount; ++I) {
     if (!prepareImage(Desc->Images[I], InputImages[I], ImageLayouts[I])) {
       llvm::errs() << "FeMe WARP dispatch: invalid image binding\n";
       return InvalidArgument;
     }
+    auto &Image = InputImages[I];
+    auto Format = static_cast<feme::cpu::ResourceFormat>(Image.Format);
+    if (Image.Data && feme::cpu::isBCFormat(Format)) {
+      auto &Decoded = DecodedImages[I];
+      if (!feme::image::decodeBCImageForSampling(Image, Decoded)) {
+        llvm::errs() << "FeMe WARP dispatch: BC decode allocation failed\n";
+        return OutOfMemory;
+      }
+      Image.Data = Decoded.Texels.get();
+      Image.SizeInBytes = Decoded.SizeInBytes;
+      Image.Format = static_cast<std::uint32_t>(
+          feme::image::bcSamplingTarget(Format).Format);
+      Image.MipLayouts = Decoded.MipLayouts.data();
+      Image.BorderComponentMask =
+          feme::image::compressedFormatBorderComponentMask(Format);
+    }
+  }
   for (unsigned I = 0; I < Desc->SamplerCount; ++I)
     if (!prepareSampler(Desc->Samplers[I], InputSamplers[I])) {
       llvm::errs() << "FeMe WARP dispatch: invalid sampler binding\n";

@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v66
+implementation log and v67
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2248,6 +2248,31 @@ check all twenty-one typed/typeless allocation formats, meaningful large mip/
 array sizes and misaligned coordinate/extent/pitch rejection. Compressed views,
 buffers and sampling remain unsupported in this storage-first slice. The shared
 BC decoders and WARP KMD allocation ABI are unchanged.
+
+The private compiler maps all fourteen DXGI BC1-BC7 sampled formats through
+the API-neutral `FeMeImage` BC sampling bridge. Vulkan's existing per-format
+dispatch now forwards to that shared bridge without changing its decode
+behavior. Runtime texel fetches require uncompressed formats: validated
+borrowed BC descriptors are decoded on every dispatch into submission-local
+uncompressed mip/array storage, retained through execution. Original block
+pitches/spans validate before decode; tail blocks copy only logical texels.
+Original border-component masks, swizzles, linear sRGB alpha and sampling flags
+survive materialization. Decoded BC targets do not acquire RGBA8 UNORM border
+quantization merely because their temporary storage uses that format; original
+compressed FP32 borders and missing-channel defaults are retained. Allocation
+failures report out-of-memory explicitly.
+
+Borrowed original-DXIL controls cover all fourteen formats, point/linear
+filtering, loads, clamp/wrap/custom border, BC1 transparency, BC2/BC3 alpha,
+BC4/BC5 signed endpoints/default channels, BC6 signed/unsigned maximum finite
+HDR, BC7 palettes,
+sRGB conversion before filtering, null replacement, complete output/source
+guards and concurrent retained pipelines. Short block pitches, undersized
+spans, multi-block extents with insufficient pitches and 3D/UAV/buffer bindings
+reject before writes. A shared image fixture covers independently tagged blocks
+in padded mips/array layers and clips right/bottom tails down to 1x1. Native BC
+shader views and broader compressed sampling proof remain open; no ABI changes
+are required.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

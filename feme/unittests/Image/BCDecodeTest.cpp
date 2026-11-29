@@ -14,9 +14,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Image/BCDecode.h"
+#include "feme/Image/BCSamplingBridge.h"
 
 #include "gtest/gtest.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 
@@ -256,6 +259,69 @@ TEST(BCDecodeTest, BC5UnsignedDualChannel) {
   EXPECT_EQ(Output[1], 0);   // texel0 G
   EXPECT_EQ(Output[2], 92);  // texel1 R
   EXPECT_EQ(Output[3], 255); // texel1 G
+}
+
+TEST(BCDecodeTest, SamplingBridgePreservesPitchedMipArrayAndTailExtents) {
+  std::array<uint8_t, 352> Storage;
+  Storage.fill(0x5a);
+  feme::cpu::FemeImageSubresourceLayout Layouts[] = {
+      {16, 32, 96, 0}, {224, 24, 24, 0}, {288, 16, 16, 0}};
+  feme::cpu::FemeImageDescriptor Image{};
+  Image.Data = Storage.data();
+  Image.SizeInBytes = Storage.size();
+  Image.Format =
+      static_cast<uint32_t>(feme::cpu::ResourceFormat::BC1_RGBA_UNORM);
+  Image.Dimension =
+      static_cast<uint32_t>(feme::cpu::ImageDimension::Texture2DArray);
+  Image.Width = 7;
+  Image.Height = 5;
+  Image.Depth = Image.PlaneCount = Image.SampleCount = 1;
+  Image.ArrayLayers = 2;
+  Image.MipLevels = Image.MipLayoutCount = 3;
+  Image.MipLayouts = Layouts;
+  auto Color = [](uint32_t Level, uint32_t Layer, uint32_t X, uint32_t Y) {
+    return (Level * 5 + Layer * 3 + Y * 2 + X) % 7;
+  };
+  for (uint32_t L = 0; L < 3; ++L) {
+    uint32_t Width = std::max(1u, Image.Width >> L);
+    uint32_t Height = std::max(1u, Image.Height >> L);
+    for (uint32_t S = 0; S < 2; ++S)
+      for (uint32_t Y = 0; Y < (Height + 3) / 4; ++Y)
+        for (uint32_t X = 0; X < (Width + 3) / 4; ++X) {
+          auto *Block = Storage.data() + Layouts[L].Offset +
+                        S * Layouts[L].SlicePitch + Y * Layouts[L].RowPitch +
+                        X * 8;
+          std::memset(Block, 0, 8);
+          uint32_t C = Color(L, S, X, Y);
+          putU16LE(Block, (C & 1 ? 0xf800 : 0) | (C & 2 ? 0x07e0 : 0) |
+                              (C & 4 ? 0x001f : 0));
+        }
+  }
+  auto Before = Storage;
+  DecodedBCImage Decoded;
+  ASSERT_TRUE(decodeBCImageForSampling(Image, Decoded));
+  ASSERT_EQ(Decoded.MipLayouts.size(), 3u);
+  EXPECT_EQ(Decoded.SizeInBytes, 336u);
+  for (uint32_t L = 0; L < 3; ++L) {
+    uint32_t Width = std::max(1u, Image.Width >> L);
+    uint32_t Height = std::max(1u, Image.Height >> L);
+    const auto &Layout = Decoded.MipLayouts[L];
+    EXPECT_EQ(Layout.RowPitch, Width * 4u);
+    EXPECT_EQ(Layout.SlicePitch, Width * Height * 4u);
+    for (uint32_t S = 0; S < 2; ++S)
+      for (uint32_t Y = 0; Y < Height; ++Y)
+        for (uint32_t X = 0; X < Width; ++X) {
+          const auto *Texel = Decoded.Texels.get() + Layout.Offset +
+                              S * Layout.SlicePitch + Y * Layout.RowPitch +
+                              X * 4;
+          uint32_t C = Color(L, S, X / 4, Y / 4);
+          EXPECT_EQ(Texel[0], C & 1 ? 255 : 0);
+          EXPECT_EQ(Texel[1], C & 2 ? 255 : 0);
+          EXPECT_EQ(Texel[2], C & 4 ? 255 : 0);
+          EXPECT_EQ(Texel[3], 255);
+        }
+  }
+  EXPECT_EQ(Storage, Before);
 }
 
 } // namespace

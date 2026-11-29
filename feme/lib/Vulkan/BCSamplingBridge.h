@@ -33,6 +33,7 @@
 #ifndef FEME_LIB_VULKAN_BCSAMPLINGBRIDGE_H
 #define FEME_LIB_VULKAN_BCSAMPLINGBRIDGE_H
 
+#include "feme/Image/BCSamplingBridge.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
 #include <cstdint>
@@ -44,10 +45,7 @@ namespace feme::vulkan {
 /// sampling or a blit source -- see this file's own header comment for why
 /// each BC sub-family needs a different target rather than sharing one the
 /// way every ASTC format does.
-struct BCSamplingTarget {
-  feme::cpu::ResourceFormat Format;
-  uint32_t BytesPerTexel;
-};
+using BCSamplingTarget = feme::image::BCSamplingTarget;
 
 /// \p Format must be one of the 16 `VK_FORMAT_BC*`-mapped `ResourceFormat`
 /// values (`feme::cpu::isBCFormat(Format)`).

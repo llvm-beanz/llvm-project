@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Shared BC sampled-image materialization
+
+The private compiler admits all fourteen DXGI BC1-BC7 sampled formats through
+an API-neutral `FeMeImage` bridge. Vulkan's existing sampling-target and block
+dispatch table now forwards to the shared implementation. An initial direct
+compressed descriptor experiment returned zeros because CPU runtime texel
+fetches require uncompressed formats; dispatch now decodes validated sources
+into owned temporary uncompressed mip/array storage retained through execution.
+Block pitches and spans validate first, logical tail texels clip correctly, and
+allocation failures report out-of-memory. Decoder implementations and ABI are
+unchanged; compressed buffers, UAVs and 1D/3D images remain rejected.
+
+Independent borrowed original-DXIL controls cover all fourteen formats with
+point/linear sampling, loads, clamp/wrap/custom borders, sRGB-before-filtering,
+linear alpha, BC1 transparency, BC2/BC3 alpha, BC4/BC5 signed/default channels,
+BC6 signed/unsigned finite HDR and BC7 palettes. Original compressed border
+precision/default channels survive materialization without inheriting temporary
+RGBA8 UNORM border quantization. Null replacement, source/output guards, six
+malformed span/dimension cases per format and concurrent retained pipelines
+are checked. Shared image coverage independently tags blocks across padded
+mips/array layers and logical 7x5, 3x2 and 1x1 tails.
+
+Validation: shared BC tests **23/23**, compiler fixtures **4/4**, final
+border-focused sampler fixture **1/1**, callbacks **65/65**, complete native/
+coexistence **2761/2761**, final full FeMe **4442** passed / **15** skipped /
+**10** unsupported. Broad shells verified FeMe Vulkan identity. Profile **v67**
+verifies **2725** unique registered OS gates / **21** native fixtures; bridge
+**10** / artifact **15**, existing WARP KMD and null complete product FL are
+unchanged. Native compressed shader-view/reference sampling and remaining W2
+contracts remain open; borrowed compiler execution is not native BC closure.
+
 #### BC typed/typeless allocation and copying
 
 BC1-BC7 allocation and pitched copies now share 4x4 block geometry with
