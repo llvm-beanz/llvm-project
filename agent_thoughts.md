@@ -139804,3 +139804,38 @@ compressed typed buffers/UAVs rejected. Add independent endpoint/palette/native
 reference sampling oracles before advertising that path. Remaining sampler
 operations/filter/address modes, depth/stencil/planes/MSAA, general roots/
 volatility and full state/query/residency/resource contracts still keep W2 open.
+
+# W2 shared BC sampled-image materialization
+
+Implementation6c74d19ce4b1 maps all14 DXGI BC1-BC7 sampled formats into the shared
+Image sampling bridge. Direct compressed runtime descriptors initially produced
+zeros: runtime fetches require uncompressed storage, as Vulkan's existing
+host-side decode path documents. The portable sampling-target/block-dispatch
+table is extracted without changing Vulkan behavior. Windows dispatch validates
+block pitches/spans, decodes logical mip/array tails into owned temporary storage,
+and retains descriptors/layouts/texels through synchronous execution. Decode
+allocation failure is explicit; compressed buffers/UAVs and1D/3D stay rejected.
+
+Independent original-DXIL controls cover endpoints, BC1 transparency, explicit/
+interpolated alpha, signed/default channels, BC6 finite HDR, BC7 palettes and
+sRGB-before-filtering with linear alpha. Point/linear, wrap/clamp/custom borders,
+null replacement, output/source guards, malformed spans and concurrent pipelines
+pass. Temporary RGBA8 UNORM storage must not quantize original compressed FP32
+borders; the final border test catches that accidental semantic change. Shared
+pitched mip/array tests tag blocks independently and clip7x5/3x2/1x1 tails.
+
+SharedBC23/23, compiler4/4 and final border sampler1/1, callbacks65/65, full
+native/coexistence2761/2761 and final full FeMe4442/15 skipped/10 unsupported
+pass. Profile67 has2725 unique registered OS gates/21 fixtures, bridge10/
+artifact15 and unchanged existing WARP KMD. Complete product FL remains null.
+Diff-scoped LF formatting progressively normalized neighboring old CRLF test
+lines; a formatting-only matching-line pass restored untouched original endings,
+leaving just intended additions and clean whitespace checks. Refresh and verify
+the exact HEAD compiler package after this separate EOF-only notes commit.
+
+Next implement native typed/typeless compressed SRVs and owned/reference sampling
+controls. Borrowed compiler results are not stock BC border parity or native
+view closure. Preserve independent block/palette oracles, selected mip/layer
+geometry, live descriptor copies, nulls/replay/held lifetime and full guards.
+Remaining sampler/filter/address/plane/MSAA, roots/volatility and complete state/
+query/residency/resource contracts continue to keep W2 open.
