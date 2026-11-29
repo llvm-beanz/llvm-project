@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 80)
+  set(FEME_WARP_PROFILE_VERSION 81)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -1352,6 +1352,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           "${WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE}")
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}split-texture-views
         COMMAND warp-compiler-harness "--${mode}split-texture-views"
+          "${WARP_DXIL_TEXTURE_VIEW_FIXTURE}")
+      feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}cross-list-split-texture-views
+        COMMAND warp-compiler-harness "--${mode}cross-list-split-texture-views"
           "${WARP_DXIL_TEXTURE_VIEW_FIXTURE}")
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}texture-uav-views
         COMMAND warp-compiler-harness "--${mode}texture-uav-views"

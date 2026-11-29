@@ -3185,7 +3185,7 @@ HRESULT exerciseTextureViews(
     bool FullWide = false, bool Comparison = false,
     D3D12_COMPARISON_FUNC ComparisonFunc =
         static_cast<D3D12_COMPARISON_FUNC>(0),
-    bool Typeless = false) {
+    bool Typeless = false, bool CrossListSplit = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -3910,14 +3910,14 @@ HRESULT exerciseTextureViews(
     Barrier.Transition.pResource = Textures[I].Get();
     List->ResourceBarrier(1, &Barrier);
   }
-  if (Split) {
+  if (Split && !CrossListSplit) {
     Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
     for (const auto &Texture : Textures) {
       Barrier.Transition.pResource = Texture.Get();
       List->ResourceBarrier(1, &Barrier);
     }
-    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
   }
+  Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
   List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
   Barrier.Transition.pResource = Output.Get();
   Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -3936,6 +3936,18 @@ HRESULT exerciseTextureViews(
     Result = List->Reset(Allocator.Get(), Pipeline.Get());
   if (FAILED(Result))
     return report("Prepare texture-view dispatch recording", Result);
+  if (CrossListSplit) {
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    Barrier.Transition.StateAfter =
+        TextureUAV ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                   : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    for (const auto &Texture : Textures) {
+      Barrier.Transition.pResource = Texture.Get();
+      List->ResourceBarrier(1, &Barrier);
+    }
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+  }
   ID3D12DescriptorHeap *Heaps[] = {GPUHeap.Get(), GPUSamplers.Get()};
   List->SetDescriptorHeaps(Sampling && !StaticSampling ? 2 : 1, Heaps);
   List->SetComputeRootSignature(Root.Get());
@@ -4017,6 +4029,42 @@ HRESULT exerciseTextureViews(
     bool Null = Repeat == 2;
     if (Null)
       WriteViews(true, true);
+    ComPtr<ID3D12CommandAllocator> SplitAllocator;
+    ComPtr<ID3D12GraphicsCommandList> SplitBeginList;
+    if (CrossListSplit && Repeat) {
+      Result = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                              IID_PPV_ARGS(&SplitAllocator));
+      if (SUCCEEDED(Result))
+        Result = Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                           SplitAllocator.Get(), nullptr,
+                                           IID_PPV_ARGS(&SplitBeginList));
+      if (FAILED(Result))
+        return report("Create split replay command objects", Result);
+      D3D12_RESOURCE_BARRIER ReplayBarrier{};
+      ReplayBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      ReplayBarrier.Transition.Subresource =
+          D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      ReplayBarrier.Transition.StateBefore =
+          TextureUAV ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+      ReplayBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+      for (const auto &Texture : Textures) {
+        ReplayBarrier.Transition.pResource = Texture.Get();
+        ReplayBarrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+        SplitBeginList->ResourceBarrier(1, &ReplayBarrier);
+        std::swap(ReplayBarrier.Transition.StateBefore,
+                  ReplayBarrier.Transition.StateAfter);
+        ReplayBarrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+        SplitBeginList->ResourceBarrier(1, &ReplayBarrier);
+        std::swap(ReplayBarrier.Transition.StateBefore,
+                  ReplayBarrier.Transition.StateAfter);
+      }
+      Result = SplitBeginList->Close();
+      if (FAILED(Result))
+        return report("Close split replay begin list", Result);
+      ID3D12CommandList *BeginLists[] = {SplitBeginList.Get()};
+      Queue->ExecuteCommandLists(1, BeginLists);
+    }
     if (Ordered) {
       Result = Queue->Wait(Gate.Get(), 1);
       if (FAILED(Result))
@@ -6420,12 +6468,22 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") ==
                0);
-  bool SplitTextureViews =
+  bool CrossListSplitTextureViews =
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--split-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-split-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-split-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-split-texture-views") == 0);
+      (std::wcscmp(Argv[1], L"--cross-list-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-cross-list-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-cross-list-split-texture-views") ==
+           0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-cross-list-split-texture-views") == 0);
+  bool SplitTextureViews =
+      CrossListSplitTextureViews ||
+      Argc == 3 &&
+          (std::wcscmp(Argv[1], L"--split-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-split-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-split-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-split-texture-views") ==
+               0);
   bool ReferenceTextureViews =
       (TextureLoadViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (SplitTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
@@ -6729,6 +6787,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-][static-]comparison-sampler-views FILE "
         "[never|less|equal|less-equal|greater|not-equal|greater-equal|always]|"
         "--[reference-][ordered-]split-texture-views FILE|"
+        "--[reference-][ordered-]cross-list-split-texture-views FILE|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
         "--timestamp-queries|--compute-timestamp-queries|"
@@ -6951,7 +7010,8 @@ int wmain(int Argc, wchar_t **Argv) {
                               : TextureDimension,
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
-        TypelessTextureSRVViews || TypelessTextureUAVViews);
+        TypelessTextureSRVViews || TypelessTextureUAVViews,
+        CrossListSplitTextureViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

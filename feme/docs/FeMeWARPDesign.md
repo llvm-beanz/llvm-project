@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v80
+implementation log and v81
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2433,8 +2433,28 @@ and explicitly gates unsupported graphics/depth/resolve/video/ray/shading-rate
 states. Transition validation also retains checked live resource ownership
 and selected physical subresources for both normal and split descriptions.
 This tightens previously ignored state metadata without changing CPU ordering,
-Vulkan behavior or KMD/compiler ABIs. Execution-time state history,
-promotion/decay, split pairing and removal validation remain open.
+Vulkan behavior or KMD/compiler ABIs.
+
+Complete barrier descriptions now survive native recording/submission copies.
+Execution revalidates owned transition subresources/masks and ranged metadata.
+A per-resource SRW lock protects lazily allocated pending entries for each
+physical mip/array subresource (one layer per volume mip). Split ends must
+match both states of every selected pending entry; whole-resource failures
+leave all entries unchanged. Duplicate begins and conflicting ordinary
+transitions report explicit errors. Pending entries survive submission
+boundaries, while separate logical resources retain independent metadata.
+The existing full CPU fence remains valid stronger ordering for either half.
+Private UMD resource sizes are negotiated through the existing size callback;
+the existing 96-byte WARP KMD allocation ABI remains unchanged.
+
+Owned/reference original-DXIL same-list and cross-submission SRV controls retain
+live descriptors, nulls, complete guards, replay and held recording lifetime.
+Replaying a captured end-only list requires a fresh matching begin; the
+cross-submission probe records a new begin preamble rather than weakening
+pair validation. These semantics follow the public
+[split-barrier contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#split-barriers).
+Ordinary state history, promotion/decay, pending GPU-access validation and
+removal acceptance remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

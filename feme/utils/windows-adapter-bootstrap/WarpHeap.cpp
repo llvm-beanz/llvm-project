@@ -235,6 +235,12 @@ struct ResourceGeometry {
 #endif
 };
 
+struct PendingTransition {
+  bool Active = false;
+  D3D12DDI_RESOURCE_STATES Before = D3D12DDI_RESOURCE_STATE_COMMON;
+  D3D12DDI_RESOURCE_STATES After = D3D12DDI_RESOURCE_STATE_COMMON;
+};
+
 struct ResourceState {
   WarpDeviceState *Owner;
   HeapState *Heap;
@@ -243,6 +249,8 @@ struct ResourceState {
   ResourceState *Next = nullptr;
   UINT64 Offset = 0;
   bool PlacementBacking = false;
+  SRWLOCK TransitionLock = SRWLOCK_INIT;
+  std::unique_ptr<PendingTransition[]> PendingTransitions{};
 };
 
 WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
@@ -306,6 +314,48 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   if ((Bits & D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) &&
       !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
     return E_INVALIDARG;
+  return S_OK;
+}
+
+// The caller holds the registry and per-resource transition locks.
+HRESULT
+applyTransition(ResourceState &Resource,
+                const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition,
+                UINT Flags) {
+  if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
+      Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
+      Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY)
+    return E_INVALIDARG;
+  UINT Layers = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D
+                    ? 1
+                    : Resource.Desc.DepthOrArraySize;
+  UINT Count = Resource.Desc.MipLevels * Layers;
+  bool All = Transition.Subresource == std::numeric_limits<UINT>::max();
+  UINT First = All ? 0 : Transition.Subresource;
+  UINT End = All ? Count : First + 1;
+  for (UINT I = First; I < End; ++I) {
+    auto *Pending =
+        Resource.PendingTransitions ? &Resource.PendingTransitions[I] : nullptr;
+    if (Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
+      if (!Pending || !Pending->Active ||
+          Pending->Before != Transition.StateBefore ||
+          Pending->After != Transition.StateAfter)
+        return E_INVALIDARG;
+    } else if (Pending && Pending->Active)
+      return E_INVALIDARG;
+  }
+  if (Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_NONE)
+    return S_OK;
+  if (!Resource.PendingTransitions) {
+    Resource.PendingTransitions.reset(new (std::nothrow)
+                                          PendingTransition[Count]);
+    if (!Resource.PendingTransitions)
+      return E_OUTOFMEMORY;
+  }
+  for (UINT I = First; I < End; ++I)
+    Resource.PendingTransitions[I] = {
+        Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+        Transition.StateBefore, Transition.StateAfter};
   return S_OK;
 }
 
@@ -1089,6 +1139,23 @@ HRESULT WarpBufferAccess::validateTransition(
                            ? 0
                            : Transition.Subresource,
                        Info);
+  }
+  return E_INVALIDARG;
+}
+
+HRESULT WarpBufferAccess::executeTransition(
+    const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition, UINT Flags) {
+  HRESULT Result = validateTransition(Transition);
+  if (FAILED(Result))
+    return Result;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next) {
+    if (Entry != Transition.hResource.pDrvPrivate)
+      continue;
+    AcquireSRWLockExclusive(&Entry->TransitionLock);
+    Result = applyTransition(*Entry, Transition, Flags);
+    ReleaseSRWLockExclusive(&Entry->TransitionLock);
+    return Result;
   }
   return E_INVALIDARG;
 }

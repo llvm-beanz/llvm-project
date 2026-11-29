@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v80 inventory
+The generated v81 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -453,8 +453,15 @@ unknown bits are rejected and UAV state requires UAV resource eligibility.
 Known unsupported graphics/depth/resolve/video/ray/shading-rate states report
 explicit errors rather than being ignored. Normal and split descriptions retain
 checked owned subresource selection and existing conservative CPU ordering.
-Execution-time state tracking, promotion/decay, split pairing and removal
-acceptance remain open; state-mask validation alone does not close W2(d).
+Complete barrier descriptions now survive recording/submission and are
+revalidated at execution. Live per-logical-resource/subresource split pairing
+checks both states and every selected mip/layer before changing any pending
+entry. Unmatched ends, duplicate begins and conflicting normal transitions
+report explicit errors. Same-list and cross-submission original-DXIL controls
+retain source/output guards, live descriptors, replay and held recording
+lifetime; replayed end-only lists receive fresh matching begins.
+Ordinary state history, promotion/decay, pending GPU-access validation and
+removal acceptance remain open; split pairing alone does not close W2(d).
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

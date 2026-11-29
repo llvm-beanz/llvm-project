@@ -67,6 +67,10 @@ public:
   /// Validate transition state masks and the selected owned subresource.
   HRESULT validateTransition(
       const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition);
+  /// Apply live per-subresource split pairing without tracking ordinary states.
+  HRESULT
+  executeTransition(const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition,
+                    UINT Flags);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   /// Resolve a selected image view without exposing texture storage as a
   /// buffer.

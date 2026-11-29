@@ -1819,6 +1819,7 @@ struct RecordedCommand {
   UINT SourceSlicePitch = 0;
   UINT DestinationSlicePitch = 0;
   D3D12DDI_HRESOURCE BarrierResource{};
+  D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
   D3D12DDIARG_BUFFER_PLACEMENT ArgumentBuffer{};
   D3D12DDIARG_BUFFER_PLACEMENT CountBuffer{};
   UINT MaxCommandCount = 0;
@@ -3370,6 +3371,7 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
     }
     Command->Type = RecordedCommand::Kind::Barrier;
     Command->BarrierResource = Resource;
+    Command->Barrier = Barrier;
     State->append(Command);
   }
 }
@@ -3735,6 +3737,15 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
       void *Data = nullptr;
       if (Command->BarrierResource.pDrvPrivate)
         Result = Access.resourceRange(Command->BarrierResource, 0, 0, Data);
+      if (SUCCEEDED(Result) &&
+          Command->Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_TRANSITION)
+        Result = Access.executeTransition(Command->Barrier.Transition,
+                                          Command->Barrier.Flags);
+      if (SUCCEEDED(Result) && Command->BarrierResource.pDrvPrivate &&
+          Command->Barrier.Type == D3D12DDI_RESOURCE_BARRIER_TYPE_0022_RANGED)
+        Result = Access.validateBarrierRange(
+            Command->BarrierResource, Command->Barrier.Ranged.Subresource,
+            Command->Barrier.Ranged.Range);
       if (SUCCEEDED(Result))
         std::atomic_thread_fence(std::memory_order_seq_cst);
       continue;

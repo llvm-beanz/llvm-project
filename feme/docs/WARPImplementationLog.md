@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native live split pairing and retained barrier descriptions
+
+Complete transition/UAV/ranged barrier descriptions now survive recording and
+kernel-routed submission copies. Execution revalidates transition masks/
+subresources and ranged metadata against live owned resources. Per-resource
+SRW locks protect lazily allocated pending mip/layer entries. End-only
+transitions require matching before/after states; duplicate begins and
+conflicting ordinary transitions fail explicitly. Whole-resource validation
+precedes every update, so failures cannot consume partial pending entries.
+Separate logical resources retain independent metadata, and either split
+half retains the existing stronger full CPU fence. Private UMD sizes are
+negotiated normally; the 96-byte WARP KMD and compiler/Vulkan ABIs are unchanged.
+
+Four new owned/reference normal/held controls complete split transitions in
+separate submissions before original-DXIL SRV execution. Existing same-list
+controls remain. The first focused run passed **7/8**: normal replay reused
+captured END_ONLY commands without fresh begins. The probe now records fresh
+matching begin preambles before replay; pairing checks were not relaxed.
+Live copied/null descriptors and every source/output guard remain exact.
+
+Validation: callbacks **65/65**, compiler/DDI **3/3**, split controls **8/8**,
+full FeMe **4443** passed / **15** skipped / **10** unsupported in 204.84
+seconds, full native/coexistence **5129/5129** in 315.20 seconds. Both broad
+phases confirm FeMe ICD identity. Profile **v81** audits **5093** unique
+registered OS gates / **21** native fixtures. Bridge **10** / artifact **15**,
+product FL null and Vulkan advertisements remain unchanged. CTS remains absent.
+Ordinary state history, promotion/decay, pending GPU-access checks, removal
+and broader W2 acceptance remain open.
+
 #### Native initial and transition state-mask validation
 
 Owned initial resource states and both transition before/after masks now

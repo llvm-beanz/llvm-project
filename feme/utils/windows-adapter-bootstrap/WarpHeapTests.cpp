@@ -238,6 +238,74 @@ bool check(bool Condition, const char *Message) {
   return Condition;
 }
 
+bool splitTransitions(Fixture &F, UINT Count) {
+  feme::probe::WarpBufferAccess Access(&F.State);
+  D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+  Transition.hResource = F.Resource;
+  Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  auto Execute = [&](UINT Flags) {
+    return Access.executeTransition(Transition, Flags);
+  };
+  bool Valid =
+      check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
+            "split end requires a live begin");
+  Valid &= check(
+      Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
+          Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == E_INVALIDARG &&
+          Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) == E_INVALIDARG,
+      "pending splits reject duplicate and ordinary transitions");
+  Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  Valid &=
+      check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
+            "split ends retain their matching before state");
+  Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+  Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  Valid &=
+      check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
+            "split ends retain their matching after state");
+  Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  if (Count > 1) {
+    Transition.Subresource = 1;
+    Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) == S_OK,
+                   "independent subresources may transition during a split");
+    Transition.Subresource = std::numeric_limits<UINT>::max();
+    Valid &=
+        check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
+              "whole-resource split failures do not consume partial ends");
+  }
+  for (UINT I = 1; I < Count; ++I) {
+    Transition.Subresource = I;
+    Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK,
+                   "begin independent mip/layer splits");
+  }
+  Transition.Subresource = std::numeric_limits<UINT>::max();
+  Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK &&
+                     Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK,
+                 "whole-resource split ends match every selected subresource");
+  Transition.Subresource = 0;
+  Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+                 "individual ends may complete whole-resource split begins");
+  if (Count > 1) {
+    Transition.Subresource = std::numeric_limits<UINT>::max();
+    Valid &=
+        check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == E_INVALIDARG,
+              "missing whole-resource ends preserve remaining splits");
+  }
+  for (UINT I = 1; I < Count; ++I) {
+    Transition.Subresource = I;
+    Valid &= check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+                   "failed whole-resource ends leave matching individual ends");
+  }
+  Transition.Subresource = std::numeric_limits<UINT>::max();
+  Valid &=
+      check(Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_NONE) == S_OK &&
+                Execute(std::numeric_limits<UINT>::max()) == E_INVALIDARG &&
+                Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
+                Execute(D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
+            "completed splits allow fresh transitions with checked flags");
+  return Valid;
+}
+
 bool lifecycle() {
   Fixture F;
   bool Valid = check(F.create() == S_OK, "create committed buffer");
@@ -375,6 +443,7 @@ bool validation() {
   Valid &= check(F.create() == S_OK, "create nonmappable buffer");
   if (!F.Created)
     return false;
+  Valid &= splitTransitions(F, 1);
   void *Data = &F;
   Valid &= check(F.Table.pfnMapHeap(F.Device, F.Heap, &Data) == E_INVALIDARG &&
                      Data == &F,
@@ -1017,6 +1086,7 @@ bool textureBarrierRanges() {
                                                         {0, 1}) == E_INVALIDARG,
                      "foreign owners cannot validate texture ranges");
     }
+    Valid &= splitTransitions(F, Count);
     Valid &= recordTextureBarrierRanges(F, Count, Shape.MipExtents);
     F.destroy();
     {
