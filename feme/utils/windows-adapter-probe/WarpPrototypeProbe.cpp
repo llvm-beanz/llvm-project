@@ -6294,15 +6294,20 @@ int wmain(int Argc, wchar_t **Argv) {
       {L"cube", TextureViewDimension::TextureCube, false},
       {L"cube-array", TextureViewDimension::TextureCubeArray, false},
       {L"2d", TextureViewDimension::Texture2D, false}};
+  bool CompressedTextureLoadViews =
+      TextureLoadViews && !std::wcsncmp(Argv[3], L"bc", 2);
   if (TextureLoadViews || (NarrowSamplerViews && Argc >= 5) ||
       (NarrowTextureUAVViews &&
        ((Argc == 5 && !TypelessTextureUAVViews) || Argc == 6))) {
     bool Found = false;
     for (const auto &Shape : Shapes)
       if (!Shape.SingleLayer &&
-          (!TextureLoadViews ||
+          (!CompressedTextureLoadViews ||
            Shape.Dimension == TextureViewDimension::Texture2D ||
            Shape.Dimension == TextureViewDimension::Texture2DArray) &&
+          (!TextureLoadViews ||
+           (Shape.Dimension != TextureViewDimension::TextureCube &&
+            Shape.Dimension != TextureViewDimension::TextureCubeArray)) &&
           (!NarrowTextureUAVViews ||
            (Shape.Dimension != TextureViewDimension::TextureCube &&
             Shape.Dimension != TextureViewDimension::TextureCubeArray)) &&

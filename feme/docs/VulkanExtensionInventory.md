@@ -1,5 +1,12 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native mapped 1D/array and3D SRV loads leave Vulkan behavior and extension
+advertisements unchanged. Original-DXIL1/1, new native648/648, callbacks65/65,
+full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence5125/5125
+pass with confirmed FeMe ICD identity, including all1304 loads. v79 audits5089
+unique OS gates/21 fixtures; bridge10/artifact15, WARP KMD and product FL null
+are unchanged. The CTS checkout remains absent; no CTS or W2 closure.
+
 Native integer SRV loads leave Vulkan behavior and extension advertisements
 unchanged. Original-DXIL1/1, new native loads288/288, callbacks65/65,
 full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence4477/4477

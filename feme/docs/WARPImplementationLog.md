@@ -840,6 +840,29 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native mapped 1D and 3D SRV loads
+
+Another 648 typed/typeless owned/reference normal/held controls extend all
+26 mapped uncompressed formats and RGBA8 sRGB to 1D/array and 3D loads.
+Dimension-specific bounds cover negative/upper x, upper array layer/full
+volume depth and mip ranges; scalar 1D additionally checks negative mip.
+Volume SRVs preserve zero origin and full selected-mip depth. Existing
+independent numeric/signed/mapping/default oracles retain live dimensions,
+nulls, fresh replay, held lifetime and every source/physical/output guard.
+Compressed loads remain 2D-only and cube Load remains rejected.
+No production runtime, ABI or Vulkan behavior change is needed.
+
+Validation: expanded original-DXIL **1/1**, new native controls **648/648**,
+callbacks **65/65**, full FeMe **4443** passed / **15** skipped /
+**10** unsupported in 344.86 seconds, complete native/coexistence
+**5125/5125** in 516.46 seconds. Both broad phases confirm FeMe ICD identity.
+Profile **v79** audits **5089** unique registered OS gates / **21** native
+fixtures: **1080** mapped uncompressed/sRGB dimensional loads plus
+**224** BC loads, **1304** total. Bridge **10** / artifact **15**, existing
+WARP KMD, product FL null and Vulkan advertisements remain unchanged.
+The CTS checkout remains absent. Optional/depth/stencil/plane/MSAA, sampling
+and broader resource/binding/synchronization acceptance keep W2 open.
+
 #### Native mapped integer SRV loads
 
 All eighteen mapped scalar/RG/RGBA 8/16/32-bit UINT/SINT formats now execute

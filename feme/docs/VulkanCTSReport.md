@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native WARP dimensional SRV load regression scope, not CTS
+
+All26 mapped formats and sRGB add648 guarded typed/typeless 1D/array and3D
+Load controls with dimension-specific OOB/mip/depth and numeric/default oracles.
+Original-DXIL1/1, new native648/648, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence5125/5125 pass with confirmed FeMe ICD
+identity, including all1304 loads. v79 audits5089 unique OS gates/21 fixtures.
+Vulkan behavior/advertisements, bridge10/artifact15, WARP KMD and product FL
+null are unchanged. The CTS checkout remains absent; no CTS or W2 closure.
+
 ## Native WARP integer SRV load regression scope, not CTS
 
 All18 mapped integer formats add288 typed/typeless scalar/array2D Load controls

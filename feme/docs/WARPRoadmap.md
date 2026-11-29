@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v78 inventory
+The generated v79 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -436,6 +436,16 @@ lifetime and exact complete source/physical/output guards remain covered.
 The current 2D Load set covers all 26 mapped uncompressed formats, sRGB and
 all fourteen BC formats. Other dimensions/optional formats and broader W2
 acceptance remain open.
+
+Another 648 controls extend all 26 mapped uncompressed formats and RGBA8 sRGB
+to typed/typeless 1D/array and 3D SRV loads. Dimension-specific bounds cover
+negative/upper x, upper array layer or full volume depth and mip ranges;
+scalar 1D additionally checks a negative mip. Volume SRVs preserve zero origin
+and full selected-mip depth. Existing independent numeric, signed/default/mapping
+oracles retain live dimensions, nulls, fresh replay, held lifetime and every
+source/physical/output guard. The mapped dimensional Load matrix now has
+1080 controls, plus 224 BC 2D controls. Optional/depth/stencil/plane/MSAA,
+sampling and broader resource/binding/synchronization acceptance keep W2 open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

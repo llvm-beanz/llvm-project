@@ -27,6 +27,12 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.sint-array.dxil -o %t.sint-array.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DLOAD_BOUNDS=1 -DSCALAR_VIEW=1 -Fo %t.sint.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.sint.dxil -o %t.sint.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DLOAD_BOUNDS=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.float-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-1d.dxil -o %t.float-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DLOAD_BOUNDS=1 -DVOLUME=1 -Fo %t.float-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-3d.dxil -o %t.float-3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSIGNED_INTEGER=1 -DLOAD_BOUNDS=1 -DVOLUME=1 -Fo %t.sint-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.sint-3d.dxil -o %t.sint-3d.o
 // clang-format on
 
 #ifndef IMAGE_COUNT
@@ -65,11 +71,23 @@ void main(uint3 id : SV_DispatchThreadID) {
 #ifdef SCALAR_VIEW
   input[IMAGE_BASE + 1].GetDimensions(0, width, mips);
   VIEW_TYPE value = input[index].Load(int2(id.x, 0));
+#ifdef LOAD_BOUNDS
+  int2 outside = id.x == 0 ? int2(-1, 0) : id.x == 1 ? int2(4, 0)
+                         : id.x == 2 ? int2(0, 1) : int2(0, -1);
+  value += input[index].Load(outside);
+#else
   value += input[index].Load(int2(99, 0));
+#endif
 #else
   input[IMAGE_BASE + 1].GetDimensions(0, width, layers, mips);
   VIEW_TYPE value = input[index].Load(int3(id.x, id.x >> 1, 0));
+#ifdef LOAD_BOUNDS
+  int3 outside = id.x == 0 ? int3(-1, 0, 0) : id.x == 1 ? int3(4, 0, 0)
+                         : id.x == 2 ? int3(0, 2, 0) : int3(0, 0, 1);
+  value += input[index].Load(outside);
+#else
   value += input[index].Load(int3(99, 0, 0));
+#endif
 #endif
 #elif defined(SCALAR_VIEW)
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, mips);
@@ -85,8 +103,13 @@ void main(uint3 id : SV_DispatchThreadID) {
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, layers, mips);
   VIEW_TYPE value = input[index].Load(int4(id.x, 0, id.x >> 1, 0));
 #if defined(FLOATING_IMAGE) || defined(LOAD_BOUNDS)
+#ifdef VOLUME
+  int4 outside = id.x == 0 ? int4(-1, 0, 0, 0) : id.x == 1 ? int4(4, 0, 0, 0)
+                         : id.x == 2 ? int4(0, 0, 4, 0) : int4(0, 0, 0, 1);
+#else
   int4 outside = id.x == 0 ? int4(-1, 0, 0, 0) : id.x == 1 ? int4(4, 0, 0, 0)
                          : id.x == 2 ? int4(0, 0, 2, 0) : int4(0, 0, 0, 1);
+#endif
   value += input[index].Load(outside);
 #else
   value += input[index].Load(int4(99, 0, 0, 0));
