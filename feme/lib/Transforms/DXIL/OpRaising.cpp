@@ -1058,7 +1058,7 @@ unsigned getContiguousMaskWidth(uint64_t Mask) {
 /// components are only extracted up to it. Defaults to 4 (DXIL's widest
 /// typed buffer/texture element) when the handle has no accesses to learn
 /// from.
-unsigned inferTypedBufferWidth(const CallInst &HandleCI) {
+unsigned inferTypedBufferWidth(const CallInst &HandleCI, bool IsTexture) {
   unsigned Width = 0;
   for (const User *U : HandleCI.users()) {
     const auto *CI = dyn_cast<CallInst>(U);
@@ -1066,6 +1066,14 @@ unsigned inferTypedBufferWidth(const CallInst &HandleCI) {
     if (!Callee)
       continue;
     StringRef Name = Callee->getName();
+
+    if (IsTexture &&
+        (Name.starts_with("dx.op.atomicBinOp") ||
+         Name.starts_with("dx.op.atomicCompareExchange")) &&
+        CI->getType()->isIntegerTy(32)) {
+      Width = std::max(Width, 1u);
+      continue;
+    }
 
     if (Name.starts_with("dx.op.bufferStore") ||
         Name.starts_with("dx.op.textureStore")) {
@@ -1171,8 +1179,9 @@ bool raiseLegacyCreateHandle(CallInst &CI, const ResourceMetadata &MD) {
     return false;
 
   LLVMContext &Ctx = CI.getContext();
-  TargetExtType *HandleTy =
-      buildHandleType(Ctx, *Binding, inferTypedBufferWidth(CI));
+  TargetExtType *HandleTy = buildHandleType(
+      Ctx, *Binding,
+      inferTypedBufferWidth(CI, isPlainTextureKind(Binding->Kind)));
   if (!HandleTy)
     return false;
 
@@ -2136,35 +2145,43 @@ bool raiseBufferUpdateCounter(CallInst &CI) {
   return true;
 }
 
-/// Raises a `dx.op.atomicBinOp` (opcode 78) call on an already-raised
-/// raw/structured or typed buffer handle back into the target-independent
-/// `llvm.dx.resource.getpointer` plus `atomicrmw` pair Clang's own DXIL
-/// frontend emits *before* `DXILResourceAccess`/`DXILOpLowering` ever
-/// convert it into this literal DXIL op (the "idiomatic LLVM IR" the CPU
-/// target's own `unsupported raised operation` diagnostic already expects
-/// every other raised operation to reach) -- the `llvm.dx.resource.
-/// getpointer`+`atomicrmw` shape this reconstructs is already fully
-/// supported downstream, by the same `feme::cpu::ResourceLoweringPass`
-/// logic the ordinary (non-atomic) raw/typed buffer load/store calls
-/// above reach (see "Resource atomics" in feme/docs/FeMeCPUDesign.md).
-/// `Coord2` (the third buffer coordinate DXIL's op always carries, for
-/// parity with a texture access) is poison for every buffer shape and so
-/// is simply discarded; `Coord1` (a `StructuredBuffer`'s own intra-element
-/// byte offset, see `getAtomicResourceCoords`'s comment) only needs an
-/// extra byte-level `getelementptr` when it is not itself poison -- the
-/// common, scalar-element-type case (what `InterlockedAdd` against a
-/// `RWStructuredBuffer<uint>`/`RWByteAddressBuffer` produces) never
-/// carries one, matching the direct `atomicrmw` on the bare `getpointer`
-/// result Clang itself emits for that shape.
+/// Recover a buffer pointer with its optional intra-element byte offset, or a
+/// scalar plain-2D texture pointer with integer coordinates. Other image
+/// shapes remain unraised until their atomic lowering is supported.
+Value *getAtomicResourcePointer(IRBuilder<> &Builder, Value *Handle,
+                                Value *Coord0, Value *Coord1) {
+  auto *Ty = Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
+  if (!Ty)
+    return nullptr;
+  if (auto *Texture = dyn_cast<dxil::TextureExtType>(Ty)) {
+    if (Texture->getNumTypeParameters() != 1 ||
+        Texture->getNumIntParameters() != 4 ||
+        Texture->getDimension() != dxil::ResourceKind::Texture2D ||
+        !Texture->isWriteable() || Texture->isROV() ||
+        !Texture->getResourceType()->isIntegerTy(32) ||
+        !Coord0->getType()->isIntegerTy(32) ||
+        !Coord1->getType()->isIntegerTy(32) || isa<UndefValue>(Coord0) ||
+        isa<UndefValue>(Coord1))
+      return nullptr;
+    Value *Coord = packTextureVector(Builder, {Coord0, Coord1});
+    return Builder.CreateIntrinsic(PointerType::get(Builder.getContext(), 0),
+                                   Intrinsic::dx_resource_getpointer,
+                                   {Handle, Coord});
+  }
+  if (Ty->getName() != "dx.RawBuffer" && Ty->getName() != "dx.TypedBuffer")
+    return nullptr;
+  Value *Ptr = Builder.CreateIntrinsic(
+      PointerType::get(Builder.getContext(), 0),
+      Intrinsic::dx_resource_getpointer, {Handle, Coord0});
+  if (!isa<UndefValue>(Coord1))
+    Ptr = Builder.CreateGEP(Builder.getInt8Ty(), Ptr, Coord1);
+  return Ptr;
+}
+
 bool raiseAtomicBinOp(CallInst &CI) {
   if (CI.arg_size() != 7)
     return false;
   Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
-  auto *HandleTy =
-      Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
-  if (!HandleTy || (HandleTy->getName() != "dx.RawBuffer" &&
-                    HandleTy->getName() != "dx.TypedBuffer"))
-    return false;
 
   std::optional<uint64_t> RawBinOpCode = getConstInt(CI.getArgOperand(2));
   std::optional<AtomicRMWInst::BinOp> RMWOp =
@@ -2179,11 +2196,9 @@ bool raiseAtomicBinOp(CallInst &CI) {
     return false;
 
   IRBuilder<> Builder(&CI);
-  Value *Ptr = Builder.CreateIntrinsic(PointerType::get(CI.getContext(), 0),
-                                       Intrinsic::dx_resource_getpointer,
-                                       {Handle, Coord0});
-  if (!isa<UndefValue>(Coord1))
-    Ptr = Builder.CreateGEP(Builder.getInt8Ty(), Ptr, Coord1);
+  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1);
+  if (!Ptr)
+    return false;
 
   AtomicRMWInst *RMW = Builder.CreateAtomicRMW(
       *RMWOp, Ptr, NewValue, MaybeAlign(),
@@ -2193,29 +2208,13 @@ bool raiseAtomicBinOp(CallInst &CI) {
   return true;
 }
 
-/// Raises a `dx.op.atomicCompareExchange` (opcode 79) call on an
-/// already-raised raw/structured or typed buffer handle back into the
-/// target-independent `llvm.dx.resource.getpointer` plus `cmpxchg` pair,
-/// the `InterlockedCompareExchange` counterpart to `raiseAtomicBinOp`
-/// above (whose own doc covers `Coord1`/`Coord2`'s handling, identical
-/// here). Unlike the DXIL op -- which, having no way to express `cmpxchg`'s
-/// success flag, returns only the original value directly -- `llvm.cmpxchg`
-/// always yields a `{original, success}` pair; this synthesizes an
-/// `extractvalue ..., 0` immediately so every original use of \p CI's
-/// (scalar) result is satisfied, matching the exact `{extractvalue 0}`-only
-/// shape `feme::cpu::ResourceLoweringPass`'s existing (SPIR-V-origin)
-/// `cmpxchg` support already expects (see "cmpxchg not a scalar-i32
-/// direct-pointer use" and its neighboring check in
-/// SPIRVResourceLowering.cpp).
+/// DXIL compare-exchange returns only the original value, unlike LLVM's
+/// {original, success} result. Extracting field zero preserves the DXIL
+/// contract and the downstream buffer/image atomic admission shape.
 bool raiseAtomicCompareExchange(CallInst &CI) {
   if (CI.arg_size() != 7)
     return false;
   Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
-  auto *HandleTy =
-      Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
-  if (!HandleTy || (HandleTy->getName() != "dx.RawBuffer" &&
-                    HandleTy->getName() != "dx.TypedBuffer"))
-    return false;
 
   Value *Coord0 = CI.getArgOperand(2);
   Value *Coord1 = CI.getArgOperand(3);
@@ -2226,11 +2225,9 @@ bool raiseAtomicCompareExchange(CallInst &CI) {
     return false;
 
   IRBuilder<> Builder(&CI);
-  Value *Ptr = Builder.CreateIntrinsic(PointerType::get(CI.getContext(), 0),
-                                       Intrinsic::dx_resource_getpointer,
-                                       {Handle, Coord0});
-  if (!isa<UndefValue>(Coord1))
-    Ptr = Builder.CreateGEP(Builder.getInt8Ty(), Ptr, Coord1);
+  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1);
+  if (!Ptr)
+    return false;
 
   AtomicCmpXchgInst *CmpXchg = Builder.CreateAtomicCmpXchg(
       Ptr, Compare, NewValue, MaybeAlign(), AtomicOrdering::Monotonic,

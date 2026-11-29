@@ -15,6 +15,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicsDirectX.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
@@ -331,6 +332,67 @@ TEST(ResourceLoweringTest, LowersTexture2DLoadToImageLoad) {
   ASSERT_TRUE(F);
   CallInst *Load = findImageCall(*F, "feme.cpu.image.load.2d.v4f32");
   ASSERT_TRUE(Load);
+}
+
+TEST(ResourceLoweringTest, LowersTexture2DIntegerAtomics) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define i32 @main(<2 x i32> %xy) {
+      %tex = call target("dx.Texture", i32, 1, 0, 0, 2)
+          @llvm.dx.resource.handlefromheap.atomic(i32 3)
+      %ptr = call ptr @llvm.dx.resource.getpointer.atomic(
+          target("dx.Texture", i32, 1, 0, 0, 2) %tex, <2 x i32> %xy)
+      %a = atomicrmw add ptr %ptr, i32 3 monotonic
+      %c = cmpxchg ptr %ptr, i32 3, i32 9 monotonic monotonic
+      %old = extractvalue {i32, i1} %c, 0
+      %result = xor i32 %a, %old
+      ret i32 %result
+    }
+    declare target("dx.Texture", i32, 1, 0, 0, 2)
+        @llvm.dx.resource.handlefromheap.atomic(i32)
+    declare ptr @llvm.dx.resource.getpointer.atomic(
+        target("dx.Texture", i32, 1, 0, 0, 2), <2 x i32>)
+  )");
+  ASSERT_TRUE(M);
+  runPass(*M);
+  Function *F = M->getFunction("main");
+  ASSERT_TRUE(F);
+  ASSERT_TRUE(findImageCall(*F, "feme.cpu.image.atomic.add.2d.i32"));
+  ASSERT_TRUE(
+      findImageCall(*F, "feme.cpu.image.atomic.compare_exchange.2d.i32"));
+  for (Instruction &I : instructions(F)) {
+    EXPECT_FALSE((isa<AtomicRMWInst, AtomicCmpXchgInst>(I)));
+    if (auto *Call = dyn_cast<CallInst>(&I))
+      EXPECT_NE(Call->getIntrinsicID(), Intrinsic::dx_resource_getpointer);
+  }
+}
+
+TEST(ResourceLoweringTest, RejectsImageAtomicSuccessFlagUse) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define i1 @main(<2 x i32> %xy) {
+      %tex = call target("dx.Texture", i32, 1, 0, 0, 2)
+          @llvm.dx.resource.handlefromheap.atomic(i32 3)
+      %ptr = call ptr @llvm.dx.resource.getpointer.atomic(
+          target("dx.Texture", i32, 1, 0, 0, 2) %tex, <2 x i32> %xy)
+      %c = cmpxchg ptr %ptr, i32 3, i32 9 monotonic monotonic
+      %success = extractvalue {i32, i1} %c, 1
+      ret i1 %success
+    }
+    declare target("dx.Texture", i32, 1, 0, 0, 2)
+        @llvm.dx.resource.handlefromheap.atomic(i32)
+    declare ptr @llvm.dx.resource.getpointer.atomic(
+        target("dx.Texture", i32, 1, 0, 0, 2), <2 x i32>)
+  )");
+  ASSERT_TRUE(M);
+  Function *F = M->getFunction("main");
+  ASSERT_TRUE(F);
+  for (Instruction &I : instructions(F))
+    if (auto *Call = dyn_cast<CallInst>(&I))
+      EXPECT_FALSE(isSupportedDXILImageAtomic(*Call));
+  runPass(*M);
+  EXPECT_EQ(M->getFunction("main"), F);
+  EXPECT_EQ(F->arg_size(), 1u);
 }
 
 TEST(ResourceLoweringTest, LowersTexture2DArraySampleToImageSampleArray) {

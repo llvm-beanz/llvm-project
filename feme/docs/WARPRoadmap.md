@@ -145,6 +145,10 @@ Native preparation visits captured live declarations rather than every root
 descriptor. Native DDI tests also admit 4096-descriptor and unbounded roots;
 public unbounded admission remains constrained by advertised binding tier 1.
 The 64 prepared-binding limit and unbounded shader arrays remain open.
+Shared scalar R32_UINT/R32_SINT 2D texture atomics additionally pass
+original-DXIL borrowed-image operation/result, null/OOB, guard and retained
+replay controls. Native OS atomic and remaining dimension/format matrices
+are not inferred from those shared compiler controls.
 The generated v44 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.

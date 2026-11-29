@@ -57,6 +57,18 @@ Error checkSupportedRaisedOps(const Module &M) {
           F.getName().str().c_str());
 
     switch (F.getIntrinsicID()) {
+    case Intrinsic::dx_resource_getpointer:
+      for (const User *U : F.users()) {
+        const auto *CI = dyn_cast<CallInst>(U);
+        if (CI && isa<dxil::TextureExtType>(CI->getArgOperand(0)->getType()) &&
+            !isSupportedDXILImageAtomic(*CI))
+          return createStringError(
+              inconvertibleErrorCode(),
+              "unsupported raised operation: '%s' requires writable non-ROV "
+              "scalar-i32 plain-2D texture atomic users",
+              F.getName().str().c_str());
+      }
+      continue;
     case Intrinsic::dx_resource_getdimensions_x:
     case Intrinsic::dx_resource_getdimensions_xy:
     case Intrinsic::dx_resource_getdimensions_xyz:

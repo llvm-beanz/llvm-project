@@ -26,6 +26,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
+bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
+                                  bool Signed);
 
 static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
                          bool DXIL = false, bool CBV = false,
@@ -394,6 +396,13 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && (std::strcmp(Argv[2], "--ddi") == 0 ||
                     std::strcmp(Argv[2], "--dxil-ddi") == 0))
     return testWarpCompilerDDIs(Tokens) ? 0 : 1;
+  if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-image-atomics") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-signed-image-atomics") == 0)) {
+    bool Good = testWarpCompilerImageAtomics(
+        Tokens, std::strcmp(Argv[2], "--dxil-signed-image-atomics") == 0);
+    std::printf("image atomics %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
   if (Argc == 3 &&
       (std::strcmp(Argv[2], "--dxil-images") == 0 ||
        std::strcmp(Argv[2], "--dxil-samplers") == 0 ||

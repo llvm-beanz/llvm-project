@@ -1979,6 +1979,17 @@ at root creation using explicit public-SDK field conversions and
 D3D12SerializeVersionedRootSignature, including normalized inactive sampler
 fields. This is a public runtime serializer, not a WARP implementation forward.
 
+Shared DXIL raising/lowering additionally accepts scalar R32_UINT/R32_SINT
+plain-2D UAV atomics. Atomic-only legacy handles infer one component rather
+than the unrelated four-component fallback. Shape-checked image pointers lower
+to existing shared add/bitwise/signed-or-unsigned min/max/exchange/CAS helpers;
+the Direct3D original-value result is preserved without exposing an LLVM CAS
+success flag. Borrowed-image original-DXIL controls check the complete operation
+chain, successful/failed compare exchange/store, non-uniform selection, nulls,
+out-of-bounds accesses, every image/output guard and fresh retained replay.
+This is shared compiler/borrowed-image evidence, not yet a native OS texture
+atomic matrix or additional format, dimension, ROV or 64-bit atomic admission.
+
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
 It checks complete ALL-visible declaration ranges, register spaces/classes,

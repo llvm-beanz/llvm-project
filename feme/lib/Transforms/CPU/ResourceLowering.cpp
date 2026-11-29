@@ -804,6 +804,80 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
                         bool &UsesSamplerHeap) {
   bool Changed = false;
   SmallPtrSet<CallInst *, 4> SampleHandles;
+  SmallVector<CallInst *, 4> AtomicPointers;
+  for (Instruction &I : instructions(F))
+    if (auto *CI = dyn_cast<CallInst>(&I))
+      if (isSupportedDXILImageAtomic(*CI))
+        AtomicPointers.push_back(CI);
+  for (CallInst *Ptr : AtomicPointers) {
+    auto *Image = cast<CallInst>(Ptr->getArgOperand(0));
+    for (User *U : llvm::make_early_inc_range(Ptr->users())) {
+      auto *Atomic = cast<Instruction>(U);
+      IRBuilder<> Builder(Atomic);
+      Value *X =
+          Builder.CreateExtractElement(Ptr->getArgOperand(1), uint64_t{0});
+      Value *Y =
+          Builder.CreateExtractElement(Ptr->getArgOperand(1), uint64_t{1});
+      CallInst *Old;
+      if (auto *RMW = dyn_cast<AtomicRMWInst>(Atomic)) {
+        ImageCallKind Kind;
+        switch (RMW->getOperation()) {
+        case AtomicRMWInst::Add:
+          Kind = ImageCallKind::AtomicAdd2D;
+          break;
+        case AtomicRMWInst::Sub:
+          Kind = ImageCallKind::AtomicSub2D;
+          break;
+        case AtomicRMWInst::And:
+          Kind = ImageCallKind::AtomicAnd2D;
+          break;
+        case AtomicRMWInst::Or:
+          Kind = ImageCallKind::AtomicOr2D;
+          break;
+        case AtomicRMWInst::Xor:
+          Kind = ImageCallKind::AtomicXor2D;
+          break;
+        case AtomicRMWInst::Max:
+          Kind = ImageCallKind::AtomicSMax2D;
+          break;
+        case AtomicRMWInst::Min:
+          Kind = ImageCallKind::AtomicSMin2D;
+          break;
+        case AtomicRMWInst::UMax:
+          Kind = ImageCallKind::AtomicUMax2D;
+          break;
+        case AtomicRMWInst::UMin:
+          Kind = ImageCallKind::AtomicUMin2D;
+          break;
+        case AtomicRMWInst::Xchg:
+          Kind = ImageCallKind::AtomicExchange2D;
+          break;
+        default:
+          llvm_unreachable("checked image atomic operation");
+        }
+        Old = Builder.CreateCall(getOrInsertImageCall(*F.getParent(), Kind),
+                                 {Env.ImageHeap, Env.ImageHeapCount,
+                                  Image->getArgOperand(0), X, Y,
+                                  RMW->getValOperand(), Builder.getTrue()});
+        RMW->replaceAllUsesWith(Old);
+      } else {
+        auto *Cmp = cast<AtomicCmpXchgInst>(Atomic);
+        Old = createAtomicCompareExchange2D(
+            Builder, Env, Image->getArgOperand(0), X, Y,
+            Cmp->getCompareOperand(), Cmp->getNewValOperand(),
+            Builder.getTrue());
+        for (User *EU : llvm::make_early_inc_range(Cmp->users())) {
+          auto *Extract = cast<ExtractValueInst>(EU);
+          Extract->replaceAllUsesWith(Old);
+          Extract->eraseFromParent();
+        }
+      }
+      Atomic->eraseFromParent();
+    }
+    Ptr->eraseFromParent();
+    SampleHandles.insert(Image);
+    Changed = true;
+  }
   for (Instruction &I : llvm::make_early_inc_range(instructions(F))) {
     auto *CI = dyn_cast<CallInst>(&I);
     if (!CI)
@@ -1425,9 +1499,9 @@ bool hasImageAccesses(const Function &F) {
     if (!CI)
       continue;
     Intrinsic::ID ID = getIntrinsicID(CI);
-    if (isSupportedDXILGetDimensions(*CI) || isSupportedDXILLoad(*CI) ||
-        isSupportedDXILStore(*CI) || isSupportedDXILSampleLevel(*CI) ||
-        isSupportedDXILSample(*CI))
+    if (isSupportedDXILImageAtomic(*CI) || isSupportedDXILGetDimensions(*CI) ||
+        isSupportedDXILLoad(*CI) || isSupportedDXILStore(*CI) ||
+        isSupportedDXILSampleLevel(*CI) || isSupportedDXILSample(*CI))
       return true;
     if (ID == Intrinsic::dx_resource_samplegrad ||
         ID == Intrinsic::dx_resource_samplegrad_clamp) {
@@ -1819,6 +1893,34 @@ bool feme::cpu::isSupportedDXILLoad(const CallInst &CI) {
   for (unsigned Axis = 0; Axis < (Is2D ? 2u : 3u); ++Axis)
     if (!isa_and_nonnull<ConstantInt>(Offset->getAggregateElement(Axis)))
       return false;
+  return true;
+}
+
+bool feme::cpu::isSupportedDXILImageAtomic(const CallInst &CI) {
+  if (getIntrinsicID(&CI) != Intrinsic::dx_resource_getpointer ||
+      CI.arg_size() != 2 || CI.use_empty())
+    return false;
+  auto *Image = dyn_cast<CallInst>(CI.getArgOperand(0));
+  auto *Ty = dyn_cast<dxil::TextureExtType>(CI.getArgOperand(0)->getType());
+  if (!Image ||
+      getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
+      Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
+      !Ty->isWriteable() || Ty->isROV() ||
+      Ty->getDimension() != dxil::ResourceKind::Texture2D ||
+      !Ty->getResourceType()->isIntegerTy(32) ||
+      CI.getArgOperand(1)->getType() !=
+          FixedVectorType::get(Type::getInt32Ty(CI.getContext()), 2))
+    return false;
+  for (const User *U : CI.users()) {
+    if (auto *RMW = dyn_cast<AtomicRMWInst>(U)) {
+      if (!isSupportedAtomicRMW(*RMW, CI))
+        return false;
+    } else if (auto *Cmp = dyn_cast<AtomicCmpXchgInst>(U)) {
+      if (!isSupportedAtomicCmpXchg(*Cmp, CI))
+        return false;
+    } else
+      return false;
+  }
   return true;
 }
 

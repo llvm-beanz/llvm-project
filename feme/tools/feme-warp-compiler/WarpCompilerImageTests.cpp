@@ -17,6 +17,104 @@
 
 #include <dxgiformat.h>
 
+bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
+                                  bool Signed) {
+  void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Original);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  Result = FeMeWarpRetainComputePipeline(Original, &Pipeline);
+  FeMeWarpDestroyComputePipeline(Original);
+  if (Result)
+    return false;
+  std::array<std::uint32_t, 128> Output;
+  std::array<std::array<std::uint32_t, 32>, 2> Storage;
+  std::array<FeMeWarpImageBinding, 3> Images{};
+  std::array<FeMeWarpImageMipLayout, 3> Layouts{};
+  for (unsigned I = 0; I < Images.size(); ++I) {
+    auto &Image = Images[I];
+    Image.Data = I < 2 ? Storage[I].data() : nullptr;
+    Image.SizeInBytes = I < 2 ? sizeof(Storage[I]) : 0;
+    Image.Space = 7;
+    Image.Register = 3 + I;
+    Image.Namespace = 2;
+    Image.Format = Signed ? DXGI_FORMAT_R32_SINT : DXGI_FORMAT_R32_UINT;
+    Image.Dimension = FeMeWarpImageDimension::Texture2D;
+    if (I == 2)
+      continue;
+    Image.Width = 8;
+    Image.Height = Image.Depth = Image.ArrayLayers = Image.MipLevels = 1;
+    Image.MipLayoutCount = 1;
+    Layouts[I] = {32, 64, 64};
+    Image.MipLayouts = &Layouts[I];
+  }
+  FeMeWarpBufferBinding Buffer;
+  Buffer.Data = Output.data();
+  Buffer.SizeInBytes = sizeof(Output);
+  Buffer.Namespace = 2;
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 1;
+  Desc.Buffers = &Buffer;
+  Desc.ImageCount = Images.size();
+  Desc.Images = Images.data();
+  bool Good = true;
+  for (unsigned Repeat = 0; Repeat < 3; ++Repeat) {
+    Output.fill(0x5a5a5a5a);
+    for (auto &Data : Storage) {
+      Data.fill(0x5a5a5a5a);
+      for (unsigned X = 0; X < 8; ++X)
+        Data[8 + X] = 0x80000010u + X - 2;
+    }
+    if (FeMeWarpDispatchCompute(Pipeline, &Desc)) {
+      Good = false;
+      break;
+    }
+    for (unsigned Image = 0; Image < 2; ++Image)
+      for (unsigned Word = 0; Word < 32; ++Word) {
+        std::uint32_t Expected = 0x5a5a5a5a;
+        if (Word >= 8 && Word < 16) {
+          unsigned X = Word - 8;
+          Expected = X >= 2 && X < 6 && ((X - 2) & 1) == Image
+                         ? 66
+                         : 0x80000010u + X - 2;
+        }
+        Good &= Storage[Image][Word] == Expected;
+      }
+    for (unsigned Word = 0; Word < Output.size(); ++Word) {
+      std::uint32_t Expected = 0x5a5a5a5a;
+      unsigned Record = Word / 16;
+      unsigned Field = Word % 16;
+      if (Record >= 2 && Record < 6 && Field < 12) {
+        unsigned Lane = Record - 2;
+        std::uint32_t Or = (Signed ? 0x80000113u : 0x113u) + Lane;
+        std::uint32_t Xor = Or ^ 0x80u;
+        std::array<std::uint32_t, 12> Values{0x80000010u + Lane,
+                                             0x80000013u + Lane,
+                                             0x13u + Lane,
+                                             Or,
+                                             Xor,
+                                             Signed ? Xor : 8u,
+                                             20,
+                                             33,
+                                             33,
+                                             66,
+                                             0,
+                                             0};
+        Expected = Values[Field];
+      }
+      Good &= Output[Word] == Expected;
+    }
+  }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap) {
   void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
