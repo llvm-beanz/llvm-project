@@ -139008,3 +139008,33 @@ format and atomic matrices, reserved/shared resources and residency, complete
 barriers, indirect/removal and other query classes still need implementation
 and behavioral evidence. No system driver, KMD, vendor implementation, Vulkan
 advertisement or CTS changes occurred.
+
+# W2 conservative split texture transitions
+
+Transition BEGIN_ONLY/END_ONLY flags were rejected before the native resource
+validation path. CPU resources keep stable layouts and commands execute
+serially, so admitting each half with the existing full memory fence gives a
+conservative implementation without asynchronous layout conversion. Missing
+resources and invalid subresources still fail through the existing access
+checks, and simultaneous begin/end flags are explicitly invalid.
+
+Four owned/reference controls split initial texture transitions around copies
+to an independent resource. The original-DXIL selected-view, complete guard,
+null, replay and held recording-lifetime oracles reuse the existing harness.
+Native DDI tests cover missing split resources and invalid combined flags.
+Both half barriers remain unpredicated and retain recorded resource identity.
+This is not a complete state/promotion/decay or unmatched-split validator.
+
+Validation passes DDI3/3, split controls4/4, full FeMe4438 passed with15 skipped/
+10 unsupported and stock-runtime/coexistence709/709 after confirming FeMe CPU
+Vulkan Device/vendor0x10000. Profile47 verifies673 unique registered required
+OS gates and20 native fixtures, bridge9/artifact14, product FL null. The
+implementation commit isafcbb4de27ee. No KMD, vendor implementation, system
+driver, Vulkan advertisement or CTS changes were made.
+
+Continue remaining W2 work. A concrete next binding gap is the64-element
+prepared/borrowed descriptor budget: the existing128-descriptor SRV controls
+declare only two shader resources, not a complete128-element shader array.
+Separate root parameter/DWORD limits from descriptor preparation capacity,
+validate full live shader declarations and preserve truthful tier limits.
+Refresh the compiler package at the final revision before reporting provenance.
