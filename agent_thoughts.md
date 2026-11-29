@@ -139364,3 +139364,31 @@ volatility, remaining sampling/format/atomic/resource/residency matrices, comple
 state/barrier validation, other query classes and removal wakeups. Preserve
 the existing WARP KMD and bounded owned allocation model; no system DLL, driver,
 advertisement, vendor implementation or unrelated process was changed.
+
+# W2 generation-safe root identity
+
+Fixed the previously isolated private-root storage reuse issue in a separate
+implementation commit:c474ada3e8ed. Command lists and indirect signatures now
+capture checked monotonic root identity instead of a borrowed private address.
+Reconstructing a different root at the same address refreshes bound metadata;
+the signature's original identity does not silently become the new root.
+A saturating atomic sequence avoids both extra allocations and identity wrap.
+
+The existing DDI fixture deliberately reuses one block for CBV/SRV/UAV roots
+without unbinding between definitions. DXBC and DXIL fixtures first reproduced
+the stale SRV/UAV namespace rejection; both pass with the generation fix.
+The original root is restored only after the reuse loop. This is owned snapshot
+hardening, not permission to violate public application lifetime requirements.
+
+Validation: compiler4/4, full FeMe4440 passed/15 skipped/10 unsupported,
+callbacks65/65 and complete native/coexistence837/837. FeMe CPU Vulkan Device/
+vendor0x10000 was verified before broad Vulkan/coexistence runs. Profile55's
+801 required OS gates/21 native fixtures, bridge10/artifact14 and product FL
+null remain unchanged. Formatting and whitespace checks pass.
+Refresh compiler/package at this notes revision and verify exact HEAD,
+matching hashes and repeated compiler/indirect controls.
+
+W2 remains open for general/unbounded binding and volatility, resource/residency
+classes, remaining sampling/format/atomic matrices, complete state/barrier
+validation, other queries and removal wakeups. Existing WARP KMD/ABI reuse,
+system DLLs, advertisements and unrelated processes remain untouched.
