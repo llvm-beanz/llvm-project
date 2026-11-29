@@ -138975,3 +138975,36 @@ Continue the remaining W2 dimensions/atomic, sampling/format, binding/volatility
 reserved/shared/residency, complete barriers, indirect/removal and query work.
 Scalar 2D evidence does not close those matrices. No vendor implementation,
 system driver, KMD, Vulkan advertisement or CTS change was made.
+
+# W2 scalar texture atomic dimensions
+
+The remaining ordinary writable texture dimensions can reuse the existing
+shared scalar image atomic helpers without a new runtime or ABI. DXIL raising
+now validates and packs the dimension's actual integer coordinate width;
+plain1D keeps a scalar, arrays retain their layer coordinate and3D retains
+depth. CPU lowering chooses the explicit matching helper family for each
+operation and compare-exchange, preserving original-value-only CAS uses.
+Cube/feedback/MSAA, ROV and non-i32 atomic shapes remain unsupported.
+
+The CPU lowering test exercises add and compare-exchange across all five
+admitted dimensions. Thirty-two new owned/reference original-DXIL controls
+extend the existing signed/unsigned atomic chain to1D/array,2D-array and3D.
+The native harness preserves selected mip/layer/W origins in its independent
+final-storage oracle. OOB array layers and volume depths return zero, null
+replacement restores original image contents during fresh replay, and every
+unaddressed texel, subresource, footprint/output padding and upload byte stays
+guarded. Existing gated recording lifetime and explicit reseeding are reused.
+
+Validation passes lowering16/16, all atomic controls40/40, full FeMe4438 passed
+with15 skipped/10 unsupported, and stock-runtime/coexistence705/705 after
+confirming FeMe CPU Vulkan Device/vendor0x10000. Profile46 verifies669 unique
+registered required OS gates and20 native fixtures, bridge9/artifact14 and
+complete product FL null. The implementation/docs commit is7ceaac3c8624;
+refresh the compiler/package after this thoughts commit and verify exact HEAD
+and matching hashes. Earlier callback validation remains65/65.
+
+W2 remains open: general binding/volatility and validation, complete sampling/
+format and atomic matrices, reserved/shared resources and residency, complete
+barriers, indirect/removal and other query classes still need implementation
+and behavioral evidence. No system driver, KMD, vendor implementation, Vulkan
+advertisement or CTS changes occurred.
