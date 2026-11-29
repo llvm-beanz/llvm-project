@@ -138869,3 +138869,44 @@ independent fixed stock driver, and continue remaining payload/atomic,
 roots/volatility, sampling/formats, reserved/shared/residency, full barriers,
 indirect/removal and other query classes. W2 remains open. Refresh the native
 compiler/package at this final revision before reporting persistent provenance.
+
+# W2 wide root tables and live declaration preparation
+
+The root validator conflated descriptor range length with a64-element
+preparation budget, and preparation visited every declared descriptor even
+when the compute entry used only a small finite subset. Bridge9 now enumerates
+the captured immutable requirements into caller POD storage. Native preparation
+visits complete declared arrays, deduplicates reachable helper uses, and checks
+selected descriptor offsets against the live heap. Checked register intervals
+replace per-element root overlap validation, with explicit unbounded endpoints
+and rejection of APPEND following an unbounded cursor. The prepared-binding
+budget remains64; this does not claim unrestricted shader arrays or tier3.
+
+Native root tests admit65/4096/unbounded ranges and cover overlap/end adjacency,
+APPEND, finite overflow, retained snapshots, undersized replacement roots and
+failed output storage. Original-DXIL 128-descriptor SRV tables pass four
+owned/reference runtime controls with selected mip/layer metadata, nulls,
+guards, replay and held lifetime. Large/unbounded UAV controls hit legitimate
+stock-runtime binding-tier1 validation before reaching the DDI. I did not raise
+that capability to bypass validation or count those controls as positive gates.
+
+An initial new texture selector omitted its required original-DXIL argument,
+causing CRT-error child processes to retain executable locks after the LIT
+invocation was stopped. The selector now requires the file, and only the
+verified task-created probe/worker PIDs were stopped after exact command-line,
+creation-time and ancestry checks. Cleanup verification found no remaining
+task children. This process lesson and the tier distinction are recorded in
+feme/.instructions.md.
+
+Validation passes compiler10/10, focused wide tables4/4, full FeMe4435 with
+15 skipped/10 unsupported, callbacks65/65 and runtime/coexistence665/665
+with confirmed FeMe ICD. Profile44 verifies629 unique registered required
+OS gates and19 existing native fixtures, bridge9/artifact14, product FL null.
+The code/docs commit is66ba8fa8d469. No KMD, system driver, Vulkan
+advertisement, vendor implementation, or CTS changes occurred.
+
+Continue W2 with higher-tier/unbounded shader binding, full volatility/validation,
+payload/atomic and sampling/format matrices, reserved/shared/residency behavior,
+complete barriers, indirect/removal and remaining query classes. The separate
+stock ARM64 maximum-stride reference JIT limitation remains explicit. Refresh
+the compiler package after this thoughts commit to establish final provenance.
