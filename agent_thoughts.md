@@ -140173,3 +140173,42 @@ separate EOF-only notes commit. Continue uncompressed floating SRV loads and
 their mappings/OOB defaults, then the remaining sampling/format/plane/MSAA,
 root/volatility, atomic/payload, state/removal/residency and query/indirect
 acceptance. This bounded format slice does not close W2.
+
+# W2 uncompressed floating SRV loads and original-format OOB defaults
+
+Implementation59cbf3b8693e adds144 owned/reference normal/held scalar/array2D
+Load controls for all eight mapped FP32/FP16/UNORM formats and RGBA8 sRGB on
+typed/typeless storage. Independent float/half-bit/UNORM/sRGB oracles cover
+blue/red mappings, forced one/zero, present/missing channels, selected live
+mips/layers, dimensions and negative/upper x, upper y/layer and mip OOB bounds.
+Windows uncompressed SRVs now opt into existing original-format OOB defaults:
+absent alpha bypasses SRV swizzling; null/masked and Vulkan results stay zero.
+No runtime implementation or bridge/artifact/KMD ABI changes are needed.
+Fresh replay, held lifetime and every physical/source/output guard remain exact.
+
+BC and uncompressed controls share selector parsing, fixture/oracle logic and
+registration. The initial CMake generation rejected duplicate gates from an
+incorrect loop placement inside dynamic/static sampling; the corrected common
+load loop generates each gate once, with no stale execution. The uncompressed
+oracle now uses mapped source channels rather than destination channels.
+
+Compiler/DDI/original-DXIL5/5, focused208/208 (144 new loads and64 retained
+BC sRGB loads), callbacks65/65, full FeMe4443 (15 skipped,10 unsupported)
+in183.90 seconds and native/coexistence4189/4189 in272.29 seconds pass.
+Both broad phases confirm FeMe ICD identity. Profile77 audits4153 unique
+registered OS gates/21 native fixtures; load gates144 uncompressed plus224 BC.
+Bridge10/artifact15, existing WARP KMD, product FL null and Vulkan
+advertisements remain unchanged. The CTS checkout remains absent.
+
+The preceding RG16 slice's exact9fbb40d3 package/main SHA256 matched
+F32ED3F8C644CA388EAC2F37093CBEEE129609DEB22CAC94EF625FB314B1FC03;
+its no-argument provenance gate and repeated164 controls passed. An attempted
+--smoke flag only printed usage, and building only the standalone target did
+not refresh main compiler revision metadata. Instructions now specify rebuilding
+the main compiler first and using the actual no-argument provenance control.
+Refresh the new exact HEAD package and repeat all368 load controls.
+
+Next validate all mapped UINT/SINT SRV load formats, then remaining
+dimensional/optional-format/sampling/plane/MSAA, general root/volatility,
+atomic/payload, state/removal/residency and query/indirect acceptance.
+W2 remains open; bounded load matrices are not milestone closure.
