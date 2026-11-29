@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <memory>
@@ -2363,14 +2364,14 @@ enum class TextureViewDimension {
   TextureCubeArray
 };
 
-HRESULT exerciseTextureViews(ID3D12Device *Device,
-                             const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
-                             bool SingleLayer, bool Sampling,
-                             bool StaticSampling, bool TextureUAV,
-                             TextureViewDimension Dimension,
-                             DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
-                             bool Wide = false, bool Atomics = false,
-                             bool Split = false, bool FullWide = false) {
+HRESULT exerciseTextureViews(
+    ID3D12Device *Device, const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
+    bool SingleLayer, bool Sampling, bool StaticSampling, bool TextureUAV,
+    TextureViewDimension Dimension, DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
+    bool Wide = false, bool Atomics = false, bool Split = false,
+    bool FullWide = false, bool Comparison = false,
+    D3D12_COMPARISON_FUNC ComparisonFunc =
+        static_cast<D3D12_COMPARISON_FUNC>(0)) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -2580,7 +2581,9 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
             if (Offset > SeedOffset || TexelBytes > SeedOffset - Offset)
               return report("Texture-view upload span overlaps output seed",
                             E_FAIL);
-            if (Sampling) {
+            if (Comparison)
+              PackTexel(Data.data() + Offset, Texel);
+            else if (Sampling) {
               std::array<float, 4> FloatingTexel{};
               for (UINT C = 0; C < FloatingTexel.size(); ++C)
                 FloatingTexel[C] = static_cast<float>(Texel[C]);
@@ -2661,11 +2664,18 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
       auto &Sampler = StaticSamplers[I];
       Sampler.Filter =
           I ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_MIN_MAG_MIP_POINT;
+      if (Comparison)
+        Sampler.Filter = I ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR
+                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
           I ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP
             : D3D12_TEXTURE_ADDRESS_MODE_BORDER;
       Sampler.MaxAnisotropy = 1;
-      Sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+      Sampler.ComparisonFunc = !Comparison ? D3D12_COMPARISON_FUNC_NEVER
+                               : I         ? D3D12_COMPARISON_FUNC_GREATER
+                                           : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+      if (ComparisonFunc)
+        Sampler.ComparisonFunc = ComparisonFunc;
       Sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
       Sampler.MaxLOD = D3D12_FLOAT32_MAX;
       Sampler.ShaderRegister = 3 + I;
@@ -2811,6 +2821,15 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
       for (UINT I = 0; I < 2; ++I) {
         Sampler.Filter = Selected && I ? D3D12_FILTER_MIN_MAG_MIP_LINEAR
                                        : D3D12_FILTER_MIN_MAG_MIP_POINT;
+        if (Comparison) {
+          Sampler.Filter = Selected && I
+                               ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR
+                               : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+          Sampler.ComparisonFunc = I ? D3D12_COMPARISON_FUNC_GREATER
+                                     : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+          if (ComparisonFunc)
+            Sampler.ComparisonFunc = ComparisonFunc;
+        }
         Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
             Selected && !I ? D3D12_TEXTURE_ADDRESS_MODE_BORDER
                            : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -3079,6 +3098,49 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
         for (UINT C = 0; C < 4; ++C)
           Expected[1 + Thread * 8 + C] =
               Null && !Index ? 0 : 2 * CubeBase + 40 + C * 20000;
+      } else if (Comparison) {
+        auto Function = ComparisonFunc ? ComparisonFunc
+                        : Index        ? D3D12_COMPARISON_FUNC_GREATER
+                                       : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        auto Compare = [&](float Reference, float Depth) -> UINT {
+          switch (Function) {
+          case D3D12_COMPARISON_FUNC_NEVER:
+            return 0;
+          case D3D12_COMPARISON_FUNC_LESS:
+            return Reference < Depth;
+          case D3D12_COMPARISON_FUNC_EQUAL:
+            return Reference == Depth;
+          case D3D12_COMPARISON_FUNC_LESS_EQUAL:
+            return Reference <= Depth;
+          case D3D12_COMPARISON_FUNC_GREATER:
+            return Reference > Depth;
+          case D3D12_COMPARISON_FUNC_NOT_EQUAL:
+            return Reference != Depth;
+          case D3D12_COMPARISON_FUNC_GREATER_EQUAL:
+            return Reference >= Depth;
+          case D3D12_COMPARISON_FUNC_ALWAYS:
+            return 1;
+          }
+          report("Invalid comparison oracle function", E_INVALIDARG);
+          std::abort();
+        };
+        float Depth = static_cast<float>(Base);
+        float Reference = static_cast<float>(Base - Thread) + 0.5f;
+        // Linear coordinates straddle two texels with exact quarter weights.
+        auto Sample = [&](float Ref) {
+          return Index
+                     ? 64 * Compare(Ref, Depth - 1) + 192 * Compare(Ref, Depth)
+                     : 256 * Compare(Ref, Depth);
+        };
+        UINT First = Sample(Reference);
+        UINT Second =
+            256 * Compare(Reference, Index ? static_cast<float>(Base - Thread)
+                                     : StaticSampling ? 0.0f
+                                                      : 2.0f);
+        std::array<UINT, 4> Values{First, Second, Sample(Depth),
+                                   First + Second};
+        for (UINT C = 0; C < 4; ++C)
+          Expected[1 + Thread * 8 + C] = Null && !Index ? 0 : Values[C];
       } else if (Sampling) {
         constexpr std::array<UINT, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C)
@@ -4752,31 +4814,78 @@ int wmain(int Argc, wchar_t **Argv) {
   bool Footprints =
       TextureCopies || ReferenceFootprints || OrderedFootprints ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--footprint-copies") == 0);
+  bool StaticComparisonSamplerViews =
+      (Argc == 3 || Argc == 4) &&
+      (std::wcscmp(Argv[1], L"--static-comparison-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-static-comparison-sampler-views") ==
+           0 ||
+       std::wcscmp(Argv[1], L"--reference-static-comparison-sampler-views") ==
+           0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-static-comparison-sampler-views") ==
+           0);
+  bool ComparisonSamplerViews =
+      StaticComparisonSamplerViews ||
+      ((Argc == 3 || Argc == 4) &&
+       (std::wcscmp(Argv[1], L"--comparison-sampler-views") == 0 ||
+        std::wcscmp(Argv[1], L"--ordered-comparison-sampler-views") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-comparison-sampler-views") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-ordered-comparison-sampler-views") ==
+            0));
+  D3D12_COMPARISON_FUNC ComparisonFunction =
+      static_cast<D3D12_COMPARISON_FUNC>(0);
+  if (ComparisonSamplerViews && Argc == 4) {
+    const struct {
+      const wchar_t *Name;
+      D3D12_COMPARISON_FUNC Function;
+    } Functions[] = {{L"never", D3D12_COMPARISON_FUNC_NEVER},
+                     {L"less", D3D12_COMPARISON_FUNC_LESS},
+                     {L"equal", D3D12_COMPARISON_FUNC_EQUAL},
+                     {L"less-equal", D3D12_COMPARISON_FUNC_LESS_EQUAL},
+                     {L"greater", D3D12_COMPARISON_FUNC_GREATER},
+                     {L"not-equal", D3D12_COMPARISON_FUNC_NOT_EQUAL},
+                     {L"greater-equal", D3D12_COMPARISON_FUNC_GREATER_EQUAL},
+                     {L"always", D3D12_COMPARISON_FUNC_ALWAYS}};
+    for (const auto &Function : Functions)
+      if (std::wcscmp(Argv[3], Function.Name) == 0)
+        ComparisonFunction = Function.Function;
+    if (!ComparisonFunction) {
+      report("Unknown sampler comparison function", E_INVALIDARG);
+      return 2;
+    }
+  }
   bool StaticSamplerViews =
+      StaticComparisonSamplerViews ||
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--static-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-static-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") == 0);
+          (std::wcscmp(Argv[1], L"--static-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-static-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
+               0);
   bool SamplerViews =
-      StaticSamplerViews ||
+      ComparisonSamplerViews || StaticSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0);
   bool ReferenceSamplerViews =
+      (ComparisonSamplerViews &&
+       std::wcsstr(Argv[1], L"reference") != nullptr) ||
       SamplerViews &&
-      (std::wcscmp(Argv[1], L"--reference-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-static-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") == 0);
+          (std::wcscmp(Argv[1], L"--reference-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-static-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
+               0);
   bool OrderedSamplerViews =
+      (ComparisonSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       SamplerViews &&
-      (std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") == 0);
+          (std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
+               0);
   bool NarrowTextureUAVViews =
       Argc == 4 &&
       (std::wcscmp(Argv[1], L"--narrow-texture-uav-views") == 0 ||
@@ -4785,6 +4894,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-narrow-texture-uav-views") ==
            0);
   DXGI_FORMAT NarrowFormat = DXGI_FORMAT_UNKNOWN;
+  if (ComparisonSamplerViews)
+    NarrowFormat = DXGI_FORMAT_R32_FLOAT;
   if (NarrowTextureUAVViews) {
     const struct {
       const wchar_t *Name;
@@ -5172,6 +5283,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
         "--[reference-][ordered-]full-wide-texture-views FILE|"
+        "--[reference-][ordered-][static-]comparison-sampler-views FILE "
+        "[never|less|equal|less-equal|greater|not-equal|greater-equal|always]|"
         "--[reference-][ordered-]split-texture-views FILE|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
@@ -5383,7 +5496,7 @@ int wmain(int Argc, wchar_t **Argv) {
         VolumeTextureUAVViews ? TextureViewDimension::Texture3D
                               : TextureDimension,
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
-        FullWideTextureViews);
+        FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

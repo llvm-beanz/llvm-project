@@ -163,7 +163,13 @@ Native split texture transitions also execute BEGIN_ONLY/END_ONLY pairs with
 checked ownership and conservative CPU fences. Four owned/reference controls
 cover independent intervening uploads, selected views, complete guards, nulls,
 replay and held recording lifetime; complete transition validation remains open.
-The generated v48 inventory
+Comparison sampling now additionally executes original-DXIL R32_FLOAT
+2D-array SampleCmpLevelZero with all eight comparison functions, point/linear
+filtering, live tables and copied static samplers. Owned/reference controls
+check equality, exact fractional comparison-before-filtering results,
+border/clamp, selected mip/layers, nulls, fresh replay and held lifetime.
+Other sampling operations, dimensions, formats and filter modes remain open.
+The generated v49 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

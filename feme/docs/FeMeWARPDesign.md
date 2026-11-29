@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v48
+implementation log and v49
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -1991,6 +1991,19 @@ Retained requirement enumeration verifies the full declaration despite repeated
 helper uses. Every heap slot is initialized, copied views stay live, and null,
 selected mip/layer, full guard, replay and held recording-lifetime oracles pass.
 Unbounded shader arrays and higher-tier binding remain unsupported.
+
+Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
+SampleCmpLevelZero through the existing shared comparison helpers. All eight
+comparison functions execute both point and linear filtering, with comparison
+performed before filtering: exact quarter-weight results distinguish this from
+comparing an interpolated depth. Live table copies and copied static samplers
+retain independent resource/sampler namespaces and validate comparison mode
+through captured root requirements. Selected mip/layer metadata, equality and
+unequal references, border/clamp, nulls including ALWAYS, freshly seeded replay,
+complete output/upload guards and held recording lifetime pass owned/reference
+controls. The harness packs scalar FP32 image storage rather than converting
+already packed bits as ordinary four-component sampler fixtures do.
+Other sampling operations, dimensions/formats and filter modes remain open.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

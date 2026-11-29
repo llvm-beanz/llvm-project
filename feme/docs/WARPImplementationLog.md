@@ -840,8 +840,31 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
-#### Complete finite shader SRV arrays
+#### Native comparison sampler execution
 
+Original-DXIL R32_FLOAT 2D-array SampleCmpLevelZero now has **72**
+owned/reference controls: all eight comparison functions with point and linear
+filtering, table and copied static samplers, normal and held execution, plus
+mixed less-equal/greater samplers. Equality and unequal references and exact
+quarter-weight results independently verify comparison-before-filtering.
+The scalar FP32 fixture uses packed texel bytes rather than converting packed
+float bits through the ordinary four-component sampler seed path.
+
+Live view/sampler copies after recording select mip/layers and border/clamp.
+Null images return zero even for ALWAYS; every output/upload byte and fresh
+replay seed is checked, and gated controls release recording/CPU heaps before
+completion. Existing shared comparison helpers, root compatibility and private
+ABI are reused without changing driver capability advertisements.
+
+Validation: compiler sampler fixture **1/1** with six original-DXIL variants,
+comparison controls **72/72**, full FeMe **4438** passed / **15** skipped /
+**10** unsupported and stock-runtime/coexistence **785/785**, after confirming
+FeMe CPU Vulkan Device/vendor0x10000. Inventory **v49** verifies **749** unique
+registered required OS gates and **20** native fixtures, bridge **9** /
+artifact **14**, product FL null. Other sampling operations/dimensions/formats,
+anisotropy/reduction and remaining W2 contracts stay open.
+
+#### Complete finite shader SRV arrays
 Prepared native binding capacity and borrowed compiler buffer/image/sampler
 capacity now share a 256-element private-ABI limit instead of borrowing the
 64 root-parameter budget. Root parameter/DWORD limits remain unchanged, as do
