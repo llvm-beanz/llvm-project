@@ -1213,6 +1213,17 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Alias.Ranged.Range.End = std::numeric_limits<UINT64>::max();
     Lists.pfnResourceBarrier(List, 1, &Alias);
     Good &= LastError == S_OK;
+    Alias.Ranged.Subresource = 3;
+    Alias.Ranged.Range = {1, 64};
+    Lists.pfnResourceBarrier(List, 1, &Alias);
+    Good &= LastError == S_OK;
+    for (auto Range : {D3D12DDI_RANGE{4, 4}, {4, 3}}) {
+      Alias.Ranged.Range = Range;
+      Lists.pfnResourceBarrier(List, 1, &Alias);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+    }
+    Alias.Ranged.Range = {1, 64};
     Alias.Ranged.hResource.pDrvPrivate = &Other;
     Lists.pfnResourceBarrier(List, 1, &Alias);
     Good &= LastError == E_INVALIDARG;

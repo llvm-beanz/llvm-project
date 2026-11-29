@@ -169,7 +169,12 @@ filtering, live tables and copied static samplers. Owned/reference controls
 check equality, exact fractional comparison-before-filtering results,
 border/clamp, selected mip/layers, nulls, fresh replay and held lifetime.
 Other sampling operations, dimensions, formats and filter modes remain open.
-The generated v49 inventory
+Native 0022 aliasing barriers also validate finite buffer byte ranges against
+the selected logical resource, including placed aliases rather than backing
+padding. Full texture subresources retain checked ownership and indexing;
+null resource barriers use a conservative global fence. Finite texture ranges,
+atomic-copy dependencies and complete barrier validation remain open.
+The generated v50 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

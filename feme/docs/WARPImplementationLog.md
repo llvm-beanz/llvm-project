@@ -840,6 +840,33 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Checked finite ranged aliasing barriers
+
+Native 0022 aliasing barriers now admit checked finite buffer byte ranges,
+including placed resources and overlapping aliases with different logical
+extents. The end byte is exclusive; empty, reversed, out-of-bounds/padding,
+foreign/stale resource and invalid buffer-subresource inputs are rejected.
+The existing full-range marker is preserved, and full texture ranges reuse
+native subresource validation. Finite texture ranges remain unsupported.
+
+Null resource handles denote a global cache operation and ignore nonempty
+range/subresource hints. All admitted ranges reuse the existing conservative
+unpredicated full CPU fence, not a layout conversion or asynchronous cache
+operation. Atomic-copy flags and full transition/state/split validation remain
+open. Semantics follow the published
+[0022 ranged-barrier](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/ns-d3d12umddi-d3d12ddi_resource_ranged_barrier_0022)
+and [byte-range](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/ns-d3d12umddi-d3d12ddi_range)
+definitions, not copied vendor implementation.
+
+Validation: real placed/alias resource bounds through existing callback tests
+**65/65**, native compiler DDI fixtures **3/3**, full FeMe **4438** passed /
+**15** skipped / **10** unsupported and stock-runtime/coexistence **785/785**,
+with confirmed FeMe CPU Vulkan Device/vendor0x10000. Inventory **v50** verifies
+the unchanged **749** unique required OS gates and **20** native fixtures,
+bridge **9** / artifact **14**, product FL null. The OS matrix preserves
+existing public whole-resource aliasing behavior; finite byte-range evidence
+is the native callback/DDI boundary, not a new public range API.
+
 #### Native comparison sampler execution
 
 Original-DXIL R32_FLOAT 2D-array SampleCmpLevelZero now has **72**

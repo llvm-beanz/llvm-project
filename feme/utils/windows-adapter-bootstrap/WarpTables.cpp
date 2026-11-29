@@ -3127,14 +3127,20 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
       if ((Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
            Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
            Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) ||
-          (Barrier.Ranged.Subresource != 0 &&
-           Barrier.Ranged.Subresource != std::numeric_limits<UINT>::max()) ||
-          Barrier.Ranged.Range.Begin ||
-          Barrier.Ranged.Range.End != std::numeric_limits<UINT64>::max()) {
+          Barrier.Ranged.Range.Begin >= Barrier.Ranged.Range.End) {
         reportObjectError(List, E_INVALIDARG);
         return;
       }
       Resource = Barrier.Ranged.hResource;
+      if (Resource.pDrvPrivate) {
+        feme::probe::WarpBufferAccess Access(State->Owner);
+        HRESULT Result = Access.validateBarrierRange(
+            Resource, Barrier.Ranged.Subresource, Barrier.Ranged.Range);
+        if (FAILED(Result)) {
+          reportObjectError(List, Result);
+          return;
+        }
+      }
     } else {
       reportObjectError(List, E_NOTIMPL);
       return;

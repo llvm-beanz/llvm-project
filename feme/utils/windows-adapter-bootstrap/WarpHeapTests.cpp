@@ -561,6 +561,33 @@ bool placement() {
                      F.State.LiveHeaps == 1 && F.State.LiveResources == 2,
                  "placement shares the existing allocation");
   if (Created) {
+    {
+      feme::probe::WarpBufferAccess Access(&F.State);
+      feme::probe::WarpBufferAccess ForeignAccess(&Other.State);
+      Valid &= check(
+          Access.validateBarrierRange(Placed, 0, {4096, 4097}) == S_OK &&
+              Access.validateBarrierRange(Placed,
+                                          std::numeric_limits<UINT>::max(),
+                                          {1, 4097}) == S_OK &&
+              Access.validateBarrierRange(
+                  Placed, 0, {0, std::numeric_limits<UINT64>::max()}) == S_OK,
+          "finite and full barriers use placed logical buffer extents");
+      for (auto Range : {D3D12DDI_RANGE{4096, 4098},
+                         {4097, 4098},
+                         {4, 4},
+                         {4, 3},
+                         {1, std::numeric_limits<UINT64>::max()}})
+        Valid &=
+            check(Access.validateBarrierRange(Placed, 0, Range) == E_INVALIDARG,
+                  "barrier ranges reject padding, empty, reversed and "
+                  "oversized spans");
+      Valid &= check(
+          Access.validateBarrierRange(Placed, 1, {0, 1}) == E_INVALIDARG &&
+              ForeignAccess.validateBarrierRange(Placed, 0, {0, 1}) ==
+                  E_INVALIDARG &&
+              Access.validateBarrierRange({}, 0, {0, 1}) == E_INVALIDARG,
+          "barrier bounds reject invalid subresources and foreign handles");
+    }
     Valid &= check(Create(Args, F.Device) == E_INVALIDARG &&
                        F.State.LiveResources == 2,
                    "reject creation over an existing placed resource");
@@ -611,6 +638,13 @@ bool placement() {
         Valid &= check(feme::probe::getWarpBufferRange(&F.State, Alias, 0, 2,
                                                        Data) == E_INVALIDARG,
                        "resource-handle bounds remain alias-specific");
+        {
+          feme::probe::WarpBufferAccess Access(&F.State);
+          Valid &= check(
+              Access.validateBarrierRange(Alias, 0, {0, 1}) == S_OK &&
+                  Access.validateBarrierRange(Alias, 0, {0, 2}) == E_INVALIDARG,
+              "barrier ranges retain the selected alias's own extent");
+        }
         F.Table.pfnDestroyHeapAndResource(F.Device, {}, Alias);
       }
       AliasArgs.Width = 8193;
@@ -639,6 +673,12 @@ bool placement() {
                        F.Errors.Result == E_INVALIDARG,
                    "reject heap destruction with a live placement");
     F.Table.pfnDestroyHeapAndResource(F.Device, {}, Placed);
+    {
+      feme::probe::WarpBufferAccess Access(&F.State);
+      Valid &=
+          check(Access.validateBarrierRange(Placed, 0, {0, 1}) == E_INVALIDARG,
+                "barrier bounds reject stale resources before dereferencing");
+    }
     Valid &= check(F.State.LiveResources == 1 && F.Errors.Deallocations == 0 &&
                        Expected[4096] == 0x93,
                    "placed destruction retains backing memory");

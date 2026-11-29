@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v49
+implementation log and v50
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -2004,6 +2004,16 @@ complete output/upload guards and held recording lifetime pass owned/reference
 controls. The harness packs scalar FP32 image storage rather than converting
 already packed bits as ordinary four-component sampler fixtures do.
 Other sampling operations, dimensions/formats and filter modes remain open.
+
+Native 0022 aliasing barriers accept nonempty finite buffer byte ranges bounded
+by the selected logical resource, not backing allocation padding or a larger
+overlapping alias. End is exclusive. The (0, UINT64_MAX) whole-range marker is
+retained; full texture ranges validate their selected native subresource.
+Null resource handles require a global cache operation and ignore subresource
+and nonempty range hints. Stable CPU layouts permit conservative full fences
+for every admitted range, with existing unpredicated execution and resource
+ownership checks. Finite texture ranges and atomic-copy flags remain explicitly
+unsupported; full transition/split/state/promotion/decay validation is separate.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

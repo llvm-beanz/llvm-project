@@ -861,6 +861,36 @@ HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
   return E_INVALIDARG;
 }
 
+HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
+                                               UINT Subresource,
+                                               const D3D12DDI_RANGE &Range) {
+  if (!Owner || !Resource.pDrvPrivate || Range.Begin >= Range.End)
+    return E_INVALIDARG;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next) {
+    if (Entry != Resource.pDrvPrivate)
+      continue;
+    UINT64 Extent = Entry->Geometry.ByteSize;
+    bool FullRange =
+        !Range.Begin && Range.End == std::numeric_limits<UINT64>::max();
+    if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER) {
+      if (!FullRange)
+        return E_NOTIMPL;
+      D3D12DDI_SUBRESOURCE_INFO Info{};
+      return subresource(
+          Resource,
+          Subresource == std::numeric_limits<UINT>::max() ? 0 : Subresource,
+          Info);
+    }
+    if (Subresource && Subresource != std::numeric_limits<UINT>::max())
+      return E_INVALIDARG;
+    if (FullRange)
+      return S_OK;
+    return Range.End <= Extent ? S_OK : E_INVALIDARG;
+  }
+  return E_INVALIDARG;
+}
+
 HRESULT WarpBufferAccess::subresource(
     D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
     D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Pitched) {
