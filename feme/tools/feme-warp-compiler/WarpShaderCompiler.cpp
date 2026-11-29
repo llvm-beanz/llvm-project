@@ -694,6 +694,28 @@ std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
   return FeMeWarpCreateComputePipeline(Pipeline, Retained);
 }
 
+std::int32_t
+FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
+                                     FeMeWarpBindingRequirement *Requirement) {
+  if (!Shader || !Requirement || Requirement->Size != sizeof(*Requirement)) {
+    llvm::errs() << "FeMe WARP bindings: invalid input\n";
+    return InvalidArgument;
+  }
+  auto *Object = static_cast<CompiledShader *>(Shader);
+  if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
+      !Object->Bindings) {
+    llvm::errs() << "FeMe WARP bindings: missing compute requirements\n";
+    return InvalidArgument;
+  }
+  if (Index >= Object->Bindings->size())
+    return 1;
+  const auto &Binding = (*Object->Bindings)[Index];
+  *Requirement = {sizeof(*Requirement),
+                  static_cast<std::uint32_t>(Binding.Class) + 1, Binding.Space,
+                  Binding.Register, Binding.Count};
+  return 0;
+}
+
 void FeMeWarpDestroyComputePipeline(void *Pipeline) {
   delete static_cast<CompiledShader *>(Pipeline);
 }

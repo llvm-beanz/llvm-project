@@ -98,6 +98,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCompileRawDXBC",
     "FeMeWarpCompilerRevision",
     "FeMeWarpCreateComputePipeline",
+    "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpValidateComputeRootSignature",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
@@ -2367,7 +2368,8 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
                              bool SingleLayer, bool Sampling,
                              bool StaticSampling, bool TextureUAV,
                              TextureViewDimension Dimension,
-                             DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN) {
+                             DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
+                             bool Wide = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -2636,7 +2638,7 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
   D3D12_DESCRIPTOR_RANGE Range{};
   Range.RangeType = TextureUAV ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV
                                : D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-  Range.NumDescriptors = 2;
+  Range.NumDescriptors = Wide ? 128 : 2;
   Range.BaseShaderRegister = 3;
   Range.RegisterSpace = 7;
   auto SamplerRange = Range;
@@ -4827,7 +4829,14 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--ordered-volume-texture-uav-views") == 0 ||
            std::wcscmp(Argv[1],
                        L"--reference-ordered-volume-texture-uav-views") == 0);
+  bool WideTextureViews =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") == 0);
   bool ReferenceTextureViews =
+      (WideTextureViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       ReferenceDimensionTextureViews || ReferenceSamplerViews ||
       ReferenceTextureUAVViews ||
       Argc == 3 &&
@@ -4838,6 +4847,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool OrderedTextureViews =
+      (WideTextureViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       OrderedDimensionTextureViews || OrderedSamplerViews ||
       OrderedTextureUAVViews ||
       Argc == 3 &&
@@ -4856,8 +4866,9 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1],
                        L"--reference-ordered-single-layer-texture-views") == 0);
   bool TextureViews =
-      DimensionTextureViews || TextureUAVViews || SamplerViews ||
-      ReferenceTextureViews || OrderedTextureViews || SingleLayerTextureViews ||
+      WideTextureViews || DimensionTextureViews || TextureUAVViews ||
+      SamplerViews || ReferenceTextureViews || OrderedTextureViews ||
+      SingleLayerTextureViews ||
       (Argc == 3 && std::wcscmp(Argv[1], L"--texture-views") == 0);
   bool ImmediateWrites =
       Argc == 3 &&
@@ -5037,6 +5048,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]cross-queue-pipeline-statistics|"
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
+        "--[reference-][ordered-]wide-texture-views FILE|"
         "--timestamp-queries|--compute-timestamp-queries|"
         "--ordered-timestamp-queries|"
         "--ordered-compute-timestamp-queries|"
@@ -5244,7 +5256,7 @@ int wmain(int Argc, wchar_t **Argv) {
         SamplerViews, StaticSamplerViews, TextureUAVViews,
         VolumeTextureUAVViews ? TextureViewDimension::Texture3D
                               : TextureDimension,
-        NarrowFormat);
+        NarrowFormat, WideTextureViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

@@ -447,19 +447,28 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
       (Root.NumStaticSamplers && !Root.pStaticSamplers))
     return E_INVALIDARG;
   UINT Cost = 0, BindingCount = 0;
-  std::array<BufferRootParameter, MaxRootParameters> Bindings{};
-  auto AddBinding = [&](BufferRootParameter Binding) {
+  struct BindingExtent {
+    BufferRootParameter Binding;
+    UINT64 End;
+  };
+  std::array<BindingExtent, MaxRootParameters> Bindings{};
+  auto AddBinding = [&](BufferRootParameter Binding, UINT Count = 1) {
+    UINT64 End = Count == std::numeric_limits<UINT>::max()
+                     ? UINT64{1} << 32
+                     : UINT64{Binding.Register} + Count;
     if (BindingCount == Bindings.size())
       return false;
-    for (UINT I = 0; I < BindingCount; ++I)
-      if (Binding.Namespace == Bindings[I].Namespace &&
-          Binding.Space == Bindings[I].Space &&
-          Binding.Register == Bindings[I].Register &&
-          (Binding.Visibility == Bindings[I].Visibility ||
+    for (UINT I = 0; I < BindingCount; ++I) {
+      const auto &Other = Bindings[I].Binding;
+      if (Binding.Namespace == Other.Namespace &&
+          Binding.Space == Other.Space && Binding.Register < Bindings[I].End &&
+          Other.Register < End &&
+          (Binding.Visibility == Other.Visibility ||
            Binding.Visibility == D3D12DDI_SHADER_VISIBILITY_ALL ||
-           Bindings[I].Visibility == D3D12DDI_SHADER_VISIBILITY_ALL))
+           Other.Visibility == D3D12DDI_SHADER_VISIBILITY_ALL))
         return false;
-    Bindings[BindingCount++] = Binding;
+    }
+    Bindings[BindingCount++] = {Binding, End};
     return true;
   };
   for (UINT I = 0; I < Root.NumParameters; ++I) {
@@ -492,13 +501,16 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
       for (UINT J = 0; J < Ranges.NumDescriptorRanges; ++J) {
         const auto &Range = Ranges.pDescriptorRanges[J];
         UINT Namespace = rangeNamespace(Range.RangeType);
-        if (!Namespace || Range.NumDescriptors > MaxRootParameters)
+        if (!Namespace)
           return E_NOTIMPL;
         if ((Namespace == 4) != (Binding.Namespace == 4))
           return E_INVALIDARG;
+        bool Unbounded =
+            Range.NumDescriptors == std::numeric_limits<UINT>::max();
         if (!Range.NumDescriptors ||
-            Range.BaseShaderRegister >
-                std::numeric_limits<UINT>::max() - (Range.NumDescriptors - 1))
+            (!Unbounded &&
+             Range.BaseShaderRegister >
+                 std::numeric_limits<UINT>::max() - (Range.NumDescriptors - 1)))
           return E_INVALIDARG;
         constexpr UINT DataMask =
             D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_VOLATILE |
@@ -519,17 +531,18 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
                                 std::numeric_limits<UINT>::max()
                             ? Cursor
                             : Range.OffsetInDescriptorsFromTableStart;
-        if (Offset > std::numeric_limits<UINT>::max() - Range.NumDescriptors)
+        if (Offset == std::numeric_limits<UINT>::max() ||
+            (!Unbounded &&
+             Offset > std::numeric_limits<UINT>::max() - Range.NumDescriptors))
           return E_INVALIDARG;
-        for (UINT K = 0; K < Range.NumDescriptors; ++K) {
-          auto Element = Binding;
-          Element.Namespace = Namespace;
-          Element.Space = Range.RegisterSpace;
-          Element.Register = Range.BaseShaderRegister + K;
-          if (!AddBinding(Element))
-            return E_INVALIDARG;
-        }
-        Cursor = Offset + Range.NumDescriptors;
+        auto Element = Binding;
+        Element.Namespace = Namespace;
+        Element.Space = Range.RegisterSpace;
+        Element.Register = Range.BaseShaderRegister;
+        if (!AddBinding(Element, Range.NumDescriptors))
+          return E_INVALIDARG;
+        Cursor = Unbounded ? std::numeric_limits<UINT>::max()
+                           : Offset + Range.NumDescriptors;
       }
       continue;
     }
@@ -575,8 +588,10 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
                             const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args,
                             D3D12DDI_HROOTSIGNATURE Root) {
   HRESULT Result = validateRoot(Args);
-  if (FAILED(Result))
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP root rejected: 0x%08lx\n", Result);
     return Result;
+  }
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Root.pDrvPrivate)
     return E_INVALIDARG;
@@ -606,7 +621,9 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
         State->Ranges[State->RangeCount++] = {
             rangeNamespace(Range.RangeType), Range.RegisterSpace,
             Range.BaseShaderRegister, Offset, Range.NumDescriptors};
-        Cursor = Offset + Range.NumDescriptors;
+        Cursor = Range.NumDescriptors == std::numeric_limits<UINT>::max()
+                     ? std::numeric_limits<UINT>::max()
+                     : Offset + Range.NumDescriptors;
       }
     }
     if (State->Parameters[I].ConstantCount) {
@@ -2478,18 +2495,46 @@ HRESULT prepareDispatch(CommandList *State,
         return E_INVALIDARG;
       for (UINT J = 0; J < Parameter.RangeCount; ++J) {
         const auto &Range = State->RootRanges[Parameter.RangeBase + J];
-        for (UINT K = 0; K < Range.Count; ++K) {
-          auto *Slot =
-              descriptorTableSlot(Heap, State->RootTables[I], Range.Offset + K);
-          if (!Slot)
-            return E_INVALIDARG;
-          if (Command->BindingCount == Command->Bindings.size())
-            return E_INVALIDARG;
-          auto &Binding = Command->Bindings[Command->BindingCount++];
-          Binding.TableDescriptor = reinterpret_cast<UINT64>(Slot);
-          Binding.Namespace = Range.Namespace;
-          Binding.Space = Range.Space;
-          Binding.Register = Range.Register + K;
+        for (UINT RequirementIndex = 0;; ++RequirementIndex) {
+          FeMeWarpBindingRequirement Requirement;
+          Result = FeMeWarpGetComputeBindingRequirement(
+              State->Pipeline, RequirementIndex, &Requirement);
+          if (Result == S_FALSE)
+            break;
+          if (FAILED(Result))
+            return Result;
+          UINT64 End = Range.Count == std::numeric_limits<UINT>::max()
+                           ? UINT64{1} << 32
+                           : UINT64{Range.Register} + Range.Count;
+          if (Requirement.Namespace != Range.Namespace ||
+              Requirement.Space != Range.Space ||
+              Requirement.Register < Range.Register ||
+              UINT64{Requirement.Register} + Requirement.Count > End)
+            continue;
+          for (UINT K = 0; K < Requirement.Count; ++K) {
+            UINT Register = Requirement.Register + K;
+            bool Prepared = false;
+            for (UINT B = 0; B < Command->BindingCount; ++B)
+              Prepared |= Command->Bindings[B].Namespace == Range.Namespace &&
+                          Command->Bindings[B].Space == Range.Space &&
+                          Command->Bindings[B].Register == Register;
+            if (Prepared)
+              continue;
+            UINT64 Offset = UINT64{Range.Offset} + Register - Range.Register;
+            if (Offset > std::numeric_limits<UINT>::max())
+              return E_INVALIDARG;
+            auto *Slot = descriptorTableSlot(Heap, State->RootTables[I],
+                                             static_cast<UINT>(Offset));
+            if (!Slot)
+              return E_INVALIDARG;
+            if (Command->BindingCount == Command->Bindings.size())
+              return E_INVALIDARG;
+            auto &Binding = Command->Bindings[Command->BindingCount++];
+            Binding.TableDescriptor = reinterpret_cast<UINT64>(Slot);
+            Binding.Namespace = Range.Namespace;
+            Binding.Space = Range.Space;
+            Binding.Register = Register;
+          }
         }
       }
       continue;

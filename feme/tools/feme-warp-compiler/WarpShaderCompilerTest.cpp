@@ -33,7 +33,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   auto Compile = DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
-  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
+  for (auto Version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
     auto OldInfo = Info;
     OldInfo.BridgeVersion = Version;
     if (Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
@@ -99,6 +99,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Bad.Version = 6;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 7;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 8;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -317,6 +319,29 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
           E_INVALIDARG;
   Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 65537) ==
           E_INVALIDARG;
+  FeMeWarpBindingRequirement Requirement;
+  Good &= FeMeWarpGetComputeBindingRequirement(nullptr, 0, &Requirement) ==
+          E_INVALIDARG;
+  Good &= FeMeWarpGetComputeBindingRequirement(Retained, 0, nullptr) ==
+          E_INVALIDARG;
+  Requirement.Size = 0;
+  Good &= FeMeWarpGetComputeBindingRequirement(Retained, 0, &Requirement) ==
+          E_INVALIDARG;
+  Requirement.Size = sizeof(Requirement);
+  bool FoundArray = false;
+  for (UINT I = 0;; ++I) {
+    HRESULT Result =
+        FeMeWarpGetComputeBindingRequirement(Retained, I, &Requirement);
+    if (Result == S_FALSE)
+      break;
+    if (FAILED(Result)) {
+      Good = false;
+      break;
+    }
+    FoundArray |= Requirement.Namespace == 1 && Requirement.Space == 7 &&
+                  Requirement.Register == 3 && Requirement.Count == 2;
+  }
+  Good &= FoundArray;
   FeMeWarpDestroyComputePipeline(Retained);
   return Good;
 }

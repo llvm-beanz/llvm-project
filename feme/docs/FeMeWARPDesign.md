@@ -1943,10 +1943,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v43
+implementation log and v44
 inventory.
 
-The current private compiler boundary is bridge 8/artifact ABI 14. Shader-info
+The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -1955,6 +1955,21 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+
+Bridge 9 enumerates captured primitive compute binding requirements into caller
+POD storage, including from retained pipeline wrappers. Native table preparation
+visits only complete live declarations, deduplicating repeated helper uses.
+Checked 64-bit register intervals validate root overlaps without expanding
+descriptor ranges into the preparation budget. Unbounded intervals end at
+2^32; an APPEND range cannot follow an unbounded cursor. Selected table offsets
+must still resolve inside a live heap, and the 64 prepared-binding budget is
+unchanged. Four owned/reference original-DXIL controls use a tier-1-legal
+128-descriptor SRV range and a small heap, with exact mip/layer, null, guard,
+replay and held-lifetime oracles. Larger and unbounded roots pass native DDI
+validation, not general public runtime execution: advertised binding tier 1
+rejects large/unbounded UAV tables before the DDI. Do not raise the tier merely
+to bypass runtime validation. Unbounded shader arrays and higher-tier resource
+binding remain open.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 8;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 9;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
 inline constexpr std::uint32_t FeMeWarpDefaultComponentMapping = 0x1688;
@@ -44,6 +44,15 @@ struct FeMeWarpCompiledShaderInfo {
   std::uint32_t HasNativeEntry = 0;
   /// Logical compute dimensions, without SIMD padding; zero for other stages.
   std::uint32_t GroupSize[3] = {};
+};
+
+/// Owned shader requirements, enumerated without borrowing compiler storage.
+struct FeMeWarpBindingRequirement {
+  std::uint32_t Size = sizeof(FeMeWarpBindingRequirement);
+  std::uint32_t Namespace = 0;
+  std::uint32_t Space = 0;
+  std::uint32_t Register = 0;
+  std::uint32_t Count = 0;
 };
 
 /// Normalized vertex-only pipeline with no attachment or fragment stage.
@@ -191,6 +200,10 @@ extern "C" FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpValidateComputeRootSignature(void *CompiledShader,
                                      const std::uint8_t *Root,
                                      std::uint32_t RootSize);
+/// Return S_FALSE at the end; both shader and retained pipeline are accepted.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpGetComputeBindingRequirement(void *CompiledShader, std::uint32_t Index,
+                                     FeMeWarpBindingRequirement *Requirement);
 FEME_WARP_COMPILER_API void FeMeWarpDestroyComputePipeline(void *Pipeline);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained);

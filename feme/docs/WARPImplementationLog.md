@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Wide root ranges and live declaration preparation
+
+Bridge 9 exposes owned primitive compute binding requirements through a
+caller-owned POD enumerator. Native preparation intersects complete finite
+declarations with root ranges instead of visiting every descriptor in a range;
+repeated helper uses do not duplicate prepared bindings. Root validation uses
+checked register intervals, including unbounded ends and APPEND cursor rejection,
+without conflating root range length with the 64 prepared-binding budget.
+
+Four owned/reference original-DXIL controls exercise 128-descriptor SRV tables
+with small live heaps, selected mip/layer metadata, nulls, exact guards, replay
+and held lifetime. Native root tests cover 65/4096/unbounded ranges, retained
+input snapshots, too-short replacement roots and failed-output ownership.
+The stock runtime rejects large/unbounded UAV roots under advertised binding
+tier 1 before native root creation; no tier advertisement was raised.
+Unbounded shader arrays, higher-tier binding and the other W2 contracts remain
+open. Inventory v44 verifies 629 unique registered required OS gates and19
+native fixtures, bridge9/artifact14 and a null complete product FL. Validation:
+compiler10/10, wide controls4/4, full FeMe4435 passed/15 skipped/10 unsupported,
+callbacks65/65 and stock-runtime/coexistence665/665 with confirmed FeMe ICD.
+No CTS, system-driver, KMD or Vulkan advertisement changes.
+
 #### Structured record stride boundaries
 
 Six new positive gates extend append/consume payloads to 32-byte records on

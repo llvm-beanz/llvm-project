@@ -429,7 +429,8 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
 }
 } // namespace
 
-bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
+static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
+                                     UINT RangeCount) {
   feme::probe::WarpDeviceState Owner;
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
   Callbacks.pfnSetErrorCb = setError;
@@ -441,7 +442,7 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;
   std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 3> Ranges{{
-      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3, 7,
+      {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, RangeCount, 3, 7,
        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2, 9,
        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_VOLATILE, 0},
@@ -511,6 +512,12 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
   Core.pfnDestroyShader(Device, Shader);
   return Good && !Owner.LivePipelines && !Owner.LiveRootSignatures &&
          !Owner.LiveCompiledShaders;
+}
+
+bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
+  return testWarpCompilerRootDDIs(Tokens, 2) &&
+         testWarpCompilerRootDDIs(Tokens, 4096) &&
+         testWarpCompilerRootDDIs(Tokens, UINT_MAX);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
@@ -1371,9 +1378,37 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Core.pfnDestroyRootSignature(Device, TableRoot);
   RootDesc.NumParameters = 1;
   TableRange.RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_CBV;
-  TableRange.NumDescriptors = 65;
-  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) == 0 &&
-          LastError == E_NOTIMPL;
+  for (UINT Count : {65u, 4096u, std::numeric_limits<UINT>::max()}) {
+    TableRange.NumDescriptors = Count;
+    LastError = S_OK;
+    Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) != 0 &&
+            LastError == S_OK;
+    Good &= Core.pfnCreateRootSignature(Device, &RootArgs, TableRoot) == S_OK;
+    Core.pfnDestroyRootSignature(Device, TableRoot);
+  }
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 2> WideRanges{TableRange,
+                                                           TableRange};
+  WideRanges[1].NumDescriptors = 1;
+  WideRanges[1].RegisterSpace += 1;
+  WideRanges[1].OffsetInDescriptorsFromTableStart =
+      std::numeric_limits<UINT>::max();
+  Parameters[0].DescriptorTable = {2, WideRanges.data()};
+  Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) &&
+          LastError == E_INVALIDARG;
+  WideRanges[1].OffsetInDescriptorsFromTableStart = 1;
+  LastError = S_OK;
+  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) != 0 &&
+          LastError == S_OK;
+  WideRanges[1].RegisterSpace = WideRanges[0].RegisterSpace;
+  WideRanges[1].BaseShaderRegister = 4098;
+  Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) &&
+          LastError == E_INVALIDARG;
+  WideRanges[0].NumDescriptors = 4096;
+  WideRanges[1].BaseShaderRegister = WideRanges[0].BaseShaderRegister + 4096;
+  LastError = S_OK;
+  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) != 0 &&
+          LastError == S_OK;
+  Parameters[0].DescriptorTable = {1, &TableRange};
   TableRange.NumDescriptors = 1;
   TableRange.BaseShaderRegister = std::numeric_limits<UINT>::max();
   TableRange.NumDescriptors = 2;

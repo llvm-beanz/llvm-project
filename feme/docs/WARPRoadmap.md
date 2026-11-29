@@ -139,7 +139,13 @@ and the maximum 2048-byte stride on owned, checking every array-padding word,
 selected ranges, counter guards, fresh replay and held lifetime. Stock ARM64
 WARP crashes in its JIT on the isolated 2048-byte control; that manual reproducer
 is retained but not counted as positive reference parity.
-The generated v43 inventory
+Original-DXIL 128-descriptor SRV tables pass owned/reference runtime controls
+with selected mip/layer metadata, guards, nulls, replay and held lifetime.
+Native preparation visits captured live declarations rather than every root
+descriptor. Native DDI tests also admit 4096-descriptor and unbounded roots;
+public unbounded admission remains constrained by advertised binding tier 1.
+The 64 prepared-binding limit and unbounded shader arrays remain open.
+The generated v44 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -177,7 +183,7 @@ not a device or runtime.
 
 W2 remaining work is tracked without deeper milestone nesting:
 
-The shared typed-buffer runtime and Windows bridge 8 execute descriptor-backed
+The shared typed-buffer runtime and Windows bridge 9 execute descriptor-backed
 typed SRV component mappings (artifact ABI 14), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing
 decoders with exact physical element geometry. All 25 mapped formats execute
