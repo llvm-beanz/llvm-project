@@ -139192,3 +139192,52 @@ state/barrier, indirect/removal and query work is not closed by this slice.
 Refresh the compiler/package at this final thoughts revision and verify exact
 revision and matching hashes before further implementation. No vendor source,
 system driver, KMD, CTS, Vulkan advertisement or unrelated process was changed.
+
+# W2 native atomic buffer copies and dependent cache barriers
+
+The published pinned command-list table uses one atomic buffer-region callback
+with the ordinary placement/byte-count signature. UINT and UINT64 primaries
+are four/eight bytes and require natural source and destination alignment.
+Recording now reuses the ordinary owned buffer-copy validator and snapshots
+placements; execution performs Windows interlocked load/exchange rather than
+pretending memmove is an atomic publication. Live resource checks and per-queue
+execution/error/retention paths remain shared.
+
+Ranged cache barriers now admit ordinary, aliasing and atomic-copy qualifiers.
+Acquire/release halves conservatively use the existing unpredicated full CPU
+fence. Both qualifiers can coexist without requiring a different cache action;
+unknown bits and simultaneous halves remain invalid. Dependent payload commands
+and cache fences precede atomic primary publication. Adapter-dependent textures
+still require the full-range marker and no resource layout changes.
+
+The native real heap fixture rejects malformed widths, source/destination
+alignment, logical padding, overflowing source offsets, null/foreign resources
+and texture primaries, while admitting aligned last-element copies. Its
+pool/recorder/list setup is shared with texture range tests rather than duplicated.
+Twelve stock-runtime owned/reference direct/compute/copy controls execute both
+primary widths, two dependent resource ranges and zero dependencies. A first
+primary/payload snapshot independently distinguishes the initial publication
+from later repeated replacement. Final full byte and payload oracles cover
+high bits, last elements and untouched guards. Source seeds change after
+recording and on each replay; dependency arrays are cleared after the API call.
+Held queues retain submitted list/allocator snapshots. Direct/compute atomic
+copies suppress under predication on both implementations; copy controls omit
+the runtime's unsupported predication path.
+
+Validation passes atomic12/12, compiler DDI3/3, callbacks65/65, FeMe4438 with
+15 skipped/10 unsupported, and native/coexistence797/797, with verified FeMe
+CPU Vulkan Device/vendor0x10000. Profile52 verifies761 unique registered OS
+gates and20 native fixtures, bridge9/artifact14, product FL null.
+Implementation/docs commit:9a61b0d56618. Refresh and verify the main/package
+compiler at this separate thoughts revision.
+
+W2 remains active, including general/unbounded bindings and volatility,
+remaining sampler/format/atomic and resource/residency matrices, complete
+state/barrier validation, indirect root changes, removal wakeups and other
+query classes. A useful next bounded implementation is inline-constant
+arguments before indirect dispatch, with signature/root compatibility,
+execution-time input reads and required post-indirect root-state reset.
+The stock maximum-stride reference JIT crash remains separately documented.
+No 64-bit shader atomic capability or general contention/conformance is
+inferred, and no vendor implementation, system driver/KMD, CTS, Vulkan
+advertisement or unrelated process was changed.
