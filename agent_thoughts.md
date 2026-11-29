@@ -139628,3 +139628,40 @@ BC/depth/stencil/plane/MSAA resources, sampling operations/filter/address modes,
 general roots/volatility, atomic payloads and state/query/residency contracts
 still prevent closing W2. Preserve the existing isolated stock2048 append/
 consume ARM64 reference failure without using it to block unrelated work.
+
+# W2 mapped typeless texture storage, views and copies
+
+Implementation commit6aaf29bdc315 shares native byte geometry through nine
+canonical uncompressed typeless texture families. Typed-buffer admission is
+unchanged. A typed shader view can reinterpret a matching typeless resource,
+but cannot itself be typeless or reinterpret an already-typed resource.
+Pitched copies preserve bits within a mapped family rather than admitting
+arbitrary equal-sized formats. Existing checked layout/copy walks and WARP
+KMD allocation ownership remain in place; no CPU decoder, bridge or artifact
+ABI change is needed.
+
+The64 new dynamic/static owned/reference normal/held scalar2D controls sample
+seven mapped filterable formats and sRGB from typeless resources. Their
+upload footprints carry the typed view format, so successful output verifies
+typed-to-typeless family copies rather than only identical-format copies.
+Independent format/filtering oracles, selected mips, live copies, nulls,
+dimensions, replay, held ownership and complete source/output guards remain
+checked. DDI fixtures additionally cover all nine allocation families and
+reject typeless views, typed-resource reinterpretation and equal-sized
+incompatible families.
+
+Validation: typeless64/64, compiler/image/sampler8/8, full FeMe4441 passed/
+15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence
+1365/1365. Broad shells confirmed FeMe CPU Vulkan Device/vendor0x10000.
+Profile62 verifies1329 unique registered required OS gates/21 native fixtures;
+bridge10/artifact15, WARP KMD and null complete product FL remain unchanged.
+Formatting and diff checks are clean. Refresh exact HEAD package/hash and
+repeat focused controls after this separate EOF-only notes commit.
+
+Next extend native typeless execution to typed UAV loads/stores and remaining
+dimensions, keeping shader views typed and source/copy bit patterns independent.
+The shared view validator already applies family compatibility to SRV/UAV
+materialization, but native UAV proof must not be inferred from read-only
+sampler gates. Remaining BC/depth/stencil/plane/MSAA resources, sampling
+operations/filter/address modes, general roots/volatility, atomic payloads
+and state/query/residency contracts keep W2 open.
