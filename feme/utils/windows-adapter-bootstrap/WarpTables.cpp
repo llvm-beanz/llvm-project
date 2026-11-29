@@ -1747,12 +1747,24 @@ struct RecordedBinding {
   UINT IndirectOffset = 0;
 };
 
+struct BufferAccessSpan {
+  D3D12DDI_HRESOURCE Resource{};
+  UINT64 Address = 0;
+  UINT64 Offset = 0;
+  D3D12DDI_HRESOURCE CounterResource{};
+  UINT64 CounterOffset = 0;
+  bool UnorderedAccess = false;
+  bool InlineConstants = false;
+};
+
 struct DispatchBindings {
   FeMeWarpDispatchDesc Dispatch;
   std::array<FeMeWarpBufferBinding, FeMeWarpMaxBindingCount> Buffers{};
   std::array<FeMeWarpImageBinding, FeMeWarpMaxBindingCount> Images{};
   std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
+  feme::probe::WarpBufferAccess *Access = nullptr;
+  std::array<BufferAccessSpan, FeMeWarpMaxBindingCount> BufferAccess{};
   std::array<std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>,
              FeMeWarpMaxBindingCount>
       ImageLayouts{};
@@ -1761,6 +1773,40 @@ struct DispatchBindings {
     Dispatch.Buffers = Buffers.data();
     Dispatch.Images = Images.data();
     Dispatch.Samplers = Samplers.data();
+  }
+
+  static std::int32_t validateBufferAccess(void *Context, std::uint32_t Index,
+                                           std::uint64_t Offset,
+                                           std::uint64_t Size,
+                                           std::uint32_t Flags) {
+    auto &Prepared = *static_cast<DispatchBindings *>(Context);
+    if (!Prepared.Access || Index >= Prepared.Dispatch.BufferCount ||
+        (Flags & ~1u))
+      return E_INVALIDARG;
+    const auto &Span = Prepared.BufferAccess[Index];
+    void *Data = nullptr;
+    if (Flags & 1u) {
+      if (!Span.CounterResource.pDrvPrivate ||
+          Offset > std::numeric_limits<UINT64>::max() - Span.CounterOffset)
+        return E_INVALIDARG;
+      return Prepared.Access->range(Span.CounterResource,
+                                    Span.CounterOffset + Offset, Size, Data,
+                                    true, true);
+    }
+    if (Span.Resource.pDrvPrivate) {
+      if (Offset > std::numeric_limits<UINT64>::max() - Span.Offset)
+        return E_INVALIDARG;
+      return Prepared.Access->range(Span.Resource, Span.Offset + Offset, Size,
+                                    Data, Span.UnorderedAccess, true);
+    }
+    if (Span.Address) {
+      if (Offset > std::numeric_limits<UINT64>::max() - Span.Address)
+        return E_INVALIDARG;
+      UINT64 Extent = 0;
+      return Prepared.Access->address(Span.Address + Offset, Data, Extent,
+                                      Span.UnorderedAccess, Size);
+    }
+    return Span.InlineConstants ? S_OK : E_INVALIDARG;
   }
 };
 
@@ -3572,6 +3618,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   DescriptorAccess Descriptors;
   Prepared.Dispatch.BufferCount = Prepared.Dispatch.ImageCount =
       Prepared.Dispatch.SamplerCount = 0;
+  Prepared.Access = &Buffers;
+  Prepared.Dispatch.ValidateBufferAccess =
+      DispatchBindings::validateBufferAccess;
+  Prepared.Dispatch.BufferAccessContext = &Prepared;
   Prepared.RootConstants = Command->RootConstants;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
@@ -3608,12 +3658,17 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       Image.Register = Binding.Register;
       continue;
     }
-    auto &Buffer = Prepared.Buffers[Prepared.Dispatch.BufferCount++];
+    UINT BufferIndex = Prepared.Dispatch.BufferCount++;
+    auto &Buffer = Prepared.Buffers[BufferIndex];
+    auto &Span = Prepared.BufferAccess[BufferIndex];
+    Span = {};
+    Span.UnorderedAccess = Binding.Namespace == 2;
     Buffer = {};
     Buffer.Namespace = Binding.Namespace;
     Buffer.Space = Binding.Space;
     Buffer.Register = Binding.Register;
     if (Binding.ConstantCount) {
+      Span.InlineConstants = true;
       Buffer.Data = Prepared.RootConstants.data() + Binding.ConstantOffset;
       Buffer.SizeInBytes = UINT64(Binding.ConstantCount) * sizeof(UINT);
       continue;
@@ -3632,6 +3687,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
         HRESULT Result = Buffers.address(Slot->Address, Buffer.Data, Extent);
         if (FAILED(Result) || Slot->ByteSize > Extent)
           return E_INVALIDARG;
+        Span.Address = Slot->Address;
       } else {
         if (!Slot->Resource.pDrvPrivate)
           continue;
@@ -3640,6 +3696,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                           Buffer.Data, Slot->Namespace == 2);
         if (FAILED(Result))
           return Result;
+        Span.Resource = Slot->Resource;
+        Span.Offset = Slot->ByteOffset;
       }
       Buffer.SizeInBytes = Slot->ByteSize;
       if (Slot->CounterResource.pDrvPrivate) {
@@ -3649,6 +3707,8 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
         if (FAILED(Result))
           return Result;
         Buffer.CounterSizeInBytes = sizeof(UINT);
+        Span.CounterResource = Slot->CounterResource;
+        Span.CounterOffset = Slot->CounterOffset;
       }
       continue;
     }
@@ -3668,6 +3728,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                                      Buffer.Namespace == 2);
     if (FAILED(Result))
       return Result;
+    Span.Address = Address;
   }
   for (UINT I = 0; I < Command->StaticSamplerCount; ++I)
     Prepared.Samplers[Prepared.Dispatch.SamplerCount++] =

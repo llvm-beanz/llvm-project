@@ -1,5 +1,17 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Optional shader buffer/counter guards preserve default Vulkan behavior and
+extension advertisements. Executed native spans validate pending splits;
+metadata, null/OOB/inactive operations and zero groups remain legal. Compiler
+fixtures12/12, counter-only denial/extent/padding controls, callbacks65/65,
+focused native216/216, corrected full FeMe4443 (15 skipped, 10 unsupported)
+and native/coexistence5129/5129 pass with confirmed FeMe ICD identity. v84
+audits5093 unique registered OS gates/21 fixtures. Artifact16 changes buffer
+descriptor stride and requires rebuilding older hosts/artifacts; bridge11
+rejects old/truncated dispatch PODs. WARP KMD and product FL null remain
+unchanged. CTS remains absent; pending shader images/BC materialization,
+state history/promotion/decay and broader W2 acceptance remain open.
+
 Native queue-observed removal propagation and readiness wakeups leave Vulkan
 behavior and extension advertisements unchanged. Callbacks65/65, compiler/
 DDI3/3, focused native216/216, full FeMe4443 (15 skipped, 10 unsupported) and

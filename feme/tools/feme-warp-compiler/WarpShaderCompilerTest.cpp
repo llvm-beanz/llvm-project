@@ -13,6 +13,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -31,6 +32,22 @@ bool testWarpCompilerBCImages(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
+bool testWarpHeapPendingShaderAccess(void *Pipeline);
+
+struct BufferAccessPolicy {
+  unsigned BlockedIndex = ~0u;
+  std::array<std::atomic<unsigned>, 4> Calls{};
+
+  static std::int32_t validate(void *Context, std::uint32_t Index,
+                               std::uint64_t, std::uint64_t,
+                               std::uint32_t Flags) {
+    auto &Policy = *static_cast<BufferAccessPolicy *>(Context);
+    if (Index >= Policy.Calls.size() || Flags)
+      return E_INVALIDARG;
+    ++Policy.Calls[Index];
+    return Index == Policy.BlockedIndex ? E_ACCESSDENIED : S_OK;
+  }
+};
 
 static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
                          bool DXIL = false, bool CBV = false,
@@ -108,6 +125,16 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 8;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 9;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 10;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateBufferAccess);
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.BufferAccessContext = &Words;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
@@ -166,10 +193,28 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
     Buffers[3].Register = 9;
   }
+  BufferAccessPolicy Policy;
+  Desc.ValidateBufferAccess = BufferAccessPolicy::validate;
+  Desc.BufferAccessContext = &Policy;
+  Bad = Desc;
+  Bad.GroupCount[0] = 0;
+  Policy.BlockedIndex = 0;
+  Good &=
+      FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK && Policy.Calls[0] == 0;
+  auto BeforeDenied = Words;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
+          Words == BeforeDenied;
+  if (!CBV)
+    Good &= Policy.Calls[0] == 60 && testWarpHeapPendingShaderAccess(Pipeline);
+  Policy.BlockedIndex = CBV ? 3 : ~0u;
   for (unsigned Repeat = 1; Repeat != 4 && Good; ++Repeat) {
     ConstantsA[0] = (SingleCBV ? 23 : 7) + (Repeat - 1) * 5;
     ConstantsA[4] = (SingleCBV ? 23 : 13) + (Repeat - 1) * 5;
+    auto PreviousCalls = Policy.Calls[0].load();
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == 0;
+    if (!CBV)
+      Good &= Policy.Calls[0] - PreviousCalls == 360;
+    Good &= Policy.Calls[3] == 0;
     for (unsigned Z = 0; Z != 2; ++Z)
       for (unsigned Y = 0; Y != 6; ++Y)
         for (unsigned X = 0; X != 15; ++X) {
@@ -202,6 +247,61 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
     for (unsigned I = 180; I < Words.size(); ++I)
       Good &= Words[I] == Previous[I];
   }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
+static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens) {
+  void *Shader = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Pipeline);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  struct Policy {
+    bool Deny = true;
+    std::atomic<unsigned> Calls{0};
+    static std::int32_t validate(void *Context, std::uint32_t Index,
+                                 std::uint64_t Offset, std::uint64_t Size,
+                                 std::uint32_t Flags) {
+      auto &State = *static_cast<Policy *>(Context);
+      if (Index || Offset || Size != sizeof(std::uint32_t) || Flags != 1)
+        return E_INVALIDARG;
+      ++State.Calls;
+      return State.Deny ? E_ACCESSDENIED : S_OK;
+    }
+  } Access;
+  std::array<std::uint32_t, 4> Data{11, 22, 33, 44};
+  auto Before = Data;
+  std::array<std::uint32_t, 3> Counters{0x5a5a5a5a, 19, 0x5a5a5a5a};
+  FeMeWarpBufferBinding Buffer;
+  Buffer.Data = Data.data();
+  Buffer.SizeInBytes = sizeof(Data);
+  Buffer.Kind = 1;
+  Buffer.Stride = sizeof(Data[0]);
+  Buffer.Register = 4;
+  Buffer.CounterData = &Counters[1];
+  Buffer.CounterSizeInBytes = sizeof(Counters[1]);
+  FeMeWarpDispatchDesc Desc;
+  Desc.Buffers = &Buffer;
+  Desc.BufferCount = 1;
+  Desc.GroupCount[0] = 0;
+  Desc.ValidateBufferAccess = Policy::validate;
+  Desc.BufferAccessContext = &Access;
+  bool Good =
+      FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK && Access.Calls == 0;
+  Desc.GroupCount[0] = 3;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
+          Access.Calls == 5 && Counters[1] == 19;
+  Access.Deny = false;
+  Access.Calls = 0;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
+          Access.Calls == 15 && Counters[1] == 34 && Data == Before &&
+          Counters[0] == 0x5a5a5a5a && Counters[2] == 0x5a5a5a5a;
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;
 }
@@ -448,6 +548,11 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-full-image-range") == 0) {
     bool Good = testWarpCompilerFullImageRange(Tokens);
     std::printf("full image declaration %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-counter-guard") == 0) {
+    bool Good = testCounterGuard(Tokens);
+    std::printf("executed counter guard %s\n", Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
   if (Argc == 3 && (std::strcmp(Argv[2], "--ddi") == 0 ||

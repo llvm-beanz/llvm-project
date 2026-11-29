@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v83
+implementation log and v84
 inventory.
 
-The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
+The current private compiler boundary is bridge 11/artifact ABI 16. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2477,11 +2477,24 @@ address carries no resource identity, the complete requested data span must
 fit an eligible live logical alias that permits access; implicit backing
 allocations cannot satisfy it. Resource-handle checks stay alias-specific.
 
-Shader descriptor materialization and dynamic shader accesses are not yet
-checked against pending transitions. Treating descriptor preparation itself
-as data access would incorrectly reject legal inactive bindings. Precise
-shader-access validation, ordinary state history, promotion/decay and removal
-acceptance remain open.
+The shared CPU buffer descriptor now borrows an optional access guard. Its
+validator runs only after kind/bounds/active-lane/UAV checks, including checked
+counter storage; metadata-only dimensions do not invoke it. Native dispatch
+retains exact resource/GPUVA/counter spans and a borrowed WarpBufferAccess
+through execution. Inline constants remain private storage. Validation errors
+are explicitly recorded; the bridge returns the first failure after the group
+and stops subsequent groups, rather than accepting a zero-result dispatch.
+Existing DXBC/DXIL controls cover 30-thread partial waves, inactive CBVs, empty
+dispatches and owned pending-buffer rejection/END restoration with full guards.
+Bridge11 extends the dispatch POD and rejects older/truncated layouts.
+Artifact16 changes buffer descriptor stride, so older artifacts require
+recompilation. The existing WARP KMD ABI and default Vulkan behavior remain
+unchanged.
+
+Pending shader image access and BC materialization are not yet guarded.
+Treating descriptor preparation itself as data access would incorrectly
+reject legal inactive bindings. Those checks, ordinary state history,
+promotion/decay and complete removal acceptance remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 10;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 11;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 inline constexpr std::uint32_t FeMeWarpMaxBindingCount = 256;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -177,6 +177,12 @@ struct FeMeWarpDispatchDesc {
   const FeMeWarpImageBinding *Images = nullptr;
   std::uint32_t SamplerCount = 0;
   const FeMeWarpSamplerBinding *Samplers = nullptr;
+  /// Validate an executed buffer byte span; Flags bit 0 selects its counter.
+  /// Return S_OK or a failure HRESULT. Context is borrowed through dispatch.
+  std::int32_t (*ValidateBufferAccess)(void *Context, std::uint32_t BufferIndex,
+                                       std::uint64_t Offset, std::uint64_t Size,
+                                       std::uint32_t Flags) = nullptr;
+  void *BufferAccessContext = nullptr;
 };
 
 extern "C" {

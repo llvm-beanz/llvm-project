@@ -252,8 +252,14 @@ typedef int16_t FemeRTv4i16 __attribute__((vector_size(8)));
 typedef int16_t FemeRTv4i16Unaligned
     __attribute__((vector_size(8), aligned(2)));
 
-// Mirrors `feme::cpu::FemeDescriptor` (RuntimeABI.h): { Data, SizeInBytes,
-// Stride, Format, Kind, Flags, Counter, Swizzle }.
+typedef struct {
+  int32_t (*Validate)(void *Context, uint64_t Offset, uint64_t Size,
+                      uint32_t Flags);
+  void (*RecordFailure)(void *Context, int32_t Result);
+  void *Context;
+} FemeRTBufferAccessGuard;
+
+// Mirrors `feme::cpu::FemeDescriptor` (RuntimeABI.h).
 typedef struct {
   void *Data;
   uint64_t SizeInBytes;
@@ -263,6 +269,7 @@ typedef struct {
   uint32_t Flags;
   void *Counter;
   uint32_t Swizzle;
+  const FemeRTBufferAccessGuard *AccessGuard;
 } FemeRTDescriptor;
 
 // An internal, already-bounds-checked view of one descriptor's fields --
@@ -281,6 +288,7 @@ typedef struct {
   uint32_t Flags;
   uint32_t Swizzle;
   _Bool IndexOK;
+  const FemeRTBufferAccessGuard *AccessGuard;
 } FemeRTLoaded;
 
 //--- Shared helpers ----------------------------------------------------------
@@ -296,14 +304,28 @@ femeRTLoadDescriptor(const FemeRTDescriptor *Heap, uint32_t HeapCount,
                      uint32_t Index) {
   if (Index >= HeapCount) {
     // ResourceKind::None == 0.
-    FemeRTLoaded OutOfBounds = {0, 0, 0, 0, 0, 0, 0, 0};
+    FemeRTLoaded OutOfBounds = {0};
     return OutOfBounds;
   }
   const FemeRTDescriptor *Desc = &Heap[Index];
   FemeRTLoaded Loaded = {
-      Desc->Data, Desc->SizeInBytes, Desc->Stride,  Desc->Format,
-      Desc->Kind, Desc->Flags,       Desc->Swizzle, 1};
+      Desc->Data,       Desc->SizeInBytes, Desc->Stride,  Desc->Format,
+      Desc->Kind,       Desc->Flags,       Desc->Swizzle, 1,
+      Desc->AccessGuard};
   return Loaded;
+}
+
+__attribute__((always_inline)) static _Bool
+femeRTValidateBufferAccess(FemeRTLoaded Desc, uint64_t Offset, uint64_t Size,
+                           uint32_t Flags) {
+  if (!Desc.AccessGuard)
+    return 1;
+  const FemeRTBufferAccessGuard *Guard = Desc.AccessGuard;
+  int32_t Result = Guard->Validate(Guard->Context, Offset, Size, Flags);
+  if (!Result)
+    return 1;
+  Guard->RecordFailure(Guard->Context, Result);
+  return 0;
 }
 
 // Whether an access of `AccessSize` bytes at `Offset` through a descriptor
@@ -682,7 +704,8 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuResourceLoadTypedV4F32(
   _Bool AccessOK =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask)) {
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0))) {
     FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
     return Zero;
   }
@@ -726,7 +749,8 @@ femeCpuResourceStoreTypedV4F32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   femeRTPackImageTexel(Desc.Format, Ptr, Value);
@@ -1016,7 +1040,8 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuResourceLoadTypedV4I32(
   _Bool AccessOK =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask)) {
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0))) {
     FemeRTv4i32 Zero = {0, 0, 0, 0};
     return Zero;
   }
@@ -1049,7 +1074,8 @@ femeCpuResourceStoreTypedV4I32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   femeRTPackTypedTexelI32(Desc.Format, Ptr, Value, Desc.Flags);
@@ -1137,7 +1163,8 @@ __attribute__((always_inline)) int32_t femeCpuResourceLoadRawI32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return 0;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   int32_t V;
@@ -1161,7 +1188,8 @@ femeCpuResourceStoreRawI32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1190,7 +1218,8 @@ __attribute__((always_inline)) int64_t femeCpuResourceLoadRawI64(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return 0;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   int64_t V;
@@ -1214,7 +1243,8 @@ femeCpuResourceStoreRawI64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1234,7 +1264,8 @@ __attribute__((always_inline)) FemeRTv2i64 femeCpuResourceLoadRawV2I64(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return (FemeRTv2i64){0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv2i64Unaligned *)Ptr;
@@ -1256,7 +1287,8 @@ femeCpuResourceStoreRawV2I64(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv2i64Unaligned *)Ptr = (FemeRTv2i64Unaligned)Value;
@@ -1276,7 +1308,8 @@ femeCpuResourceLoadRawF32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return 0.0f;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   float V;
@@ -1300,7 +1333,8 @@ femeCpuResourceStoreRawF32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1328,7 +1362,8 @@ femeCpuResourceLoadRawF16(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 2);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 2, 0)))
     return (_Float16)0.0f;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   _Float16 V;
@@ -1352,7 +1387,8 @@ femeCpuResourceStoreRawF16(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 2);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 2, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1376,7 +1412,8 @@ femeCpuResourceLoadRawI16(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 2);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 2, 0)))
     return 0;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   int16_t V;
@@ -1400,7 +1437,8 @@ femeCpuResourceStoreRawI16(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 2);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 2, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1432,7 +1470,8 @@ femeCpuResourceLoadRawI8(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 1);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 1, 0)))
     return 0;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   int8_t V;
@@ -1456,7 +1495,8 @@ femeCpuResourceStoreRawI8(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 1);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 1, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   __builtin_memcpy(Ptr, &Value, sizeof(Value));
@@ -1488,7 +1528,8 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuResourceLoadRawV4F32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return (FemeRTv4f32){0.0f, 0.0f, 0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv4f32Unaligned *)Ptr;
@@ -1509,7 +1550,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV4F32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv4f32Unaligned *)Ptr = (FemeRTv4f32Unaligned)Value;
@@ -1539,7 +1581,8 @@ __attribute__((always_inline)) FemeRTv2f32 femeCpuResourceLoadRawV2F32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return (FemeRTv2f32){0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv2f32Unaligned *)Ptr;
@@ -1560,7 +1603,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV2F32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv2f32Unaligned *)Ptr = (FemeRTv2f32Unaligned)Value;
@@ -1580,7 +1624,8 @@ __attribute__((always_inline)) FemeRTv3f32 femeCpuResourceLoadRawV3F32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 12);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 12, 0)))
     return (FemeRTv3f32){0.0f, 0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv3f32Unaligned *)Ptr;
@@ -1601,7 +1646,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV3F32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 12);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 12, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   // A plain `*(FemeRTv3f32Unaligned *)Ptr = ...` store here gets widened by
@@ -1631,7 +1677,8 @@ __attribute__((always_inline)) FemeRTv2i32 femeCpuResourceLoadRawV2I32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return (FemeRTv2i32){0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv2i32Unaligned *)Ptr;
@@ -1652,7 +1699,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV2I32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv2i32Unaligned *)Ptr = (FemeRTv2i32Unaligned)Value;
@@ -1672,7 +1720,8 @@ __attribute__((always_inline)) FemeRTv3i32 femeCpuResourceLoadRawV3I32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 12);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 12, 0)))
     return (FemeRTv3i32){0, 0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv3i32Unaligned *)Ptr;
@@ -1693,7 +1742,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV3I32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 12);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 12, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   // See `femeCpuResourceStoreRawV3F32`'s comment: `__builtin_memcpy` with
@@ -1717,7 +1767,8 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuResourceLoadRawV4I32(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return (FemeRTv4i32){0, 0, 0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv4i32Unaligned *)Ptr;
@@ -1738,7 +1789,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV4I32(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 16);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 16, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv4i32Unaligned *)Ptr = (FemeRTv4i32Unaligned)Value;
@@ -1765,7 +1817,8 @@ __attribute__((always_inline)) FemeRTv2f16 femeCpuResourceLoadRawV2F16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return (FemeRTv2f16){0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv2f16Unaligned *)Ptr;
@@ -1786,7 +1839,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV2F16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv2f16Unaligned *)Ptr = (FemeRTv2f16Unaligned)Value;
@@ -1806,7 +1860,8 @@ __attribute__((always_inline)) FemeRTv3f16 femeCpuResourceLoadRawV3F16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 6);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 6, 0)))
     return (FemeRTv3f16){0.0f, 0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   FemeRTv3f16 V;
@@ -1829,7 +1884,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV3F16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 6);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 6, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   // See `femeCpuResourceStoreRawV3F32`'s comment: an explicit-size
@@ -1853,7 +1909,8 @@ __attribute__((always_inline)) FemeRTv4f16 femeCpuResourceLoadRawV4F16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return (FemeRTv4f16){0.0f, 0.0f, 0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv4f16Unaligned *)Ptr;
@@ -1874,7 +1931,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV4F16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv4f16Unaligned *)Ptr = (FemeRTv4f16Unaligned)Value;
@@ -1899,7 +1957,8 @@ __attribute__((always_inline)) FemeRTv2i16 femeCpuResourceLoadRawV2I16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return (FemeRTv2i16){0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv2i16Unaligned *)Ptr;
@@ -1920,7 +1979,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV2I16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 4);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 4, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv2i16Unaligned *)Ptr = (FemeRTv2i16Unaligned)Value;
@@ -1940,7 +2000,8 @@ __attribute__((always_inline)) FemeRTv3i16 femeCpuResourceLoadRawV3I16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 6);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 6, 0)))
     return (FemeRTv3i16){0, 0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   FemeRTv3i16 V;
@@ -1963,7 +2024,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV3I16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 6);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 6, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   // See `femeCpuResourceStoreRawV3F32`'s comment: an explicit-size
@@ -1986,7 +2048,8 @@ __attribute__((always_inline)) FemeRTv4i16 femeCpuResourceLoadRawV4I16(
   _Bool OkStructured =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
-  if (!((OkRaw || OkStructured) && Mask))
+  if (!((OkRaw || OkStructured) && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return (FemeRTv4i16){0, 0, 0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return *(const FemeRTv4i16Unaligned *)Ptr;
@@ -2007,7 +2070,8 @@ __attribute__((always_inline)) void femeCpuResourceStoreRawV4I16(
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Structured=*/2,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset, 8);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && Mask && IsUAV))
+  if (!((OkRaw || OkStructured) && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, 8, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   *(FemeRTv4i16Unaligned *)Ptr = (FemeRTv4i16Unaligned)Value;
@@ -3590,7 +3654,8 @@ __attribute__((always_inline)) float femeCpuResourceLoadTypedF32(
       ElemSize != 0 &&
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask))
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return 0.0f;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return femeRTApplyImageSwizzle(femeRTUnpackImageTexel(Desc.Format, Ptr),
@@ -3620,7 +3685,8 @@ femeCpuResourceStoreTypedF32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4f32 Texel = {Value, 0.0f, 0.0f, 1.0f};
@@ -3649,7 +3715,8 @@ __attribute__((always_inline)) int32_t femeCpuResourceLoadTypedI32(
       ElemSize != 0 &&
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask))
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return 0;
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   return femeRTApplyImageSwizzleI32(femeRTUnpackImageTexelI32(Desc.Format, Ptr),
@@ -3677,7 +3744,8 @@ femeCpuResourceStoreTypedI32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4i32 Texel = {Value, 0, 0, 1};
@@ -3717,7 +3785,8 @@ __attribute__((always_inline)) FemeRTv2f32 femeCpuResourceLoadTypedV2F32(
   _Bool AccessOK =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask))
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return (FemeRTv2f32){0.0f, 0.0f};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4f32 Texel = femeRTApplyImageSwizzle(
@@ -3751,7 +3820,8 @@ femeCpuResourceStoreTypedV2F32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4f32 Texel = {Value[0], Value[1], 0.0f, 1.0f};
@@ -3779,7 +3849,8 @@ __attribute__((always_inline)) FemeRTv2i32 femeCpuResourceLoadTypedV2I32(
   _Bool AccessOK =
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
-  if (!(AccessOK && Mask))
+  if (!(AccessOK && Mask &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return (FemeRTv2i32){0, 0};
   const unsigned char *Ptr = (const unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4i32 Texel = femeRTApplyImageSwizzleI32(
@@ -3808,7 +3879,8 @@ femeCpuResourceStoreTypedV2I32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && Mask && IsUAV))
+  if (!(AccessOK && Mask && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return;
   unsigned char *Ptr = (unsigned char *)Desc.Data + ByteOffset;
   FemeRTv4i32 Texel = {Value[0], Value[1], 0, 1};
@@ -3841,7 +3913,8 @@ femeRTAtomicResourceAddress(const FemeRTDescriptor *Heap, uint32_t HeapCount,
       femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
                         Desc.Flags, ByteOffset, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!(AccessOK && IsUAV))
+  if (!(AccessOK && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Desc.Data + ByteOffset);
 }
@@ -4113,7 +4186,8 @@ femeRTAtomicResourceAddressRaw(const FemeRTDescriptor *Heap,
                         Desc.SizeInBytes, Desc.Flags, ByteOffset,
                         sizeof(int32_t));
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
-  if (!((OkRaw || OkStructured) && IsUAV))
+  if (!((OkRaw || OkStructured) && IsUAV &&
+        femeRTValidateBufferAccess(Desc, ByteOffset, sizeof(int32_t), 0)))
     return (int32_t *)0;
   return (int32_t *)((unsigned char *)Desc.Data + ByteOffset);
 }
@@ -4134,6 +4208,8 @@ __attribute__((always_inline)) int32_t femeCpuResourceAtomicUpdateCounter(
     return 0;
   uint32_t *Counter = (uint32_t *)Heap[DescriptorIndex].Counter;
   if (!Counter || (uintptr_t)Counter % sizeof(uint32_t))
+    return 0;
+  if (!femeRTValidateBufferAccess(Desc, 0, sizeof(uint32_t), 1))
     return 0;
   uint32_t Old = __atomic_fetch_add(Counter, (uint32_t)Delta, __ATOMIC_SEQ_CST);
   return (int32_t)(Delta == 1 ? Old : Old - 1u);

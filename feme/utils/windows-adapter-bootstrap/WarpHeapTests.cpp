@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <limits>
 #include <thread>
@@ -1200,6 +1201,85 @@ bool textureBarrierRanges() {
 } // namespace
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
+bool testWarpHeapPendingShaderAccess(void *Pipeline) {
+  Fixture F;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  if (!check(F.create() == S_OK, "create pending shader buffer fixture"))
+    return false;
+  bool Valid = true;
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    void *Data = nullptr;
+    if (Access.range(F.Resource, 0, F.ResourceArgs.Width, Data, true) != S_OK)
+      return false;
+    std::memset(Data, 0x5a, static_cast<SIZE_T>(F.ResourceArgs.Width));
+    auto *Words = static_cast<UINT *>(Data);
+    for (UINT I = 0; I < 180; ++I)
+      Words[I] = I;
+    std::vector<unsigned char> Before(static_cast<unsigned char *>(Data),
+                                      static_cast<unsigned char *>(Data) +
+                                          F.ResourceArgs.Width);
+    struct Context {
+      feme::probe::WarpBufferAccess *Access;
+      D3D12DDI_HRESOURCE Resource;
+      static std::int32_t validate(void *Opaque, std::uint32_t Index,
+                                   std::uint64_t Offset, std::uint64_t Size,
+                                   std::uint32_t Flags) {
+        auto &State = *static_cast<Context *>(Opaque);
+        if (Index || Flags)
+          return E_INVALIDARG;
+        void *Data = nullptr;
+        return State.Access->range(State.Resource, Offset, Size, Data, true,
+                                   true);
+      }
+    } Guard{&Access, F.Resource};
+    FeMeWarpBufferBinding Buffer;
+    Buffer.Data = Data;
+    Buffer.SizeInBytes = 180 * sizeof(UINT);
+    FeMeWarpDispatchDesc Dispatch;
+    Dispatch.GroupCount[0] = 3;
+    Dispatch.GroupCount[1] = 2;
+    Dispatch.BufferCount = 1;
+    Dispatch.Buffers = &Buffer;
+    Dispatch.ValidateBufferAccess = Context::validate;
+    Dispatch.BufferAccessContext = &Guard;
+    D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+    Transition.hResource = F.Resource;
+    Transition.StateAfter = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    Valid &= check(
+        Access.executeTransition(
+            Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
+            FeMeWarpDispatchCompute(Pipeline, &Dispatch) == E_INVALIDARG &&
+            std::memcmp(Data, Before.data(), Before.size()) == 0,
+        "executed pending shader buffer access fails without touching data");
+    Dispatch.GroupCount[0] = 0;
+    Valid &= check(FeMeWarpDispatchCompute(Pipeline, &Dispatch) == S_OK,
+                   "empty dispatch does not read pending shader buffers");
+    Dispatch.GroupCount[0] = 3;
+    Valid &= check(Access.executeTransition(
+                       Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) ==
+                           S_OK &&
+                       FeMeWarpDispatchCompute(Pipeline, &Dispatch) == S_OK,
+                   "matching split end restores executed shader buffer access");
+    for (UINT I = 0; I < 180; ++I) {
+      UINT X = I % 15, Y = I / 15 % 6, Z = I / 90;
+      UINT Peer = (X % 5 + 5 * (Y % 3 + 3 * Z) + 1) % 30;
+      UINT PeerIndex = X / 5 * 5 + Peer % 5 +
+                       15 * (Y / 3 * 3 + Peer / 5 % 3 + 6 * (Peer / 15));
+      Valid &= check(Words[I] == I + PeerIndex + 23,
+                     "restored shader buffer preserves the independent oracle");
+    }
+    Valid &= check(
+        std::memcmp(static_cast<unsigned char *>(Data) + Buffer.SizeInBytes,
+                    Before.data() + Buffer.SizeInBytes,
+                    Before.size() - Buffer.SizeInBytes) == 0,
+        "shader buffer guards preserve every trailing storage byte");
+  }
+  F.destroy();
+  return Valid && F.Errors.ValidCallbacks && !F.State.LiveResources &&
+         !F.State.LiveHeaps;
+}
+
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") && textureBarrierRanges() &&
          atomicCopyBounds();

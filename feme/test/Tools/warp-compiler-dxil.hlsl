@@ -20,6 +20,16 @@
 // RUN: feme-warp-compiler-test %t.cbv.dxil --dxil-cbv-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -DCBV=1 -DSINGLE_CBV=1 -DROOT_REGISTER=u3 -Fo %t.single.cbv.dxil %s
 // RUN: feme-warp-compiler-test %t.single.cbv.dxil --dxil-single-cbv-dispatch | FileCheck %s --check-prefix=GROUPED
+// RUN: %dxil_dxc -T cs_6_0 -E counterOnly -DCOUNTER_ONLY=1 -Fo %t.counter.dxil %s
+// RUN: feme-warp-compiler-test %t.counter.dxil --dxil-counter-guard | FileCheck %s --check-prefix=COUNTER
+
+#ifdef COUNTER_ONLY
+RWStructuredBuffer<uint> guardedCounter : register(u4);
+[numthreads(5, 1, 1)]
+void counterOnly() {
+  guardedCounter.IncrementCounter();
+}
+#endif
 
 #ifdef BUFFER
 #ifndef ROOT_REGISTER
@@ -194,4 +204,5 @@ void main() {}
 // CHECK-NEXT: compiled and released twice
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
+// COUNTER: executed counter guard PASS
 // BAD: rejected without object

@@ -2228,6 +2228,13 @@ execution model:
 ### Descriptor heaps
 
 ```c
+typedef struct {
+  int32_t (*Validate)(void *Context, uint64_t Offset, uint64_t Size,
+                      uint32_t Flags);
+  void (*RecordFailure)(void *Context, int32_t Result);
+  void *Context;
+} FemeBufferAccessGuard;
+
 /// One descriptor. Layout is part of the CPU target ABI; see
 /// feme/include/feme/Target/CPU/RuntimeABI.h.
 typedef struct {
@@ -2239,6 +2246,7 @@ typedef struct {
   uint32_t Flags;       // UAV vs SRV, ROV, counter present, trusted, ...
   void    *Counter;     // append/consume/counter UAV, else null
   uint32_t Swizzle;     // typed-load component mapping, zero is identity
+  const FemeBufferAccessGuard *AccessGuard; // optional executed-access guard
 } FemeDescriptor;
 ```
 
@@ -2266,6 +2274,18 @@ descriptor originated from a traditional binding. A host using the direct
 AOT entry symbol may perform the same materialization through
 `libFeMeRuntimeCPU`; passing the entry point a logical, unprefixed heap is an
 ABI error rather than a second interpretation of `FemeDispatchArgs`.
+
+Artifact ABI16 adds the optional buffer/counter access guard and changes
+descriptor stride; older artifacts and embedding hosts must be rebuilt.
+A null guard preserves ordinary behavior, including Vulkan. A live guard must
+provide both callbacks and retain its context through the borrowed dispatch.
+Validation runs only after kind/bounds/active-lane/write-permission checks,
+with flag bit0 selecting counter storage. Metadata-only dimensions and
+OOB/null/inactive accesses do not invoke it. Nonzero validation results call
+the required failure recorder and suppress the invalid memory access.
+The invoking frontend must propagate the recorded error: the native WARP
+bridge returns the first failure after the group and stops later groups.
+Rejected accesses must not become successful zero-result dispatches.
 
 ### Lowering (`feme::cpu::ResourceLoweringPass`, `feme-cpu-lower-resources`)
 

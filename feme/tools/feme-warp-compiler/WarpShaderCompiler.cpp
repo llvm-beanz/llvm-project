@@ -38,6 +38,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -52,6 +53,28 @@ namespace {
 constexpr std::int32_t InvalidArgument = static_cast<std::int32_t>(0x80070057u);
 constexpr std::int32_t CompileFailure = static_cast<std::int32_t>(0x80004005u);
 constexpr std::int32_t OutOfMemory = static_cast<std::int32_t>(0x8007000eu);
+constexpr std::int32_t Unexpected = static_cast<std::int32_t>(0x8000ffffu);
+
+struct BufferAccessContext {
+  const FeMeWarpDispatchDesc *Dispatch = nullptr;
+  std::uint32_t Index = 0;
+  std::atomic<std::int32_t> *Failure = nullptr;
+};
+
+std::int32_t validateBufferAccess(void *Context, std::uint64_t Offset,
+                                  std::uint64_t Size, std::uint32_t Flags) {
+  auto &Access = *static_cast<BufferAccessContext *>(Context);
+  const auto &Dispatch = *Access.Dispatch;
+  auto Result = Dispatch.ValidateBufferAccess(
+      Dispatch.BufferAccessContext, Access.Index, Offset, Size, Flags);
+  return Result > 0 ? Unexpected : Result;
+}
+
+void recordBufferAccessFailure(void *Context, std::int32_t Result) {
+  auto &Access = *static_cast<BufferAccessContext *>(Context);
+  std::int32_t Expected = 0;
+  Access.Failure->compare_exchange_strong(Expected, Result);
+}
 
 feme::cpu::ResourceFormat typedBufferFormat(std::uint32_t Format) {
   switch (Format) {
@@ -817,7 +840,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       Desc->ImageCount > FeMeWarpMaxBindingCount ||
       (Desc->ImageCount && !Desc->Images) ||
       Desc->SamplerCount > FeMeWarpMaxBindingCount ||
-      (Desc->SamplerCount && !Desc->Samplers)) {
+      (Desc->SamplerCount && !Desc->Samplers) ||
+      (Desc->BufferAccessContext && !Desc->ValidateBufferAccess)) {
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -849,6 +873,10 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       InputDescriptors{}, Descriptors{};
   std::array<feme::cpu::BoundResourceBinding, FeMeWarpMaxBindingCount>
       Bindings{};
+  std::atomic<std::int32_t> AccessFailure{0};
+  std::array<BufferAccessContext, FeMeWarpMaxBindingCount> AccessContexts{};
+  std::array<feme::cpu::FemeBufferAccessGuard, FeMeWarpMaxBindingCount>
+      AccessGuards{};
   for (std::uint32_t I = 0; I < Desc->BufferCount; ++I) {
     const auto &Buffer = Desc->Buffers[I];
     auto Format = typedBufferFormat(Buffer.Format);
@@ -891,6 +919,12 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     Descriptor.Counter = Buffer.CounterData;
     if (Descriptor.Counter)
       Descriptor.Flags |= feme::cpu::FEME_DESCRIPTOR_HAS_COUNTER;
+    if (Desc->ValidateBufferAccess) {
+      AccessContexts[I] = {Desc, I, &AccessFailure};
+      AccessGuards[I] = {validateBufferAccess, recordBufferAccessFailure,
+                         &AccessContexts[I]};
+      Descriptor.AccessGuard = &AccessGuards[I];
+    }
   }
   std::array<feme::cpu::FemeImageDescriptor, FeMeWarpMaxBindingCount>
       InputImages{}, Images{};
@@ -1015,6 +1049,11 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
                 Stage.invokeGroup(Prepared, {X, Y, Z},
                                   {static_cast<std::uint8_t *>(Memory), Bytes}))
           return report(std::move(Error));
+        if (auto Result = AccessFailure.load()) {
+          llvm::errs() << "FeMe WARP dispatch: executed buffer access failed: "
+                       << Result << '\n';
+          return Result;
+        }
       }
   return 0;
 }

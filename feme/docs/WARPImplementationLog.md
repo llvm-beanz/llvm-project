@@ -840,6 +840,47 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native executed shader buffer/counter access guards
+
+Optional CPU descriptor guards validate actual buffer byte spans only after
+kind, bounds, active-lane and UAV checks. Counter updates validate their own
+four-byte storage before the atomic operation. Metadata-only dimensions,
+null/OOB/inactive accesses and zero-group dispatches do not consume data.
+Data and counter pointers remain actual storage pointers; validation failures
+invoke an explicit failure recorder. The native bridge returns the first
+recorded error after the group and stops subsequent groups.
+
+Native validators borrow the existing locked resource-access context and
+check exact handle/GPUVA/counter spans against pending splits. Inline constants
+are explicitly private storage; absent spans do not become successful accesses.
+The default-null descriptor guard preserves Vulkan behavior. Artifact ABI
+**16** changes buffer descriptor stride and requires rebuilding dependent
+hosts and artifacts; bridge **11** rejects old/truncated dispatch layouts.
+The existing WARP KMD ABI is unchanged.
+
+Existing DXBC/DXIL fixtures cover denied accesses without buffer writes,
+30-thread partial-wave callback counts, inactive CBVs, zero groups, owned
+pending-buffer rejection and matching-END restoration with complete padding
+guards. An isolated original-DXIL five-thread counter-only entry checks the
+counter flag and exact extent, denied-counter preservation, no callbacks for
+inactive lanes, stopping later groups, and unchanged payload/counter padding.
+Its declaration is conditional so unrelated entry-point reflection stays
+unchanged. The first full run exposed the coupled old ABI15 unit expectation;
+updated it to ABI16 without changing other expectations.
+
+Validation: compiler fixtures **12/12**, counter/ABI focused controls pass,
+callbacks **65/65**, focused native **216/216**, and corrected full FeMe
+**4443** passed / **15** skipped / **10** unsupported in 202.82 seconds.
+Full native/coexistence passes **5129/5129** in 572.75 seconds; both broad
+phases confirm FeMe ICD identity. Profile **v84** audits
+**5093** unique registered OS gates / **21** existing unique native fixtures
+and **5129** registrations, with product FL null. Vulkan advertisements
+remain unchanged and CTS remains absent.
+
+Pending shader image accesses and eager BC materialization, ordinary state
+history/promotion/decay, other removal/residency/shared/reserved/DRED contracts
+and broader W2 acceptance remain open. This is not W2 closure.
+
 #### Native queue-observed device-removal wakeups
 
 The first queue-observed DXGI removed/hung/reset/driver-internal error now

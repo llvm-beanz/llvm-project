@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v83 inventory
+The generated v84 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -478,6 +478,17 @@ commands and preserve completion signaling. Existing compiler/DDI controls
 hold a second queue's readiness event, bound teardown, verify rejection and
 balance context/fence/event references. Other removal sources, complete
 residency/shared/reserved resources and DRED remain open.
+
+Executed shader buffer and counter accesses now have optional shared CPU
+guards after kind/bounds/active-lane/UAV checks. Native callbacks validate
+exact live resource/GPUVA/counter spans, not descriptor preparation; inline
+constants and inactive bindings remain legal. Failures are explicitly recorded
+and returned by the bridge after the group, stopping subsequent groups.
+Existing DXBC/DXIL fixtures cover guarded partial waves, inactive CBVs, empty
+dispatches and owned pending-buffer rejection/restoration with complete guards.
+Bridge11 and artifact16 reject old layouts/artifacts; existing WARP KMD and
+default Vulkan behavior remain unchanged. Pending shader image accesses and
+BC materialization, ordinary state history/promotion/decay and broader W2 remain.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

@@ -587,6 +587,17 @@ enum FemeDescriptorFlagBits : uint32_t {
   FEME_DESCRIPTOR_SATURATE_INTEGER_STORES = 1u << 4,
 };
 
+/// Optional executed-access validation. Flags bit 0 selects counter storage.
+/// A nonzero validation result must be recorded by RecordFailure. Metadata,
+/// out-of-bounds and inactive accesses do not invoke either callback.
+/// Callbacks and context must remain alive for every borrowed dispatch.
+struct FemeBufferAccessGuard {
+  int32_t (*Validate)(void *Context, uint64_t Offset, uint64_t Size,
+                      uint32_t Flags);
+  void (*RecordFailure)(void *Context, int32_t Result);
+  void *Context;
+};
+
 /// One descriptor: the unit the resource and sampler heaps are arrays of.
 /// Layout is part of the CPU target ABI -- see "Descriptor heaps" in
 /// feme/docs/FeMeCPUDesign.md. A descriptor the host has not written is
@@ -616,6 +627,9 @@ struct FemeDescriptor {
   /// Typed-buffer load component mapping, encoded by packImageSwizzle.
   /// Zero preserves identity; stores and non-typed accesses ignore it.
   uint32_t Swizzle;
+  /// Null preserves ordinary buffer access. Non-null guards must have both
+  /// callbacks, with failure reporting owned by the invoking frontend.
+  const FemeBufferAccessGuard *AccessGuard = nullptr;
 };
 
 /// The dimensionality of a `FemeImageDescriptor`, mirroring the DXIL/SPIR-V

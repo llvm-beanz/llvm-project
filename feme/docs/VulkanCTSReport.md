@@ -1,5 +1,21 @@
 # Vulkan CTS status
 
+## Native WARP shader buffer/counter guards, not CTS
+
+Optional executed-access guards reject pending buffer/counter spans after
+bounds/kind/active-lane checks and propagate the first error after the group.
+Metadata, null/OOB/inactive operations and zero groups remain legal. Original
+DXBC/DXIL partial waves, inactive CBVs, owned pending/END restoration and
+counter-only denial/extent/padding controls pass. Compiler fixtures12/12,
+callbacks65/65, focused native216/216, corrected full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence5129/5129 pass with confirmed FeMe ICD
+identity. v84 audits5093 unique registered OS gates/21 fixtures. Artifact16
+changes buffer descriptor stride and requires rebuilding older hosts/artifacts;
+bridge11 rejects old/truncated dispatch PODs. WARP KMD, product FL null,
+default Vulkan behavior and advertisements are unchanged. CTS remains absent.
+Pending shader images/BC materialization, state history/promotion/decay and
+broader W2 acceptance remain open.
+
 ## Native WARP queue-removal wakeup regression scope, not CTS
 
 Queue-observed DXGI removal now retains a device-wide status and wakes other
