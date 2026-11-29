@@ -140212,3 +140212,38 @@ Next validate all mapped UINT/SINT SRV load formats, then remaining
 dimensional/optional-format/sampling/plane/MSAA, general root/volatility,
 atomic/payload, state/removal/residency and query/indirect acceptance.
 W2 remains open; bounded load matrices are not milestone closure.
+
+# W2 mapped integer SRV loads
+
+Implementation5e210de62b5c adds288 owned/reference normal/held scalar/array2D
+Load controls for all eighteen mapped scalar/RG/RGBA 8/16/32-bit UINT/SINT
+formats on typed/typeless storage. The existing original-DXIL shader now includes
+signed int4 variants and explicit negative/upper coordinate, layer and mip
+bounds. Independent low-bit extraction and sign-extension oracles cover negative
+signed 16/32-bit source values and mixed signed-byte patterns. Blue/red selection,
+forced one/zero, missing/OOB alpha defaults, nulls, selected live views,
+dimensions, fresh replay and held lifetime retain every source/subresource/
+footprint/upload/output guard. Integer selectors reject non-integer names.
+No production runtime, ABI or Vulkan behavior change is needed.
+
+Expanded original-DXIL1/1, native integer288/288, callbacks65/65, full FeMe4443
+(15 skipped,10 unsupported) in200.03 seconds and complete native/coexistence
+4477/4477 in370.73 seconds pass. Both broad phases confirm FeMe ICD identity.
+Profile78 audits4441 unique registered OS gates/21 native fixtures; all26
+mapped uncompressed formats, RGBA8 sRGB and fourteen BC formats now execute
+656 guarded typed/typeless scalar/array2D Load controls. Bridge10/artifact15,
+unmodified WARP KMD, product FL null and Vulkan advertisements are unchanged.
+The CTS checkout remains absent; local regressions are not CTS or W2 closure.
+
+The preceding floating-load slice's exacta32635af package/main SHA256 matched
+72755D121769A1A82B732FE16F61E7F4E4C2BAE965177FCF19FB2CE0F5F798AE;
+its no-argument provenance control and repeated368 loads passed. Refresh the
+new exact HEAD compiler/package/hash/provenance and repeat all656 loads after
+this separate EOF-only notes commit.
+
+Next extend mapped uncompressed loads to 1D/array and 3D, retaining dimension-
+specific OOB/mip/depth and signed/default oracles. Broader optional/depth/stencil/
+plane/MSAA, sampling/LOD/filter/address/seam, general roots/volatility,
+atomic/payload, state/promotion/decay/split/removal, residency/shared/reserved
+and remaining query/indirect acceptance still keeps W2 open. Keep the isolated
+stock ARM64 maximum-stride JIT crash separate from owned correctness.
