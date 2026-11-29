@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v72 inventory
+The generated v73 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -369,6 +369,16 @@ The existing dynamic/static normal/held workload retains selected tail mips,
 live copies, point/linear/custom-border samples, dimensions, nulls, replay and
 complete source/footprint/upload/output guards. All 320 BC1-BC5 controls pass.
 Native BC6/BC7, compressed cubes and broader sampling remain open.
+
+Another 128 controls extend native typed/typeless scalar/array2D sampling to
+BC6 unsigned/signed HDR and BC7 UNORM/sRGB. Independent encoded blocks and
+half-bit/UNORM first-row oracles cover six BC6 modes and four BC7 modes,
+including subsets, delta/reversed fields, P-bits, rotation, alpha and subnormals.
+All 448 BC1-BC7 controls retain complete guards and dynamic/static normal/held
+lifetime. Only BC6 HDR arithmetic uses a two-FP32-ULP tolerance above the
+existing 1e-6 floor; other float tolerances and exact bytes remain unchanged.
+Compressed cubes, broader decode-mode/operation/filter/address/edge coverage
+and the rest of W2 remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

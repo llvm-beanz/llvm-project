@@ -2014,11 +2014,13 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     TextureView.Tex2D.MipLevels = 1;
     TextureView.Tex2D.ArraySize = 2;
-    for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
-                        DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
-                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
-                        DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM,
-                        DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_SNORM}) {
+    for (auto Format :
+         {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
+          DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
+          DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
+          DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC5_UNORM,
+          DXGI_FORMAT_BC5_SNORM, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC6H_SF16,
+          DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB}) {
       auto Compressed = TextureView;
       Compressed.Format = Format;
       LastError = S_OK;
@@ -2076,11 +2078,13 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Core.pfnCreateUnorderedAccessView(Device, &TextureUAV, Fourth);
     Good &= LastError == S_OK;
     std::memcpy(Before.data(), reinterpret_cast<void *>(Fourth.ptr), Stride);
-    for (auto Format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
-                        DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
-                        DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
-                        DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM,
-                        DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_SNORM}) {
+    for (auto Format :
+         {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
+          DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB,
+          DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
+          DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC5_UNORM,
+          DXGI_FORMAT_BC5_SNORM, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC6H_SF16,
+          DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB}) {
       auto Invalid = TextureUAV;
       Invalid.Format = Format;
       LastError = S_OK;

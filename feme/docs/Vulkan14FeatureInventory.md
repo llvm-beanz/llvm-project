@@ -1,5 +1,12 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native BC6/BC7 multi-mode HDR/alpha/sRGB sampling leaves Vulkan decoder behavior
+and core/limit advertisements unchanged. Compiler/DDI4/4, native BC1-BC7 448/448,
+callbacks65/65, full FeMe4442 (15 skipped, 10 unsupported) and native/coexistence
+3209/3209 pass with confirmed FeMe ICD identity. v73/bridge10/artifact15
+preserve the existing WARP KMD. The prescribed CTS checkout remains absent;
+these results are not CTS or W2 closure evidence.
+
 Native BC4/BC5 normalized16 sampling confirms stock parity without changing
 Vulkan decoder defaults or core/limit advertisements. Compiler/DDI4/4,
 native BC1-BC5 320/320, callbacks65/65, full FeMe4442 (15 skipped,

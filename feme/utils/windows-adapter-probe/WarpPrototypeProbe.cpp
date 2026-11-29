@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -3106,6 +3107,76 @@ enum class TextureViewDimension {
   TextureCubeArray
 };
 
+// Independent block/first-row oracles: BC6 half bits and BC7 UNORM bytes.
+struct BCSamplerFixture {
+  unsigned char Block[16];
+  UINT16 FirstRow[4][4];
+};
+
+constexpr BCSamplerFixture BC6SamplerFixtures[2][3] = {
+    {{{0x22, 0xc7, 0x50, 0xe2, 0xbd, 0xb5, 0x04, 0x3e, 0x02, 0x12, 0x27, 0x4e,
+       0x83, 0xb4, 0xb9, 0xaf},
+      {{0x6067, 0x09d2, 0x6b96, 0x3c00},
+       {0x6054, 0x09dd, 0x6b8d, 0x3c00},
+       {0x608a, 0x096a, 0x6bae, 0x3c00},
+       {0x60b9, 0x09c7, 0x6b51, 0x3c00}}},
+     {{0x83, 0x82, 0xd3, 0xdf, 0x0a, 0x81, 0x80, 0xa7, 0xf4, 0xdb, 0xf9, 0xf4,
+       0x5c, 0x82, 0x5e, 0xd7},
+      {{0x02b4, 0x616d, 0x2bf5, 0x3c00},
+       {0x040e, 0x008b, 0x28a0, 0x3c00},
+       {0x03a3, 0x1e7d, 0x29a8, 0x3c00},
+       {0x03d5, 0x1066, 0x292c, 0x3c00}}},
+     {{0x8b, 0xe0, 0x56, 0xa7, 0xc6, 0xd1, 0xc8, 0xea, 0x37, 0x7b, 0x0d, 0x1d,
+       0x3e, 0xda, 0x5d, 0x46},
+      {{0x36bb, 0x342f, 0x7683, 0x3c00},
+       {0x36bb, 0x342f, 0x7683, 0x3c00},
+       {0x37a1, 0x354f, 0x75d2, 0x3c00},
+       {0x372e, 0x34be, 0x762b, 0x3c00}}}},
+    {{{0xbe, 0x5d, 0xc8, 0xd7, 0xe1, 0x67, 0xe6, 0xb2, 0xc7, 0xbc, 0x51, 0x7c,
+       0xd5, 0x31, 0x23, 0x11},
+      {{0xcb90, 0x3ff0, 0xd350, 0x3c00},
+       {0xa1c9, 0x939e, 0xe406, 0x3c00},
+       {0xcb90, 0x3ff0, 0xd350, 0x3c00},
+       {0x9170, 0xb450, 0xea90, 0x3c00}}},
+     {{0xa7, 0x78, 0xdc, 0x4b, 0x5d, 0x41, 0x1e, 0x51, 0x90, 0xee, 0x96, 0x75,
+       0xfa, 0xf2, 0xdf, 0x9a},
+      {{0x74ea, 0x7357, 0x520a, 0x3c00},
+       {0x7801, 0x8e94, 0x5db0, 0x3c00},
+       {0x79cc, 0xd9cc, 0x646e, 0x3c00},
+       {0x79cc, 0xd9cc, 0x646e, 0x3c00}}},
+     {{0xcf, 0x83, 0x81, 0x81, 0x4d, 0x22, 0xf9, 0x92, 0xca, 0xdd, 0x1e, 0x4b,
+       0x53, 0x1a, 0xdf, 0xe4},
+      {{0x1f1b, 0x3d08, 0x486b, 0x3c00},
+       {0x1f17, 0x3d05, 0x486d, 0x3c00},
+       {0x1f17, 0x3d05, 0x486d, 0x3c00},
+       {0x1f17, 0x3d05, 0x486d, 0x3c00}}}}};
+
+constexpr BCSamplerFixture BC7SamplerFixtures[4] = {
+    {{0x40, 0x19, 0x99, 0x02, 0x55, 0xf0, 0x90, 0xa8, 0x10, 0x32, 0x54, 0x76,
+      0x98, 0xba, 0xdc, 0xfe},
+     {{101, 41, 21, 145},
+      {107, 48, 27, 141},
+      {115, 58, 35, 136},
+      {121, 65, 41, 132}}},
+    {{0x02, 0x0a, 0xfa, 0xb4, 0x94, 0x9c, 0xdd, 0x1e, 0x3f, 0x06, 0x13, 0x8d,
+      0xf5, 0x11, 0x8d, 0xf5},
+     {{42, 82, 122, 255},
+      {59, 99, 139, 255},
+      {96, 136, 104, 255},
+      {113, 153, 85, 255}}},
+    {{0x2b, 0x94, 0xfa, 0x5c, 0xb6, 0x1c, 0x7b, 0xd8, 0x3e, 0x39, 0x23, 0x9a,
+      0xf5, 0x11, 0x8d, 0xf5},
+     {{24, 41, 57, 255},
+      {44, 61, 77, 255},
+      {110, 126, 143, 255},
+      {132, 148, 165, 255}}},
+    {{0xb0, 0x25, 0x1b, 0x7d, 0x36, 0x25, 0xcb, 0xc9, 0xc9, 0xc9, 0x89, 0xc6,
+      0xfa, 0x88, 0xc6, 0xfa},
+     {{81, 49, 57, 41},
+      {121, 72, 80, 64},
+      {163, 95, 103, 87},
+      {203, 119, 127, 111}}}};
+
 HRESULT exerciseTextureViews(
     ID3D12Device *Device, const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
     bool SingleLayer, bool Sampling, bool StaticSampling, bool TextureUAV,
@@ -3130,16 +3201,25 @@ HRESULT exerciseTextureViews(
       Narrow == DXGI_FORMAT_BC3_UNORM || Narrow == DXGI_FORMAT_BC3_UNORM_SRGB;
   bool BC4 = Narrow == DXGI_FORMAT_BC4_UNORM || Narrow == DXGI_FORMAT_BC4_SNORM;
   bool BC5 = Narrow == DXGI_FORMAT_BC5_UNORM || Narrow == DXGI_FORMAT_BC5_SNORM;
+  bool BC6 = Narrow == DXGI_FORMAT_BC6H_UF16 || Narrow == DXGI_FORMAT_BC6H_SF16;
+  bool BC7 =
+      Narrow == DXGI_FORMAT_BC7_UNORM || Narrow == DXGI_FORMAT_BC7_UNORM_SRGB;
+  bool BC6Signed = Narrow == DXGI_FORMAT_BC6H_SF16;
   bool BC45Signed =
       Narrow == DXGI_FORMAT_BC4_SNORM || Narrow == DXGI_FORMAT_BC5_SNORM;
-  bool Compressed = BC1 || BC2 || BC3 || BC4 || BC5;
+  bool Compressed = BC1 || BC2 || BC3 || BC4 || BC5 || BC6 || BC7;
+  auto BC67Fixture = [BC6, BC6Signed](UINT Case) -> const BCSamplerFixture & {
+    return BC6 ? BC6SamplerFixtures[BC6Signed ? 1 : 0][Case % 3]
+               : BC7SamplerFixtures[Case % 4];
+  };
   if (Compressed && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
     return report("Unsupported compressed sampler fixture dimension",
                   E_INVALIDARG);
   bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC1_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC2_UNORM_SRGB ||
-              Narrow == DXGI_FORMAT_BC3_UNORM_SRGB;
+              Narrow == DXGI_FORMAT_BC3_UNORM_SRGB ||
+              Narrow == DXGI_FORMAT_BC7_UNORM_SRGB;
   bool FloatSamples = Sampling && !Comparison && Narrow != DXGI_FORMAT_UNKNOWN;
   bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
                     Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -3187,6 +3267,8 @@ HRESULT exerciseTextureViews(
     Components = 2;
   if (BC4 || BC5)
     Components = BC4 ? 1 : 2;
+  if (BC6)
+    Components = 3;
   UINT TexelBytes = Components * ComponentBytes;
   auto PackTexel = [&](unsigned char *Destination,
                        const std::array<UINT, 4> &Texel) {
@@ -3379,6 +3461,14 @@ HRESULT exerciseTextureViews(
     case DXGI_FORMAT_BC5_SNORM:
       TextureDesc.Format = DXGI_FORMAT_BC5_TYPELESS;
       break;
+    case DXGI_FORMAT_BC6H_UF16:
+    case DXGI_FORMAT_BC6H_SF16:
+      TextureDesc.Format = DXGI_FORMAT_BC6H_TYPELESS;
+      break;
+    case DXGI_FORMAT_BC7_UNORM:
+    case DXGI_FORMAT_BC7_UNORM_SRGB:
+      TextureDesc.Format = DXGI_FORMAT_BC7_TYPELESS;
+      break;
     default:
       return report("Unsupported typeless texture format", E_INVALIDARG);
     }
@@ -3425,7 +3515,10 @@ HRESULT exerciseTextureViews(
             if (Offset > SeedOffset || BlockBytes > SeedOffset - Offset)
               return report("BC sampler block overlaps output seed", E_FAIL);
             unsigned char Block[16]{};
-            if (BC1 || BC2 || BC3) {
+            if (BC6 || BC7) {
+              const auto &Fixture = BC67Fixture(I + Mip + Layer);
+              std::memcpy(Block, Fixture.Block, sizeof(Block));
+            } else if (BC1 || BC2 || BC3) {
               unsigned ColorOffset = BC1 ? 0 : 8;
               const unsigned char Color[] = {First[0],  First[1], Second[0],
                                              Second[1], 0x4e,     0xee,
@@ -4071,11 +4164,31 @@ HRESULT exerciseTextureViews(
       } else if (FloatSamples) {
         constexpr std::array<double, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C) {
+          auto DecodeColor = [SRGB, C](double Encoded) {
+            if (!SRGB || C == 3)
+              return Encoded;
+            return Encoded <= 0.04045
+                       ? Encoded / 12.92
+                       : std::pow((Encoded + 0.055) / 1.055, 2.4);
+          };
           auto Decode = [&](UINT Texel) {
             if (Compressed) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
               UINT Case = Index + 1 + PhysicalSlice;
+              if (BC6 || BC7) {
+                if (C >= Components)
+                  return C == 3 ? 1.0 : 0.0;
+                UINT Bits = BC67Fixture(Case).FirstRow[X & 3][C];
+                if (BC6) {
+                  UINT Exponent = (Bits >> 10) & 31;
+                  double Value = std::ldexp(
+                      Exponent ? 1024.0 + (Bits & 1023) : double(Bits & 1023),
+                      Exponent ? INT(Exponent) - 25 : -24);
+                  return Bits & 0x8000 ? -Value : Value;
+                }
+                return DecodeColor(Bits / 255.0);
+              }
               if (BC4 || BC5) {
                 if (C >= Components)
                   return C == 3 ? 1.0 : 0.0;
@@ -4126,20 +4239,13 @@ HRESULT exerciseTextureViews(
                             Second +
                             std::floor((static_cast<double>(First) - Second) *
                                        85 / 256));
-              double Encoded = Value / 255.0;
-              return !SRGB || Encoded <= 0.04045
-                         ? (!SRGB ? Encoded : Encoded / 12.92)
-                         : std::pow((Encoded + 0.055) / 1.055, 2.4);
+              return DecodeColor(Value / 255.0);
             }
             if (C >= Components)
               return C == 3 ? 1.0 : 0.0;
             if (Normalized) {
               double Encoded = ((Texel + C * 10000) & 255) / 255.0;
-              if (!SRGB || C == 3)
-                return Encoded;
-              return Encoded <= 0.04045
-                         ? Encoded / 12.92
-                         : std::pow((Encoded + 0.055) / 1.055, 2.4);
+              return DecodeColor(Encoded);
             }
             if (Half) {
               UINT Offset = Texel - (Index * 1000 + 100);
@@ -4210,7 +4316,15 @@ HRESULT exerciseTextureViews(
                                     OutputOffset + Word * sizeof(UINT);
           std::memcpy(&Actual, ActualBytes, sizeof(Actual));
           std::memcpy(&Wanted, &Expected[Word], sizeof(Wanted));
-          if (!std::isfinite(Actual) || std::abs(Actual - Wanted) > 0.000001) {
+          double Tolerance = 0.000001;
+          if (BC6) {
+            float Magnitude = std::abs(Wanted);
+            float ULP = std::nextafter(Magnitude,
+                                       std::numeric_limits<float>::infinity()) -
+                        Magnitude;
+            Tolerance = std::max(Tolerance, 2.0 * ULP);
+          }
+          if (!std::isfinite(Actual) || std::abs(Actual - Wanted) > Tolerance) {
             std::printf("Floating sampler replay %u word %u: actual=%.9g "
                         "expected=%.9g\n",
                         Repeat, Word, Actual, Wanted);
@@ -6084,6 +6198,14 @@ int wmain(int Argc, wchar_t **Argv) {
       NarrowFormat = DXGI_FORMAT_BC5_UNORM;
     if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc5-snorm"))
       NarrowFormat = DXGI_FORMAT_BC5_SNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc6"))
+      NarrowFormat = DXGI_FORMAT_BC6H_UF16;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc6-sfloat"))
+      NarrowFormat = DXGI_FORMAT_BC6H_SF16;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc7"))
+      NarrowFormat = DXGI_FORMAT_BC7_UNORM;
+    if (NarrowSamplerViews && !std::wcscmp(Argv[3], L"bc7-srgb"))
+      NarrowFormat = DXGI_FORMAT_BC7_UNORM_SRGB;
     if (NarrowFormat == DXGI_FORMAT_UNKNOWN) {
       report("Unknown narrow texture format", E_INVALIDARG);
       return 2;
@@ -6105,7 +6227,11 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_BC4_UNORM &&
         NarrowFormat != DXGI_FORMAT_BC4_SNORM &&
         NarrowFormat != DXGI_FORMAT_BC5_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC5_SNORM) {
+        NarrowFormat != DXGI_FORMAT_BC5_SNORM &&
+        NarrowFormat != DXGI_FORMAT_BC6H_UF16 &&
+        NarrowFormat != DXGI_FORMAT_BC6H_SF16 &&
+        NarrowFormat != DXGI_FORMAT_BC7_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC7_UNORM_SRGB) {
       report("Narrow sampler format is not filterable", E_INVALIDARG);
       return 2;
     }
@@ -7025,7 +7151,11 @@ int wmain(int Argc, wchar_t **Argv) {
                    NarrowFormat == DXGI_FORMAT_BC4_UNORM ||
                    NarrowFormat == DXGI_FORMAT_BC4_SNORM ||
                    NarrowFormat == DXGI_FORMAT_BC5_UNORM ||
-                   NarrowFormat == DXGI_FORMAT_BC5_SNORM
+                   NarrowFormat == DXGI_FORMAT_BC5_SNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC6H_UF16 ||
+                   NarrowFormat == DXGI_FORMAT_BC6H_SF16 ||
+                   NarrowFormat == DXGI_FORMAT_BC7_UNORM ||
+                   NarrowFormat == DXGI_FORMAT_BC7_UNORM_SRGB
                ? 2 * TextureSubresources + 1
                : 1) *
               (OrderedTextureViews ? 1 : 3);

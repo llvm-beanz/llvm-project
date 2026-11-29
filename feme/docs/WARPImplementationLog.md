@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC6/BC7 HDR and alpha sampled views
+
+Native BC6 unsigned/signed HDR and BC7 UNORM/sRGB typed/matching typeless
+scalar/array2D SRVs now execute another 128 dynamic/static owned/reference
+normal/held controls. Independent encoded-block and half-bit/UNORM first-row
+oracles cover unsigned BC6 modes2/10/12, signed modes9/11/13 and BC7
+modes0/1/4/6: subsets, delta/reversed fields, P-bits, rotation/index selection,
+alpha and subnormals. Existing shared decoders/materialization suffice.
+Original sRGB-before-filtering, linear alpha, FP32 borders, default channels,
+dimensions, nulls, live copies, replay and held recording teardown remain
+covered, with every source block and physical/readback/upload/output guard exact.
+
+HDR values require an arithmetic tolerance measured in FP32 ULPs rather than
+one fixed small absolute error over the entire range. Only BC6 permits two
+ULPs above the existing 1e-6 floor; other float tolerances and byte guards are
+unchanged. Shared sampling-oracle sRGB conversion is reused across BC7 and
+existing compressed/uncompressed controls. DDI fixtures admit null BC6/BC7
+views while retaining untouched rejected compressed dimensions/UAVs. No vendor
+code, decoder duplication, Vulkan semantic change or ABI change is introduced.
+
+Validation: compiler/DDI **4/4**, all fourteen-format native BC1-BC7 matrix
+**448/448**, callbacks **65/65**, full FeMe **4442** passed / **15** skipped /
+**10** unsupported, complete native/coexistence **3209/3209**. Broad shells
+verified FeMe Vulkan identity. Profile **v73** verifies **3173** unique
+registered OS gates / **21** native fixtures. Bridge **10** / artifact **15**,
+existing WARP KMD and null complete product FL remain unchanged. The prescribed
+CTS checkout is still absent; both Vulkan inventories and the CTS report
+record actual local regressions, unchanged advertisements and no CTS claim.
+Compressed cubes and broader decode-mode/sampling/plane/MSAA, root/volatility
+and complete state/query/residency/resource contracts remain open.
+
 #### Native BC4/BC5 normalized16 sampled views
 
 Native BC4/BC5 UNORM/SNORM typed and matching typeless scalar/array2D SRVs

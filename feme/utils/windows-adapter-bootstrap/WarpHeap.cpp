@@ -193,7 +193,9 @@ bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
       View != DXGI_FORMAT_BC2_UNORM && View != DXGI_FORMAT_BC2_UNORM_SRGB &&
       View != DXGI_FORMAT_BC3_UNORM && View != DXGI_FORMAT_BC3_UNORM_SRGB &&
       View != DXGI_FORMAT_BC4_UNORM && View != DXGI_FORMAT_BC4_SNORM &&
-      View != DXGI_FORMAT_BC5_UNORM && View != DXGI_FORMAT_BC5_SNORM)
+      View != DXGI_FORMAT_BC5_UNORM && View != DXGI_FORMAT_BC5_SNORM &&
+      View != DXGI_FORMAT_BC6H_UF16 && View != DXGI_FORMAT_BC6H_SF16 &&
+      View != DXGI_FORMAT_BC7_UNORM && View != DXGI_FORMAT_BC7_UNORM_SRGB)
     return false;
   return Resource == View || (Resource == warpTextureFormatFamily(View));
 }

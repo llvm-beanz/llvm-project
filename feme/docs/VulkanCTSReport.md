@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Native WARP BC6/BC7 regression scope, not CTS
+
+Native BC6 HDR and BC7 UNORM/sRGB typed/typeless scalar/array2D sampling adds128
+controls with independent multi-mode half-bit/alpha/sRGB oracles and complete
+source/physical/output guards. BC6 arithmetic permits two FP32 ULPs above the
+existing 1e-6 floor; other tolerances are unchanged. Compiler/DDI4/4, all
+native BC1-BC7 448/448, callbacks65/65, full FeMe4442 (15 skipped,
+10 unsupported) and native/coexistence3209/3209 pass with confirmed FeMe ICD
+identity. v73/bridge10/artifact15 preserve Vulkan advertisements/decoders and
+the existing WARP KMD. The prescribed CTS checkout remains absent; no CTS
+run is claimed. Compressed cubes and broader W2 work remain open.
+
 ## Native WARP BC4/BC5 regression scope, not CTS
 
 Native typed/typeless scalar/array2D BC4/BC5 UNORM/SNORM sampling adds128

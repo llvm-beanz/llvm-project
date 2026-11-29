@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v72
+implementation log and v73
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2327,6 +2327,18 @@ live descriptor copies, point/linear/custom-border samples, dimensions, nulls,
 replay, held recording teardown and complete source/physical/output guards.
 All 320 BC1-BC5 controls pass. Compressed UAV/buffer/cube/1D/3D rejection is
 retained; native BC6/BC7 and the broader sampling matrix remain open.
+
+Native BC6 unsigned/signed HDR and BC7 UNORM/sRGB typed/typeless scalar/array2D
+views add 128 controls to the same guarded sampler workload. Independent block
+and half-bit/UNORM first-row oracles cover BC6 unsigned modes2/10/12, signed
+modes9/11/13 and BC7 modes0/1/4/6, including subsets, delta/reversed fields,
+P-bits, rotation/index selection, alpha and subnormals. All 448 BC1-BC7 controls
+retain live copies, point/linear filtering, FP32 borders, defaults, dimensions,
+nulls, replay, held recording teardown and complete source/physical/output guards.
+BC6 HDR arithmetic permits two FP32 ULPs above the existing 1e-6 absolute floor;
+the other float tolerances and exact byte checks remain unchanged. Shared
+decoders, Vulkan defaults and bridge/artifact/KMD ABI are unchanged. Compressed
+cubes and broader decode-mode/sampling coverage remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.
