@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 47)
+  set(FEME_WARP_PROFILE_VERSION 48)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -892,6 +892,16 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/owned-structured-array-compute.dxil")
     set(WARP_DXIL_TEXTURE_VIEW_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-texture-view-compute.dxil")
+    set(WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE
+      "${WARP_COMPILER_OUTPUT_DIR}/owned-full-texture-view-compute.dxil")
+    add_custom_command(OUTPUT "${WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+      COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+        -DIMAGE_COUNT=128 -DIMAGE_BASE=126
+        -Fo "${WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-views.hlsl"
+      DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
+      VERBATIM)
     foreach(format IN ITEMS uint sint)
       set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${format}-texture-atomics.dxil")
       set(defines -DNATIVE=1)
@@ -1081,6 +1091,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}wide-texture-views
         COMMAND warp-compiler-harness "--${mode}wide-texture-views"
           "${WARP_DXIL_TEXTURE_VIEW_FIXTURE}")
+      feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}full-wide-texture-views
+        COMMAND warp-compiler-harness "--${mode}full-wide-texture-views"
+          "${WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE}")
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}split-texture-views
         COMMAND warp-compiler-harness "--${mode}split-texture-views"
           "${WARP_DXIL_TEXTURE_VIEW_FIXTURE}")
@@ -1161,6 +1174,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         "${WARP_DXIL_FLOAT_TEXTURE_UAV_VIEW_FIXTURE}"
         "${WARP_DXIL_TEXTURE_UAV_VOLUME_FIXTURE}"
         "${WARP_DXIL_TEXTURE_VIEW_FIXTURE}"
+        "${WARP_DXIL_FULL_TEXTURE_VIEW_FIXTURE}"
         "${WARP_DXIL_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}"
         "${WARP_DXIL_FIXTURE}" "${WARP_DXIL_BUFFER_FIXTURE}"

@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v47
+implementation log and v48
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -1972,14 +1972,25 @@ visits only complete live declarations, deduplicating repeated helper uses.
 Checked 64-bit register intervals validate root overlaps without expanding
 descriptor ranges into the preparation budget. Unbounded intervals end at
 2^32; an APPEND range cannot follow an unbounded cursor. Selected table offsets
-must still resolve inside a live heap, and the 64 prepared-binding budget is
-unchanged. Four owned/reference original-DXIL controls use a tier-1-legal
+must still resolve inside a live heap. Four owned/reference original-DXIL
+controls use a tier-1-legal
 128-descriptor SRV range and a small heap, with exact mip/layer, null, guard,
 replay and held-lifetime oracles. Larger and unbounded roots pass native DDI
 validation, not general public runtime execution: advertised binding tier 1
 rejects large/unbounded UAV tables before the DDI. Do not raise the tier merely
 to bypass runtime validation. Unbounded shader arrays and higher-tier resource
 binding remain open.
+
+Prepared and borrowed buffer/image/sampler binding capacity is now 256,
+separate from the unchanged 64 root parameter and DWORD limits. A shared
+private-ABI constant keeps native recording, dispatch preparation and compiler
+range binding consistent without changing POD layouts or bridge/artifact
+versions. Four further owned/reference controls use a complete 128-element
+shader SRV declaration with divergent indices 126/127, not merely a wide root.
+Retained requirement enumeration verifies the full declaration despite repeated
+helper uses. Every heap slot is initialized, copied views stay live, and null,
+selected mip/layer, full guard, replay and held recording-lifetime oracles pass.
+Unbounded shader arrays and higher-tier binding remain unsupported.
 
 Before resource normalization, compute compilation captures owned primitive
 binding requirements from the entry point and reachable helpers. Retained

@@ -2363,11 +2363,14 @@ enum class TextureViewDimension {
   TextureCubeArray
 };
 
-HRESULT exerciseTextureViews(
-    ID3D12Device *Device, const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
-    bool SingleLayer, bool Sampling, bool StaticSampling, bool TextureUAV,
-    TextureViewDimension Dimension, DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
-    bool Wide = false, bool Atomics = false, bool Split = false) {
+HRESULT exerciseTextureViews(ID3D12Device *Device,
+                             const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
+                             bool SingleLayer, bool Sampling,
+                             bool StaticSampling, bool TextureUAV,
+                             TextureViewDimension Dimension,
+                             DXGI_FORMAT Narrow = DXGI_FORMAT_UNKNOWN,
+                             bool Wide = false, bool Atomics = false,
+                             bool Split = false, bool FullWide = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -2678,7 +2681,7 @@ HRESULT exerciseTextureViews(
   if (FAILED(Result))
     return Result;
   D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
-  HeapDesc.NumDescriptors = 2;
+  HeapDesc.NumDescriptors = FullWide ? 128 : 2;
   HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
   ComPtr<ID3D12DescriptorHeap> CPUHeap, GPUHeap;
   Result =
@@ -2754,7 +2757,7 @@ HRESULT exerciseTextureViews(
       View.Texture2DArray.ArraySize = Layers;
       View.Texture2DArray.MipLevels = Mips;
     }
-    for (UINT I = 0; I < 2; ++I) {
+    for (UINT I = 0; I < HeapDesc.NumDescriptors; ++I) {
       if (TextureUAV) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
         UAV.Format = TextureDesc.Format;
@@ -2788,12 +2791,15 @@ HRESULT exerciseTextureViews(
         continue;
       }
       View.Shader4ComponentMapping =
-          I || Sampling ? D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
-                        : D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(2, 0, 5, 4);
-      Device->CreateShaderResourceView(Null && !I ? nullptr : Textures[I].Get(),
+          (I & 1) || Sampling
+              ? D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+              : D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(2, 0, 5, 4);
+      Device->CreateShaderResourceView(Null && !(I & 1) ? nullptr
+                                                        : Textures[I & 1].Get(),
                                        &View, {CPU.ptr + I * Step});
     }
-    Device->CopyDescriptorsSimple(2, GPUCPU, CPU, HeapDesc.Type);
+    Device->CopyDescriptorsSimple(HeapDesc.NumDescriptors, GPUCPU, CPU,
+                                  HeapDesc.Type);
     if (Sampling && !StaticSampling) {
       auto Source = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
       UINT SamplerStep = Device->GetDescriptorHandleIncrementSize(
@@ -4928,12 +4934,21 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--ordered-volume-texture-uav-views") == 0 ||
            std::wcscmp(Argv[1],
                        L"--reference-ordered-volume-texture-uav-views") == 0);
-  bool WideTextureViews =
+  bool FullWideTextureViews =
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--wide-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-wide-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") == 0);
+      (std::wcscmp(Argv[1], L"--full-wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-full-wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-full-wide-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-full-wide-texture-views") ==
+           0);
+  bool WideTextureViews =
+      FullWideTextureViews ||
+      Argc == 3 &&
+          (std::wcscmp(Argv[1], L"--wide-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-wide-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") ==
+               0);
   bool SplitTextureViews =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--split-texture-views") == 0 ||
@@ -5156,6 +5171,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
+        "--[reference-][ordered-]full-wide-texture-views FILE|"
         "--[reference-][ordered-]split-texture-views FILE|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
@@ -5366,7 +5382,8 @@ int wmain(int Argc, wchar_t **Argv) {
         SamplerViews, StaticSamplerViews, TextureUAVViews,
         VolumeTextureUAVViews ? TextureViewDimension::Texture3D
                               : TextureDimension,
-        NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews);
+        NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
+        FullWideTextureViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

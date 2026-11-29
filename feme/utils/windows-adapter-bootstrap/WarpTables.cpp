@@ -1723,11 +1723,11 @@ struct RecordedBinding {
 
 struct DispatchBindings {
   FeMeWarpDispatchDesc Dispatch;
-  std::array<FeMeWarpBufferBinding, MaxRootParameters> Buffers{};
-  std::array<FeMeWarpImageBinding, MaxRootParameters> Images{};
-  std::array<FeMeWarpSamplerBinding, MaxRootParameters> Samplers{};
+  std::array<FeMeWarpBufferBinding, FeMeWarpMaxBindingCount> Buffers{};
+  std::array<FeMeWarpImageBinding, FeMeWarpMaxBindingCount> Images{};
+  std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
   std::array<std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>,
-             MaxRootParameters>
+             FeMeWarpMaxBindingCount>
       ImageLayouts{};
 
   DispatchBindings() {
@@ -1756,7 +1756,7 @@ struct RecordedCommand {
   UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
-  std::array<RecordedBinding, MaxRootParameters> Bindings{};
+  std::array<RecordedBinding, FeMeWarpMaxBindingCount> Bindings{};
   UINT StaticSamplerCount = 0;
   std::array<FeMeWarpSamplerBinding, MaxRootParameters> StaticSamplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
@@ -2566,7 +2566,7 @@ HRESULT prepareDispatch(CommandList *State,
     if (Sampler.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
       continue;
     if (Command->BindingCount + Command->StaticSamplerCount ==
-        MaxRootParameters)
+        FeMeWarpMaxBindingCount)
       return E_INVALIDARG;
     Command->StaticSamplers[Command->StaticSamplerCount++] = Sampler.Sampler;
   }

@@ -10,7 +10,7 @@
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
   "compiler_bridge_version": 9,
-  "wide_root_ranges": "owned/reference original-DXIL 128-descriptor SRV tables prepare only captured finite declarations; native DDI tests admit 4096-descriptor and unbounded roots, but public runtime admission remains constrained by advertised binding tier 1 and the existing 64 prepared-binding budget",
+  "wide_root_ranges": "owned/reference original-DXIL 128-descriptor SRV tables and complete 128-element shader declarations with live indices126/127; captured finite declarations prepare under a256-binding budget independent of64 root parameters/DWORDs; native DDI tests admit4096-descriptor and unbounded roots, but public runtime admission remains constrained by advertised binding tier1; unbounded shader arrays remain unsupported",
   "compute_root_compatibility": "retained reachable binding identities, complete visible array coverage, raw/structured root SRV/UAV eligibility, static sampler mode and native heap flags; checked before native compute pipeline acquisition",
   "compute_group_metadata": "authoritative logical XYZ dimensions from CompiledStage; no SIMD rounding, zero for non-compute stages",
   "artifact_abi_version": 14,
@@ -30,9 +30,9 @@
     "nodes": 1,
     "root_buffer_descriptors": 32,
     "root_parameters": 64,
-    "max_prepared_buffer_bindings": 64,
-    "max_bridge_image_bindings": 64,
-    "max_bridge_sampler_bindings": 64,
+    "max_prepared_buffer_bindings": 256,
+    "max_bridge_image_bindings": 256,
+    "max_bridge_sampler_bindings": 256,
     "max_bridge_image_mip_levels": 15,
     "descriptor_heap_capacity": 1000000,
     "shader_visible_sampler_heap_capacity": 2048,
@@ -128,6 +128,10 @@
     "Transforms/CPU/simdize-groupshared-used-lists.ll"
   ],
   "os_required_gates": [
+    "os-routed-warp-compiler-owned-full-wide-texture-views",
+    "os-routed-warp-compiler-owned-ordered-full-wide-texture-views",
+    "os-routed-warp-compiler-reference-full-wide-texture-views",
+    "os-routed-warp-compiler-reference-ordered-full-wide-texture-views",
     "os-routed-warp-compiler-owned-split-texture-views",
     "os-routed-warp-compiler-owned-ordered-split-texture-views",
     "os-routed-warp-compiler-reference-split-texture-views",

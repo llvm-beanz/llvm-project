@@ -17,6 +17,39 @@
 
 #include <dxgiformat.h>
 
+bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens) {
+  void *Shader = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Pipeline);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  bool Found = false, Good = true;
+  for (unsigned Index = 0;; ++Index) {
+    FeMeWarpBindingRequirement Requirement;
+    Result =
+        FeMeWarpGetComputeBindingRequirement(Pipeline, Index, &Requirement);
+    if (Result == 1)
+      break;
+    if (Result) {
+      Good = false;
+      break;
+    }
+    if (Requirement.Namespace == 1) {
+      std::printf("Image requirement: space=%u register=%u count=%u\n",
+                  Requirement.Space, Requirement.Register, Requirement.Count);
+      Found |= Requirement.Space == 7 && Requirement.Register == 3 &&
+               Requirement.Count == 128;
+    }
+  }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good && Found;
+}
+
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed) {
   void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
@@ -211,7 +244,7 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   Bad.Version = 5;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
-  Bad.ImageCount = 65;
+  Bad.ImageCount = FeMeWarpMaxBindingCount + 1;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.Images = nullptr;
@@ -275,7 +308,7 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   }
   if (Sampling) {
     Bad = Desc;
-    Bad.SamplerCount = 65;
+    Bad.SamplerCount = FeMeWarpMaxBindingCount + 1;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
     Bad = Desc;
     Bad.Samplers = nullptr;

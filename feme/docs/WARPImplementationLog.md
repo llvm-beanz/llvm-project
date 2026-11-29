@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Complete finite shader SRV arrays
+
+Prepared native binding capacity and borrowed compiler buffer/image/sampler
+capacity now share a 256-element private-ABI limit instead of borrowing the
+64 root-parameter budget. Root parameter/DWORD limits remain unchanged, as do
+bridge/artifact POD layouts and versions. Oversized input counts still fail
+before reading caller storage.
+
+Four owned/reference controls execute a complete 128-element original-DXIL
+SRV declaration, selecting divergent live indices126/127. Every descriptor is
+initialized and copied; selected mip/layer metadata, null replacement, all
+guards, replay and held recording lifetime reuse existing independent oracles.
+The compiler fixture verifies the retained 128-element requirement after shader
+destruction. Repeated identical requirements from helper uses are expected and
+native preparation deduplicates them rather than shortening the declaration.
+
+Validation: compiler **11/11**, full-array controls **4/4**, full FeMe **4438**
+passed / **15** skipped / **10** unsupported, and stock-runtime/coexistence
+**713/713** with confirmed FeMe CPU Vulkan Device/vendor0x10000.
+Inventory **v48** has **677** required OS gates and **20** native fixtures,
+bridge **9** / artifact **14**, product FL null. Advertised binding tier1 is
+unchanged; unbounded shader arrays, higher-tier binding and the remaining W2
+contracts stay open. No KMD, system-driver, Vulkan advertisement or CTS changes.
+
 #### Conservative split texture transitions
 
 Native transition barriers now accept individual BEGIN_ONLY/END_ONLY flags

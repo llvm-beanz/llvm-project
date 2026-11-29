@@ -322,13 +322,13 @@ bool validateBindingIdentities(llvm::ArrayRef<Input> Inputs) {
 }
 
 template <typename Input, typename Descriptor, typename Binding>
-bool bindRanges(const feme::cpu::ResourceInfo &Info,
-                feme::cpu::BoundResourceClass Class,
-                llvm::ArrayRef<Input> Inputs,
-                const std::array<Descriptor, 64> &InputDescriptors,
-                std::array<Descriptor, 64> &Descriptors,
-                std::array<Binding, 64> &Bindings,
-                std::uint32_t &BindingCount) {
+bool bindRanges(
+    const feme::cpu::ResourceInfo &Info, feme::cpu::BoundResourceClass Class,
+    llvm::ArrayRef<Input> Inputs,
+    const std::array<Descriptor, FeMeWarpMaxBindingCount> &InputDescriptors,
+    std::array<Descriptor, FeMeWarpMaxBindingCount> &Descriptors,
+    std::array<Binding, FeMeWarpMaxBindingCount> &Bindings,
+    std::uint32_t &BindingCount) {
   std::uint32_t DescriptorCount = 0;
   for (const auto &Range : Info.BoundRanges) {
     if (Range.Class != Class)
@@ -724,9 +724,12 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
                                      const FeMeWarpDispatchDesc *Desc) {
   if (!Pipeline || !Desc || Desc->Size != sizeof(*Desc) ||
       Desc->Version != FeMeWarpCompilerBridgeVersion ||
-      Desc->BufferCount > 64 || (Desc->BufferCount && !Desc->Buffers) ||
-      Desc->ImageCount > 64 || (Desc->ImageCount && !Desc->Images) ||
-      Desc->SamplerCount > 64 || (Desc->SamplerCount && !Desc->Samplers)) {
+      Desc->BufferCount > FeMeWarpMaxBindingCount ||
+      (Desc->BufferCount && !Desc->Buffers) ||
+      Desc->ImageCount > FeMeWarpMaxBindingCount ||
+      (Desc->ImageCount && !Desc->Images) ||
+      Desc->SamplerCount > FeMeWarpMaxBindingCount ||
+      (Desc->SamplerCount && !Desc->Samplers)) {
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -754,8 +757,10 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     if (auto Error = feme::direct3d::validateComputeDispatchPlan(Plan))
       return report(std::move(Error));
 
-  std::array<feme::cpu::FemeDescriptor, 64> InputDescriptors{}, Descriptors{};
-  std::array<feme::cpu::BoundResourceBinding, 64> Bindings{};
+  std::array<feme::cpu::FemeDescriptor, FeMeWarpMaxBindingCount>
+      InputDescriptors{}, Descriptors{};
+  std::array<feme::cpu::BoundResourceBinding, FeMeWarpMaxBindingCount>
+      Bindings{};
   for (std::uint32_t I = 0; I < Desc->BufferCount; ++I) {
     const auto &Buffer = Desc->Buffers[I];
     auto Format = typedBufferFormat(Buffer.Format);
@@ -799,14 +804,18 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     if (Descriptor.Counter)
       Descriptor.Flags |= feme::cpu::FEME_DESCRIPTOR_HAS_COUNTER;
   }
-  std::array<feme::cpu::FemeImageDescriptor, 64> InputImages{}, Images{};
+  std::array<feme::cpu::FemeImageDescriptor, FeMeWarpMaxBindingCount>
+      InputImages{}, Images{};
   std::array<std::array<feme::cpu::FemeImageSubresourceLayout,
                         FeMeWarpMaxImageMipLevels>,
-             64>
+             FeMeWarpMaxBindingCount>
       ImageLayouts{};
-  std::array<feme::cpu::BoundImageBinding, 64> ImageBindings{};
-  std::array<feme::cpu::FemeSamplerDescriptor, 64> InputSamplers{}, Samplers{};
-  std::array<feme::cpu::BoundSamplerBinding, 64> SamplerBindings{};
+  std::array<feme::cpu::BoundImageBinding, FeMeWarpMaxBindingCount>
+      ImageBindings{};
+  std::array<feme::cpu::FemeSamplerDescriptor, FeMeWarpMaxBindingCount>
+      InputSamplers{}, Samplers{};
+  std::array<feme::cpu::BoundSamplerBinding, FeMeWarpMaxBindingCount>
+      SamplerBindings{};
   for (unsigned I = 0; I < Desc->ImageCount; ++I)
     if (!prepareImage(Desc->Images[I], InputImages[I], ImageLayouts[I])) {
       llvm::errs() << "FeMe WARP dispatch: invalid image binding\n";

@@ -28,6 +28,7 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
+bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
 
 static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
                          bool DXIL = false, bool CBV = false,
@@ -392,6 +393,11 @@ int main(int Argc, char **Argv) {
       return 1;
     }
     Tokens = std::move(Program);
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-full-image-range") == 0) {
+    bool Good = testWarpCompilerFullImageRange(Tokens);
+    std::printf("full image declaration %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
   }
   if (Argc == 3 && (std::strcmp(Argv[2], "--ddi") == 0 ||
                     std::strcmp(Argv[2], "--dxil-ddi") == 0))

@@ -144,7 +144,10 @@ with selected mip/layer metadata, guards, nulls, replay and held lifetime.
 Native preparation visits captured live declarations rather than every root
 descriptor. Native DDI tests also admit 4096-descriptor and unbounded roots;
 public unbounded admission remains constrained by advertised binding tier 1.
-The 64 prepared-binding limit and unbounded shader arrays remain open.
+Four additional owned/reference controls execute a complete 128-element shader
+SRV declaration, including live indices 126/127. Prepared and borrowed binding
+capacity is now 256, independent of the unchanged 64 root parameter/DWORD
+limits. Unbounded shader arrays and the general binding matrix remain open.
 Shared scalar R32_UINT/R32_SINT 2D texture atomics additionally pass
 original-DXIL borrowed-image operation/result, null/OOB, guard and retained
 replay controls. Native OS atomic and remaining dimension/format matrices
@@ -160,7 +163,7 @@ Native split texture transitions also execute BEGIN_ONLY/END_ONLY pairs with
 checked ownership and conservative CPU fences. Four owned/reference controls
 cover independent intervening uploads, selected views, complete guards, nulls,
 replay and held recording lifetime; complete transition validation remains open.
-The generated v47 inventory
+The generated v48 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
