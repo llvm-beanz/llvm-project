@@ -63,6 +63,12 @@ UINT warpFormatElementSize(DXGI_FORMAT Format) {
   }
 }
 
+UINT warpTextureElementSize(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+             ? 4
+             : warpFormatElementSize(Format);
+}
+
 namespace {
 constexpr UINT32 BufferAlignment = 64 * 1024;
 std::atomic<UINT> AppCreated{0}, AppDestroyed{0}, AppMaps{0}, AppUnmaps{0};
@@ -150,9 +156,12 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (Args->Layout != D3D12DDI_TL_UNDEFINED &&
         Args->Layout != D3D12DDI_TL_ROW_MAJOR)
       return E_NOTIMPL;
-    UINT ElementSize = warpFormatElementSize(Args->Format);
+    UINT ElementSize = warpTextureElementSize(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
+    if (Args->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+        (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+      return E_INVALIDARG;
     UINT DimensionLimit = Is3D ? 2048 : 16384;
     if (!Args->Height || !Args->DepthOrArraySize || !Args->MipLevels ||
         Args->Width > DimensionLimit || Args->Height > DimensionLimit ||
@@ -950,7 +959,8 @@ HRESULT WarpBufferAccess::imageView(
     bool UnorderedAccess) {
   Image = {};
   Image.Namespace = UnorderedAccess ? 2 : 1;
-  if (!Owner || !warpFormatElementSize(View.Format) ||
+  if (!Owner || !warpTextureElementSize(View.Format) ||
+      (UnorderedAccess && View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
       !FeMeWarpValidComponentMapping(View.Shader4ComponentMapping))
     return E_INVALIDARG;
   UINT FirstMip = 0, MipCount = 0, FirstLayer = 0, LayerCount = 1;

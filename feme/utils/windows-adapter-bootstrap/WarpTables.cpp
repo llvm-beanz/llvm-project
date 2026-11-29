@@ -130,6 +130,7 @@ UINT APIENTRY implicitAdapterMask(D3D12DDI_HDEVICE) { return 0; }
 static_assert(FeMeWarpDefaultComponentMapping ==
               D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING);
 using feme::probe::warpFormatElementSize;
+using feme::probe::warpTextureElementSize;
 
 bool typedBufferUAVSupported(DXGI_FORMAT Format) {
   return warpFormatElementSize(Format) != 0;
@@ -3127,7 +3128,7 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
               Input.VirtualDepth, Input.Pitch,        Input.SlicePitch};
   } else
     return E_NOTIMPL;
-  UINT ElementSize = warpFormatElementSize(Layout.Format);
+  UINT ElementSize = warpTextureElementSize(Layout.Format);
   if (!ElementSize)
     return E_NOTIMPL;
   if (!Layout.Width || !Layout.Height || !Layout.Depth ||
@@ -3191,7 +3192,7 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   auto Walk = feme::image::computeImageCopyRegionWalk(
-      1, 1, 1, 1, warpFormatElementSize(Src.Format), 1, true, true,
+      1, 1, 1, 1, warpTextureElementSize(Src.Format), 1, true, true,
       static_cast<UINT>(Region.Right - Region.Left),
       static_cast<UINT>(Region.Bottom - Region.Top),
       static_cast<UINT>(Region.Back - Region.Front),
@@ -3202,7 +3203,7 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
                                 UINT64(Src.Depth - 1) * Src.SlicePitch +
                                     UINT64(Src.Height - 1) * Src.RowPitch +
                                     UINT64(Src.Width) *
-                                        warpFormatElementSize(Src.Format),
+                                        warpTextureElementSize(Src.Format),
                                 Data);
   if (SUCCEEDED(Result))
     Result = Access.resourceRange(DstPlacement.BaseAddress.UMD.hResource,
@@ -3210,7 +3211,7 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
                                   UINT64(Dst.Depth - 1) * Dst.SlicePitch +
                                       UINT64(Dst.Height - 1) * Dst.RowPitch +
                                       UINT64(Dst.Width) *
-                                          warpFormatElementSize(Dst.Format),
+                                          warpTextureElementSize(Dst.Format),
                                   Data);
   if (FAILED(Result)) {
     reportObjectError(List, Result);
@@ -3221,10 +3222,10 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
   UINT64 SrcOffset =
       UINT64(Region.Front) * Src.SlicePitch +
       UINT64(Walk.SrcOffsetYUnits) * Src.RowPitch +
-      UINT64(Walk.SrcOffsetXUnits) * warpFormatElementSize(Src.Format);
+      UINT64(Walk.SrcOffsetXUnits) * warpTextureElementSize(Src.Format);
   UINT64 DstOffset =
       UINT64(Z) * Dst.SlicePitch + UINT64(Walk.DstOffsetYUnits) * Dst.RowPitch +
-      UINT64(Walk.DstOffsetXUnits) * warpFormatElementSize(Dst.Format);
+      UINT64(Walk.DstOffsetXUnits) * warpTextureElementSize(Dst.Format);
   UINT64 SrcBytes = UINT64(Walk.SliceCount - 1) * Src.SlicePitch +
                     UINT64(Walk.HeightUnits - 1) * Src.RowPitch + Walk.RowBytes;
   UINT64 DstBytes = UINT64(Walk.SliceCount - 1) * Dst.SlicePitch +

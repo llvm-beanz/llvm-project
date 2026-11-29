@@ -20,8 +20,10 @@
 namespace feme {
 namespace probe {
 
-/// Byte geometry of the mapped, uncompressed Windows resource formats.
+/// Byte geometry of the mapped Windows typed-buffer formats.
 UINT warpFormatElementSize(DXGI_FORMAT Format);
+/// Byte geometry of the mapped, uncompressed Windows texture formats.
+UINT warpTextureElementSize(DXGI_FORMAT Format);
 
 /// Populate committed and placed resource entries, not a complete device table.
 /// These callbacks use the existing WARP KMD allocation ABI. Shared-resource

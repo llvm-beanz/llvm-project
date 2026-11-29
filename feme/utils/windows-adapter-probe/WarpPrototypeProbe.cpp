@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -3056,8 +3057,9 @@ HRESULT exerciseTextureViews(
                       Dimension == TextureViewDimension::Texture1DArray;
   bool ScalarView = Dimension == TextureViewDimension::Texture1D ||
                     Dimension == TextureViewDimension::Texture2D;
-  bool Normalized =
-      Narrow == DXGI_FORMAT_R8_UNORM || Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
+  bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
+                    Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
   bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
               Narrow == DXGI_FORMAT_R16G16B16A16_FLOAT;
   bool Floating = Normalized || Half || Narrow == DXGI_FORMAT_R32_FLOAT ||
@@ -3260,7 +3262,7 @@ HRESULT exerciseTextureViews(
                             E_FAIL);
             if (Comparison)
               PackTexel(Data.data() + Offset, Texel);
-            else if (Sampling) {
+            else if (Sampling && !SRGB) {
               std::array<float, 4> FloatingTexel{};
               for (UINT C = 0; C < FloatingTexel.size(); ++C)
                 FloatingTexel[C] = static_cast<float>(Texel[C]);
@@ -3512,6 +3514,9 @@ HRESULT exerciseTextureViews(
                            : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         constexpr std::array<float, 4> Border{2, 3, 5, 7};
         std::copy(Border.begin(), Border.end(), Sampler.BorderColor);
+        if (SRGB)
+          for (auto &Color : Sampler.BorderColor)
+            Color /= 8;
         Device->CreateSampler(&Sampler, {Source.ptr + I * SamplerStep});
       }
       Device->CopyDescriptorsSimple(
@@ -3818,6 +3823,23 @@ HRESULT exerciseTextureViews(
                                    First + Second};
         for (UINT C = 0; C < 4; ++C)
           Expected[1 + Thread * 8 + C] = Null && !Index ? 0 : Values[C];
+      } else if (SRGB) {
+        constexpr std::array<double, 4> Border{2, 3, 5, 7};
+        for (UINT C = 0; C < 4; ++C) {
+          auto Decode = [&](UINT Texel) {
+            double Encoded = ((Texel + C * 10000) & 255) / 255.0;
+            return C == 3 ? Encoded
+                   : Encoded <= 0.04045
+                       ? Encoded / 12.92
+                       : std::pow((Encoded + 0.055) / 1.055, 2.4);
+          };
+          float Value = static_cast<float>(
+              Null && !Index ? 0
+              : Index        ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
+                            Decode(Base - Thread)
+                      : Decode(Base) + Border[C] / 8);
+          std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
+        }
       } else if (Sampling) {
         constexpr std::array<UINT, 4> Border{2, 3, 5, 7};
         for (UINT C = 0; C < 4; ++C)
@@ -3848,9 +3870,28 @@ HRESULT exerciseTextureViews(
                                                             : 2)
                      : 1;
     }
+    // Check float tolerances separately; byte comparison still covers guards.
+    bool SamplesValid = true;
+    if (SRGB && Memory)
+      for (UINT Thread = 0; Thread < Threads; ++Thread)
+        for (UINT C = 0; C < 4; ++C) {
+          UINT Word = 1 + Thread * 8 + C;
+          float Actual, Wanted;
+          const auto *ActualBytes = static_cast<const unsigned char *>(Memory) +
+                                    OutputOffset + Word * sizeof(UINT);
+          std::memcpy(&Actual, ActualBytes, sizeof(Actual));
+          std::memcpy(&Wanted, &Expected[Word], sizeof(Wanted));
+          if (!std::isfinite(Actual) || std::abs(Actual - Wanted) > 0.000001) {
+            std::printf("sRGB replay %u word %u: actual=%.9g expected=%.9g\n",
+                        Repeat, Word, Actual, Wanted);
+            SamplesValid = false;
+          }
+          std::memcpy(&Expected[Word], ActualBytes, sizeof(UINT));
+        }
     std::memcpy(ExpectedReadback.data() + OutputOffset, Expected.data(), Bytes);
-    bool Valid = Memory && std::memcmp(Memory, ExpectedReadback.data(),
-                                       ReadbackBytes) == 0;
+    bool Valid =
+        SamplesValid && Memory &&
+        std::memcmp(Memory, ExpectedReadback.data(), ReadbackBytes) == 0;
     if (!Valid && Memory) {
       const auto *Actual = reinterpret_cast<const UINT *>(
           static_cast<const unsigned char *>(Memory) + OutputOffset);
@@ -5531,6 +5572,12 @@ int wmain(int Argc, wchar_t **Argv) {
       return 2;
     }
   }
+  bool SRGBSamplerViews =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-srgb-sampler-views") == 0);
   bool StaticSamplerViews =
       StaticComparisonSamplerViews ||
       Argc == 3 &&
@@ -5540,13 +5587,14 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
   bool SamplerViews =
-      ComparisonSamplerViews || StaticSamplerViews ||
+      SRGBSamplerViews || ComparisonSamplerViews || StaticSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0);
   bool ReferenceSamplerViews =
+      (SRGBSamplerViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (ComparisonSamplerViews &&
        std::wcsstr(Argv[1], L"reference") != nullptr) ||
       SamplerViews &&
@@ -5556,6 +5604,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
   bool OrderedSamplerViews =
+      (SRGBSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (ComparisonSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       SamplerViews &&
           (std::wcscmp(Argv[1], L"--ordered-sampler-views") == 0 ||
@@ -5571,6 +5620,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-narrow-texture-uav-views") ==
            0);
   DXGI_FORMAT NarrowFormat = DXGI_FORMAT_UNKNOWN;
+  if (SRGBSamplerViews)
+    NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   if (ComparisonSamplerViews)
     NarrowFormat = DXGI_FORMAT_R32_FLOAT;
   if (NarrowTextureUAVViews) {

@@ -194,6 +194,16 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   Core.pfnCheckResourceAllocationInfo(
       Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == E_INVALIDARG;
+  Desc.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &Desc, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
   LastError = S_OK;
   return Good;
 }

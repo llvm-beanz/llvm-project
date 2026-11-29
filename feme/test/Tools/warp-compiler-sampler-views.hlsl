@@ -16,6 +16,8 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.comparison.dxil -o %t.comparison.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DCOMPARISON=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-comparison.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-comparison.dxil -o %t.static-comparison.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -Fo %t.srgb.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.srgb.dxil -o %t.srgb.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 
@@ -108,6 +110,10 @@ RWByteAddressBuffer output : register(u0);
       value += input[index].SampleLevel(sampling[index], secondCoordinate, 0);
 #endif
 #endif
+#ifdef SRGB
+      output.Store4(4 + id.x * 32, asuint(value));
+#else
       output.Store4(4 + id.x * 32, uint4(value));
+#endif
       output.Store4(20 + id.x * 32, uint4(width, height, layers, mips));
     }

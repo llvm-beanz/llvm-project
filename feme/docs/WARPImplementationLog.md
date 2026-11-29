@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native sRGB texture storage and sampler views
+
+Native RGBA8 sRGB texture geometry now admits read-only storage independently
+of typed-buffer format admission. Allocation, selected SRV materialization and
+exact-format pitched/subresource copies reuse existing shared layouts and copy
+walks through the unchanged WARP allocation ABI. sRGB resource UAV flags and
+UAV descriptions are explicitly rejected; typed-buffer admission stays unchanged.
+DDI allocation fixtures cover both read-only success and UAV rejection.
+
+Four original-DXIL owned/reference normal/held controls reuse the native sampler
+workload with two mipmapped 2D-array textures, four-byte physical texels, selected
+mips/layers and post-record CPU descriptor/sampler copies. Independent sRGB
+transfer-function oracles check point/linear RGB filtering and linear alpha,
+including fractional weights and linear custom-border colors, within 1e-6.
+Dimensions, every output guard and unchanged upload storage remain byte-exact
+through null replacement, replay and held recording lifetime.
+
+The inherited FP32 fixture's border values2/3/5/7 produced reference-only
+failures because stock WARP clamped normalized border values to1. The public
+D3D12_SAMPLER_DESC contract requires border colors within [0,1]. The sRGB
+fixture now uses1/4,3/8,5/8,7/8; its independent oracle still distinguishes
+linear border colors from incorrectly sRGB-decoded values. Existing FP32
+controls are unchanged. The generated sRGB shader is an explicit dependency
+of the native fixture target.
+
+Validation: compiler/image/sampler **8/8**, sampler controls **84/84**, full
+FeMe **4440** passed / **15** skipped / **10** unsupported, callbacks **65/65**,
+complete native/coexistence **857/857**, with verified FeMe Vulkan identity.
+Profile **v57** verifies **821** unique registered required OS gates and
+**21** native fixtures; bridge **10** / artifact **14**, null complete product
+FL and the existing WARP KMD are unchanged. Static samplers, typeless
+reinterpretation, remaining dimensions/formats and full W2 remain open.
+
 #### Borrowed sRGB image compiler prerequisite
 
 Image preparation now maps read-only RGBA8 sRGB independently of typed-buffer
