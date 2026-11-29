@@ -139839,3 +139839,37 @@ view closure. Preserve independent block/palette oracles, selected mip/layer
 geometry, live descriptor copies, nulls/replay/held lifetime and full guards.
 Remaining sampler/filter/address/plane/MSAA, roots/volatility and complete state/
 query/residency/resource contracts continue to keep W2 open.
+
+# W2 native BC1 typed/typeless sampled views
+
+Implementation3b7c0d89d91e admits BC1 UNORM/sRGB scalar/array2D SRVs on typed
+and matching typeless storage. Compressed UAVs/buffers, other native BC formats,
+cube/1D/3D views and typeless shader formats remain rejected. Shared dispatch
+materialization already handles the live descriptor; no decoder, bridge,
+artifact or KMD change is needed.
+
+The existing sampler workload now has64 dynamic/static owned/reference normal/
+held BC1 controls. Independent RGB565 endpoints and exact block bytes cover
+selected logical4x2 tails, point/linear samples, sRGB-before-filtering, linear
+alpha and custom/opaque-black borders. Stock WARP verifies original FP32 BC1
+border precision. An initial green endpoint was encoded incorrectly in the test
+seed; corrected bytes made the unchanged numeric oracle pass. Sampling now
+copies every BC1 source subresource back and checks block bytes plus all padded
+footprint/readback/upload/output guards. Live post-record CPU descriptor copies,
+nulls, dimensions, replay and held recording/CPU-heap teardown remain covered.
+Native command audits account for the additional complete source copies.
+
+FocusedBC1 64/64, callbacks65/65 and complete native/coexistence2825/2825 pass.
+The first full FeMe run aborted in the Python worker pool without an identified
+test failure. The unchanged complete rerun passes4442/15 skipped/10 unsupported;
+partial discovered/skipped counts from the failed run are not accepted. This
+failure handling is recorded in .instructions.md. Profile68 verifies2789 unique
+registered OS gates/21 native fixtures; bridge10/artifact15 and WARP KMD are
+unchanged. Complete product FL stays null. Refresh exact HEAD package/hash and
+repeat64 controls after this separate EOF-only notes commit.
+
+Next extend independent native compressed format sampling to BC2-BC7, retaining
+format-specific alpha/signed/default/HDR/sRGB oracles and complete source guards.
+Native BC1 transparency/edge sampling and cube views still need proof. Broader
+filter/address/operation/plane/MSAA, general roots/volatility and complete state/
+query/residency/resource contracts remain genuine W2 acceptance work.
