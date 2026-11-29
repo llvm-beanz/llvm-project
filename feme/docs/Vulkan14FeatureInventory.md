@@ -1,5 +1,14 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native compressed loads retain original-format OOB defaults only through
+Windows' existing descriptor opt-in; Vulkan's OOB behavior and core/limit
+advertisements remain unchanged. Runtime2/2, compiler/DDI/original-DXIL5/5,
+native loads224/224, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence3881/3881 pass with confirmed FeMe ICD
+identity, including all1120 BC load/sampler controls. v75 verifies3845 unique
+OS gates/21 native fixtures; bridge10/artifact15 and WARP KMD are unchanged.
+The prescribed CTS checkout remains absent. No CTS or W2 closure is claimed.
+
 Native compressed cube/cube-array sampling leaves Vulkan behavior and core/limit
 advertisements unchanged. Compiler/DDI4/4, all BC sampling896/896,
 callbacks65/65, full FeMe4442 (15 skipped, 10 unsupported) and complete native/

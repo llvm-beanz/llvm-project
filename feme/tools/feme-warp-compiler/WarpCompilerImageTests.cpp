@@ -693,6 +693,14 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
       for (unsigned Operation = 0; Operation < 3; ++Operation)
         for (unsigned Channel = 0; Channel < 4; ++Channel) {
           double Expected = 0;
+          if (Operation == 2 && Thread == 3 && Channel == 3 &&
+              (Format == DXGI_FORMAT_BC4_UNORM ||
+               Format == DXGI_FORMAT_BC4_SNORM ||
+               Format == DXGI_FORMAT_BC5_UNORM ||
+               Format == DXGI_FORMAT_BC5_SNORM ||
+               Format == DXGI_FORMAT_BC6H_UF16 ||
+               Format == DXGI_FORMAT_BC6H_SF16))
+            Expected = 1;
           if (!(Pass == 2 && !(Thread & 1)) &&
               !(Operation == 2 && Thread == 3)) {
             if (Operation == 2)

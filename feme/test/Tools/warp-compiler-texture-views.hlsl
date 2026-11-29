@@ -2,6 +2,7 @@
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+// clang-format off
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.dxil -o %t.o
@@ -18,24 +19,35 @@
 // RUN: feme-warp-compiler-test %t.full.dxil --dxil-full-image-range | FileCheck %s
 // CHECK: full image declaration PASS
 
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -Fo %t.float-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-array.dxil -o %t.float-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOATING_IMAGE=1 -DSCALAR_VIEW=1 -Fo %t.float.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.float.dxil -o %t.float.o
+// clang-format on
+
 #ifndef IMAGE_COUNT
 #define IMAGE_COUNT 2
 #endif
 #ifndef IMAGE_BASE
 #define IMAGE_BASE 0
 #endif
+#ifdef FLOATING_IMAGE
+#define VIEW_TYPE float4
+#else
+#define VIEW_TYPE uint4
+#endif
 #ifdef VOLUME
-Texture3D<uint4> input[IMAGE_COUNT] : register(t3, space7);
+Texture3D<VIEW_TYPE> input[IMAGE_COUNT] : register(t3, space7);
 #elif defined(ONE_DIMENSION)
 #ifdef SCALAR_VIEW
-Texture1D<uint4> input[IMAGE_COUNT] : register(t3, space7);
+Texture1D<VIEW_TYPE> input[IMAGE_COUNT] : register(t3, space7);
 #else
-Texture1DArray<uint4> input[IMAGE_COUNT] : register(t3, space7);
+Texture1DArray<VIEW_TYPE> input[IMAGE_COUNT] : register(t3, space7);
 #endif
 #elif defined(SCALAR_VIEW)
-Texture2D<uint4> input[IMAGE_COUNT] : register(t3, space7);
+Texture2D<VIEW_TYPE> input[IMAGE_COUNT] : register(t3, space7);
 #else
-Texture2DArray<uint4> input[IMAGE_COUNT] : register(t3, space7);
+Texture2DArray<VIEW_TYPE> input[IMAGE_COUNT] : register(t3, space7);
 #endif
 RWByteAddressBuffer output : register(u0);
 
@@ -46,22 +58,38 @@ void main(uint3 id : SV_DispatchThreadID) {
 #ifdef ONE_DIMENSION
 #ifdef SCALAR_VIEW
   input[IMAGE_BASE + 1].GetDimensions(0, width, mips);
-  uint4 value = input[index].Load(int2(id.x, 0));
+  VIEW_TYPE value = input[index].Load(int2(id.x, 0));
   value += input[index].Load(int2(99, 0));
 #else
   input[IMAGE_BASE + 1].GetDimensions(0, width, layers, mips);
-  uint4 value = input[index].Load(int3(id.x, id.x >> 1, 0));
+  VIEW_TYPE value = input[index].Load(int3(id.x, id.x >> 1, 0));
   value += input[index].Load(int3(99, 0, 0));
 #endif
 #elif defined(SCALAR_VIEW)
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, mips);
-  uint4 value = input[index].Load(int3(id.x, 0, 0));
+  VIEW_TYPE value = input[index].Load(int3(id.x, 0, 0));
+#ifdef FLOATING_IMAGE
+  int3 outside = id.x == 0 ? int3(-1, 0, 0) : id.x == 1 ? int3(4, 0, 0)
+                         : id.x == 2 ? int3(0, 2, 0) : int3(0, 0, 1);
+  value += input[index].Load(outside);
+#else
   value += input[index].Load(int3(99, 0, 0));
+#endif
 #else
   input[IMAGE_BASE + 1].GetDimensions(0, width, height, layers, mips);
-  uint4 value = input[index].Load(int4(id.x, 0, id.x >> 1, 0));
+  VIEW_TYPE value = input[index].Load(int4(id.x, 0, id.x >> 1, 0));
+#ifdef FLOATING_IMAGE
+  int4 outside = id.x == 0 ? int4(-1, 0, 0, 0) : id.x == 1 ? int4(4, 0, 0, 0)
+                         : id.x == 2 ? int4(0, 0, 2, 0) : int4(0, 0, 0, 1);
+  value += input[index].Load(outside);
+#else
   value += input[index].Load(int4(99, 0, 0, 0));
 #endif
+#endif
+#ifdef FLOATING_IMAGE
+  output.Store4(4 + id.x * 32, asuint(value));
+#else
   output.Store4(4 + id.x * 32, value);
+#endif
   output.Store4(20 + id.x * 32, uint4(width, height, layers, mips));
 }

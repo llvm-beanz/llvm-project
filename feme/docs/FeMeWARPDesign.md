@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v74
+implementation log and v75
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2355,6 +2355,19 @@ without modifying output storage. Compressed buffers/UAVs/1D/3D stay rejected;
 no decoder, Vulkan behavior or bridge/artifact/KMD ABI change is introduced.
 Seams/edges and the broader sampling/resource/binding/synchronization matrix
 remain open.
+
+Native BC1-BC7 scalar/array2D Load controls additionally reuse the compressed
+source fixtures and independent first-row float oracles on typed/typeless
+storage. Component mappings select blue/red or forced one/zero. Negative/upper
+x, upper y/layer and mip OOB loads preserve the original format's missing-alpha
+default for BC4/BC5/BC6, without applying the SRV's alpha-zero mapping to the
+OOB fallback. Null and masked results stay zero. Windows opts compressed SRVs
+into the existing OOB-format-default flag, and the runtime uses the retained
+original component mask for decoded BC6 RGBA storage. Vulkan does not set that
+opt-in and retains zero OOB results. Existing typed-UAV behavior and all ABIs
+are unchanged. Another 224 owned/reference normal/held controls preserve live
+views, selected logical tails, fresh replay and exact complete source/physical/
+readback/upload/output guards. Broader W2 acceptance stays open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

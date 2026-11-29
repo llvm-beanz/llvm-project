@@ -840,6 +840,46 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native compressed texture loads and original-format OOB defaults
+
+All fourteen BC1-BC7 typed/typeless scalar/array2D Load formats now execute
+224 owned/reference normal/held controls. Existing encoded blocks and
+independent first-row float oracles cover normalized16 channels, signed/HDR
+values, palettes and sRGB. Original-DXIL float loads also exercise blue/red
+component selections, forced one/zero, missing channels, selected 4x2 logical
+tails and live layer ranges. Negative/upper x, upper y/layer and mip OOB
+coordinates remain memory-safe. Source/readback/upload/footprint/output guards
+remain exact through fresh replay and held recording teardown. The BC format
+name table is shared with existing copy/sampler selectors.
+
+The first selection passed 176/224 but failed 48 stock BC4/BC5/BC6 controls:
+their OOB alpha is one even when the SRV maps alpha to zero. FeMe matched the
+incorrect zero oracle. The authorized WARP decoder also supplies absent alpha
+as one for these formats. Windows now opts compressed SRVs into the existing
+OOB-default flag, and the shared float OOB helper respects the retained original
+compressed component mask instead of deriving channels only from the decoded
+format. This is essential for BC6's wider RGBA16 decode target. OOB defaults
+bypass SRV swizzling; null and masked results remain zero. Existing typed-UAV
+behavior and Vulkan's unopted zero OOB semantics remain unchanged.
+
+One focused runtime test additionally checks original channel masks on narrow
+and widened decode targets, null/masked loads, negative/upper x, y, layer and
+mip bounds and unchanged Vulkan defaults. Borrowed BC OOB oracles now also
+expect the original missing-alpha default. No bridge/artifact/KMD ABI or
+Vulkan advertisement change is introduced.
+
+Validation: focused runtime **2/2**, compiler/DDI/original-DXIL **5/5**,
+native BC loads **224/224**, callbacks **65/65**. Profile **v75** verifies
+**3845** unique registered OS gates / **21** native fixtures, including
+**896** BC sampler gates. Full FeMe **4443** passed / **15** skipped /
+**10** unsupported in 394.03 seconds with confirmed FeMe ICD identity.
+Complete native/coexistence **3881/3881** passes in 466.93 seconds, including
+all **1120** BC load/sampler controls. Both broad shells verify FeMe ICD
+identity. Bridge **10** / artifact **15**, unmodified WARP KMD and complete
+product FL null remain unchanged. The prescribed CTS checkout remains absent;
+the CTS report and both Vulkan inventories retain actual local scope and
+unchanged advertisements, not a CTS claim. Broader W2 acceptance remains open.
+
 #### Native BC1-BC7 compressed cube and cube-array views
 
 Native compressed SRVs now admit cubes in addition to 2D views. Existing

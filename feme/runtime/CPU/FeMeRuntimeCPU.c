@@ -4691,7 +4691,8 @@ femeRTImageOOBValue(const FemeRTImageDescriptor *Img) {
   FemeRTv4f32 Zero = {0, 0, 0, 0};
   const float Border[4] = {0, 0, 0, 0};
   return Img->Data && (Img->Flags & 32u)
-             ? femeRTExpandBorderColorForFormat(Border, Img->Format, 0)
+             ? femeRTExpandBorderColorForFormat(Border, Img->Format,
+                                                Img->BorderComponentMask)
              : Zero;
 }
 

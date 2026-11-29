@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 74)
+  set(FEME_WARP_PROFILE_VERSION 75)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -512,6 +512,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set(FEME_WARP_DIMENSION_FORMAT_UAV_GATES "")
   set(FEME_WARP_BC_COPY_GATES "")
   set(FEME_WARP_BC_SAMPLER_GATES "")
+  set(FEME_WARP_BC_LOAD_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -1225,6 +1226,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-views.hlsl"
       DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
       VERBATIM)
+    foreach(shape IN ITEMS 2d 2d-array)
+      set(defines -DFLOATING_IMAGE=1)
+      if(shape STREQUAL "2d")
+        list(APPEND defines -DSCALAR_VIEW=1)
+      endif()
+      set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-float-texture-view-compute.dxil")
+      list(APPEND WARP_DXIL_DIMENSION_FIXTURES "${fixture}")
+      add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+          -Fo "${fixture}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-texture-views.hlsl"
+        DEPENDS ../../test/Tools/warp-compiler-texture-views.hlsl
+        VERBATIM)
+    endforeach()
     foreach(shape IN ITEMS 1d 1d-array 2d 3d)
       set(shape_defines)
       if(shape MATCHES "1d")
@@ -1447,6 +1462,23 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
                 "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape_prefix}${sampling}-sampler-view-compute.dxil"
                 "${format}" ${shape_args})
             string(APPEND FEME_WARP_FLOAT_SAMPLER_GATES "    \"${gate}\",\n")
+          endforeach()
+        endforeach()
+      endforeach()
+      foreach(format IN ITEMS bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb
+          bc4 bc4-snorm bc5 bc5-snorm bc6 bc6-sfloat bc7 bc7-srgb)
+        foreach(shape IN ITEMS 2d 2d-array)
+          foreach(storage IN ITEMS typed typeless)
+            set(storage_args "")
+            if(storage STREQUAL "typeless")
+              set(storage_args typeless)
+            endif()
+            set(gate "os-routed-warp-compiler-${gate_mode}${storage}-${shape}-${format}-texture-load-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}bc-texture-views"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-float-texture-view-compute.dxil"
+                "${format}" "${shape}" ${storage_args})
+            string(APPEND FEME_WARP_BC_LOAD_GATES "    \"${gate}\",\n")
           endforeach()
         endforeach()
       endforeach()

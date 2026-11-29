@@ -9054,6 +9054,54 @@ TEST_F(ImageSamplingTest,
   }
 }
 
+TEST_F(ImageSamplingTest,
+       CompressedSRVOOBRetainsOriginalChannelsOnlyWhenOptedIn) {
+  auto *Wrapper = addWrapper("compressed_oob", "feme.cpu.image.load.2d.v4f32");
+  auto Load = resolve<LoadFn>(Wrapper);
+  uint16_t Storage[4] = {};
+  for (auto Format : {ResourceFormat::R16_UNORM, ResourceFormat::R16G16_UNORM,
+                      ResourceFormat::R16G16B16A16_FLOAT}) {
+    SCOPED_TRACE(static_cast<uint32_t>(Format));
+    for (uint32_t ComponentMask : {0u, 1u, 3u, 7u}) {
+      SCOPED_TRACE(ComponentMask);
+      for (bool Defaults : {false, true}) {
+        FemeImageSubresourceLayout Layout;
+        auto Img = makeImage2DArray(
+            Storage, sizeof(Storage), 1, 1, 1, Format, Layout,
+            FEME_IMAGE_SAMPLED | FEME_IMAGE_LOAD_SWIZZLE |
+                (Defaults ? FEME_IMAGE_OOB_FORMAT_DEFAULTS : 0));
+        Img.BorderComponentMask = ComponentMask;
+        Img.Swizzle = packImageSwizzle(
+            ImageComponentSwizzle::One, ImageComponentSwizzle::One,
+            ImageComponentSwizzle::One, ImageComponentSwizzle::Zero);
+        for (bool Null : {false, true}) {
+          Img.Data = Null ? nullptr : Storage;
+          for (bool Mask : {false, true}) {
+            for (const auto &Coordinate :
+                 {std::array<int32_t, 4>{-1, 0, 0, 0},
+                  std::array<int32_t, 4>{1, 0, 0, 0},
+                  std::array<int32_t, 4>{0, 1, 0, 0},
+                  std::array<int32_t, 4>{0, 0, 1, 0},
+                  std::array<int32_t, 4>{0, 0, 0, 1}}) {
+              float Out[4];
+              Load(&Img, 1, 0, Coordinate[0], Coordinate[1], Coordinate[2],
+                   Coordinate[3], Mask, Out);
+              for (unsigned C = 0; C < 4; ++C)
+                EXPECT_FLOAT_EQ(
+                    Out[C],
+                    Defaults && Mask && !Null && C == 3 &&
+                            (ComponentMask ||
+                             Format != ResourceFormat::R16G16B16A16_FLOAT)
+                        ? 1
+                        : 0);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_F(ImageSamplingTest, VolumeViewOriginPreservesDepthAndPhysicalGuards) {
   auto *FloatLoad = addWrapper("volume_float", "feme.cpu.image.load.3d.v4f32");
   auto *IntegerLoad =

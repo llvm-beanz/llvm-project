@@ -651,7 +651,7 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   /// storage-image conversion retains its Vulkan truncation behavior.
   FEME_IMAGE_SATURATE_INTEGER_STORES = 1u << 4,
   /// Keep format-default missing channels on active out-of-bounds loads.
-  /// Direct3D typed UAVs use this; Vulkan retains all-zero OOB results.
+  /// Direct3D typed UAVs and compressed SRVs use this; Vulkan retains zeros.
   FEME_IMAGE_OOB_FORMAT_DEFAULTS = 1u << 5,
   /// Quantize RGBA8 UNORM border colors to match Direct3D WARP sampling.
   /// Clear retains the existing Vulkan border-color behavior.
@@ -773,6 +773,7 @@ struct FemeImageDescriptor {
   /// can no longer tell a border-color fallback which components the
   /// *original* format actually stored. Taken from this struct's own
   /// former `Reserved[2]` headroom (now `Reserved[1]`).
+  /// Also preserves original channels for FEME_IMAGE_OOB_FORMAT_DEFAULTS.
   uint32_t BorderComponentMask;
   /// Storage-coordinate origin for a single-mip 3D storage view. Dimensions
   /// still report the full mip depth; accesses cannot leave that depth.

@@ -1,5 +1,19 @@
 # Vulkan CTS status
 
+## Native WARP compressed load regression scope, not CTS
+
+All fourteen BC1-BC7 typed/typeless scalar/array2D Load formats add224
+owned/reference normal/held controls with independent mappings, sRGB,
+original-format OOB defaults, nulls and complete source/physical/output guards.
+Windows opts compressed SRVs into existing OOB defaults; the runtime preserves
+the original component mask after wider decoding. Vulkan's unopted OOB zeros
+and advertisements remain unchanged. Runtime2/2, compiler/DDI/original-DXIL5/5,
+loads224/224, callbacks65/65, full FeMe4443 (15 skipped, 10 unsupported) and
+native/coexistence3881/3881 pass with confirmed FeMe ICD identity. The full
+native suite includes all1120 BC load/sampler controls. v75 verifies3845 unique
+OS gates/21 native fixtures; bridge10/artifact15 and WARP KMD are unchanged.
+The prescribed CTS checkout remains absent; no CTS or W2 closure is claimed.
+
 ## Native WARP compressed cube regression scope, not CTS
 
 All fourteen BC1-BC7 formats additionally execute typed/typeless cube/cube-array
