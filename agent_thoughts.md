@@ -139458,3 +139458,41 @@ separate texture geometry from typed-buffer admission while preserving sRGB
 UAV rejection, then extend the existing native sampler workload with independent
 gamma/alpha and source/guard oracles plus owned/reference normal/held gates.
 Other W2 work remains open; do not close the roadmap from this narrow result.
+
+# W2 native sRGB texture storage and sampler views
+
+Implementation commitaf8acf61e90c separates native uncompressed texture byte
+geometry from typed-buffer format admission. RGBA8 sRGB read-only allocation,
+selected SRVs and exact-format pitched/subresource copies now reuse existing
+shared layouts/copy walks and the unchanged96-byte WARP allocation ABI.
+sRGB resource UAV flags and UAV descriptions reject explicitly. DDI allocation
+fixtures verify read-only success and UAV rejection; typed buffers are unchanged.
+
+Four original-DXIL owned/reference normal/held gates reuse two mipmapped
+2D-array textures and live descriptor/sampler copies after recording. The shader
+preserves floating samples, and independent transfer-function oracles check RGB
+decoding before linear interpolation, linear alpha and already-linear border
+colors. Sample tolerance is1e-6; dimensions, complete output guards and unchanged
+upload storage remain byte-exact through null replacement, replay and held
+recording lifetime. No borrowed compiler test substitutes for these OS gates.
+
+Initial native compilation caught missingcmath and an implicit double-to-float
+conversion before tests ran. Both were corrected, and the sRGB shader became an
+explicit fixture-target dependency. Owned controls then passed, while reference
+controls clamped the inherited FP32 border values2/3/5/7 to1. Public
+D3D12_SAMPLER_DESC documentation requires BorderColor in[0,1]; the sRGB controls
+now use1/4,3/8,5/8,7/8. The oracle still distinguishes linear border color from
+incorrect sRGB decoding. Existing FP32 controls and runtime behavior are unchanged.
+
+Validation: compiler/image/sampler8/8, sampler84/84, full FeMe4440 passed/
+15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence857/857.
+Both broad shells confirmed FeMe CPU Vulkan Device/vendor0x10000. Profile57
+verifies821 unique registered required OS gates/21 native fixtures. Bridge10/
+artifact14, complete product FL null, exact typed-buffer admission and WARP KMD
+remain unchanged. Staged formatting is idempotent; refresh exact HEAD provenance
+and repeat focused controls after this separate notes commit.
+
+Next extend the existing sRGB workload to copied static sampler state and
+opaque-black alpha, then continue remaining dimensions/formats and the full
+sampling/resource/binding/state/query matrices. Typeless reinterpretation and
+full W2 remain open, not renamed or moved to claim completion.
