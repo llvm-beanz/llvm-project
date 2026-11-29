@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v62 inventory
+The generated v63 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -288,8 +288,11 @@ shader views, typed-resource reinterpretation and equal-size cross-family
 copies remain rejected. Sixty-four owned/reference dynamic/static scalar2D
 controls sample seven filterable formats and sRGB from typeless storage using
 typed upload footprints, selected mips, live copies, nulls, replay, held ownership
-and complete guards. Native typeless UAV/other-dimensional execution and the
-remaining BC/depth/stencil/plane/MSAA format matrix remain open.
+and complete guards. One hundred further owned/reference normal/held controls
+execute 2D-array typed UAV loads/stores for all 25 mapped formats on typeless
+storage, with saturation, conversion, default/OOB/null channels and complete
+subresource/readback guards. Other-dimensional native typeless execution and
+the remaining BC/depth/stencil/plane/MSAA format matrix remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

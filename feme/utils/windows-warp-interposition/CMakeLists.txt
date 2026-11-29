@@ -503,11 +503,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 62)
+  set(FEME_WARP_PROFILE_VERSION 63)
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
   set(FEME_WARP_TYPELESS_SAMPLER_GATES "")
+  set(FEME_WARP_TYPELESS_UAV_GATES "")
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -1294,7 +1295,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         COMMAND warp-compiler-harness "--${mode}volume-texture-uav-views"
           "${WARP_DXIL_TEXTURE_UAV_VOLUME_FIXTURE}")
       foreach(format IN ITEMS uint8 sint8 uint16 sint16 uint8x4 sint8x4 uint16x4 sint16x4
-          uint8x2 sint8x2 uint16x2 sint16x2 uint32 sint32 uint32x2 sint32x2 sint32x4
+          uint8x2 sint8x2 uint16x2 sint16x2 uint32 sint32 uint32x2 sint32x2 uint32x4 sint32x4
           float32 float32x2 float32x4 float16 float16x4 unorm8 unorm8x4)
         set(fixture "${WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE}")
         if(format MATCHES "^sint")
@@ -1302,11 +1303,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         elseif(format MATCHES "^(float|unorm)")
           set(fixture "${WARP_DXIL_FLOAT_TEXTURE_UAV_VIEW_FIXTURE}")
         endif()
-        set(gate "os-routed-warp-compiler-${gate_mode}narrow-${format}-texture-uav-views")
+        if(NOT format STREQUAL "uint32x4")
+          set(gate "os-routed-warp-compiler-${gate_mode}narrow-${format}-texture-uav-views")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "--${mode}narrow-texture-uav-views"
+              "${fixture}" "${format}")
+          string(APPEND FEME_WARP_NARROW_IMAGE_GATES "    \"${gate}\",\n")
+        endif()
+        set(gate "os-routed-warp-compiler-${gate_mode}typeless-${format}-texture-uav-views")
         feme_add_probe_test(NAME "${gate}"
           COMMAND warp-compiler-harness "--${mode}narrow-texture-uav-views"
-            "${fixture}" "${format}")
-        string(APPEND FEME_WARP_NARROW_IMAGE_GATES "    \"${gate}\",\n")
+            "${fixture}" "${format}" "typeless")
+        string(APPEND FEME_WARP_TYPELESS_UAV_GATES "    \"${gate}\",\n")
       endforeach()
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}single-layer-texture-views
         COMMAND warp-compiler-harness "--${mode}single-layer-texture-views"

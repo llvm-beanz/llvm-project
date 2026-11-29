@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v62
+implementation log and v63
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2195,9 +2195,14 @@ oracles, live descriptor copies, nulls, dimensions, replay, held ownership and
 every source/output guard remain checked. DDI fixtures cover all nine typeless
 allocation families and reject typeless shader views, typed-resource
 reinterpretation and equal-size incompatible families. Bridge10/artifact15
-and the WARP KMD allocation ABI are unchanged. Native typeless UAV/other-
-dimensional execution and the remaining BC/depth/stencil/plane/MSAA matrix
-remain open.
+and the WARP KMD allocation ABI are unchanged. One hundred further owned/
+reference normal/held 2D-array controls execute typed UAV loads/stores for all
+25 mapped formats on typeless storage. UAV descriptions retain the typed view
+format; upload/readback footprints exercise family-compatible bit copies.
+Saturation, FP32/FP16/UNORM conversion, missing/OOB default channels versus null
+zeros, selected mips/layers and all subresource/padding/upload/output guards
+reuse the independent existing workload. Other-dimensional native typeless
+execution and the remaining BC/depth/stencil/plane/MSAA matrix remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

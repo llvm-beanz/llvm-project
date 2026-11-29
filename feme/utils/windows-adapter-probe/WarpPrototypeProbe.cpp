@@ -3216,30 +3216,52 @@ HRESULT exerciseTextureViews(
                                   : DXGI_FORMAT_R32G32B32A32_UINT;
   if (Typeless) {
     switch (Narrow) {
+    case DXGI_FORMAT_R8_UINT:
+    case DXGI_FORMAT_R8_SINT:
     case DXGI_FORMAT_R8_UNORM:
       TextureDesc.Format = DXGI_FORMAT_R8_TYPELESS;
       break;
+    case DXGI_FORMAT_R8G8_UINT:
+    case DXGI_FORMAT_R8G8_SINT:
+      TextureDesc.Format = DXGI_FORMAT_R8G8_TYPELESS;
+      break;
+    case DXGI_FORMAT_R16_UINT:
+    case DXGI_FORMAT_R16_SINT:
     case DXGI_FORMAT_R16_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R16_TYPELESS;
       break;
+    case DXGI_FORMAT_R16G16_UINT:
+    case DXGI_FORMAT_R16G16_SINT:
+      TextureDesc.Format = DXGI_FORMAT_R16G16_TYPELESS;
+      break;
+    case DXGI_FORMAT_R8G8B8A8_UINT:
+    case DXGI_FORMAT_R8G8B8A8_SINT:
     case DXGI_FORMAT_R8G8B8A8_UNORM:
     case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
       TextureDesc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
       break;
+    case DXGI_FORMAT_R32_UINT:
+    case DXGI_FORMAT_R32_SINT:
     case DXGI_FORMAT_R32_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R32_TYPELESS;
       break;
+    case DXGI_FORMAT_R32G32_UINT:
+    case DXGI_FORMAT_R32G32_SINT:
     case DXGI_FORMAT_R32G32_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R32G32_TYPELESS;
       break;
+    case DXGI_FORMAT_R16G16B16A16_UINT:
+    case DXGI_FORMAT_R16G16B16A16_SINT:
     case DXGI_FORMAT_R16G16B16A16_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R16G16B16A16_TYPELESS;
       break;
+    case DXGI_FORMAT_R32G32B32A32_UINT:
+    case DXGI_FORMAT_R32G32B32A32_SINT:
     case DXGI_FORMAT_R32G32B32A32_FLOAT:
       TextureDesc.Format = DXGI_FORMAT_R32G32B32A32_TYPELESS;
       break;
     default:
-      return report("Unsupported typeless sampler format", E_INVALIDARG);
+      return report("Unsupported typeless texture format", E_INVALIDARG);
     }
   }
   TextureDesc.SampleDesc.Count = 1;
@@ -3481,7 +3503,7 @@ HRESULT exerciseTextureViews(
     for (UINT I = 0; I < HeapDesc.NumDescriptors; ++I) {
       if (TextureUAV) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
-        UAV.Format = TextureDesc.Format;
+        UAV.Format = Typeless ? Narrow : TextureDesc.Format;
         if (OneDimension) {
           if (ScalarView) {
             UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1D;
@@ -5708,13 +5730,16 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-static-sampler-views") ==
                0);
+  bool TypelessTextureUAVViews =
+      Argc == 5 && !std::wcscmp(Argv[4], L"typeless");
   bool NarrowTextureUAVViews =
-      Argc == 4 &&
+      (Argc == 4 || TypelessTextureUAVViews) &&
       (std::wcscmp(Argv[1], L"--narrow-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-narrow-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-narrow-texture-uav-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-narrow-texture-uav-views") ==
            0);
+  TypelessTextureUAVViews &= NarrowTextureUAVViews;
   DXGI_FORMAT NarrowFormat = DXGI_FORMAT_UNKNOWN;
   if (SRGBSamplerViews)
     NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -5739,6 +5764,7 @@ int wmain(int Argc, wchar_t **Argv) {
                    {L"uint32", DXGI_FORMAT_R32_UINT},
                    {L"sint32", DXGI_FORMAT_R32_SINT},
                    {L"uint32x2", DXGI_FORMAT_R32G32_UINT},
+                   {L"uint32x4", DXGI_FORMAT_R32G32B32A32_UINT},
                    {L"sint32x2", DXGI_FORMAT_R32G32_SINT},
                    {L"sint32x4", DXGI_FORMAT_R32G32B32A32_SINT},
                    {L"float32", DXGI_FORMAT_R32_FLOAT},
@@ -6437,7 +6463,7 @@ int wmain(int Argc, wchar_t **Argv) {
                               : TextureDimension,
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
-        TypelessSamplerViews);
+        TypelessSamplerViews || TypelessTextureUAVViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

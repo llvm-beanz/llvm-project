@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native typeless typed-UAV format execution
+
+One hundred additional owned/reference normal/held controls execute 2D-array
+typed UAV loads/stores for all 25 mapped formats on typeless storage.
+UAV descriptions remain typed, while upload/readback footprints exercise
+same-family bit copies. The existing independent workload checks signed/
+unsigned saturation, FP32/FP16/UNORM conversion, missing/OOB default channels
+versus null zeros, live selected mips/layers, replay, held lifetime and every
+subresource/padding/upload/output guard. No new CPU decoder, resource
+representation or ABI is needed.
+
+The first matrix run passed96 controls and rejected all four explicit
+UINT32x4 selectors: that name was missing because prior coverage used the
+default-format fixture. Adding the checked name mapping yields100/100;
+the original default UINT32x4 gates are retained without duplicate registration.
+
+Validation: focused native typeless UAV **100/100**, full FeMe **4441** passed /
+**15** skipped / **10** unsupported, callbacks **65/65**, complete native/
+coexistence **1465/1465**, with verified FeMe Vulkan identity. Profile **v63**
+verifies **1429** unique registered required OS gates and **21** native fixtures.
+Bridge **10** / artifact **15**, WARP KMD and null complete product FL remain
+unchanged. Other-dimensional native typeless execution, BC/depth/stencil/plane/
+MSAA formats and general W2 contracts remain open.
+
 #### Mapped typeless texture families, views and copies
 
 Native mapped uncompressed textures now share canonical typeless family
