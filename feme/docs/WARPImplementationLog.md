@@ -840,6 +840,36 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native BC1-BC7 compressed cube and cube-array views
+
+Native compressed SRVs now admit cubes in addition to 2D views. Existing
+square geometry, selected mip/physical-face validation and shared BC
+materialization already implement the required layout; no decoder or ABI
+change is needed. All fourteen formats on typed/matching typeless storage
+add 448 dynamic/static owned/reference normal/held controls. Existing encoded
+blocks and independent first-row RGB565/normalized16/half-bit/UNORM oracles
+cover all six face orientations at point/linear texel centers on selected
+square 4x4 mips. Logical cube dimensions, two four-lane waves, live view/sampler
+copies, nulls and replay remain checked. Complete source blocks and physical
+footprint/readback/upload/output guards remain exact. Normal cube/cube-array
+controls execute 100/292 copies; held controls execute 50/146.
+
+DDI fixtures admit null cube/cube-array descriptions for every BC format and
+reject zero/oversized cube counts, unaligned/out-of-range first faces, invalid
+mip ranges and unsupported resource LOD clamps without modifying output
+storage. Compressed buffers/UAVs/1D/3D remain rejected. The compiler bridge,
+artifact ABI, unmodified WARP KMD and Vulkan behavior remain unchanged.
+
+Validation: compiler/DDI **4/4**, all BC sampling **896/896**, callbacks
+**65/65**, full FeMe **4442** passed / **15** skipped / **10** unsupported.
+Profile **v74** verifies **3621** unique registered OS gates / **21** native
+fixtures. Complete native/coexistence **3657/3657** passes with confirmed FeMe
+ICD identity; full FeMe took 188.74 seconds and native 409.09 seconds. Bridge
+**10** / artifact **15** and product FL null remain unchanged. The prescribed
+CTS checkout remains absent; these are local regressions, not CTS evidence.
+Cube seams/edges, broader sampling/planes/MSAA, general roots/volatility
+and full state/query/residency/resource acceptance keep W2 open.
+
 #### Native BC6/BC7 HDR and alpha sampled views
 
 Native BC6 unsigned/signed HDR and BC7 UNORM/sRGB typed/matching typeless

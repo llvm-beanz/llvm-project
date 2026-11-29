@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native compressed cube/cube-array sampling leaves Vulkan behavior and core/limit
+advertisements unchanged. Compiler/DDI4/4, all BC sampling896/896,
+callbacks65/65, full FeMe4442 (15 skipped, 10 unsupported) and complete native/
+coexistence3657/3657 pass with confirmed FeMe ICD identity. v74 verifies3621
+unique registered OS gates/21 native fixtures; bridge10/artifact15 and WARP
+KMD remain unchanged. The prescribed CTS checkout remains absent. These are
+local regressions, not CTS or W2 closure evidence.
+
 Native BC6/BC7 multi-mode HDR/alpha/sRGB sampling leaves Vulkan decoder behavior
 and core/limit advertisements unchanged. Compiler/DDI4/4, native BC1-BC7 448/448,
 callbacks65/65, full FeMe4442 (15 skipped, 10 unsupported) and native/coexistence

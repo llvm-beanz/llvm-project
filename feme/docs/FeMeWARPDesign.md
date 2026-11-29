@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v73
+implementation log and v74
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info
@@ -2339,6 +2339,22 @@ BC6 HDR arithmetic permits two FP32 ULPs above the existing 1e-6 absolute floor;
 the other float tolerances and exact byte checks remain unchanged. Shared
 decoders, Vulkan defaults and bridge/artifact/KMD ABI are unchanged. Compressed
 cubes and broader decode-mode/sampling coverage remain open.
+
+Native compressed cube/cube-array views reuse the checked square geometry,
+selected mip/face ranges and shared physical-face layer materialization.
+All fourteen BC1-BC7 formats execute on typed/matching typeless storage with
+the existing independent first-row block/normalized16/half-bit/UNORM oracles.
+Another 448 dynamic/static owned/reference normal/held controls exercise all
+six face orientations at point/linear texel centers, eight threads/two
+four-lane waves, logical cube dimensions, live views/samplers, nulls and replay.
+Normal cube/cube-array controls execute 100/292 copies; held controls execute
+50/146. Every physical face/mip block, footprint padding and readback/upload/
+output guard remains exact. DDI null-description tests reject malformed cube
+counts, unaligned/out-of-range faces, invalid mips and unsupported LOD clamps
+without modifying output storage. Compressed buffers/UAVs/1D/3D stay rejected;
+no decoder, Vulkan behavior or bridge/artifact/KMD ABI change is introduced.
+Seams/edges and the broader sampling/resource/binding/synchronization matrix
+remain open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

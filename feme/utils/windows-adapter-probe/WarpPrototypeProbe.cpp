@@ -3212,7 +3212,7 @@ HRESULT exerciseTextureViews(
     return BC6 ? BC6SamplerFixtures[BC6Signed ? 1 : 0][Case % 3]
                : BC7SamplerFixtures[Case % 4];
   };
-  if (Compressed && (!Sampling || TextureUAV || Cube || Volume || OneDimension))
+  if (Compressed && (!Sampling || TextureUAV || Volume || OneDimension))
     return report("Unsupported compressed sampler fixture dimension",
                   E_INVALIDARG);
   bool SRGB = Narrow == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||

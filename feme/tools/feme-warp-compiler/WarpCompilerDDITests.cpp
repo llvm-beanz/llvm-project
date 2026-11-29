@@ -2027,13 +2027,61 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Core.pfnCreateShaderResourceView(Device, &Compressed, Third);
       Good &= LastError == S_OK;
       std::memcpy(Before.data(), reinterpret_cast<void *>(Third.ptr), Stride);
-      for (auto Dimension : {D3D12DDI_RD_TEXTURE1D, D3D12DDI_RD_TEXTURE3D,
-                             D3D12DDI_RD_TEXTURECUBE}) {
+      for (auto Dimension : {D3D12DDI_RD_TEXTURE1D, D3D12DDI_RD_TEXTURE3D}) {
         auto Invalid = Compressed;
         Invalid.ResourceDimension = Dimension;
         LastError = S_OK;
         Core.pfnCreateShaderResourceView(Device, &Invalid, Third);
         Good &= LastError == E_INVALIDARG &&
+                std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),
+                            Stride) == 0;
+      }
+      D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Cube{};
+      Cube.ResourceDimension = D3D12DDI_RD_TEXTURECUBE;
+      Cube.Format = Format;
+      Cube.Shader4ComponentMapping =
+          D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      Cube.TexCube.MostDetailedMip = 1;
+      Cube.TexCube.MipLevels = 1;
+      for (UINT Cubes : {1u, 2u}) {
+        Cube.TexCube.NumCubes = Cubes;
+        Cube.TexCube.First2DArrayFace = Cubes == 1 ? 0 : 6;
+        LastError = S_OK;
+        Core.pfnCreateShaderResourceView(Device, &Cube, Third);
+        Good &= LastError == S_OK;
+      }
+      std::memcpy(Before.data(), reinterpret_cast<void *>(Third.ptr), Stride);
+      for (UINT Case = 0; Case < 8; ++Case) {
+        auto Invalid = Cube;
+        switch (Case) {
+        case 0:
+          Invalid.TexCube.NumCubes = 0;
+          break;
+        case 1:
+          Invalid.TexCube.NumCubes = 2048 / 6 + 1;
+          break;
+        case 2:
+          Invalid.TexCube.First2DArrayFace = 1;
+          break;
+        case 3:
+          Invalid.TexCube.First2DArrayFace = 2046;
+          break;
+        case 4:
+          Invalid.TexCube.MostDetailedMip = FeMeWarpMaxImageMipLevels;
+          break;
+        case 5:
+          Invalid.TexCube.MipLevels = 0;
+          break;
+        case 6:
+          Invalid.TexCube.MipLevels = FeMeWarpMaxImageMipLevels;
+          break;
+        case 7:
+          Invalid.TexCube.ResourceMinLODClamp = 0.5f;
+          break;
+        }
+        LastError = S_OK;
+        Core.pfnCreateShaderResourceView(Device, &Invalid, Third);
+        Good &= LastError == (Case == 7 ? E_NOTIMPL : E_INVALIDARG) &&
                 std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),
                             Stride) == 0;
       }

@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP compressed cube regression scope, not CTS
+
+All fourteen BC1-BC7 formats additionally execute typed/typeless cube/cube-array
+views with independent six-face point/linear texel-center oracles and complete
+source/physical/output guards. Compiler/DDI4/4, native BC sampling896/896,
+callbacks65/65, full FeMe4442 (15 skipped, 10 unsupported) and complete native/
+coexistence3657/3657 pass with confirmed FeMe ICD identity. v74 verifies3621
+unique registered OS gates/21 native fixtures; bridge10/artifact15, WARP KMD
+and Vulkan behavior/advertisements remain unchanged. The prescribed CTS
+checkout remains absent; no CTS run is claimed. Broader W2 acceptance stays open.
+
 ## Native WARP BC6/BC7 regression scope, not CTS
 
 Native BC6 HDR and BC7 UNORM/sRGB typed/typeless scalar/array2D sampling adds128

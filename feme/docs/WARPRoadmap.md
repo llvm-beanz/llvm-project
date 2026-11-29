@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v73 inventory
+The generated v74 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -379,6 +379,18 @@ lifetime. Only BC6 HDR arithmetic uses a two-FP32-ULP tolerance above the
 existing 1e-6 floor; other float tolerances and exact bytes remain unchanged.
 Compressed cubes, broader decode-mode/operation/filter/address/edge coverage
 and the rest of W2 remain open.
+
+Compressed cube/cube-array SRVs now reuse the existing physical-face
+materialization for all fourteen BC1-BC7 formats on typed/matching typeless
+storage. Another 448 dynamic/static owned/reference normal/held controls cover
+all six face orientations at point/linear texel centers, selected square 4x4
+mips, logical cube dimensions, live view/sampler copies, nulls and replay.
+Complete source/readback/upload/footprint/output guards remain exact. Native
+DDI tests admit null cube/array descriptions and reject malformed cube counts,
+face alignment/ranges, mip ranges and unsupported LOD clamps without modifying
+descriptor storage. Compressed UAV/buffer/1D/3D rejection and all ABIs remain
+unchanged. Cube seams/edges and broader decode-mode/sampling/resource/binding/
+synchronization acceptance still keep W2 open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

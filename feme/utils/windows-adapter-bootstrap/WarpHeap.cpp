@@ -1113,7 +1113,9 @@ HRESULT WarpBufferAccess::imageView(
   if (!Owner || !warpTextureViewFormatCompatible(View.Format, View.Format) ||
       (UnorderedAccess && View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
       (warpTextureBlockExtent(View.Format) > 1 &&
-       (UnorderedAccess || View.ResourceDimension != D3D12DDI_RD_TEXTURE2D)) ||
+       (UnorderedAccess ||
+        (View.ResourceDimension != D3D12DDI_RD_TEXTURE2D &&
+         View.ResourceDimension != D3D12DDI_RD_TEXTURECUBE))) ||
       !FeMeWarpValidComponentMapping(View.Shader4ComponentMapping))
     return E_INVALIDARG;
   UINT FirstMip = 0, MipCount = 0, FirstLayer = 0, LayerCount = 1;
