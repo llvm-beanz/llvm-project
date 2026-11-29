@@ -840,6 +840,28 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Dimensional scalar texture atomics
+
+The scalar R32_UINT/R32_SINT atomic path now additionally admits 1D/array,
+2D-array and 3D coordinates and selects the matching existing shared image
+helpers. Checked coordinate widths reject unsupported shapes without changing
+buffer handling. CPU lowering cases exercise add and compare-exchange for all
+five admitted dimensions; the rejected CAS success-flag case remains.
+
+Thirty-two additional owned/reference original-DXIL controls extend the native
+atomic chain to all four new dimensions. Selected mip/layer/W origins, divergent
+images, OOB coordinate/layer/depth zeros, live null replacement, independently
+checked previous values and final texels, fresh replay, held recording lifetime
+and every subresource/footprint/output/upload guard reuse the same harness.
+
+Validation: lowering **16/16**, all native atomic controls **40/40**, full FeMe
+**4438** passed / **15** skipped / **10** unsupported, and stock-runtime/
+coexistence **705/705** with confirmed FeMe CPU Vulkan Device/vendor0x10000.
+Inventory **v46** contains **669** required OS gates and **20** native fixtures,
+bridge **9** / artifact **14**, complete product FL null. ROV, 64-bit atomics
+and the remaining W2 matrices are still open. No KMD, system-driver, Vulkan
+advertisement or CTS changes.
+
 #### Scalar 2D texture atomics
 
 DXIL raising reconstructs writable non-ROV scalar-i32 plain-2D texture

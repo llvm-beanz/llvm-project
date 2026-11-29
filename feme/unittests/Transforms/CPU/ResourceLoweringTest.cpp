@@ -334,9 +334,20 @@ TEST(ResourceLoweringTest, LowersTexture2DLoadToImageLoad) {
   ASSERT_TRUE(Load);
 }
 
-TEST(ResourceLoweringTest, LowersTexture2DIntegerAtomics) {
-  LLVMContext Ctx;
-  auto M = parseIR(Ctx, R"(
+TEST(ResourceLoweringTest, LowersIntegerTextureAtomics) {
+  struct TextureCase {
+    unsigned Dimension;
+    const char *Coords;
+    const char *Suffix;
+  };
+  for (auto Case :
+       {TextureCase{1, "i32", "1d"}, TextureCase{6, "<2 x i32>", "1darray"},
+        TextureCase{2, "<2 x i32>", "2d"},
+        TextureCase{7, "<3 x i32>", "2darray"},
+        TextureCase{4, "<3 x i32>", "3d"}}) {
+    SCOPED_TRACE(Case.Suffix);
+    LLVMContext Ctx;
+    std::string Assembly = R"(
     define i32 @main(<2 x i32> %xy) {
       %tex = call target("dx.Texture", i32, 1, 0, 0, 2)
           @llvm.dx.resource.handlefromheap.atomic(i32 3)
@@ -352,18 +363,36 @@ TEST(ResourceLoweringTest, LowersTexture2DIntegerAtomics) {
         @llvm.dx.resource.handlefromheap.atomic(i32)
     declare ptr @llvm.dx.resource.getpointer.atomic(
         target("dx.Texture", i32, 1, 0, 0, 2), <2 x i32>)
-  )");
-  ASSERT_TRUE(M);
-  runPass(*M);
-  Function *F = M->getFunction("main");
-  ASSERT_TRUE(F);
-  ASSERT_TRUE(findImageCall(*F, "feme.cpu.image.atomic.add.2d.i32"));
-  ASSERT_TRUE(
-      findImageCall(*F, "feme.cpu.image.atomic.compare_exchange.2d.i32"));
-  for (Instruction &I : instructions(F)) {
-    EXPECT_FALSE((isa<AtomicRMWInst, AtomicCmpXchgInst>(I)));
-    if (auto *Call = dyn_cast<CallInst>(&I))
-      EXPECT_NE(Call->getIntrinsicID(), Intrinsic::dx_resource_getpointer);
+  )";
+    auto Replace = [&](StringRef From, StringRef To) {
+      size_t Pos = 0;
+      while ((Pos = Assembly.find(From.str(), Pos)) != std::string::npos) {
+        Assembly.replace(Pos, From.size(), To.str());
+        Pos += To.size();
+      }
+    };
+    Replace("target(\"dx.Texture\", i32, 1, 0, 0, 2)",
+            (Twine("target(\"dx.Texture\", i32, 1, 0, 0, ") +
+             Twine(Case.Dimension) + ")")
+                .str());
+    Replace("<2 x i32>", Case.Coords);
+    auto M = parseIR(Ctx, Assembly);
+    ASSERT_TRUE(M);
+    runPass(*M);
+    Function *F = M->getFunction("main");
+    ASSERT_TRUE(F);
+    ASSERT_TRUE(findImageCall(
+        *F,
+        (Twine("feme.cpu.image.atomic.add.") + Case.Suffix + ".i32").str()));
+    ASSERT_TRUE(
+        findImageCall(*F, (Twine("feme.cpu.image.atomic.compare_exchange.") +
+                           Case.Suffix + ".i32")
+                              .str()));
+    for (Instruction &I : instructions(F)) {
+      EXPECT_FALSE((isa<AtomicRMWInst, AtomicCmpXchgInst>(I)));
+      if (auto *Call = dyn_cast<CallInst>(&I))
+        EXPECT_NE(Call->getIntrinsicID(), Intrinsic::dx_resource_getpointer);
+    }
   }
 }
 

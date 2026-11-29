@@ -92,7 +92,8 @@ class CallInst;
 
 namespace feme::cpu {
 
-/// Tests direct scalar-i32 atomic users of a writable plain-2D image pointer.
+/// Tests direct scalar-i32 atomic users of a writable 1D/array, 2D/array or
+/// 3D image pointer.
 bool isSupportedDXILImageAtomic(const llvm::CallInst &CI);
 
 /// Tests heap-backed FP32/i32 1D/array or plain 2D mip-zero scalar/pair

@@ -27,6 +27,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 
+#include <array>
 #include <optional>
 
 using namespace llvm;
@@ -811,61 +812,105 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
         AtomicPointers.push_back(CI);
   for (CallInst *Ptr : AtomicPointers) {
     auto *Image = cast<CallInst>(Ptr->getArgOperand(0));
+    auto Dimension =
+        cast<dxil::TextureExtType>(Image->getType())->getDimension();
+    unsigned Shape = Dimension == dxil::ResourceKind::Texture1D        ? 0
+                     : Dimension == dxil::ResourceKind::Texture1DArray ? 1
+                     : Dimension == dxil::ResourceKind::Texture2D      ? 2
+                     : Dimension == dxil::ResourceKind::Texture2DArray ? 3
+                                                                       : 4;
     for (User *U : llvm::make_early_inc_range(Ptr->users())) {
       auto *Atomic = cast<Instruction>(U);
       IRBuilder<> Builder(Atomic);
-      Value *X =
-          Builder.CreateExtractElement(Ptr->getArgOperand(1), uint64_t{0});
-      Value *Y =
-          Builder.CreateExtractElement(Ptr->getArgOperand(1), uint64_t{1});
+      SmallVector<Value *, 9> Args{Env.ImageHeap, Env.ImageHeapCount,
+                                   Image->getArgOperand(0)};
+      Value *Coord = Ptr->getArgOperand(1);
+      if (auto *Vector = dyn_cast<FixedVectorType>(Coord->getType()))
+        for (unsigned C = 0; C < Vector->getNumElements(); ++C)
+          Args.push_back(Builder.CreateExtractElement(Coord, uint64_t{C}));
+      else
+        Args.push_back(Coord);
       CallInst *Old;
       if (auto *RMW = dyn_cast<AtomicRMWInst>(Atomic)) {
-        ImageCallKind Kind;
+        std::array<ImageCallKind, 5> Kinds;
         switch (RMW->getOperation()) {
         case AtomicRMWInst::Add:
-          Kind = ImageCallKind::AtomicAdd2D;
+          Kinds = {ImageCallKind::AtomicAdd1D, ImageCallKind::AtomicAdd1DArray,
+                   ImageCallKind::AtomicAdd2D, ImageCallKind::AtomicAdd2DArray,
+                   ImageCallKind::AtomicAdd3D};
           break;
         case AtomicRMWInst::Sub:
-          Kind = ImageCallKind::AtomicSub2D;
+          Kinds = {ImageCallKind::AtomicSub1D, ImageCallKind::AtomicSub1DArray,
+                   ImageCallKind::AtomicSub2D, ImageCallKind::AtomicSub2DArray,
+                   ImageCallKind::AtomicSub3D};
           break;
         case AtomicRMWInst::And:
-          Kind = ImageCallKind::AtomicAnd2D;
+          Kinds = {ImageCallKind::AtomicAnd1D, ImageCallKind::AtomicAnd1DArray,
+                   ImageCallKind::AtomicAnd2D, ImageCallKind::AtomicAnd2DArray,
+                   ImageCallKind::AtomicAnd3D};
           break;
         case AtomicRMWInst::Or:
-          Kind = ImageCallKind::AtomicOr2D;
+          Kinds = {ImageCallKind::AtomicOr1D, ImageCallKind::AtomicOr1DArray,
+                   ImageCallKind::AtomicOr2D, ImageCallKind::AtomicOr2DArray,
+                   ImageCallKind::AtomicOr3D};
           break;
         case AtomicRMWInst::Xor:
-          Kind = ImageCallKind::AtomicXor2D;
+          Kinds = {ImageCallKind::AtomicXor1D, ImageCallKind::AtomicXor1DArray,
+                   ImageCallKind::AtomicXor2D, ImageCallKind::AtomicXor2DArray,
+                   ImageCallKind::AtomicXor3D};
           break;
         case AtomicRMWInst::Max:
-          Kind = ImageCallKind::AtomicSMax2D;
+          Kinds = {
+              ImageCallKind::AtomicSMax1D, ImageCallKind::AtomicSMax1DArray,
+              ImageCallKind::AtomicSMax2D, ImageCallKind::AtomicSMax2DArray,
+              ImageCallKind::AtomicSMax3D};
           break;
         case AtomicRMWInst::Min:
-          Kind = ImageCallKind::AtomicSMin2D;
+          Kinds = {
+              ImageCallKind::AtomicSMin1D, ImageCallKind::AtomicSMin1DArray,
+              ImageCallKind::AtomicSMin2D, ImageCallKind::AtomicSMin2DArray,
+              ImageCallKind::AtomicSMin3D};
           break;
         case AtomicRMWInst::UMax:
-          Kind = ImageCallKind::AtomicUMax2D;
+          Kinds = {
+              ImageCallKind::AtomicUMax1D, ImageCallKind::AtomicUMax1DArray,
+              ImageCallKind::AtomicUMax2D, ImageCallKind::AtomicUMax2DArray,
+              ImageCallKind::AtomicUMax3D};
           break;
         case AtomicRMWInst::UMin:
-          Kind = ImageCallKind::AtomicUMin2D;
+          Kinds = {
+              ImageCallKind::AtomicUMin1D, ImageCallKind::AtomicUMin1DArray,
+              ImageCallKind::AtomicUMin2D, ImageCallKind::AtomicUMin2DArray,
+              ImageCallKind::AtomicUMin3D};
           break;
         case AtomicRMWInst::Xchg:
-          Kind = ImageCallKind::AtomicExchange2D;
+          Kinds = {ImageCallKind::AtomicExchange1D,
+                   ImageCallKind::AtomicExchange1DArray,
+                   ImageCallKind::AtomicExchange2D,
+                   ImageCallKind::AtomicExchange2DArray,
+                   ImageCallKind::AtomicExchange3D};
           break;
         default:
           llvm_unreachable("checked image atomic operation");
         }
-        Old = Builder.CreateCall(getOrInsertImageCall(*F.getParent(), Kind),
-                                 {Env.ImageHeap, Env.ImageHeapCount,
-                                  Image->getArgOperand(0), X, Y,
-                                  RMW->getValOperand(), Builder.getTrue()});
+        Args.push_back(RMW->getValOperand());
+        Args.push_back(Builder.getTrue());
+        Old = Builder.CreateCall(
+            getOrInsertImageCall(*F.getParent(), Kinds[Shape]), Args);
         RMW->replaceAllUsesWith(Old);
       } else {
         auto *Cmp = cast<AtomicCmpXchgInst>(Atomic);
-        Old = createAtomicCompareExchange2D(
-            Builder, Env, Image->getArgOperand(0), X, Y,
-            Cmp->getCompareOperand(), Cmp->getNewValOperand(),
-            Builder.getTrue());
+        std::array<ImageCallKind, 5> Kinds{
+            ImageCallKind::AtomicCompareExchange1D,
+            ImageCallKind::AtomicCompareExchange1DArray,
+            ImageCallKind::AtomicCompareExchange2D,
+            ImageCallKind::AtomicCompareExchange2DArray,
+            ImageCallKind::AtomicCompareExchange3D};
+        Args.push_back(Cmp->getCompareOperand());
+        Args.push_back(Cmp->getNewValOperand());
+        Args.push_back(Builder.getTrue());
+        Old = Builder.CreateCall(
+            getOrInsertImageCall(*F.getParent(), Kinds[Shape]), Args);
         for (User *EU : llvm::make_early_inc_range(Cmp->users())) {
           auto *Extract = cast<ExtractValueInst>(EU);
           Extract->replaceAllUsesWith(Old);
@@ -1906,10 +1951,22 @@ bool feme::cpu::isSupportedDXILImageAtomic(const CallInst &CI) {
       getIntrinsicID(Image) != Intrinsic::dx_resource_handlefromheap || !Ty ||
       Ty->getNumTypeParameters() != 1 || Ty->getNumIntParameters() != 4 ||
       !Ty->isWriteable() || Ty->isROV() ||
-      Ty->getDimension() != dxil::ResourceKind::Texture2D ||
-      !Ty->getResourceType()->isIntegerTy(32) ||
-      CI.getArgOperand(1)->getType() !=
-          FixedVectorType::get(Type::getInt32Ty(CI.getContext()), 2))
+      !Ty->getResourceType()->isIntegerTy(32))
+    return false;
+  auto Kind = Ty->getDimension();
+  bool Is1D = Kind == dxil::ResourceKind::Texture1D ||
+              Kind == dxil::ResourceKind::Texture1DArray;
+  bool Is2D = Kind == dxil::ResourceKind::Texture2D ||
+              Kind == dxil::ResourceKind::Texture2DArray;
+  if (!Is1D && !Is2D && Kind != dxil::ResourceKind::Texture3D)
+    return false;
+  Type *IntTy = Type::getInt32Ty(CI.getContext());
+  Type *CoordTy =
+      Kind == dxil::ResourceKind::Texture1D
+          ? IntTy
+          : FixedVectorType::get(
+                IntTy, Is1D || Kind == dxil::ResourceKind::Texture2D ? 2 : 3);
+  if (CI.getArgOperand(1)->getType() != CoordTy)
     return false;
   for (const User *U : CI.users()) {
     if (auto *RMW = dyn_cast<AtomicRMWInst>(U)) {

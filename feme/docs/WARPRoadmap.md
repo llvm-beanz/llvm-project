@@ -152,9 +152,11 @@ are not inferred from those shared compiler controls. Eight additional
 owned/reference stock-D3D12 controls execute the scalar 2D atomic chain with
 signed/unsigned previous-value and final-texel oracles, selected live mip views,
 x/y OOB zeros, null replacement, freshly seeded replay, complete subresource
-and padding guards, and held recording lifetime. Other dimensions, ROV,
-64-bit operations and the full atomic matrix remain open.
-The generated v45 inventory
+and padding guards, and held recording lifetime. The same scalar-i32 atomic
+path also executes 1D/array, 2D-array and 3D textures, with thirty-two further
+owned/reference controls checking selected layers/W origins and OOB layer/depth
+zeros. ROV, 64-bit operations and the full atomic matrix remain open.
+The generated v46 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

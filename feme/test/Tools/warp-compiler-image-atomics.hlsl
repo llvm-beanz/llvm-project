@@ -18,18 +18,40 @@
 #define Element uint
 #define OrValue 0x100u
 #endif
-#ifdef NATIVE
-RWTexture2D<Element> images[2] : register(u3, space7);
+#if defined(ONE_DIMENSION) && !defined(ARRAY_IMAGE)
+#define Image RWTexture1D
+#define Coordinate(x, y, z) (x)
+#define CoordinateType uint
+#elif defined(ONE_DIMENSION)
+#define Image RWTexture1DArray
+#define Coordinate(x, y, z) uint2(x, z)
+#define CoordinateType uint2
+#elif defined(ARRAY_IMAGE) || defined(VOLUME)
+#ifdef VOLUME
+#define Image RWTexture3D
 #else
-RWTexture2D<Element> images[3] : register(u3, space7);
+#define Image RWTexture2DArray
+#endif
+#define Coordinate(x, y, z) uint3(x, y, z)
+#define CoordinateType uint3
+#else
+#define Image RWTexture2D
+#define Coordinate(x, y, z) uint2(x, y)
+#define CoordinateType uint2
+#endif
+#ifdef NATIVE
+Image<Element> images[2] : register(u3, space7);
+#else
+Image<Element> images[3] : register(u3, space7);
 #endif
 RWByteAddressBuffer output : register(u0);
 
 [numthreads(4, 1, 1)] void main(uint3 id : SV_DispatchThreadID) {
   uint index = NonUniformResourceIndex(id.x & 1);
-  uint2 coordinate = uint2(id.x, 0);
-#ifndef NATIVE
-  coordinate.x += 2;
+#ifdef NATIVE
+  CoordinateType coordinate = Coordinate(id.x, 0, id.x / 2);
+#else
+  CoordinateType coordinate = Coordinate(2 + id.x, 0, 0);
 #endif
   Element old[12];
   InterlockedAdd(images[index][coordinate], Element(3), old[0]);
@@ -46,9 +68,15 @@ RWByteAddressBuffer output : register(u0);
   InterlockedCompareStore(images[index][coordinate], Element(55), Element(66));
   InterlockedCompareStore(images[index][coordinate], Element(55), Element(99));
   old[9] = images[index][coordinate];
-  InterlockedAdd(images[index][uint2(99, 0)], Element(3), old[10]);
+  InterlockedAdd(images[index][Coordinate(99, 0, 0)], Element(3), old[10]);
 #ifdef NATIVE
-  InterlockedAdd(images[index][uint2(0, 99)], Element(3), old[11]);
+#if defined(ONE_DIMENSION) && !defined(ARRAY_IMAGE)
+  InterlockedAdd(images[index][Coordinate(99, 0, 0)], Element(3), old[11]);
+#elif defined(ARRAY_IMAGE) || defined(VOLUME)
+  InterlockedAdd(images[index][Coordinate(0, 0, 99)], Element(3), old[11]);
+#else
+  InterlockedAdd(images[index][Coordinate(0, 99, 0)], Element(3), old[11]);
+#endif
   uint base = 4 + 64 * id.x;
 #else
   InterlockedAdd(images[2][coordinate], Element(3), old[11]);

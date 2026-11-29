@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 45)
+  set(FEME_WARP_PROFILE_VERSION 46)
   target_compile_definitions(warp-compiler-harness PRIVATE
     FEME_WARP_PROFILE_VERSION=${FEME_WARP_PROFILE_VERSION})
   set(FEME_WARP_PROFILE_DXC_EVIDENCE false)
@@ -906,6 +906,36 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         DEPENDS ../../test/Tools/warp-compiler-image-atomics.hlsl
         VERBATIM)
       list(APPEND WARP_DXIL_IMAGE_ATOMIC_FIXTURES "${fixture}")
+      foreach(shape IN ITEMS 1d 1d-array 2d-array 3d)
+        set(shape_defines ${defines})
+        if(shape MATCHES "^1d")
+          list(APPEND shape_defines -DONE_DIMENSION=1)
+        endif()
+        if(shape MATCHES "array$")
+          list(APPEND shape_defines -DARRAY_IMAGE=1)
+        elseif(shape STREQUAL "3d")
+          list(APPEND shape_defines -DVOLUME=1)
+        endif()
+        set(shape_fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${format}-${shape}-texture-atomics.dxil")
+        add_custom_command(OUTPUT "${shape_fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${shape_defines}
+            -Fo "${shape_fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-image-atomics.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-image-atomics.hlsl
+          VERBATIM)
+        list(APPEND WARP_DXIL_IMAGE_ATOMIC_FIXTURES "${shape_fixture}")
+        foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
+          set(gate_mode "owned-${mode}")
+          if(mode MATCHES "^reference")
+            set(gate_mode "${mode}")
+          endif()
+          set(gate "os-routed-warp-compiler-${gate_mode}${format}-${shape}-texture-atomics")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "--${mode}texture-atomics"
+              "${shape_fixture}" "${format}" "${shape}")
+          string(APPEND FEME_WARP_IMAGE_ATOMIC_GATES "    \"${gate}\",\n")
+        endforeach()
+      endforeach()
       foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
         set(gate_mode "owned-${mode}")
         if(mode MATCHES "^reference")

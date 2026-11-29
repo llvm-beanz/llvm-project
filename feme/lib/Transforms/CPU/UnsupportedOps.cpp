@@ -65,7 +65,7 @@ Error checkSupportedRaisedOps(const Module &M) {
           return createStringError(
               inconvertibleErrorCode(),
               "unsupported raised operation: '%s' requires writable non-ROV "
-              "scalar-i32 plain-2D texture atomic users",
+              "scalar-i32 1D/array, 2D/array or 3D texture atomic users",
               F.getName().str().c_str());
       }
       continue;

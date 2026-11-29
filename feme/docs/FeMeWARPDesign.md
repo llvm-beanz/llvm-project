@@ -1943,7 +1943,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v45
+implementation log and v46
 inventory.
 
 The current private compiler boundary is bridge 9/artifact ABI 14. Shader-info
@@ -1980,7 +1980,7 @@ D3D12SerializeVersionedRootSignature, including normalized inactive sampler
 fields. This is a public runtime serializer, not a WARP implementation forward.
 
 Shared DXIL raising/lowering additionally accepts scalar R32_UINT/R32_SINT
-plain-2D UAV atomics. Atomic-only legacy texture handles infer one component rather
+1D/array, 2D/array and 3D UAV atomics. Atomic-only legacy texture handles infer one component rather
 than the unrelated four-component fallback. Shape-checked image pointers lower
 to existing shared add/bitwise/signed-or-unsigned min/max/exchange/CAS helpers;
 the Direct3D original-value result is preserved without exposing an LLVM CAS
@@ -1994,8 +1994,13 @@ replay reseeds all image subresources and output before dispatch, preventing
 previous atomic results from satisfying the oracle. Exact previous values,
 final texels, every untouched subresource/padding/upload byte and gated
 recording lifetime pass. Resources, GPU heaps, roots and PSOs stay alive
-through completion. This does not admit additional dimensions, ROV or 64-bit
-atomics, nor close the full atomic matrix.
+through completion. Thirty-two further owned/reference controls extend this
+same checked path to 1D/array, 2D-array and 3D textures. Scalar coordinates,
+array-layer coordinates and volume depth coordinates select the matching
+existing shared atomic helpers. Native selected layer/W origins retain their
+physical storage offsets, with OOB layer/depth zeros and full-subresource
+guards. ROV and 64-bit atomics remain unsupported; the full atomic matrix
+is not closed.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

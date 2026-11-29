@@ -2146,24 +2146,29 @@ bool raiseBufferUpdateCounter(CallInst &CI) {
 }
 
 /// Recover a buffer pointer with its optional intra-element byte offset, or a
-/// scalar plain-2D texture pointer with integer coordinates. Other image
+/// scalar uncompressed texture pointer with integer coordinates. Other image
 /// shapes remain unraised until their atomic lowering is supported.
 Value *getAtomicResourcePointer(IRBuilder<> &Builder, Value *Handle,
-                                Value *Coord0, Value *Coord1) {
+                                Value *Coord0, Value *Coord1, Value *Coord2) {
   auto *Ty = Handle ? dyn_cast<TargetExtType>(Handle->getType()) : nullptr;
   if (!Ty)
     return nullptr;
   if (auto *Texture = dyn_cast<dxil::TextureExtType>(Ty)) {
     if (Texture->getNumTypeParameters() != 1 ||
-        Texture->getNumIntParameters() != 4 ||
-        Texture->getDimension() != dxil::ResourceKind::Texture2D ||
-        !Texture->isWriteable() || Texture->isROV() ||
-        !Texture->getResourceType()->isIntegerTy(32) ||
-        !Coord0->getType()->isIntegerTy(32) ||
-        !Coord1->getType()->isIntegerTy(32) || isa<UndefValue>(Coord0) ||
-        isa<UndefValue>(Coord1))
+        Texture->getNumIntParameters() != 4 || !Texture->isWriteable() ||
+        Texture->isROV() || !Texture->getResourceType()->isIntegerTy(32))
       return nullptr;
-    Value *Coord = packTextureVector(Builder, {Coord0, Coord1});
+    auto Dimension = Texture->getDimension();
+    unsigned Width = getTextureCoordComponents(Dimension);
+    if (!Width || Dimension == dxil::ResourceKind::TextureCube ||
+        Dimension == dxil::ResourceKind::TextureCubeArray)
+      return nullptr;
+    SmallVector<Value *, 3> Coords{Coord0, Coord1, Coord2};
+    Coords.resize(Width);
+    for (Value *Coord : Coords)
+      if (!Coord->getType()->isIntegerTy(32) || isa<UndefValue>(Coord))
+        return nullptr;
+    Value *Coord = Width == 1 ? Coord0 : packTextureVector(Builder, Coords);
     return Builder.CreateIntrinsic(PointerType::get(Builder.getContext(), 0),
                                    Intrinsic::dx_resource_getpointer,
                                    {Handle, Coord});
@@ -2196,7 +2201,8 @@ bool raiseAtomicBinOp(CallInst &CI) {
     return false;
 
   IRBuilder<> Builder(&CI);
-  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1);
+  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1,
+                                        CI.getArgOperand(5));
   if (!Ptr)
     return false;
 
@@ -2225,7 +2231,8 @@ bool raiseAtomicCompareExchange(CallInst &CI) {
     return false;
 
   IRBuilder<> Builder(&CI);
-  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1);
+  Value *Ptr = getAtomicResourcePointer(Builder, Handle, Coord0, Coord1,
+                                        CI.getArgOperand(4));
   if (!Ptr)
     return false;
 

@@ -3020,9 +3020,15 @@ HRESULT exerciseTextureViews(ID3D12Device *Device,
         for (UINT C = 0; C < Values.size(); ++C)
           Expected[1 + Thread * 16 + C] = Null && !Index ? 0 : Values[C];
         if (!Null || Index) {
-          const auto &Layout = Footprints[Index][1];
+          UINT Subresource =
+              Volume || ScalarView ? 1 : 1 + (1 + Thread / 2) * 2;
+          const auto &Layout = Footprints[Index][Subresource];
+          UINT64 DepthOffset = Volume ? UINT64(1 + Thread / 2) *
+                                            Layout.Footprint.RowPitch *
+                                            Layout.Footprint.Height
+                                      : 0;
           UINT Value = 66;
-          std::memcpy(ExpectedReadback.data() + Layout.Offset +
+          std::memcpy(ExpectedReadback.data() + Layout.Offset + DepthOffset +
                           Thread * sizeof(UINT),
                       &Value, sizeof(Value));
         }
@@ -4863,16 +4869,29 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-volume-texture-uav-views") ==
            0);
   bool TextureAtomics =
-      Argc == 4 &&
+      (Argc == 4 || Argc == 5) &&
       (std::wcscmp(Argv[1], L"--texture-atomics") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-texture-atomics") == 0 ||
        std::wcscmp(Argv[1], L"--reference-texture-atomics") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-texture-atomics") == 0) &&
       (std::wcscmp(Argv[3], L"uint") == 0 ||
-       std::wcscmp(Argv[3], L"sint") == 0);
-  if (TextureAtomics)
+       std::wcscmp(Argv[3], L"sint") == 0) &&
+      (Argc == 4 || std::wcscmp(Argv[4], L"1d") == 0 ||
+       std::wcscmp(Argv[4], L"1d-array") == 0 ||
+       std::wcscmp(Argv[4], L"2d-array") == 0 ||
+       std::wcscmp(Argv[4], L"3d") == 0);
+  if (TextureAtomics) {
     NarrowFormat = std::wcscmp(Argv[3], L"sint") == 0 ? DXGI_FORMAT_R32_SINT
                                                       : DXGI_FORMAT_R32_UINT;
+    TextureDimension = Argc == 4 ? TextureViewDimension::Texture2D
+                       : std::wcscmp(Argv[4], L"1d") == 0
+                           ? TextureViewDimension::Texture1D
+                       : std::wcscmp(Argv[4], L"1d-array") == 0
+                           ? TextureViewDimension::Texture1DArray
+                       : std::wcscmp(Argv[4], L"2d-array") == 0
+                           ? TextureViewDimension::Texture2DArray
+                           : TextureViewDimension::Texture3D;
+  }
   bool TextureUAVViews =
       TextureAtomics || DimensionTextureUAVViews || NarrowTextureUAVViews ||
       VolumeTextureUAVViews ||
@@ -5121,7 +5140,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
-        "--[reference-][ordered-]texture-atomics FILE uint|sint|"
+        "--[reference-][ordered-]texture-atomics FILE uint|sint "
+        "[1d|1d-array|2d-array|3d]|"
         "--timestamp-queries|--compute-timestamp-queries|"
         "--ordered-timestamp-queries|"
         "--ordered-compute-timestamp-queries|"
@@ -5327,9 +5347,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
         SamplerViews, StaticSamplerViews, TextureUAVViews,
-        TextureAtomics          ? TextureViewDimension::Texture2D
-        : VolumeTextureUAVViews ? TextureViewDimension::Texture3D
-                                : TextureDimension,
+        VolumeTextureUAVViews ? TextureViewDimension::Texture3D
+                              : TextureDimension,
         NarrowFormat, WideTextureViews, TextureAtomics);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
@@ -5544,9 +5563,8 @@ int wmain(int Argc, wchar_t **Argv) {
       std::printf("Native command execution: dispatches=%u copies=%u\n",
                   Dispatches, Copies);
       UINT TextureSubresources =
-          TextureAtomics                                               ? 2
-          : TextureDimension == TextureViewDimension::TextureCubeArray ? 36
-          : TextureDimension == TextureViewDimension::TextureCube      ? 12
+          TextureDimension == TextureViewDimension::TextureCubeArray ? 36
+          : TextureDimension == TextureViewDimension::TextureCube    ? 12
           : VolumeTextureUAVViews ||
                   TextureDimension == TextureViewDimension::Texture3D ||
                   TextureDimension == TextureViewDimension::Texture1D ||
