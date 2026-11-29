@@ -139943,3 +139943,44 @@ packed8 borrowed endpoint tests cannot establish interpolation parity. Preserve
 Vulkan packed8 behavior and use explicit shared precision policy plus independent
 stock controls. BC6/BC7, compressed cubes and the broader sampler/plane/MSAA,
 root/volatility, state/query/residency/resource acceptance work remain open.
+
+# W2 shared BC4/BC5 normalized16 sampling precision
+
+Implementation837085b8268b adds an explicit BC45Precision policy rather than
+changing Vulkan's existing packed8 decoder behavior. The authorized WARP
+ShadowSurfaces.cpp reference establishes normalized16 channels and a single
+truncating rational interpolation: unsigned endpoints scale by257 and signed
+endpoints by32767/127. Pre-quantizing signed endpoints would round twice and
+fails the independent100/-100 interpolated table. The shared table accepts
+scaled numerators/divisors, retains default BC3 rounding, and writes native16
+values with memcpy so unaligned output does not create undefined behavior.
+Windows materialization and its matching R16/RG16 targets select Normalized16.
+Normalized16 signed mode compares raw endpoint bytes before negative128
+clamping; packed8 retains the old clamped comparison. No vendor code was copied.
+
+Existing shared tests keep their packed8 expectations, then cover all eight
+wide selectors, signed positive/negative interpolation, extrema, raw signed
+mode selection, dual-channel packing and unaligned guards. Borrowed BC4/BC5
+original-DXIL controls now exercise seven-step/six-value interpolation rather
+than only endpoints, with independent FP64/truncation oracles and unchanged
+source/span/output/border/default guards. This is not native BC4/BC5 admission.
+
+SharedBC23/23, compiler/DDI4/4, nativeBC1-BC3 192/192, fullFeMe4442/15 skipped/
+10 unsupported and complete native/coexistence2953/2953 pass. A native matrix
+run concurrent with full FeMe reported110 failures without diagnostics; its
+exact isolated control, unchanged192 selection and clean full2953 rerun pass.
+No cause is inferred. Verbose native failure output and full rerun handling are
+codified. Full FeMe took479.82 seconds; the clean native rerun346.07 seconds.
+Profile71 verifies2917 unique registered OS gates/21 fixtures, bridge10/
+artifact15 and unchanged KMD. Product FL remains null. FeMe ICD identity was
+verified; the prescribed C:\dev\VK-GL-CTS checkout is absent. The CTS report
+and both Vulkan inventories record unchanged advertisements, actual local
+regressions and no CTS claim. Refresh exact HEAD package/hash/smoke after this
+separate notes commit.
+
+Next admit native BC4/BC5 signed/unsigned typed/matching typeless scalar/array2D
+SRVs, reusing the guarded dynamic/static normal/held sampler workload. Use
+independent stock normalized16 oracles and all source/physical/output guards.
+Keep compressed cube/UAV/1D/3D rejection. Native BC6/BC7, broader sampler/
+plane/MSAA, general roots/volatility and complete state/query/residency/resource
+contracts continue to keep W2 open.
