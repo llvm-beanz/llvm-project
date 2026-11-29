@@ -139496,3 +139496,34 @@ Next extend the existing sRGB workload to copied static sampler state and
 opaque-black alpha, then continue remaining dimensions/formats and the full
 sampling/resource/binding/state/query matrices. Typeless reinterpretation and
 full W2 remain open, not renamed or moved to claim completion.
+
+# W2 native static sRGB sampler parity
+
+Implementation commitc0c94da407b0 extends the existing RGBA8 sRGB 2D-array
+workload to copied scalar static samplers without adding a runtime decoder,
+resource representation or ABI field. Four additional owned/reference
+normal/held controls preserve selected mip/layers, null replacement, replay,
+dimensions, complete output/upload guards and retained recording lifetime.
+
+The independent floating oracle now selects static opaque-black border
+components0/0/0/1 instead of dynamic fractional border colors. It continues
+checking RGB conversion before point/linear filtering and linear alpha.
+Original-DXIL static/dynamic shader variants are explicit fixture-target
+dependencies; the compiler lowering fixture also includes static sRGB.
+
+Validation: compiler sampler2/2, dynamic/static sRGB8/8, full FeMe4440 passed/
+15 skipped/10 unsupported, callbacks65/65 and complete native/coexistence861/861.
+Both broad shells confirmed FeMe CPU Vulkan Device/vendor0x10000. Profile58
+verifies825 unique registered required OS gates/21 native fixtures, with
+bridge10/artifact14, complete product FL null and unchanged WARP KMD. Staged
+formatting is idempotent. Refresh exact HEAD package/hash and repeat focused
+controls after this separate EOF notes commit.
+
+Next cover the remaining already-mapped filterable FP32/FP16/UNORM native
+sampler formats, preserving physical element sizes and default channels rather
+than reusing the default sixteen-byte FP32 upload path. The native workload's
+current non-sRGB Sampling branch writes sixteen FP32 bytes regardless of
+Narrow format; extending that format matrix requires fixing its source packing
+and using independent format-aware floating oracles. Remaining dimensions,
+typeless/BC/depth/plane/MSAA resources, general bindings and state/query/
+residency contracts keep W2 open.
