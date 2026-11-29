@@ -139328,3 +139328,39 @@ Graphics signatures remain unsupported. The separate stock maximum-stride JIT
 crash does not block these other implementations or justify W2 closure.
 No vendor implementation, system DLL/KMD, Vulkan advertisement or unrelated
 process was changed.
+
+# W2 retained structured-root GPUVA alignment
+
+Implemented shader-owned structured element stride capture and private bridge10
+address validation. Compiled pipelines retain ordinary values, not LLVM types or
+contexts. Both direct recording and direct/indirect execution check every matching
+declaration, preserving raw4/CBV256 alignment and valid null clearing. Structured
+roots use the declared stride, including non-power-of-two values.
+
+Added original-DXIL owned/reference normal/held SRV/UAV controls for20/32/2048.
+Absolute GPUVAs determine record offsets; full records, padding, source storage
+and output guards survive fresh replay and held signature/root/pipeline/list/
+allocator release. A direct rebind proves the post-indirect root reset boundary.
+Maximum-stride simple root reads pass stock WARP; the separate append/consume
+JIT crash remains isolated rather than being treated as a general stride limit.
+
+Focused compiler tests retain pipelines after destroying shaders and check
+misaligned, null-object and invalid-namespace errors. Shared units capture actual
+structured layouts. The first native run exposed the newly added compiler export
+missing from the exact provenance list; fixed the list without weakening it.
+The unit fixture's single-field StructType construction now selects the explicit
+element-list overload. Formatting was checked with the repository's
+clang\tools\clang-format\git-clang-format script.
+
+Validation: root units28/28, compiler4/4, indirect40/40, full FeMe4440 passed/
+15 skipped/10 unsupported, callbacks65/65, complete native/coexistence837/837.
+Confirmed FeMe CPU Vulkan Device/vendor0x10000 before broad Vulkan/coexistence
+runs. Profile55 verifies801 unique registered required OS gates and21 native
+fixtures, bridge10/artifact14, product FL null. Implementation:5f3ac9647dd3.
+Refresh and verify exact HEAD compiler/package provenance after this notes commit.
+
+W2 is not closed. Next work includes general/unbounded bindings and root
+volatility, remaining sampling/format/atomic/resource/residency matrices, complete
+state/barrier validation, other query classes and removal wakeups. Preserve
+the existing WARP KMD and bounded owned allocation model; no system DLL, driver,
+advertisement, vendor implementation or unrelated process was changed.
