@@ -1503,6 +1503,18 @@ thread groups sequentially; parallel device-group scheduling is future work.
 
 Worker failures report through the runtime and skip subsequent owned work;
 native callback tests cover failed waits/canceled events and partial OOM.
+Queue-observed DXGI removed/hung/reset/driver-internal errors now latch the
+first device-wide status. A lazily created manual-reset event, retained by
+every live queue under a device queue lock, wakes readiness waits on all
+queues sharing that device. It closes only after the last queue's worker,
+context and fence cleanup. Normal destruction still drains pending work;
+removed submissions skip owned data commands and retain completion signaling.
+Completion-side removal propagates independently of any earlier queue-local
+error. New queues and submissions reject with the retained status.
+Existing compiler/DDI controls hold another queue's readiness event, bound
+teardown, test both readiness- and completion-side removal, and check balanced
+context/fence/event ownership and post-removal rejection. Other removal sources
+and general residency/shared/reserved resources remain open.
 This is not evidence of complete removal/DRED or multi-adapter behavior.
 The generated v1 inventory and complete headless acceptance reconciliation
 are in [WARPImplementationLog.md](WARPImplementationLog.md#w1-closure-owned-kernel-ordered-headless-compute).
@@ -1943,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v82
+implementation log and v83
 inventory.
 
 The current private compiler boundary is bridge 10/artifact ABI 15. Shader-info

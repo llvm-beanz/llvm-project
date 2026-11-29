@@ -1,5 +1,14 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native queue-observed removal propagation and readiness wakeups leave Vulkan
+behavior and extension advertisements unchanged. Callbacks65/65, compiler/
+DDI3/3, focused native216/216, full FeMe4443 (15 skipped, 10 unsupported) and
+native/coexistence5129/5129 pass with confirmed FeMe ICD identity. v83 audits
+5093 unique registered OS gates/21 fixtures. Bridge10/artifact15, WARP KMD and
+product FL null remain unchanged. CTS remains absent; other removal sources,
+in-dispatch cancellation, residency/shared/reserved resources, DRED, pending
+shader accesses, state history/promotion/decay and broader W2 remain open.
+
 Native pending nonshader data-access checks leave Vulkan behavior and extension
 advertisements unchanged. Callbacks65/65, compiler/DDI3/3, focused native216/216,
 full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence5129/5129 pass

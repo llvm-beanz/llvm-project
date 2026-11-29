@@ -24,14 +24,18 @@ bool testWarpHeapRangeBounds();
 
 namespace {
 std::atomic<HRESULT> LastError{S_OK};
-std::atomic<UINT64> FenceValues[2]{};
-alignas(8) UINT64 MappedFenceValues[2]{};
+std::atomic<UINT64> FenceValues[4]{};
+alignas(8) UINT64 MappedFenceValues[4]{};
 UINT NextFence = 0;
 UINT LiveFences = 0;
 UINT LiveContexts = 0;
 HRESULT FenceCreationResult = S_OK;
 std::atomic<HRESULT> CPUWaitResult{S_OK};
+std::atomic<HRESULT> CPUSignalResult{S_OK};
 bool CancelCPUWait = false;
+std::atomic<UINT> HeldReadyFence{0};
+std::atomic<HANDLE> HeldReadyEvent{nullptr};
+HANDLE ReadyWaitRegistered = nullptr;
 void APIENTRY setError(D3D12DDI_HRTDEVICE, HRESULT Result) {
   LastError = Result;
 }
@@ -59,7 +63,7 @@ HRESULT APIENTRY destroyQueueContext(D3D12DDI_HRTCOMMANDQUEUE Queue,
 
 HRESULT APIENTRY createSync(HANDLE Device,
                             D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 *Args) {
-  if (!Device || Args->Info.Type != D3DDDI_MONITORED_FENCE || NextFence == 2)
+  if (!Device || Args->Info.Type != D3DDDI_MONITORED_FENCE || NextFence == 4)
     return E_INVALIDARG;
   if (NextFence == 1 && FAILED(FenceCreationResult))
     return FenceCreationResult;
@@ -73,7 +77,7 @@ HRESULT APIENTRY createSync(HANDLE Device,
 
 HRESULT APIENTRY
 destroySync(HANDLE Device, const D3DDDICB_DESTROYSYNCHRONIZATIONOBJECT *Args) {
-  if (!Device || !Args->hSyncObject || Args->hSyncObject > 2 || !LiveFences)
+  if (!Device || !Args->hSyncObject || Args->hSyncObject > 4 || !LiveFences)
     return E_INVALIDARG;
   --LiveFences;
   return S_OK;
@@ -82,11 +86,12 @@ destroySync(HANDLE Device, const D3DDDICB_DESTROYSYNCHRONIZATIONOBJECT *Args) {
 HRESULT APIENTRY signalGPU(
     HANDLE Device, const D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU *Args) {
   if (Args->hContext != Device || Args->ObjectCount != 1 ||
-      Args->ObjectHandleArray[0] != 1)
+      (Args->ObjectHandleArray[0] != 1 && Args->ObjectHandleArray[0] != 3))
     return E_INVALIDARG;
-  FenceValues[0] = Args->MonitoredFenceValueArray[0];
+  UINT Index = Args->ObjectHandleArray[0] - 1;
+  FenceValues[Index] = Args->MonitoredFenceValueArray[0];
   InterlockedExchange64(
-      reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[0]),
+      reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]),
       static_cast<LONG64>(Args->MonitoredFenceValueArray[0]));
   return S_OK;
 }
@@ -94,32 +99,44 @@ HRESULT APIENTRY signalGPU(
 HRESULT APIENTRY waitGPU(
     HANDLE Device, const D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU *Args) {
   return Args->hContext == Device && Args->ObjectCount == 1 &&
-                 Args->ObjectHandleArray[0] == 2
+                 (Args->ObjectHandleArray[0] == 2 ||
+                  Args->ObjectHandleArray[0] == 4)
              ? S_OK
              : E_INVALIDARG;
 }
 
 HRESULT APIENTRY signalCPU(
     HANDLE Device, const D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMCPU *Args) {
-  if (!Device || Args->ObjectCount != 1 || Args->ObjectHandleArray[0] != 2)
+  if (!Device || Args->ObjectCount != 1 ||
+      (Args->ObjectHandleArray[0] != 2 && Args->ObjectHandleArray[0] != 4))
     return E_INVALIDARG;
-  FenceValues[1] = Args->FenceValueArray[0];
+  UINT Index = Args->ObjectHandleArray[0] - 1;
+  FenceValues[Index] = Args->FenceValueArray[0];
   InterlockedExchange64(
-      reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[1]),
+      reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]),
       static_cast<LONG64>(Args->FenceValueArray[0]));
-  return S_OK;
+  return Index == 1 ? CPUSignalResult.load() : S_OK;
 }
 
 HRESULT APIENTRY waitCPU(
     HANDLE Device, const D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU *Args) {
-  if (!Device || Args->ObjectCount != 1 || Args->ObjectHandleArray[0] != 1 ||
-      FenceValues[0] < Args->FenceValueArray[0] || !Args->hAsyncEvent)
+  if (!Device || Args->ObjectCount != 1 ||
+      (Args->ObjectHandleArray[0] != 1 && Args->ObjectHandleArray[0] != 3) ||
+      !Args->hAsyncEvent)
+    return E_INVALIDARG;
+  UINT Index = Args->ObjectHandleArray[0] - 1;
+  if (FenceValues[Index] < Args->FenceValueArray[0])
     return E_INVALIDARG;
   if (FAILED(CPUWaitResult.load()))
     return CPUWaitResult.load();
+  if (Args->ObjectHandleArray[0] == HeldReadyFence.load()) {
+    HeldReadyEvent = Args->hAsyncEvent;
+    return SetEvent(ReadyWaitRegistered) ? S_OK
+                                         : HRESULT_FROM_WIN32(GetLastError());
+  }
   if (CancelCPUWait)
     InterlockedExchange64(
-        reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[0]), 0);
+        reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]), 0);
   return SetEvent(Args->hAsyncEvent) ? S_OK
                                      : HRESULT_FROM_WIN32(GetLastError());
 }
@@ -131,6 +148,19 @@ struct Storage {
               sizeof(std::max_align_t)) {}
   void *data() { return Words.data(); }
 };
+
+struct QueueTeardown {
+  D3D12DDI_HDEVICE Device;
+  D3D12DDI_HCOMMANDQUEUE Queue;
+  const D3D12DDI_DEVICE_FUNCS_CORE_0072 *Core;
+};
+
+DWORD WINAPI destroyTestQueue(void *Argument) {
+  auto &Teardown = *static_cast<QueueTeardown *>(Argument);
+  Teardown.Core->pfnDestroyCommandQueue(Teardown.Device, Teardown.Queue);
+  return 0;
+}
+
 void APIENTRY setListTable(D3D12DDI_HRTCOMMANDLIST List,
                            D3D12DDI_HRTTABLE Table) {
   if (List.handle != Table.handle)
@@ -310,9 +340,19 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   return Good;
 }
 
-bool testQueueWorkerFailure(D3D12DDI_HDEVICE Device,
+bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
-                            bool Canceled = false) {
+                            bool Canceled = false,
+                            bool CompletionRemoved = false) {
+  auto &Source =
+      *static_cast<feme::probe::WarpDeviceState *>(SourceDevice.pDrvPrivate);
+  feme::probe::WarpDeviceState Owner;
+  Owner.UMCallbacks = Source.UMCallbacks;
+  Owner.KTCallbacks = Source.KTCallbacks;
+  Owner.RTDevice = &Owner;
+  D3D12DDI_HRTTABLE RuntimeTables[2] = {{&Owner}, {&Owner}};
+  Owner.CommandListTables = RuntimeTables;
+  D3D12DDI_HDEVICE Device{&Owner};
   NextFence = 0;
   FenceValues[0] = FenceValues[1] = 0;
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -331,6 +371,21 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE Device,
   if (Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
                                  {Device.pDrvPrivate}) != S_OK)
     return false;
+  Storage HeldQueueStorage(
+      Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs));
+  D3D12DDI_HCOMMANDQUEUE HeldQueue{HeldQueueStorage.data()};
+  if (Canceled) {
+    ReadyWaitRegistered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!ReadyWaitRegistered ||
+        Core.pfnCreateCommandQueue(Device, &QueueArgs, HeldQueue,
+                                   {Device.pDrvPrivate}) != S_OK) {
+      if (ReadyWaitRegistered)
+        CloseHandle(ReadyWaitRegistered);
+      ReadyWaitRegistered = nullptr;
+      Core.pfnDestroyCommandQueue(Device, Queue);
+      return false;
+    }
+  }
   D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
   Storage PoolStorage(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs));
   D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolStorage.data()};
@@ -356,14 +411,56 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE Device,
   Reset.hDrvCommandRecorder = Recorder;
   Lists.pfnResetCommandList(List, &Reset);
   Lists.pfnCloseCommandList(List);
-  CPUWaitResult = Canceled ? S_OK : E_FAIL;
-  CancelCPUWait = Canceled;
+  bool Good = true;
+  if (Canceled) {
+    HeldReadyFence = 3;
+    Queues.pfnExecuteCommandLists(HeldQueue, 1, &List);
+    Good &= WaitForSingleObject(ReadyWaitRegistered, 10000) == WAIT_OBJECT_0;
+  }
+  CPUWaitResult = Canceled && !CompletionRemoved ? S_OK : E_FAIL;
+  CancelCPUWait = Canceled && !CompletionRemoved;
+  CPUSignalResult = CompletionRemoved ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
   Queues.pfnExecuteCommandLists(Queue, 1, &List);
   Core.pfnDestroyCommandQueue(Device, Queue);
+  if (Canceled) {
+    Queues.pfnExecuteCommandLists(HeldQueue, 1, &List);
+    Good &= LastError == DXGI_ERROR_DEVICE_REMOVED;
+    QueueTeardown Teardown{Device, HeldQueue, &Core};
+    HANDLE Thread =
+        CreateThread(nullptr, 0, destroyTestQueue, &Teardown, 0, nullptr);
+    if (Thread) {
+      DWORD Wait = WaitForSingleObject(Thread, 10000);
+      Good &= Wait == WAIT_OBJECT_0;
+      if (Wait != WAIT_OBJECT_0) {
+        HeldReadyFence = 0;
+        if (HANDLE Event = HeldReadyEvent.load())
+          SetEvent(Event);
+        Good &= WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0;
+      }
+      Good &= CloseHandle(Thread) != FALSE;
+    } else {
+      Good = false;
+      HeldReadyFence = 0;
+      if (HANDLE Event = HeldReadyEvent.load())
+        SetEvent(Event);
+      Core.pfnDestroyCommandQueue(Device, HeldQueue);
+    }
+    HeldReadyFence = 0;
+    HeldReadyEvent = nullptr;
+    Good &= CloseHandle(ReadyWaitRegistered) != FALSE;
+    ReadyWaitRegistered = nullptr;
+    Good &= FenceValues[3] == 1 && !Owner.LiveCommandQueues &&
+            !Owner.QueueRemovalEvent &&
+            Owner.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED &&
+            Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
+                                       {Device.pDrvPrivate}) ==
+                DXGI_ERROR_DEVICE_REMOVED;
+  }
   CPUWaitResult = S_OK;
+  CPUSignalResult = S_OK;
   CancelCPUWait = false;
-  bool Good = LastError == (Canceled ? DXGI_ERROR_DEVICE_REMOVED : E_FAIL) &&
-              FenceValues[1] == 1 && !LiveFences && !LiveContexts;
+  Good &= LastError == (Canceled ? DXGI_ERROR_DEVICE_REMOVED : E_FAIL) &&
+          FenceValues[1] == 1 && !LiveFences && !LiveContexts;
   Core.pfnDestroyCommandList(Device, List);
   Core.pfnDestroyCommandRecorder(Device, Recorder);
   Core.pfnDestroyCommandPool(Device, Pool);
@@ -2221,6 +2318,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= testStaticSamplers(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);
+  Good &= testQueueWorkerFailure(Device, Core, true, true);
   std::puts(Good ? "compiled DDI ownership PASS"
                  : "compiled DDI ownership FAIL");
   return Good;

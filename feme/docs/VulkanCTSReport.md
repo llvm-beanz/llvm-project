@@ -1,5 +1,18 @@
 # Vulkan CTS status
 
+## Native WARP queue-removal wakeup regression scope, not CTS
+
+Queue-observed DXGI removal now retains a device-wide status and wakes other
+queues' readiness waits. Existing compiler/DDI fixtures hold another queue,
+bound teardown and cover completion-side removal after an earlier local error.
+Callbacks65/65, compiler/DDI3/3, focused native216/216, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with
+confirmed FeMe ICD identity. v83 audits5093 unique registered OS gates/
+21 fixtures. Vulkan advertisements, bridge10/artifact15, WARP KMD and product
+FL null remain unchanged. CTS remains absent. Other removal sources,
+in-dispatch cancellation, residency/shared/reserved resources, DRED, pending
+shader accesses, state history/promotion/decay and broader W2 remain open.
+
 ## Native WARP pending data-access regression scope, not CTS
 
 Recorded nonshader commands now reject nonempty data spans overlapping pending

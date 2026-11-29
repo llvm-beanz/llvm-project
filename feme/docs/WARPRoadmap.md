@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v82 inventory
+The generated v83 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -468,6 +468,16 @@ Indirect maximum bounds remain metadata-validated before count-limited data
 access; GPUVAs retain logical-alias bounds without borrowing backing memory.
 Ordinary state history, promotion/decay, precise pending shader-access checks and
 removal acceptance remain open; split pairing alone does not close W2(d).
+
+Queue-observed DXGI removal/hung/reset/internal errors now retain the first
+device-wide status and wake other queues' readiness waits through a shared
+manual-reset event. Completion-side removal propagates even after an earlier
+queue-local error. Subsequent queue creation/submissions reject with that
+status; normal teardown still drains, while removed submissions skip owned
+commands and preserve completion signaling. Existing compiler/DDI controls
+hold a second queue's readiness event, bound teardown, verify rejection and
+balance context/fence/event references. Other removal sources, complete
+residency/shared/reserved resources and DRED remain open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/

@@ -1706,6 +1706,7 @@ struct CommandQueue {
   volatile UINT64 *ReadyValue = nullptr;
   volatile UINT64 *DoneValue = nullptr;
   HANDLE ReadyEvent = nullptr;
+  HANDLE RemovalEvent = nullptr;
   HANDLE Worker = nullptr;
   CONDITION_VARIABLE WorkAvailable = CONDITION_VARIABLE_INIT;
   PendingSubmission *First = nullptr;
@@ -2150,6 +2151,23 @@ HRESULT createQueueFence(CommandQueue *State, D3DKMT_HANDLE &Handle,
              : E_UNEXPECTED;
 }
 
+HRESULT acquireQueueRemovalEvent(CommandQueue *State) {
+  auto *Owner = State->Owner;
+  AcquireSRWLockExclusive(&Owner->CommandQueueLock);
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (SUCCEEDED(Result) && !Owner->QueueRemovalEvent) {
+    Owner->QueueRemovalEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!Owner->QueueRemovalEvent)
+      Result = lastWindowsError();
+  }
+  if (SUCCEEDED(Result)) {
+    State->RemovalEvent = Owner->QueueRemovalEvent;
+    ++Owner->LiveCommandQueues;
+  }
+  ReleaseSRWLockExclusive(&Owner->CommandQueueLock);
+  return Result;
+}
+
 HRESULT releaseQueueResources(CommandQueue *State) {
   auto *Owner = State->Owner;
   if (State->Context) {
@@ -2178,6 +2196,20 @@ HRESULT releaseQueueResources(CommandQueue *State) {
       return lastWindowsError();
     State->ReadyEvent = nullptr;
   }
+  if (State->RemovalEvent) {
+    AcquireSRWLockExclusive(&Owner->CommandQueueLock);
+    if (Owner->LiveCommandQueues == 1) {
+      if (!CloseHandle(Owner->QueueRemovalEvent)) {
+        HRESULT Result = lastWindowsError();
+        ReleaseSRWLockExclusive(&Owner->CommandQueueLock);
+        return Result;
+      }
+      Owner->QueueRemovalEvent = nullptr;
+    }
+    --Owner->LiveCommandQueues;
+    State->RemovalEvent = nullptr;
+    ReleaseSRWLockExclusive(&Owner->CommandQueueLock);
+  }
   return S_OK;
 }
 
@@ -2198,6 +2230,9 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
       !Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromCpuCb)
     return E_NOINTERFACE;
   HRESULT Result = validateQueue(Args);
+  if (FAILED(Result))
+    return Result;
+  Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
   auto *State = new (Queue.pDrvPrivate) CommandQueue{Owner, Args->QueueFlags};
@@ -2226,6 +2261,8 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     if (!State->ReadyEvent)
       Result = lastWindowsError();
   }
+  if (SUCCEEDED(Result))
+    Result = acquireQueueRemovalEvent(State);
   if (SUCCEEDED(Result)) {
     State->Worker = CreateThread(nullptr, 0, runQueue, State, 0, nullptr);
     if (!State->Worker)
@@ -2242,7 +2279,6 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     State->~CommandQueue();
     return Result;
   }
-  ++Owner->LiveCommandQueues;
   return S_OK;
 }
 
@@ -2274,7 +2310,6 @@ void APIENTRY destroyQueue(D3D12DDI_HDEVICE Device,
     return;
   }
   State->~CommandQueue();
-  --Owner->LiveCommandQueues;
 }
 
 SIZE_T APIENTRY
@@ -3645,6 +3680,9 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
   bool Predicated = false;
   for (auto *Command = Submission->First; Command && SUCCEEDED(Result);
        Command = Command->Next) {
+    Result = State->Owner->QueueRemovalResult.load();
+    if (FAILED(Result))
+      break;
     feme::probe::WarpBufferAccess Access(State->Owner);
     if (Command->BeginsList)
       Predicated = false;
@@ -3894,6 +3932,20 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
 }
 
 void failQueue(CommandQueue *State, HRESULT Result) {
+  if (Result == DXGI_ERROR_DEVICE_REMOVED || Result == DXGI_ERROR_DEVICE_HUNG ||
+      Result == DXGI_ERROR_DEVICE_RESET ||
+      Result == DXGI_ERROR_DRIVER_INTERNAL_ERROR) {
+    auto *Owner = State->Owner;
+    HRESULT Removed = S_OK;
+    if (Owner->QueueRemovalResult.compare_exchange_strong(Removed, Result)) {
+      AcquireSRWLockExclusive(&Owner->CommandQueueLock);
+      HRESULT Wake =
+          SetEvent(Owner->QueueRemovalEvent) ? S_OK : lastWindowsError();
+      ReleaseSRWLockExclusive(&Owner->CommandQueueLock);
+      if (FAILED(Wake))
+        reportError({Owner}, Wake);
+    }
+  }
   HRESULT Expected = S_OK;
   if (State->Failure.compare_exchange_strong(Expected, Result)) {
     std::fprintf(stderr, "FeMe queue execution failed: 0x%08lx\n",
@@ -3927,7 +3979,9 @@ DWORD WINAPI runQueue(void *Argument) {
     ReleaseSRWLockExclusive(&State->Lock);
 
     auto *Owner = State->Owner;
-    HRESULT Result = State->Failure.load();
+    HRESULT Result = Owner->QueueRemovalResult.load();
+    if (SUCCEEDED(Result))
+      Result = State->Failure.load();
     if (SUCCEEDED(Result)) {
       D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU Wait{};
       Wait.ObjectCount = 1;
@@ -3938,9 +3992,14 @@ DWORD WINAPI runQueue(void *Argument) {
           Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromCpuCb(
               Owner->RTDevice, &Wait));
     }
-    if (SUCCEEDED(Result) &&
-        WaitForSingleObject(State->ReadyEvent, INFINITE) != WAIT_OBJECT_0)
-      Result = lastWindowsError();
+    if (SUCCEEDED(Result)) {
+      HANDLE Events[] = {State->RemovalEvent, State->ReadyEvent};
+      DWORD Wait = WaitForMultipleObjects(2, Events, FALSE, INFINITE);
+      if (Wait == WAIT_OBJECT_0)
+        Result = Owner->QueueRemovalResult.load();
+      else if (Wait != WAIT_OBJECT_0 + 1)
+        Result = Wait == WAIT_FAILED ? lastWindowsError() : E_UNEXPECTED;
+    }
     if (SUCCEEDED(Result)) {
       UINT64 Ready = *State->ReadyValue;
       if (Ready < Submission->Value ||
@@ -4015,7 +4074,9 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
     return;
   }
   AcquireSRWLockExclusive(&State->Lock);
-  Result = State->Failure.load();
+  Result = State->Owner->QueueRemovalResult.load();
+  if (SUCCEEDED(Result))
+    Result = State->Failure.load();
   if (SUCCEEDED(Result) &&
       (State->Stopping ||
        State->Submitted >= std::numeric_limits<UINT64>::max() - 1))

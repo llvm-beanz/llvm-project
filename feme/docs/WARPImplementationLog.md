@@ -840,6 +840,41 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native queue-observed device-removal wakeups
+
+The first queue-observed DXGI removed/hung/reset/driver-internal error now
+latches an owned device-wide result and signals a shared manual-reset event.
+Every queue retains that event under the device queue lock; the last reference
+closes only after worker/context/fence cleanup. Readiness waits select either
+removal or Ready, so another queue cannot remain blocked indefinitely on an
+unsignaled readiness event after observed removal. Normal destruction still
+drains pending work. Removed submissions skip owned commands, retain the
+completion handshake, and subsequent queue creation/submissions report the
+retained status.
+
+Completion-side removal propagates independently of an earlier queue-local
+failure. Existing compiler/DDI fixtures now use isolated devices and two fence
+pairs to hold a second queue's readiness event. They bound teardown, test
+readiness-side removal and completion-side removal after a failed wait, verify
+post-removal rejection, and balance queue/context/fence/event references.
+An intermediate propagation refactor incorrectly nested ordinary failure
+reporting inside removal handling: the extended compiler/DDI run failed
+**3/3**. Corrected the block structure without relaxing failure expectations;
+the rebuilt fixtures pass **3/3**.
+
+Validation: callbacks **65/65**, compiler/DDI **3/3**, focused native
+**216/216**, full FeMe **4443** passed / **15** skipped / **10** unsupported
+in 225.46 seconds, and full native/coexistence **5129/5129** in 341.80
+seconds. Both broad phases confirm FeMe ICD identity. Profile **v83** audits
+**5093** unique registered OS gates / **21** existing unique native fixtures.
+Bridge **10** / artifact **15**, the existing WARP KMD, product FL null and
+Vulkan advertisements remain unchanged. CTS remains absent.
+
+Other removal sources, in-dispatch cancellation, complete residency/shared/
+reserved resources and DRED remain open. Pending shader-access checks,
+ordinary state history/promotion/decay and broader W2 acceptance also remain
+open; this is not full removal or W2 closure.
+
 #### Native pending nonshader data-access guards
 
 Recorded copies/atomic primary elements, predicates, query resolves, immediate

@@ -73,6 +73,9 @@ struct WarpDeviceState {
   std::atomic<SIZE_T> LiveImmutableStates{0};
   std::atomic<SIZE_T> LivePipelines{0};
   std::atomic<SIZE_T> LiveCommandPools{0};
+  SRWLOCK CommandQueueLock = SRWLOCK_INIT;
+  HANDLE QueueRemovalEvent = nullptr;
+  std::atomic<HRESULT> QueueRemovalResult{S_OK};
   std::atomic<SIZE_T> LiveCommandQueues{0};
   std::atomic<SIZE_T> LiveCommandRecorders{0};
   std::atomic<SIZE_T> LiveCommandLists{0};
