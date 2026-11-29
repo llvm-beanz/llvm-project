@@ -140396,3 +140396,53 @@ Continue removal/residency/shared/reserved resources, general roots/unbounded
 declarations, optional/depth/stencil/plane/MSAA views, full sampling and atomic
 payload/query/indirect acceptance. No vendor implementation copying, driver/
 system DLL/registry/signing changes or milestone/conformance closure occurred.
+
+# W2 queue-observed device-removal readiness wakeups
+
+Implementation9f2f24a19de0 retains the first queue-observed DXGI removed/
+hung/reset/driver-internal status on the owned device. Previously a worker
+waiting on an unsignaled Ready event could remain blocked while another queue
+observed removal. A shared manual-reset event now wakes readiness waits on
+every queue of that device. Queue references are protected by the device queue
+lock; the last event reference closes after worker/context/fence teardown.
+Normal queue destruction still drains pending work. Removed submissions skip
+owned commands between recorded commands and preserve completion signaling.
+Subsequent queue creation/submissions return the retained removal status.
+
+Completion-side removal must propagate even if the queue already recorded a
+different local failure. Keep device removal publication independent of the
+queue-local first-error compare/exchange. Existing fixtures now use isolated
+device state and two fence pairs, hold the second readiness event, bound
+teardown, check post-removal rejection and balance context/fence/event counts.
+The completion-removal case first fails a CPU wait, then reports removal from
+CPU completion signaling; the held second queue must still wake.
+
+An intermediate refactor misplaced ordinary failure reporting inside the
+removal block and failed all3 compiler/DDI fixtures. Repaired the block
+structure without weakening error or completion expectations. Rebuilt
+compiler/DDI3/3, callbacks65/65 and native216/216 pass. Full check-feme passes
+4443 with15 skipped/10 unsupported in225.46 seconds; full native/coexistence
+passes5129/5129 in341.80 seconds. Both broad phases confirm the FeMe CPU Vulkan
+Device/vendor0x10000. Profile83 audits5093 unique registered OS gates and21
+existing unique native fixture sources, with5129 total native tests.
+
+The preceding notes HEAD2851f04cc308b2c53789e94d53b64779de5cd84b was rebuilt
+main-first, then packaged. Anchored exact source provenance and matching SHA256
+76522382DA9A7B5276251349D0F5D3F9A0EC98F7AC59748ECB79BB4EC4C2123F
+pass, followed by216/216 repeated affected controls in5.07 seconds. Refresh
+the main compiler, then the native package after this separate EOF-only notes
+commit; compare hashes, require anchored exact final HEAD provenance and
+repeat affected queue/command controls.
+
+W2 remains open. This covers queue-observed removal propagation/readiness
+wakeups, not every removal source, in-dispatch cancellation, residency/shared/
+reserved resources or DRED. Pending shader materialization/dynamic accesses
+and ordinary state history/promotion/decay remain. Precise shader checks need
+an explicit execution-time error path, not eager rejection of all bindings or
+zero-result success fallbacks; metadata-only dimensions and inactive/OOB lanes
+must not consume pending data. Continue general roots/unbounded declarations,
+optional/depth/stencil/plane/MSAA views, sampling and atomic payload/query/
+indirect acceptance. Existing KMD, bridge10/artifact15, product FL null and
+Vulkan advertisements are unchanged. CTS is absent; no vendor implementation
+copying, driver/system DLL/registry/signing changes or milestone/conformance
+closure occurred.
