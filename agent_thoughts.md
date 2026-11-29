@@ -139071,3 +139071,41 @@ full state/promotion/decay/split validation, indirect/removal and other query
 contracts remain. Continue implementation rather than treating this bounded
 slice as W2 completion. No vendor implementation, system DLL, KMD, Vulkan
 advertisement, CTS or unrelated process changes were made.
+
+# W2 native comparison sampler functions and filters
+
+Comparison samplers were admitted by the bridge and native root validation,
+but the existing Windows sampler fixtures only executed ordinary SampleLevel.
+The new original-DXIL R32_FLOAT 2D-array fixture reuses existing comparison
+raising/lowering/runtime helpers and proves SampleCmpLevelZero with all eight
+comparison functions, point/linear filters, live tables and static samplers.
+Mixed less-equal/greater controls preserve divergent sampler identities.
+
+The independent oracle compares exact depths first, then applies fixed quarter
+weights from the selected coordinates. Equality and unequal references expose
+incorrect comparison order or comparison-after-filtering; raw integer-scaled
+fractions preserve exact comparison without tolerance. Border/clamp and null
+images, including ALWAYS, match stock WARP. Scalar FP32 storage is packed
+directly; the ordinary sampler fixture's float4 numeric conversion must not
+reinterpret already packed scalar bits as numbers. All upload/output guards,
+fresh replay seeds, selected mip/layers, post-record copies and held lifetime
+are checked.
+
+Validation passes72/72 comparison controls, the sampler compiler fixture's six
+original-DXIL variants, full FeMe4438 with15 skipped/10 unsupported and the
+native/coexistence785/785 matrix, with FeMe CPU Vulkan Device/vendor0x10000
+confirmed. Profile49 verifies749 unique registered required OS gates and20
+native fixtures; bridge9/artifact14 and product FL null are unchanged.
+Implementation/docs commit:cf75226bcfba. Formatting returns1 when changes
+are successfully applied; inspect/restage/rerun rather than skipping the build,
+as now recorded in feme/.instructions.md.
+
+W2 is not complete. Continue remaining sampling dimensions/operations/formats,
+general/unbounded binding and volatility, atomic matrices, reserved/shared
+resources/residency, complete barriers/state/promotion/decay, indirect/removal
+and queries. The published SDK0022 ranged barrier carries a resource,
+subresource and byte range with aliasing/atomic-copy flags, not transition
+states; finite-range implementation must validate the correct contract rather
+than treating it as another ordinary transition. No vendor implementation,
+KMD, system driver, Vulkan advertisement, CTS or unrelated process changes.
+Refresh and verify the main/package compiler at the final thoughts revision.
