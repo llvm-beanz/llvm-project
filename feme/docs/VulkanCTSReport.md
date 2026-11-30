@@ -116,6 +116,78 @@ FeMe ICD. Profile97 retains binding tier1/product FL null and default Vulkan
 behavior. Non-null runtime image inputs, broader volatility, public higher-tier
 acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
+## Repair of the run-aoxjq2lj failures
+
+The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
+17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
+problem cases exactly. After the repairs below, **139 cases pass**:
+67 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+This is a rerun of the reported problems, not another full CTS run.
+
+| Repaired family | Passing formerly broken cases |
+| --- | ---: |
+| SPIR-V null constants, struct pointer arithmetic, typed memory copies and workgroup pointer comparisons | 53 |
+| Dynamic varying-array writes (previously SIGSEGV) | 12 |
+| Fractional-odd inner-triangle invariance | 2 |
+| CTS mesh interface host std430 layout | 58 |
+| CTS signed packed-image shader bias/clamping | 14 |
+
+MLIR now lowers typed `spirv::NullAttr` to LLVM zero initializers; FeMe's
+aggregate patterns defer those constants instead of casting them to arrays.
+Nonzero struct `PtrAccessChain` indices use the existing physical member
+mapping, including padding. Typed load/store copies preserve separate source
+and target memory-access flags and remain visible to CPU resource lowering.
+Workgroup comparisons flatten uniform broadcasts as well as divergent pointers.
+
+Vertex output writes now guard address calculation and stores with each lane's
+mask. The old unconditional load/select/store dereferenced invalid addresses
+for inactive loop lanes. The fractional-odd factor-one epsilon case now retains
+boundary vertices, as permitted by the specification, instead of using the
+factor-three interior positions. This resolves the apparent conflict described
+in the historical L346 entry without changing the unsubdivided all-ones case:
+all 192 tessellation invariance and all 18 tesscoord cases pass.
+
+The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
+16-byte host vec3-array strides, signed integer bias before clamping, missing
+compute `in;` declarations, and avoiding extension-name requests for
+functionality already promoted to the requested core version. The postmortem
+source corrections expose compiler/runtime limitations; they do not make those
+experimental cases pass.
+The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
+and `475a9e91e` (postmortem sources).
+
+**Remaining: 92 Fail and one bounded timeout.**
+
+| Remaining family | Count | Blocker |
+| --- | ---: | --- |
+| GraphicsFuzz | 68 | Unsupported divergent/nested loop, reconvergence, discard or aggregate-store shapes |
+| SPIR-V graphics barriers | 3 | Tessellation-control barrier count/region restrictions |
+| Rasterization line continuity | 2 | Compute barrier helper has nonlinear control flow, not a line-coverage mismatch |
+| Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
+| Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
+| Experimental shader timeout | 16 | GLSL now compiles; nested barrier loops are rejected by CPU entry wrapping |
+| Experimental device loss | 1 timeout | An intentional infinite shader needs device-loss/watchdog support; killed at the 60-second runner limit |
+
+No capability or conformance advertisements were changed to suppress failures.
+The device-loss case timed out in both its initial and recovery attempts; it
+was not repeatedly relaunched. The final rerun of the other 231 cases reports
+139 Pass, 92 Fail, zero InternalError and zero Unrun.
+
+Validation used cached, assertions-enabled, PCH-free builds and explicitly
+confirmed the FeMe CPU Vulkan ICD. Final `ninja -C build-rel -j 6 check-feme`
+passes 4,462 checks with 28 unsupported. The isolated upstream MLIR regression
+passes. Broader CTS checks pass all 160 supported mesh in/out cases
+(400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
+cases, 18 tesscoord cases and 90 supported 2D image-store formats
+(65 NotSupported). One intervening full-suite run hit a
+`differential-harness.test` seed-2454 reference mismatch; the isolated test and
+subsequent full-suite confirmation passed without source changes.
+
+Artifacts, baseline, final reports and compiler/debugger diagnostics are under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/`.
+`before/report.txt` records the baseline, `final/report.txt` the final 231-case
+rerun, and `after/logs/initial-00215.log` the bounded device-loss timeout.
+
 ## Executed-descriptor validation prerequisite, not CTS
 
 Artifact20 adds optional active-lane cooperative compute descriptor validation,
