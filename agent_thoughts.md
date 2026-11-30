@@ -140822,3 +140822,51 @@ reserved/DRED acceptance. General loop/barrier shapes and the isolated stock
 maximum-stride ARM64 reference JIT defect remain open. W2 is not closed and CTS
 remains absent. No vendor implementation copying, system driver/DLL/registry/
 signing changes, push or product/conformance closure occurred.
+
+# W2 checked runtime-backed bound-range materialization
+
+Implemented the host-materialization prerequisite for genuine variable shader
+bindings rather than allowing a UINT32_MAX declaration to reserve an enormous
+finite prefix. Multiple reflected unbounded buffer, image and sampler ranges
+now append exactly their matched runtime descriptor extents after finite and
+native-dynamic slots. Namespace qualification and reflection order determine
+identity; binding-list order does not. Missing variable bindings consume no
+slots, finite padding stays null, and dynamic heap indices do not move.
+Prepared dispatch owns descriptor copies and the complete reflection-ordered
+physical range table when any variable range exists. Finite-only preparation
+does not allocate this table.
+
+The checked API validates every heap size, finite prefix extent, unbounded
+register extent, root-constant byte count and ambiguous variable binding before
+allocating descriptor heaps or copying inputs. It detects uint32, SIZE_MAX and
+combined-range overflow without dereferencing deliberately oversized ArrayRefs.
+JIT dispatch propagates checked errors instead of reaching cantFail; retained
+low-level APIs keep their documented contract-error behavior. Tests distinguish
+all three physical classes, multiple variable namespaces, empty bindings,
+runtime shrink/grow, independently owned descriptor snapshots and unchanged
+output after failed dispatch preparation.
+
+Focused29/29 passed. Full FeMe4453 with15 skipped/10 unsupported passed in
+234.07s; callbacks65/65 passed in10.89s; complete native/reference/coexistence
+5129/5129 passed in348.45s. Confirmed FeMe CPU Vulkan Device/vendor0x10000
+before each broad phase. Assertions, sccache and disabled PCH were verified.
+Changed-line LLVM formatting and whitespace checks passed; unrelated whole-file
+formatting was removed. Profile91 audits5093 unique registered OS gates,21
+existing native fixture sources and5129 registrations, preserving required
+placement/residency callbacks, bridge14/artifact18 and product FL null.
+Implementation is committed as769d345a2e4c.
+
+This does not yet enable unbounded shader admission or execution: normalization
+still rejects those declarations and the range table is not in an entry ABI.
+Next connect opt-in compiler index resolution and bounded runtime table access,
+then capture actual live root-heap extents and execution-time descriptors in the
+owned and borrowed native paths. Remove fixed native binding storage limits
+without guessing extents, validate all classes and update advertisements only
+after real acceptance. Rebuild main first/package second at this notes HEAD,
+check exact provenance/matching compiler hashes and repeat affected controls.
+W2 and the remaining format/view/sampling/atomic/query/queue/state/removal/
+residency/shared/reserved/DRED acceptance remain open; the isolated stock
+maximum-stride ARM64 reference JIT defect remains blocked and CTS absent.
+Stock WARP KMD ABI, default Vulkan behavior/advertisements and system state are
+unchanged. No vendor source copying, driver installation, registry/signing/
+reboot changes, push or false roadmap closure occurred.
