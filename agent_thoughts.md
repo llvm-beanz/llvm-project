@@ -140656,3 +140656,41 @@ sampling, atomic/counter payloads and query/queue/indirect acceptance. W2
 remains open; the stock maximum-stride ARM64 reference JIT crash is isolated,
 not fixed. No vendor implementation copying, system driver/DLL/registry/signing
 changes, push or conformance closure occurred.
+
+# W2 callback-observed device removal retention
+
+Returned allocation/residency/context/fence HRESULTs could report removal to
+the runtime without retaining it for owned queue workers. Centralized the
+existing first-cause/event logic and applied it to supported callback results
+and device-error reporting. No queue is needed to retain removal; wake failures
+remain separately observable. Cleanup retains a later removal even when an
+earlier ordinary error takes operation-level precedence.
+
+Existing owned fixtures exercise all four removal causes through allocation,
+lock, unlock, deallocation, make-resident and evict, shared-event waiters,
+ordinary errors, first-cause retention, wake failure and balanced cleanup retry.
+The real held-queue fixture adds returned context-creation removal and bounded
+teardown. Repeated testing exposed a race in checking runtime notification
+before the worker reported its already claimed failure. Checking notification
+after worker join preserves the intended asynchronous contract; twenty
+synchronized DXBC DDI repeats pass.
+
+Compiler controls12/12 passed in34.42s, final affected3/3 in5.73s, callbacks65/65
+in10.64s, full FeMe4443 with15 skipped/10 unsupported in293.84s, and full
+native/coexistence5129/5129 in379.81s. Both broad phases confirmed the FeMe
+Vulkan ICD. Profile88 audits5093 unique registered OS gates,21 existing source
+fixtures and5129 registrations, with placement and residency callback gates.
+The first audit used repository-relative rather than FeMe-test-relative input
+paths; correcting the audit base verified every existing source without
+relaxing gate/count/path checks. Bridge13/artifact17, WARP KMD, product FL null
+and Vulkan behavior/advertisements remain unchanged. Implementation commit:
+b3ee1fc863f3. Rebuild main first, then package, and verify final source provenance
+and affected controls after this separate notes commit.
+
+W2 remains open. Continue genuine runtime-backed unbounded root execution,
+remaining formats/planes/MSAA/sampling, atomic/counter and query/queue/indirect
+acceptance, other removal sources and complete residency/shared/reserved/DRED.
+Resource-free/nonterminating workgroup preemption remains unsupported, CTS is
+absent, and the isolated stock maximum-stride ARM64 reference JIT crash is not
+fixed. No reference implementation copying, system driver/DLL/registry/signing
+changes, push or conformance closure occurred.
