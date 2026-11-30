@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v97
+implementation log and v98
 inventory.
 
 The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
@@ -2076,8 +2076,17 @@ suppresses later work while preserving completed wave writes.
 Native original-DXIL controls execute all-class arrays beside a real owned UAV
 output, including a second zero/nonzero runtime buffer range, partial waves,
 full allocation guards, live post-record descriptor changes, source-root destruction,
-pool reset and balanced allocation/context/fence teardown. Non-null image inputs,
-complete root/volatility and higher-tier public binding acceptance remain open;
+pool reset and balanced allocation/context/fence teardown. The native DDI
+allocation fixture also executes non-null raw buffer inputs and R32_FLOAT2D
+images with two mips. Five lanes select distinct buffer views, point/linear
+samplers and live mip views; valid post-record buffer/image/sampler replacement
+changes the expected output. Read-only input contents and both full64KiB
+allocations remain unchanged, including padding. All three resources share a
+device owner but use distinct callback allocations and balanced teardown.
+Invalid-class/kind and second-wave failure cases retain these real inputs.
+This is scoped native DDI evidence, not public higher-tier admission or a
+complete runtime format/dimension/volatility matrix. Complete root/volatility
+and higher-tier public binding acceptance remain open;
 artifact20, binding tier1 and WARP KMD ABI are unchanged. Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Non-null owned WARP runtime inputs, not CTS
+
+Profile98 repeats runtime heap controls with actual raw buffers and two-mip
+R32_FLOAT2D images. Live buffer/image/sampler replacement, point/linear
+sampling, partial failure and all three allocation guards pass; inputs remain
+unchanged and shared-owner lifetime balances. Full FeMe4462 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Bridge17/artifact20, stock WARP KMD, binding
+tier1, product FL null and Vulkan advertisements are unchanged. This is scoped
+native DDI evidence; complete runtime format/dimension/volatility, public
+higher-tier admission and W2 remain open. No CTS run is claimed.
+
 ## Owned WARP runtime heap extents, not CTS
 
 Bridge17 connects live owned unbounded extents and accessed-descriptor

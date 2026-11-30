@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Non-null owned runtime inputs and live rebinding
+
+The original-DXIL native runtime fixture now repeats all six null-input
+variants with actual raw buffer and two-mip R32_FLOAT2D resources.
+Distinct callback allocation handles share one device owner; scoped callback
+installation/restoration supports their creation and destruction without
+changing ordinary fixture behavior. Five lanes select different buffer views,
+point/linear samplers and selected mips. Valid post-record buffer, image and
+sampler replacement changes actual output, proving live resolution rather than
+record-time descriptor snapshots. Active class/kind rejection, empty extents
+and preserved first-wave output are repeated with these real inputs.
+All three64KiB allocation guards are checked; both input allocations remain
+byte-for-byte unchanged, including unused texels, mips and padding.
+Each allocation locks/unlocks/deallocates exactly once and shared-owner
+resource/heap/context/fence counts balance.
+
+The initial focused image/runtime fixture passes in39.15 seconds; the final
+live-rebinding extension passes in the full assertions-enabled FeMe suite:
+**4462** passed / **15** skipped / **10** unsupported in669.71 seconds.
+Strict MSVC callbacks **65/65** pass in11.28 seconds and full native/reference/
+coexistence **5129/5129** in1038.08 seconds, with confirmed FeMe ICD before
+both broad phases. Profile98 audits5093 unique required OS gates/5129 native
+registrations and retains required placement/residency callbacks.
+Bridge17/artifact20, stock WARP KMD ABI, binding tier1, Vulkan advertisements
+and product FL null are unchanged. This is scoped native DDI allocation
+evidence, not public higher-tier admission or complete runtime format/dimension/
+volatility/resource-lifetime coverage; W2 and CTS remain open.
+
 #### Live owned unbounded heap extents
 
 Bridge17 retains original shader heap class, buffer view kind and structured

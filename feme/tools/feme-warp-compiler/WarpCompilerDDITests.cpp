@@ -666,13 +666,12 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
 }
 } // namespace
 
-static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
-                                    D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
-                                    D3D12DDI_HROOTSIGNATURE Root,
-                                    D3D12DDI_HPIPELINESTATE Pipeline,
-                                    bool RuntimeExtents, bool DestroyRoot,
-                                    UINT InvalidClass,
-                                    D3D12DDI_HRESOURCE OutputResource) {
+static bool testWideBindingCommands(
+    D3D12DDI_HDEVICE Device, D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+    D3D12DDI_HROOTSIGNATURE Root, D3D12DDI_HPIPELINESTATE Pipeline,
+    bool RuntimeExtents, bool DestroyRoot, UINT InvalidClass,
+    D3D12DDI_HRESOURCE OutputResource, D3D12DDI_HRESOURCE BufferInput,
+    D3D12DDI_HRESOURCE ImageInput) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -696,18 +695,23 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   auto GPU = Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Heap);
   UINT Stride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Buffer{};
+  Buffer.hDrvResource = BufferInput;
   Buffer.ResourceDimension = D3D12DDI_RD_BUFFER;
   Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
   Buffer.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   Buffer.Buffer.NumElements = 1;
   Buffer.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Image{};
+  Image.hDrvResource = ImageInput;
   Image.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
   Image.Format = DXGI_FORMAT_R32_FLOAT;
   Image.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   Image.Tex2D.MipLevels = Image.Tex2D.ArraySize = 1;
   LastError = S_OK;
   for (UINT I = 0; I < 300; ++I) {
+    Buffer.Buffer.FirstElement = BufferInput.pDrvPrivate ? 4 + I : 0;
+    Image.Tex2D.MostDetailedMip =
+        ImageInput.pDrvPrivate && I != 299 ? (I / 86) & 1 : 0;
     Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + I * Stride});
     Core.pfnCreateShaderResourceView(Device, &Image,
                                      {CPU.ptr + (300 + I) * Stride});
@@ -720,8 +724,10 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   Output.Buffer.FirstElement = OutputResource.pDrvPrivate ? 2 : 0;
   Output.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_RAW;
   Core.pfnCreateUnorderedAccessView(Device, &Output, {CPU.ptr + 600 * Stride});
-  if (RuntimeExtents)
+  if (RuntimeExtents) {
+    Buffer.Buffer.FirstElement = BufferInput.pDrvPrivate ? 304 : 0;
     Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + 602 * Stride});
+  }
   bool Good = LastError == S_OK;
   if (!Good)
     std::fprintf(stderr, "Wide buffer/image descriptors failed: 0x%08lx\n",
@@ -747,9 +753,13 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_ALWAYS;
   Sampler.MaxLOD = std::numeric_limits<float>::max();
   D3D12DDIARG_CREATE_SAMPLER SamplerArgs{&Sampler};
-  for (UINT I = 0; I < 300; ++I)
+  for (UINT I = 0; I < 300; ++I) {
+    Sampler.Filter = ImageInput.pDrvPrivate && I == 299
+                         ? D3D12DDI_FILTER_MIN_MAG_MIP_LINEAR
+                         : D3D12DDI_FILTER_MIN_MAG_MIP_POINT;
     Core.pfnCreateSampler(Device, &SamplerArgs,
                           {SamplerCPU.ptr + I * SamplerStride});
+  }
   if (LastError != S_OK)
     std::fprintf(stderr, "Wide sampler descriptors failed: 0x%08lx\n",
                  LastError.load());
@@ -811,6 +821,18 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   }
   Lists.pfnDispatch(List, 1, 1, 1);
   CheckError("dispatch");
+  if (BufferInput.pDrvPrivate && InvalidClass == UINT_MAX) {
+    auto Rebound = Buffer;
+    Rebound.Buffer.FirstElement = 21;
+    Core.pfnCreateShaderResourceView(Device, &Rebound,
+                                     {CPU.ptr + 258 * Stride});
+    auto ReboundImage = Image;
+    ReboundImage.Tex2D.MostDetailedMip = 0;
+    Core.pfnCreateShaderResourceView(Device, &ReboundImage,
+                                     {CPU.ptr + (300 + 86) * Stride});
+    Core.pfnCreateSampler(Device, &SamplerArgs,
+                          {SamplerCPU.ptr + 172 * SamplerStride});
+  }
   if (InvalidClass == 0)
     Core.pfnCreateShaderResourceView(Device, &Image, {CPU.ptr + 258 * Stride});
   if (InvalidClass == 1)
@@ -872,7 +894,8 @@ static bool testWarpCompilerRootDDIs(
     const std::vector<std::uint32_t> &Tokens, UINT RangeCount,
     bool Wide = false, bool ManyRanges = false, UINT InvalidClass = UINT_MAX,
     feme::probe::WarpDeviceState *ExternalOwner = nullptr,
-    D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false) {
+    D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false,
+    D3D12DDI_HRESOURCE BufferInput = {}, D3D12DDI_HRESOURCE ImageInput = {}) {
   feme::probe::WarpDeviceState LocalOwner;
   auto &Owner = ExternalOwner ? *ExternalOwner : LocalOwner;
   struct RestoreCallbacks {
@@ -1029,9 +1052,10 @@ static bool testWarpCompilerRootDDIs(
     Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
            S_OK;
   if (Good && Wide)
-    Good = testWideBindingCommands(
-        Device, Core, Root, Pipeline, RangeCount == UINT_MAX,
-        ManyRanges || ExternalOwner, InvalidClass, OutputResource);
+    Good = testWideBindingCommands(Device, Core, Root, Pipeline,
+                                   RangeCount == UINT_MAX,
+                                   ManyRanges || ExternalOwner, InvalidClass,
+                                   OutputResource, BufferInput, ImageInput);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
@@ -1100,7 +1124,9 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        feme::probe::WarpDeviceState &Owner,
                                        D3D12DDI_HRESOURCE Output,
-                                       UINT InvalidClass, bool EmptySentinel) {
+                                       UINT InvalidClass, bool EmptySentinel,
+                                       D3D12DDI_HRESOURCE BufferInput,
+                                       D3D12DDI_HRESOURCE ImageInput) {
   if (LiveFences || LiveContexts)
     return false;
   NextFence = 0;
@@ -1108,7 +1134,8 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
     Value = 0;
   LastError = S_OK;
   return testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, InvalidClass,
-                                  &Owner, Output, EmptySentinel);
+                                  &Owner, Output, EmptySentinel, BufferInput,
+                                  ImageInput);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

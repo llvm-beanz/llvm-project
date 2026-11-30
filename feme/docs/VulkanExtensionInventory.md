@@ -1,5 +1,14 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Profile98 executes non-null raw buffer and two-mip R32_FLOAT2D runtime inputs
+through the native DDI allocation fixture. Live all-class rebinding,
+point/linear sampling, partial failure, unchanged inputs and full allocation
+guards pass. Full FeMe4462 (15 skipped,10 unsupported), callbacks65/65 and
+native/reference/coexistence5129/5129 pass with confirmed FeMe ICD.
+Bridge17/artifact20, stock WARP KMD, binding tier1/product FL null and Vulkan
+extension advertisements remain unchanged. Complete runtime format/dimension/
+volatility, public higher-tier admission and W2 stay open; CTS absent.
+
 Profile97/bridge17 connects owned runtime heap extents and accessed native
 descriptor classification, retaining artifact20 and stock WARP KMD ABI.
 Mixed dormant slots, active class/kind rejection, zero extents, real UAV output,

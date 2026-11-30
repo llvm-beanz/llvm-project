@@ -37,6 +37,7 @@ struct ErrorState {
   UINT EvictCalls = 0;
   void *Memory = nullptr;
   HANDLE Resource = nullptr;
+  D3DKMT_HANDLE AllocationHandle = 42;
   HRESULT AllocateResult = S_OK;
   HRESULT LockResult = S_OK;
   HRESULT UnlockResult = S_OK;
@@ -89,14 +90,14 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
   if (!State->Memory)
     return HRESULT_FROM_WIN32(GetLastError());
   State->Resource = Args->hResource;
-  Args->pAllocationInfo->hAllocation = 42;
+  Args->pAllocationInfo->hAllocation = State->AllocationHandle;
   return S_OK;
 }
 
 HRESULT APIENTRY lock(HANDLE Device, D3DDDICB_LOCK *Args) {
   auto *State = static_cast<ErrorState *>(Device);
   ++State->Locks;
-  if (!Args || Args->hAllocation != 42 || !State->Memory) {
+  if (!Args || Args->hAllocation != State->AllocationHandle || !State->Memory) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
@@ -110,7 +111,7 @@ HRESULT APIENTRY unlock(HANDLE Device, const D3DDDICB_UNLOCK *Args) {
   auto *State = static_cast<ErrorState *>(Device);
   ++State->Unlocks;
   if (!Args || Args->NumAllocations != 1 || !Args->phAllocations ||
-      Args->phAllocations[0] != 42) {
+      Args->phAllocations[0] != State->AllocationHandle) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
@@ -126,7 +127,8 @@ HRESULT APIENTRY deallocate(D3D12DDI_HRTDEVICE Device,
       (State->Resource ? Args->hResource != State->Resource ||
                              Args->NumAllocations || Args->HandleList
                        : Args->hResource || Args->NumAllocations != 1 ||
-                             !Args->HandleList || Args->HandleList[0] != 42)) {
+                             !Args->HandleList ||
+                             Args->HandleList[0] != State->AllocationHandle)) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
@@ -146,7 +148,7 @@ HRESULT APIENTRY makeResident(D3D12DDI_HRTDEVICE Device,
   ++State->ResidentCalls;
   if (!Args || Queue.handle != State || Args->hPagingQueue ||
       Args->NumAllocations != 1 || !Args->AllocationList ||
-      Args->AllocationList[0] != 42) {
+      Args->AllocationList[0] != State->AllocationHandle) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
@@ -159,7 +161,7 @@ HRESULT APIENTRY evict(D3D12DDI_HRTDEVICE Device, const D3DDDICB_EVICT *Args) {
   auto *State = static_cast<ErrorState *>(Device.handle);
   ++State->EvictCalls;
   if (!Args || Args->NumAllocations != 1 || !Args->AllocationList ||
-      Args->AllocationList[0] != 42) {
+      Args->AllocationList[0] != State->AllocationHandle) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
@@ -179,6 +181,30 @@ struct Fixture {
   D3D12DDI_HRESOURCE Resource{};
   D3D12DDI_HRTRESOURCE RuntimeResource{};
   bool Created = false;
+
+  struct CallbackScope {
+    feme::probe::WarpDeviceState &Owner;
+    const D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 *UM;
+    const D3DDDI_DEVICECALLBACKS *KT;
+    HANDLE RT;
+
+    CallbackScope(Fixture &F)
+        : Owner(*static_cast<feme::probe::WarpDeviceState *>(
+              F.Device.pDrvPrivate)),
+          UM(Owner.UMCallbacks), KT(Owner.KTCallbacks), RT(Owner.RTDevice) {
+      if (&Owner != &F.State) {
+        Owner.UMCallbacks = &F.Callbacks;
+        Owner.KTCallbacks = &F.KTCallbacks;
+        Owner.RTDevice = &F.Errors;
+      }
+    }
+
+    ~CallbackScope() {
+      Owner.UMCallbacks = UM;
+      Owner.KTCallbacks = KT;
+      Owner.RTDevice = RT;
+    }
+  };
 
   Fixture() {
     Callbacks.pfnSetErrorCb = setError;
@@ -225,7 +251,10 @@ struct Fixture {
       HeapFree(GetProcessHeap(), 0, Heap.pDrvPrivate);
   }
 
-  HRESULT create() {
+  HRESULT create(feme::probe::WarpDeviceState *SharedOwner = nullptr) {
+    if (SharedOwner)
+      Device.pDrvPrivate = SharedOwner;
+    CallbackScope Scope(*this);
     HRESULT Result =
         Table.pfnCreateHeapAndResource(Device, &HeapArgs, Heap, RuntimeResource,
                                        &ResourceArgs, nullptr, {}, Resource);
@@ -234,6 +263,7 @@ struct Fixture {
   }
 
   void destroy() {
+    CallbackScope Scope(*this);
     Table.pfnDestroyHeapAndResource(Device, Heap, Resource);
     Created = false;
   }
@@ -1671,13 +1701,17 @@ bool testWarpTextureStateHistory() {
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        feme::probe::WarpDeviceState &Owner,
                                        D3D12DDI_HRESOURCE Output,
-                                       UINT InvalidClass, bool EmptySentinel);
+                                       UINT InvalidClass, bool EmptySentinel,
+                                       D3D12DDI_HRESOURCE BufferInput,
+                                       D3D12DDI_HRESOURCE ImageInput);
 
 bool testWarpHeapRuntimeBindingOutput(
     const std::vector<std::uint32_t> &Tokens) {
   bool Valid = true;
-  for (UINT Case = 0; Case != 6; ++Case) {
-    UINT Class = Case < 4 ? Case : UINT_MAX;
+  for (UINT Case = 0; Case != 12; ++Case) {
+    bool Inputs = Case >= 6;
+    UINT Variant = Case % 6;
+    UINT Class = Variant < 4 ? Variant : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;
     F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
@@ -1686,8 +1720,57 @@ bool testWarpHeapRuntimeBindingOutput(
     auto *Words = static_cast<UINT *>(F.Errors.Memory);
     UINT Count = F.Errors.ExpectedSize / sizeof(UINT);
     std::fill_n(Words, Count, 0x5a5a5a5a);
-    Valid &= testWarpCompilerRuntimeOutputDDIs(Tokens, F.State, F.Resource,
-                                               Class, Case == 5);
+    Fixture Buffer, Image;
+    std::vector<unsigned char> BufferBefore, ImageBefore;
+    if (Inputs) {
+      Buffer.Errors.AllocationHandle = 43;
+      Buffer.ResourceArgs.Width = 305 * sizeof(UINT);
+      Buffer.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+      Image.Errors.AllocationHandle = 44;
+      Image.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+      Image.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+      Image.ResourceArgs.Width = Image.ResourceArgs.Height = 2;
+      Image.ResourceArgs.MipLevels = 2;
+      Image.ResourceArgs.Format = DXGI_FORMAT_R32_FLOAT;
+      Image.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+      Image.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+      Image.Errors.ExpectedHeight = Image.Errors.ExpectedMipLevels = 2;
+      if (!check(Buffer.create(&F.State) == S_OK &&
+                     Image.create(&F.State) == S_OK,
+                 "create owned runtime buffer/image inputs"))
+        return false;
+      std::memset(Buffer.Errors.Memory, 0x5a, Buffer.Errors.ExpectedSize);
+      std::memset(Image.Errors.Memory, 0x5a, Image.Errors.ExpectedSize);
+      auto *Raw = static_cast<UINT *>(Buffer.Errors.Memory);
+      for (UINT I = 0; I != 301; ++I)
+        Raw[4 + I] = 1000 + I;
+      feme::probe::WarpBufferAccess Access(&F.State);
+      for (UINT Mip = 0; Mip != 2; ++Mip) {
+        D3D12DDI_SUBRESOURCE_INFO Info{};
+        if (!check(Access.subresource(Image.Resource, Mip, Info) == S_OK,
+                   "prepare runtime image input layout"))
+          return false;
+        auto *Data = static_cast<unsigned char *>(Image.Errors.Memory);
+        for (UINT Y = 0; Y != (Mip ? 1u : 2u); ++Y)
+          for (UINT X = 0; X != (Mip ? 1u : 2u); ++X) {
+            float Value = Mip ? 11.0f : 1.0f + 2.0f * (Y * 2 + X);
+            std::memcpy(Data + Info.Offset + Y * Info.RowStride +
+                            X * sizeof(float),
+                        &Value, sizeof(Value));
+          }
+      }
+      auto Snapshot = [](Fixture &Input) {
+        auto *Data = static_cast<unsigned char *>(Input.Errors.Memory);
+        return std::vector<unsigned char>(Data,
+                                          Data + Input.Errors.ExpectedSize);
+      };
+      BufferBefore = Snapshot(Buffer);
+      ImageBefore = Snapshot(Image);
+    }
+    Valid &= testWarpCompilerRuntimeOutputDDIs(
+        Tokens, F.State, F.Resource, Class, Variant == 5,
+        Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
+        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{});
     UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
     for (UINT I = 0; I != Count; ++I) {
       UINT Expected = 0x5a5a5a5a;
@@ -1697,8 +1780,36 @@ bool testWarpHeapRuntimeBindingOutput(
         Expected = Component == 3   ? Lane
                    : Component == 2 ? Lane == 4 ? 299 : Lane * 86
                                     : 0;
+        if (Inputs && Component == 0)
+          Expected = 1000 + (Lane == 4 ? 299 : Lane * 86) +
+                     (!Lane && Variant != 5 ? 1300 : 0);
+        if (Inputs && Class == UINT_MAX && Component == 0 && Lane == 3)
+          Expected = 1017;
+        if (Inputs && Component == 1) {
+          float Value = Lane == 4 ? 4.0f : Lane & 1 ? 11.0f : 7.0f;
+          if (Class == UINT_MAX && Lane == 1)
+            Value = 7.0f;
+          if (Class == UINT_MAX && Lane == 2)
+            Value = 4.0f;
+          std::memcpy(&Expected, &Value, sizeof(Value));
+        }
       }
       Valid &= Words[I] == Expected;
+    }
+    if (Inputs) {
+      Valid &= check(std::memcmp(Buffer.Errors.Memory, BufferBefore.data(),
+                                 BufferBefore.size()) == 0 &&
+                         std::memcmp(Image.Errors.Memory, ImageBefore.data(),
+                                     ImageBefore.size()) == 0,
+                     "runtime input contents and allocation guards remain");
+      Buffer.destroy();
+      Image.destroy();
+      for (auto *Input : {&Buffer, &Image})
+        Valid &= check(
+            Input->Errors.ValidCallbacks && Input->Errors.Allocations == 1 &&
+                Input->Errors.Locks == 1 && Input->Errors.Unlocks == 1 &&
+                Input->Errors.Deallocations == 1,
+            "runtime input allocations have balanced lifetime");
     }
     F.destroy();
     Valid &= check(F.Errors.ValidCallbacks && F.Errors.Allocations == 1 &&

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v97 inventory
+The generated v98 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -270,7 +270,10 @@ executed invalid slots fail through the cooperative callback while dormant
 mixed/uninitialized slots remain legal. Native original-DXIL controls prove
 owned UAV output, zero extents, full allocation guards, live descriptor changes,
 source-root destruction, pool reset, partial failure and balanced lifetime.
-Remaining: non-null image inputs and the full volatility/resource-lifetime and
+The native DDI allocation fixture additionally proves non-null raw buffers and
+two-mip R32_FLOAT2D inputs, point/linear sampling, valid live all-class
+descriptor replacement, unchanged input allocations and partial failure.
+Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.
 
