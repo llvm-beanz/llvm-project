@@ -140870,3 +140870,54 @@ maximum-stride ARM64 reference JIT defect remains blocked and CTS absent.
 Stock WARP KMD ABI, default Vulkan behavior/advertisements and system state are
 unchanged. No vendor source copying, driver installation, registry/signing/
 reboot changes, push or false roadmap closure occurred.
+
+# W2 opt-in runtime-backed compute binding indices
+
+Implemented and committed95da5e5bb44d the compiler/runtime half of variable
+binding lookup. Explicit non-reference compute modules enabling
+feme.cpu.unbounded_bindings resolve zero/UINT32_MAX declarations through a
+reflection-ordered physical range table instead of reserving guessed slots.
+Finite prefixes and native-dynamic indices are unchanged. SIMDize checks
+table pointer/count, range extent and index addition for each lane; consumer
+chains remain divergent even with uniform source indices. PreparedDispatch
+owns the table and synchronous invocation borrows its pointer/count.
+Artifact19 consumes two reserved compute slots with unchanged byte size and
+preceding offsets; bridge14 and the stock WARP KMD ABI remain unchanged.
+Compiled ABI assertions compared the legacy artifact18 layout and reserved
+slot positions. Reference/noncompute/invalid opt-ins, missing tables and
+reserved marker aliases are rejected explicitly, without unsafe function casts.
+
+Focused CPU32/32 and normalization15/15 passed. Full FeMe4457 passed with15
+skipped/10 unsupported in187.59s; callbacks65/65 in10.68s and full
+native/reference/coexistence5129/5129 in315.81s passed. Confirmed FeMe CPU
+Vulkan Device/vendor0x10000 before broad phases. A preceding full repeat had
+one seed325 differential-harness mismatch (4456 passed,1 failed); its isolated
+test and the full repeat passed without further code changes. Record this
+transient honestly, not as a demonstrated fix. Assertions/sccache/noPCH and
+changed-line LLVM formatting/whitespace were checked. Profile92 audits5093
+unique registered OS gates,5129 registrations,21 existing native sources and
+required placement/residency callbacks, with bridge14/artifact19 and product
+FL null. Audit registration names include a .test suffix; normalize that
+suffix before comparing inventory gate identifiers.
+
+Buffer tests exercise multiple divergent ranges beside finite/native-dynamic
+bindings, rebinding and output guards. Image/sampler tests use supported
+explicit LOD and real mip layout/count rather than unsupported implicit
+compute sampling. The existing valid zero/default OOB sampler means nearest/
+repeat, so a valid image can return its nearest texel; only null/OOB images
+necessarily return zero. The corrected fixture distinguishes this default
+from the previously bound linear sampler without changing runtime behavior.
+
+Native WARP deliberately rejects an enabled source flag until live root-heap
+extent recording/resolution and owned/borrowed bridge preparation are wired.
+Next replace fixed256 native binding storage with owned fallible dynamic
+storage, derive real available table extents and preserve volatile descriptor
+resolution, retained resources and explicit failure reporting. Do not iterate
+UINT32_MAX, guess finite counts, enable the native flag prematurely or raise
+binding tier without acceptance. Rebuild main first/package second at the
+notes HEAD, verify exact source revision and matching hashes, then repeat
+affected CPU/normalization/compiler/native controls. W2 remains in progress;
+remaining format/view/sampling/atomic/query/queue/state/removal/residency/
+shared/reserved/DRED acceptance and the isolated stock maximum-stride ARM64
+reference JIT defect remain open; CTS absent. No system changes, vendor source
+copying, new driver, push or false W2 closure occurred.
