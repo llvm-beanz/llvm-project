@@ -140783,3 +140783,42 @@ other removal sources and full residency/shared/reserved/DRED. W2 is not closed.
 CTS remains absent and the stock maximum-stride ARM64 reference JIT defect is
 isolated, not fixed. No vendor implementation copying, system driver/DLL/registry/
 signing changes, push or product/conformance closure occurred.
+
+# W2 opt-in pure unconditional compute self-loops
+
+Committed 74dfb755d0dc after reproducing and fixing the pure unconditional
+self-loop L375 admission failure. Linearize's validation revisited the same
+loop as if a different divergent root had claimed it. Validation and mutation
+now stop at the same pure self-loop boundary, only for opt-in compute entry
+functions at a whole-function walk boundary. Default CPU/Vulkan, noncompute/
+helper and side-effectful/general no-exit admission is not broadened.
+EntryWrapper subsequently supplies the actual cooperative exit.
+
+A phase fixture checks opt-in preservation with no diagnostic, unchanged
+default/noncompute/side-effectful rejection and valid IR. A CompiledStage
+fixture cancels a literal self-loop with noreturn/memory(none), exercising the
+attribute-removal invariant. The existing original-DXIL fixture additionally
+executes a genuinely nonterminating loop with a runtime GroupID break condition
+and an observable recurrence; all four removal causes and positive status cancel
+without output or padding changes. DXC correctly rejected literal while(true)
+without a break. An empty runtime-conditioned loop did not provide a
+failure-sensitive oracle; the observable recurrence preserves the required
+execution. No disabled DXIL validation or stock WARP infinite dispatch was used.
+
+Phase1/1, CPU guards5/5 and compiler12/12 passed (compiler47.18s).
+Callbacks65/65 passed in10.77s. Full FeMe4449 with15 skipped/10 unsupported
+passed in225.98s; native/coexistence5129/5129 passed in331.42s, with FeMe ICD
+identity confirmed independently before both broad phases. LLVM formatting and
+staged whitespace checks passed. Profile91 audits5093 unique registered OS
+gates,21 existing native sources and5129 registrations, preserving required
+placement/residency callback gates, bridge14/artifact18, the stock WARP KMD ABI,
+default Vulkan behavior/advertisements and product FL null.
+
+Next rebuild main first and package second at this notes HEAD, verify exact
+source revision and matching compiler DLL SHA256, and repeat phase/CPU/compiler/
+native216 controls. Continue runtime-backed unbounded root/shader execution and
+remaining format/view/sampling/atomic/query/queue/state/removal/residency/shared/
+reserved/DRED acceptance. General loop/barrier shapes and the isolated stock
+maximum-stride ARM64 reference JIT defect remain open. W2 is not closed and CTS
+remains absent. No vendor implementation copying, system driver/DLL/registry/
+signing changes, push or product/conformance closure occurred.
