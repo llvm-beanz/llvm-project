@@ -1,5 +1,15 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Profile99 validates original-DXIL unbounded structured uint3 arrays,
+12-byte stride/nonzero element loads and accessed wrong-stride denial beside
+an independent raw sentinel. Null/non-null inputs, live rebinding, partial
+failure and complete allocation guards pass. Full FeMe4462 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Bridge17/artifact20, stock WARP KMD, binding
+tier1/product FL null and Vulkan extension advertisements remain unchanged.
+Complete runtime/type/counter/volatility/public acceptance and W2 remain open;
+CTS absent.
+
 Profile98 executes non-null raw buffer and two-mip R32_FLOAT2D runtime inputs
 through the native DDI allocation fixture. Live all-class rebinding,
 point/linear sampling, partial failure, unchanged inputs and full allocation

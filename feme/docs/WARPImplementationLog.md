@@ -840,6 +840,30 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Owned structured runtime arrays and accessed stride validation
+
+The original-DXIL runtime image fixture adds unbounded
+`StructuredBuffer<uint3>` arrays. Retained12-byte shader stride, two-element
+views and a nonzero element load execute through fourteen null/non-null native
+output variants. An independent raw sentinel uses the same backing allocation
+with its own raw descriptor kind. Existing mixed dormant slots, active all-class
+and kind rejection, valid live rebinding, heap-end zero extent, partial-wave
+completion, full64KiB allocation guards and balanced teardown remain covered.
+An otherwise valid structured descriptor with16-byte stride replaces an
+accessed slot after recording; execution returns E_INVALIDARG before reading
+it, without device removal or output writes. Null and non-null cases both pass.
+
+Focused original-DXIL image/runtime acceptance passes in74.84 seconds.
+Full assertions-enabled FeMe **4462** passed / **15** skipped /
+**10** unsupported in535.46 seconds, strict MSVC callbacks **65/65** in11.21
+seconds and full native/reference/coexistence **5129/5129** in303.12 seconds
+pass. Both broad phases confirm FeMe ICD identity. Profile99 audits5093
+unique required OS gates/5129 registrations and placement/residency callbacks.
+Changed-line LLVM formatting passes. Bridge17/artifact20, stock WARP KMD ABI,
+binding tier1, Vulkan advertisements and product FL null are unchanged.
+Complete structured/typed runtime format, counter, root/volatility and public
+higher-tier acceptance remain open, as do the other W2 contracts; CTS absent.
+
 #### Non-null owned runtime inputs and live rebinding
 
 The original-DXIL native runtime fixture now repeats all six null-input

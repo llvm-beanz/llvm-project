@@ -35,7 +35,8 @@ bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
                                   bool RuntimeExtents);
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     bool RuntimeExtents);
+                                     bool RuntimeExtents,
+                                     bool Structured = false);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 
@@ -745,6 +746,13 @@ int main(int Argc, char **Argv) {
     bool Good = testWarpCompilerWideBindings(Tokens, true) &&
                 testWarpCompilerWideBindingDDIs(Tokens, true);
     std::printf("explicit native runtime buffer/image/sampler extents %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 &&
+      std::strcmp(Argv[2], "--dxil-structured-runtime-extents") == 0) {
+    bool Good = testWarpCompilerWideBindingDDIs(Tokens, true, true);
+    std::printf("owned runtime structured buffer stride validation %s\n",
                 Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }

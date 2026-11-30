@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Owned structured WARP runtime arrays, not CTS
+
+Profile99 adds original-DXIL unbounded uint3 structured arrays with12-byte
+stride and nonzero element loads. Fourteen native null/non-null variants
+preserve live rebinding, the independent raw sentinel, zero extents, partial
+completion and full allocation guards; accessed16-byte-stride views fail.
+Full FeMe4462 (15 skipped,10 unsupported), callbacks65/65 and native/reference/
+coexistence5129/5129 pass with confirmed FeMe ICD. Bridge17/artifact20,
+stock WARP KMD, binding tier1, product FL null and Vulkan advertisements remain
+unchanged. Complete runtime/type/counter/volatility, public higher-tier and
+other W2 acceptance stay open; no CTS run is claimed.
+
 ## Non-null owned WARP runtime inputs, not CTS
 
 Profile98 repeats runtime heap controls with actual raw buffers and two-mip

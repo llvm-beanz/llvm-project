@@ -21,7 +21,8 @@
 #include <vector>
 
 bool testWarpHeapRangeBounds();
-bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens);
+bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
+                                      bool Structured);
 extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
@@ -671,7 +672,7 @@ static bool testWideBindingCommands(
     D3D12DDI_HROOTSIGNATURE Root, D3D12DDI_HPIPELINESTATE Pipeline,
     bool RuntimeExtents, bool DestroyRoot, UINT InvalidClass,
     D3D12DDI_HRESOURCE OutputResource, D3D12DDI_HRESOURCE BufferInput,
-    D3D12DDI_HRESOURCE ImageInput) {
+    D3D12DDI_HRESOURCE ImageInput, bool Structured) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -697,10 +698,12 @@ static bool testWideBindingCommands(
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Buffer{};
   Buffer.hDrvResource = BufferInput;
   Buffer.ResourceDimension = D3D12DDI_RD_BUFFER;
-  Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
+  Buffer.Format = Structured ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_R32_TYPELESS;
   Buffer.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  Buffer.Buffer.NumElements = 1;
-  Buffer.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
+  Buffer.Buffer.NumElements = Structured ? 2 : 1;
+  Buffer.Buffer.StructureByteStride = Structured ? 12 : 0;
+  if (!Structured)
+    Buffer.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Image{};
   Image.hDrvResource = ImageInput;
   Image.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
@@ -725,8 +728,15 @@ static bool testWideBindingCommands(
   Output.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_RAW;
   Core.pfnCreateUnorderedAccessView(Device, &Output, {CPU.ptr + 600 * Stride});
   if (RuntimeExtents) {
-    Buffer.Buffer.FirstElement = BufferInput.pDrvPrivate ? 304 : 0;
-    Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + 602 * Stride});
+    auto Sentinel = Buffer;
+    Sentinel.Format = DXGI_FORMAT_R32_TYPELESS;
+    Sentinel.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
+    Sentinel.Buffer.StructureByteStride = 0;
+    Sentinel.Buffer.NumElements = 1;
+    Sentinel.Buffer.FirstElement =
+        BufferInput.pDrvPrivate ? 304 * (Structured ? 3 : 1) : 0;
+    Core.pfnCreateShaderResourceView(Device, &Sentinel,
+                                     {CPU.ptr + 602 * Stride});
   }
   bool Good = LastError == S_OK;
   if (!Good)
@@ -842,9 +852,18 @@ static bool testWideBindingCommands(
     auto Typed = Buffer;
     Typed.Format = DXGI_FORMAT_R32_UINT;
     Typed.Buffer.Flags = {};
+    Typed.Buffer.StructureByteStride = 0;
     Core.pfnCreateShaderResourceView(Device, &Typed, {CPU.ptr + 258 * Stride});
   }
   CheckError("live descriptor update");
+  if (InvalidClass == 4) {
+    auto WrongStride = Buffer;
+    WrongStride.Buffer.FirstElement = 0;
+    WrongStride.Buffer.StructureByteStride = 16;
+    Core.pfnCreateShaderResourceView(Device, &WrongStride,
+                                     {CPU.ptr + 258 * Stride});
+    CheckError("live structured stride update");
+  }
   Lists.pfnCloseCommandList(List);
   CheckError("close");
   Good &= LastError == S_OK;
@@ -895,7 +914,8 @@ static bool testWarpCompilerRootDDIs(
     bool Wide = false, bool ManyRanges = false, UINT InvalidClass = UINT_MAX,
     feme::probe::WarpDeviceState *ExternalOwner = nullptr,
     D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false,
-    D3D12DDI_HRESOURCE BufferInput = {}, D3D12DDI_HRESOURCE ImageInput = {}) {
+    D3D12DDI_HRESOURCE BufferInput = {}, D3D12DDI_HRESOURCE ImageInput = {},
+    bool Structured = false) {
   feme::probe::WarpDeviceState LocalOwner;
   auto &Owner = ExternalOwner ? *ExternalOwner : LocalOwner;
   struct RestoreCallbacks {
@@ -1052,10 +1072,10 @@ static bool testWarpCompilerRootDDIs(
     Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
            S_OK;
   if (Good && Wide)
-    Good = testWideBindingCommands(Device, Core, Root, Pipeline,
-                                   RangeCount == UINT_MAX,
-                                   ManyRanges || ExternalOwner, InvalidClass,
-                                   OutputResource, BufferInput, ImageInput);
+    Good = testWideBindingCommands(
+        Device, Core, Root, Pipeline, RangeCount == UINT_MAX,
+        ManyRanges || ExternalOwner, InvalidClass, OutputResource, BufferInput,
+        ImageInput, Structured);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
@@ -1101,24 +1121,27 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
 }
 
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     bool RuntimeExtents) {
+                                     bool RuntimeExtents, bool Structured) {
   NextFence = LiveFences = LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
-  bool Good =
-      testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300, true);
+  bool Good = testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
+                                       true, false, UINT_MAX, nullptr, {},
+                                       false, {}, {}, Structured);
   if (RuntimeExtents)
-    for (UINT Class = 0; Class != 4; ++Class) {
+    for (UINT Class = 0; Class != (Structured ? 5u : 4u); ++Class) {
       if (LiveFences || LiveContexts)
         return false;
       NextFence = 0;
       for (auto &Value : FenceValues)
         Value = 0;
-      Good &= testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, Class);
+      Good &= testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, Class,
+                                       nullptr, {}, false, {}, {}, Structured);
     }
   else
     Good &= testWarpCompilerRootDDIs(Tokens, 300, true, true);
-  return Good && (!RuntimeExtents || testWarpHeapRuntimeBindingOutput(Tokens));
+  return Good && (!RuntimeExtents ||
+                  testWarpHeapRuntimeBindingOutput(Tokens, Structured));
 }
 
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
@@ -1126,7 +1149,8 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        D3D12DDI_HRESOURCE Output,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
-                                       D3D12DDI_HRESOURCE ImageInput) {
+                                       D3D12DDI_HRESOURCE ImageInput,
+                                       bool Structured) {
   if (LiveFences || LiveContexts)
     return false;
   NextFence = 0;
@@ -1135,7 +1159,7 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
   LastError = S_OK;
   return testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, InvalidClass,
                                   &Owner, Output, EmptySentinel, BufferInput,
-                                  ImageInput);
+                                  ImageInput, Structured);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

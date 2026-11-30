@@ -11,10 +11,16 @@
 // RUN: feme-warp-compiler-test %t.wide.dxil --dxil-wide-bindings | FileCheck %s --check-prefix=WIDE
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -Fo %t.runtime.dxil %s
 // RUN: feme-warp-compiler-test %t.runtime.dxil --dxil-runtime-extents | FileCheck %s --check-prefix=RUNTIME
+// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DSTRUCTURED_RUNTIME=1 -Fo %t.structured.dxil %s
+// RUN: feme-warp-compiler-test %t.structured.dxil --dxil-structured-runtime-extents | FileCheck %s --check-prefix=STRUCTURED
 
 #ifdef WIDE_BINDINGS
 #ifdef RUNTIME_EXTENTS
+#ifdef STRUCTURED_RUNTIME
+StructuredBuffer<uint3> wideBuffers[] : register(t0, space8);
+#else
 ByteAddressBuffer wideBuffers[] : register(t0, space8);
+#endif
 Texture2D<float> wideImages[] : register(t3, space7);
 SamplerState wideSamplers[] : register(s3, space7);
 ByteAddressBuffer wideSentinel[] : register(t2, space9);
@@ -30,7 +36,11 @@ void wideBindings(uint3 id : SV_DispatchThreadID) {
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 86);
   float value =
       wideImages[index].SampleLevel(wideSamplers[index], float2(0.5, 0.5), 0);
+#ifdef STRUCTURED_RUNTIME
+  uint raw = wideBuffers[index].Load(1).x;
+#else
   uint raw = wideBuffers[index].Load(0);
+#endif
 #ifdef RUNTIME_EXTENTS
   if (id.x == 0)
     raw += wideSentinel[0].Load(0);
@@ -70,3 +80,4 @@ void main(uint3 id : SV_DispatchThreadID) {
 // GUARDED: owned pending image access and independent subresources PASS
 // WIDE: count-sized native buffer/image/sampler bindings PASS
 // RUNTIME: explicit native runtime buffer/image/sampler extents PASS
+// STRUCTURED: owned runtime structured buffer stride validation PASS

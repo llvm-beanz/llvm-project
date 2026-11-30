@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v98
+implementation log and v99
 inventory.
 
 The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
@@ -2087,7 +2087,16 @@ Invalid-class/kind and second-wave failure cases retain these real inputs.
 This is scoped native DDI evidence, not public higher-tier admission or a
 complete runtime format/dimension/volatility matrix. Complete root/volatility
 and higher-tier public binding acceptance remain open;
-artifact20, binding tier1 and WARP KMD ABI are unchanged. Original-DXIL borrowed
+artifact20, binding tier1 and WARP KMD ABI are unchanged. Original-DXIL
+structured runtime controls additionally execute `StructuredBuffer<uint3>`
+with retained12-byte stride and nonzero element loads. Fourteen native
+null/non-null output variants repeat live rebinding, mixed dormant slots,
+active class/kind denial, and a valid structured view with incorrect16-byte
+stride. The latter fails before reads. An independent raw sentinel shares
+the allocation without changing its own kind, and zero extents, partial
+completion and full allocation guards remain checked. Complete structured/
+typed runtime, counter and volatility acceptance is not inferred.
+Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,
 rebinding and complete guards. The native901-row all-null control separately

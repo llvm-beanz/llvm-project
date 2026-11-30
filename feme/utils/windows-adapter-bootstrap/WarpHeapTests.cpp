@@ -1703,15 +1703,18 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        D3D12DDI_HRESOURCE Output,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
-                                       D3D12DDI_HRESOURCE ImageInput);
+                                       D3D12DDI_HRESOURCE ImageInput,
+                                       bool Structured);
 
-bool testWarpHeapRuntimeBindingOutput(
-    const std::vector<std::uint32_t> &Tokens) {
+bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
+                                      bool Structured) {
   bool Valid = true;
-  for (UINT Case = 0; Case != 12; ++Case) {
-    bool Inputs = Case >= 6;
-    UINT Variant = Case % 6;
-    UINT Class = Variant < 4 ? Variant : UINT_MAX;
+  UINT Variants = Structured ? 7 : 6;
+  UINT WordStride = Structured ? 3 : 1;
+  for (UINT Case = 0; Case != 2 * Variants; ++Case) {
+    bool Inputs = Case >= Variants;
+    UINT Variant = Case % Variants;
+    UINT Class = Variant < 4 ? Variant : Variant == 6 ? 4 : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;
     F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
@@ -1724,7 +1727,7 @@ bool testWarpHeapRuntimeBindingOutput(
     std::vector<unsigned char> BufferBefore, ImageBefore;
     if (Inputs) {
       Buffer.Errors.AllocationHandle = 43;
-      Buffer.ResourceArgs.Width = 305 * sizeof(UINT);
+      Buffer.ResourceArgs.Width = 305 * WordStride * sizeof(UINT);
       Buffer.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
       Image.Errors.AllocationHandle = 44;
       Image.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
@@ -1743,7 +1746,7 @@ bool testWarpHeapRuntimeBindingOutput(
       std::memset(Image.Errors.Memory, 0x5a, Image.Errors.ExpectedSize);
       auto *Raw = static_cast<UINT *>(Buffer.Errors.Memory);
       for (UINT I = 0; I != 301; ++I)
-        Raw[4 + I] = 1000 + I;
+        Raw[(4 + I) * WordStride] = 1000 + I;
       feme::probe::WarpBufferAccess Access(&F.State);
       for (UINT Mip = 0; Mip != 2; ++Mip) {
         D3D12DDI_SUBRESOURCE_INFO Info{};
@@ -1770,7 +1773,7 @@ bool testWarpHeapRuntimeBindingOutput(
     Valid &= testWarpCompilerRuntimeOutputDDIs(
         Tokens, F.State, F.Resource, Class, Variant == 5,
         Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
-        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{});
+        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured);
     UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
     for (UINT I = 0; I != Count; ++I) {
       UINT Expected = 0x5a5a5a5a;
@@ -1782,9 +1785,9 @@ bool testWarpHeapRuntimeBindingOutput(
                                     : 0;
         if (Inputs && Component == 0)
           Expected = 1000 + (Lane == 4 ? 299 : Lane * 86) +
-                     (!Lane && Variant != 5 ? 1300 : 0);
+                     (Structured ? 1 : 0) + (!Lane && Variant != 5 ? 1300 : 0);
         if (Inputs && Class == UINT_MAX && Component == 0 && Lane == 3)
-          Expected = 1017;
+          Expected = Structured ? 1018 : 1017;
         if (Inputs && Component == 1) {
           float Value = Lane == 4 ? 4.0f : Lane & 1 ? 11.0f : 7.0f;
           if (Class == UINT_MAX && Lane == 1)
