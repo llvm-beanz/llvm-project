@@ -141505,3 +141505,49 @@ copying, push or system-state/driver changes occurred. Rebuild main first,
 then package at this notes HEAD; verify the full anchored source revision,
 matching DLL hashes and final compiler/native controls before reporting
 exact-HEAD provenance.
+
+# W2 executed missing-counter validation
+
+The borrowed-MSAA increment's notes HEAD85b85bdc6985 passed final compiler13/
+13 in251.72s and native216/216 in15.77s. Its anchored source revision matches
+that complete HEAD; main/package SHA256 is
+18FA482595336944E57B02C67378D54CBDCE1D9701CC3891E7A60A632DC4C1BF.
+
+Implementation4061abbf027f fixes an operation-specific validation gap:
+counter updates returned zero for absent storage before native counter-access
+validation could reject that actual use. The runtime now invokes the existing
+guard for counter operations on non-null structured UAVs before testing for
+counter storage. Ordinary loads/stores and dormant counter branches are not
+rejected declaration-wide. Null/OOB/inactive operations remain unpolled and
+unguarded callers retain the original zero/no-op behavior. No C ABI field,
+artifact version, stock KMD contract or public capability changes.
+
+Actual-runtime controls cover missing storage, recorded failure, real guarded
+counters, null/masked/OOB operations, concurrent updates and absent guards.
+Original-DXIL five-thread controls retain valid/denied counters and add live
+counter removal, empty groups, ordinary loads with a dormant counter branch,
+later accessed missing-counter denial and complete source/counter guards.
+The first fixture run incorrectly retained BufferAccessContext when clearing
+ValidateBufferAccess, triggering the existing explicit ABI rejection.
+Clearing/restoring both resolves the fixture error without weakening admission.
+Focused runtime3/3 in0.842s and original-DXIL acceptance in3.79s pass.
+
+Full assertions-enabled check-feme passes4466/15 skipped/10 unsupported in
+544.45s; strict MSVC callbacks65/65 in11.59s and full native/reference/
+coexistence5129/5129 in492.00s pass. Both broad phases confirm FeMe CPU
+Vulkan Device/vendor0x10000. Profile106 audits5093 unique required OS gates/
+5129 registrations, all23 compiler fixture paths and mandatory placement/
+residency callbacks. Changed-line LLVM formatting and staged whitespace
+pass. Evidence uses the w2-counter-access prefix. Bridge21/artifact20,
+binding tier1, product FL null and Vulkan advertisements remain unchanged.
+
+W2 remains open. Next extend owned native MSAA allocation/views and their
+sample-aware copy/view/type contracts before considering public quality
+levels, or finish another bounded remaining resource/root/sampling acceptance
+gap. Complete planes/formats/counters/visibility/volatility/public and broader
+resource/state/query/queue/removal/residency/shared/reserved/DRED acceptance
+must remain explicit. The stock ARM64 stride2048 reference JIT defect remains
+isolated and blocked; no system driver workaround is permitted. No vendor
+implementation copying, push or system-state/driver changes occurred.
+Rebuild main then package at this notes HEAD, verify full anchored source
+revision and matching DLL hashes, and run final compiler/native controls.
