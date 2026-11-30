@@ -34,7 +34,7 @@ masked atomic runtime.
 Typed SRVs additionally execute checked component mappings, constants and
 absent-channel defaults. R8/RGBA8 UINT/SINT/UNORM and R16/RGBA16 UINT/SINT/FLOAT
 SRVs also execute packed decoding, mappings and live-view dimension queries.
-All 25 typed buffer formats also execute UAV loads/stores, including the
+All 26 mapped typed buffer formats also execute UAV loads/stores, including the
 complete mandatory fifteen-format additional set and optional RG32 and
 RG8/RG16 integer formats.
 Narrow integer stores saturate according to Direct3D rather than truncate.
@@ -59,7 +59,7 @@ origins with full-mip dimensions; selected 3D SRVs retain zero storage origins.
 All twelve R/RG/RGBA 8/16-bit integer formats
 execute native UAV saturation and OOB/default/null channels. Remaining
 image/sampling coverage stays open.
-All 25 currently mapped typed formats now have native 2D-array UAV execution
+All 26 currently mapped typed formats now have native 2D-array UAV execution
 controls, including FP32/FP16, UNORM clamping/rounding and 32-bit scalar/vector
 integers. Exact stored bytes and independent numeric load/default/null oracles
 cover live views, replay and held lifetime.
@@ -218,7 +218,7 @@ conformance. W2-W7 remain open.
 |---|---|---|
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
 | ~~W1 — Device and headless compute~~ | **Complete** | Owned queues/lists/PSOs, grouped DXBC/DXIL dispatch, raw root buffers, copy/readback, monitored fences, pending teardown, exact exports and DXC/Vulkan coexistence; versioned internal capability inventory. |
-| W2 — Binding, resources, synchronization | **In progress** | Committed/placed buffers, raw/structured roots and CBVs, retained stride validation, bounded aliases, buffer copies/alias barriers, decreasing monitored fences and indirect dispatch with partial constants and root CBV/SRV/UAV updates are proven. Complete roots/descriptors/views, images, resource classes, barriers, queries and other indirect signatures remain. |
+| W2 — Binding, resources, synchronization | **In progress** | Owned compute, binding, image, copy, barrier, query and cross-queue slices pass focused controls. Public binding/volatility admission, complete resource/view/format and residency coverage, state/queue/removal contracts and other indirect signatures remain. |
 | W3 — Conventional graphics | **Open** | Portable graphics-state and draw plans exist; no D3D12 graphics execution or end-to-end rendering. |
 | W4 — FL 12_2 advanced graphics/resources | **Open** | Portable capability and mesh-dispatch plans exist; no advanced-feature implementation or conformance evidence. |
 | W5 — DXR 1.1 | **Open** | Portable acceleration-structure planning exists; no BVH/ray execution, DXR objects, or ray conformance evidence. |
@@ -671,6 +671,18 @@ W2(b) operations, still remain.
 | W2(b) | Live-owner GPUVA/handle lookup, alias bounds, buffer view creation/copies, execution-time finite/non-uniform array preparation, all 26 mapped typed SRV/UAV formats including the complete additional-format buffer set, optional RG integers and RG16 FLOAT, typed SRV component mappings/live dimensions, Direct3D narrow-store saturation, structured UAV counters, bounded uint append/consume and null CBV/SRV/UAV views execute; other optional typed/image views, general append/consume payload coverage, volatility, unbounded ranges and complete atomic operations remain. |
 | W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 1D/2D scalar/array and 3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Singleton array shaders retain layer bounds. Volume UAV dimensions retain full mip depth while checked FirstW addressing stays inside physical storage; 3D SRVs retain zero origin. All 26 mapped typed formats execute native 2D-array UAV loads/stores with exact stored bytes and numeric/default/null oracles, including integer saturation, FP32/FP16 and UNORM clamping/rounding. SRV mappings and sampler/static point/linear/clamp/border controls also execute. Cube/cube-array FP32 and all fourteen BC1-BC7 formats cover all six face orientations with point/linear texel-center samples and logical cube dimensions. All fourteen BC formats additionally execute typed/typeless scalar/array2D loads, mappings and original-format OOB defaults. Seam/edge/filter, other optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
 | W2(d) | Kernel-ordered copies/direct and indirect dispatch, captured execution-time 64-bit predication, whole-buffer and checked finite buffer/row-major-texture ranged cache barriers and decreasing fences pass. Partial indirect inline-constant ranges validate signature/root identity, packed layouts and spans, prepare per-command execution-time values and reset only modified recording DWORDs; owned/reference count/zero-work, inherited values, direct reset, guards, replay and held lifetime pass. Mixed constant/root CBV/SRV/UAV signatures and structured-root strides also execute with checked live addresses and modified-root resets. Later writes preserve the predicate decision and every submitted list starts unpredicated. Naturally aligned atomic UINT/UINT64 buffer copies and dependent ranged cache barriers pass owned/reference direct/compute/copy controls with independent primary/payload snapshots, guards, replay and held lifetime. Native direct/compute/copy timestamp heaps, execution-time EndQuery/partial same-queue resolves, QPC frequency/calibration and retained query storage pass. Compatible timestamp handoffs, direct-list compute statistics and zero-raster occlusion queries also pass cross-queue controls. Query commands remain unpredicated; reference direct/compute resolves disable predication to avoid a stock WARP deviation. Copy timestamp support is admitted without unsupported public copy predication. Native direct/bundle/compute/copy WriteBufferImmediate modes, copied batches, inherited bundle predication, guards, replay and held lifetime pass. Complete transitions/promotion/decay/splits, general graphics bundles, remaining query/queue compatibility matrices, broader predication execution, other indirect signatures/draws and general removal wakeups remain. |
+
+Before striking through W2, close these remaining acceptance gates with
+owned stock-runtime execution, independent reference/scalar controls where
+applicable, and explicit rejection tests. Existing portable-plan, compiler-only
+or DDI-only tests do not close a public gate:
+
+| Step | Remaining acceptance gate |
+|---|---|
+| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders. Admit unbounded bindings publicly only with truthful tier/limit reporting, including live heap replacement, non-uniform lanes, dormant descriptors and invalid accesses. Check static/volatile promises across recording and execution. |
+| W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/budget behavior or explicitly constrain public admission. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 ```text
 WS0 -> WS1 --------------------------> W2
