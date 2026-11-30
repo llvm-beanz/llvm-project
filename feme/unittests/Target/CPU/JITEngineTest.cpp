@@ -102,6 +102,29 @@ TEST(JITEngineTest, RunsThreadIdShaderAgainstARawBuffer) {
   EXPECT_EQ(Buffer, (std::vector<int32_t>{0, 1, 2, 3}));
 }
 
+TEST(JITEngineTest, DispatchReportsPhysicalExtentOverflowWithoutExecuting) {
+  if (sizeof(size_t) <= sizeof(uint32_t))
+    GTEST_SKIP() << "requires descriptor counts wider than uint32";
+  Context Ctx;
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  JITOptions Opts;
+  Opts.NumThreads = 1;
+  auto Engine =
+      JITEngine::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+  ASSERT_THAT_EXPECTED(Engine, Succeeded());
+  std::vector<int32_t> Output(4, -1);
+  FemeDescriptor Descriptor = makeRawDescriptor(Output);
+  DispatchResources Resources;
+  Resources.ResourceHeap =
+      ArrayRef(&Descriptor, size_t(uint64_t(UINT32_MAX) + 1));
+  EXPECT_THAT_ERROR(
+      (*Engine)->dispatch(Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+  EXPECT_EQ(Output, (std::vector<int32_t>{-1, -1, -1, -1}));
+}
+
 // Roadmap milestone R21: `JITOptions::NumThreads` is real now, not merely
 // accepted -- this dispatches many groups (16 groups of 4 lanes each, 64
 // total dispatch threads) across a real worker pool

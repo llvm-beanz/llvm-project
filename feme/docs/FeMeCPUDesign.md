@@ -2286,6 +2286,26 @@ AOT entry symbol may perform the same materialization through
 `libFeMeRuntimeCPU`; passing the entry point a logical, unprefixed heap is an
 ABI error rather than a second interpretation of `FemeDispatchArgs`.
 
+`PreparedDispatch::createChecked` validates all three physical heap extents,
+finite prefix bounds and root-constant byte counts before allocating heaps or
+copying descriptor inputs. JIT dispatch propagates these errors; the retained
+low-level preparation/materialization APIs treat invalid inputs as contract
+errors. Finite-only dispatches retain their existing layout and do not allocate
+a runtime range table.
+
+For a reflected `UINT32_MAX` range, host preparation now copies exactly the
+matching binding's supplied descriptor count, after the finite prefix and
+logical dynamic heap. Multiple variable ranges across buffers, images and
+samplers have independent physical extents; finite padding and native dynamic
+indices remain unchanged. Empty/missing variable bindings consume no slots.
+The dispatch owns descriptor copies and a `PreparedBoundResourceRange` table
+indexed by reflection order, including finite ranges whenever variable ranges
+exist. Register-space and total-heap overflow and ambiguous variable bindings
+are errors, not truncation or guessed sizes. This is preparation infrastructure:
+the table is not yet passed through the entry ABI, and normalization/admission
+still rejects unbounded shader declarations. Compiler lookup and frontend
+recording/execution integration remain required.
+
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.
 A null guard preserves ordinary behavior, including Vulkan. A live guard must

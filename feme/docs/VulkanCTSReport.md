@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Checked variable bound-range preparation, not CTS
+
+Shared CPU preparation owns actual extents for multiple reflected unbounded
+buffer/image/sampler ranges while preserving finite and dynamic indices.
+Unbounded shader execution remains rejected pending compiler/ABI/frontend
+integration. Focused29/29, full FeMe4453 (15 skipped, 10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. Profile91, bridge14/artifact18, WARP KMD, product FL null
+and Vulkan advertisements remain unchanged. W2 is open; CTS remains absent.
+
 ## Opt-in unconditional WARP compute self-loops, not CTS
 
 Pure self-loops now survive Linearize for cooperative compute entries without

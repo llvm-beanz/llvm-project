@@ -69,11 +69,22 @@ struct BoundSamplerBinding {
   llvm::ArrayRef<FemeSamplerDescriptor> Descriptors;
 };
 
+/// A dispatch-owned range's actual extent in its class-specific physical heap.
+/// Entries correspond to ResourceInfo::BoundRanges, not host binding order.
+/// An unbounded declaration consumes only its supplied descriptors, after the
+/// finite prefix and dynamic heap; an absent binding has an empty extent.
+struct PreparedBoundResourceRange {
+  uint32_t HeapBase = 0;
+  uint32_t DescriptorCount = 0;
+};
+
 /// Builds the physical resource heap a compiled stage indexes: \p Info's
 /// reserved prefix, with each `BoundResourceClass::Buffer` range filled from
-/// the matching \p Bindings entry, followed by \p DynamicHeap.
+/// the matching \p Bindings entry, followed by \p DynamicHeap and the supplied
+/// descriptors of any UINT32_MAX ranges. Such ranges have no reserved prefix.
 /// Bindings must satisfy validateBoundResourceBindings; low-level preparation
-/// treats violations as contract errors. JIT dispatch returns these errors.
+/// treats binding/extent violations as contract errors. JIT dispatch returns
+/// these errors. Host materialization does not enable shader admission.
 std::vector<FemeDescriptor>
 materializeResourceHeap(const ResourceInfo &Info,
                         llvm::ArrayRef<BoundResourceBinding> Bindings,
@@ -82,7 +93,7 @@ materializeResourceHeap(const ResourceInfo &Info,
 /// The image-heap counterpart of `materializeResourceHeap`: \p Info's
 /// `ReservedImageHeapSize` prefix filled from the `BoundResourceClass::Image`
 /// ranges, followed by \p DynamicHeap (a bindless heap the shader indexes
-/// directly, which is all a DXIL-sourced shader uses).
+/// directly) and any runtime-sized ranges.
 /// Bindings must satisfy validateBoundImageBindings; low-level preparation
 /// treats violations as contract errors. JIT dispatch returns these errors.
 std::vector<FemeImageDescriptor>
@@ -121,6 +132,14 @@ using TaskEntryPointFn = void (*)(const FemeTaskArgs *);
 
 class PreparedDispatch {
 public:
+  /// Validates bindings and physical extents before allocating or copying.
+  /// UINT32_MAX range sizes use the matching binding's runtime descriptor
+  /// count, never a guessed finite shader declaration.
+  static llvm::Expected<PreparedDispatch>
+  createChecked(const ResourceInfo &Info, const DispatchResources &Resources,
+                std::array<uint32_t, 3> GroupCount);
+
+  /// Low-level counterpart: invalid inputs are contract errors.
   static PreparedDispatch create(const ResourceInfo &Info,
                                  const DispatchResources &Resources,
                                  std::array<uint32_t, 3> GroupCount);
@@ -128,11 +147,17 @@ public:
   FemeDispatchArgs argsFor(std::array<uint32_t, 3> GroupID,
                            llvm::MutableArrayRef<uint8_t> GroupShared) const;
   const FemeExecutionGuard *getExecutionGuard() const { return ExecutionGuard; }
+  /// Empty for finite-only dispatches; otherwise includes every reflected
+  /// range.
+  llvm::ArrayRef<PreparedBoundResourceRange> getBoundResourceRanges() const {
+    return BoundRanges;
+  }
 
 private:
   PreparedDispatch(std::vector<FemeDescriptor> ResourceHeap,
                    std::vector<FemeImageDescriptor> ImageHeap,
                    std::vector<FemeSamplerDescriptor> SamplerHeap,
+                   std::vector<PreparedBoundResourceRange> BoundRanges,
                    llvm::ArrayRef<uint8_t> RootConstants,
                    std::array<uint32_t, 3> GroupCount,
                    const FemeExecutionGuard *ExecutionGuard);
@@ -140,6 +165,7 @@ private:
   std::vector<FemeDescriptor> ResourceHeap;
   std::vector<FemeImageDescriptor> ImageHeap;
   std::vector<FemeSamplerDescriptor> SamplerHeap;
+  std::vector<PreparedBoundResourceRange> BoundRanges;
   llvm::ArrayRef<uint8_t> RootConstants;
   std::array<uint32_t, 3> GroupCount;
   const FemeExecutionGuard *ExecutionGuard;

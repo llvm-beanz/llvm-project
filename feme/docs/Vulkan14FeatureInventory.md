@@ -1,5 +1,12 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Checked CPU preparation of runtime-sized bound ranges preserves finite/dynamic
+indices and core/limit advertisements; unbounded shader execution is not enabled.
+Focused29/29, full FeMe4453 (15 skipped, 10 unsupported), callbacks65/65 and
+native/reference/coexistence5129/5129 pass with confirmed FeMe ICD identity.
+Profile91, bridge14/artifact18, WARP KMD and product FL null remain unchanged.
+Compiler/ABI/frontend integration and W2 remain open; CTS is absent.
+
 Opt-in pure unconditional compute self-loop admission leaves default CPU/Vulkan
 behavior and core/limit advertisements unchanged. Phase1/1, CPU guards5/5,
 compiler12/12, callbacks65/65, full FeMe4449 (15 skipped, 10 unsupported) and

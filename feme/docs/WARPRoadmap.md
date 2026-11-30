@@ -243,6 +243,17 @@ not a device or runtime.
 
 W2 remaining work is tracked without deeper milestone nesting:
 
+Runtime-backed unbounded binding preparation now owns actual extents for
+multiple buffer/image/sampler ranges, using supplied descriptor counts rather
+than finite guesses. Finite prefixes, null padding and native dynamic indices
+are preserved; checked preparation rejects physical/register overflow and
+ambiguous variable bindings before descriptor copies. JIT dispatch propagates
+these errors. This completes only the host-materialization prerequisite.
+Remaining: compiler normalization/runtime lookup and entry-ABI plumbing,
+live root-heap extent and descriptor recording/resolution, removal of fixed
+native binding storage limits, and owned/borrowed execution acceptance.
+Unbounded shader arrays remain rejected and binding tier/product FL unchanged.
+
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
 typed SRV component mappings (artifact ABI 15), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing

@@ -840,6 +840,34 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Checked runtime-backed bound-range materialization
+
+CPU host preparation now materializes multiple reflected UINT32_MAX buffer,
+image and sampler ranges using actual supplied descriptor counts, after finite
+and native-dynamic slots. It owns descriptor copies and reflection-ordered
+physical range extents without reserving UINT32_MAX slots or guessing a finite
+shader declaration. Missing variable bindings have empty extents. Finite
+padding, qualified register namespaces and dynamic indices stay unchanged;
+finite-only dispatches do not allocate a range table.
+
+Checked dispatch preparation validates all physical sizes, finite prefix bounds,
+register extents, root-constant size and ambiguous variable bindings before
+descriptor copies. JIT dispatch returns errors instead of aborting through the
+retained low-level contract API. Focused cases cover all three classes, multiple
+variable ranges, rebinding, owned descriptor snapshots, missing bindings,
+namespace ambiguity, SIZE_MAX/uint32 and combined-range overflow, and unchanged
+output when dispatch preparation fails.
+
+Validation: focused **29/29**, full FeMe **4453** passed / **15** skipped /
+**10** unsupported in234.07 seconds, callbacks **65/65** in10.89 seconds,
+and native/reference/coexistence **5129/5129** in348.45 seconds, with confirmed
+FeMe ICD identity before both broad phases. Profile91, bridge14/artifact18,
+native binding capacity, stock WARP KMD ABI, default Vulkan advertisements and
+product FL null remain unchanged. This is the materialization prerequisite,
+not unbounded shader execution: normalization/runtime lookup, entry-ABI
+plumbing, live root-heap recording/resolution and native capacity/acceptance
+remain open. W2 remains open and CTS absent.
+
 #### Opt-in pure unconditional compute self-loops
 
 Linearize now preserves a side-effect-free unconditional self-loop only in an

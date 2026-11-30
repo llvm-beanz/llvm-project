@@ -65,6 +65,192 @@ TEST(ResourceHeapTest, NoReservedPrefixIsExactlyTheDynamicHeap) {
   EXPECT_EQ(Heap[0].Data, &Dummy);
 }
 
+TEST(ResourceHeapTest, UnboundedExtentsAreOwnedAndKeepDynamicIndicesStable) {
+  ResourceInfo Info;
+  Info.ReservedResourceHeapSize = 2;
+  Info.ReservedImageHeapSize = 2;
+  Info.ReservedSamplerHeapSize = 2;
+  Info.BoundRanges = {
+      {3, 7, UINT32_MAX, 0, BoundResourceClass::Buffer,
+       BoundResourceNamespace::SRV},
+      {1, 0, 2, 0, BoundResourceClass::Buffer, BoundResourceNamespace::CBV},
+      {4, 9, UINT32_MAX, 0, BoundResourceClass::Image,
+       BoundResourceNamespace::SRV},
+      {3, 7, UINT32_MAX, 0, BoundResourceClass::Buffer,
+       BoundResourceNamespace::UAV},
+      {5, 2, UINT32_MAX, 0, BoundResourceClass::Sampler},
+      {1, 1, 2, 0, BoundResourceClass::Image, BoundResourceNamespace::SRV},
+      {8, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+       BoundResourceNamespace::SRV},
+      {1, 2, 2, 0, BoundResourceClass::Sampler}};
+  int A = 1, B = 2, C = 3, D = 4, E = 5, F = 6, G = 7, H = 8;
+  std::vector<FemeDescriptor> Read = {makeDescriptor(&A), makeDescriptor(&B)};
+  std::vector<FemeDescriptor> Write = {makeDescriptor(&C)};
+  std::vector<FemeDescriptor> Constant = {makeDescriptor(&D)};
+  std::vector<FemeDescriptor> Dynamic = {makeDescriptor(&E)};
+  std::vector<FemeImageDescriptor> Images = {makeImageDescriptor(&F),
+                                             makeImageDescriptor(&G)};
+  std::vector<FemeImageDescriptor> FixedImages = {makeImageDescriptor(&H)};
+  std::vector<FemeImageDescriptor> DynamicImages = {makeImageDescriptor(&E)};
+  auto Sampler = makeSamplerDescriptor();
+  Sampler.MaxLod = 20;
+  std::vector<FemeSamplerDescriptor> Samplers = {Sampler, Sampler};
+  Samplers[1].MaxLod = 21;
+  Sampler.MaxLod = 10;
+  std::vector<FemeSamplerDescriptor> FixedSamplers = {Sampler};
+  Sampler.MaxLod = 55;
+  std::vector<FemeSamplerDescriptor> DynamicSamplers = {Sampler};
+  std::vector<BoundResourceBinding> Buffers = {
+      {3, 7, Write, BoundResourceNamespace::UAV},
+      {1, 0, Constant, BoundResourceNamespace::CBV},
+      {3, 7, Read, BoundResourceNamespace::SRV}};
+  std::vector<BoundImageBinding> ImageBindings = {
+      {4, 9, Images, BoundResourceNamespace::SRV},
+      {1, 1, FixedImages, BoundResourceNamespace::SRV}};
+  std::vector<BoundSamplerBinding> SamplerBindings = {{5, 2, Samplers},
+                                                      {1, 2, FixedSamplers}};
+  DispatchResources Resources;
+  Resources.BoundResources = Buffers;
+  Resources.ResourceHeap = Dynamic;
+  Resources.BoundImages = ImageBindings;
+  Resources.ImageHeap = DynamicImages;
+  Resources.BoundSamplers = SamplerBindings;
+  Resources.SamplerHeap = DynamicSamplers;
+  auto Prepared = PreparedDispatch::createChecked(Info, Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  auto Args = Prepared->argsFor({0, 0, 0}, {});
+  ASSERT_EQ(Args.Resources.ResourceHeapCount, 6u);
+  EXPECT_EQ(Args.Resources.ResourceHeap[0].Data, &D);
+  EXPECT_EQ(Args.Resources.ResourceHeap[1].Data, nullptr);
+  EXPECT_EQ(Args.Resources.ResourceHeap[2].Data, &E);
+  EXPECT_EQ(Args.Resources.ResourceHeap[3].Data, &A);
+  EXPECT_EQ(Args.Resources.ResourceHeap[4].Data, &B);
+  EXPECT_EQ(Args.Resources.ResourceHeap[5].Data, &C);
+  ASSERT_EQ(Args.Resources.ImageHeapCount, 5u);
+  EXPECT_EQ(Args.Resources.ImageHeap[0].Data, &H);
+  EXPECT_EQ(Args.Resources.ImageHeap[1].Data, nullptr);
+  EXPECT_EQ(Args.Resources.ImageHeap[2].Data, &E);
+  EXPECT_EQ(Args.Resources.ImageHeap[3].Data, &F);
+  EXPECT_EQ(Args.Resources.ImageHeap[4].Data, &G);
+  ASSERT_EQ(Args.Resources.SamplerHeapCount, 5u);
+  EXPECT_EQ(Args.Resources.SamplerHeap[0].MaxLod, 10);
+  EXPECT_EQ(Args.Resources.SamplerHeap[1].MaxLod, 0);
+  EXPECT_EQ(Args.Resources.SamplerHeap[2].MaxLod, 55);
+  EXPECT_EQ(Args.Resources.SamplerHeap[3].MaxLod, 20);
+  EXPECT_EQ(Args.Resources.SamplerHeap[4].MaxLod, 21);
+  auto Ranges = Prepared->getBoundResourceRanges();
+  ASSERT_EQ(Ranges.size(), 8u);
+  const uint32_t Bases[] = {3, 0, 3, 5, 3, 0, 6, 0};
+  const uint32_t Counts[] = {2, 2, 2, 1, 2, 2, 0, 2};
+  for (size_t I = 0; I != Ranges.size(); ++I) {
+    EXPECT_EQ(Ranges[I].HeapBase, Bases[I]);
+    EXPECT_EQ(Ranges[I].DescriptorCount, Counts[I]);
+  }
+
+  Read[0].Data = &H;
+  Buffers[2].Descriptors = ArrayRef(Read).take_front(1);
+  Buffers[0].Descriptors = Read;
+  auto Resized = PreparedDispatch::createChecked(Info, Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Resized, Succeeded());
+  EXPECT_EQ(Resized->getBoundResourceRanges()[0].DescriptorCount, 1u);
+  EXPECT_EQ(Resized->getBoundResourceRanges()[3].HeapBase, 4u);
+  EXPECT_EQ(Resized->getBoundResourceRanges()[3].DescriptorCount, 2u);
+  EXPECT_EQ(Prepared->getBoundResourceRanges()[3].HeapBase, 5u);
+  EXPECT_EQ(Args.Resources.ResourceHeap[3].Data, &A);
+  EXPECT_EQ(materializeResourceHeap(Info, Buffers, Dynamic).size(), 6u);
+  EXPECT_EQ(materializeImageHeap(Info, ImageBindings, DynamicImages).size(),
+            5u);
+  EXPECT_EQ(
+      materializeSamplerHeap(Info, SamplerBindings, DynamicSamplers).size(),
+      5u);
+}
+
+TEST(ResourceHeapTest, CheckedPreparationRejectsOverflowBeforeReadingInputs) {
+  if (sizeof(size_t) <= sizeof(uint32_t))
+    GTEST_SKIP() << "requires descriptor counts wider than uint32";
+  ResourceInfo Info;
+  DispatchResources Resources;
+  FemeDescriptor Buffer{};
+  FemeImageDescriptor Image{};
+  FemeSamplerDescriptor Sampler{};
+  uint8_t Byte = 0;
+  size_t Oversized = uint64_t(UINT32_MAX) + 1;
+  Resources.ResourceHeap = ArrayRef(&Buffer, Oversized);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+  Resources.ResourceHeap = ArrayRef(&Buffer, SIZE_MAX);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+  Resources.ResourceHeap = {};
+  Resources.ImageHeap = ArrayRef(&Image, Oversized);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+  Resources.ImageHeap = {};
+  Resources.SamplerHeap = ArrayRef(&Sampler, Oversized);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+  Resources.SamplerHeap = {};
+  Resources.RootConstants = ArrayRef(&Byte, Oversized);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("root constant block")));
+  Resources.RootConstants = {};
+  Info.BoundRanges = {{0, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::SRV},
+                      {0, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::UAV}};
+  ArrayRef<FemeDescriptor> Half(&Buffer, uint64_t(UINT32_MAX) / 2 + 1);
+  const BoundResourceBinding Bindings[] = {
+      {0, 0, Half, BoundResourceNamespace::SRV},
+      {0, 0, Half, BoundResourceNamespace::UAV}};
+  Resources.BoundResources = Bindings;
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("physical descriptor heap")));
+}
+
+TEST(ResourceHeapTest, CheckedPreparationRejectsInvalidRangeAndBindingExtents) {
+  ResourceInfo Info;
+  Info.ReservedResourceHeapSize = 1;
+  Info.BoundRanges = {{0, 0, 2, 0}};
+  DispatchResources Resources;
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("reserved heap prefix")));
+  Info.ReservedResourceHeapSize = 0;
+  Info.BoundRanges = {{0, UINT32_MAX, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::SRV}};
+  FemeDescriptor Descriptors[2]{};
+  const BoundResourceBinding Binding{0, UINT32_MAX, Descriptors,
+                                     BoundResourceNamespace::SRV};
+  Resources.BoundResources = ArrayRef(&Binding, 1);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("register namespace")));
+  Info.BoundRanges = {{0, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::SRV},
+                      {0, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::UAV}};
+  const BoundResourceBinding Ambiguous{0, 0, Descriptors};
+  Resources.BoundResources = ArrayRef(&Ambiguous, 1);
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("ambiguous buffer binding")));
+  Info.BoundRanges = {{0, 0, UINT32_MAX, 0, BoundResourceClass::Sampler}};
+  Resources.BoundResources = {};
+  FemeSamplerDescriptor Sampler{};
+  const BoundSamplerBinding Duplicates[] = {{0, 0, ArrayRef(&Sampler, 1)},
+                                            {0, 0, ArrayRef(&Sampler, 1)}};
+  Resources.BoundSamplers = Duplicates;
+  EXPECT_THAT_EXPECTED(
+      PreparedDispatch::createChecked(Info, Resources, {1, 1, 1}),
+      FailedWithMessage(testing::HasSubstr("ambiguous unbounded descriptor")));
+}
+
 TEST(ResourceHeapTest, FillsMatchedRangeAndAppendsDynamicHeap) {
   ResourceInfo Info;
   Info.ReservedResourceHeapSize = 4;

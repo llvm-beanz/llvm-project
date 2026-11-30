@@ -2025,6 +2025,17 @@ helper uses. Every heap slot is initialized, copied views stay live, and null,
 selected mip/layer, full guard, replay and held recording-lifetime oracles pass.
 Unbounded shader arrays and higher-tier binding remain unsupported.
 
+Shared CPU preparation now provides checked, dispatch-owned physical extents
+for multiple reflected unbounded buffer/image/sampler ranges. It appends only
+runtime-supplied descriptors after finite and native-dynamic slots, preserving
+their indices, and retains a reflection-ordered range table. All heap sizes,
+finite prefix bounds and root-constant sizes are checked before descriptor
+copies; JIT dispatch returns preparation errors. This prerequisite does not
+enable unbounded shader normalization, expose the table through an entry ABI,
+remove the native 256-binding budget or alter binding-tier advertisements.
+Compiler runtime lookup, complete live root-heap extent resolution and owned/
+borrowed execution remain open.
+
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight
 comparison functions execute both point and linear filtering, with comparison

@@ -51,14 +51,11 @@ JITEngine::create(Context &Ctx, feme::Module M, const JITOptions &Opts) {
 
 Error JITEngine::dispatch(const DispatchResources &Resources,
                           std::array<uint32_t, 3> GroupCount) const {
-  if (Error E = validateBoundResourceBindings(Stage->getResourceInfo(),
-                                              Resources.BoundResources))
-    return E;
-  if (Error E = validateBoundImageBindings(Stage->getResourceInfo(),
-                                           Resources.BoundImages))
-    return E;
-  PreparedDispatch Prepared =
-      PreparedDispatch::create(Stage->getResourceInfo(), Resources, GroupCount);
+  auto PreparedOrErr = PreparedDispatch::createChecked(Stage->getResourceInfo(),
+                                                       Resources, GroupCount);
+  if (!PreparedOrErr)
+    return PreparedOrErr.takeError();
+  const PreparedDispatch &Prepared = *PreparedOrErr;
 
   if (!Pool) {
     for (uint32_t Z = 0; Z != GroupCount[2]; ++Z)

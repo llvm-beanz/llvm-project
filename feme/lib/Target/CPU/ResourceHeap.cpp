@@ -31,42 +31,92 @@ BoundResourceNamespace getNamespace(const BoundImageBinding &Binding) {
   return Binding.Namespace;
 }
 
-/// Copies each of \p Info's bound ranges of class \p Class into \p Heap from
-/// the \p Bindings entry that matches it by (Space, BaseRegister), then
-/// appends \p DynamicHeap after the reserved prefix. Shared by the three
-/// `materialize*Heap` entry points below, which differ only in descriptor
-/// type and which reserved prefix size they start from.
-template <typename DescriptorT, typename BindingT>
-std::vector<DescriptorT>
-materializeHeap(llvm::ArrayRef<BoundResourceRange> Ranges,
-                BoundResourceClass Class, uint32_t ReservedSize,
-                llvm::ArrayRef<BindingT> Bindings,
-                llvm::ArrayRef<DescriptorT> DynamicHeap) {
-  std::vector<DescriptorT> Heap(
-      static_cast<size_t>(ReservedSize) + DynamicHeap.size(), DescriptorT{});
+template <typename BindingT>
+const BindingT *findBinding(const BoundResourceRange &Range,
+                            ArrayRef<BindingT> Bindings) {
+  const BindingT *Matched = nullptr;
+  for (const BindingT &Binding : Bindings)
+    if (Binding.Space == Range.Space &&
+        Binding.BaseRegister == Range.BaseRegister) {
+      if (getNamespace(Binding) == Range.Namespace)
+        return &Binding;
+      if (!Matched &&
+          getNamespace(Binding) == BoundResourceNamespace::Unspecified)
+        Matched = &Binding;
+    }
+  return Matched;
+}
 
+template <typename BindingT>
+Expected<uint32_t> getHeapSize(ArrayRef<BoundResourceRange> Ranges,
+                               BoundResourceClass Class, uint32_t ReservedSize,
+                               ArrayRef<BindingT> Bindings,
+                               size_t DynamicSize) {
+  if (DynamicSize > UINT32_MAX - ReservedSize)
+    return createStringError(inconvertibleErrorCode(),
+                             "physical descriptor heap exceeds uint32 extent");
+  uint64_t Total = uint64_t(ReservedSize) + DynamicSize;
   for (const BoundResourceRange &Range : Ranges) {
     if (Range.Class != Class)
       continue;
-    const BindingT *Matched = nullptr;
-    for (const BindingT &Binding : Bindings)
-      if (Binding.Space == Range.Space &&
-          Binding.BaseRegister == Range.BaseRegister) {
-        if (getNamespace(Binding) == Range.Namespace) {
-          Matched = &Binding;
-          break;
-        }
-        if (!Matched &&
-            getNamespace(Binding) == BoundResourceNamespace::Unspecified)
-          Matched = &Binding;
-      }
-    if (!Matched)
+    if (Range.RangeSize != UINT32_MAX) {
+      if (uint64_t(Range.HeapBase) + Range.RangeSize > ReservedSize)
+        return createStringError(
+            inconvertibleErrorCode(),
+            "finite descriptor range exceeds its reserved heap prefix");
       continue;
+    }
+    const BindingT *Matched = findBinding(Range, Bindings);
+    if (Matched && llvm::count_if(Bindings, [&](const BindingT &Binding) {
+                     return Binding.Space == Range.Space &&
+                            Binding.BaseRegister == Range.BaseRegister &&
+                            getNamespace(Binding) == getNamespace(*Matched);
+                   }) != 1)
+      return createStringError(
+          inconvertibleErrorCode(),
+          "ambiguous unbounded descriptor binding space=%u register=%u",
+          Range.Space, Range.BaseRegister);
+    uint64_t Count = Matched ? Matched->Descriptors.size() : 0;
+    if (Count > (uint64_t(1) << 32) - Range.BaseRegister)
+      return createStringError(
+          inconvertibleErrorCode(),
+          "unbounded descriptor binding exceeds its register namespace");
+    if (Count > UINT32_MAX - Total)
+      return createStringError(
+          inconvertibleErrorCode(),
+          "physical descriptor heap exceeds uint32 extent");
+    Total += Count;
+  }
+  return static_cast<uint32_t>(Total);
+}
 
-    size_t NumToCopy =
-        std::min<size_t>(Range.RangeSize, Matched->Descriptors.size());
-    for (size_t J = 0; J != NumToCopy; ++J)
-      Heap[Range.HeapBase + J] = Matched->Descriptors[J];
+/// Keeps finite and dynamic indices stable, then appends runtime-sized ranges.
+/// The caller must have checked all extents with getHeapSize.
+template <typename DescriptorT, typename BindingT>
+std::vector<DescriptorT> materializeHeap(
+    ArrayRef<BoundResourceRange> Ranges, BoundResourceClass Class,
+    uint32_t ReservedSize, ArrayRef<BindingT> Bindings,
+    ArrayRef<DescriptorT> DynamicHeap, uint32_t Total,
+    MutableArrayRef<PreparedBoundResourceRange> PreparedRanges = {}) {
+  std::vector<DescriptorT> Heap(Total, DescriptorT{});
+  uint32_t Next = ReservedSize + static_cast<uint32_t>(DynamicHeap.size());
+  for (auto [Index, Range] : llvm::enumerate(Ranges)) {
+    if (Range.Class != Class)
+      continue;
+    const BindingT *Matched = findBinding(Range, Bindings);
+    size_t Supplied = Matched ? Matched->Descriptors.size() : 0;
+    bool Unbounded = Range.RangeSize == UINT32_MAX;
+    uint32_t Base = Unbounded ? Next : Range.HeapBase;
+    uint32_t Count =
+        Unbounded ? static_cast<uint32_t>(Supplied) : Range.RangeSize;
+    if (!PreparedRanges.empty())
+      PreparedRanges[Index] = {Base, Count};
+    if (Matched)
+      llvm::copy(
+          Matched->Descriptors.take_front(std::min<size_t>(Count, Supplied)),
+          Heap.begin() + Base);
+    if (Unbounded)
+      Next += Count;
   }
 
   llvm::copy(DynamicHeap, Heap.begin() + ReservedSize);
@@ -140,9 +190,12 @@ materializeResourceHeap(const ResourceInfo &Info,
                         ArrayRef<BoundResourceBinding> Bindings,
                         ArrayRef<FemeDescriptor> DynamicHeap) {
   cantFail(validateBoundResourceBindings(Info, Bindings));
+  uint32_t Total = cantFail(
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Buffer,
+                  Info.ReservedResourceHeapSize, Bindings, DynamicHeap.size()));
   return materializeHeap<FemeDescriptor>(
       Info.BoundRanges, BoundResourceClass::Buffer,
-      Info.ReservedResourceHeapSize, Bindings, DynamicHeap);
+      Info.ReservedResourceHeapSize, Bindings, DynamicHeap, Total);
 }
 
 std::vector<FemeImageDescriptor>
@@ -150,40 +203,94 @@ materializeImageHeap(const ResourceInfo &Info,
                      ArrayRef<BoundImageBinding> Bindings,
                      ArrayRef<FemeImageDescriptor> DynamicHeap) {
   cantFail(validateBoundImageBindings(Info, Bindings));
+  uint32_t Total = cantFail(
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Image,
+                  Info.ReservedImageHeapSize, Bindings, DynamicHeap.size()));
   return materializeHeap<FemeImageDescriptor>(
       Info.BoundRanges, BoundResourceClass::Image, Info.ReservedImageHeapSize,
-      Bindings, DynamicHeap);
+      Bindings, DynamicHeap, Total);
 }
 
 std::vector<FemeSamplerDescriptor>
 materializeSamplerHeap(const ResourceInfo &Info,
                        ArrayRef<BoundSamplerBinding> Bindings,
                        ArrayRef<FemeSamplerDescriptor> DynamicHeap) {
+  uint32_t Total = cantFail(
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Sampler,
+                  Info.ReservedSamplerHeapSize, Bindings, DynamicHeap.size()));
   return materializeHeap<FemeSamplerDescriptor>(
       Info.BoundRanges, BoundResourceClass::Sampler,
-      Info.ReservedSamplerHeapSize, Bindings, DynamicHeap);
+      Info.ReservedSamplerHeapSize, Bindings, DynamicHeap, Total);
 }
 
 PreparedDispatch::PreparedDispatch(
     std::vector<FemeDescriptor> ResourceHeap,
     std::vector<FemeImageDescriptor> ImageHeap,
     std::vector<FemeSamplerDescriptor> SamplerHeap,
+    std::vector<PreparedBoundResourceRange> BoundRanges,
     ArrayRef<uint8_t> RootConstants, std::array<uint32_t, 3> GroupCount,
     const FemeExecutionGuard *ExecutionGuard)
     : ResourceHeap(std::move(ResourceHeap)), ImageHeap(std::move(ImageHeap)),
-      SamplerHeap(std::move(SamplerHeap)), RootConstants(RootConstants),
-      GroupCount(GroupCount), ExecutionGuard(ExecutionGuard) {}
+      SamplerHeap(std::move(SamplerHeap)), BoundRanges(std::move(BoundRanges)),
+      RootConstants(RootConstants), GroupCount(GroupCount),
+      ExecutionGuard(ExecutionGuard) {}
 
 PreparedDispatch PreparedDispatch::create(const ResourceInfo &Info,
                                           const DispatchResources &Resources,
                                           std::array<uint32_t, 3> GroupCount) {
-  return PreparedDispatch(
-      materializeResourceHeap(Info, Resources.BoundResources,
-                              Resources.ResourceHeap),
-      materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
-      materializeSamplerHeap(Info, Resources.BoundSamplers,
-                             Resources.SamplerHeap),
-      Resources.RootConstants, GroupCount, Resources.ExecutionGuard);
+  return cantFail(createChecked(Info, Resources, GroupCount));
+}
+
+Expected<PreparedDispatch>
+PreparedDispatch::createChecked(const ResourceInfo &Info,
+                                const DispatchResources &Resources,
+                                std::array<uint32_t, 3> GroupCount) {
+  if (Error E = validateBoundResourceBindings(Info, Resources.BoundResources))
+    return E;
+  if (Error E = validateBoundImageBindings(Info, Resources.BoundImages))
+    return E;
+  if (Resources.RootConstants.size() > UINT32_MAX)
+    return createStringError(inconvertibleErrorCode(),
+                             "root constant block exceeds uint32 extent");
+  auto BufferSize =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Buffer,
+                  Info.ReservedResourceHeapSize, Resources.BoundResources,
+                  Resources.ResourceHeap.size());
+  if (!BufferSize)
+    return BufferSize.takeError();
+  auto ImageSize =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Image,
+                  Info.ReservedImageHeapSize, Resources.BoundImages,
+                  Resources.ImageHeap.size());
+  if (!ImageSize)
+    return ImageSize.takeError();
+  auto SamplerSize =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Sampler,
+                  Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
+                  Resources.SamplerHeap.size());
+  if (!SamplerSize)
+    return SamplerSize.takeError();
+
+  bool HasUnbounded = llvm::any_of(Info.BoundRanges, [](const auto &Range) {
+    return Range.RangeSize == UINT32_MAX;
+  });
+  std::vector<PreparedBoundResourceRange> BoundRanges(
+      HasUnbounded ? Info.BoundRanges.size() : 0);
+  auto Buffers = materializeHeap<FemeDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Buffer,
+      Info.ReservedResourceHeapSize, Resources.BoundResources,
+      Resources.ResourceHeap, *BufferSize, BoundRanges);
+  auto Images = materializeHeap<FemeImageDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Image, Info.ReservedImageHeapSize,
+      Resources.BoundImages, Resources.ImageHeap, *ImageSize, BoundRanges);
+  auto Samplers = materializeHeap<FemeSamplerDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Sampler,
+      Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
+      Resources.SamplerHeap, *SamplerSize, BoundRanges);
+  return PreparedDispatch(std::move(Buffers), std::move(Images),
+                          std::move(Samplers), std::move(BoundRanges),
+                          Resources.RootConstants, GroupCount,
+                          Resources.ExecutionGuard);
 }
 
 FemeDispatchArgs
