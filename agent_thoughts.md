@@ -141216,3 +141216,36 @@ null and Vulkan advertisements remain unchanged; CTS absent. No vendor
 implementation copying, system-state/driver change or push occurred.
 Rebuild main first and package second at this notes HEAD, then verify exact
 source revision, matching DLL hashes and final compiler/native controls.
+
+# W2 owned structured runtime arrays and accessed stride validation
+
+Commit31b7e4b0c8ef extends the original-DXIL runtime image fixture with
+unbounded StructuredBuffer<uint3> arrays, retained12-byte stride and nonzero
+element loads. Fourteen native null/non-null output variants repeat live
+rebinding, dormant mixed slots, active all-class/kind failures, zero adjacent
+extent, partial completion and full allocation guards. An independent raw
+sentinel shares the backing allocation without inheriting structured kind.
+A valid structured view with16-byte stride replaces an accessed slot after
+recording and fails before descriptor/data reads, preserving output and
+returning E_INVALIDARG without device removal. This directly exercises the
+retained stride check rather than proxying it with wrong-kind rejection.
+
+Focused original-DXIL image/runtime acceptance passes in74.84s.
+Full assertions-enabled FeMe4462 passed/15 skipped/10 unsupported in535.46s,
+strict MSVC callbacks65/65 in11.21s and full native/reference/coexistence
+5129/5129 in303.12s pass. Both broad phases confirm FeMe CPU Vulkan Device/
+vendor0x10000. Profile99 audits5093 unique required OS gates against5129
+registrations and retains placement/residency callbacks. Changed-line LLVM
+formatting and staged whitespace checks pass. Logs use this session's
+w2-owned-runtime-structured prefix.
+
+Next complete the remaining typed/structured runtime formats and counters,
+image-type/plane/MSAA/view/sampling matrix, root visibility/volatility and
+public higher-tier admission, plus resource/state/query/queue/removal/
+residency/shared/reserved/DRED acceptance. The isolated stock maximum-stride
+ARM64 JIT reference defect remains blocked. W2 is not closed; binding tier1,
+product FL null, bridge17/artifact20, stock WARP KMD ABI, Vulkan advertisements
+and CTS status remain unchanged. No vendor implementation copying, push or
+system-state/driver change occurred. Rebuild main first and package second
+after this notes commit, then verify exact source revision/matching hashes
+and final compiler/native controls before reporting persistent provenance.
