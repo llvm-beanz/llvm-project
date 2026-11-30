@@ -141802,3 +141802,25 @@ admission and owned runtime behavior with independent reference/scalar and
 rejection controls, then run focused Windows probes and the assertions-enabled,
 cached, PCH-disabled `check-feme` target. Repeat for the other gates before
 marking W2 complete or broadening advertised capabilities.
+
+# WARP W2 mirrored sampler coverage
+
+I extended the borrowed original-DXIL sampled-image fixture with mirrored
+repeat and mirror-once modes. The existing out-of-range coordinates produce
+distinct nearest results for wrap, mirrored repeat and mirror once; the
+mirror-once linear result combines the selected edge texels. The first
+mirror-once point oracle assumed continuous-coordinate reflection at an exact
+half-texel tie, but the shared sampler's discrete texel addressing selected
+the other edge. I corrected the independent expected texel and verified both
+new modes for RGBA8 sRGB and all fourteen BC formats.
+
+The cached, assertions-enabled WARP compiler test binary builds and
+`Tools/warp-compiler-samplers.hlsl` passes. The host's `vulkaninfo --summary`
+did not show `FeMe CPU Vulkan Device`, so I did not run `check-feme` or any
+Vulkan tests on the wrong device. No device feature inventory, public
+admission or W2 milestone status changed.
+
+Next steps: add owned/reference stock-runtime sampler controls for both mirror
+modes, with coordinates away from exact texel ties and live sampler rebinding.
+Continue W2(c)'s remaining sampling and resource matrices and rerun the full
+assertions-enabled `check-feme` gate once the FeMe Vulkan device is selected.
