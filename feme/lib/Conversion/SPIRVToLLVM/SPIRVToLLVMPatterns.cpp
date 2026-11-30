@@ -11756,6 +11756,8 @@ public:
   mlir::LogicalResult
   matchAndRewrite(mlir::spirv::ConstantOp Op, OpAdaptor,
                   mlir::ConversionPatternRewriter &Rewriter) const override {
+    if (mlir::isa<mlir::spirv::NullAttr>(Op.getValue()))
+      return Rewriter.notifyMatchFailure(Op, "null constant");
     if (!mlir::isa<mlir::spirv::ArrayType, mlir::spirv::MatrixType>(
             Op.getType()))
       return Rewriter.notifyMatchFailure(Op, "not an array/matrix constant");
@@ -11887,6 +11889,8 @@ public:
   mlir::LogicalResult
   matchAndRewrite(mlir::spirv::ConstantOp Op, OpAdaptor,
                   mlir::ConversionPatternRewriter &Rewriter) const override {
+    if (mlir::isa<mlir::spirv::NullAttr>(Op.getValue()))
+      return Rewriter.notifyMatchFailure(Op, "null constant");
     mlir::Type Ty = Op.getType();
     if (!needsAggregateConstantDecomposition(Ty, *getTypeConverter()))
       return Rewriter.notifyMatchFailure(

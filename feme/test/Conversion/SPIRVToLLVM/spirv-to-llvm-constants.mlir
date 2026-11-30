@@ -1,5 +1,18 @@
 // RUN: feme-opt --feme-convert-spirv-to-llvm --split-input-file %s | FileCheck %s
 
+// CHECK-LABEL: llvm.func @null_aggregates
+// CHECK: llvm.mlir.zero : !llvm.array<4 x vector<4xf32>>
+// CHECK: llvm.mlir.zero : !llvm.struct<packed (f32, i32)>
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @null_aggregates() "None" {
+    %array = spirv.Constant #spirv.null : !spirv.array<4 x vector<4xf32>>
+    %struct = spirv.Constant #spirv.null : !spirv.struct<(f32, i32)>
+    spirv.Return
+  }
+}
+
+// -----
+
 // Checks that a `spirv.Constant` of `spirv.array` type converts, unlike
 // MLIR's own `ConstantScalarAndVectorPattern`, which only matches a scalar
 // or vector `spirv.Constant` and leaves an array one illegal -- exactly the
