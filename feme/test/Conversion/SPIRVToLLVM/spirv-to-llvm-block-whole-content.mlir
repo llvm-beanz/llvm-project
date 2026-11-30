@@ -1,5 +1,18 @@
 // RUN: feme-opt --feme-convert-spirv-to-llvm --split-input-file %s | FileCheck %s
 
+// CHECK-LABEL: llvm.func @copy_array_pointers
+// CHECK: %[[VALUE:.*]] = llvm.load volatile %{{.*}} <alignment = 4, nontemporal> : !llvm.ptr -> !llvm.array<4 x f32>
+// CHECK: llvm.store volatile %[[VALUE]], %{{.*}} <alignment = 8> : !llvm.array<4 x f32>, !llvm.ptr
+// CHECK-NOT: llvm.intr.memcpy
+spirv.module Logical GLSL450 requires #spirv.vce<v1.4, [Shader], []> {
+  spirv.func @copy_array_pointers(%src : !spirv.ptr<!spirv.array<4 x f32>, Function>, %dst : !spirv.ptr<!spirv.array<4 x f32>, Function>) "None" {
+    spirv.CopyMemory "Function" %dst, "Function" %src ["Volatile|Aligned", 8], ["Volatile|Aligned|Nontemporal", 4] : !spirv.array<4 x f32>
+    spirv.Return
+  }
+}
+
+// -----
+
 // Roadmap L452(d): a direct `spirv.Load`/`spirv.Store`/`spirv.CopyMemory`
 // on a storage/uniform buffer block's own base pointer, with no
 // intervening `spirv.AccessChain` at all -- the shape

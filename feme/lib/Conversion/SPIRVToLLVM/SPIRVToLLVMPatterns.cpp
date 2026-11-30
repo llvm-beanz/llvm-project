@@ -6904,6 +6904,60 @@ public:
   }
 };
 
+/// Keep typed copies visible to resource lowering instead of hiding resource
+/// pointers behind memcpy intrinsics.
+class PointerCopyMemoryPattern
+    : public mlir::SPIRVToLLVMConversion<mlir::spirv::CopyMemoryOp> {
+public:
+  using mlir::SPIRVToLLVMConversion<
+      mlir::spirv::CopyMemoryOp>::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::CopyMemoryOp Op, OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    if (!mlir::isa<mlir::LLVM::LLVMPointerType>(
+            Adaptor.getSource().getType()) ||
+        !mlir::isa<mlir::LLVM::LLVMPointerType>(Adaptor.getTarget().getType()))
+      return Rewriter.notifyMatchFailure(Op, "not a pair of physical pointers");
+    using mlir::spirv::MemoryAccess;
+    constexpr MemoryAccess Supported = MemoryAccess::Aligned |
+                                       MemoryAccess::Volatile |
+                                       MemoryAccess::Nontemporal;
+    MemoryAccess TargetAccess =
+        Op.getMemoryAccess().value_or(MemoryAccess::None);
+    MemoryAccess SourceAccess =
+        Op.getSourceMemoryAccess().value_or(TargetAccess);
+    if (((TargetAccess | SourceAccess) & ~Supported) != MemoryAccess::None)
+      return Rewriter.notifyMatchFailure(Op, "unsupported memory access bits");
+    mlir::Type Pointee =
+        mlir::cast<mlir::spirv::PointerType>(Op.getSource().getType())
+            .getPointeeType();
+    mlir::Type ContentType = getTypeConverter()->convertType(Pointee);
+    if (!ContentType)
+      return Rewriter.notifyMatchFailure(Op, "type conversion failed");
+    auto Has = [](MemoryAccess Access, MemoryAccess Bit) {
+      return mlir::spirv::bitEnumContainsAny(Access, Bit);
+    };
+    unsigned TargetAlign = Has(TargetAccess, MemoryAccess::Aligned)
+                               ? Op.getAlignment().value_or(0)
+                               : 0;
+    unsigned SourceAlign =
+        Has(SourceAccess, MemoryAccess::Aligned)
+            ? (Op.getSourceMemoryAccess() ? Op.getSourceAlignment().value_or(0)
+                                          : TargetAlign)
+            : 0;
+    auto Loaded = mlir::LLVM::LoadOp::create(
+        Rewriter, Op.getLoc(), ContentType, Adaptor.getSource(), SourceAlign,
+        Has(SourceAccess, MemoryAccess::Volatile),
+        Has(SourceAccess, MemoryAccess::Nontemporal));
+    Rewriter.replaceOpWithNewOp<mlir::LLVM::StoreOp>(
+        Op, Loaded, Adaptor.getTarget(), TargetAlign,
+        Has(TargetAccess, MemoryAccess::Volatile),
+        Has(TargetAccess, MemoryAccess::Nontemporal));
+    return mlir::success();
+  }
+};
+
 /// Builds the candidate LLVM struct for
 /// convertOffsetStructTypeIgnoringDecorations below out of an
 /// already-computed \p Members list (indexed by \p Type's own *declared*
@@ -18655,8 +18709,8 @@ void feme::spirv::populateSPIRVToLLVMTargetPatterns(
     const FloatControlInfoMap &DenormPreserveWidths,
     const FastMathDefaultMap &FastMathDefaults) {
   Patterns.add<
-      AggregateInitializedVariablePattern,
-      ArrayConstantPattern, StructConstantPattern, AssumeTrueConversionPattern,
+      AggregateInitializedVariablePattern, ArrayConstantPattern,
+      StructConstantPattern, AssumeTrueConversionPattern,
       AtomicCompareExchangePattern, AtomicLoadPattern, AtomicStorePattern,
       AtomicRMWPattern<mlir::spirv::AtomicIAddOp, mlir::LLVM::AtomicBinOp::add>,
       AtomicRMWPattern<mlir::spirv::AtomicISubOp, mlir::LLVM::AtomicBinOp::sub>,
@@ -18776,6 +18830,8 @@ void feme::spirv::populateSPIRVToLLVMTargetPatterns(
       VulkanMemoryModelLoadStorePattern<mlir::spirv::LoadOp>,
       VulkanMemoryModelLoadStorePattern<mlir::spirv::StoreOp>>(
       Patterns.getContext(), TypeConverter, FeMeBenefit);
+  Patterns.add<PointerCopyMemoryPattern>(Patterns.getContext(), TypeConverter,
+                                        FeMeBenefit);
   Patterns.add<ArrayedBlockAccessChainPattern, ResourceArrayAccessChainPattern,
                ResourceAddressOfPattern, ResourceGlobalVariablePattern>(
       Patterns.getContext(), TypeConverter, FeMeBenefit, Resources);
