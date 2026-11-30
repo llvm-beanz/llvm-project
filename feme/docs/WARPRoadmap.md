@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v86 inventory
+The generated v87 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -477,7 +477,11 @@ queue-local error. Subsequent queue creation/submissions reject with that
 status; normal teardown still drains, while removed submissions skip owned
 commands and preserve completion signaling. Existing compiler/DDI controls
 hold a second queue's readiness event, bound teardown, verify rejection and
-balance context/fence/event references. Other removal sources, complete
+balance context/fence/event references. Bridge13 additionally polls retained
+removal before/after workgroups and actual buffer/image/counter accesses inside
+a group. Original DXBC/DXIL controls retain zero-group no-poll behavior, first
+error precedence, partial-dispatch output and complete guards. Preemption inside
+resource-free/nonterminating groups, other removal sources, complete
 residency/shared/reserved resources and DRED remain open.
 
 Executed shader buffer and counter accesses now have optional shared CPU

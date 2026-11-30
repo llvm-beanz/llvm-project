@@ -1765,6 +1765,7 @@ struct DispatchBindings {
   std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
   feme::probe::WarpBufferAccess *Access = nullptr;
+  feme::probe::WarpDeviceState *Owner = nullptr;
   std::array<BufferAccessSpan, FeMeWarpMaxBindingCount> BufferAccess{};
   std::array<std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>,
              FeMeWarpMaxBindingCount>
@@ -1776,6 +1777,12 @@ struct DispatchBindings {
     Dispatch.Samplers = Samplers.data();
   }
 
+  static std::int32_t validateExecutionState(void *Context) {
+    auto &Prepared = *static_cast<DispatchBindings *>(Context);
+    return Prepared.Owner ? Prepared.Owner->QueueRemovalResult.load()
+                          : E_INVALIDARG;
+  }
+
   static std::int32_t validateBufferAccess(void *Context, std::uint32_t Index,
                                            std::uint64_t Offset,
                                            std::uint64_t Size,
@@ -1784,6 +1791,8 @@ struct DispatchBindings {
     if (!Prepared.Access || Index >= Prepared.Dispatch.BufferCount ||
         (Flags & ~1u))
       return E_INVALIDARG;
+    if (auto Result = validateExecutionState(Context))
+      return Result;
     const auto &Span = Prepared.BufferAccess[Index];
     auto Usage = Prepared.Buffers[Index].Namespace == 3
                      ? D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
@@ -1823,6 +1832,8 @@ struct DispatchBindings {
     if (!Prepared.Access || Index >= Prepared.Dispatch.ImageCount || Flags ||
         !Prepared.ImageResources[Index].pDrvPrivate)
       return E_INVALIDARG;
+    if (auto Result = validateExecutionState(Context))
+      return Result;
     void *Data = nullptr;
     return Prepared.Access->resourceRange(
         Prepared.ImageResources[Index], Offset, Size, Data, true,
@@ -3641,6 +3652,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.Dispatch.BufferCount = Prepared.Dispatch.ImageCount =
       Prepared.Dispatch.SamplerCount = 0;
   Prepared.Access = &Buffers;
+  Prepared.Owner = State->Owner;
+  Prepared.Dispatch.ValidateExecutionState =
+      DispatchBindings::validateExecutionState;
+  Prepared.Dispatch.ExecutionStateContext = &Prepared;
   Prepared.Dispatch.ValidateBufferAccess =
       DispatchBindings::validateBufferAccess;
   Prepared.Dispatch.BufferAccessContext = &Prepared;

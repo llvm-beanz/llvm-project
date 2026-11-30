@@ -1,5 +1,15 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native cooperative workgroup/data-access removal polling leaves Vulkan behavior
+and core/limit advertisements unchanged. Bridge13 rejects older/truncated PODs;
+artifact17 and WARP KMD remain unchanged. Original DXBC/DXIL first-group
+cancellation, zero work, error precedence and complete output/padding guards
+pass. Compiler fixtures12/12, callbacks65/65, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. v87 audits5093 unique registered OS gates/21 fixtures, with
+product FL null. CTS is absent; resource-free/nonterminating group preemption
+and broader W2 acceptance remain open.
+
 Native execution-batch state history/promotion/decay leaves Vulkan behavior and
 core/limit advertisements unchanged. Actual access roles track supported states;
 metadata/inactive/OOB/empty accesses do not promote. Decay affects only touched

@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native cooperative workgroup and resource-access removal polling
+
+Private bridge **13** appends an optional borrowed execution-status callback.
+Dispatch polls before and after every workgroup, returning an explicit failure
+and stopping later groups. Native status reads the retained device removal
+result; actual buffer/image/counter access also checks it inside a group.
+Zero-group dispatches do not poll. Positive HRESULTs normalize to E_UNEXPECTED
+and earlier resource-access failures retain precedence.
+
+Existing original DXBC/DXIL 30-thread partial-wave fixtures exercise cancellation
+before any group, immediately after the first completed group, unchanged later
+tiles/padding, zero-work no-poll behavior, positive-result rejection, first-error
+precedence and successful polling across all six groups. ABI12/truncated PODs
+and context-only callbacks are rejected before dispatch. This adds no new
+fixture source or runtime descriptor/artifact layout.
+
+Validation: compiler fixtures **12/12** in47.92 seconds, callbacks **65/65**
+in10.65 seconds, full FeMe **4443** passed / **15** skipped / **10** unsupported
+in227.59 seconds, and full native/coexistence **5129/5129** in349.69 seconds.
+Both broad phases confirm FeMe ICD identity. Profile **v87** audits **5093**
+unique registered OS gates / **21** existing unique native sources / **5129**
+registrations. Artifact17, existing WARP KMD ABI, default Vulkan behavior/
+advertisements and product FL null remain unchanged. CTS is absent.
+
+This is cooperative cancellation at workgroup and actual data-access boundaries,
+not preemption inside resource-free or nonterminating groups. Other removal
+sources, complete residency/shared/reserved/DRED and broader W2 acceptance
+remain open.
+
 #### Native execution-batch state history and promotion/decay
 
 One owned execution scope spans each complete ExecuteCommandLists submission.

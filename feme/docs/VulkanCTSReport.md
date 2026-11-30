@@ -1,5 +1,19 @@
 # Vulkan CTS status
 
+## Native WARP cooperative dispatch cancellation, not CTS
+
+Bridge13 polls borrowed execution status before/after workgroups; native actual
+buffer/image/counter accesses also reject retained removal. Zero groups do not
+poll; failures stop later groups, reject positive HRESULTs and retain earlier
+resource-access error precedence. Original DXBC/DXIL partial-wave fixtures
+retain first-group/unchanged-later-output guards and successful grouped polling.
+Compiler fixtures12/12, callbacks65/65, full FeMe4443 (15 skipped,
+10 unsupported) and native/coexistence5129/5129 pass with confirmed FeMe ICD
+identity. v87 audits5093 unique registered OS gates/21 fixtures. Artifact17,
+WARP KMD, product FL null and Vulkan behavior/advertisements remain unchanged.
+CTS is absent. Resource-free/nonterminating group preemption and broader W2
+acceptance remain open.
+
 ## Native WARP execution-batch state history, not CTS
 
 Actual native data-access roles now track supported ordinary states and

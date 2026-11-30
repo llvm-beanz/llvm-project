@@ -50,6 +50,17 @@ struct BufferAccessPolicy {
   }
 };
 
+struct ExecutionPolicy {
+  unsigned Calls = 0;
+  unsigned CancelAt = 1;
+  std::int32_t Result = DXGI_ERROR_DEVICE_REMOVED;
+
+  static std::int32_t validate(void *Context) {
+    auto &Policy = *static_cast<ExecutionPolicy *>(Context);
+    return ++Policy.Calls >= Policy.CancelAt ? Policy.Result : S_OK;
+  }
+};
+
 static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
                          bool DXIL = false, bool CBV = false,
                          bool SingleCBV = false) {
@@ -132,6 +143,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 11;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 12;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateBufferAccess);
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
@@ -143,6 +156,12 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.ImageAccessContext = &Words;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateExecutionState);
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.ExecutionStateContext = &Words;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -255,6 +274,69 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
     }
     for (unsigned I = 180; I < Words.size(); ++I)
       Good &= Words[I] == Previous[I];
+  }
+  if (!CBV && Good) {
+    ExecutionPolicy Execution;
+    Desc.ValidateExecutionState = ExecutionPolicy::validate;
+    Desc.ExecutionStateContext = &Execution;
+    auto Before = Words;
+    auto PreviousCalls = Policy.Calls[0].load();
+    Bad = Desc;
+    Bad.GroupCount[0] = 0;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK &&
+            Execution.Calls == 0 && Policy.Calls[0] == PreviousCalls &&
+            Words == Before;
+    Good &=
+        FeMeWarpDispatchCompute(Pipeline, &Desc) == DXGI_ERROR_DEVICE_REMOVED &&
+        Execution.Calls == 1 && Policy.Calls[0] == PreviousCalls &&
+        Words == Before;
+    Execution.Calls = 0;
+    Execution.CancelAt = 2;
+    Good &=
+        FeMeWarpDispatchCompute(Pipeline, &Desc) == DXGI_ERROR_DEVICE_REMOVED &&
+        Execution.Calls == 2 && Policy.Calls[0] - PreviousCalls == 60;
+    for (unsigned I = 0; I < Words.size(); ++I) {
+      unsigned Expected = Before[I];
+      if (I < 180) {
+        unsigned X = I % 15, Y = I / 15 % 6, Z = I / 90;
+        if (X < 5 && Y < 3) {
+          unsigned Peer = ((Z * 3 + Y) * 5 + X + 1) % 30;
+          unsigned PeerIndex =
+              ((Peer / 15) * 6 + (Peer / 5) % 3) * 15 + Peer % 5;
+          Expected += PeerIndex + 23;
+        }
+      }
+      Good &= Words[I] == Expected;
+    }
+    Before = Words;
+    Execution.Calls = 0;
+    Execution.CancelAt = 1;
+    Execution.Result = S_FALSE;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_UNEXPECTED &&
+            Execution.Calls == 1 && Words == Before;
+    Execution.Calls = 0;
+    Execution.CancelAt = 2;
+    Execution.Result = DXGI_ERROR_DEVICE_REMOVED;
+    Policy.BlockedIndex = 0;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
+            Execution.Calls == 1 && Words == Before;
+    Execution.Calls = 0;
+    Execution.CancelAt = ~0u;
+    Policy.BlockedIndex = ~0u;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
+            Execution.Calls == 12;
+    for (unsigned I = 0; I < Words.size(); ++I) {
+      unsigned Expected = Before[I];
+      if (I < 180) {
+        unsigned X = I % 15, Y = I / 15 % 6, Z = I / 90;
+        unsigned Peer = ((Z * 3 + Y % 3) * 5 + X % 5 + 1) % 30;
+        unsigned PeerIndex =
+            ((Peer / 15) * 6 + Y / 3 * 3 + (Peer / 5) % 3) * 15 + X / 5 * 5 +
+            Peer % 5;
+        Expected += PeerIndex + 23;
+      }
+      Good &= Words[I] == Expected;
+    }
   }
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;

@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v86
+implementation log and v87
 inventory.
 
-The current private compiler boundary is bridge 12/artifact ABI 17. Shader-info
+The current private compiler boundary is bridge 13/artifact ABI 17. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2538,6 +2538,20 @@ inside that batch scope. Rules follow the public
 [resource-barrier promotion/decay contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12);
 stock-runtime native controls retain their existing independent oracles.
 Private bridge12/artifact17 and the existing WARP KMD ABI remain unchanged.
+
+Bridge13 appends optional borrowed execution-status polling before and after
+each workgroup. Native dispatch polls the retained device removal status there
+and before actual buffer/image/counter accesses inside a group. A failed poll
+returns an explicit error and stops subsequent groups; positive HRESULTs become
+E_UNEXPECTED, and an already recorded resource-access failure retains precedence.
+Zero-group dispatches do not poll. Existing DXBC/DXIL partial-wave fixtures check
+pre-group and post-first-group cancellation, complete unchanged/later-group
+padding, error precedence and successful six-group polling. Older/truncated
+dispatch PODs and context-only callbacks are rejected. Artifact17, WARP KMD and
+default Vulkan behavior remain unchanged. This is cooperative cancellation at
+workgroup/data-access boundaries, not preemption inside a resource-free or
+nonterminating group; other removal sources and full removal acceptance remain
+open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

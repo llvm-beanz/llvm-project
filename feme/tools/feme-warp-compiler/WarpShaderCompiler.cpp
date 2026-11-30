@@ -923,7 +923,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       Desc->SamplerCount > FeMeWarpMaxBindingCount ||
       (Desc->SamplerCount && !Desc->Samplers) ||
       (Desc->BufferAccessContext && !Desc->ValidateBufferAccess) ||
-      (Desc->ImageAccessContext && !Desc->ValidateImageAccess)) {
+      (Desc->ImageAccessContext && !Desc->ValidateImageAccess) ||
+      (Desc->ExecutionStateContext && !Desc->ValidateExecutionState)) {
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -1163,9 +1164,23 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
   Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
   auto Prepared =
       feme::cpu::PreparedDispatch::create(Info, Resources, Plan.GroupCount);
+  auto ExecutionStatus = [&] {
+    auto Result =
+        Desc->ValidateExecutionState
+            ? Desc->ValidateExecutionState(Desc->ExecutionStateContext)
+            : 0;
+    if (Result > 0)
+      Result = Unexpected;
+    if (Result)
+      llvm::errs() << "FeMe WARP dispatch: execution canceled: " << Result
+                   << '\n';
+    return Result;
+  };
   for (std::uint32_t Z = 0; Z < Plan.GroupCount[2]; ++Z)
     for (std::uint32_t Y = 0; Y < Plan.GroupCount[1]; ++Y)
       for (std::uint32_t X = 0; X < Plan.GroupCount[0]; ++X) {
+        if (auto Result = ExecutionStatus())
+          return Result;
         if (Bytes)
           std::memset(Memory, 0, Bytes);
         if (auto Error =
@@ -1178,6 +1193,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
               << Result << '\n';
           return Result;
         }
+        if (auto Result = ExecutionStatus())
+          return Result;
       }
   return 0;
 }
