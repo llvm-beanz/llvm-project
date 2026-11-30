@@ -22,7 +22,8 @@
 
 bool testWarpHeapRangeBounds();
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured, bool Comparison);
+                                      bool Structured, bool Comparison,
+                                      bool RuntimeExtents);
 extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
@@ -715,7 +716,8 @@ static bool testWideBindingCommands(
     Buffer.Buffer.FirstElement = BufferInput.pDrvPrivate ? 4 + I : 0;
     Image.Tex2D.MostDetailedMip =
         ImageInput.pDrvPrivate && I != 299 ? (I / 86) & 1 : 0;
-    Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + I * Stride});
+    if (I != 18)
+      Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + I * Stride});
     Core.pfnCreateShaderResourceView(Device, &Image,
                                      {CPU.ptr + (300 + I) * Stride});
   }
@@ -725,9 +727,11 @@ static bool testWideBindingCommands(
   WrongImage.Shader4ComponentMapping =
       D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   WrongImage.Tex1D.MipLevels = WrongImage.Tex1D.ArraySize = 1;
-  if (RuntimeExtents)
-    Core.pfnCreateShaderResourceView(Device, &WrongImage,
-                                     {CPU.ptr + (300 + 17) * Stride});
+  Core.pfnCreateShaderResourceView(Device, &WrongImage,
+                                   {CPU.ptr + (300 + 17) * Stride});
+  Core.pfnCreateShaderResourceView(Device, &Image, {CPU.ptr + 17 * Stride});
+  Core.pfnCreateShaderResourceView(Device, &Buffer,
+                                   {CPU.ptr + (300 + 19) * Stride});
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 Output{};
   Output.ResourceDimension = D3D12DDI_RD_BUFFER;
   Output.hDrvResource = OutputResource;
@@ -787,9 +791,8 @@ static bool testWideBindingCommands(
   WrongSampler.Filter =
       static_cast<D3D12DDI_FILTER>(UINT(Sampler.Filter) ^ 0x80);
   D3D12DDIARG_CREATE_SAMPLER WrongSamplerArgs{&WrongSampler};
-  if (RuntimeExtents)
-    Core.pfnCreateSampler(Device, &WrongSamplerArgs,
-                          {SamplerCPU.ptr + 17 * SamplerStride});
+  Core.pfnCreateSampler(Device, &WrongSamplerArgs,
+                        {SamplerCPU.ptr + 17 * SamplerStride});
   if (LastError != S_OK)
     std::fprintf(stderr, "Wide sampler descriptors failed: 0x%08lx\n",
                  LastError.load());
@@ -1176,8 +1179,8 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
     }
   else
     Good &= testWarpCompilerRootDDIs(Tokens, 300, true, true);
-  return Good && (!RuntimeExtents || testWarpHeapRuntimeBindingOutput(
-                                         Tokens, Structured, Comparison));
+  return Good && testWarpHeapRuntimeBindingOutput(Tokens, Structured,
+                                                  Comparison, RuntimeExtents);
 }
 
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
@@ -1186,16 +1189,18 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured, bool Comparison) {
+                                       bool Structured, bool Comparison,
+                                       bool RuntimeExtents) {
   if (LiveFences || LiveContexts)
     return false;
   NextFence = 0;
   for (auto &Value : FenceValues)
     Value = 0;
   LastError = S_OK;
-  return testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, InvalidClass,
-                                  &Owner, Output, EmptySentinel, BufferInput,
-                                  ImageInput, Structured, Comparison);
+  return testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300, true,
+                                  false, InvalidClass, &Owner, Output,
+                                  EmptySentinel, BufferInput, ImageInput,
+                                  Structured, Comparison);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

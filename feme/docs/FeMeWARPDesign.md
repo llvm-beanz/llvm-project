@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v101
+implementation log and v102
 inventory.
 
 The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
@@ -2120,6 +2120,18 @@ retain prior class/kind/stride/dimension failures, partial completion, zero
 extents, complete allocation guards and balanced lifetime.
 This does not complete the sampling, static/dynamic root volatility or public
 higher-tier acceptance matrices.
+Owned finite table rows now use the same retained class/kind/stride/image/
+sampler validation. Class-specific storage follows shader requirements rather
+than live slot contents; a callback is connected whenever a table is present.
+Dormant mixed/uninitialized/mismatched slots retain explicit errors without
+eager dispatch rejection. Actual invalid accesses fail before descriptor/data
+reads instead of becoming accepted null descriptors. Direct root descriptors
+and root-validated static samplers retain their existing paths.
+The finite original-DXIL300-row arrays and retained901-row root control now
+include dormant mixed/uninitialized/wrong-dimension/wrong-mode slots.
+Twelve finite null/non-null output variants verify real inputs, live rebinding,
+active class/kind/dimension/mode denial, full allocation guards and balanced
+lifetime. This does not imply complete finite type or volatility acceptance.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

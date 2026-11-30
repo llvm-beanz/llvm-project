@@ -3840,21 +3840,22 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   if (!Slots.allocate(Command->BindingCount))
     return E_OUTOFMEMORY;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
+  bool ValidateDescriptors = false;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
     auto *&Slot = Slots[J];
     if (Binding.TableDescriptor) {
+      ValidateDescriptors = true;
       auto *Heap =
           *findDescriptorHeap(Binding.Namespace == 4 ? Command->SamplerHeap
                                                      : Command->DescriptorHeap);
       if (!Heap || Heap->Owner != State->Owner)
         return E_INVALIDARG;
       Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
-      if (!Slot ||
-          (!Binding.RuntimeExtent && Slot->Namespace != Binding.Namespace))
+      if (!Slot)
         return E_INVALIDARG;
     }
-    UINT Class = Binding.RuntimeExtent          ? Binding.Class
+    UINT Class = Binding.TableDescriptor        ? Binding.Class
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
                                                 : 0;
@@ -3888,7 +3889,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
   Prepared.Dispatch.RuntimeExtentCount = Command->RuntimeExtentCount;
   Prepared.Dispatch.RuntimeExtents = Command->RuntimeExtents.data();
-  if (Command->RuntimeExtentCount) {
+  if (ValidateDescriptors) {
     Prepared.Dispatch.ValidateDescriptorBinding =
         DispatchBindings::validateDescriptorBinding;
     Prepared.Dispatch.DescriptorBindingContext = &Prepared;
@@ -3902,28 +3903,28 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
     auto *Slot = Slots[J];
-    UINT Class = Binding.RuntimeExtent          ? Binding.Class
+    UINT Class = Binding.TableDescriptor        ? Binding.Class
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
                                                 : 0;
-    bool Valid = !Binding.RuntimeExtent ||
+    bool Valid = !Binding.TableDescriptor ||
                  (Slot && Slot->Namespace == Binding.Namespace &&
                   Class == (Slot->Namespace == 4 ? 2u
                             : Slot->Image        ? 1u
                                                  : 0u));
-    if (Valid && Binding.RuntimeExtent && Class == 0) {
+    if (Valid && Binding.TableDescriptor && Class == 0) {
       UINT Kind = Slot->Format != DXGI_FORMAT_UNKNOWN ? 2
                   : Slot->Stride                      ? 1
                                                       : 0;
       Valid = Kind == Binding.Kind &&
               (Kind != 1 || Slot->Stride == Binding.StructuredStride);
     }
-    if (Valid && Binding.RuntimeExtent && Class == 1)
+    if (Valid && Binding.TableDescriptor && Class == 1)
       Valid = imageKindMatches(Binding.ImageKind,
                                Slot->Namespace == 2
                                    ? Slot->UAVImageView.ResourceDimension
                                    : Slot->ImageView.ResourceDimension);
-    if (Valid && Binding.RuntimeExtent && Class == 2)
+    if (Valid && Binding.TableDescriptor && Class == 2)
       Valid = Binding.SamplerMode <= 1 &&
               Binding.SamplerMode ==
                   ((Slot->Sampler.Filter & 0x180) == 0x80 ? 1u : 0u);

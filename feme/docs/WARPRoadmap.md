@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v101 inventory
+The generated v102 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -285,6 +285,12 @@ ordinary/comparison mismatches fail while dormant mismatches remain legal;
 ordinary min/max reductions, SampleCmpLevelZero and live comparison-function
 replacement execute with real inputs and full guards. Full sampling/root/
 volatility/public acceptance remains open.
+Finite native table ranges now share accessed class/kind/stride/image/sampler
+validation and shader-class storage, while direct roots/static samplers retain
+their existing paths. Dormant mixed/uninitialized slots do not reject dispatch;
+active type errors fail before reads. Twelve finite real/null-input output
+variants and the retained901-row root control cover these scoped semantics.
+Complete finite type/volatility/public admission remains open.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.

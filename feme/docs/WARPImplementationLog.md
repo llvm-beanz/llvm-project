@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Accessed finite native table descriptor validation
+
+Finite owned table rows now use the retained shader heap class for class-
+specific preparation, rather than deriving class from current slot contents.
+The optional descriptor callback is connected whenever a table is present.
+Finite namespace/class, buffer kind/stride, image base dimension and sampler
+comparison mode mismatches retain explicit errors and only fail on executed
+access. Mixed/uninitialized dormant slots no longer cause eager preparation
+failure or become accepted invalid nulls. Direct root descriptors and
+root-validated static samplers retain their existing paths.
+Bridge19/artifact20 and the stock WARP KMD ABI are unchanged.
+
+The original-DXIL finite300-row and retained901-row controls include dormant
+wrong-class, uninitialized, wrong-dimension and wrong-mode slots. Twelve
+finite null/non-null output variants check actual raw/image inputs, valid
+live descriptor replacement, active class/kind/dimension/mode denial,
+unchanged source allocations, full64KiB guards, root destruction, pool-reset
+submission ownership and balanced teardown. Existing runtime ordinary/
+structured/comparison controls retain independent extents and partial failure.
+This is not complete finite type, visibility/volatility or public admission.
+
+Initial focused original-DXIL acceptance passes in212.15 seconds; the final
+dormant-uninitialized extension also passes in the full assertions-enabled
+FeMe suite: **4463** passed / **15** skipped / **10** unsupported in607.94
+seconds. Strict MSVC callbacks **65/65** in12.65 seconds and full native/
+reference/coexistence **5129/5129** in1027.18 seconds pass, with confirmed
+FeMe ICD before both broad phases. Profile102 audits5093 unique required OS
+gates/5129 registrations and preserves mandatory placement/residency callbacks.
+Changed-line LLVM formatting passes. Binding tier1, product FL null and Vulkan
+advertisements remain unchanged; broader W2 and CTS acceptance remain open.
+
 #### Accessed runtime sampler comparison modes
 
 Bridge19 exports the existing original shader sampler mode0 ordinary/1

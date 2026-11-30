@@ -1,5 +1,14 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Profile102 extends executed descriptor validation to finite native tables,
+allowing dormant mixed/uninitialized slots while denying actual type errors.
+Real/null finite inputs, retained901-row roots, live rebinding, full allocation
+guards and balanced lifetime pass. Full FeMe4463 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD. Bridge19/artifact20, stock WARP KMD, binding tier1/product FL null
+and Vulkan extension advertisements remain unchanged. Full type/volatility/
+public and broader W2 acceptance stay open; CTS absent.
+
 Profile101/bridge19 validates runtime sampler comparison modes, preserving
 ordinary min/max reduction and dormant mismatches. Original-DXIL ordinary/
 comparison arrays, live comparison-function replacement, real input/output

@@ -1704,10 +1704,12 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured, bool Comparison);
+                                       bool Structured, bool Comparison,
+                                       bool RuntimeExtents);
 
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured, bool Comparison) {
+                                      bool Structured, bool Comparison,
+                                      bool RuntimeExtents) {
   bool Valid = true;
   UINT Variants = 9;
   UINT WordStride = Structured ? 3 : 1;
@@ -1715,6 +1717,8 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
     bool Inputs = Case >= Variants;
     UINT Variant = Case % Variants;
     if (Variant == 7 && !Structured)
+      continue;
+    if (!RuntimeExtents && (Variant == 2 || Variant == 5))
       continue;
     UINT Class = Variant < 4    ? Variant
                  : Variant == 6 ? 5
@@ -1779,7 +1783,8 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
     Valid &= testWarpCompilerRuntimeOutputDDIs(
         Tokens, F.State, F.Resource, Class, Variant == 5,
         Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
-        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured, Comparison);
+        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured, Comparison,
+        RuntimeExtents);
     UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
     for (UINT I = 0; I != Count; ++I) {
       UINT Expected = 0x5a5a5a5a;
@@ -1791,7 +1796,8 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
                                     : 0;
         if (Inputs && Component == 0)
           Expected = 1000 + (Lane == 4 ? 299 : Lane * 86) +
-                     (Structured ? 1 : 0) + (!Lane && Variant != 5 ? 1300 : 0);
+                     (Structured ? 1 : 0) +
+                     (!Lane && Variant != 5 && RuntimeExtents ? 1300 : 0);
         if (Inputs && Class == UINT_MAX && Component == 0 && Lane == 3)
           Expected = Structured ? 1018 : 1017;
         if (Inputs && Component == 1) {

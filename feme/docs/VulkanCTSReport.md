@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Finite WARP table descriptor validation, not CTS
+
+Profile102 applies retained shader class/kind/stride/image/sampler validation
+to finite native tables. Dormant mixed/uninitialized slots remain legal;
+actual type mismatches fail before reads. Twelve finite real/null-input output
+variants, retained901-row roots and existing runtime controls pass with full
+allocation guards and balanced lifetime. Full FeMe4463 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Bridge19/artifact20, stock WARP KMD, binding
+tier1, product FL null and Vulkan advertisements remain unchanged. Complete
+type/volatility/public and broader W2 acceptance remain open; CTS absent.
+
 ## Runtime WARP sampler comparison modes, not CTS
 
 Profile101/bridge19 retains shader sampler mode and rejects accessed live

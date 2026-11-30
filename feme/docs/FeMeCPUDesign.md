@@ -2346,6 +2346,9 @@ Vulkan behavior or establish arrayness/component/plane/MSAA acceptance.
 Bridge19 retains native shader sampler comparison mode and validates accessed
 runtime slots before dispatch uses their state. Ordinary min/max reductions
 remain distinct from comparison; this does not change CPU artifact20.
+Native finite tables also connect the same optional descriptor callback,
+retaining errors for dormant mixed/uninitialized slots and validating actual
+accesses. This does not change default CPU/Vulkan admission or direct roots.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.
