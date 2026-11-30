@@ -141331,3 +141331,43 @@ null, Vulkan advertisements and CTS status stay unchanged. No vendor
 implementation copying, push or system-state/driver change occurred.
 Rebuild main first and package second at this notes HEAD; verify exact source
 revision, matching DLL hashes and final compiler/native controls.
+
+# W2 accessed finite native table descriptor validation
+
+Commit569341098894 extends retained shader class/kind/stride/image/sampler
+validation to finite native table rows. Class-specific allocation follows
+shader requirements rather than current descriptor contents; the optional
+callback is connected whenever a table is present. Finite namespace/class,
+buffer kind/stride, texture base-dimension and sampler comparison mismatches
+retain explicit descriptor errors and only fail on executed access. Dormant
+mixed/uninitialized slots no longer cause eager preparation failure or become
+silently accepted invalid nulls. Direct roots and root-validated static
+samplers keep their existing paths. Bridge19/artifact20 and WARP KMD stay.
+
+The original-DXIL finite300-row and retained901-row root controls now include
+dormant wrong-class, uninitialized, wrong-dimension and wrong-mode slots.
+Twelve finite null/non-null output variants prove actual raw/image inputs,
+valid live rebinding, active class/kind/dimension/mode denial, unchanged source
+allocations, full64KiB guards, root destruction, pool-reset submission copies
+and balanced lifetime. Existing runtime ordinary/structured/comparison
+controls retain independent extents and partial completion.
+
+Initial focused acceptance passes in212.15s; the final dormant-uninitialized
+extension passes in full assertions-enabled FeMe4463 passed/15 skipped/
+10 unsupported in607.94s. Strict MSVC callbacks65/65 in12.65s and full
+native/reference/coexistence5129/5129 in1027.18s pass. Both broad phases
+confirm FeMe CPU Vulkan Device/vendor0x10000. Profile102 audits5093 unique
+required OS gates/5129 registrations and preserves mandatory placement/
+residency callbacks. Changed-line LLVM formatting and staged whitespace
+checks pass. Logs use this session's w2-finite-descriptor-validation prefix.
+
+W2 remains open. Next retain typed-buffer/image component classes and deny
+executed numeric-type mismatches, including actual typed runtime arrays.
+Complete arrayness/plane/MSAA/view/sampling/counter/root/visibility/volatility/
+public/resource/state/query/queue/removal/residency/shared/reserved/DRED
+acceptance remains, along with isolated stock maximum-stride ARM64 JIT
+reference parity. Binding tier1, product FL null, Vulkan advertisements and
+CTS status remain unchanged. No vendor implementation copying, push or
+system-state/driver change occurred. Rebuild main first and package second
+at this notes HEAD; verify exact source revision/matching DLL hashes and final
+compiler/native controls before reporting persistent provenance.
