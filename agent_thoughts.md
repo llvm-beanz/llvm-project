@@ -140978,3 +140978,57 @@ W2; the stock maximum-stride reference defect remains isolated/blocked and CTS
 absent. Rebuild main first/package second at this notes HEAD, verify exact
 revision/matching hashes and repeat compiler/storage/native controls before
 starting the next slice.
+
+# W2 explicit native borrowed runtime extents
+
+Committedfcc4d92bfc09 adds bridge16 runtime extent metadata to the private
+dispatch POD and enables the existing CPU runtime bound lookup for native
+unbounded compute declarations. Artifact19, default CPU/Vulkan behavior and
+the stock WARP KMD ABI remain unchanged. Extents are explicit dense counts,
+not an inference from highest supplied registers or sparse descriptor rows.
+Each reflected variable range requires one checked class/namespace/space/
+register/count identity; finite, unknown, malformed, duplicate, missing,
+register/physical-overflow and insufficient-descriptor cases fail explicitly
+before execution. Zero extents remain valid. Stable count-sized preparation
+and checked shared materialization own physical descriptors/range metadata.
+
+Original DXC encodes unsized arrays as zero counts. The initial retained native
+root check consequently rejected them as empty ranges despite successful
+borrowed execution. Canonicalizing captured zero declarations to UINT32_MAX
+fixes root validation/enumeration without inventing a finite length or changing
+the default portable binding frontend. Original-DXIL controls now execute
+unsized buffer/image/sampler arrays and a second adjacent buffer range beside
+a finite output. Caller rows stay unchanged while300/299/zero extents change
+independently. Indices258/299, five-thread partial waves, reversed input order,
+point/linear explicit LOD, callback identities, rebinding and all source/output
+guards pass. The last shrunken buffer index cannot read the adjacent sentinel.
+Independent sampler OOB uses the existing valid nearest/repeat default, not
+zero from an otherwise valid image; buffer/image OOB remains zero.
+
+Owned unbounded roots and retained compute pipeline validation pass, but
+recording explicitly rejects these declarations before finite enumeration.
+The negative DDI control submits an empty rejected list, proves no dispatch
+was counted, resets its source pool and balances queue/context/fence ownership.
+This slice does not claim owned live heap acceptance, higher binding tier,
+general invalid/dormant descriptor handling or full W2 completion.
+
+All12 compiler controls passed in40.79s before the final adjacent-range
+extension; that extension also passes in the full assertions-enabled suite.
+Full FeMe4458 passed/15 skipped/10 unsupported in234.64s, callbacks65/65
+in10.95s and full native/reference/coexistence5129/5129 in343.30s passed.
+Confirmed FeMe CPU Vulkan Device/vendor0x10000 before both broad phases.
+Changed-line LLVM formatting and staged whitespace checks passed.
+Generated profile94 audits5093 unique registered OS gates/5129 native
+registrations and preserves required placement/residency callbacks.
+Binding tier1 and product FL null remain unchanged. CTS absent; no vendor
+implementation copying, system DLL/driver/signing/registry changes or push.
+
+Next derive owned unbounded extents from actual live heap capacity, table
+base/range offsets and remaining register interval. Mixed/uninitialized
+dormant slots require an explicit accessed-descriptor contract before owned
+admission: do not eagerly reject legal unused slots or silently null invalid
+active descriptors. Preserve lane masks, descriptor volatility and retained
+resources/heap lifetimes. Rebuild main then package at this notes HEAD and
+verify exact revision/matching hashes and compiler/native controls before
+continuing. Broader W2/root/image/state/removal acceptance and the isolated
+stock maximum-stride reference defect remain open.
