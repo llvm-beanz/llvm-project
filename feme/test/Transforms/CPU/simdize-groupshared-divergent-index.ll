@@ -27,6 +27,28 @@ define void @main() #0 {
   %val = load i32, ptr addrspace(3) %ptr
   ret void
 }
+
+; Comparing a divergent address with a uniform global or GEP requires
+; flattening both pointer broadcasts, not just memory-access broadcasts.
+; CHECK-LABEL: define void @compare_uniform(
+; CHECK-SAME: ptr %wave_groupshared)
+; CHECK-NOT: addrspace(3)
+; CHECK: icmp eq <4 x ptr>
+; CHECK: icmp ne <4 x ptr>
+; CHECK: call void @llvm.masked.scatter
+; CHECK-NOT: addrspace(3)
+; CHECK: ret void
+define void @compare_uniform() #0 {
+  %tid = call i32 @llvm.dx.thread.id.in.group(i32 0)
+  %ptr = getelementptr [4 x i32], ptr addrspace(3) @shared, i32 0, i32 %tid
+  %first = icmp eq ptr addrspace(3) %ptr, @shared
+  %other = getelementptr [4 x i32], ptr addrspace(3) @shared, i32 0, i32 1
+  %different = icmp ne ptr addrspace(3) %ptr, %other
+  %both = and i1 %first, %different
+  %value = zext i1 %both to i32
+  store i32 %value, ptr addrspace(3) %ptr
+  ret void
+}
 @shared = internal addrspace(3) global [4 x i32] undef
 declare i32 @llvm.dx.thread.id.in.group(i32)
 attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }

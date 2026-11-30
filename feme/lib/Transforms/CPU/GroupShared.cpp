@@ -72,6 +72,9 @@ bool isSupportedGroupSharedLeafUser(const User *U) {
   return CI && getGatherScatterPtrOperandNo(CI).has_value();
 }
 
+bool isSupportedGroupSharedCompareUser(const ICmpInst *Cmp,
+                                       const GroupSharedLayout &Layout);
+
 /// Returns whether every user of \p V (a vector-of-pointers value: a
 /// genuinely divergent `getelementptr` (roadmap L11), or a uniform-
 /// address broadcast's own final `insertelement`/`shufflevector` link
@@ -86,10 +89,13 @@ bool isSupportedGroupSharedLeafUser(const User *U) {
 /// row address is broadcast to every lane's own masked-scatter slot
 /// rather than genuinely varying per lane) -- whose own users are, in
 /// turn, all direct leaf accesses.
-bool isSupportedGroupSharedRowUser(const Value *V) {
-  return llvm::all_of(V->users(), [V](const User *U) {
+bool isSupportedGroupSharedRowUser(const Value *V,
+                                   const GroupSharedLayout &Layout) {
+  return llvm::all_of(V->users(), [V, &Layout](const User *U) {
     if (isSupportedGroupSharedLeafUser(U))
       return true;
+    if (const auto *Cmp = dyn_cast<ICmpInst>(U))
+      return isSupportedGroupSharedCompareUser(Cmp, Layout);
     const auto *NestedGEP = dyn_cast<GetElementPtrInst>(U);
     return NestedGEP && V->getType()->isVectorTy() &&
            llvm::all_of(NestedGEP->users(), isSupportedGroupSharedLeafUser);
@@ -197,10 +203,23 @@ std::optional<SmallVector<Value *, 4>> matchPointerBroadcasts(Value *V) {
 /// well-formed and feeds only a supported leaf access, or (roadmap L7o) a
 /// second-level per-component `getelementptr` into the broadcast's own
 /// vector-of-pointers result -- see `isSupportedGroupSharedRowUser`.
-bool hasOnlySupportedBroadcasts(Value *V) {
+bool hasOnlySupportedBroadcasts(Value *V, const GroupSharedLayout &Layout) {
   std::optional<SmallVector<Value *, 4>> Broadcasts = matchPointerBroadcasts(V);
-  return Broadcasts &&
-         llvm::all_of(*Broadcasts, isSupportedGroupSharedRowUser);
+  return Broadcasts && llvm::all_of(*Broadcasts, [&](Value *Broadcast) {
+           return isSupportedGroupSharedRowUser(Broadcast, Layout);
+         });
+}
+
+Value *getPointerBroadcastSource(const Value *V) {
+  const Value *Link = V;
+  if (const auto *Shuffle = dyn_cast<ShuffleVectorInst>(V))
+    Link = Shuffle->getOperand(0);
+  const auto *Insert = dyn_cast<InsertElementInst>(Link);
+  if (!Insert)
+    return nullptr;
+  Value *Source = Insert->getOperand(1);
+  auto Broadcasts = matchPointerBroadcasts(Source);
+  return Broadcasts && llvm::is_contained(*Broadcasts, V) ? Source : nullptr;
 }
 
 /// (Roadmap L430) Returns whether \p V is a `PHINode` or `SelectInst`
@@ -223,8 +242,6 @@ bool isGroupSharedMergeInst(const Value *V) {
 // is the very phi it was derived from) -- these are defined further below,
 // alongside `isGroupSharedRootedPointer`, the backward-walk helper they both
 // share.
-bool isSupportedGroupSharedCompareUser(const ICmpInst *Cmp,
-                                       const GroupSharedLayout &Layout);
 bool isSupportedGroupSharedMergeUser(const Instruction *Merge,
                                      const GroupSharedLayout &Layout,
                                      SmallPtrSetImpl<const Instruction *>
@@ -276,7 +293,8 @@ bool isSupportedGroupSharedNestedGEPUser(const GetElementPtrInst *GEP,
       return true;
     if (auto *IE = dyn_cast<InsertElementInst>(U);
         IE && IE->getOperand(1) == GEP)
-      return hasOnlySupportedBroadcasts(const_cast<GetElementPtrInst *>(GEP));
+      return hasOnlySupportedBroadcasts(const_cast<GetElementPtrInst *>(GEP),
+                                        Layout);
     if (const auto *Cmp = dyn_cast<ICmpInst>(U))
       return isSupportedGroupSharedCompareUser(Cmp, Layout);
     if (isGroupSharedMergeInst(U))
@@ -391,6 +409,8 @@ bool isGroupSharedRootedPointer(const Value *V, const GroupSharedLayout &Layout,
   if (const auto *GEP = dyn_cast<GetElementPtrInst>(V))
     return isGroupSharedRootedPointer(GEP->getPointerOperand(), Layout,
                                       Visited);
+  if (Value *Source = getPointerBroadcastSource(V))
+    return isGroupSharedRootedPointer(Source, Layout, Visited);
   if (isGroupSharedMergeInst(V)) {
     if (!Visited.insert(V).second)
       return true; // A cycle (self-referential backedge); trust it --
@@ -456,7 +476,8 @@ bool isSupportedGroupSharedMergeUser(const Instruction *Merge,
       return isSupportedGroupSharedCompareUser(Cmp, Layout);
     if (const auto *IE = dyn_cast<InsertElementInst>(U);
         IE && IE->getOperand(1) == Merge)
-      return hasOnlySupportedBroadcasts(const_cast<Instruction *>(Merge));
+      return hasOnlySupportedBroadcasts(const_cast<Instruction *>(Merge),
+                                        Layout);
     if (const auto *NestedGEP = dyn_cast<GetElementPtrInst>(U))
       return isSupportedGroupSharedNestedGEPUser(NestedGEP, Layout,
                                                  VisitedMerges);
@@ -707,6 +728,14 @@ Value *flattenGroupSharedValue(Value *V, Function &F, Value *GroupSharedBase,
     return FlatCache[V] = PoisonValue::get(FlatPtrTy);
   if (isa<UndefValue>(V))
     return FlatCache[V] = UndefValue::get(FlatPtrTy);
+
+  if (Value *Source = getPointerBroadcastSource(V)) {
+    Value *FlatSource = flattenGroupSharedValue(Source, F, GroupSharedBase,
+                                                I8Ty, Layout, FlatCache);
+    IRBuilder<> Builder(cast<Instruction>(V));
+    return FlatCache[V] = Builder.CreateVectorSplat(
+               cast<VectorType>(V->getType())->getElementCount(), FlatSource);
+  }
 
   if (auto *GV = dyn_cast<GlobalVariable>(V)) {
     IRBuilder<> Builder(&*F.getEntryBlock().getFirstInsertionPt());
@@ -962,7 +991,7 @@ bool rewriteGroupSharedGlobals(Function &F, Value *GroupSharedBase,
       if (IsSupportedCompare || IsSupportedMerge)
         continue;
       if (IsBroadcastLink) {
-        if (!hasOnlySupportedBroadcasts(GV)) {
+        if (!hasOnlySupportedBroadcasts(GV, Layout)) {
           Ctx.emitError(
               "feme-cpu-simdize: groupshared global '" + GV->getName() +
               "' feeds an unrecognized broadcast; only the uniform-address "
@@ -986,7 +1015,8 @@ bool rewriteGroupSharedGlobals(Function &F, Value *GroupSharedBase,
               continue;
           }
           auto *IE = dyn_cast<InsertElementInst>(GEPUser);
-          if (IE && IE->getOperand(1) == GEP && hasOnlySupportedBroadcasts(GEP))
+          if (IE && IE->getOperand(1) == GEP &&
+              hasOnlySupportedBroadcasts(GEP, Layout))
             continue;
           // A nested `getelementptr` off `GEP`, to any further depth
           // (roadmap L273/L274): covers both the pre-existing
