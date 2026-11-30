@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v94 inventory
+The generated v95 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -269,6 +269,16 @@ Remaining: derive live owned extents from root offsets and actual heap capacity,
 validate accessed mixed/uninitialized descriptors without rejecting dormant
 slots, and prove volatility/resource lifetime and higher-tier public acceptance.
 Artifact19, WARP KMD ABI, binding tier1 and product FL null remain unchanged.
+
+Native root validation, serialization conversion, owned roots and command-list
+snapshots now use count-sized table-range storage, independently of64 root
+parameters/DWORDs and the existing static-sampler limit. An81-range table
+plus three other tables executes901 finite bindings after caller metadata
+mutation and source-root destruction. Late overlap and combined count overflow
+reject size/creation without modifying caller private output.
+Protocol counts, the existing64KiB serialized-root guard and available memory
+still bound preparation; no higher public binding tier is inferred.
+Full root/volatility acceptance and owned unbounded execution remain open.
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
 typed SRV component mappings (artifact ABI 15), including post-record updates,

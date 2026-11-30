@@ -669,7 +669,7 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
                                     D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
                                     D3D12DDI_HROOTSIGNATURE Root,
                                     D3D12DDI_HPIPELINESTATE Pipeline,
-                                    bool RejectUnbounded) {
+                                    bool RejectUnbounded, bool DestroyRoot) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -784,6 +784,8 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   CheckError("pipeline");
   Lists.pfnSetComputeRootSignature(List, Root);
   CheckError("root");
+  if (DestroyRoot)
+    Core.pfnDestroyRootSignature(Device, Root);
   D3D12DDI_HDESCRIPTORHEAP Heaps[]{Heap, Samplers};
   Lists.pfnSetDescriptorHeaps(List, 2, Heaps);
   CheckError("heaps");
@@ -844,7 +846,8 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
 }
 
 static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     UINT RangeCount, bool Wide = false) {
+                                     UINT RangeCount, bool Wide = false,
+                                     bool ManyRanges = false) {
   feme::probe::WarpDeviceState Owner;
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
   Callbacks.pfnSetErrorCb = setError;
@@ -932,11 +935,25 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
   Desc.NumParameters = Wide && RangeCount != UINT_MAX ? 4 : Parameters.size();
   Desc.pRootParameters = Parameters.data();
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 81> TableRanges{};
+  if (ManyRanges) {
+    TableRanges[0] = Ranges[0];
+    for (UINT I = 1; I < TableRanges.size(); ++I)
+      TableRanges[I] = {
+          D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
+          1,
+          I,
+          10,
+          D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+          UINT_MAX};
+    Parameters[0].DescriptorTable = {TableRanges.size(), TableRanges.data()};
+  }
   D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
   RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
   RootArgs.pRootSignature_1_1 = &Desc;
   RootArgs.NodeMask = 1;
-  Storage RootStorage(Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
+  SIZE_T RootBytes = Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs);
+  Storage RootStorage(RootBytes);
   D3D12DDI_HROOTSIGNATURE Root{RootStorage.data()};
   if (Core.pfnCreateRootSignature(Device, &RootArgs, Root) != S_OK)
     return false;
@@ -957,6 +974,8 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   PipelineArgs.hRootSignature = Root;
   PipelineArgs.hComputeShader = Shader;
   Ranges[0].NumDescriptors = 1;
+  if (ManyRanges)
+    TableRanges[0].NumDescriptors = 1;
   SIZE_T Size = Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs);
   bool Good = Size && LastError == S_OK;
   Storage PipelineStorage(Size);
@@ -966,10 +985,11 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
            S_OK;
   if (Good && Wide)
     Good = testWideBindingCommands(Device, Core, Root, Pipeline,
-                                   RangeCount == UINT_MAX);
+                                   RangeCount == UINT_MAX, ManyRanges);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
-  Core.pfnDestroyRootSignature(Device, Root);
+  if (Owner.LiveRootSignatures)
+    Core.pfnDestroyRootSignature(Device, Root);
   Good &= Core.pfnCreateRootSignature(Device, &RootArgs, Root) == S_OK;
   LastError = S_OK;
   Good &= !Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs) &&
@@ -981,6 +1001,24 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
     Good &=
         static_cast<const unsigned char *>(PipelineStorage.data())[I] == 0x5a;
   Core.pfnDestroyRootSignature(Device, Root);
+  if (ManyRanges) {
+    auto RejectRoot = [&] {
+      LastError = S_OK;
+      std::memset(RootStorage.data(), 0x5a, RootBytes);
+      bool Rejected =
+          !Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs) &&
+          LastError == E_INVALIDARG &&
+          Core.pfnCreateRootSignature(Device, &RootArgs, Root) == E_INVALIDARG;
+      for (SIZE_T I = 0; I < RootBytes; ++I)
+        Rejected &=
+            static_cast<const unsigned char *>(RootStorage.data())[I] == 0x5a;
+      return Rejected && !Owner.LiveRootSignatures;
+    };
+    TableRanges.back().BaseShaderRegister = TableRanges[1].BaseShaderRegister;
+    Good &= RejectRoot();
+    Parameters[0].DescriptorTable.NumDescriptorRanges = UINT_MAX;
+    Good &= RejectRoot();
+  }
   Core.pfnDestroyShader(Device, Shader);
   return Good && !Owner.LivePipelines && !Owner.LiveRootSignatures &&
          !Owner.LiveCompiledShaders;
@@ -998,7 +1036,8 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
   return testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
-                                  true);
+                                  true) &&
+         (RuntimeExtents || testWarpCompilerRootDDIs(Tokens, 300, true, true));
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

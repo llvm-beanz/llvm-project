@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Count-sized native root ranges, not CTS
+
+Native validation/serialization/root/list snapshots remove the combined64-row
+table budget while preserving root parameter/DWORD limits and bridge16/
+artifact19/WARP KMD. An84-range root executes901 finite bindings after source
+mutation/destruction; late overlap/overflow preserve rejected private outputs.
+Compiler12/12, full FeMe4458 (15 skipped,10 unsupported), callbacks65/65
+and native/reference/coexistence5129/5129 pass with confirmed FeMe ICD.
+Profile95 retains binding tier1/product FL null and Vulkan advertisements.
+Owned unbounded/public higher-tier acceptance and W2 remain open; CTS absent.
+
 ## Native borrowed runtime extents, not CTS
 
 Bridge16 admits original-DXIL unbounded compute arrays through explicit dense

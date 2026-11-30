@@ -840,6 +840,38 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Count-sized native root table ranges
+
+Native validation, public serialization conversion, owned root storage and
+command-list snapshots no longer share a fixed64 table-row budget.
+Checked count accumulation precedes fallible allocation; separate root
+parameter/DWORD and existing static-sampler limits remain unchanged.
+Root creation allocates before private publication; changing a command-list
+root stages its deep copy before replacing prior metadata or clearing bindings.
+Source-root destruction cannot invalidate retained recording ranges.
+Protocol counts, available memory and the existing64KiB serialized-root
+guard still bound preparation. Bridge16/artifact19 and WARP KMD ABI do not change.
+
+The existing901-binding native control additionally uses an81-range table
+plus three other tables. Caller metadata mutation after root creation and
+source-root destruction before dispatch recording preserve root/pipeline/list
+snapshots. Submission copies survive source-pool reset and execute with
+balanced resource/context/fence teardown. Late overlap and combined row-count
+overflow reject native size/creation with untouched private output bytes.
+This is native finite metadata/recording evidence, not higher-tier public or
+owned unbounded dispatch acceptance.
+
+Focused root/image controls **2/2** pass in18.04 seconds and all compiler
+controls **12/12** in50.57 seconds. Full FeMe **4458** passed / **15** skipped /
+**10** unsupported in210.98 seconds; callbacks **65/65** in10.79 seconds and
+full native/reference/coexistence **5129/5129** in303.08 seconds pass.
+Both broad phases confirm FeMe ICD identity. The initial MSVC /WX standalone
+build detected a shadowed local introduced by validation; renaming it fixes
+the build without changing behavior, and compiler/native controls then pass.
+Profile95 audits5093 unique registered OS gates/5129 registrations and retains
+required placement/residency callbacks. Vulkan advertisements, binding tier1
+and product FL null remain unchanged; full W2 and CTS remain open.
+
 #### Explicit native borrowed runtime range extents
 
 Bridge16 appends class/namespace/space/register/count extent metadata to the

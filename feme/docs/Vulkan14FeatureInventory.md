@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile95 count-sized native root/list ranges remove the combined64-row budget
+without changing bridge16/artifact19, WARP KMD or core/limit advertisements.
+Root parameter/DWORD limits remain. Retained84-range/901-binding dispatch and
+late overlap/overflow rejection pass; compiler12/12, full FeMe4458
+(15 skipped,10 unsupported), callbacks65/65 and native/reference/coexistence
+5129/5129 pass with confirmed FeMe ICD. Binding tier1/product FL null remain;
+owned unbounded/public higher-tier acceptance and W2 stay open, CTS absent.
+
 Bridge16/profile94 admits native unbounded compute through explicit dense
 borrowed extents without changing artifact19, WARP KMD or Vulkan core/limit
 advertisements. Independent class extents, adjacent-range OOB isolation,

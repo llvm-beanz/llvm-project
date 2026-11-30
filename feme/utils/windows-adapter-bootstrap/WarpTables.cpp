@@ -10,10 +10,10 @@
 #include "WarpTables.h"
 
 #include "BootstrapAudit.h"
+#include "WarpBindingStorage.h"
 #include "WarpHeap.h"
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-#include "WarpBindingStorage.h"
 #include "WarpShaderCompilerABI.h"
 #include "feme/Image/CopyWalk.h"
 #include <d3d12.h>
@@ -289,7 +289,7 @@ struct RootSignature {
   UINT Count = 0;
   std::array<BufferRootParameter, MaxRootParameters> Parameters{};
   UINT RangeCount = 0;
-  std::array<BufferTableRange, MaxRootParameters> Ranges{};
+  FeMeWarpBindingStorage<BufferTableRange> Ranges{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   UINT64 Identity = 0;
   std::unique_ptr<UINT8[]> Serialized{};
@@ -300,10 +300,33 @@ struct RootSignature {
 };
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// Count table rows separately from the normative root parameter/DWORD budget.
+HRESULT rootRangeCount(const D3D12DDI_ROOT_SIGNATURE_0013 &Root, UINT &Count) {
+  Count = 0;
+  for (UINT I = 0; I < Root.NumParameters; ++I) {
+    const auto &Parameter = Root.pRootParameters[I];
+    if (Parameter.ParameterType !=
+        D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+      continue;
+    const auto &Table = Parameter.DescriptorTable;
+    if (!Table.NumDescriptorRanges || !Table.pDescriptorRanges ||
+        Table.NumDescriptorRanges > std::numeric_limits<UINT>::max() - Count)
+      return E_INVALIDARG;
+    Count += Table.NumDescriptorRanges;
+  }
+  return S_OK;
+}
+
 HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
                       std::unique_ptr<UINT8[]> &Bytes, UINT &Size) {
   std::array<D3D12_ROOT_PARAMETER1, MaxRootParameters> Parameters{};
-  std::array<D3D12_DESCRIPTOR_RANGE1, MaxRootParameters> Ranges{};
+  UINT RangeCount = 0;
+  HRESULT Result = rootRangeCount(Root, RangeCount);
+  if (FAILED(Result))
+    return Result;
+  FeMeWarpBindingStorage<D3D12_DESCRIPTOR_RANGE1> Ranges;
+  if (!Ranges.allocate(RangeCount))
+    return E_OUTOFMEMORY;
   std::array<D3D12_STATIC_SAMPLER_DESC, MaxRootParameters> Samplers{};
   UINT RangeCursor = 0;
   for (UINT I = 0; I < Root.NumParameters; ++I) {
@@ -363,7 +386,7 @@ HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
                    Root.NumStaticSamplers, Samplers.data(),
                    static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(Root.Flags)};
   ID3DBlob *Blob = nullptr;
-  HRESULT Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
+  Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
   if (FAILED(Result)) {
     if (Blob)
       Blob->Release();
@@ -458,12 +481,22 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
       Root.NumStaticSamplers > MaxRootParameters ||
       (Root.NumStaticSamplers && !Root.pStaticSamplers))
     return E_INVALIDARG;
+  UINT RangeCount = 0;
+  HRESULT RangeResult = rootRangeCount(Root, RangeCount);
+  if (FAILED(RangeResult))
+    return RangeResult;
+  UINT64 Capacity =
+      UINT64{RangeCount} + Root.NumParameters + Root.NumStaticSamplers;
+  if (Capacity > std::numeric_limits<UINT>::max())
+    return E_INVALIDARG;
   UINT Cost = 0, BindingCount = 0;
   struct BindingExtent {
     BufferRootParameter Binding;
     UINT64 End;
   };
-  std::array<BindingExtent, MaxRootParameters> Bindings{};
+  FeMeWarpBindingStorage<BindingExtent> Bindings;
+  if (!Bindings.allocate(static_cast<UINT>(Capacity)))
+    return E_OUTOFMEMORY;
   auto AddBinding = [&](BufferRootParameter Binding, UINT Count = 1) {
     UINT64 End = Count == std::numeric_limits<UINT>::max()
                      ? UINT64{1} << 32
@@ -506,9 +539,6 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
     Cost += ParameterCost;
     if (Table) {
       const auto &Ranges = Parameter.DescriptorTable;
-      if (!Ranges.NumDescriptorRanges || !Ranges.pDescriptorRanges ||
-          Ranges.NumDescriptorRanges > MaxRootParameters)
-        return E_INVALIDARG;
       UINT64 Cursor = 0;
       for (UINT J = 0; J < Ranges.NumDescriptorRanges; ++J) {
         const auto &Range = Ranges.pDescriptorRanges[J];
@@ -613,6 +643,13 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   Result = serializeRoot(*Args->pRootSignature_1_1, Serialized, SerializedSize);
   if (FAILED(Result))
     return Result;
+  UINT RangeCount = 0;
+  Result = rootRangeCount(*Args->pRootSignature_1_1, RangeCount);
+  if (FAILED(Result))
+    return Result;
+  FeMeWarpBindingStorage<BufferTableRange> Ranges;
+  if (!Ranges.allocate(RangeCount))
+    return E_OUTOFMEMORY;
   UINT64 Generation = RootSignatureGeneration.load(std::memory_order_relaxed);
   do {
     if (Generation == std::numeric_limits<UINT64>::max()) {
@@ -626,6 +663,7 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
       RootSignature{Owner, Args->pRootSignature_1_1->Flags};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
+  State->Ranges = std::move(Ranges);
 #endif
   State->Count = Args->pRootSignature_1_1->NumParameters;
   UINT ConstantOffset = 0;
@@ -1969,7 +2007,7 @@ struct CommandList {
   std::array<BufferRootParameter, MaxRootParameters> RootParameters{};
   std::array<UINT64, MaxRootParameters> RootAddresses{};
   std::array<UINT, MaxRootDwords> RootConstants{};
-  std::array<BufferTableRange, MaxRootParameters> RootRanges{};
+  FeMeWarpBindingStorage<BufferTableRange> RootRanges{};
   UINT StaticSamplerCount = 0;
   std::array<StaticSamplerState, MaxRootParameters> StaticSamplers{};
   std::array<UINT64, MaxRootParameters> RootTables{};
@@ -2629,12 +2667,19 @@ void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
   UINT64 Identity = Signature ? Signature->Identity : 0;
   if (State->RootIdentity == Identity)
     return;
+  FeMeWarpBindingStorage<BufferTableRange> Ranges;
+  if (!Ranges.allocate(Signature ? Signature->RangeCount : 0)) {
+    reportObjectError(List, E_OUTOFMEMORY);
+    return;
+  }
+  if (Signature && Signature->RangeCount)
+    std::copy_n(Signature->Ranges.data(), Signature->RangeCount, Ranges.data());
+  State->RootRanges = std::move(Ranges);
   State->RootIdentity = Identity;
   State->RootCount = Signature ? Signature->Count : 0;
   State->StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
   if (Signature) {
     State->RootParameters = Signature->Parameters;
-    State->RootRanges = Signature->Ranges;
     State->StaticSamplers = Signature->StaticSamplers;
   }
   State->RootAddresses.fill(0);

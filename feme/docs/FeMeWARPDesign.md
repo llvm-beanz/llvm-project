@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v94
+implementation log and v95
 inventory.
 
 The current private compiler boundary is bridge 15/artifact ABI 19. Shader-info
@@ -2075,6 +2075,18 @@ rebinding and complete guards. The native901-row all-null control separately
 checks recording, submission copies, source-pool reset, live resolution and
 balanced teardown; it is not a non-null application-resource or public-tier
 acceptance claim.
+
+Native root table rows are also count-sized through validation, public root
+serialization conversion, retained root storage and command-list snapshots.
+Their count is separate from64 root parameters/DWORDs and the existing
+static-sampler limit. Checked row-count accumulation precedes allocation;
+failure preserves caller private outputs and existing command-list root state.
+An81-range table plus three other tables executes the finite901-row control
+after caller metadata mutation and source-root destruction before dispatch
+recording. Late range overlap and combined count overflow reject explicitly.
+The existing64KiB serialized-root guard and uint32 protocol remain; bridge16,
+artifact19, WARP KMD, Vulkan advertisements and binding tier1 do not change.
+General root/volatility acceptance and owned unbounded execution remain open.
 
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight
