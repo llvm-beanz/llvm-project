@@ -32,6 +32,8 @@ bool testWarpCompilerBCImages(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 
@@ -728,6 +730,13 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-full-image-range") == 0) {
     bool Good = testWarpCompilerFullImageRange(Tokens);
     std::printf("full image declaration %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-wide-bindings") == 0) {
+    bool Good = testWarpCompilerWideBindings(Tokens) &&
+                testWarpCompilerWideBindingDDIs(Tokens);
+    std::printf("count-sized native buffer/image/sampler bindings %s\n",
+                Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-counter-guard") == 0) {

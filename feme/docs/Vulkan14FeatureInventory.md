@@ -1,5 +1,12 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Bridge15/native profile93 removes fixed256 recording/preparation storage
+without changing artifact19, WARP KMD ABI or Vulkan core/limit advertisements.
+Wide all-class execution/snapshots, full FeMe4458 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. Native unbounded/public higher-tier acceptance and W2 remain
+open; product FL null and CTS absent.
+
 Artifact19 opt-in CPU runtime bound-index lookup preserves default CPU/Vulkan
 admission, core/limit advertisements and argument byte size/preceding offsets.
 Divergent buffer/image/sampler arrays, OOB isolation, partial waves and rebinding

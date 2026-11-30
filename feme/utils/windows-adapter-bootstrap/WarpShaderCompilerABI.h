@@ -13,10 +13,9 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 14;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 15;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
-inline constexpr std::uint32_t FeMeWarpMaxBindingCount = 256;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
 inline constexpr std::uint32_t FeMeWarpDefaultComponentMapping = 0x1688;
 

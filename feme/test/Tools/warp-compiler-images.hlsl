@@ -7,8 +7,24 @@
 // RUN: feme-warp-compiler-test %t.dxil --dxil-images | FileCheck %s
 // RUN: %dxil_dxc -T cs_6_0 -E guardedOwnedImage -DOWNED_IMAGE_GUARD=1 -Fo %t.guarded.dxil %s
 // RUN: feme-warp-compiler-test %t.guarded.dxil --dxil-owned-image-access | FileCheck %s --check-prefix=GUARDED
+// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -Fo %t.wide.dxil %s
+// RUN: feme-warp-compiler-test %t.wide.dxil --dxil-wide-bindings | FileCheck %s --check-prefix=WIDE
 
-#ifdef OWNED_IMAGE_GUARD
+#ifdef WIDE_BINDINGS
+ByteAddressBuffer wideBuffers[300] : register(t0, space8);
+Texture2D<float> wideImages[300] : register(t3, space7);
+SamplerState wideSamplers[300] : register(s3, space7);
+RWByteAddressBuffer wideOutput : register(u0);
+
+[numthreads(5, 1, 1)]
+void wideBindings(uint3 id : SV_DispatchThreadID) {
+  uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 86);
+  float value =
+      wideImages[index].SampleLevel(wideSamplers[index], float2(0.5, 0.5), 0);
+  wideOutput.Store4(id.x * 16,
+                   uint4(wideBuffers[index].Load(0), asuint(value), index, id.x));
+}
+#elif defined(OWNED_IMAGE_GUARD)
 Texture2DArray<uint4> guardedInput : register(t3, space7);
 Texture2DArray<uint4> dormantMetadata : register(t9, space7);
 RWByteAddressBuffer guardedOutput : register(u0);
@@ -38,3 +54,4 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 // CHECK: native borrowed image/sampler execution and concurrent PSOs PASS
 // GUARDED: owned pending image access and independent subresources PASS
+// WIDE: count-sized native buffer/image/sampler bindings PASS

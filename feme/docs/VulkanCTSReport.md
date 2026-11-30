@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Dynamic native finite binding storage, not CTS
+
+Bridge15 removes fixed256 native recording/preparation arrays while retaining
+artifact19, C POD byte layouts, WARP KMD ABI and default Vulkan behavior.
+Original-DXIL300-element all-class borrowed execution and901-row native
+submission snapshots pass. Full FeMe4458 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. Profile93 keeps binding tier1 and product FL null; native
+unbounded/public higher-tier acceptance and W2 remain open. CTS absent.
+
 ## Opt-in runtime-backed compute bindings, not CTS
 
 Artifact19 consumes reserved compute argument slots for checked physical range

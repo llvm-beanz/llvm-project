@@ -115,6 +115,139 @@ static bool testUnusedImageAccess(void *Pipeline,
   return Good;
 }
 
+bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
+  constexpr unsigned Count = 300;
+  void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Original);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  Result = FeMeWarpRetainComputePipeline(Original, &Pipeline);
+  FeMeWarpDestroyComputePipeline(Original);
+  if (Result)
+    return false;
+
+  std::array<std::uint32_t, 24> Output;
+  std::vector<std::array<std::uint32_t, 3>> Raw(Count);
+  std::vector<std::array<float, 4>> Pixels(Count);
+  std::vector<FeMeWarpBufferBinding> Buffers(Count + 1);
+  std::vector<FeMeWarpImageBinding> Images(Count);
+  std::vector<FeMeWarpImageMipLayout> Layouts(Count);
+  std::vector<FeMeWarpSamplerBinding> Samplers(Count);
+  Buffers[0].Data = Output.data() + 2;
+  Buffers[0].SizeInBytes = 20 * sizeof(std::uint32_t);
+  for (unsigned I = 0; I < Count; ++I) {
+    unsigned Register = Count - I - 1;
+    Raw[I] = {0x5a5a5a5a, 1000 + Register, 0x5a5a5a5a};
+    Pixels[I] = {-777, float(100 * Register + 2), float(100 * Register + 10),
+                 -777};
+    auto &Buffer = Buffers[I + 1];
+    Buffer.Data = &Raw[I][1];
+    Buffer.SizeInBytes = sizeof(std::uint32_t);
+    Buffer.Namespace = 1;
+    Buffer.Space = 8;
+    Buffer.Register = Register;
+    auto &Image = Images[I];
+    Image.Data = Pixels[I].data();
+    Image.SizeInBytes = sizeof(Pixels[I]);
+    Image.Space = 7;
+    Image.Register = 3 + Register;
+    Image.Format = DXGI_FORMAT_R32_FLOAT;
+    Image.Width = 2;
+    Image.Height = Image.Depth = Image.MipLevels = Image.MipLayoutCount = 1;
+    Layouts[I] = {sizeof(float), 2 * sizeof(float), 2 * sizeof(float)};
+    Image.MipLayouts = &Layouts[I];
+    Samplers[I].Space = 7;
+    Samplers[I].Register = 3 + Register;
+    Samplers[I].Filter = Register & 1 ? 0x15 : 0;
+  }
+  struct AccessPolicy {
+    std::array<unsigned, Count + 1> Buffers{};
+    std::array<unsigned, Count> Images{};
+  } Policy;
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = Buffers.size();
+  Desc.Buffers = Buffers.data();
+  Desc.ImageCount = Images.size();
+  Desc.Images = Images.data();
+  Desc.SamplerCount = Samplers.size();
+  Desc.Samplers = Samplers.data();
+  Desc.BufferAccessContext = &Policy;
+  Desc.ValidateBufferAccess = [](void *Context, std::uint32_t Index,
+                                 std::uint64_t Offset, std::uint64_t Size,
+                                 std::uint32_t Flags) -> std::int32_t {
+    auto &State = *static_cast<AccessPolicy *>(Context);
+    if (Index >= State.Buffers.size() || Flags ||
+        (Index ? Offset || Size != 4 : Offset > 80 || Size > 80 - Offset))
+      return E_INVALIDARG;
+    ++State.Buffers[Index];
+    return S_OK;
+  };
+  Desc.ImageAccessContext = &Policy;
+  Desc.ValidateImageAccess = [](void *Context, std::uint32_t Index,
+                                std::uint64_t Offset, std::uint64_t Size,
+                                std::uint32_t Flags) -> std::int32_t {
+    auto &State = *static_cast<AccessPolicy *>(Context);
+    if (Index >= State.Images.size() || Flags || Offset < 4 || Offset > 12 ||
+        Size > 12 - Offset)
+      return E_INVALIDARG;
+    ++State.Images[Index];
+    return S_OK;
+  };
+  bool Good = true;
+  for (unsigned Repeat = 0; Repeat < 2; ++Repeat) {
+    Output.fill(0x5a5a5a5a);
+    Policy = {};
+    if (Repeat) {
+      Raw[0][1] += 17;
+      Pixels[0][1] += 40;
+      Pixels[0][2] += 40;
+    }
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK;
+    for (unsigned Lane = 0; Lane < 5; ++Lane) {
+      unsigned Index = Lane == 4 ? 299 : Lane * 86;
+      unsigned Row = Count - Index - 1;
+      float Sample = 100 * Index + (Index & 1 ? 6 : 10) +
+                     (Repeat && Index == 299 ? 40 : 0);
+      std::uint32_t Bits;
+      std::memcpy(&Bits, &Sample, sizeof(Bits));
+      Good &= Output[2 + Lane * 4] == Raw[Row][1] &&
+              Output[3 + Lane * 4] == Bits && Output[4 + Lane * 4] == Index &&
+              Output[5 + Lane * 4] == Lane && Policy.Buffers[Row + 1] != 0 &&
+              Policy.Images[Row] != 0;
+    }
+    for (unsigned I : {0u, 1u, 22u, 23u})
+      Good &= Output[I] == 0x5a5a5a5a;
+    for (unsigned I = 0; I < Count; ++I)
+      Good &= Raw[I][0] == 0x5a5a5a5a && Raw[I][2] == 0x5a5a5a5a &&
+              Pixels[I][0] == -777 && Pixels[I][3] == -777;
+    for (unsigned I = 0; I < Count; ++I) {
+      unsigned Register = Count - I - 1;
+      bool Selected =
+          Register == 299 || (Register <= 258 && Register % 86 == 0);
+      Good &=
+          (Policy.Buffers[I + 1] != 0) == Selected &&
+          (Policy.Images[I] != 0) == Selected &&
+          Raw[I][1] == 1000 + Register + (Repeat && I == 0 ? 17 : 0) &&
+          Pixels[I][1] == 100 * Register + 2 + (Repeat && I == 0 ? 40 : 0) &&
+          Pixels[I][2] == 100 * Register + 10 + (Repeat && I == 0 ? 40 : 0);
+    }
+  }
+  Output.fill(0x5a5a5a5a);
+  auto Missing = Desc;
+  --Missing.ImageCount;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Missing) < 0;
+  for (auto Word : Output)
+    Good &= Word == 0x5a5a5a5a;
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens) {
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
@@ -348,9 +481,6 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
   Bad.Version = 5;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
-  Bad.ImageCount = FeMeWarpMaxBindingCount + 1;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
-  Bad = Desc;
   Bad.Images = nullptr;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
@@ -411,9 +541,6 @@ bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
     Layouts[0][0] = SavedLayout;
   }
   if (Sampling) {
-    Bad = Desc;
-    Bad.SamplerCount = FeMeWarpMaxBindingCount + 1;
-    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
     Bad = Desc;
     Bad.Samplers = nullptr;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;

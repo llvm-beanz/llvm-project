@@ -13,6 +13,7 @@
 #include "WarpHeap.h"
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+#include "WarpBindingStorage.h"
 #include "WarpShaderCompilerABI.h"
 #include "feme/Image/CopyWalk.h"
 #include <d3d12.h>
@@ -25,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 
@@ -1762,23 +1764,17 @@ struct BufferAccessSpan {
 
 struct DispatchBindings {
   FeMeWarpDispatchDesc Dispatch;
-  std::array<FeMeWarpBufferBinding, FeMeWarpMaxBindingCount> Buffers{};
-  std::array<FeMeWarpImageBinding, FeMeWarpMaxBindingCount> Images{};
-  std::array<D3D12DDI_HRESOURCE, FeMeWarpMaxBindingCount> ImageResources{};
-  std::array<FeMeWarpSamplerBinding, FeMeWarpMaxBindingCount> Samplers{};
+  FeMeWarpBindingStorage<FeMeWarpBufferBinding> Buffers;
+  FeMeWarpBindingStorage<FeMeWarpImageBinding> Images;
+  FeMeWarpBindingStorage<D3D12DDI_HRESOURCE> ImageResources;
+  FeMeWarpBindingStorage<FeMeWarpSamplerBinding> Samplers;
   std::array<UINT, MaxRootDwords> RootConstants{};
   feme::probe::WarpBufferAccess *Access = nullptr;
   feme::probe::WarpDeviceState *Owner = nullptr;
-  std::array<BufferAccessSpan, FeMeWarpMaxBindingCount> BufferAccess{};
-  std::array<std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>,
-             FeMeWarpMaxBindingCount>
-      ImageLayouts{};
-
-  DispatchBindings() {
-    Dispatch.Buffers = Buffers.data();
-    Dispatch.Images = Images.data();
-    Dispatch.Samplers = Samplers.data();
-  }
+  FeMeWarpBindingStorage<BufferAccessSpan> BufferAccess;
+  FeMeWarpBindingStorage<
+      std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>>
+      ImageLayouts;
 
   static std::int32_t validateExecutionState(void *Context) {
     auto &Prepared = *static_cast<DispatchBindings *>(Context);
@@ -1866,7 +1862,9 @@ struct IndirectDispatchLayout {
   std::array<IndirectBufferArgument, MaxRootParameters> Buffers{};
 };
 
-struct RecordedCommand {
+struct RecordedCommand;
+
+struct RecordedCommandData {
   enum class Kind {
     Dispatch,
     IndirectDispatch,
@@ -1886,7 +1884,6 @@ struct RecordedCommand {
   UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
-  std::array<RecordedBinding, FeMeWarpMaxBindingCount> Bindings{};
   UINT StaticSamplerCount = 0;
   std::array<FeMeWarpSamplerBinding, MaxRootParameters> StaticSamplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
@@ -1917,6 +1914,10 @@ struct RecordedCommand {
   UINT32 ImmediateValue = 0;
   D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 ImmediateMode =
       D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
+};
+
+struct RecordedCommand : RecordedCommandData {
+  FeMeWarpBindingStorage<RecordedBinding> Bindings;
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -2774,13 +2775,6 @@ HRESULT prepareDispatch(CommandList *State,
             continue;
           for (UINT K = 0; K < Requirement.Count; ++K) {
             UINT Register = Requirement.Register + K;
-            bool Prepared = false;
-            for (UINT B = 0; B < Command->BindingCount; ++B)
-              Prepared |= Command->Bindings[B].Namespace == Range.Namespace &&
-                          Command->Bindings[B].Space == Range.Space &&
-                          Command->Bindings[B].Register == Register;
-            if (Prepared)
-              continue;
             UINT64 Offset = UINT64{Range.Offset} + Register - Range.Register;
             if (Offset > std::numeric_limits<UINT>::max())
               return E_INVALIDARG;
@@ -2788,8 +2782,11 @@ HRESULT prepareDispatch(CommandList *State,
                                              static_cast<UINT>(Offset));
             if (!Slot)
               return E_INVALIDARG;
-            if (Command->BindingCount == Command->Bindings.size())
+            if (Command->BindingCount == std::numeric_limits<UINT>::max())
               return E_INVALIDARG;
+            if (Command->BindingCount == Command->Bindings.size() &&
+                !Command->Bindings.grow(Command->BindingCount))
+              return E_OUTOFMEMORY;
             auto &Binding = Command->Bindings[Command->BindingCount++];
             Binding.TableDescriptor = reinterpret_cast<UINT64>(Slot);
             Binding.Namespace = Range.Namespace;
@@ -2807,8 +2804,11 @@ HRESULT prepareDispatch(CommandList *State,
           IndirectBuffer = &Indirect->Buffers[J];
     if (!Parameter.ConstantCount && !State->RootAddresses[I] && !IndirectBuffer)
       continue;
-    if (Command->BindingCount == Command->Bindings.size())
+    if (Command->BindingCount == std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
+    if (Command->BindingCount == Command->Bindings.size() &&
+        !Command->Bindings.grow(Command->BindingCount))
+      return E_OUTOFMEMORY;
     auto &Binding = Command->Bindings[Command->BindingCount++];
     if (Parameter.ConstantCount) {
       Binding.ConstantOffset = Parameter.ConstantOffset;
@@ -2839,10 +2839,34 @@ HRESULT prepareDispatch(CommandList *State,
     const auto &Sampler = State->StaticSamplers[I];
     if (Sampler.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
       continue;
-    if (Command->BindingCount + Command->StaticSamplerCount ==
-        FeMeWarpMaxBindingCount)
+    if (Command->StaticSamplerCount == Command->StaticSamplers.size())
       return E_INVALIDARG;
     Command->StaticSamplers[Command->StaticSamplerCount++] = Sampler.Sampler;
+  }
+  if (Command->BindingCount) {
+    // Aliased shader declarations share one recorded identity.
+    auto Key = [](const RecordedBinding &Binding) {
+      return std::tuple{Binding.Namespace, Binding.Space, Binding.Register};
+    };
+    auto *First = Command->Bindings.data();
+    auto *End = First + Command->BindingCount;
+    std::sort(First, End,
+              [&](const auto &A, const auto &B) { return Key(A) < Key(B); });
+    auto Target = [](const RecordedBinding &Binding) {
+      return std::tuple{Binding.TableDescriptor, Binding.Address,
+                        Binding.ConstantOffset,  Binding.ConstantCount,
+                        Binding.IndirectAddress, Binding.IndirectOffset};
+    };
+    for (UINT I = 1; I < Command->BindingCount; ++I)
+      if (Key(First[I - 1]) == Key(First[I]) &&
+          Target(First[I - 1]) != Target(First[I]))
+        return E_INVALIDARG;
+    Command->BindingCount =
+        static_cast<UINT>(std::unique(First, End,
+                                      [&](const auto &A, const auto &B) {
+                                        return Key(A) == Key(B);
+                                      }) -
+                          First);
   }
   return S_OK;
 }
@@ -3028,15 +3052,24 @@ void APIENTRY writeBufferImmediate(
 
 HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
                     bool BeginsList) {
-  auto *Copy = new (std::nothrow) RecordedCommand(*Command);
-  if (!Copy)
+  std::unique_ptr<RecordedCommand> Owned(new (std::nothrow) RecordedCommand);
+  if (!Owned)
     return E_OUTOFMEMORY;
+  auto *Copy = Owned.get();
+  static_cast<RecordedCommandData &>(*Copy) = *Command;
   Copy->Next = nullptr;
   Copy->BeginsList = BeginsList;
   Copy->Pipeline = nullptr;
+  Copy->Queries = nullptr;
+  if (!Copy->Bindings.allocate(Command->BindingCount))
+    return E_OUTOFMEMORY;
+  if (Command->BindingCount)
+    std::copy_n(Command->Bindings.data(), Command->BindingCount,
+                Copy->Bindings.data());
+  Copy->Queries = Command->Queries;
   if (Copy->Queries)
     ++Copy->Queries->References;
-  appendCommand(Prepared.First, Prepared.Last, Copy);
+  appendCommand(Prepared.First, Prepared.Last, Owned.release());
   if (Command->Pipeline)
     return FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
   return S_OK;
@@ -3658,6 +3691,38 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                                 DispatchBindings &Prepared,
                                 const char *Arguments) {
   DescriptorAccess Descriptors;
+  FeMeWarpBindingStorage<DescriptorSlot *> Slots;
+  if (!Slots.allocate(Command->BindingCount))
+    return E_OUTOFMEMORY;
+  std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
+  for (UINT J = 0; J < Command->BindingCount; ++J) {
+    const auto &Binding = Command->Bindings[J];
+    auto *&Slot = Slots[J];
+    if (Binding.TableDescriptor) {
+      auto *Heap =
+          *findDescriptorHeap(Binding.Namespace == 4 ? Command->SamplerHeap
+                                                     : Command->DescriptorHeap);
+      if (!Heap || Heap->Owner != State->Owner)
+        return E_INVALIDARG;
+      Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
+      if (!Slot || Slot->Namespace != Binding.Namespace)
+        return E_INVALIDARG;
+    }
+    ++Counts[Slot && Slot->Namespace == 4 ? 2 : Slot && Slot->Image ? 1 : 0];
+  }
+  for (auto Count : Counts)
+    if (Count > std::numeric_limits<UINT>::max())
+      return E_INVALIDARG;
+  if (!Prepared.Buffers.allocate(Counts[0]) ||
+      !Prepared.BufferAccess.allocate(Counts[0]) ||
+      !Prepared.Images.allocate(Counts[1]) ||
+      !Prepared.ImageResources.allocate(Counts[1]) ||
+      !Prepared.ImageLayouts.allocate(Counts[1]) ||
+      !Prepared.Samplers.allocate(Counts[2]))
+    return E_OUTOFMEMORY;
+  Prepared.Dispatch.Buffers = Prepared.Buffers.data();
+  Prepared.Dispatch.Images = Prepared.Images.data();
+  Prepared.Dispatch.Samplers = Prepared.Samplers.data();
   Prepared.Dispatch.BufferCount = Prepared.Dispatch.ImageCount =
       Prepared.Dispatch.SamplerCount = 0;
   Prepared.Access = &Buffers;
@@ -3674,17 +3739,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.RootConstants = Command->RootConstants;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
-    DescriptorSlot *Slot = nullptr;
-    if (Binding.TableDescriptor) {
-      auto *Heap =
-          *findDescriptorHeap(Binding.Namespace == 4 ? Command->SamplerHeap
-                                                     : Command->DescriptorHeap);
-      if (!Heap || Heap->Owner != State->Owner)
-        return E_INVALIDARG;
-      Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
-      if (!Slot || Slot->Namespace != Binding.Namespace)
-        return E_INVALIDARG;
-    }
+    auto *Slot = Slots[J];
     if (Slot && Slot->Namespace == 4) {
       auto &Sampler = Prepared.Samplers[Prepared.Dispatch.SamplerCount++];
       Sampler = Slot->Sampler;

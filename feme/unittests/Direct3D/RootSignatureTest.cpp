@@ -6,6 +6,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Direct3D/RootSignature.h"
+#include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "feme/Direct3D/AccelerationStructurePlan.h"
 #include "feme/Direct3D/AdvancedGraphicsPlan.h"
 #include "feme/Direct3D/BarrierPlan.h"
@@ -34,6 +35,29 @@
 using namespace feme::direct3d;
 
 namespace {
+
+TEST(WarpBindingStorageTest, GrowthPreservesRowsAndFailurePreservesStorage) {
+  FeMeWarpBindingStorage<uint64_t> Rows;
+  ASSERT_TRUE(Rows.allocate(3));
+  Rows[0] = 17;
+  Rows[1] = 29;
+  Rows[2] = 43;
+  auto *Original = Rows.data();
+  EXPECT_FALSE(Rows.allocate(std::numeric_limits<size_t>::max()));
+  EXPECT_EQ(Rows.data(), Original);
+  EXPECT_EQ(Rows.size(), 3u);
+  EXPECT_FALSE(Rows.grow(4));
+  EXPECT_EQ(Rows.data(), Original);
+  ASSERT_TRUE(Rows.grow(3));
+  ASSERT_GE(Rows.size(), 4u);
+  EXPECT_EQ(Rows[0], 17u);
+  EXPECT_EQ(Rows[1], 29u);
+  EXPECT_EQ(Rows[2], 43u);
+  EXPECT_EQ(Rows[3], 0u);
+  ASSERT_TRUE(Rows.allocate(0));
+  EXPECT_EQ(Rows.data(), nullptr);
+  EXPECT_EQ(Rows.size(), 0u);
+}
 
 TEST(RootSignatureTest, AcceptsRootConstantsAndTables) {
   RootSignaturePlan Plan;

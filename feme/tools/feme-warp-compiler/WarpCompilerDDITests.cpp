@@ -21,6 +21,7 @@
 #include <vector>
 
 bool testWarpHeapRangeBounds();
+extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
 std::atomic<HRESULT> LastError{S_OK};
@@ -664,19 +665,205 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
 }
 } // namespace
 
+static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
+                                    D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+                                    D3D12DDI_HROOTSIGNATURE Root,
+                                    D3D12DDI_HPIPELINESTATE Pipeline) {
+  auto &Owner =
+      *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
+                                          &Lists, sizeof(Lists), 0) != S_OK ||
+      feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D,
+                                          &Queues, sizeof(Queues), 0) != S_OK)
+    return false;
+  D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 HeapArgs{};
+  HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapArgs.NodeMask = 1;
+  HeapArgs.NumDescriptors = 601;
+  HeapArgs.Flags = D3D12DDI_DESCRIPTOR_HEAP_FLAG_CPU_VISIBLE |
+                   D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  Storage HeapStorage(Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs));
+  D3D12DDI_HDESCRIPTORHEAP Heap{HeapStorage.data()};
+  if (Core.pfnCreateDescriptorHeap(Device, &HeapArgs, Heap) != S_OK)
+    return false;
+  auto CPU = Core.pfnGetCPUDescriptorHandleForHeapStart(Device, Heap);
+  auto GPU = Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Heap);
+  UINT Stride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
+  D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Buffer{};
+  Buffer.ResourceDimension = D3D12DDI_RD_BUFFER;
+  Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
+  Buffer.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  Buffer.Buffer.NumElements = 1;
+  Buffer.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
+  D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Image{};
+  Image.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
+  Image.Format = DXGI_FORMAT_R32_FLOAT;
+  Image.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  Image.Tex2D.MipLevels = Image.Tex2D.ArraySize = 1;
+  LastError = S_OK;
+  for (UINT I = 0; I < 300; ++I) {
+    Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + I * Stride});
+    Core.pfnCreateShaderResourceView(Device, &Image,
+                                     {CPU.ptr + (300 + I) * Stride});
+  }
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 Output{};
+  Output.ResourceDimension = D3D12DDI_RD_BUFFER;
+  Output.Format = DXGI_FORMAT_R32_TYPELESS;
+  Output.Buffer.NumElements = 20;
+  Output.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_RAW;
+  Core.pfnCreateUnorderedAccessView(Device, &Output, {CPU.ptr + 600 * Stride});
+  bool Good = LastError == S_OK;
+  if (!Good)
+    std::fprintf(stderr, "Wide buffer/image descriptors failed: 0x%08lx\n",
+                 LastError.load());
+  HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+  HeapArgs.NumDescriptors = 300;
+  Storage SamplerStorage(
+      Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs));
+  D3D12DDI_HDESCRIPTORHEAP Samplers{SamplerStorage.data()};
+  if (Core.pfnCreateDescriptorHeap(Device, &HeapArgs, Samplers) != S_OK) {
+    Core.pfnDestroyDescriptorHeap(Device, Heap);
+    return false;
+  }
+  auto SamplerCPU =
+      Core.pfnGetCPUDescriptorHandleForHeapStart(Device, Samplers);
+  auto SamplerGPU =
+      Core.pfnGetGPUDescriptorHandleForHeapStart(Device, Samplers);
+  UINT SamplerStride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
+  D3D12DDI_SAMPLER_DESC Sampler{};
+  Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+      D3D12DDI_TEXTURE_ADDRESS_MODE_WRAP;
+  Sampler.MaxAnisotropy = 1;
+  Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_ALWAYS;
+  Sampler.MaxLOD = std::numeric_limits<float>::max();
+  D3D12DDIARG_CREATE_SAMPLER SamplerArgs{&Sampler};
+  for (UINT I = 0; I < 300; ++I)
+    Core.pfnCreateSampler(Device, &SamplerArgs,
+                          {SamplerCPU.ptr + I * SamplerStride});
+  if (LastError != S_OK)
+    std::fprintf(stderr, "Wide sampler descriptors failed: 0x%08lx\n",
+                 LastError.load());
+  Good &= LastError == S_OK;
+
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  Storage PoolStorage(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs));
+  D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolStorage.data()};
+  Good &= Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == S_OK;
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags =
+      D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  Storage RecorderStorage(
+      Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs));
+  D3D12DDI_HCOMMANDRECORDER_0040 Recorder{RecorderStorage.data()};
+  Good &=
+      Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Recorder) == S_OK;
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Recorder, Pool);
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = RecorderArgs.QueueFlags;
+  Storage ListStorage(Core.pfnCalcPrivateCommandListSize(Device, &ListArgs));
+  D3D12DDI_HCOMMANDLIST List{ListStorage.data()};
+  Good &= Core.pfnCreateCommandList(Device, &ListArgs, List,
+                                    {Device.pDrvPrivate}) == S_OK;
+  D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+  Reset.hDrvCommandRecorder = Recorder;
+  auto CheckError = [&](const char *Operation) {
+    if (LastError != S_OK) {
+      std::fprintf(stderr, "Wide bindings %s failed: 0x%08lx\n", Operation,
+                   LastError.load());
+      Good = false;
+      LastError = S_OK;
+    }
+  };
+  Lists.pfnResetCommandList(List, &Reset);
+  CheckError("reset");
+  Lists.pfnSetPipelineState(List, Pipeline);
+  CheckError("pipeline");
+  Lists.pfnSetComputeRootSignature(List, Root);
+  CheckError("root");
+  D3D12DDI_HDESCRIPTORHEAP Heaps[]{Heap, Samplers};
+  Lists.pfnSetDescriptorHeaps(List, 2, Heaps);
+  CheckError("heaps");
+  Lists.pfnSetComputeRootDescriptorTable(List, 0, GPU);
+  CheckError("buffer table");
+  Lists.pfnSetComputeRootDescriptorTable(List, 1, {GPU.ptr + 300 * Stride});
+  CheckError("image table");
+  Lists.pfnSetComputeRootDescriptorTable(List, 2, SamplerGPU);
+  CheckError("sampler table");
+  Lists.pfnSetComputeRootDescriptorTable(List, 3, {GPU.ptr + 600 * Stride});
+  CheckError("output table");
+  Lists.pfnDispatch(List, 1, 1, 1);
+  CheckError("dispatch");
+  Lists.pfnCloseCommandList(List);
+  CheckError("close");
+  Good &= LastError == S_OK;
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags = RecorderArgs.QueueFlags;
+  Storage QueueStorage(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs));
+  D3D12DDI_HCOMMANDQUEUE Queue{QueueStorage.data()};
+  D3D12DDI_HRTCOMMANDQUEUE RTQueue{};
+  RTQueue.handle = Device.pDrvPrivate;
+  if (Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) == S_OK) {
+    UINT Before = 0, After = 0, Copies = 0;
+    FeMeWarpGetCommandAudit(&Before, &Copies);
+    Queues.pfnExecuteCommandLists(Queue, 1, &List);
+    Core.pfnResetCommandPool(Device, Pool);
+    Core.pfnDestroyCommandQueue(Device, Queue);
+    FeMeWarpGetCommandAudit(&After, &Copies);
+    if (LastError != S_OK || Owner.QueueRemovalResult != S_OK ||
+        After != Before + 1)
+      std::fprintf(stderr,
+                   "Wide bindings queue: error=0x%08lx removal=0x%08lx "
+                   "dispatches=%u->%u\n",
+                   LastError.load(), Owner.QueueRemovalResult.load(), Before,
+                   After);
+    Good &= LastError == S_OK && Owner.QueueRemovalResult == S_OK &&
+            After == Before + 1;
+  } else {
+    Good = false;
+  }
+  Core.pfnDestroyCommandList(Device, List);
+  Core.pfnDestroyCommandRecorder(Device, Recorder);
+  Core.pfnDestroyCommandPool(Device, Pool);
+  Core.pfnDestroyDescriptorHeap(Device, Samplers);
+  Core.pfnDestroyDescriptorHeap(Device, Heap);
+  if (!Good)
+    std::fprintf(stderr, "Wide bindings setup/recording failed: 0x%08lx\n",
+                 LastError.load());
+  return Good && !Owner.LiveCommandQueues && !Owner.LiveCommandPools &&
+         !Owner.LiveCommandRecorders && !Owner.LiveCommandLists &&
+         !LiveContexts && !LiveFences;
+}
+
 static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     UINT RangeCount) {
+                                     UINT RangeCount, bool Wide = false) {
   feme::probe::WarpDeviceState Owner;
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
   Callbacks.pfnSetErrorCb = setError;
+  Callbacks.pfnSetCommandListDDITableCb = setListTable;
+  Callbacks.pfnCreateContextVirtualCb = createQueueContext;
+  Callbacks.pfnDestroyContextCb = destroyQueueContext;
   Owner.UMCallbacks = &Callbacks;
   Owner.RTDevice = &Owner;
+  D3D12DDI_HRTTABLE RuntimeTables[] = {{&Owner}};
+  Owner.CommandListTables = RuntimeTables;
+  D3DDDI_DEVICECALLBACKS KTCallbacks{};
+  KTCallbacks.pfnCreateSynchronizationObject2Cb = createSync;
+  KTCallbacks.pfnDestroySynchronizationObjectCb = destroySync;
+  KTCallbacks.pfnSignalSynchronizationObjectFromGpuCb = signalGPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromGpuCb = waitGPU;
+  KTCallbacks.pfnSignalSynchronizationObjectFromCpuCb = signalCPU;
+  KTCallbacks.pfnWaitForSynchronizationObjectFromCpuCb = waitCPU;
+  Owner.KTCallbacks = &KTCallbacks;
   D3D12DDI_HDEVICE Device{&Owner};
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;
-  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 3> Ranges{{
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 4> Ranges{{
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, RangeCount, 3, 7,
        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2, 9,
@@ -684,6 +871,32 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 5, 8,
        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
   }};
+  if (Wide) {
+    Ranges[0] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
+                 300,
+                 0,
+                 8,
+                 D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+                 0};
+    Ranges[1] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
+                 300,
+                 3,
+                 7,
+                 D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+                 0};
+    Ranges[2] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER,
+                 300,
+                 3,
+                 7,
+                 D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+                 0};
+    Ranges[3] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV,
+                 1,
+                 0,
+                 0,
+                 D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+                 0};
+  }
   std::array<D3D12DDI_ROOT_PARAMETER_0013, 5> Parameters{};
   for (UINT I = 0; I < 3; ++I) {
     Parameters[I].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -695,8 +908,12 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   Parameters[4].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_CBV;
   Parameters[4].Descriptor = {4, 6,
                               D3D12DDI_ROOT_DESCRIPTOR_FLAG_0013_DATA_STATIC};
+  if (Wide) {
+    Parameters[3].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[3].DescriptorTable = {1, &Ranges[3]};
+  }
   D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
-  Desc.NumParameters = Parameters.size();
+  Desc.NumParameters = Wide ? 4 : Parameters.size();
   Desc.pRootParameters = Parameters.data();
   D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
   RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
@@ -730,6 +947,8 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   if (Good)
     Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
            S_OK;
+  if (Good && Wide)
+    Good = testWideBindingCommands(Device, Core, Root, Pipeline);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   Core.pfnDestroyRootSignature(Device, Root);
@@ -753,6 +972,13 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
   return testWarpCompilerRootDDIs(Tokens, 2) &&
          testWarpCompilerRootDDIs(Tokens, 4096) &&
          testWarpCompilerRootDDIs(Tokens, UINT_MAX);
+}
+
+bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens) {
+  NextFence = LiveFences = LiveContexts = 0;
+  FenceValues[0] = FenceValues[1] = 0;
+  LastError = S_OK;
+  return testWarpCompilerRootDDIs(Tokens, 300, true);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

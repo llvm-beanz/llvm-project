@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v92
+implementation log and v93
 inventory.
 
-The current private compiler boundary is bridge 14/artifact ABI 19. Shader-info
+The current private compiler boundary is bridge 15/artifact ABI 19. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -1967,6 +1967,18 @@ validate 5x3x2 dimensions despite four-lane waves, while singleton compute
 and vertex controls validate their distinct metadata. Native compute statistics
 reuse this metadata as described below. Earlier bridge
 numbers in the incremental descriptions above identify historical introductions.
+Bridge15 retains the C POD byte layouts but removes fixed256 native binding
+storage. Recording grows fallibly and submission clones own deep copies of
+used rows. Descriptor classification stays under the existing descriptor lock;
+buffer/image/sampler arrays, layouts and access spans are allocated to actual
+class counts before filling, without relocating borrowed pointers afterward.
+Borrowed dispatch likewise owns count-sized input, finite-prefix, layout,
+decode and guard storage. Sorted identity indices preserve original callback
+indices while avoiding quadratic matching; recording canonicalizes aliases
+once and explicitly rejects inconsistent targets. Allocation errors report
+E_OUTOFMEMORY; general shared compiler/JIT allocation recovery is not promised.
+Protocol uint32 counts, normative root/heap limits and available memory remain
+limits, not a fixed descriptor budget or a higher binding-tier advertisement.
 
 Captured reachable root-buffer requirements also retain structured element
 byte strides from the original module's data layout. No LLVM types or context
@@ -2030,9 +2042,8 @@ for multiple reflected unbounded buffer/image/sampler ranges. It appends only
 runtime-supplied descriptors after finite and native-dynamic slots, preserving
 their indices, and retains a reflection-ordered range table. All heap sizes,
 finite prefix bounds and root-constant sizes are checked before descriptor
-copies; JIT dispatch returns preparation errors. This prerequisite does not
-by itself remove the native 256-binding budget or alter binding-tier
-advertisements.
+copies; JIT dispatch returns preparation errors. Binding-tier advertisements
+remain unchanged.
 Opt-in CPU compute now resolves bound indices through an artifact19 runtime
 range pointer/count, consuming reserved compute slots without changing byte
 size or preceding offsets. Divergent buffer and explicit-LOD image/sampler
@@ -2040,7 +2051,13 @@ arrays execute with partial waves, per-range OOB isolation and runtime rebinding
 Default CPU/Vulkan admission remains unchanged. Native WARP explicitly rejects
 an enabled source opt-in until complete live root-heap extent resolution and
 owned/borrowed preparation/execution are connected. Native unbounded execution
-and binding capacity/tier acceptance remain open.
+and higher-tier public binding acceptance remain open. Original-DXIL borrowed
+300-element arrays for all three classes execute indices258/299, reversed
+binding order, point/linear explicit LOD, partial waves, callback identities,
+rebinding and complete guards. The native901-row all-null control separately
+checks recording, submission copies, source-pool reset, live resolution and
+balanced teardown; it is not a non-null application-resource or public-tier
+acceptance claim.
 
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight

@@ -840,6 +840,43 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Dynamic native finite binding storage
+
+Bridge15 removes fixed256 arrays from native recording, execution resolution
+and borrowed descriptor preparation, retaining artifact19 and the C POD byte
+layouts. Recording grows through owned fallible arrays. Submission snapshots
+deep-copy only used rows before retaining pipelines/query ownership; failed
+copies cannot destroy borrowed handles. Live descriptor classification under
+the existing lock determines exact class counts for descriptors, image layouts
+and executed-access spans before pointers are published.
+
+Borrowed inputs, reflected finite prefixes, bindings, layouts, decode storage
+and access contexts/guards are count-sized. Sorted input identity indices keep
+the caller's callback indices stable and avoid quadratic matching. Recording
+sorts/deduplicates aliased identities once, rejecting inconsistent targets.
+Native allocation errors propagate E_OUTOFMEMORY; checked shared preparation
+errors propagate instead of reaching cantFail. General compiler/JIT allocation
+recovery is not promised.
+
+Original-DXIL300-element buffer/image/sampler arrays exercise reversed input
+order, indices258/299, a five-thread partial wave, point/linear explicit LOD,
+callback identities, dormant descriptors, rebinding and source/output guards.
+A native901-row all-null control additionally executes after source-pool reset,
+testing recording growth, deep submission snapshots, live resolution and
+balanced teardown. Null native resources are labeled separately from non-null
+borrowed execution and existing application-resource controls.
+
+Focused storage and all12 compiler controls pass (49.19 seconds). Full FeMe
+**4458** passed / **15** skipped / **10** unsupported in254.46 seconds;
+callbacks **65/65** in10.70 seconds and full native/reference/coexistence
+**5129/5129** in365.45 seconds pass. FeMe ICD identity was confirmed before
+both broad phases. Profile93 audits5093 unique registered OS gates,21 existing
+fixture sources and5129 registrations, preserving required placement/residency
+callbacks. Binding tier1, normative root/heap limits,
+Vulkan advertisements, WARP KMD ABI and product FL null stay unchanged.
+Native unbounded extent contracts/execution, higher-tier public acceptance and
+W2 remain open; CTS absent.
+
 #### Opt-in runtime-backed compute binding indices
 
 Artifact19 consumes two reserved compute slots for the owned physical range

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v92 inventory
+The generated v93 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -252,8 +252,12 @@ these errors. This completes only the host-materialization prerequisite.
 Opt-in CPU compute additionally executes artifact19 runtime table lookups for
 divergent buffer and explicit-LOD image/sampler arrays, preserving partial-wave
 guards, OOB/default-sampler behavior, rebinding and default CPU/Vulkan admission.
-Remaining: live root-heap extent and descriptor recording/resolution, removal of fixed
-native binding storage limits, and owned/borrowed execution acceptance.
+Bridge15 removes fixed256 native recording/resolution and borrowed preparation
+storage. Fallible count-sized arrays and deep submission copies preserve
+identity/lifetime; original-DXIL300-element buffer/image/sampler arrays execute,
+and a native901-row all-null control survives source-pool reset.
+Remaining: live unbounded root-heap extents and owned/borrowed execution
+acceptance, plus higher-tier public binding acceptance.
 Native unbounded shader arrays remain rejected and binding tier/product FL unchanged.
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
