@@ -139,6 +139,8 @@ std::optional<WaveBodyEnv> getWaveBodyEnv(Function &F) {
       Env.SideEffectMask = &Arg, Found = true;
     else if (Arg.getName() == "wave_groupshared")
       Env.GroupShared = &Arg, Found = true;
+    else if (Arg.getName() == "wave_execution_guard")
+      Env.ExecutionGuard = &Arg, Found = true;
   }
   if (!Found)
     return std::nullopt;

@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Cooperative WARP compute cancellation, not CTS
+
+Bridge14/artifact18 adds opt-in supported compute loop/wave polling; owned WARP
+dispatches enable it and ordinary CPU/Vulkan modules do not. Persistent first
+failure unwinds later waves/barrier regions while preserving completed writes.
+CPU guards4/4, compiler12/12, callbacks65/65, full FeMe4447 (15 skipped,
+10 unsupported) and native/coexistence5129/5129 pass with confirmed FeMe ICD
+identity. v90 audits5093 registered OS gates/21 sources/5129 registrations and
+the two required callback gates. WARP KMD, product FL null and Vulkan
+advertisements remain unchanged. CTS is absent; unsupported loop/barrier
+shapes, blocking-call/arbitrary preemption and broader W2 remain open.
+
 ## Native WARP removed-resource operation rejection, not CTS
 
 Resource creation/placement and residency now reject retained removal without

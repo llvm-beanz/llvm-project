@@ -274,7 +274,7 @@ struct ResourceInfo {
 /// Version 15 admits format-converted Direct3D RGBA8 UNORM border colors.
 /// Version 16 adds an optional executed-access guard to buffer descriptors.
 /// Version 17 extends executed-access guards to image descriptors.
-constexpr uint32_t ArtifactAbiVersion = 17;
+constexpr uint32_t ArtifactAbiVersion = 18;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

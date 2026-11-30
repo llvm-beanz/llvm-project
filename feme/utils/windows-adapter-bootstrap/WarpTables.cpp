@@ -3665,6 +3665,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.Dispatch.ValidateExecutionState =
       DispatchBindings::validateExecutionState;
   Prepared.Dispatch.ExecutionStateContext = &Prepared;
+  Prepared.Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
   Prepared.Dispatch.ValidateBufferAccess =
       DispatchBindings::validateBufferAccess;
   Prepared.Dispatch.BufferAccessContext = &Prepared;

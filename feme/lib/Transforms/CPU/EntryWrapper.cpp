@@ -128,13 +128,16 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/ModRef.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
 
@@ -153,6 +156,107 @@ std::string getEntrySymbolName(StringRef EntryName) {
 } // namespace feme::cpu
 
 namespace {
+
+bool hasCooperativeExecution(const Module &M) {
+  auto *Flag = mdconst::dyn_extract_or_null<ConstantInt>(
+      M.getModuleFlag("feme.cpu.cooperative_execution"));
+  return Flag && Flag->isOne();
+}
+
+Function *executionContinueFunction(Module &M) {
+  LLVMContext &Ctx = M.getContext();
+  Type *PtrTy = PointerType::get(Ctx, 0);
+  Type *I32Ty = Type::getInt32Ty(Ctx);
+  Type *I1Ty = Type::getInt1Ty(Ctx);
+  auto *F = Function::Create(FunctionType::get(I1Ty, {PtrTy}, false),
+                             GlobalValue::InternalLinkage,
+                             "feme_cpu_execution_continue", M);
+  F->addFnAttr("feme.cpu.execution.guard.helper");
+  auto *Entry = BasicBlock::Create(Ctx, "entry", F);
+  auto *Validate = BasicBlock::Create(Ctx, "validate", F);
+  auto *Failed = BasicBlock::Create(Ctx, "failed", F);
+  auto *Continue = BasicBlock::Create(Ctx, "continue", F);
+  IRBuilder<> B(Entry);
+  Value *Guard = F->getArg(0);
+  B.CreateCondBr(B.CreateIsNull(Guard), Continue, Validate);
+  B.SetInsertPoint(Validate);
+  auto *GuardTy = StructType::get(Ctx, {PtrTy, PtrTy, PtrTy});
+  Value *Callback = B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 0),
+                                 "validate.callback");
+  Value *Context =
+      B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 2), "context");
+  Value *Result = B.CreateCall(FunctionType::get(I32Ty, {PtrTy}, false),
+                               Callback, {Context});
+  B.CreateCondBr(B.CreateICmpEQ(Result, B.getInt32(0)), Continue, Failed);
+  B.SetInsertPoint(Failed);
+  Value *Record = B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 1),
+                               "record.callback");
+  B.CreateCall(FunctionType::get(B.getVoidTy(), {PtrTy, I32Ty}, false), Record,
+               {Context, Result});
+  B.CreateRet(B.getFalse());
+  B.SetInsertPoint(Continue);
+  B.CreateRet(B.getTrue());
+  return F;
+}
+
+Function *appendExecutionGuard(Function &Old) {
+  SmallVector<Type *, 16> Types(Old.getFunctionType()->params());
+  Types.push_back(PointerType::get(Old.getContext(), 0));
+  auto *F = Function::Create(
+      FunctionType::get(Old.getReturnType(), Types, false), Old.getLinkage(),
+      Old.getAddressSpace(), "", Old.getParent());
+  F->copyAttributesFrom(&Old);
+  F->removeFnAttr(Attribute::NoReturn);
+  F->removeFnAttr(Attribute::NoCallback);
+  F->removeFnAttr(Attribute::NoFree);
+  F->removeFnAttr(Attribute::NoSync);
+  F->removeFnAttr(Attribute::NoRecurse);
+  F->removeFnAttr(Attribute::WillReturn);
+  F->removeFnAttr(Attribute::Speculatable);
+  F->setMemoryEffects(MemoryEffects::unknown());
+  F->setComdat(Old.getComdat());
+  SmallVector<std::pair<unsigned, MDNode *>, 4> Metadata;
+  Old.getAllMetadata(Metadata);
+  for (auto [Kind, Node] : Metadata)
+    F->setMetadata(Kind, Node);
+  F->splice(F->begin(), &Old);
+  for (auto [Before, After] : zip(Old.args(), F->args())) {
+    After.takeName(&Before);
+    Before.replaceAllUsesWith(&After);
+  }
+  F->getArg(F->arg_size() - 1)->setName("wave_execution_guard");
+  F->takeName(&Old);
+  Old.replaceAllUsesWith(F);
+  Old.eraseFromParent();
+  return F;
+}
+
+void pollExecution(IRBuilder<> &B, Value *Guard, Function *Continue) {
+  Function *F = B.GetInsertBlock()->getParent();
+  auto *Running = BasicBlock::Create(F->getContext(), "execution.running", F);
+  auto *Canceled = BasicBlock::Create(F->getContext(), "execution.canceled", F);
+  B.CreateCondBr(B.CreateCall(Continue, {Guard}), Running, Canceled);
+  IRBuilder<>(Canceled).CreateRetVoid();
+  B.SetInsertPoint(Running);
+}
+
+void guardWaveLoops(Function &F, Value *Guard, Function *Continue) {
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
+  SmallVector<BasicBlock *, 8> Headers;
+  for (Loop *L : LI.getLoopsInPreorder())
+    Headers.push_back(L->getHeader());
+  for (BasicBlock *Header : Headers) {
+    Instruction *Insert = &*Header->getFirstInsertionPt();
+    auto *Running = Header->splitBasicBlock(Insert, "execution.loop");
+    Header->getTerminator()->eraseFromParent();
+    IRBuilder<> B(Header);
+    auto *Canceled =
+        BasicBlock::Create(F.getContext(), "execution.canceled", &F);
+    B.CreateCondBr(B.CreateCall(Continue, {Guard}), Running, Canceled);
+    IRBuilder<>(Canceled).CreateRetVoid();
+  }
+}
 
 /// The largest groupshared allocation this pass will place on the
 /// wrapper's own stack; a shader declaring more falls back to a
@@ -183,6 +287,8 @@ Value *buildEntryMask(IRBuilder<> &Builder, Value *W, unsigned WaveSize,
 /// The `FemeDispatchArgs`-derived values every wave-body call site needs,
 /// gathered once in the wrapper's entry block (see `buildWrapper`).
 struct WrapperEnv {
+  Value *ExecutionGuard = nullptr;
+  Function *ExecutionContinue = nullptr;
   Value *ResourceHeap;
   Value *ResourceHeapCount;
   Value *SamplerHeap;
@@ -289,12 +395,19 @@ struct WrapperEnv {
 WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
                            const GroupSharedLayout &GSLayout,
                            StructType *SpillTy, uint32_t WavesPerGroup,
-                           bool IsMesh = false, bool IsTask = false) {
+                           bool IsMesh = false, bool IsTask = false,
+                           Function *ExecutionContinue = nullptr) {
   Type *PtrTy = PointerType::get(Entry.getContext(), 0);
   Type *I32Ty = Entry.getInt32Ty();
   Type *I32x3 = ArrayType::get(I32Ty, 3);
 
   WrapperEnv Env;
+  if (!IsMesh && !IsTask &&
+      hasCooperativeExecution(*Entry.GetInsertBlock()->getModule())) {
+    Env.ExecutionGuard = loadArgsField(
+        Entry, ArgsTy, Args, DispatchArgsField::ExecutionGuard, PtrTy);
+    Env.ExecutionContinue = ExecutionContinue;
+  }
   Env.ResourceHeap = loadResourcesField(
       Entry, ArgsTy, Args, ShaderResourcesFieldResourceHeap, PtrTy);
   Env.ResourceHeapCount = loadResourcesField(
@@ -427,6 +540,7 @@ bool isKnownWaveBodyParameter(StringRef Name) {
       "wave_entry_mask",
       "wave_sideeffect_mask",
       "wave_groupshared",
+      "wave_execution_guard",
       "barrier_spill",
       "mesh_vertex_output_layout",
       "mesh_vertex_outputs",
@@ -535,6 +649,8 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       CallArgs.push_back(Mask);
     else if (Arg.getName() == "wave_groupshared")
       CallArgs.push_back(Env.GroupShared);
+    else if (Arg.getName() == "wave_execution_guard")
+      CallArgs.push_back(Env.ExecutionGuard);
     else if (Arg.getName() == "barrier_spill")
       CallArgs.push_back(Env.BarrierSpill);
     else if (Arg.getName() == "mesh_vertex_output_layout")
@@ -580,10 +696,14 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       // dispatch does not handle before any wrapper was built.
       llvm_unreachable("unexpected wave-body parameter for EntryWrapperPass");
   }
+  if (Env.ExecutionGuard)
+    pollExecution(Body, Env.ExecutionGuard, Env.ExecutionContinue);
   Body.CreateCall(&RegionFn, CallArgs);
+  if (Env.ExecutionGuard)
+    pollExecution(Body, Env.ExecutionGuard, Env.ExecutionContinue);
   Value *WNext = Body.CreateAdd(W, Body.getInt32(1), "w.next" + Suffix);
   Body.CreateBr(HeaderBB);
-  W->addIncoming(WNext, BodyBB);
+  W->addIncoming(WNext, Body.GetInsertBlock());
 
   return ExitBB;
 }
@@ -2493,7 +2613,8 @@ Instruction *cloneHeaderChainAt(Instruction *I, BasicBlock *Header,
 /// constant).
 Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
                               unsigned WaveSize, uint32_t GroupSizeTotal,
-                              uint32_t WavesPerGroup) {
+                              uint32_t WavesPerGroup,
+                              Function *ExecutionContinue) {
   bool IsMesh = feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Mesh;
   bool IsTask =
       feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Amplification;
@@ -2772,8 +2893,9 @@ Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
 
   BasicBlock *EntryBB = BasicBlock::Create(Ctx, "entry", Wrapper);
   IRBuilder<> Entry(EntryBB);
-  WrapperEnv WEnv = buildWrapperEnv(Entry, ArgsTy, Args, GSLayout, SpillTy,
-                                    WavesPerGroup, IsMesh, IsTask);
+  WrapperEnv WEnv =
+      buildWrapperEnv(Entry, ArgsTy, Args, GSLayout, SpillTy, WavesPerGroup,
+                      IsMesh, IsTask, ExecutionContinue);
 
   // The prefix region's own wave loop runs before the wrapper's scalar
   // loop phi(s) exist; it never actually reads its `loopvarN` parameter
@@ -3019,7 +3141,8 @@ splitArmAtBarriers(Function *&WaveBody, ArrayRef<BasicBlock *> ArmOrder,
 /// milestone's spilling supports.
 Function *buildWrapperForBranch(Function &WaveBodyIn, BranchShape Shape,
                                 unsigned WaveSize, uint32_t GroupSizeTotal,
-                                uint32_t WavesPerGroup) {
+                                uint32_t WavesPerGroup,
+                                Function *ExecutionContinue) {
   bool IsMesh = feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Mesh;
   bool IsTask =
       feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Amplification;
@@ -3064,9 +3187,9 @@ Function *buildWrapperForBranch(Function &WaveBodyIn, BranchShape Shape,
 
   BasicBlock *EntryBB = BasicBlock::Create(Ctx, "entry", Wrapper);
   IRBuilder<> Entry(EntryBB);
-  WrapperEnv WEnv =
-      buildWrapperEnv(Entry, ArgsTy, Args, GSLayout,
-                      /*SpillTy=*/nullptr, WavesPerGroup, IsMesh, IsTask);
+  WrapperEnv WEnv = buildWrapperEnv(Entry, ArgsTy, Args, GSLayout,
+                                    /*SpillTy=*/nullptr, WavesPerGroup, IsMesh,
+                                    IsTask, ExecutionContinue);
 
   BasicBlock *Pred = EntryBB;
   if (PrefixFn)
@@ -3202,7 +3325,7 @@ Function *buildWrapperForBranch(Function &WaveBodyIn, BranchShape Shape,
 /// by `feme::cpu::SIMDizePass` (has no `WaveBodyEnv`) -- nothing for this
 /// pass to wrap in that case -- or if barrier splitting failed (a
 /// diagnostic has already been emitted).
-Function *buildWrapper(Function &WaveBodyIn) {
+Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
   bool IsMesh = feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Mesh;
   bool IsTask =
       feme::getShaderStage(WaveBodyIn) == feme::ShaderStage::Amplification;
@@ -3239,11 +3362,11 @@ Function *buildWrapper(Function &WaveBodyIn) {
   if (HasGroupSyncBarrier) {
     if (std::optional<LoopShape> Shape = matchLoopShape(*WaveBody)) {
       return buildWrapperForLoop(*WaveBody, *Shape, WaveSize, GroupSizeTotal,
-                                 WavesPerGroup);
+                                 WavesPerGroup, ExecutionContinue);
     }
     if (std::optional<BranchShape> Shape = matchBranchShape(*WaveBody)) {
       return buildWrapperForBranch(*WaveBody, *Shape, WaveSize, GroupSizeTotal,
-                                   WavesPerGroup);
+                                   WavesPerGroup, ExecutionContinue);
     }
     std::optional<SmallVector<Function *, 4>> Split =
         splitAtGroupSyncBarriers(WaveBody, Boundaries, SpillTy);
@@ -3271,8 +3394,9 @@ Function *buildWrapper(Function &WaveBodyIn) {
 
   BasicBlock *EntryBB = BasicBlock::Create(Ctx, "entry", Wrapper);
   IRBuilder<> Entry(EntryBB);
-  WrapperEnv WEnv = buildWrapperEnv(Entry, ArgsTy, Args, GSLayout, SpillTy,
-                                    WavesPerGroup, IsMesh, IsTask);
+  WrapperEnv WEnv =
+      buildWrapperEnv(Entry, ArgsTy, Args, GSLayout, SpillTy, WavesPerGroup,
+                      IsMesh, IsTask, ExecutionContinue);
 
   BasicBlock *Pred = EntryBB;
   for (unsigned R = 0, E = Regions.size(); R != E; ++R) {
@@ -3319,9 +3443,27 @@ PreservedAnalyses EntryWrapperPass::run(Module &M, ModuleAnalysisManager &) {
     if (!F.isDeclaration() && feme::isShaderEntryPoint(F))
       Candidates.push_back(&F);
 
-  for (Function *F : Candidates)
-    if (buildWrapper(*F))
+  Function *Continue = hasCooperativeExecution(M) && !Candidates.empty()
+                           ? executionContinueFunction(M)
+                           : nullptr;
+  Changed |= Continue != nullptr;
+  for (Function *F : Candidates) {
+    if (hasCooperativeExecution(M) &&
+        feme::getShaderStage(*F) == feme::ShaderStage::Compute)
+      F = appendExecutionGuard(*F);
+    if (buildWrapper(*F, Continue))
       Changed = true;
+  }
+
+  if (Changed && hasCooperativeExecution(M)) {
+    // Keep cancellation CFG out of barrier-shape recognition and outlining.
+    for (Function &F : M)
+      if (!F.isDeclaration())
+        if (auto Env = getWaveBodyEnv(F); Env && Env->ExecutionGuard) {
+          F.removeFnAttr(Attribute::NoReturn);
+          guardWaveLoops(F, Env->ExecutionGuard, Continue);
+        }
+  }
 
   return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }

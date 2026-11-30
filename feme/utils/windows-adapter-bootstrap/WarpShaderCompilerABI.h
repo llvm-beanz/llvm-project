@@ -13,7 +13,8 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 13;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 14;
+constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 inline constexpr std::uint32_t FeMeWarpMaxBindingCount = 256;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -193,6 +194,8 @@ struct FeMeWarpDispatchDesc {
   /// Return S_OK or a failure HRESULT; zero-group dispatches do not poll.
   std::int32_t (*ValidateExecutionState)(void *Context) = nullptr;
   void *ExecutionStateContext = nullptr;
+  /// FeMeWarpDispatchCooperativeExecution enables wave and loop polls.
+  std::uint32_t ExecutionFlags = 0;
 };
 
 extern "C" {

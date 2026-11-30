@@ -145,6 +145,8 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad.Version = 12;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.Version = 13;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.Size = offsetof(FeMeWarpDispatchDesc, ValidateBufferAccess);
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
@@ -162,6 +164,14 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   Bad = Desc;
   Bad.ExecutionStateContext = &Words;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.Size = offsetof(FeMeWarpDispatchDesc, ExecutionFlags);
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad = Desc;
+  Bad.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+  Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
+  Bad.ExecutionFlags = 2;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) < 0;
   for (auto Mapping : {0u, 0x1006u, 0x1007u, 0x3000u, 0x168du}) {
     Buffer.Shader4ComponentMapping = Mapping;
@@ -282,6 +292,10 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
     auto Before = Words;
     auto PreviousCalls = Policy.Calls[0].load();
     Bad = Desc;
+    Bad.ExecutionFlags = 2;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == E_INVALIDARG &&
+            Execution.Calls == 0 && Words == Before;
+    Bad = Desc;
     Bad.GroupCount[0] = 0;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == S_OK &&
             Execution.Calls == 0 && Policy.Calls[0] == PreviousCalls &&
@@ -337,8 +351,83 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
       }
       Good &= Words[I] == Expected;
     }
+    Before = Words;
+    PreviousCalls = Policy.Calls[0].load();
+    Desc.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+    Execution.Calls = 0;
+    Execution.CancelAt = 3;
+    Good &=
+        FeMeWarpDispatchCompute(Pipeline, &Desc) == DXGI_ERROR_DEVICE_REMOVED &&
+        Execution.Calls == 3 && Policy.Calls[0] == PreviousCalls &&
+        Words == Before;
+    Execution.Calls = 0;
+    Execution.CancelAt = 19;
+    Good &=
+        FeMeWarpDispatchCompute(Pipeline, &Desc) == DXGI_ERROR_DEVICE_REMOVED &&
+        Execution.Calls == 19 && Policy.Calls[0] - PreviousCalls == 8;
+    for (unsigned I = 0; I < Words.size(); ++I)
+      Good &= Words[I] == Before[I] + (I < 4 ? I + 24 : 0);
   }
   FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
+static bool testLoopCancellation(const std::vector<std::uint32_t> &Tokens,
+                                 bool AccessFirst) {
+  void *Shader = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Pipeline);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+
+  std::array<std::uint32_t, 10> Words;
+  Words.fill(0x5a5a5a5a);
+  FeMeWarpBufferBinding Buffer;
+  Buffer.Data = Words.data() + 2;
+  Buffer.SizeInBytes = 5 * sizeof(Words[0]);
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 1;
+  Desc.Buffers = &Buffer;
+  Desc.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+  ExecutionPolicy Execution;
+  Execution.CancelAt = 64;
+  Desc.ValidateExecutionState = ExecutionPolicy::validate;
+  Desc.ExecutionStateContext = &Execution;
+  auto Before = Words;
+  auto Empty = Desc;
+  Empty.GroupCount[0] = 0;
+  bool Good = FeMeWarpDispatchCompute(Pipeline, &Empty) == S_OK &&
+              Execution.Calls == 0 && Words == Before;
+  for (auto Cause :
+       {DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG,
+        DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR, S_FALSE}) {
+    Execution.Calls = 0;
+    Execution.Result = Cause;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) ==
+                (Cause == S_FALSE ? E_UNEXPECTED : Cause) &&
+            Execution.Calls == Execution.CancelAt && Words == Before;
+  }
+  if (AccessFirst) {
+    BufferAccessPolicy Access;
+    Access.BlockedIndex = 0;
+    Desc.ValidateBufferAccess = BufferAccessPolicy::validate;
+    Desc.BufferAccessContext = &Access;
+    Execution.Calls = 0;
+    Execution.Result = DXGI_ERROR_DEVICE_REMOVED;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
+            Execution.Calls == 2 && Access.Calls[0] > 0 && Words == Before;
+  }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  if (!Good)
+    std::fprintf(stderr,
+                 "Loop cancellation failed: access-first=%u "
+                 "execution-calls=%u\n",
+                 AccessFirst, Execution.Calls);
   return Good;
 }
 
@@ -644,6 +733,15 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-counter-guard") == 0) {
     bool Good = testCounterGuard(Tokens);
     std::printf("executed counter guard %s\n", Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 &&
+      (std::strcmp(Argv[2], "--dxil-loop-cancellation") == 0 ||
+       std::strcmp(Argv[2], "--dxil-access-loop-cancellation") == 0)) {
+    bool Good = testLoopCancellation(
+        Tokens, std::strcmp(Argv[2], "--dxil-access-loop-cancellation") == 0);
+    std::printf("cooperative compute loop cancellation %s\n",
+                Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-owned-image-access") == 0) {

@@ -68,6 +68,8 @@ struct WaveBodyEnv {
   /// `ptr`: this group's groupshared storage, or null if the shader
   /// declares none (see "Groupshared memory" in "Phase 6").
   llvm::Value *GroupShared = nullptr;
+  /// Optional cooperative-execution guard appended after wave lowering.
+  llvm::Value *ExecutionGuard = nullptr;
 };
 
 /// Recovers \p F's `WaveBodyEnv`, i.e. the parameters `SIMDizePass` appended

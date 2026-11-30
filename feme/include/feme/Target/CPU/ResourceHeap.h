@@ -104,6 +104,9 @@ struct DispatchResources {
   llvm::ArrayRef<FemeImageDescriptor> ImageHeap;
   llvm::ArrayRef<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
+  /// Borrowed through invocation; only opt-in compute stages consume this.
+  /// RecordFailure must persist the first failure for subsequent polls.
+  const FemeExecutionGuard *ExecutionGuard = nullptr;
 };
 
 using EntryPointFn = void (*)(const FemeDispatchArgs *);
@@ -124,19 +127,22 @@ public:
 
   FemeDispatchArgs argsFor(std::array<uint32_t, 3> GroupID,
                            llvm::MutableArrayRef<uint8_t> GroupShared) const;
+  const FemeExecutionGuard *getExecutionGuard() const { return ExecutionGuard; }
 
 private:
   PreparedDispatch(std::vector<FemeDescriptor> ResourceHeap,
                    std::vector<FemeImageDescriptor> ImageHeap,
                    std::vector<FemeSamplerDescriptor> SamplerHeap,
                    llvm::ArrayRef<uint8_t> RootConstants,
-                   std::array<uint32_t, 3> GroupCount);
+                   std::array<uint32_t, 3> GroupCount,
+                   const FemeExecutionGuard *ExecutionGuard);
 
   std::vector<FemeDescriptor> ResourceHeap;
   std::vector<FemeImageDescriptor> ImageHeap;
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   llvm::ArrayRef<uint8_t> RootConstants;
   std::array<uint32_t, 3> GroupCount;
+  const FemeExecutionGuard *ExecutionGuard;
 };
 
 void invokeGroup(EntryPointFn EntryFn, const PreparedDispatch &Prepared,

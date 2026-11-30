@@ -1758,6 +1758,16 @@ struct FemeGeometryArgs {
   void *Reserved[2];
 };
 
+/// Borrowed cooperative compute-execution validation. A failed validation
+/// must be retained by RecordFailure so subsequent polls keep failing.
+/// Only compute modules enabling feme.cpu.cooperative_execution consume it.
+/// Both callbacks must be valid and must not unwind through compiled code.
+struct FemeExecutionGuard {
+  int32_t (*Validate)(void *Context);
+  void (*RecordFailure)(void *Context, int32_t Result);
+  void *Context;
+};
+
 /// The single argument every compiled compute entry point takes:
 ///
 /// \code
@@ -1786,9 +1796,12 @@ struct FemeDispatchArgs {
   /// Group-shared storage for this group, sized/aligned per the shader's
   /// declared groupshared usage, or null if it declares none.
   void *GroupShared;
+  /// Optional guard for compute code compiled with cooperative execution.
+  /// Consumes one reserved pointer slot without changing the argument size.
+  const FemeExecutionGuard *ExecutionGuard;
   /// ABI headroom for fields a future revision may add without breaking
   /// binary compatibility with already-compiled shaders.
-  void *Reserved[4];
+  void *Reserved[3];
 };
 
 /// The single argument a compiled mesh entry point takes:

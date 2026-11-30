@@ -588,6 +588,9 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   Options.Stage = Stage;
   Options.WaveSize = 4;
   Options.PromoteInferredRootConstants = false;
+  if (Stage == feme::ShaderStage::Compute)
+    Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
+                                         "feme.cpu.cooperative_execution", 1);
   auto Result =
       feme::cpu::CompiledStage::create(Context, std::move(Module), Options);
   if (!Result)
@@ -924,7 +927,9 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       (Desc->SamplerCount && !Desc->Samplers) ||
       (Desc->BufferAccessContext && !Desc->ValidateBufferAccess) ||
       (Desc->ImageAccessContext && !Desc->ValidateImageAccess) ||
-      (Desc->ExecutionStateContext && !Desc->ValidateExecutionState)) {
+      (Desc->ExecutionStateContext && !Desc->ValidateExecutionState) ||
+      (Desc->ExecutionFlags & ~FeMeWarpDispatchCooperativeExecution) ||
+      (Desc->ExecutionFlags && !Desc->ValidateExecutionState)) {
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
@@ -1162,6 +1167,29 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
   Resources.BoundResources = Bound;
   Resources.BoundImages = BoundImages;
   Resources.BoundSamplers = {SamplerBindings.data(), SamplerBindingCount};
+  struct ExecutionContext {
+    const FeMeWarpDispatchDesc *Desc;
+    std::atomic<std::int32_t> *Failure;
+  } Execution{Desc, &AccessFailure};
+  feme::cpu::FemeExecutionGuard Guard{};
+  Guard.Context = &Execution;
+  Guard.Validate = [](void *Context) -> std::int32_t {
+    auto &State = *static_cast<ExecutionContext *>(Context);
+    if (auto Result = State.Failure->load())
+      return Result;
+    auto Result =
+        State.Desc->ValidateExecutionState(State.Desc->ExecutionStateContext);
+    return Result > 0 ? Unexpected : Result;
+  };
+  Guard.RecordFailure = [](void *Context, std::int32_t Result) {
+    auto &State = *static_cast<ExecutionContext *>(Context);
+    std::int32_t Expected = 0;
+    if (State.Failure->compare_exchange_strong(Expected, Result))
+      llvm::errs() << "FeMe WARP dispatch: cooperative execution canceled: "
+                   << Result << '\n';
+  };
+  if (Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)
+    Resources.ExecutionGuard = &Guard;
   auto Prepared =
       feme::cpu::PreparedDispatch::create(Info, Resources, Plan.GroupCount);
   auto ExecutionStatus = [&] {
@@ -1189,7 +1217,7 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
           return report(std::move(Error));
         if (auto Result = AccessFailure.load()) {
           llvm::errs()
-              << "FeMe WARP dispatch: executed resource access failed: "
+              << "FeMe WARP dispatch: executed shader validation failed: "
               << Result << '\n';
           return Result;
         }

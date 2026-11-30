@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v89
+implementation log and v90
 inventory.
 
-The current private compiler boundary is bridge 13/artifact ABI 17. Shader-info
+The current private compiler boundary is bridge 14/artifact ABI 18. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2550,8 +2550,37 @@ padding, error precedence and successful six-group polling. Older/truncated
 dispatch PODs and context-only callbacks are rejected. Artifact17, WARP KMD and
 default Vulkan behavior remain unchanged. This is cooperative cancellation at
 workgroup/data-access boundaries, not preemption inside a resource-free or
-nonterminating group; other removal sources and full removal acceptance remain
-open.
+nonterminating group. Bridge14 extends this as described below; other removal
+sources and full removal acceptance remain open.
+
+Bridge14/artifact18 adds opt-in cooperative compute execution. The module flag
+`feme.cpu.cooperative_execution = 1` appends a borrowed guard to compute wave
+bodies, then inserts validation at natural loop headers after barrier-region
+outlining. Wrappers also poll before and after each wave/region call. A failed
+poll records the first persistent error and returns from the entire group before
+later waves/regions or their spill reads; completed writes are not rolled back.
+Guarded functions discard memory/callback/termination assumptions incompatible
+with the introduced callbacks. A guard consumes one reserved dispatch pointer,
+preserving the argument byte size and other fields' physical offsets.
+
+Owned WARP dispatches set `FeMeWarpDispatchCooperativeExecution`; borrowed bridge
+callers default to group-only polling and must supply a status callback when
+enabling the flag. Unknown flags and older/truncated PODs are rejected. Native
+guards observe an already retained resource failure before consulting execution
+status, normalize positive results to E_UNEXPECTED and preserve the first error.
+Zero groups do not poll. The guard/context must outlive synchronous invocation,
+both callbacks must be valid and non-unwinding, and RecordFailure must make later
+polls fail. CompiledStage validates guard support/callbacks; the caller observes
+execution failure through RecordFailure rather than its invocation-ABI Error.
+
+CPU fixtures cancel a genuinely nonterminating resource-free loop and a supported
+uniform barrier loop across partial waves. Original-DXIL/DXBC fixtures cover long
+pure loops, a denied access followed by a pure loop, positive status, zero work,
+partial barrier-wave output and complete guards. Unconditional no-exit cycles
+and rotated/nonuniform barrier shapes remain compiler gaps; blocking runtime
+calls and arbitrary native preemption are not provided. Default CPU/Vulkan
+modules do not enable instrumentation. The existing WARP KMD ABI, Vulkan
+advertisements and product FL null remain unchanged; W2 remains open.
 
 Supported context/fence and heap allocation/lock/unlock/deallocation/residency
 callbacks now retain returned removal HRESULTs through the same device-wide

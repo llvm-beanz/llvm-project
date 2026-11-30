@@ -66,6 +66,8 @@ public:
 
   StageArtifactInfo getArtifactInfo() const;
 
+  /// Validates the invocation ABI. Cooperative execution failures are retained
+  /// by the borrowed guard's RecordFailure callback, not this Error result.
   llvm::Error invokeGroup(const PreparedDispatch &Prepared,
                           std::array<uint32_t, 3> GroupID,
                           llvm::MutableArrayRef<uint8_t> GroupShared) const;
@@ -84,7 +86,8 @@ public:
                 ShaderStage Stage, ResourceInfo Info, unsigned WaveSize,
                 std::array<uint32_t, 3> GroupSize,
                 GroupSharedRequirements GroupSharedReqs,
-                uint32_t SideEffectFlags, std::vector<uint8_t> Signature);
+                uint32_t SideEffectFlags, std::vector<uint8_t> Signature,
+                bool SupportsExecutionGuard = false);
 
   std::unique_ptr<llvm::orc::LLJIT> JIT;
   void *EntryFn;
@@ -95,6 +98,7 @@ public:
   GroupSharedRequirements GroupSharedReqs;
   uint32_t SideEffectFlags = 0;
   std::vector<uint8_t> Signature;
+  bool SupportsExecutionGuard = false;
 };
 
 } // namespace feme::cpu

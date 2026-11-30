@@ -78,18 +78,134 @@ constexpr char ShaderIR[] = R"(
   attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="1,1,1" }
 )";
 
-Expected<std::unique_ptr<CompiledStage>> compile(Context &Ctx,
-                                                 unsigned WaveSize = 4) {
+Expected<std::unique_ptr<CompiledStage>>
+compile(Context &Ctx, unsigned WaveSize = 4, bool Cooperative = false) {
   SMDiagnostic Err;
   auto LLVMMod = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
   if (!LLVMMod)
     return createStringError(inconvertibleErrorCode(), "parse error: %s",
                              Err.getMessage().str().c_str());
+  if (Cooperative)
+    LLVMMod->addModuleFlag(llvm::Module::Warning,
+                           "feme.cpu.cooperative_execution", 1);
 
   feme::Module Mod = feme::Module::fromLLVMIR(std::move(LLVMMod));
   JITOptions Opts;
   Opts.WaveSize = WaveSize;
   return CompiledStage::create(Ctx, std::move(Mod), Opts);
+}
+
+struct CooperativePolicy {
+  unsigned Calls = 0;
+  unsigned CancelAt = 64;
+  int32_t Failure = 0;
+  unsigned Recorded = 0;
+
+  static int32_t validate(void *Context) {
+    auto &Policy = *static_cast<CooperativePolicy *>(Context);
+    if (Policy.Failure)
+      return Policy.Failure;
+    return ++Policy.Calls >= Policy.CancelAt ? -7 : 0;
+  }
+
+  static void record(void *Context, int32_t Result) {
+    auto &Policy = *static_cast<CooperativePolicy *>(Context);
+    if (!Policy.Failure) {
+      Policy.Failure = Result;
+      ++Policy.Recorded;
+    }
+  }
+};
+
+TEST(CompiledStageTest, CooperativeExecutionStopsResourceFreeInfiniteLoop) {
+  Context Ctx;
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(R"(
+    define void @main() #0 {
+    entry:
+      %gid = call i32 @llvm.dx.group.id(i32 0)
+      %forever = icmp eq i32 %gid, 0
+      br label %spin
+    spin:
+      br i1 %forever, label %spin, label %after
+    after:
+      ret void
+    }
+    declare i32 @llvm.dx.group.id(i32)
+    attributes #0 = {
+      memory(none) "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1"
+    }
+  )",
+                               Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  M->addModuleFlag(llvm::Module::Warning, "feme.cpu.cooperative_execution", 1);
+  StageCompileOptions Opts;
+  Opts.Stage = ShaderStage::Compute;
+  auto Stage =
+      CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  CooperativePolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy};
+  DispatchResources Resources;
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(Policy.Calls, 64u);
+  EXPECT_EQ(Policy.Failure, -7);
+  EXPECT_EQ(Policy.Recorded, 1u);
+}
+
+TEST(CompiledStageTest, CooperativeExecutionValidatesOptInAndCallbacks) {
+  for (bool Cooperative : {false, true}) {
+    Context Ctx;
+    auto Stage = compile(Ctx, 4, Cooperative);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    CooperativePolicy Policy;
+    FemeExecutionGuard Guard{CooperativePolicy::validate,
+                             CooperativePolicy::record, &Policy};
+    DispatchResources Resources;
+    Resources.ExecutionGuard = &Guard;
+    auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                             Resources, {1, 1, 1});
+    if (!Cooperative) {
+      EXPECT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                        Failed());
+      EXPECT_EQ(Policy.Calls, 0u);
+      continue;
+    }
+    Guard.Validate = nullptr;
+    EXPECT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}), Failed());
+    Guard.Validate = CooperativePolicy::validate;
+    Guard.RecordFailure = nullptr;
+    EXPECT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}), Failed());
+    EXPECT_EQ(Policy.Calls, 0u);
+  }
+}
+
+TEST(CompiledStageTest, CooperativeExecutionRejectsInvalidFlagsAndReference) {
+  for (unsigned Case = 0; Case != 3; ++Case) {
+    Context Ctx;
+    SMDiagnostic Err;
+    auto M = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+    ASSERT_TRUE(M) << Err.getMessage().str();
+    if (Case == 0)
+      M->addModuleFlag(llvm::Module::Warning, "feme.cpu.cooperative_execution",
+                       2);
+    else if (Case == 1)
+      M->addModuleFlag(llvm::Module::Warning, "feme.cpu.cooperative_execution",
+                       MDString::get(Ctx.getLLVMContext(), "invalid"));
+    else
+      M->addModuleFlag(llvm::Module::Warning, "feme.cpu.cooperative_execution",
+                       1);
+    JITOptions Opts;
+    Opts.Reference = Case == 2;
+    auto Stage = CompiledStage::create(
+        Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+    EXPECT_THAT_EXPECTED(Stage, Failed());
+  }
 }
 
 TEST(CompiledStageTest, UnreadExplicitContractSurvivesBothBackends) {
@@ -443,6 +559,49 @@ TEST(CompiledStageTest, LoopWithBarrierSurvivesCompiledStageCreation) {
   // The loop stores each of `I`'s 4 iterations (`0`..`3`) into `@shared`
   // at its own index, so index 3's own final value is `3`.
   EXPECT_EQ(Buffer[0], 3);
+}
+
+TEST(CompiledStageTest, CooperativeExecutionStopsUniformBarrierLoop) {
+  Context Ctx;
+  SMDiagnostic Err;
+  std::string IR = LoopWithBarrierShaderIR;
+  auto Replace = [&](StringRef Before, StringRef After) {
+    auto Pos = IR.find(Before.str());
+    ASSERT_NE(Pos, std::string::npos);
+    IR.replace(Pos, Before.size(), After.str());
+  };
+  Replace("icmp ult i32 %i, 4", "icmp ult i32 %i, -2");
+  Replace("flow:\n", "flow:\n    %slot = urem i32 %i, 4\n");
+  Replace("i32 0, i32 %i\n", "i32 0, i32 %slot\n");
+  Replace("\"hlsl.numthreads\"=\"4,1,1\"", "\"hlsl.numthreads\"=\"5,1,1\"");
+  auto M = parseAssemblyString(IR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  M->addModuleFlag(llvm::Module::Warning, "feme.cpu.cooperative_execution", 1);
+  StageCompileOptions Opts;
+  Opts.Stage = ShaderStage::Compute;
+  auto Stage =
+      CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  CooperativePolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy};
+  std::array<int32_t, 3> Buffer{-1, -1, -1};
+  FemeDescriptor Desc{};
+  Desc.Data = Buffer.data() + 1;
+  Desc.SizeInBytes = sizeof(int32_t);
+  Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
+  Desc.Flags = FEME_DESCRIPTOR_UAV;
+  DispatchResources Resources;
+  Resources.ResourceHeap = {&Desc, 1};
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(Policy.Calls, 64u);
+  EXPECT_EQ(Policy.Failure, -7);
+  EXPECT_EQ(Policy.Recorded, 1u);
+  EXPECT_EQ(Buffer, (std::array<int32_t, 3>{-1, -1, -1}));
 }
 
 constexpr char VertexShaderIR[] = R"(

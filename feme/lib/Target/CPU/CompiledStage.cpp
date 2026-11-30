@@ -175,6 +175,17 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
     return Cloned.takeError();
 
   llvm::Module &Mod = **Cloned;
+  auto *GuardFlag = Mod.getModuleFlag("feme.cpu.cooperative_execution");
+  auto *GuardEnabled = mdconst::dyn_extract_or_null<ConstantInt>(GuardFlag);
+  if (GuardFlag &&
+      (!GuardEnabled || GuardEnabled->getValue().getActiveBits() > 1))
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid cooperative-execution module flag");
+  bool Cooperative = GuardEnabled && !GuardEnabled->isZero();
+  if (Cooperative && (Reference || Stage != ShaderStage::Compute))
+    return createStringError(
+        inconvertibleErrorCode(),
+        "cooperative execution requires a non-reference compute stage");
   Expected<Function *> Entry = selectEntryPoint(Mod, EntryPoint, Stage);
   if (!Entry)
     return Entry.takeError();
@@ -395,7 +406,7 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
   return std::unique_ptr<CompiledStage>(new CompiledStage(
       std::move(JIT), EntryAddr->toPtr<void *>(), Stage,
       std::move(ResolvedInfo), WaveSize, GroupSize, GroupSharedReqs,
-      SideEffectFlags, std::move(Signature)));
+      SideEffectFlags, std::move(Signature), Cooperative));
 }
 
 } // namespace
@@ -416,17 +427,16 @@ void alignRuntimeModuleTriple(llvm::Module &RuntimeMod, const llvm::Module &M) {
 
 } // namespace feme::cpu::detail
 
-CompiledStage::CompiledStage(std::unique_ptr<orc::LLJIT> JIT, void *EntryFn,
-                             ShaderStage Stage, ResourceInfo Info,
-                             unsigned WaveSize,
-                             std::array<uint32_t, 3> GroupSize,
-                             GroupSharedRequirements GroupSharedReqs,
-                             uint32_t SideEffectFlags,
-                             std::vector<uint8_t> Signature)
+CompiledStage::CompiledStage(
+    std::unique_ptr<orc::LLJIT> JIT, void *EntryFn, ShaderStage Stage,
+    ResourceInfo Info, unsigned WaveSize, std::array<uint32_t, 3> GroupSize,
+    GroupSharedRequirements GroupSharedReqs, uint32_t SideEffectFlags,
+    std::vector<uint8_t> Signature, bool SupportsExecutionGuard)
     : JIT(std::move(JIT)), EntryFn(EntryFn), Stage(Stage),
       Info(std::move(Info)), WaveSize(WaveSize), GroupSize(GroupSize),
       GroupSharedReqs(GroupSharedReqs), SideEffectFlags(SideEffectFlags),
-      Signature(std::move(Signature)) {}
+      Signature(std::move(Signature)),
+      SupportsExecutionGuard(SupportsExecutionGuard) {}
 
 CompiledStage::~CompiledStage() = default;
 CompiledStage::CompiledStage(CompiledStage &&) noexcept = default;
@@ -459,6 +469,14 @@ Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,
   if (Stage != ShaderStage::Compute)
     return createStringError(inconvertibleErrorCode(),
                              "invokeGroup is only legal for compute stages");
+  if (const auto *Guard = Prepared.getExecutionGuard()) {
+    if (!SupportsExecutionGuard)
+      return createStringError(inconvertibleErrorCode(),
+                               "compute stage has no execution-guard support");
+    if (!Guard->Validate || !Guard->RecordFailure)
+      return createStringError(inconvertibleErrorCode(),
+                               "execution guard requires both callbacks");
+  }
   feme::cpu::invokeGroup(reinterpret_cast<EntryPointFn>(EntryFn), Prepared,
                          GroupID, GroupShared);
   return Error::success();

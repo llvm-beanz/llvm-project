@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v89 inventory
+The generated v90 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -480,9 +480,21 @@ hold a second queue's readiness event, bound teardown, verify rejection and
 balance context/fence/event references. Bridge13 additionally polls retained
 removal before/after workgroups and actual buffer/image/counter accesses inside
 a group. Original DXBC/DXIL controls retain zero-group no-poll behavior, first
-error precedence, partial-dispatch output and complete guards. Preemption inside
-resource-free/nonterminating groups, other removal sources, complete
-residency/shared/reserved resources and DRED remain open.
+error precedence, partial-dispatch output and complete guards.
+
+Bridge14/artifact18 now adds opt-in cooperative compute polling at supported
+natural shader-loop headers and before/after each wave/barrier region. Owned
+WARP dispatches enable it; default CPU/Vulkan modules and group-only borrowed
+bridge callers do not. First failures persist and unwind the whole group before
+later waves/regions or spill reads; completed writes are not rolled back.
+CPU tests cancel a genuinely nonterminating resource-free loop and a supported
+uniform barrier loop. Original-DXIL/DXBC fixtures cover long pure loops, earlier
+denied accesses followed by pure loops, zero work, positive status normalization,
+partial barrier-wave output and full guards. Unconditional no-exit cycles and
+rotated/nonuniform barrier shapes are still rejected by the CPU compiler;
+blocking runtime calls and arbitrary native preemption are not provided.
+Other removal sources, complete residency/shared/reserved resources, DRED
+and broader W2 acceptance remain open.
 
 Returned removal HRESULTs from supported context/fence and heap allocation/
 lock/unlock/deallocation/residency callbacks now retain the same first device

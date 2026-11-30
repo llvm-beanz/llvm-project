@@ -840,6 +840,45 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Cooperative compute loop and wave cancellation
+
+Private bridge14/artifact18 adds optional borrowed execution guards and consumes
+one reserved compute-dispatch pointer without changing the argument byte size
+or stock WARP KMD ABI. Only compute modules enabling
+`feme.cpu.cooperative_execution = 1` are instrumented. Polls are added after
+barrier outlining at supported natural loop headers and before/after each
+wave/region call. Persistent first failure unwinds the whole group before later
+waves/regions and their spill reads; completed writes are not rolled back.
+Callback-incompatible memory/termination attributes are removed from guarded
+functions, and helper identity is local to the pass rather than trusted from
+input function attributes.
+
+Owned WARP dispatches enable cooperative polling. Borrowed bridge callers
+retain group-only polling by default; explicit flags require an execution
+callback. Unknown flags, old/truncated descriptors and invalid compute guard
+callbacks/module flags/reference use reject explicitly. Zero groups do not
+poll, positive status normalizes to E_UNEXPECTED and an earlier resource-access
+failure wins over execution cancellation.
+
+Four focused CPU tests cover a genuinely nonterminating resource-free loop,
+a supported uniform barrier loop across partial waves, opt-in/callback
+validation and malformed/reference flags. Existing original-DXIL/DXBC fixtures
+add long pure loops, denied access followed by a pure loop, all four removal
+causes, positive status, no-work, unchanged buffers/padding, cancellation before
+a barrier and exact completed first-wave writes with later waves untouched.
+
+Validation: CPU guard tests **4/4**, compiler fixtures **12/12** in35.51 seconds,
+callbacks **65/65** in10.75 seconds, full FeMe **4447** passed / **15** skipped /
+**10** unsupported in240.94 seconds, and full native/coexistence **5129/5129**
+in335.89 seconds. Both broad phases confirm FeMe ICD identity. Profile **v90**
+audits **5093** unique registered OS gates / **21** existing unique native
+sources / **5129** registrations and the two existing required callback gates.
+Vulkan behavior/advertisements and product FL null remain unchanged; CTS is
+absent. Unconditional no-exit cycles and rotated/nonuniform barrier shapes still
+fail existing CPU admission; blocking runtime calls and arbitrary native
+preemption are not implemented. Broader removal/resource and W2 acceptance
+remain open.
+
 #### Native removed-device resource operation rejection
 
 Valid resource/heap creation, placed-alias publication, make-resident and evict

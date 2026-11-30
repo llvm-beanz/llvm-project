@@ -168,10 +168,11 @@ PreparedDispatch::PreparedDispatch(
     std::vector<FemeDescriptor> ResourceHeap,
     std::vector<FemeImageDescriptor> ImageHeap,
     std::vector<FemeSamplerDescriptor> SamplerHeap,
-    ArrayRef<uint8_t> RootConstants, std::array<uint32_t, 3> GroupCount)
+    ArrayRef<uint8_t> RootConstants, std::array<uint32_t, 3> GroupCount,
+    const FemeExecutionGuard *ExecutionGuard)
     : ResourceHeap(std::move(ResourceHeap)), ImageHeap(std::move(ImageHeap)),
       SamplerHeap(std::move(SamplerHeap)), RootConstants(RootConstants),
-      GroupCount(GroupCount) {}
+      GroupCount(GroupCount), ExecutionGuard(ExecutionGuard) {}
 
 PreparedDispatch PreparedDispatch::create(const ResourceInfo &Info,
                                           const DispatchResources &Resources,
@@ -182,7 +183,7 @@ PreparedDispatch PreparedDispatch::create(const ResourceInfo &Info,
       materializeImageHeap(Info, Resources.BoundImages, Resources.ImageHeap),
       materializeSamplerHeap(Info, Resources.BoundSamplers,
                              Resources.SamplerHeap),
-      Resources.RootConstants, GroupCount);
+      Resources.RootConstants, GroupCount, Resources.ExecutionGuard);
 }
 
 FemeDispatchArgs
@@ -204,6 +205,7 @@ PreparedDispatch::argsFor(std::array<uint32_t, 3> GroupID,
   Args.GroupID[1] = GroupID[1];
   Args.GroupID[2] = GroupID[2];
   Args.GroupShared = GroupShared.data();
+  Args.ExecutionGuard = ExecutionGuard;
   return Args;
 }
 

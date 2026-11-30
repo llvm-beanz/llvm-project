@@ -1,5 +1,14 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Opt-in cooperative WARP compute loop/wave polling preserves default CPU/Vulkan
+behavior and core/limit advertisements. Bridge14/artifact18 retains the WARP
+KMD ABI and product FL null. CPU guards4/4, compiler12/12, callbacks65/65,
+full FeMe4447 (15 skipped, 10 unsupported) and native/coexistence5129/5129
+pass with confirmed FeMe ICD identity. v90 audits5093 registered OS gates/
+21 sources/5129 registrations and two required callback gates. CTS is absent;
+unsupported loop/barrier shapes, blocking-call/arbitrary preemption and broader
+W2 acceptance remain open.
+
 Native resource-creation/placement and residency entry checks reject retained
 removal without KMD work or successful output mutation, while cleanup remains
 available. All four causes, callback counts and caller/backing guards reuse

@@ -22,6 +22,26 @@
 // RUN: feme-warp-compiler-test %t.single.cbv.dxil --dxil-single-cbv-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: %dxil_dxc -T cs_6_0 -E counterOnly -DCOUNTER_ONLY=1 -Fo %t.counter.dxil %s
 // RUN: feme-warp-compiler-test %t.counter.dxil --dxil-counter-guard | FileCheck %s --check-prefix=COUNTER
+// RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -Fo %t.loop.dxil %s
+// RUN: feme-warp-compiler-test %t.loop.dxil --dxil-loop-cancellation | FileCheck %s --check-prefix=LOOP
+// RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -DLOOP_ACCESS_FIRST=1 -Fo %t.access.loop.dxil %s
+// RUN: feme-warp-compiler-test %t.access.loop.dxil --dxil-access-loop-cancellation | FileCheck %s --check-prefix=LOOP
+
+#ifdef LOOP_CANCELLATION
+RWByteAddressBuffer loopOutput : register(u0);
+[numthreads(5, 1, 1)]
+void loopMain(uint local : SV_GroupIndex) {
+  uint value = local;
+#ifdef LOOP_ACCESS_FIRST
+  value = loopOutput.Load(local * 4);
+#endif
+  [loop]
+  for (uint i = 0; i < 0xfffffffeu; ++i) {
+    value = (value ^ (i * 1664525u)) + 1013904223u;
+  }
+  loopOutput.Store(local * 4, value);
+}
+#endif
 
 #ifdef COUNTER_ONLY
 RWStructuredBuffer<uint> guardedCounter : register(u4);
@@ -205,4 +225,5 @@ void main() {}
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
 // COUNTER: executed counter guard PASS
+// LOOP: cooperative compute loop cancellation PASS
 // BAD: rejected without object
