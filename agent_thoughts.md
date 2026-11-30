@@ -141249,3 +141249,44 @@ and CTS status remain unchanged. No vendor implementation copying, push or
 system-state/driver change occurred. Rebuild main first and package second
 after this notes commit, then verify exact source revision/matching hashes
 and final compiler/native controls before reporting persistent provenance.
+
+# W2 accessed runtime texture base-dimension compatibility
+
+Commit28d03ed61a54 retains original DXIL texture kinds through bridge18 binding
+requirements and native command/submission snapshots. Capture follows
+reachable helpers and preserves ordinary/MS/feedback kinds separately from
+heap class. Alias consistency includes the retained kind. Execution-time
+runtime SRV/UAV classification compares supported shader1D/2D/3D/cube families
+to live descriptor dimensions before metadata preparation. Unsupported kinds
+and mismatches retain explicit validation errors; dormant slots stay legal,
+and active accesses report E_INVALIDARG before descriptor/data reads.
+Older/truncated bridge PODs are rejected. Artifact20 and the WARP KMD ABI stay.
+
+Original-DXIL raw/structured fixtures keep a dormant valid null1D view inside
+their2D ranges and repeat live replacement of an accessed2D slot with it.
+Fourteen raw and sixteen structured native null/non-null variants preserve
+real inputs, live rebinding, zero extents, full64KiB allocation guards,
+partial failure and balanced lifetime. Active dimension mismatch writes no
+output and does not invent device removal. The native DDI shares base
+dimensions for array/nonarray views, so this is not proof of arrayness,
+component type, plane or multisample compatibility.
+
+Root capture29/29 passes, including all ordinary texture kinds in reachable
+helpers and existing MS/feedback capture. Focused original-DXIL image/runtime
+acceptance passes in81.46s. Full assertions-enabled FeMe4463 passed/
+15 skipped/10 unsupported in409.33s, strict MSVC callbacks65/65 in11.47s
+and full native/reference/coexistence5129/5129 in585.13s pass. Both broad
+phases confirm FeMe CPU Vulkan Device/vendor0x10000. Profile100 audits5093
+unique required OS gates against5129 registrations and preserves mandatory
+placement/residency callbacks. Changed-line LLVM formatting and staged
+whitespace checks pass. Logs use this session's w2-runtime-image-types prefix.
+
+W2 remains open. Next retain and validate dynamic sampler comparison mode,
+then complete arrayness/component/plane/MSAA/view/sampling and remaining
+typed/counter/root/volatility/resource/state/query/queue/removal/residency/
+shared/reserved/DRED acceptance. Public higher-tier admission remains gated
+by advertised tier1; product FL null and Vulkan advertisements stay unchanged,
+CTS absent. Isolated stock maximum-stride ARM64 JIT reference parity remains
+blocked. No vendor implementation copying, push or system-state/driver change
+occurred. Rebuild main first and package second at this notes HEAD; verify
+exact revision, matching DLL hashes and final compiler/native controls.
