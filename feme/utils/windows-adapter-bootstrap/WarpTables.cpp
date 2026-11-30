@@ -1059,20 +1059,29 @@ struct DescriptorHeap {
   feme::probe::WarpCpuPageableRegistration Registration{};
 };
 
-bool imageKindMatches(UINT Kind, UINT Dimension) {
-  // DXIL array kinds share their base dimension in the native DDI.
+bool imageKindMatches(UINT Kind, const DescriptorSlot &Slot) {
+  UINT Dimension = Slot.Namespace == 2 ? Slot.UAVImageView.ResourceDimension
+                                       : Slot.ImageView.ResourceDimension;
+  // The DDI erases singleton arrayness, but not a view's layer/cube count.
   switch (Kind) {
   case 1:
   case 6:
-    return Dimension == D3D12DDI_RD_TEXTURE1D;
+    return Dimension == D3D12DDI_RD_TEXTURE1D &&
+           (Kind == 6 ||
+            (Slot.Namespace == 2 ? Slot.UAVImageView.Tex1D.ArraySize
+                                 : Slot.ImageView.Tex1D.ArraySize) == 1);
   case 2:
   case 7:
-    return Dimension == D3D12DDI_RD_TEXTURE2D;
+    return Dimension == D3D12DDI_RD_TEXTURE2D &&
+           (Kind == 7 ||
+            (Slot.Namespace == 2 ? Slot.UAVImageView.Tex2D.ArraySize
+                                 : Slot.ImageView.Tex2D.ArraySize) == 1);
   case 4:
     return Dimension == D3D12DDI_RD_TEXTURE3D;
   case 5:
   case 9:
-    return Dimension == D3D12DDI_RD_TEXTURECUBE;
+    return Dimension == D3D12DDI_RD_TEXTURECUBE && Slot.Namespace == 1 &&
+           (Kind == 9 || Slot.ImageView.TexCube.NumCubes == 1);
   default:
     return false;
   }
@@ -3927,10 +3936,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                     feme::probe::warpFormatComponentType(Slot->Format)));
     }
     if (Valid && Binding.TableDescriptor && Class == 1)
-      Valid = imageKindMatches(Binding.ImageKind,
-                               Slot->Namespace == 2
-                                   ? Slot->UAVImageView.ResourceDimension
-                                   : Slot->ImageView.ResourceDimension) &&
+      Valid = imageKindMatches(Binding.ImageKind, *Slot) &&
               Binding.ComponentType != 0 &&
               Binding.ComponentType == feme::probe::warpFormatComponentType(
                                            Slot->Namespace == 2

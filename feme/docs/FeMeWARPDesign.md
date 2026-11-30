@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v103
+implementation log and v104
 inventory.
 
 The current private compiler boundary is bridge 20/artifact ABI 20. Shader-info
@@ -2147,6 +2147,14 @@ replacements exercise component errors independently of kind/dimension errors.
 This does not establish arrayness, plane/MSAA, complete format/sampling,
 volatility or public higher-tier acceptance. CPU artifact20, stock WARP KMD,
 binding tier1 and default Vulkan behavior remain unchanged.
+Native image-kind validation also checks view shape: nonarray1D/2D declarations
+require exactly one layer, and single-cube declarations require one cube.
+Array declarations still accept singleton views because native DDI dimensions
+erase that public distinction. Volume behavior is unchanged. Dormant shape
+mismatches retain explicit errors; accessed live two-layer views used by a2D
+shader fail before metadata preparation and output. Finite and runtime
+raw/structured/typed/comparison controls retain full allocation guards and
+lifetime checks. Plane/MSAA and broader resource acceptance remain open.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

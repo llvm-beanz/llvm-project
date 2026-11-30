@@ -741,6 +741,12 @@ static bool testWideBindingCommands(
   WrongComponentImage.Tex2D.MostDetailedMip = 0;
   Core.pfnCreateShaderResourceView(Device, &WrongComponentImage,
                                    {CPU.ptr + (300 + 20) * Stride});
+  auto WrongArrayImage = Image;
+  WrongArrayImage.hDrvResource = {};
+  WrongArrayImage.Tex2D.MostDetailedMip = 0;
+  WrongArrayImage.Tex2D.ArraySize = 2;
+  Core.pfnCreateShaderResourceView(Device, &WrongArrayImage,
+                                   {CPU.ptr + (300 + 21) * Stride});
   auto WrongComponentBuffer = Buffer;
   WrongComponentBuffer.Format = DXGI_FORMAT_R32_SINT;
   WrongComponentBuffer.Buffer.Flags = {};
@@ -927,6 +933,11 @@ static bool testWideBindingCommands(
     Core.pfnCreateShaderResourceView(Device, &WrongComponentBuffer,
                                      {CPU.ptr + 258 * Stride});
     CheckError("live buffer component update");
+  }
+  if (InvalidClass == 9) {
+    Core.pfnCreateShaderResourceView(Device, &WrongArrayImage,
+                                     {CPU.ptr + (300 + 258) * Stride});
+    CheckError("live nonarray image shape update");
   }
   Lists.pfnCloseCommandList(List);
   CheckError("close");
@@ -1194,7 +1205,7 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                        true, false, UINT_MAX, nullptr, {},
                                        false, {}, {}, BufferKind, Comparison);
   if (RuntimeExtents)
-    for (UINT Class = 0; Class != 9; ++Class) {
+    for (UINT Class = 0; Class != 10; ++Class) {
       if ((Class == 4 && BufferKind != 1) || (Class == 8 && BufferKind != 2))
         continue;
       if (LiveFences || LiveContexts)

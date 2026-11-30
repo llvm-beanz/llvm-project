@@ -1712,7 +1712,7 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
                                       bool RuntimeExtents) {
   bool Valid = true;
   bool Structured = BufferKind == 1;
-  UINT Variants = 11;
+  UINT Variants = 12;
   UINT WordStride = Structured ? 3 : 1;
   for (UINT Case = 0; Case != 2 * Variants; ++Case) {
     bool Inputs = Case >= Variants;
@@ -1729,6 +1729,7 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
                  : Variant == 8  ? 6
                  : Variant == 9  ? 7
                  : Variant == 10 ? 8
+                 : Variant == 11 ? 9
                                  : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;

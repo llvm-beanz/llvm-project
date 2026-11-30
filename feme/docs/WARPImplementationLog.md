@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native image view shape compatibility
+
+Retained original DXIL image kinds now distinguish nonarray1D/2D and single-
+cube declarations from live multilayer/multicube native views. Array shaders
+still accept singleton views because native DDI dimensions erase public
+singleton arrayness. Volume behavior is unchanged. Shape checks run before
+metadata preparation; dormant mismatches retain explicit errors while
+accessed live two-layer2D replacements return E_INVALIDARG before output.
+The finite and raw/structured/typed/comparison runtime fixtures include a
+dormant wrong-shape slot and post-record active replacement. Twenty raw,
+twenty-two structured, twenty-two typed, twenty comparison and sixteen finite
+null/non-null output variants retain real inputs, live rebinding, zero extents,
+partial failure, full allocation guards and balanced lifetimes.
+
+The focused image file reached its cumulative480-second limit during final
+comparison cases without earlier functional failures. Full `check-feme`
+without that short override passes **4464** / **15** skipped /
+**10** unsupported in1026.54s, including every shape case. Strict callbacks
+pass **65/65** in14.61s, and full native/reference/coexistence passes
+**5129/5129** in962.30s, including existing scalar/array/singleton/cube views.
+Both broad phases confirm FeMe CPU Vulkan Device/vendor0x10000.
+The instructions now clarify cumulative LIT file timeouts on this shared host.
+Profile104 audits5093 unique required OS gates/5129 registrations and preserves
+mandatory placement/residency callbacks. Changed-line LLVM formatting and
+staged whitespace pass. Bridge20/artifact20, stock WARP KMD ABI, binding tier1,
+product FL null and Vulkan advertisements remain unchanged. Plane/MSAA,
+complete format/sampling/root/volatility/public and broader W2 acceptance
+remain open.
+
 #### Typed native descriptor component compatibility
 
 Bridge20 retains original typed buffer/image scalar class (float/normalized,

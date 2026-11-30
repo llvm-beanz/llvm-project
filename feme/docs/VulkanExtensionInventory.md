@@ -1,5 +1,14 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Profile104 validates native multilayer/multicube versus nonarray/single-cube
+image shapes, preserving legal singleton-array and dormant mismatched views.
+All100 finite/runtime output variants, real inputs, live updates and full
+allocation guards pass. Full FeMe4464 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD. Bridge20/artifact20, stock WARP KMD, binding tier1/product FL null
+and Vulkan extension advertisements remain unchanged. Plane/MSAA and broader
+W2 acceptance remain open; CTS absent.
+
 Profile103/bridge20 validates accessed typed buffer/image component classes
 in finite/runtime tables while preserving dormant mismatches. Original-DXIL
 typed runtime arrays, real inputs, live rebinding, signed-buffer/unsigned-image

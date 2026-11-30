@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Native WARP image view shape compatibility, not CTS
+
+Profile104 rejects accessed multilayer/multicube views used by nonarray/
+single-cube shaders while preserving legal singleton-array views and dormant
+mismatches. All100 finite/runtime null/non-null output variants retain real
+inputs, live updates and full allocation guards. Full FeMe4464 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Bridge20/artifact20, stock WARP KMD, binding
+tier1, product FL null and Vulkan advertisements remain unchanged. Plane/
+MSAA and broader W2 acceptance remain open; CTS absent.
+
 ## Typed WARP descriptor component compatibility, not CTS
 
 Profile103/bridge20 validates accessed finite/runtime typed buffer and image

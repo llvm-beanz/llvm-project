@@ -2354,6 +2354,10 @@ and checks live native view formats before preparing descriptors. Dormant
 wrong-component slots retain explicit errors until access; unknown/typeless
 formats are not defaulted to float. Raw/structured rules, artifact20 and
 default CPU/Vulkan admission remain unchanged.
+Native image-kind validation additionally rejects multilayer/multicube views
+for nonarray/single-cube shaders while preserving legal singleton-array views
+whose public arrayness is erased by the DDI. This check is native preparation,
+not a change to CPU/Vulkan image descriptors or artifact20.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v103 inventory
+The generated v104 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -297,8 +297,15 @@ SRV/UAV view formats before metadata preparation, deferring dormant mismatch
 errors until access. Original-DXIL `Buffer<uint>` runtime arrays execute real
 inputs, valid rebinding, the independent raw sentinel, zero extents and full
 allocation guards; active signed-buffer/unsigned-image replacements fail before
-reads. Complete arrayness, planes/MSAA, format/sampling, volatility and public
+reads. Planes/MSAA, format/sampling, volatility and public
 acceptance remain open.
+Native image-kind checks now reject multilayer1D/2D or multicube views used
+by nonarray/single-cube shaders. Array shaders preserve singleton views,
+whose public distinction is erased by the DDI. Dormant wrong-shape slots remain
+legal; live accessed two-layer2D replacements fail before metadata preparation.
+Finite/runtime controls retain real inputs, full guards and balanced lifetimes.
+This closes only representable native view-shape compatibility, not plane/
+MSAA, complete format/sampling/volatility/public or broader W2 acceptance.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.
