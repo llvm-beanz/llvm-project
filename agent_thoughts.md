@@ -141371,3 +141371,48 @@ CTS status remain unchanged. No vendor implementation copying, push or
 system-state/driver change occurred. Rebuild main first and package second
 at this notes HEAD; verify exact source revision/matching DLL hashes and final
 compiler/native controls before reporting persistent provenance.
+
+# W2 typed native descriptor component compatibility
+
+Commit3127acf30033 retains original DXIL typed buffer/image scalar class
+(float/normalized, uint, sint) through bridge20 requirements and native
+command/submission snapshots, including alias consistency. Finite/runtime
+table slots compare live SRV/UAV view formats before metadata preparation.
+The native classifier reuses supported texture-view admission; unknown and
+typeless formats do not default to float. Raw/structured kind/stride rules
+remain independent. Dormant component mismatches retain explicit errors
+without rejecting dispatch; actual accesses fail before descriptor/data
+reads, including otherwise valid null descriptors.
+
+Original-DXIL Buffer<uint> runtime arrays now execute actual allocations,
+valid live rebinding, float image/sampler arrays and an independent raw
+sentinel. Signed-buffer and unsigned-image replacements after recording
+fail explicitly, while dormant counterparts remain legal. Eighteen raw,
+twenty structured, twenty typed, eighteen comparison and fourteen finite
+null/non-null output variants retain zero extents, partial failure, full64KiB
+source/output allocation guards and balanced lifetimes. Root capture tests
+cover vector element classes through reachable helpers for typed buffers,
+textures and multisample metadata.
+
+Root30/30 and focused original-DXIL acceptance pass (368.63s). Full
+assertions-enabled FeMe4464 passed/15 skipped/10 unsupported in610.52s,
+strict MSVC callbacks65/65 in12.10s and full native/reference/coexistence
+5129/5129 in529.28s pass. Both broad phases confirm FeMe CPU Vulkan Device/
+vendor0x10000. Profile103 audits5093 unique required OS gates against5129
+registrations and preserves placement/residency callback requirements.
+Changed-line LLVM formatting and staged whitespace pass. Evidence logs use
+this session's w2-component-types prefix. The initial focused build exposed
+an unqualified native helper call; qualifying its existing namespace fixed
+the build before validation.
+
+W2 remains open. Next complete native image shape compatibility without
+rejecting legal singleton-array views, then remaining plane/MSAA/view/format/
+sampling/counter/root/visibility/volatility/public/resource/state/query/queue/
+removal/residency/shared/reserved/DRED acceptance. The isolated stock ARM64
+maximum-stride WARP JIT reference defect remains separately blocked. CPU
+artifact20, unmodified stock WARP KMD, binding tier1, product FL null,
+Vulkan advertisements and CTS status remain unchanged. No vendor
+implementation copying, push or system-state/driver change occurred.
+Rebuild main first and package second at the notes HEAD, verify the full
+anchored source revision and matching compiler hashes, then run final
+compiler/native controls before reporting persistent provenance.
