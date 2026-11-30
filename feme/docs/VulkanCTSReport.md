@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Native borrowed runtime extents, not CTS
+
+Bridge16 admits original-DXIL unbounded compute arrays through explicit dense
+borrowed extents; artifact19, WARP KMD and Vulkan behavior stay unchanged.
+Independent class extents, adjacent-range OOB isolation, partial waves,
+rebinding, zero extents and guards pass. Full FeMe4458 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD identity. Profile94 retains binding tier1 and
+product FL null. Owned unbounded dispatch and full W2 remain open; CTS absent.
+
 ## Dynamic native finite binding storage, not CTS
 
 Bridge15 removes fixed256 native recording/preparation arrays while retaining

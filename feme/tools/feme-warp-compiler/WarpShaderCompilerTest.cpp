@@ -32,8 +32,10 @@ bool testWarpCompilerBCImages(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
                                   bool Signed);
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
-bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens);
-bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
+                                  bool RuntimeExtents);
+bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
+                                     bool RuntimeExtents);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 
@@ -733,9 +735,16 @@ int main(int Argc, char **Argv) {
     return Good ? 0 : 1;
   }
   if (Argc == 3 && std::strcmp(Argv[2], "--dxil-wide-bindings") == 0) {
-    bool Good = testWarpCompilerWideBindings(Tokens) &&
-                testWarpCompilerWideBindingDDIs(Tokens);
+    bool Good = testWarpCompilerWideBindings(Tokens, false) &&
+                testWarpCompilerWideBindingDDIs(Tokens, false);
     std::printf("count-sized native buffer/image/sampler bindings %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-runtime-extents") == 0) {
+    bool Good = testWarpCompilerWideBindings(Tokens, true) &&
+                testWarpCompilerWideBindingDDIs(Tokens, true);
+    std::printf("explicit native runtime buffer/image/sampler extents %s\n",
                 Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }

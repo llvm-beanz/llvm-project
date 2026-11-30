@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 15;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 16;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -50,6 +50,18 @@ struct FeMeWarpCompiledShaderInfo {
 /// Owned shader requirements, enumerated without borrowing compiler storage.
 struct FeMeWarpBindingRequirement {
   std::uint32_t Size = sizeof(FeMeWarpBindingRequirement);
+  std::uint32_t Namespace = 0;
+  std::uint32_t Space = 0;
+  std::uint32_t Register = 0;
+  std::uint32_t Count = 0;
+};
+
+/// Actual dense extent of one unbounded shader declaration, not a heap size
+/// inferred from individual bindings. Class 0/1/2 selects buffer/image/sampler;
+/// Namespace 1/2/3/4 selects SRV/UAV/CBV/sampler. Zero Count is an empty range.
+struct FeMeWarpRuntimeBindingExtent {
+  std::uint32_t Size = sizeof(FeMeWarpRuntimeBindingExtent);
+  std::uint32_t Class = 0;
   std::uint32_t Namespace = 0;
   std::uint32_t Space = 0;
   std::uint32_t Register = 0;
@@ -195,6 +207,11 @@ struct FeMeWarpDispatchDesc {
   void *ExecutionStateContext = nullptr;
   /// FeMeWarpDispatchCooperativeExecution enables wave and loop polls.
   std::uint32_t ExecutionFlags = 0;
+  /// Exactly one extent per unbounded declaration; finite declarations must
+  /// not appear. Every descriptor in a nonempty extent must be supplied.
+  /// Borrowed metadata/storage must remain valid through synchronous dispatch.
+  std::uint32_t RuntimeExtentCount = 0;
+  const FeMeWarpRuntimeBindingExtent *RuntimeExtents = nullptr;
 };
 
 extern "C" {

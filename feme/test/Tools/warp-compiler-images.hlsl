@@ -9,11 +9,20 @@
 // RUN: feme-warp-compiler-test %t.guarded.dxil --dxil-owned-image-access | FileCheck %s --check-prefix=GUARDED
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -Fo %t.wide.dxil %s
 // RUN: feme-warp-compiler-test %t.wide.dxil --dxil-wide-bindings | FileCheck %s --check-prefix=WIDE
+// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -Fo %t.runtime.dxil %s
+// RUN: feme-warp-compiler-test %t.runtime.dxil --dxil-runtime-extents | FileCheck %s --check-prefix=RUNTIME
 
 #ifdef WIDE_BINDINGS
+#ifdef RUNTIME_EXTENTS
+ByteAddressBuffer wideBuffers[] : register(t0, space8);
+Texture2D<float> wideImages[] : register(t3, space7);
+SamplerState wideSamplers[] : register(s3, space7);
+ByteAddressBuffer wideSentinel[] : register(t2, space9);
+#else
 ByteAddressBuffer wideBuffers[300] : register(t0, space8);
 Texture2D<float> wideImages[300] : register(t3, space7);
 SamplerState wideSamplers[300] : register(s3, space7);
+#endif
 RWByteAddressBuffer wideOutput : register(u0);
 
 [numthreads(5, 1, 1)]
@@ -21,8 +30,13 @@ void wideBindings(uint3 id : SV_DispatchThreadID) {
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 86);
   float value =
       wideImages[index].SampleLevel(wideSamplers[index], float2(0.5, 0.5), 0);
+  uint raw = wideBuffers[index].Load(0);
+#ifdef RUNTIME_EXTENTS
+  if (id.x == 0)
+    raw += wideSentinel[0].Load(0);
+#endif
   wideOutput.Store4(id.x * 16,
-                   uint4(wideBuffers[index].Load(0), asuint(value), index, id.x));
+                   uint4(raw, asuint(value), index, id.x));
 }
 #elif defined(OWNED_IMAGE_GUARD)
 Texture2DArray<uint4> guardedInput : register(t3, space7);
@@ -55,3 +69,4 @@ void main(uint3 id : SV_DispatchThreadID) {
 // CHECK: native borrowed image/sampler execution and concurrent PSOs PASS
 // GUARDED: owned pending image access and independent subresources PASS
 // WIDE: count-sized native buffer/image/sampler bindings PASS
+// RUNTIME: explicit native runtime buffer/image/sampler extents PASS

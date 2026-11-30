@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v93 inventory
+The generated v94 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -256,9 +256,19 @@ Bridge15 removes fixed256 native recording/resolution and borrowed preparation
 storage. Fallible count-sized arrays and deep submission copies preserve
 identity/lifetime; original-DXIL300-element buffer/image/sampler arrays execute,
 and a native901-row all-null control survives source-pool reset.
-Remaining: live unbounded root-heap extents and owned/borrowed execution
-acceptance, plus higher-tier public binding acceptance.
-Native unbounded shader arrays remain rejected and binding tier/product FL unchanged.
+Bridge16 now admits native unbounded compute declarations through explicit
+borrowed dense extents identified by class/namespace/space/register/count.
+Original-DXIL buffer/image/sampler arrays and a second adjacent buffer range
+execute explicit300/299/zero extents beside a finite output with partial waves,
+independent class OOB behavior, original callback indices, rebinding and guards.
+DXC zero-count requirements normalize to UINT32_MAX for retained root coverage.
+Missing/duplicate/unknown/finite/malformed/overflowing extents fail explicitly;
+counts are not inferred from supplied sparse rows. Owned recording rejects
+unbounded declarations before enumeration, without submitting a fake dispatch.
+Remaining: derive live owned extents from root offsets and actual heap capacity,
+validate accessed mixed/uninitialized descriptors without rejecting dormant
+slots, and prove volatility/resource lifetime and higher-tier public acceptance.
+Artifact19, WARP KMD ABI, binding tier1 and product FL null remain unchanged.
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
 typed SRV component mappings (artifact ABI 15), including post-record updates,

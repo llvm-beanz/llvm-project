@@ -2765,6 +2765,13 @@ HRESULT prepareDispatch(CommandList *State,
             break;
           if (FAILED(Result))
             return Result;
+          // Never enumerate unbounded declarations before owned heap extents
+          // and accessed-descriptor validation are connected.
+          if (Requirement.Namespace == Range.Namespace &&
+              Requirement.Space == Range.Space &&
+              (!Requirement.Count ||
+               Requirement.Count == std::numeric_limits<UINT>::max()))
+            return E_NOTIMPL;
           UINT64 End = Range.Count == std::numeric_limits<UINT>::max()
                            ? UINT64{1} << 32
                            : UINT64{Range.Register} + Range.Count;

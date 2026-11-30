@@ -499,6 +499,7 @@ std::int32_t buildBindingOrder(llvm::ArrayRef<Input> Inputs,
 template <typename Input, typename Descriptor, typename Binding>
 bool bindRanges(const feme::cpu::ResourceInfo &Info,
                 feme::cpu::BoundResourceClass Class,
+                const FeMeWarpBindingStorage<std::uint32_t> &RangeSizes,
                 llvm::ArrayRef<Input> Inputs,
                 const FeMeWarpBindingStorage<std::uint32_t> &Order,
                 const FeMeWarpBindingStorage<Descriptor> &InputDescriptors,
@@ -506,18 +507,18 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
                 FeMeWarpBindingStorage<Binding> &Bindings,
                 std::uint32_t &BindingCount) {
   std::uint32_t DescriptorCount = 0;
-  for (const auto &Range : Info.BoundRanges) {
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
     if (Range.Class != Class)
       continue;
-    if (!Range.RangeSize ||
-        Range.RangeSize > Descriptors.size() - DescriptorCount ||
-        Range.BaseRegister >
-            std::numeric_limits<std::uint32_t>::max() - (Range.RangeSize - 1)) {
+    auto Count = RangeSizes[Index];
+    if (Count > Descriptors.size() - DescriptorCount ||
+        std::uint64_t{Count} > (std::uint64_t{1} << 32) - Range.BaseRegister) {
       llvm::errs()
           << "FeMe WARP dispatch: unsupported descriptor range extent\n";
       return false;
     }
-    auto *RangeDescriptors = Descriptors.data() + DescriptorCount;
+    auto *RangeDescriptors =
+        Count ? Descriptors.data() + DescriptorCount : nullptr;
     std::size_t Position = 0;
     if (Order.size()) {
       auto *First = std::lower_bound(
@@ -528,7 +529,7 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
           });
       Position = First - Order.data();
     }
-    for (unsigned I = 0; I < Range.RangeSize; ++I) {
+    for (unsigned I = 0; I < Count; ++I) {
       if (Position == Order.size() ||
           bindingKey(Inputs[Order[Position]]) !=
               std::tuple{Range.Namespace, Range.Space,
@@ -545,12 +546,75 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
     auto &BoundBinding = Bindings[BindingCount++];
     BoundBinding.Space = Range.Space;
     BoundBinding.BaseRegister = Range.BaseRegister;
-    BoundBinding.Descriptors = {RangeDescriptors, Range.RangeSize};
+    BoundBinding.Descriptors = {RangeDescriptors, Count};
     if constexpr (!std::is_same_v<Binding, feme::cpu::BoundSamplerBinding>)
       BoundBinding.Namespace = Range.Namespace;
-    DescriptorCount += Range.RangeSize;
+    DescriptorCount += Count;
   }
   return true;
+}
+
+std::int32_t
+prepareRangeExtents(const feme::cpu::ResourceInfo &Info,
+                    llvm::ArrayRef<FeMeWarpRuntimeBindingExtent> Extents,
+                    FeMeWarpBindingStorage<std::uint32_t> &Sizes,
+                    std::array<std::uint32_t, 3> &Totals) {
+  if (!Sizes.allocate(Info.BoundRanges.size())) {
+    llvm::errs() << "FeMe WARP dispatch: range extent allocation failed\n";
+    return OutOfMemory;
+  }
+  auto RangeKey = [](const feme::cpu::BoundResourceRange &Range) {
+    auto Namespace = Range.Class == feme::cpu::BoundResourceClass::Sampler
+                         ? 4u
+                         : static_cast<unsigned>(Range.Namespace);
+    return std::tuple{static_cast<unsigned>(Range.Class), Namespace,
+                      Range.Space, Range.BaseRegister};
+  };
+  auto ExtentKey = [](const FeMeWarpRuntimeBindingExtent &Extent) {
+    return std::tuple{Extent.Class, Extent.Namespace, Extent.Space,
+                      Extent.Register};
+  };
+  for (const auto &Extent : Extents) {
+    if (Extent.Size != sizeof(Extent) || Extent.Class > 2 ||
+        !Extent.Namespace || Extent.Namespace > 4 ||
+        std::uint64_t{Extent.Count} >
+            (std::uint64_t{1} << 32) - Extent.Register ||
+        llvm::none_of(Info.BoundRanges, [&](const auto &Range) {
+          return Range.RangeSize == UINT32_MAX &&
+                 RangeKey(Range) == ExtentKey(Extent);
+        })) {
+      llvm::errs() << "FeMe WARP dispatch: invalid runtime range extent\n";
+      return InvalidArgument;
+    }
+  }
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
+    auto Count = Range.RangeSize;
+    if (Count == UINT32_MAX) {
+      const FeMeWarpRuntimeBindingExtent *Matched = nullptr;
+      for (const auto &Extent : Extents)
+        if (RangeKey(Range) == ExtentKey(Extent)) {
+          if (Matched) {
+            llvm::errs()
+                << "FeMe WARP dispatch: duplicate runtime range extent\n";
+            return InvalidArgument;
+          }
+          Matched = &Extent;
+        }
+      if (!Matched) {
+        llvm::errs() << "FeMe WARP dispatch: missing runtime range extent\n";
+        return InvalidArgument;
+      }
+      Count = Matched->Count;
+    }
+    auto &Total = Totals[static_cast<unsigned>(Range.Class)];
+    if (Count > UINT32_MAX - Total) {
+      llvm::errs() << "FeMe WARP dispatch: descriptor extent overflow\n";
+      return InvalidArgument;
+    }
+    Total += Count;
+    Sizes[Index] = Count;
+  }
+  return 0;
 }
 
 struct CompiledShader {
@@ -596,6 +660,10 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
       llvm::errs() << "FeMe WARP shader compiler: binding allocation failed\n";
       return OutOfMemory;
     }
+    // DXC encodes unsized arrays as zero; root coverage uses UINT32_MAX.
+    for (auto &Binding : *Captured)
+      if (!Binding.Count)
+        Binding.Count = UINT32_MAX;
     Bindings.reset(Captured);
   }
   bool NativeImageHeap = false;
@@ -609,12 +677,20 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   Options.Stage = Stage;
   Options.WaveSize = 4;
   Options.PromoteInferredRootConstants = false;
+  bool RuntimeBindings =
+      Bindings && llvm::any_of(*Bindings, [](const auto &Binding) {
+        return !Binding.Count || Binding.Count == UINT32_MAX;
+      });
   if (auto *Flag = llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
           Module.getLLVMModule().getModuleFlag("feme.cpu.unbounded_bindings"));
-      Flag && !Flag->isZero())
+      Flag && !Flag->isZero() && !RuntimeBindings)
     return report(llvm::createStringError(
         llvm::inconvertibleErrorCode(),
-        "native runtime-backed binding preparation is not yet supported"));
+        "native runtime opt-in requires an unbounded compute declaration"));
+  if (RuntimeBindings &&
+      !Module.getLLVMModule().getModuleFlag("feme.cpu.unbounded_bindings"))
+    Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
+                                         "feme.cpu.unbounded_bindings", 1);
   if (Stage == feme::ShaderStage::Compute)
     Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
                                          "feme.cpu.cooperative_execution", 1);
@@ -949,6 +1025,7 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       (Desc->BufferCount && !Desc->Buffers) ||
       (Desc->ImageCount && !Desc->Images) ||
       (Desc->SamplerCount && !Desc->Samplers) ||
+      (Desc->RuntimeExtentCount && !Desc->RuntimeExtents) ||
       (Desc->BufferAccessContext && !Desc->ValidateBufferAccess) ||
       (Desc->ImageAccessContext && !Desc->ValidateImageAccess) ||
       (Desc->ExecutionStateContext && !Desc->ValidateExecutionState) ||
@@ -981,6 +1058,20 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     if (auto Error = feme::direct3d::validateComputeDispatchPlan(Plan))
       return report(std::move(Error));
 
+  FeMeWarpBindingStorage<std::uint32_t> RangeSizes;
+  std::array<std::uint32_t, 3> DescriptorCounts{};
+  if (auto Result = prepareRangeExtents(
+          Info, {Desc->RuntimeExtents, Desc->RuntimeExtentCount}, RangeSizes,
+          DescriptorCounts))
+    return Result;
+  const std::array<std::uint32_t, 3> InputCounts{
+      Desc->BufferCount, Desc->ImageCount, Desc->SamplerCount};
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
+    if (RangeSizes[Index] > InputCounts[static_cast<unsigned>(Range.Class)]) {
+      llvm::errs() << "FeMe WARP dispatch: insufficient range descriptors\n";
+      return InvalidArgument;
+    }
+
   llvm::ArrayRef<FeMeWarpBufferBinding> BufferInputs(Desc->Buffers,
                                                      Desc->BufferCount);
   llvm::ArrayRef<FeMeWarpImageBinding> ImageInputs(Desc->Images,
@@ -1001,7 +1092,7 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
   FeMeWarpBindingStorage<BufferAccessContext> AccessContexts;
   FeMeWarpBindingStorage<feme::cpu::FemeResourceAccessGuard> AccessGuards;
   if (!InputDescriptors.allocate(Desc->BufferCount) ||
-      !Descriptors.allocate(Info.ReservedResourceHeapSize) ||
+      !Descriptors.allocate(DescriptorCounts[0]) ||
       !Bindings.allocate(Info.BoundRanges.size()) ||
       (Desc->ValidateBufferAccess &&
        (!AccessContexts.allocate(Desc->BufferCount) ||
@@ -1070,14 +1161,14 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       Samplers;
   FeMeWarpBindingStorage<feme::cpu::BoundSamplerBinding> SamplerBindings;
   if (!InputImages.allocate(Desc->ImageCount) ||
-      !Images.allocate(Info.ReservedImageHeapSize) ||
+      !Images.allocate(DescriptorCounts[1]) ||
       !ImageLayouts.allocate(Desc->ImageCount) ||
       !DecodedImages.allocate(Desc->ImageCount) ||
       !ImageContexts.allocate(Desc->ImageCount) ||
       (Desc->ValidateImageAccess && !ImageGuards.allocate(Desc->ImageCount)) ||
       !ImageBindings.allocate(Info.BoundRanges.size()) ||
       !InputSamplers.allocate(Desc->SamplerCount) ||
-      !Samplers.allocate(Info.ReservedSamplerHeapSize) ||
+      !Samplers.allocate(DescriptorCounts[2]) ||
       !SamplerBindings.allocate(Info.BoundRanges.size())) {
     llvm::errs()
         << "FeMe WARP dispatch: image/sampler binding allocation failed\n";
@@ -1155,15 +1246,15 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     }
   std::uint32_t BindingCount = 0, ImageBindingCount = 0,
                 SamplerBindingCount = 0;
-  if (!bindRanges(Info, feme::cpu::BoundResourceClass::Buffer, BufferInputs,
-                  BufferOrder, InputDescriptors, Descriptors, Bindings,
-                  BindingCount) ||
-      !bindRanges(Info, feme::cpu::BoundResourceClass::Image, ImageInputs,
-                  ImageOrder, InputImages, Images, ImageBindings,
+  if (!bindRanges(Info, feme::cpu::BoundResourceClass::Buffer, RangeSizes,
+                  BufferInputs, BufferOrder, InputDescriptors, Descriptors,
+                  Bindings, BindingCount) ||
+      !bindRanges(Info, feme::cpu::BoundResourceClass::Image, RangeSizes,
+                  ImageInputs, ImageOrder, InputImages, Images, ImageBindings,
                   ImageBindingCount) ||
-      !bindRanges(Info, feme::cpu::BoundResourceClass::Sampler, SamplerInputs,
-                  SamplerOrder, InputSamplers, Samplers, SamplerBindings,
-                  SamplerBindingCount))
+      !bindRanges(Info, feme::cpu::BoundResourceClass::Sampler, RangeSizes,
+                  SamplerInputs, SamplerOrder, InputSamplers, Samplers,
+                  SamplerBindings, SamplerBindingCount))
     return InvalidArgument;
   llvm::ArrayRef<feme::cpu::BoundResourceBinding> Bound(Bindings.data(),
                                                         BindingCount);

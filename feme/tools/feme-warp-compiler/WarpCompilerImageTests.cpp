@@ -115,7 +115,8 @@ static bool testUnusedImageAccess(void *Pipeline,
   return Good;
 }
 
-bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
+bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
+                                  bool RuntimeExtents) {
   constexpr unsigned Count = 300;
   void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
@@ -131,16 +132,46 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
   FeMeWarpDestroyComputePipeline(Original);
   if (Result)
     return false;
+  if (RuntimeExtents) {
+    unsigned Unbounded = 0;
+    for (unsigned I = 0;; ++I) {
+      FeMeWarpBindingRequirement Requirement;
+      Result = FeMeWarpGetComputeBindingRequirement(Pipeline, I, &Requirement);
+      if (Result == S_FALSE)
+        break;
+      if (Result != S_OK) {
+        FeMeWarpDestroyComputePipeline(Pipeline);
+        return false;
+      }
+      Unbounded += Requirement.Count == UINT32_MAX;
+    }
+    if (Unbounded != 4) {
+      std::fprintf(stderr, "Expected four unbounded requirements, got %u\n",
+                   Unbounded);
+      FeMeWarpDestroyComputePipeline(Pipeline);
+      return false;
+    }
+  }
 
   std::array<std::uint32_t, 24> Output;
   std::vector<std::array<std::uint32_t, 3>> Raw(Count);
   std::vector<std::array<float, 4>> Pixels(Count);
-  std::vector<FeMeWarpBufferBinding> Buffers(Count + 1);
+  std::uint32_t Sentinel = 777;
+  std::vector<FeMeWarpBufferBinding> Buffers(Count + 1 +
+                                             (RuntimeExtents ? 1 : 0));
   std::vector<FeMeWarpImageBinding> Images(Count);
   std::vector<FeMeWarpImageMipLayout> Layouts(Count);
   std::vector<FeMeWarpSamplerBinding> Samplers(Count);
   Buffers[0].Data = Output.data() + 2;
   Buffers[0].SizeInBytes = 20 * sizeof(std::uint32_t);
+  if (RuntimeExtents) {
+    auto &Buffer = Buffers.back();
+    Buffer.Data = &Sentinel;
+    Buffer.SizeInBytes = sizeof(Sentinel);
+    Buffer.Namespace = 1;
+    Buffer.Space = 9;
+    Buffer.Register = 2;
+  }
   for (unsigned I = 0; I < Count; ++I) {
     unsigned Register = Count - I - 1;
     Raw[I] = {0x5a5a5a5a, 1000 + Register, 0x5a5a5a5a};
@@ -167,7 +198,7 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
     Samplers[I].Filter = Register & 1 ? 0x15 : 0;
   }
   struct AccessPolicy {
-    std::array<unsigned, Count + 1> Buffers{};
+    std::array<unsigned, Count + 2> Buffers{};
     std::array<unsigned, Count> Images{};
   } Policy;
   FeMeWarpDispatchDesc Desc;
@@ -177,6 +208,22 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
   Desc.Images = Images.data();
   Desc.SamplerCount = Samplers.size();
   Desc.Samplers = Samplers.data();
+  std::array<FeMeWarpRuntimeBindingExtent, 4> Extents{};
+  for (unsigned I = 0; I < 3; ++I) {
+    Extents[I].Class = I;
+    Extents[I].Namespace = I == 2 ? 4 : 1;
+    Extents[I].Space = I ? 7 : 8;
+    Extents[I].Register = I ? 3 : 0;
+    Extents[I].Count = Count;
+  }
+  Extents[3].Namespace = 1;
+  Extents[3].Space = 9;
+  Extents[3].Register = 2;
+  Extents[3].Count = 1;
+  if (RuntimeExtents) {
+    Desc.RuntimeExtentCount = Extents.size();
+    Desc.RuntimeExtents = Extents.data();
+  }
   Desc.BufferAccessContext = &Policy;
   Desc.ValidateBufferAccess = [](void *Context, std::uint32_t Index,
                                  std::uint64_t Offset, std::uint64_t Size,
@@ -200,27 +247,39 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
     return S_OK;
   };
   bool Good = true;
-  for (unsigned Repeat = 0; Repeat < 2; ++Repeat) {
+  for (unsigned Repeat = 0; Repeat < (RuntimeExtents ? 6u : 2u); ++Repeat) {
     Output.fill(0x5a5a5a5a);
     Policy = {};
-    if (Repeat) {
+    if (Repeat == 1) {
       Raw[0][1] += 17;
       Pixels[0][1] += 40;
       Pixels[0][2] += 40;
     }
+    for (unsigned I = 0; I < 3; ++I)
+      Extents[I].Count = RuntimeExtents && Repeat == 1 ? 299 : Count;
+    if (RuntimeExtents && Repeat >= 3)
+      Extents[Repeat - 3].Count = 299;
     Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK;
     for (unsigned Lane = 0; Lane < 5; ++Lane) {
       unsigned Index = Lane == 4 ? 299 : Lane * 86;
       unsigned Row = Count - Index - 1;
-      float Sample = 100 * Index + (Index & 1 ? 6 : 10) +
-                     (Repeat && Index == 299 ? 40 : 0);
+      bool Linear = (Index & 1) && Index < Extents[2].Count;
+      float Sample =
+          100 * Index + (Linear ? 6 : 10) + (Repeat && Index == 299 ? 40 : 0);
       std::uint32_t Bits;
       std::memcpy(&Bits, &Sample, sizeof(Bits));
-      Good &= Output[2 + Lane * 4] == Raw[Row][1] &&
-              Output[3 + Lane * 4] == Bits && Output[4 + Lane * 4] == Index &&
-              Output[5 + Lane * 4] == Lane && Policy.Buffers[Row + 1] != 0 &&
-              Policy.Images[Row] != 0;
+      bool BufferInRange = Index < Extents[0].Count;
+      bool ImageInRange = Index < Extents[1].Count;
+      auto RawValue = (BufferInRange ? Raw[Row][1] : 0) +
+                      (RuntimeExtents && Lane == 0 ? Sentinel : 0);
+      Good &= Output[2 + Lane * 4] == RawValue &&
+              Output[3 + Lane * 4] == (ImageInRange ? Bits : 0) &&
+              Output[4 + Lane * 4] == Index && Output[5 + Lane * 4] == Lane &&
+              (Policy.Buffers[Row + 1] != 0) == BufferInRange &&
+              (Policy.Images[Row] != 0) == ImageInRange;
     }
+    Good &=
+        Sentinel == 777 && (Policy.Buffers[Count + 1] != 0) == RuntimeExtents;
     for (unsigned I : {0u, 1u, 22u, 23u})
       Good &= Output[I] == 0x5a5a5a5a;
     for (unsigned I = 0; I < Count; ++I)
@@ -231,8 +290,10 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
       bool Selected =
           Register == 299 || (Register <= 258 && Register % 86 == 0);
       Good &=
-          (Policy.Buffers[I + 1] != 0) == Selected &&
-          (Policy.Images[I] != 0) == Selected &&
+          (Policy.Buffers[I + 1] != 0) ==
+              (Selected && Register < Extents[0].Count) &&
+          (Policy.Images[I] != 0) ==
+              (Selected && Register < Extents[1].Count) &&
           Raw[I][1] == 1000 + Register + (Repeat && I == 0 ? 17 : 0) &&
           Pixels[I][1] == 100 * Register + 2 + (Repeat && I == 0 ? 40 : 0) &&
           Pixels[I][2] == 100 * Register + 10 + (Repeat && I == 0 ? 40 : 0);
@@ -244,6 +305,78 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens) {
   Good &= FeMeWarpDispatchCompute(Pipeline, &Missing) < 0;
   for (auto Word : Output)
     Good &= Word == 0x5a5a5a5a;
+  if (RuntimeExtents) {
+    auto Rejected = [&](const FeMeWarpDispatchDesc &Invalid) {
+      Output.fill(0x5a5a5a5a);
+      Policy = {};
+      bool Failed = FeMeWarpDispatchCompute(Pipeline, &Invalid) == E_INVALIDARG;
+      for (auto Word : Output)
+        Failed &= Word == 0x5a5a5a5a;
+      for (auto Calls : Policy.Buffers)
+        Failed &= Calls == 0;
+      for (auto Calls : Policy.Images)
+        Failed &= Calls == 0;
+      return Failed;
+    };
+    auto Invalid = Desc;
+    --Invalid.RuntimeExtentCount;
+    Good &= Rejected(Invalid);
+    Invalid = Desc;
+    Invalid.RuntimeExtents = nullptr;
+    Good &= Rejected(Invalid);
+    std::array<FeMeWarpRuntimeBindingExtent, 5> Bad{
+        Extents[0], Extents[1], Extents[2], Extents[3], Extents[0]};
+    Invalid = Desc;
+    Invalid.RuntimeExtents = Bad.data();
+    Invalid.RuntimeExtentCount = Bad.size();
+    Good &= Rejected(Invalid);
+    Invalid.RuntimeExtentCount = Extents.size();
+    for (unsigned Failure = 0; Failure < 5; ++Failure) {
+      Bad[0] = Extents[0];
+      if (Failure == 0)
+        Bad[0].Namespace = 2;
+      else if (Failure == 1)
+        Bad[0].Class = 1;
+      else if (Failure == 2)
+        Bad[0].Size = 0;
+      else if (Failure == 3)
+        Bad[0].Register = 1;
+      else
+        Bad[0].Space = 9;
+      Good &= Rejected(Invalid);
+    }
+    Bad[0] = Extents[0];
+    Bad[0].Count = UINT32_MAX;
+    Good &= Rejected(Invalid);
+    Bad[0] = Extents[0];
+    Bad[0].Count = Count + 2;
+    Good &= Rejected(Invalid);
+    Bad[0] = Extents[0];
+    Bad[1].Count = UINT32_MAX;
+    Good &= Rejected(Invalid);
+    for (auto &Extent : Extents)
+      Extent.Count = 0;
+    Output.fill(0x5a5a5a5a);
+    Policy = {};
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK;
+    for (unsigned Lane = 0; Lane < 5; ++Lane)
+      Good &= Output[2 + Lane * 4] == 0 && Output[3 + Lane * 4] == 0 &&
+              Output[4 + Lane * 4] == (Lane == 4 ? 299 : Lane * 86) &&
+              Output[5 + Lane * 4] == Lane;
+    for (unsigned I : {0u, 1u, 22u, 23u})
+      Good &= Output[I] == 0x5a5a5a5a;
+    for (unsigned I = 1; I < Policy.Buffers.size(); ++I)
+      Good &= Policy.Buffers[I] == 0;
+    for (auto Calls : Policy.Images)
+      Good &= Calls == 0;
+  } else {
+    Output.fill(0x5a5a5a5a);
+    Desc.RuntimeExtentCount = 1;
+    Desc.RuntimeExtents = Extents.data();
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_INVALIDARG;
+    for (auto Word : Output)
+      Good &= Word == 0x5a5a5a5a;
+  }
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;
 }

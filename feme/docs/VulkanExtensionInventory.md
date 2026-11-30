@@ -1,5 +1,13 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Bridge16/profile94 admits native unbounded compute through explicit dense
+borrowed extents without changing artifact19, WARP KMD or Vulkan extension
+advertisements. Independent class extents, adjacent-range OOB isolation,
+partial waves, rebinding, zero extents and guards pass. Full FeMe4458
+(15 skipped,10 unsupported), callbacks65/65 and native/reference/coexistence
+5129/5129 pass with confirmed FeMe ICD identity. Binding tier1 and product
+FL null remain; owned unbounded dispatch and W2 stay open, CTS absent.
+
 Bridge15/native profile93 removes fixed256 recording/preparation storage
 without changing artifact19, WARP KMD ABI or Vulkan extension advertisements.
 Wide all-class execution/snapshots, full FeMe4458 (15 skipped,10 unsupported),

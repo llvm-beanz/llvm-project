@@ -840,6 +840,48 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Explicit native borrowed runtime range extents
+
+Bridge16 appends class/namespace/space/register/count extent metadata to the
+private dispatch POD, retaining artifact19 and the stock WARP KMD ABI.
+The native compiler enables checked runtime lookup only for unbounded compute
+declarations. DXC encodes these declarations as zero counts; retained root
+coverage and requirement enumeration now canonicalize those to UINT32_MAX.
+No finite declaration count is inferred or substituted.
+
+Borrowed preparation requires exactly one explicit extent for each reflected
+variable declaration. It checks metadata size/identity, register/physical
+overflow, duplicate/missing/unknown/finite rows and necessary input counts
+before allocation/execution. Dense nonempty ranges require all descriptors;
+zero extents remain valid. Count-sized descriptor storage and checked shared
+preparation own the actual range table. Caller callback indices remain stable.
+
+Original-DXIL unsized buffer/image/sampler arrays plus a second adjacent
+buffer range execute beside a finite output. Supplied rows stay unchanged
+while explicit300/299/zero extents change independently across classes.
+Five-thread partial waves, reversed inputs, indices258/299, point/linear LOD,
+rebinding, dormant accesses and complete source/output guards pass.
+The shrunken buffer range cannot spill into the following sentinel range.
+OOB images/buffers stay zero; OOB samplers retain the valid nearest/repeat
+default instead of incorrectly forcing a valid image sample to zero.
+
+Owned unbounded root metadata and retained pipeline validation pass, but
+recording explicitly returns E_NOTIMPL before finite enumeration. Its rejected
+list executes zero dispatches and balances queue/context/fence ownership.
+Live owned extents and accessed mixed/uninitialized descriptor validation
+remain open; dense borrowed execution is not higher-tier/public acceptance.
+No dormant invalid native slot is silently substituted with a null descriptor.
+
+All12 compiler controls pass (40.79 seconds before the final adjacent-range
+extension, which also passes in the full suite). Full assertions-enabled FeMe
+**4458** passed / **15** skipped / **10** unsupported in234.64 seconds;
+callbacks **65/65** in10.95 seconds and native/reference/coexistence
+**5129/5129** in343.30 seconds pass with confirmed FeMe ICD identity before
+both broad phases. Profile94 audits5093 unique registered OS gates and5129
+registrations, preserving required placement/residency callbacks.
+Binding tier1, Vulkan advertisements and product FL null stay unchanged.
+W2 remains open; CTS absent.
+
 #### Dynamic native finite binding storage
 
 Bridge15 removes fixed256 arrays from native recording, execution resolution

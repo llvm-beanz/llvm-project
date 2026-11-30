@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v93
+implementation log and v94
 inventory.
 
 The current private compiler boundary is bridge 15/artifact ABI 19. Shader-info
@@ -2035,7 +2035,7 @@ shader SRV declaration with divergent indices 126/127, not merely a wide root.
 Retained requirement enumeration verifies the full declaration despite repeated
 helper uses. Every heap slot is initialized, copied views stay live, and null,
 selected mip/layer, full guard, replay and held recording-lifetime oracles pass.
-Unbounded shader arrays and higher-tier binding remain unsupported.
+Owned unbounded shader arrays and higher-tier binding remain unsupported.
 
 Shared CPU preparation now provides checked, dispatch-owned physical extents
 for multiple reflected unbounded buffer/image/sampler ranges. It appends only
@@ -2048,10 +2048,27 @@ Opt-in CPU compute now resolves bound indices through an artifact19 runtime
 range pointer/count, consuming reserved compute slots without changing byte
 size or preceding offsets. Divergent buffer and explicit-LOD image/sampler
 arrays execute with partial waves, per-range OOB isolation and runtime rebinding.
-Default CPU/Vulkan admission remains unchanged. Native WARP explicitly rejects
-an enabled source opt-in until complete live root-heap extent resolution and
-owned/borrowed preparation/execution are connected. Native unbounded execution
-and higher-tier public binding acceptance remain open. Original-DXIL borrowed
+Default CPU/Vulkan admission remains unchanged. Bridge16 enables native compute
+runtime lookup when a captured declaration is unbounded. DXC zero-count
+requirements normalize to UINT32_MAX for retained root coverage; no finite
+count is guessed. The private dispatch POD appends explicit borrowed extents,
+with one class/namespace/space/register/count identity per reflected variable
+range. Every slot in a nonempty extent must have a valid supplied descriptor.
+Missing, duplicate, unknown, finite, malformed and overflowing extents fail
+before execution. Zero extents are valid; existing resource OOB semantics and
+valid nearest/repeat OOB sampler defaults remain unchanged.
+Original-DXIL unsized buffer/image/sampler arrays and a second adjacent buffer
+range execute beside a finite output with explicit300/299/zero counts, partial
+waves, independent per-class OOB isolation, original callback identities,
+rebinding and complete guards. Actual extents are independent of the number
+of supplied rows. This is a dense borrowed contract, not live owned heap
+acceptance. Owned recording explicitly rejects unbounded declarations before
+finite enumeration and the rejected submission executes no dispatch.
+Live owned extents must derive from heap capacity, table base/range offsets
+and register limits. Mixed/uninitialized dormant slots need accessed-descriptor
+validation, not eager whole-heap rejection or silent null substitution.
+Owned unbounded execution and higher-tier public binding acceptance remain
+open; artifact19 and WARP KMD ABI are unchanged. Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,
 rebinding and complete guards. The native901-row all-null control separately

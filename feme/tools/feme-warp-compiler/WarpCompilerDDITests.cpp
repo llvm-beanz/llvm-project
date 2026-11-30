@@ -668,7 +668,8 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
 static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
                                     D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
                                     D3D12DDI_HROOTSIGNATURE Root,
-                                    D3D12DDI_HPIPELINESTATE Pipeline) {
+                                    D3D12DDI_HPIPELINESTATE Pipeline,
+                                    bool RejectUnbounded) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -795,6 +796,10 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   Lists.pfnSetComputeRootDescriptorTable(List, 3, {GPU.ptr + 600 * Stride});
   CheckError("output table");
   Lists.pfnDispatch(List, 1, 1, 1);
+  if (RejectUnbounded) {
+    Good &= LastError == E_NOTIMPL;
+    LastError = S_OK;
+  }
   CheckError("dispatch");
   Lists.pfnCloseCommandList(List);
   CheckError("close");
@@ -814,14 +819,14 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
     Core.pfnDestroyCommandQueue(Device, Queue);
     FeMeWarpGetCommandAudit(&After, &Copies);
     if (LastError != S_OK || Owner.QueueRemovalResult != S_OK ||
-        After != Before + 1)
+        After != Before + (RejectUnbounded ? 0 : 1))
       std::fprintf(stderr,
                    "Wide bindings queue: error=0x%08lx removal=0x%08lx "
                    "dispatches=%u->%u\n",
                    LastError.load(), Owner.QueueRemovalResult.load(), Before,
                    After);
     Good &= LastError == S_OK && Owner.QueueRemovalResult == S_OK &&
-            After == Before + 1;
+            After == Before + (RejectUnbounded ? 0 : 1);
   } else {
     Good = false;
   }
@@ -863,7 +868,7 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                           &Core, sizeof(Core), 0) != S_OK)
     return false;
-  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 4> Ranges{{
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 5> Ranges{{
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, RangeCount, 3, 7,
        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE, 0},
       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV, 1, 2, 9,
@@ -873,19 +878,19 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   }};
   if (Wide) {
     Ranges[0] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
-                 300,
+                 RangeCount,
                  0,
                  8,
                  D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
                  0};
     Ranges[1] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
-                 300,
+                 RangeCount,
                  3,
                  7,
                  D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
                  0};
     Ranges[2] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                 300,
+                 RangeCount,
                  3,
                  7,
                  D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
@@ -896,6 +901,13 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
                  0,
                  D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
                  0};
+    if (RangeCount == UINT_MAX)
+      Ranges[4] = {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV,
+                   UINT_MAX,
+                   2,
+                   9,
+                   D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+                   0};
   }
   std::array<D3D12DDI_ROOT_PARAMETER_0013, 5> Parameters{};
   for (UINT I = 0; I < 3; ++I) {
@@ -911,9 +923,14 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
   if (Wide) {
     Parameters[3].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     Parameters[3].DescriptorTable = {1, &Ranges[3]};
+    if (RangeCount == UINT_MAX) {
+      Parameters[4].ParameterType =
+          D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      Parameters[4].DescriptorTable = {1, &Ranges[4]};
+    }
   }
   D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
-  Desc.NumParameters = Wide ? 4 : Parameters.size();
+  Desc.NumParameters = Wide && RangeCount != UINT_MAX ? 4 : Parameters.size();
   Desc.pRootParameters = Parameters.data();
   D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
   RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
@@ -948,7 +965,8 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
     Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
            S_OK;
   if (Good && Wide)
-    Good = testWideBindingCommands(Device, Core, Root, Pipeline);
+    Good = testWideBindingCommands(Device, Core, Root, Pipeline,
+                                   RangeCount == UINT_MAX);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   Core.pfnDestroyRootSignature(Device, Root);
@@ -974,11 +992,13 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
          testWarpCompilerRootDDIs(Tokens, UINT_MAX);
 }
 
-bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens) {
+bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
+                                     bool RuntimeExtents) {
   NextFence = LiveFences = LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
-  return testWarpCompilerRootDDIs(Tokens, 300, true);
+  return testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
+                                  true);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
