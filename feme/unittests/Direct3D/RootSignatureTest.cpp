@@ -6,7 +6,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Direct3D/RootSignature.h"
-#include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
+#include "../../utils/windows-adapter-bootstrap/WarpBindingStorage.h"
 #include "feme/Direct3D/AccelerationStructurePlan.h"
 #include "feme/Direct3D/AdvancedGraphicsPlan.h"
 #include "feme/Direct3D/BarrierPlan.h"
