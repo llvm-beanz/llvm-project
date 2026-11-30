@@ -140921,3 +140921,60 @@ remaining format/view/sampling/atomic/query/queue/state/removal/residency/
 shared/reserved/DRED acceptance and the isolated stock maximum-stride ARM64
 reference JIT defect remain open; CTS absent. No system changes, vendor source
 copying, new driver, push or false W2 closure occurred.
+
+# W2 dynamic native finite binding storage
+
+Committed17353a068600 removes the fixed256 descriptor/recording budget from
+native command recording, execution resolution and borrowed compiler dispatch.
+The shared CRT-local array helper uses checked, nothrow allocation, preserves
+old storage on failure and grows copyable recording rows. Descriptor arrays,
+image layouts/resources, decode state, access spans/contexts/guards and caller
+identity indices are owned and count-sized; zero-length arrays do not allocate.
+Bridge15 marks the changed preparation contract, with unchanged C POD byte
+layouts, artifact19 and the unmodified WARP KMD ABI.
+
+Recording canonicalizes aliased identities once instead of scanning previous
+rows for every descriptor, and rejects inconsistent targets. Borrowed binding
+indices are sorted once, checked for duplicates and matched by lower_bound,
+avoiding quadratic full-range matching while preserving caller callback indices.
+Submission cloning separates copyable command metadata from owned rows:
+used rows are deep-copied before pipeline/query references are acquired.
+Allocation failure cannot destroy a borrowed pipeline or query. Live descriptor
+classification stays under the existing descriptor lock; exact class storage
+is allocated before publishing pointers and synchronous execution does not
+relocate it. Checked shared preparation errors propagate rather than cantFail.
+Native allocation failures report E_OUTOFMEMORY; general compiler/JIT allocation
+recovery is not promised.
+
+Original-DXIL tests execute300-element buffer/image/sampler arrays in reverse
+binding order with indices258/299, five-thread partial waves, point/linear
+explicit LOD, original callback identities, dormant descriptors, rebinding,
+unchanged source data and complete output guards. A separate native901-row
+all-null control records, deep-copies a submission, resets its source pool,
+executes live descriptor resolution and checks execution accounting/teardown.
+Its null resources are not non-null application-resource or public higher-tier
+acceptance evidence. Corrected the fixture to use the existing native compute
+queue flag combination COMPUTE|COPY, not unsupported COMPUTE alone.
+
+Focused storage1/1 and compiler12/12 passed (49.19s). Full assertions-enabled
+FeMe4458 passed with15 skipped/10 unsupported in254.46s; callbacks65/65 in
+10.70s and full native/reference/coexistence5129/5129 in365.45s passed.
+FeMe CPU Vulkan Device/vendor0x10000 was confirmed before both broad phases.
+Changed-line LLVM formatting and whitespace checks passed. Profile93 audits
+5093 unique registered OS gates,21 existing fixture sources,5129 registrations
+and required placement/residency callbacks; removed fixed limits are null,
+while normative heap/root limits, binding tier1 and product FL null remain.
+No Vulkan advertisement, system-state, kernel-driver or vendor-source changes
+were made. No push or false W2 closure occurred.
+
+Next define an explicit runtime range-extent contract for borrowed bindings,
+derive owned extents from live bound heaps/table offsets and register limits,
+and wire native unbounded compiler admission only with correct preparation.
+Do not guess an extent from sparse rows, iterate UINT32_MAX, or treat adjacent
+typed/uninitialized heap slots as valid descriptors. Preserve descriptor
+volatility, active-access validation and retained storage. Native unbounded
+execution and public higher-tier acceptance remain open alongside the rest of
+W2; the stock maximum-stride reference defect remains isolated/blocked and CTS
+absent. Rebuild main first/package second at this notes HEAD, verify exact
+revision/matching hashes and repeat compiler/storage/native controls before
+starting the next slice.
