@@ -840,6 +840,36 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Executed missing-counter validation
+
+The shared counter-update helper now invokes the existing counter-access
+guard for actual operations on non-null structured UAVs before testing for
+missing counter storage. Native counter-resource validation can report these
+errors without declaration-wide rejection of ordinary loads/stores or dormant
+counter branches. Null/OOB/inactive operations remain unpolled; absent guards
+retain existing zero/no-op behavior. No descriptor layout or ABI change occurs.
+
+Actual-runtime tests cover missing storage, recorded failure, guarded real
+counters, null/masked/OOB operations, concurrent updates and unguarded behavior.
+Original-DXIL five-thread controls retain valid/denied counters and add live
+counter removal, zero groups, source/counter guards, ordinary loads beside a
+dormant counter branch, later accessed missing-counter denial and null/default
+behavior. Focused runtime tests pass **3/3** in0.842s and the original-DXIL file
+passes in3.79s. A fixture setup error initially retained the callback context
+after clearing its callback; clearing/restoring the pair fixes that explicit
+ABI rejection rather than changing descriptor admission.
+
+Full assertions-enabled FeMe passes **4466** / **15** skipped /
+**10** unsupported in544.45s; strict MSVC callbacks pass **65/65** in11.59s;
+full native/reference/coexistence passes **5129/5129** in492.00s.
+Both broad phases confirm FeMe CPU Vulkan Device/vendor0x10000.
+Profile106 audits5093 unique required OS gates/5129 registrations,
+23 required compiler fixtures and mandatory placement/residency callbacks.
+Changed-line LLVM formatting and staged whitespace pass. Bridge21/artifact20,
+stock WARP KMD ABI, binding tier1, product FL null and Vulkan advertisements
+remain unchanged. Complete counter/root/volatility/public, owned native MSAA/
+planes and broader W2 acceptance remain open.
+
 #### Borrowed multisample image preparation
 
 Bridge21 admits checked borrowed2DMS/2DMSArray SRVs with one plane, one mip,

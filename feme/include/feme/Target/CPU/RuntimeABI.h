@@ -590,6 +590,8 @@ enum FemeDescriptorFlagBits : uint32_t {
 /// Optional executed-access validation. Flags bit 0 selects counter storage.
 /// A nonzero validation result must be recorded by RecordFailure. Metadata,
 /// out-of-bounds and inactive accesses do not invoke either callback.
+/// Counter operations on non-null UAVs validate even if counter storage is
+/// missing; null UAVs without counter storage remain no-ops.
 /// Callbacks and context must remain alive for every borrowed dispatch.
 struct FemeResourceAccessGuard {
   int32_t (*Validate)(void *Context, uint64_t Offset, uint64_t Size,

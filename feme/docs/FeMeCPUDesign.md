@@ -2365,6 +2365,11 @@ metadata now reconstructs MSTexture handles with the declared sample count,
 reusing existing load.ms and dimension lowering. Native MSAA allocation/views
 and public quality levels remain separate; artifact20 and Vulkan behavior
 are unchanged.
+The counter-update helper validates actual operations on non-null structured
+UAVs before testing for missing counter storage. Optional frontend guards can
+then report invalid counter use without rejecting dormant branches or ordinary
+loads/stores. Null/OOB/inactive operations remain unpolled and unguarded callers
+retain zero/no-op behavior. No runtime layout or artifact20 change is required.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v105 inventory
+The generated v106 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -313,6 +313,13 @@ lowering. Original-DXIL uint/float samples, arrays, null/OOB bounds, malformed
 geometry, live layout/source updates and guarded inaccessible sources execute
 with complete guards. Owned native MSAA allocation/views and public quality
 levels remain open; this is a compiler prerequisite, not W2 MSAA closure.
+Actual counter operations on non-null structured UAVs now validate through the
+existing counter-access guard before missing storage returns zero. Native
+counter checks can therefore reject missing resources only on execution.
+Ordinary loads and dormant counter branches remain legal; null/OOB/inactive
+and unguarded zero/no-op semantics are preserved. Runtime and original-DXIL
+partial-wave controls cover live counter removal and accessed denial.
+Complete counter/root/volatility/public acceptance remains open.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.

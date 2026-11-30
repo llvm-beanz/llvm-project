@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v105
+implementation log and v106
 inventory.
 
 The current private compiler boundary is bridge 21/artifact ABI 20. Shader-info
@@ -2169,6 +2169,15 @@ updates and guarded inaccessible-source denial with full allocation guards.
 This is borrowed compiler preparation, not owned native MSAA allocation/views,
 public quality-level support or completed W2 MSAA acceptance. CPU artifact20,
 stock WARP KMD, Vulkan advertisements and product FL null remain unchanged.
+Actual counter operations on non-null structured UAVs now invoke the existing
+counter-access guard before missing storage returns zero. This lets native
+execution report absent counter resources without rejecting ordinary accesses
+or dormant counter branches declaration-wide. Null/OOB/inactive operations
+retain no-poll behavior; absent guards preserve existing zero/no-op semantics.
+Runtime and original-DXIL five-thread controls cover denied and valid counters,
+live removal, empty groups, ordinary loads with dormant counters and later
+executed missing counters. Bridge21/artifact20 and public admission are unchanged;
+complete counter/root/volatility acceptance remains separate.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

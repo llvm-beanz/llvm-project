@@ -231,6 +231,73 @@ TEST_F(RuntimeCPUTest, StructuredCounterSemanticsAndGuards) {
   EXPECT_EQ(Counter, 0u);
 }
 
+TEST_F(RuntimeCPUTest, StructuredCounterMissingStorageValidation) {
+  Function *Target =
+      getRuntimeFunction(*M, "feme.cpu.resource.atomic.updatecounter.i32");
+  ASSERT_TRUE(Target);
+  using CounterFn =
+      int32_t (*)(void *, uint32_t, uint32_t, uint64_t, int32_t, bool);
+  CounterFn Update = resolve<CounterFn>(Target);
+  struct Policy {
+    unsigned Calls = 0;
+    unsigned Failures = 0;
+    int32_t Result = -7;
+    static int32_t validate(void *Context, uint64_t Offset, uint64_t Size,
+                            uint32_t Flags) {
+      auto &State = *static_cast<Policy *>(Context);
+      EXPECT_EQ(Offset, 0u);
+      EXPECT_EQ(Size, sizeof(uint32_t));
+      EXPECT_EQ(Flags, 1u);
+      ++State.Calls;
+      return State.Result;
+    }
+    static void recordFailure(void *Context, int32_t Result) {
+      auto &State = *static_cast<Policy *>(Context);
+      EXPECT_EQ(Result, State.Result);
+      ++State.Failures;
+    }
+  } State;
+  FemeResourceAccessGuard Guard{Policy::validate, Policy::recordFailure,
+                                &State};
+  uint32_t Data = 11, Counter = 7;
+  FemeDescriptor Heap[1] = {};
+  Heap[0].Data = &Data;
+  Heap[0].SizeInBytes = sizeof(Data);
+  Heap[0].Kind = static_cast<uint32_t>(ResourceKind::Structured);
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  Heap[0].AccessGuard = &Guard;
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, true), 0);
+  EXPECT_EQ(State.Calls, 1u);
+  EXPECT_EQ(State.Failures, 1u);
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, false), 0);
+  EXPECT_EQ(Update(Heap, 1, 0, 4, 1, true), 0);
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 2, true), 0);
+  EXPECT_EQ(Update(Heap, 1, 1, 0, 1, true), 0);
+  Heap[0].Data = nullptr;
+  Heap[0].SizeInBytes = 0;
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, true), 0);
+  EXPECT_EQ(State.Calls, 1u);
+  EXPECT_EQ(State.Failures, 1u);
+  Heap[0].Counter = &Counter;
+  Heap[0].Flags |= FEME_DESCRIPTOR_HAS_COUNTER;
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, true), 0);
+  EXPECT_EQ(Counter, 7u);
+  EXPECT_EQ(State.Calls, 2u);
+  EXPECT_EQ(State.Failures, 2u);
+  State.Result = 0;
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, true), 7);
+  EXPECT_EQ(Counter, 8u);
+  EXPECT_EQ(State.Calls, 3u);
+  EXPECT_EQ(State.Failures, 2u);
+  Heap[0].AccessGuard = nullptr;
+  Heap[0].Data = &Data;
+  Heap[0].SizeInBytes = sizeof(Data);
+  Heap[0].Counter = nullptr;
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  EXPECT_EQ(Update(Heap, 1, 0, 0, 1, true), 0);
+  EXPECT_EQ(Data, 11u);
+}
+
 TEST_F(RuntimeCPUTest, StructuredCounterConcurrentUpdates) {
   Function *Target =
       getRuntimeFunction(*M, "feme.cpu.resource.atomic.updatecounter.i32");

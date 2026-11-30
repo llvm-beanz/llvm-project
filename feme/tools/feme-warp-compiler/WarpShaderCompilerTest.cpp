@@ -438,7 +438,8 @@ static bool testLoopCancellation(const std::vector<std::uint32_t> &Tokens,
   return Good;
 }
 
-static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens) {
+static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens,
+                             bool Branch = false) {
   void *Shader = nullptr, *Pipeline = nullptr;
   FeMeWarpCompiledShaderInfo Info;
   if (FeMeWarpCompileDXILProgram(Tokens.data(),
@@ -451,14 +452,23 @@ static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens) {
     return false;
   struct Policy {
     bool Deny = true;
+    bool HasCounter = true;
     std::atomic<unsigned> Calls{0};
+    std::atomic<unsigned> DataCalls{0};
     static std::int32_t validate(void *Context, std::uint32_t Index,
                                  std::uint64_t Offset, std::uint64_t Size,
                                  std::uint32_t Flags) {
       auto &State = *static_cast<Policy *>(Context);
-      if (Index || Offset || Size != sizeof(std::uint32_t) || Flags != 1)
+      if (Index || Size != sizeof(std::uint32_t) || Flags > 1 ||
+          Offset > 3 * sizeof(std::uint32_t) || (Flags && Offset))
         return E_INVALIDARG;
+      if (!Flags) {
+        ++State.DataCalls;
+        return S_OK;
+      }
       ++State.Calls;
+      if (!State.HasCounter)
+        return E_INVALIDARG;
       return State.Deny ? E_ACCESSDENIED : S_OK;
     }
   } Access;
@@ -479,15 +489,55 @@ static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens) {
   Desc.GroupCount[0] = 0;
   Desc.ValidateBufferAccess = Policy::validate;
   Desc.BufferAccessContext = &Access;
-  bool Good =
-      FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK && Access.Calls == 0;
-  Desc.GroupCount[0] = 3;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_ACCESSDENIED &&
-          Access.Calls == 5 && Counters[1] == 19;
-  Access.Deny = false;
+  auto Dispatch = [&](std::int32_t Expected, const char *Phase) {
+    auto Actual = FeMeWarpDispatchCompute(Pipeline, &Desc);
+    if (Actual != Expected)
+      std::fprintf(stderr,
+                   "Counter %s: got 0x%08x, expected 0x%08x; counter/data "
+                   "calls %u/%u\n",
+                   Phase, static_cast<unsigned>(Actual),
+                   static_cast<unsigned>(Expected), Access.Calls.load(),
+                   Access.DataCalls.load());
+    return Actual == Expected;
+  };
+  bool Good = Dispatch(S_OK, "empty") && Access.Calls == 0;
+  if (!Branch) {
+    Desc.GroupCount[0] = 3;
+    Good &= Dispatch(E_ACCESSDENIED, "denied") && Access.Calls == 5 &&
+            Counters[1] == 19;
+    Access.Deny = false;
+    Access.Calls = 0;
+    Good &= Dispatch(S_OK, "valid") && Access.Calls == 15 &&
+            Counters[1] == 34 && Data == Before;
+  }
+  Buffer.CounterData = nullptr;
+  Buffer.CounterSizeInBytes = 0;
+  Access.HasCounter = false;
   Access.Calls = 0;
-  Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
-          Access.Calls == 15 && Counters[1] == 34 && Data == Before &&
+  Desc.GroupCount[0] = 0;
+  Good &= Dispatch(S_OK, "missing empty") && Access.Calls == 0;
+  Desc.GroupCount[0] = 3;
+  if (Branch) {
+    Good &= Dispatch(S_OK, "dormant") && Access.Calls == 0 &&
+            Access.DataCalls == 15 && Data == Before;
+    Data.fill(0xffffffffu);
+  }
+  Before = Data;
+  Good &= Dispatch(E_INVALIDARG, "missing active") && Access.Calls > 0 &&
+          Data == Before;
+  auto Calls = Access.Calls.load();
+  Desc.ValidateBufferAccess = nullptr;
+  Desc.BufferAccessContext = nullptr;
+  Good &=
+      Dispatch(S_OK, "unguarded") && Access.Calls == Calls && Data == Before;
+  Desc.ValidateBufferAccess = Policy::validate;
+  Desc.BufferAccessContext = &Access;
+  Access.Calls = 0;
+  Access.DataCalls = 0;
+  Buffer.Data = nullptr;
+  Buffer.SizeInBytes = 0;
+  Good &= Dispatch(S_OK, "null") && Access.Calls == 0 &&
+          Access.DataCalls == 0 && Counters[1] == (Branch ? 19u : 34u) &&
           Counters[0] == 0x5a5a5a5a && Counters[2] == 0x5a5a5a5a;
   FeMeWarpDestroyComputePipeline(Pipeline);
   return Good;
@@ -777,8 +827,10 @@ int main(int Argc, char **Argv) {
                 Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
-  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-counter-guard") == 0) {
-    bool Good = testCounterGuard(Tokens);
+  if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-counter-guard") == 0 ||
+                    std::strcmp(Argv[2], "--dxil-counter-branch-guard") == 0)) {
+    bool Good = testCounterGuard(
+        Tokens, std::strcmp(Argv[2], "--dxil-counter-branch-guard") == 0);
     std::printf("executed counter guard %s\n", Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }

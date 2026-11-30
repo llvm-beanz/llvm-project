@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Executed WARP missing-counter validation, not CTS
+
+Profile106 invokes counter-access guards for actual operations on non-null
+structured UAVs lacking counters. Ordinary loads/dormant counter branches,
+null/OOB/inactive operations and unguarded behavior are preserved. Runtime3/3
+and original-DXIL partial-wave controls pass, as do full FeMe4466 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+with confirmed FeMe ICD. Bridge21/artifact20, stock WARP KMD, binding tier1,
+product FL null and Vulkan advertisements remain unchanged. Complete counter/
+root/volatility/public and broader W2 acceptance remain open; CTS absent.
+
 ## Borrowed WARP multisample preparation, not CTS
 
 Profile105/bridge21 prepares borrowed2DMS/2DMSArray SRVs through existing CPU

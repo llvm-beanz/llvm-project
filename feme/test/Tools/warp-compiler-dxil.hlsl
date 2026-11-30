@@ -22,6 +22,8 @@
 // RUN: feme-warp-compiler-test %t.single.cbv.dxil --dxil-single-cbv-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: %dxil_dxc -T cs_6_0 -E counterOnly -DCOUNTER_ONLY=1 -Fo %t.counter.dxil %s
 // RUN: feme-warp-compiler-test %t.counter.dxil --dxil-counter-guard | FileCheck %s --check-prefix=COUNTER
+// RUN: %dxil_dxc -T cs_6_0 -E counterBranch -DCOUNTER_ONLY=1 -Fo %t.counter.branch.dxil %s
+// RUN: feme-warp-compiler-test %t.counter.branch.dxil --dxil-counter-branch-guard | FileCheck %s --check-prefix=COUNTER
 // RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -Fo %t.loop.dxil %s
 // RUN: feme-warp-compiler-test %t.loop.dxil --dxil-loop-cancellation | FileCheck %s --check-prefix=LOOP
 // RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -DLOOP_ACCESS_FIRST=1 -Fo %t.access.loop.dxil %s
@@ -59,6 +61,11 @@ RWStructuredBuffer<uint> guardedCounter : register(u4);
 [numthreads(5, 1, 1)]
 void counterOnly() {
   guardedCounter.IncrementCounter();
+}
+[numthreads(5, 1, 1)]
+void counterBranch(uint local : SV_GroupIndex) {
+  if (guardedCounter[local & 3] == 0xffffffffu)
+    guardedCounter.IncrementCounter();
 }
 #endif
 

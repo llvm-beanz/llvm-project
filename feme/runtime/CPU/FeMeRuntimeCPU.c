@@ -4209,13 +4209,17 @@ __attribute__((always_inline)) int32_t femeCpuResourceAtomicUpdateCounter(
   if (!Mask || Offset || (Delta != 1 && Delta != -1))
     return 0;
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
-  // Structured UAV with FEME_DESCRIPTOR_UAV | FEME_DESCRIPTOR_HAS_COUNTER.
-  if (Desc.Kind != 2 || (Desc.Flags & 5u) != 5u)
+  // Validate an executed counter operation even when its non-null UAV lacks
+  // counter storage. Null UAVs and unguarded callers retain zero/no-op
+  // behavior.
+  if (Desc.Kind != 2 || !(Desc.Flags & 1u))
     return 0;
   uint32_t *Counter = (uint32_t *)Heap[DescriptorIndex].Counter;
-  if (!Counter || (uintptr_t)Counter % sizeof(uint32_t))
+  if (!Desc.Data && !Counter)
     return 0;
   if (!femeRTValidateBufferAccess(Desc, 0, sizeof(uint32_t), 1))
+    return 0;
+  if (!(Desc.Flags & 4u) || !Counter || (uintptr_t)Counter % sizeof(uint32_t))
     return 0;
   uint32_t Old = __atomic_fetch_add(Counter, (uint32_t)Delta, __ATOMIC_SEQ_CST);
   return (int32_t)(Delta == 1 ? Old : Old - 1u);
