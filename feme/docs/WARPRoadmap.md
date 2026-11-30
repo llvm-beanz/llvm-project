@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v95 inventory
+The generated v97 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -263,12 +263,16 @@ execute explicit300/299/zero extents beside a finite output with partial waves,
 independent class OOB behavior, original callback indices, rebinding and guards.
 DXC zero-count requirements normalize to UINT32_MAX for retained root coverage.
 Missing/duplicate/unknown/finite/malformed/overflowing extents fail explicitly;
-counts are not inferred from supplied sparse rows. Owned recording rejects
-unbounded declarations before enumeration, without submitting a fake dispatch.
-Remaining: derive live owned extents from root offsets and actual heap capacity,
-validate accessed mixed/uninitialized descriptors without rejecting dormant
-slots, and prove volatility/resource lifetime and higher-tier public acceptance.
-Artifact19, WARP KMD ABI, binding tier1 and product FL null remain unchanged.
+counts are not inferred from supplied sparse rows. Bridge17 now records owned
+extents from live root/heap geometry and deep-copies them into submission
+snapshots. Retained shader class/kind/stride metadata classifies mixed heaps;
+executed invalid slots fail through the cooperative callback while dormant
+mixed/uninitialized slots remain legal. Native original-DXIL controls prove
+owned UAV output, zero extents, full allocation guards, live descriptor changes,
+source-root destruction, pool reset, partial failure and balanced lifetime.
+Remaining: non-null image inputs and the full volatility/resource-lifetime and
+higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
+and product FL null remain unchanged.
 
 Native root validation, serialization conversion, owned roots and command-list
 snapshots now use count-sized table-range storage, independently of64 root
@@ -278,7 +282,7 @@ mutation and source-root destruction. Late overlap and combined count overflow
 reject size/creation without modifying caller private output.
 Protocol counts, the existing64KiB serialized-root guard and available memory
 still bound preparation; no higher public binding tier is inferred.
-Full root/volatility acceptance and owned unbounded execution remain open.
+Full root/volatility and public higher-tier acceptance remain open.
 
 Artifact20 adds optional accessed-descriptor validation to cooperative compute
 guards. Actual buffer/image/sampler operations, including uniform consumers and
@@ -286,10 +290,10 @@ unmasked metadata, validate class/physical indices after runtime lookup.
 Dormant handles, inactive/OOB indices and samplers beside OOB images do not poll.
 Recorded first failures suppress descriptor/data reads; null callbacks and
 default OOB samplers retain behavior. Partial-wave CPU fixtures prove the
-compiler prerequisite, not native live heap acceptance. Remaining: connect
-native slot validity/type to execution-time classification, derive owned
-extents and prove volatility/lifetime and higher-tier public admission.
-Bridge16 PODs, dispatch bytes, stock WARP KMD, Vulkan advertisements, binding
+compiler prerequisite; bridge17 now connects live native heap classification
+and extents as described above. Full volatility/lifetime and higher-tier public
+admission remain open. Bridge17 appends requirements/callback POD fields;
+dispatch bytes, stock WARP KMD, Vulkan advertisements, binding
 tier1 and product FL null remain unchanged; W2 stays open.
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed

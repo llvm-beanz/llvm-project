@@ -144,6 +144,13 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
         return false;
       }
       Unbounded += Requirement.Count == UINT32_MAX;
+      if ((Requirement.Namespace == 4 && Requirement.Class != 2) ||
+          (Requirement.Space == 7 && Requirement.Namespace == 1 &&
+           Requirement.Class != 1) ||
+          (Requirement.Class == 0 && Requirement.Kind != 0)) {
+        FeMeWarpDestroyComputePipeline(Pipeline);
+        return false;
+      }
     }
     if (Unbounded != 4) {
       std::fprintf(stderr, "Expected four unbounded requirements, got %u\n",
@@ -369,6 +376,55 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
       Good &= Policy.Buffers[I] == 0;
     for (auto Calls : Policy.Images)
       Good &= Calls == 0;
+
+    struct DescriptorChecks {
+      std::array<std::array<unsigned, Count + 2>, 3> Calls{};
+      unsigned RejectClass = UINT32_MAX;
+      unsigned RejectIndex = UINT32_MAX;
+    } Checks;
+    for (unsigned I = 0; I < 3; ++I)
+      Extents[I].Count = Count;
+    Extents[3].Count = 1;
+    Desc.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+    Desc.ValidateExecutionState = [](void *) -> std::int32_t { return S_OK; };
+    Desc.DescriptorBindingContext = &Checks;
+    Desc.ValidateDescriptorBinding = [](void *Context, std::uint32_t Class,
+                                        std::uint32_t Index) -> std::int32_t {
+      auto &State = *static_cast<DescriptorChecks *>(Context);
+      if (Class >= State.Calls.size() || Index >= State.Calls[Class].size())
+        return E_INVALIDARG;
+      ++State.Calls[Class][Index];
+      return Class == State.RejectClass && Index == State.RejectIndex
+                 ? E_INVALIDARG
+                 : S_OK;
+    };
+    Output.fill(0x5a5a5a5a);
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK;
+    for (unsigned I = 0; I < Count; ++I) {
+      unsigned Register = Count - I - 1;
+      bool Selected = Register == 0 || Register == 86 || Register == 172 ||
+                      Register == 258 || Register == 299;
+      Good &= (Checks.Calls[0][I + 1] != 0) == Selected &&
+              (Checks.Calls[1][I] != 0) == Selected &&
+              (Checks.Calls[2][I] != 0) == Selected;
+    }
+    Good &= Checks.Calls[0][0] != 0 && Checks.Calls[0][Count + 1] == 1;
+    for (unsigned Class = 0; Class != 3; ++Class) {
+      Checks = {};
+      Checks.RejectClass = Class;
+      Checks.RejectIndex = Class == 0 ? Count : Count - 1;
+      Output.fill(0x5a5a5a5a);
+      Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == E_INVALIDARG;
+      for (auto Word : Output)
+        Good &= Word == 0x5a5a5a5a;
+      Good &= Checks.Calls[Class][Checks.RejectIndex] == 1;
+    }
+    auto BadCallback = Desc;
+    BadCallback.ExecutionFlags = 0;
+    Good &= Rejected(BadCallback);
+    BadCallback = Desc;
+    BadCallback.ValidateDescriptorBinding = nullptr;
+    Good &= Rejected(BadCallback);
   } else {
     Output.fill(0x5a5a5a5a);
     Desc.RuntimeExtentCount = 1;

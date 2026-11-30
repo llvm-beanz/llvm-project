@@ -53,6 +53,10 @@ struct ShaderBindingRequirement {
   bool IsRawBuffer = false;
   uint32_t RootBufferAlignment = 0;
   std::optional<uint32_t> SamplerMode;
+  /// Physical heap: 0 buffer, 1 image, 2 sampler, independent of namespace.
+  uint32_t HeapClass = 0;
+  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
+  uint32_t BufferKind = UINT32_MAX;
 };
 
 using ShaderBindingRequirements =

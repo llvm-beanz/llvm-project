@@ -381,12 +381,19 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
       auto *Ty = dyn_cast<TargetExtType>(Call->getType());
       if (!Ty || !isa<llvm::dxil::AnyResourceExtType>(Ty))
         return invalid("unsupported resource type in shader binding");
+      uint32_t HeapClass =
+          isa<llvm::dxil::SamplerExtType>(Ty) ? 2
+          : isa<llvm::dxil::RawBufferExtType, llvm::dxil::TypedBufferExtType,
+                llvm::dxil::CBufferExtType>(Ty)
+              ? 0
+              : 1;
       if (ID == Intrinsic::dx_resource_handlefromheap) {
         bool Sampler = isa<llvm::dxil::SamplerExtType>(Ty);
         auto Required = Sampler ? dxbc::RootFlags::SamplerHeapDirectlyIndexed
                                 : dxbc::RootFlags::CBVSRVUAVHeapDirectlyIndexed;
         ShaderBindingRequirement Requirement;
         Requirement.Function = F->getName().str();
+        Requirement.HeapClass = HeapClass;
         Requirement.RequiredRootFlags = uint32_t(Required);
         Requirements.push_back(std::move(Requirement));
         continue;
@@ -431,12 +438,17 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
       Requirement.Space = Values[0];
       Requirement.Register = Values[1];
       Requirement.Count = Values[2];
+      Requirement.HeapClass = HeapClass;
+      if (HeapClass == 0)
+        Requirement.BufferKind =
+            isa<llvm::dxil::TypedBufferExtType>(Ty) ? 2 : 0;
       Requirement.IsRawBuffer = isa<llvm::dxil::RawBufferExtType>(Ty);
       if (Class == ResourceClass::CBuffer)
         Requirement.RootBufferAlignment = 256;
       if (auto *Raw = dyn_cast<llvm::dxil::RawBufferExtType>(Ty)) {
         Requirement.RootBufferAlignment = 4;
         if (Raw->isStructured()) {
+          Requirement.BufferKind = 1;
           Type *Element = Raw->getResourceType();
           if (!Element->isSized())
             return invalid("unsized structured root buffer element");

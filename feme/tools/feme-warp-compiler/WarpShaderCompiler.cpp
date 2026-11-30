@@ -554,6 +554,31 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
   return true;
 }
 
+template <typename Input>
+std::optional<std::uint32_t> descriptorSourceIndex(
+    const feme::cpu::ResourceInfo &Info,
+    llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents,
+    llvm::ArrayRef<std::uint32_t> Sizes, std::uint32_t Class,
+    std::uint32_t HeapIndex, llvm::ArrayRef<Input> Inputs,
+    llvm::ArrayRef<std::uint32_t> Order) {
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
+    if (static_cast<std::uint32_t>(Range.Class) != Class)
+      continue;
+    auto Base = Extents.empty() ? Range.HeapBase : Extents[Index].HeapBase;
+    if (HeapIndex < Base || HeapIndex - Base >= Sizes[Index])
+      continue;
+    auto Key = std::tuple{Range.Namespace, Range.Space,
+                          Range.BaseRegister + (HeapIndex - Base)};
+    auto It = std::lower_bound(
+        Order.begin(), Order.end(), Key,
+        [&](unsigned I, const auto &K) { return bindingKey(Inputs[I]) < K; });
+    if (It != Order.end() && bindingKey(Inputs[*It]) == Key)
+      return *It;
+    break;
+  }
+  return std::nullopt;
+}
+
 std::int32_t
 prepareRangeExtents(const feme::cpu::ResourceInfo &Info,
                     llvm::ArrayRef<FeMeWarpRuntimeBindingExtent> Extents,
@@ -977,8 +1002,13 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
     return 1;
   const auto &Binding = (*Object->Bindings)[Index];
   *Requirement = {sizeof(*Requirement),
-                  static_cast<std::uint32_t>(Binding.Class) + 1, Binding.Space,
-                  Binding.Register, Binding.Count};
+                  static_cast<std::uint32_t>(Binding.Class) + 1,
+                  Binding.Space,
+                  Binding.Register,
+                  Binding.Count,
+                  Binding.HeapClass,
+                  Binding.BufferKind,
+                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0};
   return 0;
 }
 
@@ -1029,6 +1059,9 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       (Desc->BufferAccessContext && !Desc->ValidateBufferAccess) ||
       (Desc->ImageAccessContext && !Desc->ValidateImageAccess) ||
       (Desc->ExecutionStateContext && !Desc->ValidateExecutionState) ||
+      (Desc->DescriptorBindingContext && !Desc->ValidateDescriptorBinding) ||
+      (Desc->ValidateDescriptorBinding &&
+       !(Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)) ||
       (Desc->ExecutionFlags & ~FeMeWarpDispatchCooperativeExecution) ||
       (Desc->ExecutionFlags && !Desc->ValidateExecutionState)) {
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
@@ -1306,7 +1339,18 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
   struct ExecutionContext {
     const FeMeWarpDispatchDesc *Desc;
     std::atomic<std::int32_t> *Failure;
-  } Execution{Desc, &AccessFailure};
+    const feme::cpu::ResourceInfo *Info;
+    llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents;
+    llvm::ArrayRef<std::uint32_t> Sizes;
+    std::array<llvm::ArrayRef<std::uint32_t>, 3> Orders;
+  } Execution{Desc,
+              &AccessFailure,
+              &Info,
+              {},
+              {RangeSizes.data(), RangeSizes.size()},
+              {{{BufferOrder.data(), BufferOrder.size()},
+                {ImageOrder.data(), ImageOrder.size()},
+                {SamplerOrder.data(), SamplerOrder.size()}}}};
   feme::cpu::FemeExecutionGuard Guard{};
   Guard.Context = &Execution;
   Guard.Validate = [](void *Context) -> std::int32_t {
@@ -1330,6 +1374,40 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
                                                              Plan.GroupCount);
   if (!Prepared)
     return report(Prepared.takeError());
+  Execution.Extents = Prepared->getBoundResourceRanges();
+  if (Desc->ValidateDescriptorBinding)
+    Guard.ValidateDescriptor = [](void *Context, std::uint32_t Class,
+                                  std::uint32_t Index) -> std::int32_t {
+      auto &State = *static_cast<ExecutionContext *>(Context);
+      if (auto Result = State.Failure->load())
+        return Result;
+      std::optional<std::uint32_t> Source;
+      switch (Class) {
+      case 0:
+        Source = descriptorSourceIndex(
+            *State.Info, State.Extents, State.Sizes, Class, Index,
+            llvm::ArrayRef(State.Desc->Buffers, State.Desc->BufferCount),
+            State.Orders[0]);
+        break;
+      case 1:
+        Source = descriptorSourceIndex(
+            *State.Info, State.Extents, State.Sizes, Class, Index,
+            llvm::ArrayRef(State.Desc->Images, State.Desc->ImageCount),
+            State.Orders[1]);
+        break;
+      case 2:
+        Source = descriptorSourceIndex(
+            *State.Info, State.Extents, State.Sizes, Class, Index,
+            llvm::ArrayRef(State.Desc->Samplers, State.Desc->SamplerCount),
+            State.Orders[2]);
+        break;
+      }
+      if (!Source)
+        return InvalidArgument;
+      auto Result = State.Desc->ValidateDescriptorBinding(
+          State.Desc->DescriptorBindingContext, Class, *Source);
+      return Result > 0 ? Unexpected : Result;
+    };
   auto ExecutionStatus = [&] {
     auto Result =
         Desc->ValidateExecutionState

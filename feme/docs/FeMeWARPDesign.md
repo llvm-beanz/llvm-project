@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v96
+implementation log and v97
 inventory.
 
-The current private compiler boundary is bridge 16/artifact ABI 20. Shader-info
+The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2061,13 +2061,24 @@ range execute beside a finite output with explicit300/299/zero counts, partial
 waves, independent per-class OOB isolation, original callback identities,
 rebinding and complete guards. Actual extents are independent of the number
 of supplied rows. This is a dense borrowed contract, not live owned heap
-acceptance. Owned recording explicitly rejects unbounded declarations before
-finite enumeration and the rejected submission executes no dispatch.
-Live owned extents must derive from heap capacity, table base/range offsets
-and register limits. Mixed/uninitialized dormant slots need accessed-descriptor
-validation, not eager whole-heap rejection or silent null substitution.
-Owned unbounded execution and higher-tier public binding acceptance remain
-open; artifact19 and WARP KMD ABI are unchanged. Original-DXIL borrowed
+acceptance. Bridge17 now connects owned unbounded recording and execution.
+Retained requirements export physical heap class, buffer view kind and structured
+stride without borrowing LLVM types. Actual extents derive from heap capacity,
+table base/range offsets and register limits; zero extents are legal.
+Recorded metadata and deep submission copies retain these extents independently
+of source roots and command-pool resets. Execution-time classification under the
+descriptor lock prepares class-specific arrays. Mixed/uninitialized dormant
+slots retain explicit validation errors rather than becoming accepted null views.
+The cooperative callback checks only executed slots, translating physical indices
+back to original class-specific bridge input indices. Wrong class/kind/stride and
+uninitialized active slots fail before descriptor/data reads; the first error
+suppresses later work while preserving completed wave writes.
+Native original-DXIL controls execute all-class arrays beside a real owned UAV
+output, including a second zero/nonzero runtime buffer range, partial waves,
+full allocation guards, live post-record descriptor changes, source-root destruction,
+pool reset and balanced allocation/context/fence teardown. Non-null image inputs,
+complete root/volatility and higher-tier public binding acceptance remain open;
+artifact20, binding tier1 and WARP KMD ABI are unchanged. Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,
 rebinding and complete guards. The native901-row all-null control separately
@@ -2085,10 +2096,10 @@ after caller metadata mutation and source-root destruction before dispatch
 recording. Late range overlap and combined count overflow reject explicitly.
 The existing64KiB serialized-root guard and uint32 protocol remain; bridge16,
 artifact19, WARP KMD, Vulkan advertisements and binding tier1 do not change.
-General root/volatility acceptance and owned unbounded execution remain open.
+General root/volatility and public higher-tier acceptance remain open.
 
-Artifact20 supplies accessed-descriptor validation as a compiler prerequisite
-for live owned unbounded heaps. An optional cooperative compute guard callback
+Artifact20 supplies accessed-descriptor validation, connected by bridge17 to
+live owned unbounded heaps. An optional cooperative compute guard callback
 validates class0/1/2 physical buffer/image/sampler indices at actual operations,
 not handle creation. Runtime bound lookup precedes validation; inactive/OOB
 indices and dormant slots do not poll, including samplers beside an OOB image.
@@ -2097,10 +2108,13 @@ queries are gated too. Failure records the first error and prevents descriptor/
 data reads; null callbacks and valid default OOB samplers preserve behavior.
 CPU tests exercise partial waves, runtime mixed dormant slots, callback-dependent
 uniform results, per-class denial, metadata and complete output guards.
-The dispatch byte layout, bridge16 PODs and unmodified WARP KMD ABI do not change.
-Owned native classification, extent derivation, volatility and public higher-tier
-acceptance remain open; this does not enable owned unbounded dispatch or raise
-binding tier1. Default Vulkan behavior and product FL null are unchanged.
+The dispatch byte layout and unmodified WARP KMD ABI do not change. Bridge17
+appends requirement metadata and a borrowed descriptor callback to the PODs;
+older/truncated versions are rejected.
+Owned classification and extent derivation now execute through the bridge17
+contract above. Complete volatility and public higher-tier acceptance remain
+open; binding tier1 is not raised. Default Vulkan behavior and product FL null
+are unchanged.
 
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight

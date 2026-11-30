@@ -1,5 +1,15 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile97/bridge17 connects owned runtime heap extents and accessed native
+descriptor classification, retaining artifact20 and stock WARP KMD ABI.
+Mixed dormant slots, active class/kind rejection, zero extents, real UAV output,
+partial completion and full allocation guards pass. Root28/28, compiler12/12,
+full FeMe4462 (15 skipped,10 unsupported), callbacks65/65 and native/reference/
+coexistence5129/5129 pass with confirmed FeMe ICD. Default Vulkan behavior and
+core/limit advertisements remain unchanged. Binding tier1/product FL null
+remain; non-null runtime image inputs, full volatility, public higher-tier
+acceptance and W2 stay open, CTS absent.
+
 Profile96/artifact20 adds optional executed-descriptor validation only to
 cooperative compute. Inactive/OOB/dormant slots do not poll; uniform consumers,
 unmasked metadata and first-failure guards pass. Full FeMe4462 (15 skipped,

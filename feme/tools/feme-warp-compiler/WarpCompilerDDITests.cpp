@@ -21,6 +21,7 @@
 #include <vector>
 
 bool testWarpHeapRangeBounds();
+bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens);
 extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
@@ -669,7 +670,9 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
                                     D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
                                     D3D12DDI_HROOTSIGNATURE Root,
                                     D3D12DDI_HPIPELINESTATE Pipeline,
-                                    bool RejectUnbounded, bool DestroyRoot) {
+                                    bool RuntimeExtents, bool DestroyRoot,
+                                    UINT InvalidClass,
+                                    D3D12DDI_HRESOURCE OutputResource) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -682,7 +685,7 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 HeapArgs{};
   HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
   HeapArgs.NodeMask = 1;
-  HeapArgs.NumDescriptors = 601;
+  HeapArgs.NumDescriptors = RuntimeExtents ? 603 : 601;
   HeapArgs.Flags = D3D12DDI_DESCRIPTOR_HEAP_FLAG_CPU_VISIBLE |
                    D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   Storage HeapStorage(Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs));
@@ -711,16 +714,20 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   }
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 Output{};
   Output.ResourceDimension = D3D12DDI_RD_BUFFER;
+  Output.hDrvResource = OutputResource;
   Output.Format = DXGI_FORMAT_R32_TYPELESS;
   Output.Buffer.NumElements = 20;
+  Output.Buffer.FirstElement = OutputResource.pDrvPrivate ? 2 : 0;
   Output.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_RAW;
   Core.pfnCreateUnorderedAccessView(Device, &Output, {CPU.ptr + 600 * Stride});
+  if (RuntimeExtents)
+    Core.pfnCreateShaderResourceView(Device, &Buffer, {CPU.ptr + 602 * Stride});
   bool Good = LastError == S_OK;
   if (!Good)
     std::fprintf(stderr, "Wide buffer/image descriptors failed: 0x%08lx\n",
                  LastError.load());
   HeapArgs.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-  HeapArgs.NumDescriptors = 300;
+  HeapArgs.NumDescriptors = RuntimeExtents ? 301 : 300;
   Storage SamplerStorage(
       Core.pfnCalcPrivateDescriptorHeapSize(Device, &HeapArgs));
   D3D12DDI_HDESCRIPTORHEAP Samplers{SamplerStorage.data()};
@@ -793,16 +800,29 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   CheckError("buffer table");
   Lists.pfnSetComputeRootDescriptorTable(List, 1, {GPU.ptr + 300 * Stride});
   CheckError("image table");
-  Lists.pfnSetComputeRootDescriptorTable(List, 2, SamplerGPU);
+  Lists.pfnSetComputeRootDescriptorTable(
+      List, 2, {SamplerGPU.ptr + (InvalidClass == 2 ? SamplerStride : 0)});
   CheckError("sampler table");
   Lists.pfnSetComputeRootDescriptorTable(List, 3, {GPU.ptr + 600 * Stride});
   CheckError("output table");
-  Lists.pfnDispatch(List, 1, 1, 1);
-  if (RejectUnbounded) {
-    Good &= LastError == E_NOTIMPL;
-    LastError = S_OK;
+  if (RuntimeExtents) {
+    Lists.pfnSetComputeRootDescriptorTable(List, 4, {GPU.ptr + 602 * Stride});
+    CheckError("sentinel table");
   }
+  Lists.pfnDispatch(List, 1, 1, 1);
   CheckError("dispatch");
+  if (InvalidClass == 0)
+    Core.pfnCreateShaderResourceView(Device, &Image, {CPU.ptr + 258 * Stride});
+  if (InvalidClass == 1)
+    Core.pfnCreateShaderResourceView(Device, &Buffer,
+                                     {CPU.ptr + (300 + 258) * Stride});
+  if (InvalidClass == 3) {
+    auto Typed = Buffer;
+    Typed.Format = DXGI_FORMAT_R32_UINT;
+    Typed.Buffer.Flags = {};
+    Core.pfnCreateShaderResourceView(Device, &Typed, {CPU.ptr + 258 * Stride});
+  }
+  CheckError("live descriptor update");
   Lists.pfnCloseCommandList(List);
   CheckError("close");
   Good &= LastError == S_OK;
@@ -812,7 +832,7 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
   Storage QueueStorage(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs));
   D3D12DDI_HCOMMANDQUEUE Queue{QueueStorage.data()};
   D3D12DDI_HRTCOMMANDQUEUE RTQueue{};
-  RTQueue.handle = Device.pDrvPrivate;
+  RTQueue.handle = Owner.RTDevice;
   if (Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) == S_OK) {
     UINT Before = 0, After = 0, Copies = 0;
     FeMeWarpGetCommandAudit(&Before, &Copies);
@@ -820,15 +840,18 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
     Core.pfnResetCommandPool(Device, Pool);
     Core.pfnDestroyCommandQueue(Device, Queue);
     FeMeWarpGetCommandAudit(&After, &Copies);
-    if (LastError != S_OK || Owner.QueueRemovalResult != S_OK ||
-        After != Before + (RejectUnbounded ? 0 : 1))
+    HRESULT Expected = InvalidClass == UINT_MAX ? S_OK : E_INVALIDARG;
+    UINT Executed = InvalidClass == UINT_MAX ? 1 : 0;
+    if (LastError != Expected || Owner.QueueRemovalResult != S_OK ||
+        After != Before + Executed)
       std::fprintf(stderr,
                    "Wide bindings queue: error=0x%08lx removal=0x%08lx "
                    "dispatches=%u->%u\n",
                    LastError.load(), Owner.QueueRemovalResult.load(), Before,
                    After);
-    Good &= LastError == S_OK && Owner.QueueRemovalResult == S_OK &&
-            After == Before + (RejectUnbounded ? 0 : 1);
+    Good &= LastError == Expected && Owner.QueueRemovalResult == S_OK &&
+            After == Before + Executed;
+    LastError = S_OK;
   } else {
     Good = false;
   }
@@ -845,20 +868,42 @@ static bool testWideBindingCommands(D3D12DDI_HDEVICE Device,
          !LiveContexts && !LiveFences;
 }
 
-static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     UINT RangeCount, bool Wide = false,
-                                     bool ManyRanges = false) {
-  feme::probe::WarpDeviceState Owner;
+static bool testWarpCompilerRootDDIs(
+    const std::vector<std::uint32_t> &Tokens, UINT RangeCount,
+    bool Wide = false, bool ManyRanges = false, UINT InvalidClass = UINT_MAX,
+    feme::probe::WarpDeviceState *ExternalOwner = nullptr,
+    D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false) {
+  feme::probe::WarpDeviceState LocalOwner;
+  auto &Owner = ExternalOwner ? *ExternalOwner : LocalOwner;
+  struct RestoreCallbacks {
+    feme::probe::WarpDeviceState &Owner;
+    const D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 *UM;
+    const D3DDDI_DEVICECALLBACKS *KT;
+    HANDLE RT;
+    const D3D12DDI_HRTTABLE *Tables;
+    ~RestoreCallbacks() {
+      Owner.UMCallbacks = UM;
+      Owner.KTCallbacks = KT;
+      Owner.RTDevice = RT;
+      Owner.CommandListTables = Tables;
+    }
+  } Restore{Owner, Owner.UMCallbacks, Owner.KTCallbacks, Owner.RTDevice,
+            Owner.CommandListTables};
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
+  if (ExternalOwner)
+    Callbacks = *Owner.UMCallbacks;
   Callbacks.pfnSetErrorCb = setError;
   Callbacks.pfnSetCommandListDDITableCb = setListTable;
   Callbacks.pfnCreateContextVirtualCb = createQueueContext;
   Callbacks.pfnDestroyContextCb = destroyQueueContext;
   Owner.UMCallbacks = &Callbacks;
-  Owner.RTDevice = &Owner;
+  if (!ExternalOwner)
+    Owner.RTDevice = &Owner;
   D3D12DDI_HRTTABLE RuntimeTables[] = {{&Owner}};
   Owner.CommandListTables = RuntimeTables;
   D3DDDI_DEVICECALLBACKS KTCallbacks{};
+  if (ExternalOwner)
+    KTCallbacks = *Owner.KTCallbacks;
   KTCallbacks.pfnCreateSynchronizationObject2Cb = createSync;
   KTCallbacks.pfnDestroySynchronizationObjectCb = destroySync;
   KTCallbacks.pfnSignalSynchronizationObjectFromGpuCb = signalGPU;
@@ -910,7 +955,7 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
                    2,
                    9,
                    D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
-                   0};
+                   EmptySentinel ? 1u : 0u};
   }
   std::array<D3D12DDI_ROOT_PARAMETER_0013, 5> Parameters{};
   for (UINT I = 0; I < 3; ++I) {
@@ -984,8 +1029,9 @@ static bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens,
     Good = Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
            S_OK;
   if (Good && Wide)
-    Good = testWideBindingCommands(Device, Core, Root, Pipeline,
-                                   RangeCount == UINT_MAX, ManyRanges);
+    Good = testWideBindingCommands(
+        Device, Core, Root, Pipeline, RangeCount == UINT_MAX,
+        ManyRanges || ExternalOwner, InvalidClass, OutputResource);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
@@ -1035,9 +1081,34 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
   NextFence = LiveFences = LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
-  return testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
-                                  true) &&
-         (RuntimeExtents || testWarpCompilerRootDDIs(Tokens, 300, true, true));
+  bool Good =
+      testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300, true);
+  if (RuntimeExtents)
+    for (UINT Class = 0; Class != 4; ++Class) {
+      if (LiveFences || LiveContexts)
+        return false;
+      NextFence = 0;
+      for (auto &Value : FenceValues)
+        Value = 0;
+      Good &= testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, Class);
+    }
+  else
+    Good &= testWarpCompilerRootDDIs(Tokens, 300, true, true);
+  return Good && (!RuntimeExtents || testWarpHeapRuntimeBindingOutput(Tokens));
+}
+
+bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
+                                       feme::probe::WarpDeviceState &Owner,
+                                       D3D12DDI_HRESOURCE Output,
+                                       UINT InvalidClass, bool EmptySentinel) {
+  if (LiveFences || LiveContexts)
+    return false;
+  NextFence = 0;
+  for (auto &Value : FenceValues)
+    Value = 0;
+  LastError = S_OK;
+  return testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, InvalidClass,
+                                  &Owner, Output, EmptySentinel);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Live owned unbounded heap extents
+
+Bridge17 retains original shader heap class, buffer view kind and structured
+stride, independently of register namespace. Owned recording derives dense
+extents from the live table base, range offset, heap capacity and register
+domain; a heap-end offset yields a legal zero extent. It never enumerates
+UINT32_MAX. Extents are deduplicated and deep-copied into submission snapshots.
+Execution-time preparation under the descriptor lock keeps explicit errors
+for mixed/uninitialized slots. The cooperative callback translates physical
+indices into original class-specific input indices and rejects actual invalid
+accesses before descriptor/data reads; dormant invalid slots remain legal.
+
+Original-DXIL native buffer/image/sampler arrays beside a finite UAV execute
+five lanes across two waves. The existing allocation fixture supplies real
+owned output and checks every byte of its64KiB backing. Controls cover live
+wrong buffer/image/sampler class, wrong buffer kind, empty adjacent extents,
+source-root destruction, pool-reset snapshots and balanced lifetime. An
+invalid sampler in the second wave preserves the first four lanes' writes.
+E_INVALIDARG reports an error without inventing device removal. Independent
+fixture cases reset fake fence IDs only after contexts/fences are torn down.
+Borrowed callback identity and invalid opt-in tests also pass.
+
+Root capture **28/28** and compiler **12/12** (53.44 seconds) pass. Full FeMe
+**4462** passed / **15** skipped / **10** unsupported in209.65 seconds,
+callbacks **65/65** in10.68 seconds and native/reference/coexistence
+**5129/5129** in342.28 seconds pass. Standalone MSVC /W4 /WX builds pass;
+both broad phases confirm the FeMe ICD. Profile97 audits5093 unique required
+OS gates/5129 registrations and required placement/residency callbacks.
+Artifact20, stock WARP KMD ABI, binding tier1, default Vulkan behavior and
+product FL null remain unchanged. Non-null owned runtime image inputs, complete
+volatility/resource-lifetime and public higher-tier acceptance remain open,
+as do the other W2 contracts; this is not W2 closure or CTS evidence.
+
 #### Executed-descriptor validation compiler prerequisite
 
 Artifact20 appends an optional class/physical-index callback to the cooperative

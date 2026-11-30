@@ -1668,6 +1668,48 @@ bool testWarpTextureStateHistory() {
   return Valid;
 }
 
+bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
+                                       feme::probe::WarpDeviceState &Owner,
+                                       D3D12DDI_HRESOURCE Output,
+                                       UINT InvalidClass, bool EmptySentinel);
+
+bool testWarpHeapRuntimeBindingOutput(
+    const std::vector<std::uint32_t> &Tokens) {
+  bool Valid = true;
+  for (UINT Case = 0; Case != 6; ++Case) {
+    UINT Class = Case < 4 ? Case : UINT_MAX;
+    Fixture F;
+    F.ResourceArgs.Width = 96;
+    F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+    if (!check(F.create() == S_OK, "create unbounded binding output"))
+      return false;
+    auto *Words = static_cast<UINT *>(F.Errors.Memory);
+    UINT Count = F.Errors.ExpectedSize / sizeof(UINT);
+    std::fill_n(Words, Count, 0x5a5a5a5a);
+    Valid &= testWarpCompilerRuntimeOutputDDIs(Tokens, F.State, F.Resource,
+                                               Class, Case == 5);
+    UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
+    for (UINT I = 0; I != Count; ++I) {
+      UINT Expected = 0x5a5a5a5a;
+      if (I >= 2 && I < 2 + Completed * 4) {
+        UINT Lane = (I - 2) / 4;
+        UINT Component = (I - 2) % 4;
+        Expected = Component == 3   ? Lane
+                   : Component == 2 ? Lane == 4 ? 299 : Lane * 86
+                                    : 0;
+      }
+      Valid &= Words[I] == Expected;
+    }
+    F.destroy();
+    Valid &= check(F.Errors.ValidCallbacks && F.Errors.Allocations == 1 &&
+                       F.Errors.Locks == 1 && F.Errors.Unlocks == 1 &&
+                       F.Errors.Deallocations == 1 && !F.State.LiveResources &&
+                       !F.State.LiveHeaps,
+                   "unbounded binding output, guards and balanced lifetime");
+  }
+  return Valid;
+}
+
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
   Fixture F;
   F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;

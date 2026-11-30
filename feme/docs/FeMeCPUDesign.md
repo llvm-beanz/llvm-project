@@ -2314,8 +2314,9 @@ remain lane-aware even for uniform source indices. Null/OOB buffer/image and
 default-nearest OOB sampler behavior remain the existing runtime semantics.
 CompiledStage rejects malformed flags, reference/noncompute opt-ins and missing
 range tables. Native bridge16 enables it for unbounded compute declarations
-with explicit borrowed dense extents; owned live root-heap execution remains
-unsupported. Default CPU/Vulkan admission and advertisements remain unchanged.
+with explicit borrowed dense extents; bridge17 connects owned live root-heap
+extents and accessed-descriptor validation. Default CPU/Vulkan admission and
+advertisements remain unchanged.
 
 Artifact20 appends optional `ValidateDescriptor(Context, Class, Index)` to
 `FemeExecutionGuard`, without changing compute argument byte size or offsets.
@@ -2332,7 +2333,12 @@ preventing descriptor/data reads. Both validation callbacks must keep reporting
 the retained first error. CompiledStage's cooperative invocation still returns
 normally; its frontend must propagate the recorded failure. Default CPU/Vulkan
 modules do not acquire descriptor-validation hooks. Older artifacts and hosts
-embedding live execution guards must be rebuilt.
+embedding live execution guards must be rebuilt. Bridge17's optional native
+callback receives original class-specific input indices, resolved from the
+physical heap/range table and sorted input identities. It requires cooperative
+execution and translates nonzero success codes to E_UNEXPECTED. Owned native
+preparation retains explicit errors for dormant mixed/uninitialized slots;
+accessed invalid slots fail rather than becoming accepted null descriptors.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

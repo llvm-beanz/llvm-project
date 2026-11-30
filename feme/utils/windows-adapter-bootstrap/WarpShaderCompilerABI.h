@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 16;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 17;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -54,6 +54,11 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t Space = 0;
   std::uint32_t Register = 0;
   std::uint32_t Count = 0;
+  /// Physical heap: 0 buffer, 1 image, 2 sampler.
+  std::uint32_t Class = 0;
+  /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
+  std::uint32_t Kind = UINT32_MAX;
+  std::uint32_t StructuredStride = 0;
 };
 
 /// Actual dense extent of one unbounded shader declaration, not a heap size
@@ -212,6 +217,11 @@ struct FeMeWarpDispatchDesc {
   /// Borrowed metadata/storage must remain valid through synchronous dispatch.
   std::uint32_t RuntimeExtentCount = 0;
   const FeMeWarpRuntimeBindingExtent *RuntimeExtents = nullptr;
+  /// Validate an executed descriptor using its original class-specific input
+  /// array index. Requires cooperative execution; failures suppress the access.
+  std::int32_t (*ValidateDescriptorBinding)(void *Context, std::uint32_t Class,
+                                            std::uint32_t Index) = nullptr;
+  void *DescriptorBindingContext = nullptr;
 };
 
 extern "C" {

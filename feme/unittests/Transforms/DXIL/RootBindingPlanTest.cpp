@@ -608,10 +608,18 @@ TEST(RootBindingPlanTest, ValidatesResourceClassesFromCanonicalHandleTypes) {
       TargetExtType::get(C, "dx.CBuffer", {ArrayType::get(I32, 4)}),
       TargetExtType::get(C, "dx.Sampler", {}, {0})};
   uint32_t Classes[] = {0, 1, 0, 1, 0, 1, 2, 3};
+  uint32_t HeapClasses[] = {0, 0, 0, 1, 1, 1, 0, 2};
+  uint32_t Kinds[] = {1,          1,          2, UINT32_MAX,
+                      UINT32_MAX, UINT32_MAX, 0, UINT32_MAX};
   for (auto [Index, Ty] : enumerate(Types)) {
     Module M("binding", C);
     auto *F = makeShaderFunction(M, "main");
     addBinding(M, *F, Ty);
+    auto Requirements = getShaderBindingRequirements(*F);
+    ASSERT_TRUE(bool(Requirements));
+    ASSERT_EQ(Requirements->size(), 1u);
+    EXPECT_EQ(Requirements->front().HeapClass, HeapClasses[Index]);
+    EXPECT_EQ(Requirements->front().BufferKind, Kinds[Index]);
     auto Plan = RootBindingPlan::parse(
         root(2, {table(2, {Classes[Index], 1, 3, 7, 0, 0})}));
     ASSERT_TRUE(bool(Plan));
@@ -640,6 +648,8 @@ TEST(RootBindingPlanTest, CapturesRootBufferElementAlignment) {
     ASSERT_TRUE(bool(Requirements));
     ASSERT_EQ(Requirements->size(), 1u);
     EXPECT_EQ(Requirements->front().RootBufferAlignment, Stride);
+    EXPECT_EQ(Requirements->front().HeapClass, 0u);
+    EXPECT_EQ(Requirements->front().BufferKind, 1u);
   }
 }
 

@@ -1788,6 +1788,10 @@ struct RecordedBinding {
   UINT ConstantCount = 0;
   bool IndirectAddress = false;
   UINT IndirectOffset = 0;
+  UINT Class = UINT_MAX;
+  UINT Kind = UINT_MAX;
+  UINT StructuredStride = 0;
+  bool RuntimeExtent = false;
 };
 
 struct BufferAccessSpan {
@@ -1806,6 +1810,7 @@ struct DispatchBindings {
   FeMeWarpBindingStorage<FeMeWarpImageBinding> Images;
   FeMeWarpBindingStorage<D3D12DDI_HRESOURCE> ImageResources;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> Samplers;
+  std::array<FeMeWarpBindingStorage<HRESULT>, 3> DescriptorErrors;
   std::array<UINT, MaxRootDwords> RootConstants{};
   feme::probe::WarpBufferAccess *Access = nullptr;
   feme::probe::WarpDeviceState *Owner = nullptr;
@@ -1818,6 +1823,18 @@ struct DispatchBindings {
     auto &Prepared = *static_cast<DispatchBindings *>(Context);
     return Prepared.Owner ? Prepared.Owner->QueueRemovalResult.load()
                           : E_INVALIDARG;
+  }
+
+  static std::int32_t validateDescriptorBinding(void *Context,
+                                                std::uint32_t Class,
+                                                std::uint32_t Index) {
+    auto &Prepared = *static_cast<DispatchBindings *>(Context);
+    if (auto Result = validateExecutionState(Context))
+      return Result;
+    if (Class >= Prepared.DescriptorErrors.size() ||
+        Index >= Prepared.DescriptorErrors[Class].size())
+      return E_INVALIDARG;
+    return Prepared.DescriptorErrors[Class][Index];
   }
 
   static std::int32_t validateBufferAccess(void *Context, std::uint32_t Index,
@@ -1922,6 +1939,7 @@ struct RecordedCommandData {
   UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
   UINT BindingCount = 0;
+  UINT RuntimeExtentCount = 0;
   UINT StaticSamplerCount = 0;
   std::array<FeMeWarpSamplerBinding, MaxRootParameters> StaticSamplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
@@ -1956,6 +1974,7 @@ struct RecordedCommandData {
 
 struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
+  FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -2810,22 +2829,55 @@ HRESULT prepareDispatch(CommandList *State,
             break;
           if (FAILED(Result))
             return Result;
-          // Never enumerate unbounded declarations before owned heap extents
-          // and accessed-descriptor validation are connected.
-          if (Requirement.Namespace == Range.Namespace &&
-              Requirement.Space == Range.Space &&
-              (!Requirement.Count ||
-               Requirement.Count == std::numeric_limits<UINT>::max()))
-            return E_NOTIMPL;
+          bool Runtime = !Requirement.Count || Requirement.Count == UINT_MAX;
           UINT64 End = Range.Count == std::numeric_limits<UINT>::max()
                            ? UINT64{1} << 32
                            : UINT64{Range.Register} + Range.Count;
           if (Requirement.Namespace != Range.Namespace ||
               Requirement.Space != Range.Space ||
               Requirement.Register < Range.Register ||
-              UINT64{Requirement.Register} + Requirement.Count > End)
+              (Runtime
+                   ? UINT64{1} << 32
+                   : UINT64{Requirement.Register} + Requirement.Count) > End)
             continue;
-          for (UINT K = 0; K < Requirement.Count; ++K) {
+          UINT Count = Requirement.Count;
+          if (Runtime) {
+            auto *Base = descriptorTableSlot(Heap, State->RootTables[I], 0);
+            UINT64 Offset =
+                UINT64{Range.Offset} + Requirement.Register - Range.Register;
+            if (!Base || Requirement.Class > 2)
+              return E_INVALIDARG;
+            UINT64 Available =
+                Heap->Desc.NumDescriptors - (Base - Heap->Slots.get());
+            if (Offset > Available)
+              return E_INVALIDARG;
+            Count = static_cast<UINT>(
+                std::min(Available - Offset, End - Requirement.Register));
+            FeMeWarpRuntimeBindingExtent Extent{
+                sizeof(Extent),    Requirement.Class,    Requirement.Namespace,
+                Requirement.Space, Requirement.Register, Count};
+            UINT Existing = 0;
+            for (; Existing != Command->RuntimeExtentCount; ++Existing) {
+              const auto &Other = Command->RuntimeExtents[Existing];
+              if (std::tie(Other.Class, Other.Namespace, Other.Space,
+                           Other.Register) ==
+                  std::tie(Extent.Class, Extent.Namespace, Extent.Space,
+                           Extent.Register)) {
+                if (Other.Count != Count)
+                  return E_INVALIDARG;
+                break;
+              }
+            }
+            if (Existing == Command->RuntimeExtentCount) {
+              if (Existing == UINT_MAX)
+                return E_INVALIDARG;
+              if (Existing == Command->RuntimeExtents.size() &&
+                  !Command->RuntimeExtents.grow(Existing))
+                return E_OUTOFMEMORY;
+              Command->RuntimeExtents[Command->RuntimeExtentCount++] = Extent;
+            }
+          }
+          for (UINT K = 0; K < Count; ++K) {
             UINT Register = Requirement.Register + K;
             UINT64 Offset = UINT64{Range.Offset} + Register - Range.Register;
             if (Offset > std::numeric_limits<UINT>::max())
@@ -2844,6 +2896,10 @@ HRESULT prepareDispatch(CommandList *State,
             Binding.Namespace = Range.Namespace;
             Binding.Space = Range.Space;
             Binding.Register = Register;
+            Binding.Class = Requirement.Class;
+            Binding.Kind = Requirement.Kind;
+            Binding.StructuredStride = Requirement.StructuredStride;
+            Binding.RuntimeExtent = Runtime;
           }
         }
       }
@@ -2905,9 +2961,16 @@ HRESULT prepareDispatch(CommandList *State,
     std::sort(First, End,
               [&](const auto &A, const auto &B) { return Key(A) < Key(B); });
     auto Target = [](const RecordedBinding &Binding) {
-      return std::tuple{Binding.TableDescriptor, Binding.Address,
-                        Binding.ConstantOffset,  Binding.ConstantCount,
-                        Binding.IndirectAddress, Binding.IndirectOffset};
+      return std::tuple{Binding.TableDescriptor,
+                        Binding.Address,
+                        Binding.ConstantOffset,
+                        Binding.ConstantCount,
+                        Binding.IndirectAddress,
+                        Binding.IndirectOffset,
+                        Binding.Class,
+                        Binding.Kind,
+                        Binding.StructuredStride,
+                        Binding.RuntimeExtent};
     };
     for (UINT I = 1; I < Command->BindingCount; ++I)
       if (Key(First[I - 1]) == Key(First[I]) &&
@@ -3118,6 +3181,11 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   if (Command->BindingCount)
     std::copy_n(Command->Bindings.data(), Command->BindingCount,
                 Copy->Bindings.data());
+  if (!Copy->RuntimeExtents.allocate(Command->RuntimeExtentCount))
+    return E_OUTOFMEMORY;
+  if (Command->RuntimeExtentCount)
+    std::copy_n(Command->RuntimeExtents.data(), Command->RuntimeExtentCount,
+                Copy->RuntimeExtents.data());
   Copy->Queries = Command->Queries;
   if (Copy->Queries)
     ++Copy->Queries->References;
@@ -3757,10 +3825,17 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       if (!Heap || Heap->Owner != State->Owner)
         return E_INVALIDARG;
       Slot = descriptorTableSlot(Heap, Binding.TableDescriptor, 0);
-      if (!Slot || Slot->Namespace != Binding.Namespace)
+      if (!Slot ||
+          (!Binding.RuntimeExtent && Slot->Namespace != Binding.Namespace))
         return E_INVALIDARG;
     }
-    ++Counts[Slot && Slot->Namespace == 4 ? 2 : Slot && Slot->Image ? 1 : 0];
+    UINT Class = Binding.RuntimeExtent          ? Binding.Class
+                 : Slot && Slot->Namespace == 4 ? 2
+                 : Slot && Slot->Image          ? 1
+                                                : 0;
+    if (Class > 2)
+      return E_INVALIDARG;
+    ++Counts[Class];
   }
   for (auto Count : Counts)
     if (Count > std::numeric_limits<UINT>::max())
@@ -3772,6 +3847,9 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       !Prepared.ImageLayouts.allocate(Counts[1]) ||
       !Prepared.Samplers.allocate(Counts[2]))
     return E_OUTOFMEMORY;
+  for (UINT Class = 0; Class != 3; ++Class)
+    if (!Prepared.DescriptorErrors[Class].allocate(Counts[Class]))
+      return E_OUTOFMEMORY;
   Prepared.Dispatch.Buffers = Prepared.Buffers.data();
   Prepared.Dispatch.Images = Prepared.Images.data();
   Prepared.Dispatch.Samplers = Prepared.Samplers.data();
@@ -3783,6 +3861,13 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       DispatchBindings::validateExecutionState;
   Prepared.Dispatch.ExecutionStateContext = &Prepared;
   Prepared.Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+  Prepared.Dispatch.RuntimeExtentCount = Command->RuntimeExtentCount;
+  Prepared.Dispatch.RuntimeExtents = Command->RuntimeExtents.data();
+  if (Command->RuntimeExtentCount) {
+    Prepared.Dispatch.ValidateDescriptorBinding =
+        DispatchBindings::validateDescriptorBinding;
+    Prepared.Dispatch.DescriptorBindingContext = &Prepared;
+  }
   Prepared.Dispatch.ValidateBufferAccess =
       DispatchBindings::validateBufferAccess;
   Prepared.Dispatch.BufferAccessContext = &Prepared;
@@ -3792,16 +3877,43 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
     auto *Slot = Slots[J];
-    if (Slot && Slot->Namespace == 4) {
-      auto &Sampler = Prepared.Samplers[Prepared.Dispatch.SamplerCount++];
-      Sampler = Slot->Sampler;
+    UINT Class = Binding.RuntimeExtent          ? Binding.Class
+                 : Slot && Slot->Namespace == 4 ? 2
+                 : Slot && Slot->Image          ? 1
+                                                : 0;
+    bool Valid = !Binding.RuntimeExtent ||
+                 (Slot && Slot->Namespace == Binding.Namespace &&
+                  Class == (Slot->Namespace == 4 ? 2u
+                            : Slot->Image        ? 1u
+                                                 : 0u));
+    if (Valid && Binding.RuntimeExtent && Class == 0) {
+      UINT Kind = Slot->Format != DXGI_FORMAT_UNKNOWN ? 2
+                  : Slot->Stride                      ? 1
+                                                      : 0;
+      Valid = Kind == Binding.Kind &&
+              (Kind != 1 || Slot->Stride == Binding.StructuredStride);
+    }
+    if (Class == 2) {
+      UINT Index = Prepared.Dispatch.SamplerCount++;
+      auto &Sampler = Prepared.Samplers[Index];
+      if (Valid)
+        Sampler = Slot->Sampler;
+      else
+        Prepared.DescriptorErrors[2][Index] = E_INVALIDARG;
       Sampler.Space = Binding.Space;
       Sampler.Register = Binding.Register;
       continue;
     }
-    if (Slot && Slot->Image) {
+    if (Class == 1) {
       UINT Index = Prepared.Dispatch.ImageCount++;
       auto &Image = Prepared.Images[Index];
+      Image.Namespace = Binding.Namespace;
+      Image.Space = Binding.Space;
+      Image.Register = Binding.Register;
+      if (!Valid) {
+        Prepared.DescriptorErrors[1][Index] = E_INVALIDARG;
+        continue;
+      }
       Prepared.ImageResources[Index] = Slot->Namespace == 2
                                            ? Slot->UAVImageView.hDrvResource
                                            : Slot->ImageView.hDrvResource;
@@ -3826,6 +3938,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
     Buffer.Namespace = Binding.Namespace;
     Buffer.Space = Binding.Space;
     Buffer.Register = Binding.Register;
+    if (!Valid) {
+      Prepared.DescriptorErrors[0][BufferIndex] = E_INVALIDARG;
+      continue;
+    }
     if (Binding.ConstantCount) {
       Span.InlineConstants = true;
       Buffer.Data = Prepared.RootConstants.data() + Binding.ConstantOffset;

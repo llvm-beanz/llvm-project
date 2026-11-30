@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Owned WARP runtime heap extents, not CTS
+
+Bridge17 connects live owned unbounded extents and accessed-descriptor
+classification, retaining artifact20 and the stock WARP KMD ABI.
+Original-DXIL mixed heaps, dormant invalid slots, active class/kind denial,
+zero extents, real UAV output, partial completion and allocation guards pass.
+Root28/28, compiler12/12, full FeMe4462 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass, with confirmed
+FeMe ICD. Profile97 retains binding tier1/product FL null and default Vulkan
+behavior. Non-null runtime image inputs, broader volatility, public higher-tier
+acceptance and W2 remain open; no CTS run or advertisement change is claimed.
+
 ## Executed-descriptor validation prerequisite, not CTS
 
 Artifact20 adds optional active-lane cooperative compute descriptor validation,
