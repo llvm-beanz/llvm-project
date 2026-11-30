@@ -141770,3 +141770,12 @@ The detailed report and follow-up breakdown are in
 feme/docs/VulkanCTSReport.md and feme/docs/Roadmap.md. Baseline, final
 reports, debugger evidence and validation logs are retained under
 /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/.
+
+# Rebase conflict resolution
+
+Completed the existing cbieneman/feme rebase onto af767259154e, preserving
+both the upstream WARP documentation/history and the CTS repair updates.
+Kept the expanded Windows CRLF guidance alongside the clang-format guidance.
+Range-diff verifies all 11 original commits were replayed; only documentation
+conflict resolutions differ. No unmerged entries or rebase metadata remain.
+Runtime tests were not rerun for these documentation-only resolutions.
