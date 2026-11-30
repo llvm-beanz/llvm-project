@@ -141779,3 +141779,26 @@ Kept the expanded Windows CRLF guidance alongside the clang-format guidance.
 Range-diff verifies all 11 original commits were replayed; only documentation
 conflict resolutions differ. No unmerged entries or rebase metadata remain.
 Runtime tests were not rerun for these documentation-only resolutions.
+
+# WARP W2 acceptance reconciliation
+
+The WARP roadmap still identifies W2 as in progress. I checked its detailed
+implementation log, design and current native resource/barrier code before
+deciding whether the milestone could be closed. Split transitions already
+validate matching begin/end state and subresources, while owned resource and
+query controls cover only selected formats, classes and queue combinations.
+The existing evidence is not sufficient to strike through W2: public
+root/descriptor volatility, remaining image/resource formats and residency,
+complete state/queue/removal contracts and indirect signatures remain open.
+
+I updated the roadmap's status and added explicit W2(a)-W2(d) acceptance gates
+without changing capability claims or device behavior. I also reconciled two
+outdated 25-format summary counts with the existing 26-format detailed status.
+This is documentation progress, not an implementation or conformance claim;
+there are no new runtime tests to report.
+
+Next steps: choose a single gate from the new table, implement its public
+admission and owned runtime behavior with independent reference/scalar and
+rejection controls, then run focused Windows probes and the assertions-enabled,
+cached, PCH-disabled `check-feme` target. Repeat for the other gates before
+marking W2 complete or broadening advertised capabilities.
