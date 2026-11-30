@@ -141032,3 +141032,53 @@ resources/heap lifetimes. Rebuild main then package at this notes HEAD and
 verify exact revision/matching hashes and compiler/native controls before
 continuing. Broader W2/root/image/state/removal acceptance and the isolated
 stock maximum-stride reference defect remain open.
+
+# W2 count-sized native root table ranges
+
+Committed942872ff7fdf separates the number of descriptor table rows from the
+normative64 root parameter/DWORD limits and existing static-sampler budget.
+Native validation, public serialization conversion, retained roots and
+command-list root snapshots now use fallible count-sized storage. Checked
+uint32 accumulation precedes allocation, and the combined validation identity
+storage includes table rows, root parameters and static samplers independently.
+Root creation allocates before publishing caller private state; changing a
+command-list root stages and deep-copies its rows before replacing identity/
+metadata or clearing bindings. Failure preserves prior recording root state.
+The existing64KiB serialized-root guard and protocol/memory limits remain.
+Private bridge16/artifact19 and the unmodified stock WARP KMD ABI do not change.
+
+The native901-binding finite control additionally has an81-range table plus
+three other tables, totaling84 ranges but only four root DWORDs. Caller range
+mutation after root creation does not alter retained root metadata. Destroying
+the source root immediately after binding it and before dispatch recording
+proves independent command-list range ownership. Deep submission copies still
+execute after source-pool reset and balance queue/context/fence teardown.
+Late overlap beyond the old64-row boundary and combined range-count overflow
+reject size/creation with every private output byte unchanged.
+Dormant extra root ranges do not cause unrelated heap descriptor resolution.
+The fixture remains native all-null execution, not higher-tier public or
+non-null application-resource acceptance.
+
+Focused root/image controls2/2 passed in18.04s, all compiler12/12 in50.57s,
+full assertions-enabled FeMe4458 passed/15 skipped/10 unsupported in210.98s,
+callbacks65/65 in10.79s and full native/reference/coexistence5129/5129 in
+303.08s passed. Both broad phases confirmed FeMe CPU Vulkan Device/vendor
+0x10000. The initial standalone MSVC /WX build detected a newly shadowed
+validation local; renaming it fixes the build without behavior changes.
+Compiler/native controls then passed with no new warning suppression.
+Changed-line LLVM formatting/whitespace checks pass. Profile95 audits5093
+unique registered OS gates/5129 registrations and retains placement/residency
+callbacks; the independent native range budget is null, root parameters64.
+Binding tier1, product FL null and Vulkan advertisements remain unchanged.
+No vendor implementation copying, system-state/driver change or push occurred.
+
+Next finish live owned unbounded extents and the accessed-descriptor contract:
+derive actual capacities from heap/table/range geometry, retain class/identity
+metadata and active-lane validation, preserve volatile execution-time lookup,
+and reject invalid accessed mixed/uninitialized slots explicitly without
+rejecting legal dormant slots or substituting silent nulls. Preserve heap/
+resource/pipeline lifetimes. Full root validation/volatility, remaining image/
+sampling/state/removal acceptance, W2 and CTS remain open; stock maximum-stride
+reference failure remains isolated/blocked. Rebuild main before package at
+this notes HEAD and verify exact revision/hashes and compiler/native controls
+before the next slice.
