@@ -338,16 +338,26 @@ femeRTValidateBufferAccess(FemeRTLoaded Desc, uint64_t Offset, uint64_t Size,
 // kind must match `ExpectedKind` (which is never `ResourceKind::None == 0`,
 // so this also implements "ignored when `Kind == None`" -- an all-zero
 // descriptor never matches), and the access must either fit
-// (`Offset + AccessSize <= SizeInBytes`, see "Bounds checking") or the
+// (`Offset <= SizeInBytes - AccessSize`, see "Bounds checking") or the
 // descriptor must carry `FEME_DESCRIPTOR_TRUSTED == 1 << 3` (see
 // "Per-descriptor control").
 __attribute__((always_inline)) static _Bool
 femeRTCheckAccess(uint32_t Kind, uint32_t ExpectedKind, uint64_t Size,
                   uint32_t Flags, uint64_t Offset, uint64_t AccessSize) {
   _Bool KindOK = Kind == ExpectedKind;
-  _Bool RangeOK = (Offset + AccessSize) <= Size;
+  _Bool RangeOK = AccessSize <= Size && Offset <= Size - AccessSize;
   _Bool Trusted = (Flags & 8u) != 0;
   return KindOK && (RangeOK || Trusted);
+}
+
+__attribute__((always_inline)) static _Bool
+femeRTCheckTypedAccess(FemeRTLoaded Desc, uint64_t ElementIndex,
+                       uint64_t ElemSize) {
+  // Check in elements so a wrapped byte offset cannot alias a valid texel.
+  return ElemSize != 0 &&
+         femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1,
+                           Desc.SizeInBytes / ElemSize, Desc.Flags,
+                           ElementIndex, 1);
 }
 
 // Unpacks a `R8G8B8A8_UNORM` value (four normalized `[0, 255]` bytes,
@@ -706,9 +716,7 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuResourceLoadTypedV4F32(
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0))) {
     FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -750,9 +758,7 @@ femeCpuResourceStoreTypedV4F32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -1042,9 +1048,7 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuResourceLoadTypedV4I32(
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0))) {
     FemeRTv4i32 Zero = {0, 0, 0, 0};
@@ -1075,9 +1079,7 @@ femeCpuResourceStoreTypedV4I32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -3656,10 +3658,7 @@ __attribute__((always_inline)) float femeCpuResourceLoadTypedF32(
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
   uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      ElemSize != 0 &&
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return 0.0f;
@@ -3686,10 +3685,7 @@ femeCpuResourceStoreTypedF32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
   uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      ElemSize != 0 &&
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -3717,10 +3713,7 @@ __attribute__((always_inline)) int32_t femeCpuResourceLoadTypedI32(
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
   uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      ElemSize != 0 &&
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return 0;
@@ -3745,10 +3738,7 @@ femeCpuResourceStoreTypedI32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   FemeRTLoaded Desc = femeRTLoadDescriptor(Heap, HeapCount, DescriptorIndex);
   uint64_t ElemSize = femeRTImageFormatElementSize(Desc.Format);
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      ElemSize != 0 &&
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -3788,9 +3778,7 @@ __attribute__((always_inline)) FemeRTv2f32 femeCpuResourceLoadTypedV2F32(
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return (FemeRTv2f32){0.0f, 0.0f};
@@ -3822,9 +3810,7 @@ femeCpuResourceStoreTypedV2F32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -3852,9 +3838,7 @@ __attribute__((always_inline)) FemeRTv2i32 femeCpuResourceLoadTypedV2I32(
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   if (!(AccessOK && Mask &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
     return (FemeRTv2i32){0, 0};
@@ -3881,9 +3865,7 @@ femeCpuResourceStoreTypedV2I32(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   if (ElemSize == 0)
     ElemSize = 16;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && Mask && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))
@@ -3915,9 +3897,7 @@ femeRTAtomicResourceAddress(const FemeRTDescriptor *Heap, uint32_t HeapCount,
   if (ElemSize != sizeof(int32_t))
     return (int32_t *)0;
   uint64_t ByteOffset = ElementIndex * ElemSize;
-  _Bool AccessOK =
-      femeRTCheckAccess(Desc.Kind, /*ResourceKind::Typed=*/1, Desc.SizeInBytes,
-                        Desc.Flags, ByteOffset, ElemSize);
+  _Bool AccessOK = femeRTCheckTypedAccess(Desc, ElementIndex, ElemSize);
   _Bool IsUAV = (Desc.Flags & 1u) != 0; // FEME_DESCRIPTOR_UAV.
   if (!(AccessOK && IsUAV &&
         femeRTValidateBufferAccess(Desc, ByteOffset, ElemSize, 0)))

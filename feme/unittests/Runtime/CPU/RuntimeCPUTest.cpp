@@ -24,6 +24,7 @@
 
 #include "feme/Target/CPU/RuntimeABI.h"
 
+#include "llvm/ADT/Twine.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
@@ -1561,6 +1562,179 @@ TEST_F(RuntimeCPUTest, TrustedFlagSkipsOffsetCheck) {
   Load(Heap, 1, 0, 0, true, Result);
   EXPECT_FLOAT_EQ(Result[0], 1.0f);
   EXPECT_FLOAT_EQ(Result[1], 2.0f);
+}
+
+TEST_F(RuntimeCPUTest, BufferWrappedScalarAccesses) {
+  auto *RawLoad =
+      addLoadWrapper("wrapped_raw_load", "feme.cpu.resource.load.raw.i32");
+  auto *RawStore =
+      addStoreWrapper("wrapped_raw_store", "feme.cpu.resource.store.raw.i32",
+                      Type::getInt32Ty(Ctx));
+  auto *TypedLoad =
+      addLoadWrapper("wrapped_typed_load", "feme.cpu.resource.load.typed.i32");
+  auto *TypedStore = addStoreWrapper("wrapped_typed_store",
+                                     "feme.cpu.resource.store.typed.i32",
+                                     Type::getInt32Ty(Ctx));
+  auto *RawAtomic =
+      getRuntimeFunction(*M, "feme.cpu.resource.atomic.add.raw.i32");
+  auto *TypedAtomic =
+      getRuntimeFunction(*M, "feme.cpu.resource.atomic.add.typed.i32");
+  ASSERT_TRUE(RawAtomic);
+  ASSERT_TRUE(TypedAtomic);
+  keepForJIT(RawAtomic);
+  keepForJIT(TypedAtomic);
+  LoadFn Loads[]{resolve<LoadFn>(RawLoad), resolve<LoadFn>(TypedLoad)};
+  StoreFn Stores[]{resolve<StoreFn>(RawStore), resolve<StoreFn>(TypedStore)};
+  using AtomicFn =
+      int32_t (*)(void *, uint32_t, uint32_t, uint64_t, int32_t, bool);
+  AtomicFn Atomics[]{resolve<AtomicFn>(RawAtomic),
+                     resolve<AtomicFn>(TypedAtomic)};
+  unsigned Calls = 0;
+  FemeResourceAccessGuard Guard{
+      [](void *Context, uint64_t, uint64_t, uint32_t) -> int32_t {
+        ++*static_cast<unsigned *>(Context);
+        return 0;
+      },
+      [](void *, int32_t) { ADD_FAILURE() << "unexpected access failure"; },
+      &Calls};
+  // Wrapping accesses stay inside this allocation even before the fix.
+  std::array<int32_t, 8> Before{91, 92, 93, 94, 11, 22, 33, 44};
+  auto Storage = Before;
+  FemeDescriptor Heap[1] = {};
+  Heap[0].Data = Storage.data() + 4;
+  Heap[0].SizeInBytes = 4 * sizeof(Storage[0]);
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  Heap[0].AccessGuard = &Guard;
+  for (auto Kind :
+       {ResourceKind::Raw, ResourceKind::Structured, ResourceKind::Typed}) {
+    bool Typed = Kind == ResourceKind::Typed;
+    Heap[0].Kind = static_cast<uint32_t>(Kind);
+    Heap[0].Stride = Kind == ResourceKind::Structured ? sizeof(int32_t) : 0;
+    Heap[0].Format =
+        Typed ? static_cast<uint32_t>(ResourceFormat::R32_UINT) : 0;
+    std::array<uint64_t, 4> Indices =
+        Typed ? std::array<uint64_t, 4>{uint64_t{1} << 62, UINT64_MAX,
+                                        UINT64_MAX / 4, 4}
+              : std::array<uint64_t, 4>{UINT64_MAX, UINT64_MAX - 3, 16, 13};
+    for (auto Index : Indices) {
+      Storage = Before;
+      Calls = 0;
+      int32_t Result = -1, Value = 99;
+      Loads[Typed](Heap, 1, 0, Index, true, &Result);
+      EXPECT_EQ(Result, 0);
+      Stores[Typed](Heap, 1, 0, Index, &Value, true);
+      if (Typed || Index % alignof(int32_t) == 0)
+        EXPECT_EQ(Atomics[Typed](Heap, 1, 0, Index, 7, true), 0);
+      EXPECT_EQ(Storage, Before);
+      EXPECT_EQ(Calls, 0u);
+    }
+    Storage = Before;
+    Calls = 0;
+    uint64_t Last = Typed ? 3 : 12;
+    int32_t Result = 0, Value = 99;
+    Loads[Typed](Heap, 1, 0, Last, true, &Result);
+    EXPECT_EQ(Result, 44);
+    Stores[Typed](Heap, 1, 0, Last, &Value, true);
+    EXPECT_EQ(Atomics[Typed](Heap, 1, 0, Last, 7, true), 99);
+    auto Expected = Before;
+    Expected.back() = 106;
+    EXPECT_EQ(Storage, Expected);
+    EXPECT_EQ(Calls, 3u);
+  }
+}
+
+TEST_F(RuntimeCPUTest, TypedBufferWrappedVectorAccesses) {
+  auto *LoadWrapper = addLoadWrapper("wrapped_vector_load",
+                                     "feme.cpu.resource.load.typed.v4i32");
+  auto *StoreWrapper = addStoreWrapper(
+      "wrapped_vector_store", "feme.cpu.resource.store.typed.v4i32",
+      FixedVectorType::get(Type::getInt32Ty(Ctx), 4));
+  LoadFn Load = resolve<LoadFn>(LoadWrapper);
+  StoreFn Store = resolve<StoreFn>(StoreWrapper);
+  std::array<int32_t, 8> Before{91, 92, 93, 94, 11, 22, 33, 44};
+  auto Storage = Before;
+  FemeDescriptor Heap[1] = {};
+  Heap[0].Data = Storage.data() + 4;
+  Heap[0].SizeInBytes = 4 * sizeof(Storage[0]);
+  Heap[0].Kind = static_cast<uint32_t>(ResourceKind::Typed);
+  Heap[0].Format = static_cast<uint32_t>(ResourceFormat::R32G32B32A32_UINT);
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  std::array<int32_t, 4> Value{5, 6, 7, 8}, Zero{};
+  for (auto Index : {uint64_t{1} << 60, UINT64_MAX, uint64_t{1}}) {
+    Storage = Before;
+    auto Result = Value;
+    Load(Heap, 1, 0, Index, true, Result.data());
+    EXPECT_EQ(Result, Zero);
+    Store(Heap, 1, 0, Index, Value.data(), true);
+    EXPECT_EQ(Storage, Before);
+  }
+}
+
+TEST_F(RuntimeCPUTest, TypedBufferWrappedFloatAndPackedAccesses) {
+  struct Access {
+    const char *Suffix;
+    ResourceFormat Format;
+    Type *ValueTy;
+    unsigned ElementSize;
+    unsigned Components;
+    uint32_t One;
+    Function *LoadWrapper = nullptr;
+    Function *StoreWrapper = nullptr;
+  } Accesses[] = {
+      {"f32", ResourceFormat::R32_FLOAT, Type::getFloatTy(Ctx), 4, 1,
+       0x3f800000},
+      {"v2f32", ResourceFormat::R32G32_FLOAT,
+       FixedVectorType::get(Type::getFloatTy(Ctx), 2), 8, 2, 0x3f800000},
+      {"v4f32", ResourceFormat::R32G32B32A32_FLOAT,
+       FixedVectorType::get(Type::getFloatTy(Ctx), 4), 16, 4, 0x3f800000},
+      {"v2i32", ResourceFormat::R32G32_UINT,
+       FixedVectorType::get(Type::getInt32Ty(Ctx), 2), 8, 2, 1},
+      {"i32", ResourceFormat::R8_UINT, Type::getInt32Ty(Ctx), 1, 1, 1},
+      {"i32", ResourceFormat::R16_UINT, Type::getInt32Ty(Ctx), 2, 1, 1}};
+  for (auto &Access : Accesses) {
+    Access.LoadWrapper = addLoadWrapper(
+        "wrapped_format_load",
+        (Twine("feme.cpu.resource.load.typed.") + Access.Suffix).str());
+    Access.StoreWrapper = addStoreWrapper(
+        "wrapped_format_store",
+        (Twine("feme.cpu.resource.store.typed.") + Access.Suffix).str(),
+        Access.ValueTy);
+  }
+  for (const auto &Access : Accesses) {
+    SCOPED_TRACE(Access.Suffix);
+    SCOPED_TRACE(Access.ElementSize);
+    LoadFn Load = resolve<LoadFn>(Access.LoadWrapper);
+    StoreFn Store = resolve<StoreFn>(Access.StoreWrapper);
+    std::array<uint32_t, 12> Before{};
+    std::fill_n(Before.begin(), 4, 0x91929394);
+    auto Storage = Before;
+    FemeDescriptor Heap[1] = {};
+    Heap[0].Data = Storage.data() + 4;
+    Heap[0].SizeInBytes = 2 * Access.ElementSize;
+    Heap[0].Kind = static_cast<uint32_t>(ResourceKind::Typed);
+    Heap[0].Format = static_cast<uint32_t>(Access.Format);
+    Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+    std::array<uint32_t, 4> Value{Access.One, Access.One, Access.One,
+                                  Access.One};
+    for (uint64_t Index :
+         {UINT64_MAX, UINT64_MAX / Access.ElementSize + 1, uint64_t{2}}) {
+      if (!Index)
+        continue;
+      std::array<uint32_t, 4> Result{};
+      std::fill_n(Result.begin(), Access.Components, 99);
+      Load(Heap, 1, 0, Index, true, Result.data());
+      EXPECT_EQ(Result, (std::array<uint32_t, 4>{}));
+      Store(Heap, 1, 0, Index, Value.data(), true);
+      EXPECT_EQ(Storage, Before);
+    }
+    Store(Heap, 1, 0, 1, Value.data(), true);
+    std::array<uint32_t, 4> Result{};
+    Load(Heap, 1, 0, 1, true, Result.data());
+    for (unsigned I = 0; I < Access.Components; ++I)
+      EXPECT_EQ(Result[I], Access.One);
+    EXPECT_TRUE(
+        std::equal(Storage.begin(), Storage.begin() + 4, Before.begin()));
+  }
 }
 
 TEST_F(RuntimeCPUTest, RawLoadStoreRoundTrip) {
