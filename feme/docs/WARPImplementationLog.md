@@ -840,6 +840,38 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Typed native descriptor component compatibility
+
+Bridge20 retains original typed buffer/image scalar class (float/normalized,
+uint, sint) through owned requirements and command/submission snapshots,
+including alias consistency. Finite/runtime table resolution compares live
+SRV/UAV view formats before metadata preparation. The shared native format
+classifier admits only supported typed formats; unknown/typeless formats do
+not default to float. Raw/structured kind/stride rules stay independent.
+Dormant component mismatches retain explicit errors without rejecting dispatch;
+active mismatches fail before reads, including otherwise valid null views.
+
+Original-DXIL `Buffer<uint>` runtime arrays now execute actual source/output
+allocations and valid live rebinding beside float image/sampler arrays and an
+independently raw sentinel. Signed-buffer and unsigned-image replacements fail
+after recording, while dormant counterparts remain legal. Eighteen raw,
+twenty structured, twenty typed, eighteen comparison and fourteen finite
+null/non-null output variants retain zero extents, partial failure, full64KiB
+allocation guards and balanced lifetimes. Root capture covers scalar classes
+through vector types and reachable helpers for typed buffers, textures and
+multisample texture metadata.
+
+Root tests **30/30** and the focused original-DXIL fixture pass (368.63s).
+Full assertions-enabled FeMe **4464** passed / **15** skipped /
+**10** unsupported in610.52s, strict MSVC callbacks **65/65** in12.10s and
+full native/reference/coexistence **5129/5129** in529.28s pass. Both broad
+phases confirm FeMe CPU Vulkan Device/vendor0x10000. Profile103 audits5093
+unique required OS gates/5129 registrations and preserves mandatory placement/
+residency callbacks. Changed-line LLVM formatting and staged whitespace pass.
+Artifact20, stock WARP KMD ABI, binding tier1, product FL null and Vulkan
+advertisements remain unchanged. Arrayness, plane/MSAA, complete format/
+sampling/root/volatility/public and broader W2 acceptance remain open.
+
 #### Accessed finite native table descriptor validation
 
 Finite owned table rows now use the retained shader heap class for class-

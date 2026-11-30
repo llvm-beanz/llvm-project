@@ -1812,6 +1812,7 @@ struct RecordedBinding {
   UINT StructuredStride = 0;
   UINT ImageKind = 0;
   UINT SamplerMode = UINT_MAX;
+  UINT ComponentType = 0;
   bool RuntimeExtent = false;
 };
 
@@ -2922,6 +2923,7 @@ HRESULT prepareDispatch(CommandList *State,
             Binding.StructuredStride = Requirement.StructuredStride;
             Binding.ImageKind = Requirement.ImageKind;
             Binding.SamplerMode = Requirement.SamplerMode;
+            Binding.ComponentType = Requirement.ComponentType;
             Binding.RuntimeExtent = Runtime;
           }
         }
@@ -2995,6 +2997,7 @@ HRESULT prepareDispatch(CommandList *State,
                         Binding.StructuredStride,
                         Binding.ImageKind,
                         Binding.SamplerMode,
+                        Binding.ComponentType,
                         Binding.RuntimeExtent};
     };
     for (UINT I = 1; I < Command->BindingCount; ++I)
@@ -3917,13 +3920,22 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                   : Slot->Stride                      ? 1
                                                       : 0;
       Valid = Kind == Binding.Kind &&
-              (Kind != 1 || Slot->Stride == Binding.StructuredStride);
+              (Kind != 1 || Slot->Stride == Binding.StructuredStride) &&
+              (Kind != 2 ||
+               (Binding.ComponentType != 0 &&
+                Binding.ComponentType ==
+                    feme::probe::warpFormatComponentType(Slot->Format)));
     }
     if (Valid && Binding.TableDescriptor && Class == 1)
       Valid = imageKindMatches(Binding.ImageKind,
                                Slot->Namespace == 2
                                    ? Slot->UAVImageView.ResourceDimension
-                                   : Slot->ImageView.ResourceDimension);
+                                   : Slot->ImageView.ResourceDimension) &&
+              Binding.ComponentType != 0 &&
+              Binding.ComponentType == feme::probe::warpFormatComponentType(
+                                           Slot->Namespace == 2
+                                               ? Slot->UAVImageView.Format
+                                               : Slot->ImageView.Format);
     if (Valid && Binding.TableDescriptor && Class == 2)
       Valid = Binding.SamplerMode <= 1 &&
               Binding.SamplerMode ==

@@ -209,6 +209,33 @@ bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
          Family == warpTextureFormatFamily(Destination);
 }
 
+UINT warpFormatComponentType(DXGI_FORMAT Format) {
+  switch (Format) {
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+    return 2;
+  case DXGI_FORMAT_R8_SINT:
+  case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+  case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_R16G16_SINT:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+  case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+    return 3;
+  default:
+    return warpTextureViewFormatCompatible(Format, Format) ? 1 : 0;
+  }
+}
+
 namespace {
 constexpr UINT32 BufferAlignment = 64 * 1024;
 std::atomic<UINT> AppCreated{0}, AppDestroyed{0}, AppMaps{0}, AppUnmaps{0};

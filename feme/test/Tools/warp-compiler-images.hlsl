@@ -13,6 +13,8 @@
 // RUN: feme-warp-compiler-test %t.runtime.dxil --dxil-runtime-extents | FileCheck %s --check-prefix=RUNTIME
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DSTRUCTURED_RUNTIME=1 -Fo %t.structured.dxil %s
 // RUN: feme-warp-compiler-test %t.structured.dxil --dxil-structured-runtime-extents | FileCheck %s --check-prefix=STRUCTURED
+// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DTYPED_RUNTIME=1 -Fo %t.typed.dxil %s
+// RUN: feme-warp-compiler-test %t.typed.dxil --dxil-typed-runtime-extents | FileCheck %s --check-prefix=TYPED
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DCOMPARISON_RUNTIME=1 -Fo %t.comparison.dxil %s
 // RUN: feme-warp-compiler-test %t.comparison.dxil --dxil-comparison-runtime-extents | FileCheck %s --check-prefix=COMPARISON
 
@@ -20,6 +22,8 @@
 #ifdef RUNTIME_EXTENTS
 #ifdef STRUCTURED_RUNTIME
 StructuredBuffer<uint3> wideBuffers[] : register(t0, space8);
+#elif defined(TYPED_RUNTIME)
+Buffer<uint> wideBuffers[] : register(t0, space8);
 #else
 ByteAddressBuffer wideBuffers[] : register(t0, space8);
 #endif
@@ -92,4 +96,5 @@ void main(uint3 id : SV_DispatchThreadID) {
 // WIDE: count-sized native buffer/image/sampler bindings PASS
 // RUNTIME: explicit native runtime buffer/image/sampler extents PASS
 // STRUCTURED: owned runtime structured buffer stride validation PASS
+// TYPED: owned runtime typed buffer component validation PASS
 // COMPARISON: owned runtime sampler comparison mode validation PASS

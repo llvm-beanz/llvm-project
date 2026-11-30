@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v102
+implementation log and v103
 inventory.
 
-The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
+The current private compiler boundary is bridge 20/artifact ABI 20. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2132,6 +2132,21 @@ include dormant mixed/uninitialized/wrong-dimension/wrong-mode slots.
 Twelve finite null/non-null output variants verify real inputs, live rebinding,
 active class/kind/dimension/mode denial, full allocation guards and balanced
 lifetime. This does not imply complete finite type or volatility acceptance.
+Bridge20 retains original typed buffer/image scalar class (float/normalized,
+uint or sint) through requirements and native command/submission snapshots.
+Finite and runtime table slots compare the live SRV/UAV view format against
+that class before metadata preparation. The native classifier reuses supported
+texture-view format admission, rejecting unknown/typeless formats rather than
+defaulting them to float. Raw/structured buffers keep independent kind/stride
+rules. Dormant component mismatches retain errors without rejecting dispatch;
+active mismatches fail before reads, including otherwise valid null views.
+Original-DXIL `Buffer<uint>` runtime arrays execute actual allocation inputs,
+live rebinding, an independent raw sentinel, zero extents, partial failure and
+full input/output allocation guards. Signed-buffer and unsigned-image live
+replacements exercise component errors independently of kind/dimension errors.
+This does not establish arrayness, plane/MSAA, complete format/sampling,
+volatility or public higher-tier acceptance. CPU artifact20, stock WARP KMD,
+binding tier1 and default Vulkan behavior remain unchanged.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

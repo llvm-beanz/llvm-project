@@ -1704,27 +1704,32 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured, bool Comparison,
+                                       UINT BufferKind, bool Comparison,
                                        bool RuntimeExtents);
 
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured, bool Comparison,
+                                      UINT BufferKind, bool Comparison,
                                       bool RuntimeExtents) {
   bool Valid = true;
-  UINT Variants = 9;
+  bool Structured = BufferKind == 1;
+  UINT Variants = 11;
   UINT WordStride = Structured ? 3 : 1;
   for (UINT Case = 0; Case != 2 * Variants; ++Case) {
     bool Inputs = Case >= Variants;
     UINT Variant = Case % Variants;
     if (Variant == 7 && !Structured)
       continue;
+    if (Variant == 10 && BufferKind != 2)
+      continue;
     if (!RuntimeExtents && (Variant == 2 || Variant == 5))
       continue;
-    UINT Class = Variant < 4    ? Variant
-                 : Variant == 6 ? 5
-                 : Variant == 7 ? 4
-                 : Variant == 8 ? 6
-                                : UINT_MAX;
+    UINT Class = Variant < 4     ? Variant
+                 : Variant == 6  ? 5
+                 : Variant == 7  ? 4
+                 : Variant == 8  ? 6
+                 : Variant == 9  ? 7
+                 : Variant == 10 ? 8
+                                 : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;
     F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
@@ -1783,7 +1788,7 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
     Valid &= testWarpCompilerRuntimeOutputDDIs(
         Tokens, F.State, F.Resource, Class, Variant == 5,
         Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
-        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured, Comparison,
+        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, BufferKind, Comparison,
         RuntimeExtents);
     UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
     for (UINT I = 0; I != Count; ++I) {

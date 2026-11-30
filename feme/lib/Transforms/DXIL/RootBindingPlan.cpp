@@ -439,6 +439,15 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
       Requirement.Register = Values[1];
       Requirement.Count = Values[2];
       Requirement.HeapClass = HeapClass;
+      if (isa<llvm::dxil::TypedBufferExtType, llvm::dxil::TextureExtType,
+              llvm::dxil::MSTextureExtType>(Ty)) {
+        Type *Scalar = Ty->getTypeParameter(0)->getScalarType();
+        if (!Scalar->isFloatingPointTy() && !Scalar->isIntegerTy())
+          return invalid("unsupported typed shader binding component");
+        Requirement.ComponentType = Scalar->isFloatingPointTy() ? 1
+                                    : Ty->getIntParameter(2)    ? 3
+                                                                : 2;
+      }
       if (auto *Texture = dyn_cast<llvm::dxil::TextureExtType>(Ty))
         Requirement.ImageKind = uint32_t(Texture->getDimension());
       else if (auto *Texture = dyn_cast<llvm::dxil::MSTextureExtType>(Ty))

@@ -22,6 +22,8 @@ namespace probe {
 
 /// Byte geometry of the mapped Windows typed-buffer formats.
 UINT warpFormatElementSize(DXGI_FORMAT Format);
+/// Typed components: 1 float/normalized, 2 uint, 3 sint; zero if unsupported.
+UINT warpFormatComponentType(DXGI_FORMAT Format);
 /// Bytes per texel or compressed block of a mapped Windows texture format.
 UINT warpTextureElementSize(DXGI_FORMAT Format);
 /// Square block extent; one for uncompressed or unknown formats.

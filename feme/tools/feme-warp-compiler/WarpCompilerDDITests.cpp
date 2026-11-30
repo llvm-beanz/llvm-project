@@ -22,7 +22,7 @@
 
 bool testWarpHeapRangeBounds();
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured, bool Comparison,
+                                      UINT BufferKind, bool Comparison,
                                       bool RuntimeExtents);
 extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
@@ -673,7 +673,8 @@ static bool testWideBindingCommands(
     D3D12DDI_HROOTSIGNATURE Root, D3D12DDI_HPIPELINESTATE Pipeline,
     bool RuntimeExtents, bool DestroyRoot, UINT InvalidClass,
     D3D12DDI_HRESOURCE OutputResource, D3D12DDI_HRESOURCE BufferInput,
-    D3D12DDI_HRESOURCE ImageInput, bool Structured, bool Comparison) {
+    D3D12DDI_HRESOURCE ImageInput, UINT BufferKind, bool Comparison) {
+  bool Structured = BufferKind == 1;
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -699,11 +700,13 @@ static bool testWideBindingCommands(
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Buffer{};
   Buffer.hDrvResource = BufferInput;
   Buffer.ResourceDimension = D3D12DDI_RD_BUFFER;
-  Buffer.Format = Structured ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_R32_TYPELESS;
+  Buffer.Format = Structured        ? DXGI_FORMAT_UNKNOWN
+                  : BufferKind == 2 ? DXGI_FORMAT_R32_UINT
+                                    : DXGI_FORMAT_R32_TYPELESS;
   Buffer.Shader4ComponentMapping = D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
   Buffer.Buffer.NumElements = Structured ? 2 : 1;
   Buffer.Buffer.StructureByteStride = Structured ? 12 : 0;
-  if (!Structured)
+  if (BufferKind == 0)
     Buffer.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
   D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 Image{};
   Image.hDrvResource = ImageInput;
@@ -732,6 +735,19 @@ static bool testWideBindingCommands(
   Core.pfnCreateShaderResourceView(Device, &Image, {CPU.ptr + 17 * Stride});
   Core.pfnCreateShaderResourceView(Device, &Buffer,
                                    {CPU.ptr + (300 + 19) * Stride});
+  auto WrongComponentImage = Image;
+  WrongComponentImage.hDrvResource = {};
+  WrongComponentImage.Format = DXGI_FORMAT_R32_UINT;
+  WrongComponentImage.Tex2D.MostDetailedMip = 0;
+  Core.pfnCreateShaderResourceView(Device, &WrongComponentImage,
+                                   {CPU.ptr + (300 + 20) * Stride});
+  auto WrongComponentBuffer = Buffer;
+  WrongComponentBuffer.Format = DXGI_FORMAT_R32_SINT;
+  WrongComponentBuffer.Buffer.Flags = {};
+  WrongComponentBuffer.Buffer.StructureByteStride = 0;
+  if (BufferKind == 2)
+    Core.pfnCreateShaderResourceView(Device, &WrongComponentBuffer,
+                                     {CPU.ptr + 20 * Stride});
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 Output{};
   Output.ResourceDimension = D3D12DDI_RD_BUFFER;
   Output.hDrvResource = OutputResource;
@@ -875,8 +891,11 @@ static bool testWideBindingCommands(
                                      {CPU.ptr + (300 + 258) * Stride});
   if (InvalidClass == 3) {
     auto Typed = Buffer;
-    Typed.Format = DXGI_FORMAT_R32_UINT;
+    Typed.Format =
+        BufferKind == 2 ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R32_UINT;
     Typed.Buffer.Flags = {};
+    if (BufferKind == 2)
+      Typed.Buffer.Flags = D3D12DDI_BUFFER_SRV_FLAG_RAW;
     Typed.Buffer.StructureByteStride = 0;
     Core.pfnCreateShaderResourceView(Device, &Typed, {CPU.ptr + 258 * Stride});
   }
@@ -898,6 +917,16 @@ static bool testWideBindingCommands(
     Core.pfnCreateSampler(Device, &WrongSamplerArgs,
                           {SamplerCPU.ptr + 258 * SamplerStride});
     CheckError("live sampler comparison mode update");
+  }
+  if (InvalidClass == 7) {
+    Core.pfnCreateShaderResourceView(Device, &WrongComponentImage,
+                                     {CPU.ptr + (300 + 258) * Stride});
+    CheckError("live image component update");
+  }
+  if (InvalidClass == 8) {
+    Core.pfnCreateShaderResourceView(Device, &WrongComponentBuffer,
+                                     {CPU.ptr + 258 * Stride});
+    CheckError("live buffer component update");
   }
   Lists.pfnCloseCommandList(List);
   CheckError("close");
@@ -950,7 +979,7 @@ static bool testWarpCompilerRootDDIs(
     feme::probe::WarpDeviceState *ExternalOwner = nullptr,
     D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false,
     D3D12DDI_HRESOURCE BufferInput = {}, D3D12DDI_HRESOURCE ImageInput = {},
-    bool Structured = false, bool Comparison = false) {
+    UINT BufferKind = 0, bool Comparison = false) {
   feme::probe::WarpDeviceState LocalOwner;
   auto &Owner = ExternalOwner ? *ExternalOwner : LocalOwner;
   struct RestoreCallbacks {
@@ -1110,7 +1139,7 @@ static bool testWarpCompilerRootDDIs(
     Good = testWideBindingCommands(
         Device, Core, Root, Pipeline, RangeCount == UINT_MAX,
         ManyRanges || ExternalOwner, InvalidClass, OutputResource, BufferInput,
-        ImageInput, Structured, Comparison);
+        ImageInput, BufferKind, Comparison);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
@@ -1156,17 +1185,17 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
 }
 
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     bool RuntimeExtents, bool Structured,
+                                     bool RuntimeExtents, UINT BufferKind,
                                      bool Comparison) {
   NextFence = LiveFences = LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
   bool Good = testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
                                        true, false, UINT_MAX, nullptr, {},
-                                       false, {}, {}, Structured, Comparison);
+                                       false, {}, {}, BufferKind, Comparison);
   if (RuntimeExtents)
-    for (UINT Class = 0; Class != 7; ++Class) {
-      if (Class == 4 && !Structured)
+    for (UINT Class = 0; Class != 9; ++Class) {
+      if ((Class == 4 && BufferKind != 1) || (Class == 8 && BufferKind != 2))
         continue;
       if (LiveFences || LiveContexts)
         return false;
@@ -1174,12 +1203,12 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
       for (auto &Value : FenceValues)
         Value = 0;
       Good &= testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, Class,
-                                       nullptr, {}, false, {}, {}, Structured,
+                                       nullptr, {}, false, {}, {}, BufferKind,
                                        Comparison);
     }
   else
     Good &= testWarpCompilerRootDDIs(Tokens, 300, true, true);
-  return Good && testWarpHeapRuntimeBindingOutput(Tokens, Structured,
+  return Good && testWarpHeapRuntimeBindingOutput(Tokens, BufferKind,
                                                   Comparison, RuntimeExtents);
 }
 
@@ -1189,7 +1218,7 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured, bool Comparison,
+                                       UINT BufferKind, bool Comparison,
                                        bool RuntimeExtents) {
   if (LiveFences || LiveContexts)
     return false;
@@ -1200,7 +1229,7 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
   return testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300, true,
                                   false, InvalidClass, &Owner, Output,
                                   EmptySentinel, BufferInput, ImageInput,
-                                  Structured, Comparison);
+                                  BufferKind, Comparison);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

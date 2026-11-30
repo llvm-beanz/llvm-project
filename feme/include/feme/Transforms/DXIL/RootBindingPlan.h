@@ -59,6 +59,8 @@ struct ShaderBindingRequirement {
   uint32_t BufferKind = UINT32_MAX;
   /// Original DXIL texture resource kind; zero for other resources.
   uint32_t ImageKind = 0;
+  /// Typed components: 0 unspecified, 1 float/normalized, 2 uint, 3 sint.
+  uint32_t ComponentType = 0;
 };
 
 using ShaderBindingRequirements =

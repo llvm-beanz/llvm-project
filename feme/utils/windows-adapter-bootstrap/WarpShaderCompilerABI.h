@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 19;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 20;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -63,6 +63,8 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t ImageKind = 0;
   /// Shader sampler mode: 0 ordinary, 1 comparison; UINT32_MAX otherwise.
   std::uint32_t SamplerMode = UINT32_MAX;
+  /// Typed components: 0 unspecified, 1 float/normalized, 2 uint, 3 sint.
+  std::uint32_t ComponentType = 0;
 };
 
 /// Actual dense extent of one unbounded shader declaration, not a heap size

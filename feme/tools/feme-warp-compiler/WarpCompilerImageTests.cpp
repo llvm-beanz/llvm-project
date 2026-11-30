@@ -147,8 +147,10 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
       if ((Requirement.Namespace == 4 &&
            (Requirement.Class != 2 || Requirement.SamplerMode != 0)) ||
           (Requirement.Space == 7 && Requirement.Namespace == 1 &&
-           (Requirement.Class != 1 || Requirement.ImageKind != 2)) ||
-          (Requirement.Class == 0 && Requirement.Kind != 0)) {
+           (Requirement.Class != 1 || Requirement.ImageKind != 2 ||
+            Requirement.ComponentType != 1)) ||
+          (Requirement.Class == 0 &&
+           (Requirement.Kind != 0 || Requirement.ComponentType != 0))) {
         FeMeWarpDestroyComputePipeline(Pipeline);
         return false;
       }

@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Typed WARP descriptor component compatibility, not CTS
+
+Profile103/bridge20 validates accessed finite/runtime typed buffer and image
+view component classes, preserving dormant mismatches. Original-DXIL typed
+runtime arrays, signed-buffer/unsigned-image replacement denial, real inputs,
+live rebinding and full allocation guards pass. Root30/30, full FeMe4464
+(15 skipped,10 unsupported), callbacks65/65 and native/reference/coexistence
+5129/5129 pass with confirmed FeMe ICD. Artifact20, stock WARP KMD, binding
+tier1, product FL null and Vulkan advertisements remain unchanged. Complete
+type/view/sampling/root/volatility/public and W2 acceptance remain open; CTS absent.
+
 ## Finite WARP table descriptor validation, not CTS
 
 Profile102 applies retained shader class/kind/stride/image/sampler validation

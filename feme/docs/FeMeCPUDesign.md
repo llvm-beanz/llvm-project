@@ -2349,6 +2349,11 @@ remain distinct from comparison; this does not change CPU artifact20.
 Native finite tables also connect the same optional descriptor callback,
 retaining errors for dormant mixed/uninitialized slots and validating actual
 accesses. This does not change default CPU/Vulkan admission or direct roots.
+Bridge20 additionally retains original typed buffer/image component classes
+and checks live native view formats before preparing descriptors. Dormant
+wrong-component slots retain explicit errors until access; unknown/typeless
+formats are not defaulted to float. Raw/structured rules, artifact20 and
+default CPU/Vulkan admission remain unchanged.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

@@ -1,5 +1,15 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile103/bridge20 validates accessed typed buffer/image component classes
+in finite/runtime tables while preserving dormant mismatches. Original-DXIL
+typed runtime arrays, real inputs, live rebinding, signed-buffer/unsigned-image
+denial and full allocation guards pass. Root30/30, full FeMe4464 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Artifact20, stock WARP KMD, binding tier1/
+product FL null and Vulkan core/limit advertisements remain unchanged.
+Complete type/view/sampling/root/volatility/public and W2 acceptance stay open;
+CTS absent.
+
 Profile102 extends executed descriptor validation to finite native tables,
 allowing dormant mixed/uninitialized slots while denying actual type errors.
 Real/null finite inputs, retained901-row roots, live rebinding, full allocation

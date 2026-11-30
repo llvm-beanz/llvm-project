@@ -653,6 +653,28 @@ TEST(RootBindingPlanTest, CapturesTextureKindsAcrossReachableHelpers) {
   }
 }
 
+TEST(RootBindingPlanTest, CapturesTypedComponentClasses) {
+  LLVMContext C;
+  for (StringRef Name : {"dx.TypedBuffer", "dx.Texture", "dx.MSTexture"})
+    for (uint32_t Component : {1u, 2u, 3u}) {
+      Module M("component-type", C);
+      auto *Entry = makeShaderFunction(M, "main");
+      auto *Helper = makeShaderFunction(M, "helper");
+      Type *Scalar = Component == 1 ? Type::getFloatTy(C) : Type::getInt32Ty(C);
+      SmallVector<unsigned, 4> Params{0, 0, Component == 3};
+      if (Name != "dx.TypedBuffer")
+        Params.push_back(Name == "dx.MSTexture" ? 3 : 2);
+      auto *Ty = TargetExtType::get(C, Name, {FixedVectorType::get(Scalar, 4)},
+                                    Params);
+      addBinding(M, *Helper, Ty);
+      IRBuilder<>(Entry->getEntryBlock().getTerminator()).CreateCall(Helper);
+      auto Requirements = getShaderBindingRequirements(*Entry);
+      ASSERT_TRUE(bool(Requirements));
+      ASSERT_EQ(Requirements->size(), 1u);
+      EXPECT_EQ(Requirements->front().ComponentType, Component);
+    }
+}
+
 TEST(RootBindingPlanTest, CapturesRootBufferElementAlignment) {
   LLVMContext C;
   auto *I32 = Type::getInt32Ty(C);
