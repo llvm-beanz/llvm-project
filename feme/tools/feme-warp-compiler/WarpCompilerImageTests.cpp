@@ -1249,7 +1249,7 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
   Policy.Count = Desc.ImageCount;
   Desc.ValidateImageAccess = ImageAccessPolicy::validate;
   Desc.ImageAccessContext = &Policy;
-  for (unsigned Pass = 0; Pass < 5 && Good; ++Pass) {
+  for (unsigned Pass = 0; Pass < 7 && Good; ++Pass) {
     std::array<std::array<double, 4>, 4> Values{};
     Texels[0][0] = Pass;
     if (Compressed) {
@@ -1273,8 +1273,14 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
     auto Before = Storage;
     bool Clamp = Pass == 1 || Pass == 2;
     bool Border = Pass == 4;
+    bool MirrorOnce = Pass == 5;
+    bool Mirror = Pass == 6;
     for (auto &Sampler : Samplers) {
-      Sampler.AddressU = Sampler.AddressV = Border ? 4 : Clamp ? 3 : 1;
+      Sampler.AddressU = Sampler.AddressV = MirrorOnce ? 5
+                                            : Mirror   ? 2
+                                            : Border   ? 4
+                                            : Clamp    ? 3
+                                                       : 1;
       const float Colors[] = {0.1f, 0.3f, 0.7f, 0.9f};
       std::copy(std::begin(Colors), std::end(Colors), Sampler.BorderColor);
     }
@@ -1326,6 +1332,12 @@ testWarpCompilerSampledImages(const std::vector<std::uint32_t> &Tokens,
                 Expected = Channel == 3 ? 1 : 0;
             } else if (Operation == 1 && Clamp)
               Expected = Decode(1, Channel);
+            else if (Operation == 1 && MirrorOnce)
+              Expected = Thread & 1
+                             ? (Decode(1, Channel) + Decode(3, Channel)) / 2
+                             : Decode(1, Channel);
+            else if (Operation == 1 && Mirror && !(Thread & 1))
+              Expected = Decode(0, Channel);
             else if (Thread & 1)
               for (unsigned Pixel = 0; Pixel < 4; ++Pixel)
                 Expected += Decode(Pixel, Channel) / 4;

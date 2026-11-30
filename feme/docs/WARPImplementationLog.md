@@ -708,6 +708,19 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Borrowed mirrored sampler coverage
+
+The original-DXIL borrowed-image sampler fixture now exercises mirrored-repeat
+and mirror-once addressing alongside wrap, clamp and border. Independent point
+and linear oracles distinguish mirrored-repeat's reflected edge texel from
+mirror-once's clamped texel and interpolated pair at out-of-range coordinates.
+All fourteen BC formats and RGBA8 sRGB retain decoded-value, untouched-source,
+null-image and output-guard checks. The focused
+`Tools/warp-compiler-samplers.hlsl` LIT test passes with the cached,
+assertions-enabled Windows build. This covers the private compiler bridge,
+not owned public sampler descriptors or reference-WARP parity; W2(c) remains
+open.
+
 #### Shared descriptor-backed CBV prerequisite
 
 The shared CPU compiler now lowers finite byte-array-backed CBVs independently
