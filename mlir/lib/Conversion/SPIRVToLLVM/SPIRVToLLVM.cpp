@@ -717,23 +717,17 @@ public:
   }
 };
 
-/// Converts a `spirv.Constant` with a pointer-type result and a `UnitAttr`
-/// value (the type-free null-pointer marker `getNullAttrForType` produces
-/// for `OpConstantNull` on a pointer type -- see `Deserializer.cpp`) to
-/// `llvm.mlir.zero`, MLIR's own null-pointer-constant idiom. `ConstantOp`'s
-/// own verifier (`verifyConstantType` in `SPIRVOps.cpp`) only accepts a
-/// `UnitAttr` for a pointer-typed result, so this pattern can rely on the
-/// value already being well-formed by construction.
-class ConstantNullPointerPattern
-    : public SPIRVToLLVMConversion<spirv::ConstantOp> {
+/// Converts null pointer and composite constants to LLVM zero initializers.
+class ConstantNullPattern : public SPIRVToLLVMConversion<spirv::ConstantOp> {
 public:
   using SPIRVToLLVMConversion<spirv::ConstantOp>::SPIRVToLLVMConversion;
 
   LogicalResult
   matchAndRewrite(spirv::ConstantOp constOp, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    if (!isa<spirv::PointerType>(constOp.getType()) ||
-        !isa<UnitAttr>(constOp.getValue()))
+    if (!isa<spirv::NullAttr>(constOp.getValue()) &&
+        !(isa<spirv::PointerType>(constOp.getType()) &&
+          isa<UnitAttr>(constOp.getValue())))
       return failure();
 
     Type dstType = getTypeConverter()->convertType(constOp.getType());
@@ -3212,7 +3206,7 @@ void mlir::populateSPIRVToLLVMConversionPatterns(
       IComparePattern<spirv::ULessThanOp, LLVM::ICmpPredicate::ult>,
 
       // Constant op
-      ConstantScalarAndVectorPattern, ConstantNullPointerPattern,
+      ConstantScalarAndVectorPattern, ConstantNullPattern,
 
       // Control Flow ops
       BranchConversionPattern, BranchConditionalConversionPattern,

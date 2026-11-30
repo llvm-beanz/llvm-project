@@ -74,3 +74,14 @@ spirv.func @null_pointer_constant() "None" {
   %0 = spirv.Constant unit : !spirv.ptr<f32, Function>
   spirv.Return
 }
+
+// CHECK-LABEL: @typed_null_constants
+spirv.func @typed_null_constants() "None" {
+  // CHECK: llvm.mlir.zero : !llvm.ptr
+  %ptr = spirv.Constant #spirv.null : !spirv.ptr<f32, Function>
+  // CHECK: llvm.mlir.zero : !llvm.array<4 x vector<4xf32>>
+  %array = spirv.Constant #spirv.null : !spirv.array<4 x vector<4xf32>>
+  // CHECK: llvm.mlir.zero : !llvm.struct<packed (f32, i32)>
+  %struct = spirv.Constant #spirv.null : !spirv.struct<(f32, i32)>
+  spirv.Return
+}
