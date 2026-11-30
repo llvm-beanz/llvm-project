@@ -2343,6 +2343,9 @@ Bridge18 additionally carries original DXIL texture kinds through native
 requirements/snapshots and rejects accessed base-dimension mismatches before
 native image metadata preparation. It does not change CPU runtime artifact20,
 Vulkan behavior or establish arrayness/component/plane/MSAA acceptance.
+Bridge19 retains native shader sampler comparison mode and validates accessed
+runtime slots before dispatch uses their state. Ordinary min/max reductions
+remain distinct from comparison; this does not change CPU artifact20.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

@@ -36,7 +36,8 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
                                   bool RuntimeExtents);
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                      bool RuntimeExtents,
-                                     bool Structured = false);
+                                     bool Structured = false,
+                                     bool Comparison = false);
 bool testWarpHeapPendingShaderAccess(void *Pipeline);
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline);
 
@@ -753,6 +754,13 @@ int main(int Argc, char **Argv) {
       std::strcmp(Argv[2], "--dxil-structured-runtime-extents") == 0) {
     bool Good = testWarpCompilerWideBindingDDIs(Tokens, true, true);
     std::printf("owned runtime structured buffer stride validation %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 &&
+      std::strcmp(Argv[2], "--dxil-comparison-runtime-extents") == 0) {
+    bool Good = testWarpCompilerWideBindingDDIs(Tokens, true, false, true);
+    std::printf("owned runtime sampler comparison mode validation %s\n",
                 Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }

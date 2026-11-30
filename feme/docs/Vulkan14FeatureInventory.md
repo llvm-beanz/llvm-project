@@ -1,5 +1,14 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile101/bridge19 validates runtime sampler comparison modes, preserving
+ordinary min/max reduction and dormant mismatches. Original-DXIL ordinary/
+comparison arrays, live comparison-function replacement, real input/output
+guards and balanced lifetime pass. Full FeMe4463 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD. Artifact20, stock WARP KMD, binding tier1/product FL null and Vulkan
+core/limit advertisements stay unchanged. Full sampling/root/volatility/public
+and other W2 acceptance remain open; CTS absent.
+
 Profile100/bridge18 retains original texture kinds and denies accessed runtime
 base-dimension mismatches while allowing dormant wrong-dimension slots.
 Root29/29, original-DXIL raw/structured fixtures, full FeMe4463 (15 skipped,

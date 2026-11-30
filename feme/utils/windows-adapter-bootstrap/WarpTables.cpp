@@ -1811,6 +1811,7 @@ struct RecordedBinding {
   UINT Kind = UINT_MAX;
   UINT StructuredStride = 0;
   UINT ImageKind = 0;
+  UINT SamplerMode = UINT_MAX;
   bool RuntimeExtent = false;
 };
 
@@ -2920,6 +2921,7 @@ HRESULT prepareDispatch(CommandList *State,
             Binding.Kind = Requirement.Kind;
             Binding.StructuredStride = Requirement.StructuredStride;
             Binding.ImageKind = Requirement.ImageKind;
+            Binding.SamplerMode = Requirement.SamplerMode;
             Binding.RuntimeExtent = Runtime;
           }
         }
@@ -2992,6 +2994,7 @@ HRESULT prepareDispatch(CommandList *State,
                         Binding.Kind,
                         Binding.StructuredStride,
                         Binding.ImageKind,
+                        Binding.SamplerMode,
                         Binding.RuntimeExtent};
     };
     for (UINT I = 1; I < Command->BindingCount; ++I)
@@ -3920,6 +3923,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                                Slot->Namespace == 2
                                    ? Slot->UAVImageView.ResourceDimension
                                    : Slot->ImageView.ResourceDimension);
+    if (Valid && Binding.RuntimeExtent && Class == 2)
+      Valid = Binding.SamplerMode <= 1 &&
+              Binding.SamplerMode ==
+                  ((Slot->Sampler.Filter & 0x180) == 0x80 ? 1u : 0u);
     if (Class == 2) {
       UINT Index = Prepared.Dispatch.SamplerCount++;
       auto &Sampler = Prepared.Samplers[Index];

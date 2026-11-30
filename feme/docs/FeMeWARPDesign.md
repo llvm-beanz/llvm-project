@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v100
+implementation log and v101
 inventory.
 
 The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
@@ -2107,6 +2107,19 @@ native null/non-null variants preserve input/output guards and ownership.
 The native DDI uses one base dimension for array/nonarray views, so this check
 does not prove arrayness, component type, planes or multisample compatibility.
 Older/truncated bridge PODs are rejected; artifact20 and WARP KMD ABI remain.
+Bridge19 also exports the retained original shader sampler mode and includes
+it in native command/submission alias consistency. Execution-time runtime
+sampler classification checks comparison versus ordinary reduction mode;
+min/max reduction remain ordinary. Dormant mismatches retain explicit errors
+without rejecting dispatch, while a live mismatch at an accessed slot returns
+E_INVALIDARG before output. Original-DXIL SampleLevel/SampleCmpLevelZero
+controls execute null/non-null inputs, point/linear filters, ordinary min/max
+reduction and live comparison-function replacement. Sixteen raw ordinary,
+eighteen structured ordinary and sixteen raw comparison output variants
+retain prior class/kind/stride/dimension failures, partial completion, zero
+extents, complete allocation guards and balanced lifetime.
+This does not complete the sampling, static/dynamic root volatility or public
+higher-tier acceptance matrices.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v100 inventory
+The generated v101 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -280,6 +280,11 @@ Bridge18 retains original texture kinds and validates live runtime image
 base dimensions before metadata preparation. Dormant mismatches remain legal;
 accessed wrong-dimension slots fail explicitly. Native DDI arrayness,
 component type, plane and multisample compatibility remain separate acceptance.
+Bridge19 retains original dynamic sampler comparison modes. Accessed
+ordinary/comparison mismatches fail while dormant mismatches remain legal;
+ordinary min/max reductions, SampleCmpLevelZero and live comparison-function
+replacement execute with real inputs and full guards. Full sampling/root/
+volatility/public acceptance remains open.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.

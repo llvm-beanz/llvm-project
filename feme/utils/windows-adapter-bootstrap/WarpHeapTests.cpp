@@ -1704,19 +1704,22 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured);
+                                       bool Structured, bool Comparison);
 
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured) {
+                                      bool Structured, bool Comparison) {
   bool Valid = true;
-  UINT Variants = Structured ? 8 : 7;
+  UINT Variants = 9;
   UINT WordStride = Structured ? 3 : 1;
   for (UINT Case = 0; Case != 2 * Variants; ++Case) {
     bool Inputs = Case >= Variants;
     UINT Variant = Case % Variants;
+    if (Variant == 7 && !Structured)
+      continue;
     UINT Class = Variant < 4    ? Variant
                  : Variant == 6 ? 5
                  : Variant == 7 ? 4
+                 : Variant == 8 ? 6
                                 : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;
@@ -1776,7 +1779,7 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
     Valid &= testWarpCompilerRuntimeOutputDDIs(
         Tokens, F.State, F.Resource, Class, Variant == 5,
         Inputs ? Buffer.Resource : D3D12DDI_HRESOURCE{},
-        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured);
+        Inputs ? Image.Resource : D3D12DDI_HRESOURCE{}, Structured, Comparison);
     UINT Completed = Class == UINT_MAX ? 5 : Class == 2 ? 4 : 0;
     for (UINT I = 0; I != Count; ++I) {
       UINT Expected = 0x5a5a5a5a;
@@ -1797,10 +1800,19 @@ bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
             Value = 7.0f;
           if (Class == UINT_MAX && Lane == 2)
             Value = 4.0f;
+          if (Comparison)
+            Value = Class == UINT_MAX && Lane == 2 ? 0.0f : 1.0f;
           std::memcpy(&Expected, &Value, sizeof(Value));
         }
       }
-      Valid &= Words[I] == Expected;
+      if (Words[I] != Expected) {
+        std::fprintf(stderr,
+                     "Runtime output case %u word %u: got 0x%08x, expected "
+                     "0x%08x\n",
+                     Case, I, Words[I], Expected);
+        Valid = false;
+        break;
+      }
     }
     if (Inputs) {
       Valid &= check(std::memcmp(Buffer.Errors.Memory, BufferBefore.data(),

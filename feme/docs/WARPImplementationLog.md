@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Accessed runtime sampler comparison modes
+
+Bridge19 exports the existing original shader sampler mode0 ordinary/1
+comparison and retains it in command/submission rows and alias consistency.
+Execution-time runtime sampler classification compares it to the live filter
+reduction mode. Minimum/maximum reduction remain ordinary, rather than being
+misidentified by a nonzero reduction mask. Dormant mismatches carry explicit
+errors without rejecting dispatch; actual accesses fail before output.
+Older/truncated PODs are rejected. Artifact20 and the WARP KMD ABI stay.
+
+Original-DXIL SampleLevel and SampleCmpLevelZero arrays exercise both shader
+modes, dormant mismatches and live active ordinary/comparison replacement.
+Sixteen raw ordinary, eighteen structured ordinary and sixteen raw comparison
+native output variants execute null/non-null inputs, point/linear filtering,
+ordinary min/max reduction and live comparison-function changes with exact
+output. Prior class/kind/stride/dimension failures, empty extents, partial-wave
+completion, unchanged source allocations, full64KiB guards and balanced
+lifetime remain covered. Output failures now identify the case and first
+mismatching word instead of returning an unexplained false.
+
+The initial focused original-DXIL fixture passes in160.52 seconds; the final
+min/max reduction extension passes in the full assertions-enabled suite.
+Full FeMe **4463** passed / **15** skipped / **10** unsupported in466.31 seconds,
+strict MSVC callbacks **65/65** in13.76 seconds and full native/reference/
+coexistence **5129/5129** in601.69 seconds pass. Both broad phases confirm
+FeMe ICD identity. Profile101 audits5093 unique required OS gates/5129
+registrations and preserves placement/residency callbacks. Changed-line LLVM
+formatting passes. Binding tier1, product FL null and Vulkan advertisements
+are unchanged; full sampling/root/volatility/public and other W2 acceptance
+remain open, CTS absent.
+
 #### Accessed runtime texture base-dimension compatibility
 
 Bridge18 appends the original DXIL texture resource kind to retained binding

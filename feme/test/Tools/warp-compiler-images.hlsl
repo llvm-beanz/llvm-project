@@ -13,6 +13,8 @@
 // RUN: feme-warp-compiler-test %t.runtime.dxil --dxil-runtime-extents | FileCheck %s --check-prefix=RUNTIME
 // RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DSTRUCTURED_RUNTIME=1 -Fo %t.structured.dxil %s
 // RUN: feme-warp-compiler-test %t.structured.dxil --dxil-structured-runtime-extents | FileCheck %s --check-prefix=STRUCTURED
+// RUN: %dxil_dxc -T cs_6_0 -E wideBindings -DWIDE_BINDINGS=1 -DRUNTIME_EXTENTS=1 -DCOMPARISON_RUNTIME=1 -Fo %t.comparison.dxil %s
+// RUN: feme-warp-compiler-test %t.comparison.dxil --dxil-comparison-runtime-extents | FileCheck %s --check-prefix=COMPARISON
 
 #ifdef WIDE_BINDINGS
 #ifdef RUNTIME_EXTENTS
@@ -22,7 +24,11 @@ StructuredBuffer<uint3> wideBuffers[] : register(t0, space8);
 ByteAddressBuffer wideBuffers[] : register(t0, space8);
 #endif
 Texture2D<float> wideImages[] : register(t3, space7);
+#ifdef COMPARISON_RUNTIME
+SamplerComparisonState wideSamplers[] : register(s3, space7);
+#else
 SamplerState wideSamplers[] : register(s3, space7);
+#endif
 ByteAddressBuffer wideSentinel[] : register(t2, space9);
 #else
 ByteAddressBuffer wideBuffers[300] : register(t0, space8);
@@ -34,8 +40,13 @@ RWByteAddressBuffer wideOutput : register(u0);
 [numthreads(5, 1, 1)]
 void wideBindings(uint3 id : SV_DispatchThreadID) {
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 86);
+#ifdef COMPARISON_RUNTIME
+  float value = wideImages[index].SampleCmpLevelZero(
+      wideSamplers[index], float2(0.5, 0.5), 5.0);
+#else
   float value =
       wideImages[index].SampleLevel(wideSamplers[index], float2(0.5, 0.5), 0);
+#endif
 #ifdef STRUCTURED_RUNTIME
   uint raw = wideBuffers[index].Load(1).x;
 #else
@@ -81,3 +92,4 @@ void main(uint3 id : SV_DispatchThreadID) {
 // WIDE: count-sized native buffer/image/sampler bindings PASS
 // RUNTIME: explicit native runtime buffer/image/sampler extents PASS
 // STRUCTURED: owned runtime structured buffer stride validation PASS
+// COMPARISON: owned runtime sampler comparison mode validation PASS

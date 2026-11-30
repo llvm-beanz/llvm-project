@@ -22,7 +22,7 @@
 
 bool testWarpHeapRangeBounds();
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
-                                      bool Structured);
+                                      bool Structured, bool Comparison);
 extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
@@ -672,7 +672,7 @@ static bool testWideBindingCommands(
     D3D12DDI_HROOTSIGNATURE Root, D3D12DDI_HPIPELINESTATE Pipeline,
     bool RuntimeExtents, bool DestroyRoot, UINT InvalidClass,
     D3D12DDI_HRESOURCE OutputResource, D3D12DDI_HRESOURCE BufferInput,
-    D3D12DDI_HRESOURCE ImageInput, bool Structured) {
+    D3D12DDI_HRESOURCE ImageInput, bool Structured, bool Comparison) {
   auto &Owner =
       *static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
@@ -773,12 +773,23 @@ static bool testWideBindingCommands(
   Sampler.MaxLOD = std::numeric_limits<float>::max();
   D3D12DDIARG_CREATE_SAMPLER SamplerArgs{&Sampler};
   for (UINT I = 0; I < 300; ++I) {
-    Sampler.Filter = ImageInput.pDrvPrivate && I == 299
-                         ? D3D12DDI_FILTER_MIN_MAG_MIP_LINEAR
-                         : D3D12DDI_FILTER_MIN_MAG_MIP_POINT;
+    UINT Filter = ImageInput.pDrvPrivate && I == 299 ? 0x15 : 0;
+    if (!Comparison && I == 0)
+      Filter |= 0x100;
+    if (!Comparison && I == 86)
+      Filter |= 0x180;
+    Sampler.Filter =
+        static_cast<D3D12DDI_FILTER>(Filter | (Comparison ? 0x80 : 0));
     Core.pfnCreateSampler(Device, &SamplerArgs,
                           {SamplerCPU.ptr + I * SamplerStride});
   }
+  auto WrongSampler = Sampler;
+  WrongSampler.Filter =
+      static_cast<D3D12DDI_FILTER>(UINT(Sampler.Filter) ^ 0x80);
+  D3D12DDIARG_CREATE_SAMPLER WrongSamplerArgs{&WrongSampler};
+  if (RuntimeExtents)
+    Core.pfnCreateSampler(Device, &WrongSamplerArgs,
+                          {SamplerCPU.ptr + 17 * SamplerStride});
   if (LastError != S_OK)
     std::fprintf(stderr, "Wide sampler descriptors failed: 0x%08lx\n",
                  LastError.load());
@@ -849,6 +860,8 @@ static bool testWideBindingCommands(
     ReboundImage.Tex2D.MostDetailedMip = 0;
     Core.pfnCreateShaderResourceView(Device, &ReboundImage,
                                      {CPU.ptr + (300 + 86) * Stride});
+    if (Comparison)
+      Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_NEVER;
     Core.pfnCreateSampler(Device, &SamplerArgs,
                           {SamplerCPU.ptr + 172 * SamplerStride});
   }
@@ -877,6 +890,11 @@ static bool testWideBindingCommands(
     Core.pfnCreateShaderResourceView(Device, &WrongImage,
                                      {CPU.ptr + (300 + 258) * Stride});
     CheckError("live image dimension update");
+  }
+  if (InvalidClass == 6) {
+    Core.pfnCreateSampler(Device, &WrongSamplerArgs,
+                          {SamplerCPU.ptr + 258 * SamplerStride});
+    CheckError("live sampler comparison mode update");
   }
   Lists.pfnCloseCommandList(List);
   CheckError("close");
@@ -929,7 +947,7 @@ static bool testWarpCompilerRootDDIs(
     feme::probe::WarpDeviceState *ExternalOwner = nullptr,
     D3D12DDI_HRESOURCE OutputResource = {}, bool EmptySentinel = false,
     D3D12DDI_HRESOURCE BufferInput = {}, D3D12DDI_HRESOURCE ImageInput = {},
-    bool Structured = false) {
+    bool Structured = false, bool Comparison = false) {
   feme::probe::WarpDeviceState LocalOwner;
   auto &Owner = ExternalOwner ? *ExternalOwner : LocalOwner;
   struct RestoreCallbacks {
@@ -1089,7 +1107,7 @@ static bool testWarpCompilerRootDDIs(
     Good = testWideBindingCommands(
         Device, Core, Root, Pipeline, RangeCount == UINT_MAX,
         ManyRanges || ExternalOwner, InvalidClass, OutputResource, BufferInput,
-        ImageInput, Structured);
+        ImageInput, Structured, Comparison);
   if (Owner.LivePipelines)
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
@@ -1135,15 +1153,16 @@ bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens) {
 }
 
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
-                                     bool RuntimeExtents, bool Structured) {
+                                     bool RuntimeExtents, bool Structured,
+                                     bool Comparison) {
   NextFence = LiveFences = LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
   LastError = S_OK;
   bool Good = testWarpCompilerRootDDIs(Tokens, RuntimeExtents ? UINT_MAX : 300,
                                        true, false, UINT_MAX, nullptr, {},
-                                       false, {}, {}, Structured);
+                                       false, {}, {}, Structured, Comparison);
   if (RuntimeExtents)
-    for (UINT Class = 0; Class != 6; ++Class) {
+    for (UINT Class = 0; Class != 7; ++Class) {
       if (Class == 4 && !Structured)
         continue;
       if (LiveFences || LiveContexts)
@@ -1152,12 +1171,13 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
       for (auto &Value : FenceValues)
         Value = 0;
       Good &= testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, Class,
-                                       nullptr, {}, false, {}, {}, Structured);
+                                       nullptr, {}, false, {}, {}, Structured,
+                                       Comparison);
     }
   else
     Good &= testWarpCompilerRootDDIs(Tokens, 300, true, true);
-  return Good && (!RuntimeExtents ||
-                  testWarpHeapRuntimeBindingOutput(Tokens, Structured));
+  return Good && (!RuntimeExtents || testWarpHeapRuntimeBindingOutput(
+                                         Tokens, Structured, Comparison));
 }
 
 bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
@@ -1166,7 +1186,7 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
                                        UINT InvalidClass, bool EmptySentinel,
                                        D3D12DDI_HRESOURCE BufferInput,
                                        D3D12DDI_HRESOURCE ImageInput,
-                                       bool Structured) {
+                                       bool Structured, bool Comparison) {
   if (LiveFences || LiveContexts)
     return false;
   NextFence = 0;
@@ -1175,7 +1195,7 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
   LastError = S_OK;
   return testWarpCompilerRootDDIs(Tokens, UINT_MAX, true, false, InvalidClass,
                                   &Owner, Output, EmptySentinel, BufferInput,
-                                  ImageInput, Structured);
+                                  ImageInput, Structured, Comparison);
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {

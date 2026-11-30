@@ -144,7 +144,8 @@ bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
         return false;
       }
       Unbounded += Requirement.Count == UINT32_MAX;
-      if ((Requirement.Namespace == 4 && Requirement.Class != 2) ||
+      if ((Requirement.Namespace == 4 &&
+           (Requirement.Class != 2 || Requirement.SamplerMode != 0)) ||
           (Requirement.Space == 7 && Requirement.Namespace == 1 &&
            (Requirement.Class != 1 || Requirement.ImageKind != 2)) ||
           (Requirement.Class == 0 && Requirement.Kind != 0)) {

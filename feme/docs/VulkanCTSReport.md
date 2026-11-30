@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Runtime WARP sampler comparison modes, not CTS
+
+Profile101/bridge19 retains shader sampler mode and rejects accessed live
+ordinary/comparison mismatches while preserving dormant slots. Original-DXIL
+SampleLevel/SampleCmpLevelZero, ordinary min/max reduction, point/linear
+filters and live comparison-function replacement pass with real input/output
+guards and balanced lifetime. Full FeMe4463 (15 skipped,10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD. Artifact20, stock WARP KMD, binding tier1, product FL null and Vulkan
+advertisements remain unchanged. Full sampling/root/volatility/public and
+other W2 acceptance remain open; no CTS run is claimed.
+
 ## Runtime WARP texture base dimensions, not CTS
 
 Profile100/bridge18 retains shader texture kinds and rejects accessed runtime
