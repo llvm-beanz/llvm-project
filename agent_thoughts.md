@@ -140610,3 +140610,49 @@ state-history slice is not complete W2 acceptance. CTS remains absent and the
 isolated stock maximum-stride ARM64 JIT crash is still not resolved. No vendor
 implementation copying, driver/system DLL/registry/signing changes, push or
 conformance closure occurred.
+
+# W2 cooperative shader-dispatch removal polling
+
+Implemented and committed workgroup/data-access cancellation as5910a1c3b5af.
+Private bridge13 appends optional borrowed execution-status polling before
+and after workgroups. Native dispatch reads retained device removal there and
+before actual buffer/image/counter accesses inside a group. Failures stop
+subsequent groups explicitly; positive HRESULTs normalize to E_UNEXPECTED,
+earlier resource-access errors retain precedence, and zero groups do not poll.
+Artifact17, WARP KMD ABI and default Vulkan behavior/advertisements are unchanged.
+
+Existing original DXBC/DXIL 30-thread partial-wave fixtures now check failure
+before any work, cancellation after the first completed group, exact changed
+first-group tiles and unchanged later output/padding, zero-work no-poll
+behavior, positive HRESULT rejection, earlier resource-error precedence and
+successful before/after polling over all six groups. Old ABI12/truncated PODs
+and context-only callbacks fail before execution. No new fixture source or
+runtime descriptor layout was needed.
+
+Validation: corrected final compiler fixtures12/12 in47.92 seconds, callbacks
+65/65 in10.65 seconds, full check-feme4443 passed/15 skipped/10 unsupported
+in227.59 seconds, and full native/coexistence5129/5129 in349.69 seconds.
+Both broad phases verified FeMe CPU Vulkan Device/vendor0x10000. Profile87
+audits5093 unique registered OS gates/21 existing unique native sources/5129
+registrations, bridge13/artifact17 and product FL null. Formatting was
+nonfunctional; staged diff-check passed. CTS remains absent.
+
+Previous final notes HEADeb58c0858820016e3e9e8b5039b34649c2fd88d7 had exact
+anchored source provenance and matching main/package SHA256
+A9A4421089EBA80FE0C309F3844AF2CC70F33339CAAA41797123AE573BBF65ED,
+followed by216/216 native controls in6.14 seconds and65/65 callback probes
+in10.70 seconds. Rebuild main first after this separate EOF-only notes commit,
+then package, verify exact final HEAD/matching hashes and repeat affected tests.
+
+This is cooperative cancellation at group/data-access boundaries, not
+preemption inside resource-free or nonterminating groups. Complete removal
+acceptance still needs that work and other removal sources/residency/shared/
+reserved/DRED. Root exploration also confirms genuinely unbounded shader
+declarations remain rejected by BoundResourceNormalization; finite bridge
+arrays and prepareDispatch's requirement enumeration are not unbounded
+execution. Do not mask this with guessed finite extents or silent null bindings.
+Continue runtime-backed root-range execution, remaining formats/planes/MSAA,
+sampling, atomic/counter payloads and query/queue/indirect acceptance. W2
+remains open; the stock maximum-stride ARM64 reference JIT crash is isolated,
+not fixed. No vendor implementation copying, system driver/DLL/registry/signing
+changes, push or conformance closure occurred.
