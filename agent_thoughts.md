@@ -141290,3 +141290,44 @@ CTS absent. Isolated stock maximum-stride ARM64 JIT reference parity remains
 blocked. No vendor implementation copying, push or system-state/driver change
 occurred. Rebuild main first and package second at this notes HEAD; verify
 exact revision, matching DLL hashes and final compiler/native controls.
+
+# W2 accessed runtime sampler comparison modes
+
+Commit e591766a4e05 exports the retained original shader sampler mode0
+ordinary/1 comparison through bridge19 requirements and native command/
+submission snapshots, including alias consistency. Execution-time runtime
+sampler classification checks comparison versus ordinary reduction mode.
+Minimum/maximum reduction remain ordinary rather than being misidentified
+by any nonzero reduction mask. Dormant mismatches carry explicit descriptor
+errors without rejecting dispatch; actual accesses report E_INVALIDARG before
+output. Older/truncated PODs are rejected. Artifact20 and the WARP KMD stay.
+
+Original-DXIL SampleLevel/SampleCmpLevelZero fixtures exercise both modes,
+dormant mismatches and live active ordinary/comparison replacement. Sixteen
+raw ordinary, eighteen structured ordinary and sixteen raw comparison native
+output variants execute null/non-null inputs, point/linear filtering,
+ordinary min/max reduction and live comparison-function changes with exact
+results. Earlier class/kind/stride/dimension failures, empty extents, partial
+completion, unchanged source allocations, full64KiB guards and balanced
+lifetime remain covered. Fixture output failures now identify their case
+and first mismatching word instead of returning an unexplained false.
+
+Initial focused original-DXIL acceptance passes in160.52s; final min/max
+reduction controls pass in full assertions-enabled FeMe4463 passed/
+15 skipped/10 unsupported in466.31s. Strict MSVC callbacks65/65 in13.76s
+and full native/reference/coexistence5129/5129 in601.69s pass. Both broad
+phases confirm FeMe CPU Vulkan Device/vendor0x10000. Profile101 audits5093
+unique required OS gates/5129 registrations and preserves mandatory placement/
+residency callbacks. Changed-line LLVM formatting and staged whitespace
+checks pass. Logs use this session's w2-runtime-sampler-mode prefix.
+
+W2 remains open. Next extend accessed descriptor validation to finite native
+table ranges using the retained class/kind/stride/image/sampler metadata,
+without eagerly rejecting dormant mismatches. Full arrayness/component/plane/
+MSAA/view/sampling/counter/root/volatility/public/resource/state/query/queue/
+removal/residency/shared/reserved/DRED acceptance remains, as does isolated
+stock maximum-stride ARM64 JIT reference parity. Binding tier1, product FL
+null, Vulkan advertisements and CTS status stay unchanged. No vendor
+implementation copying, push or system-state/driver change occurred.
+Rebuild main first and package second at this notes HEAD; verify exact source
+revision, matching DLL hashes and final compiler/native controls.
