@@ -5237,10 +5237,7 @@ public:
 /// `PtrAccessChainOp` operand had itself converted, so its "base is not an
 /// LLVM pointer yet" `notifyMatchFailure` was never retried, rolling the
 /// whole rewrite back to report the original op as unlegalizable). Scoped
-/// to a non-struct pointee only (every known case reaches this with a bare
-/// scalar/vector pointee): a struct-typed pointee declines rather than
-/// risk silently sidestepping this file's own much more intricate struct-
-/// layout/block/matrix machinery for a shape no known CTS case exercises.
+/// Struct member indices are remapped to their converted physical layout.
 template <typename SPIRVOp, typename AccessChainOp>
 class PtrAccessChainPattern : public mlir::SPIRVToLLVMConversion<SPIRVOp> {
 public:
@@ -5300,24 +5297,15 @@ public:
       return mlir::success();
     }
 
-    // Both a non-zero/dynamic `element` and real trailing indices are
-    // present (e.g. the `opptraccesschain_float_*` family's own
-    // `%ptr<v4float> -> (element=1)(idx=3) -> %ptr<float>` shape: step to
-    // vector lane 1's own base address, then select component 3 within
-    // it). Every known case reaches this with a bare scalar/vector
-    // pointee (never a struct), so a plain two-GEP chain -- one GEP
-    // shifting by `element` whole pointee-sized units, then a second,
-    // ordinary "zero-then-indices" GEP into the shifted pointer exactly
-    // like `AccessChainConversion` (`mlir/lib/Conversion/SPIRVToLLVM/
-    // SPIRVToLLVM.cpp`) already builds for a plain `AccessChain` -- covers
-    // it without needing any of this file's own struct-layout/block/
-    // matrix machinery. A struct-typed pointee declines rather than
-    // risk silently sidestepping that machinery's own offset/reordering
-    // rules for a shape no known CTS case exercises.
-    if (mlir::isa<mlir::spirv::StructType>(PointerType.getPointeeType()))
+    if (!mlir::isa<mlir::LLVM::LLVMPointerType>(Adaptor.getBasePtr().getType()))
       return Rewriter.notifyMatchFailure(
-          Op, "non-zero/dynamic element with indices into a struct "
-              "pointee not yet supported");
+          Op, "base has not converted to a physical pointer");
+
+    llvm::SmallVector<mlir::Value, 4> Indices2(Adaptor.getIndices());
+    if (!remapNestedStructMemberIndices(PointerType.getPointeeType(), Op, 0,
+                                        *this->getTypeConverter(), Rewriter,
+                                        Indices2, ConvertedPointeeTy))
+      return Rewriter.notifyMatchFailure(Op, "cannot resolve physical indices");
 
     mlir::Type SteppedResultTy =
         this->getTypeConverter()->convertType(Op.getBasePtr().getType());
@@ -5337,9 +5325,7 @@ public:
       return Rewriter.notifyMatchFailure(Op, "type conversion failed");
     mlir::Value Zero = mlir::LLVM::ConstantOp::create(
         Rewriter, Loc, IndexType, Rewriter.getIntegerAttr(IndexType, 0));
-    llvm::SmallVector<mlir::Value, 4> Indices2;
-    Indices2.push_back(Zero);
-    llvm::append_range(Indices2, Adaptor.getIndices());
+    Indices2.insert(Indices2.begin(), Zero);
     Rewriter.replaceOpWithNewOp<mlir::LLVM::GEPOp>(
         Op, ResultTy, ConvertedPointeeTy, Stepped, Indices2);
     return mlir::success();

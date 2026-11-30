@@ -15,10 +15,7 @@
 // single `llvm.getelementptr`, matching C's own `scalarPtr[i]` pointer
 // arithmetic), and a non-zero/dynamic `element` *together with* real
 // trailing indices into a non-struct (scalar/vector) pointee (lowered to
-// a chained pair of `llvm.getelementptr`s). A non-zero `element` combined
-// with further indices into a *struct* pointee is not covered (no known
-// caller needs it) and is left to decline legalization rather than
-// miscompile.
+// a chained pair of `llvm.getelementptr`s).
 
 // A zero `element` with one trailing (struct-member-selecting) index is
 // reconverted as a plain `AccessChain`, letting the already-correct
@@ -108,6 +105,36 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, VariablePointers
     %elem = spirv.PtrAccessChain %var[%element %idx] : !spirv.ptr<vector<4xf32>, Function>, si32, si32 -> !spirv.ptr<f32, Function>
     spirv.Store "Function" %elem, %val : f32
     spirv.Return
+  }
+}
+
+// -----
+
+// Struct stepping must use its physical size (72 bytes, not a rounded-up
+// 16-byte stride), then remap member indices including explicit padding.
+// CHECK-LABEL: llvm.func @ptr_access_chain_struct
+// CHECK: %[[STEP:.*]] = llvm.getelementptr %{{.*}}[%{{.*}}] : (!llvm.ptr<11>, i32) -> !llvm.ptr<11>, !llvm.struct<packed (array<18 x f32>)>
+// CHECK: llvm.getelementptr %[[STEP]][%{{.*}}, 0, %{{.*}}]
+spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, VariablePointers], [SPV_KHR_variable_pointers]> {
+  spirv.func @ptr_access_chain_struct(%base : !spirv.ptr<!spirv.struct<(!spirv.array<18 x f32, stride=4> [0])>, StorageBuffer>, %element : i32, %index : i32) -> f32 "None" {
+    %zero = spirv.Constant 0 : i32
+    %ptr = spirv.PtrAccessChain %base[%element %zero, %index] : !spirv.ptr<!spirv.struct<(!spirv.array<18 x f32, stride=4> [0])>, StorageBuffer>, i32, i32, i32 -> !spirv.ptr<f32, StorageBuffer>
+    %value = spirv.Load "StorageBuffer" %ptr : f32
+    spirv.ReturnValue %value : f32
+  }
+}
+
+// -----
+
+// CHECK-LABEL: llvm.func @ptr_access_chain_padded_struct
+// CHECK: %[[STEP:.*]] = llvm.getelementptr %{{.*}}[%{{.*}}] : (!llvm.ptr<11>, i32) -> !llvm.ptr<11>, !llvm.struct<packed (array<8 x i8>, f32)>
+// CHECK: llvm.getelementptr %[[STEP]][%{{.*}}, 1]
+spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, VariablePointers], [SPV_KHR_variable_pointers]> {
+  spirv.func @ptr_access_chain_padded_struct(%base : !spirv.ptr<!spirv.struct<(f32 [8])>, StorageBuffer>, %element : i32) -> f32 "None" {
+    %zero = spirv.Constant 0 : i32
+    %ptr = spirv.InBoundsPtrAccessChain %base[%element %zero] : !spirv.ptr<!spirv.struct<(f32 [8])>, StorageBuffer>, i32, i32 -> !spirv.ptr<f32, StorageBuffer>
+    %value = spirv.Load "StorageBuffer" %ptr : f32
+    spirv.ReturnValue %value : f32
   }
 }
 
