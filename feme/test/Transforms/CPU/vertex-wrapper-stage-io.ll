@@ -4,6 +4,12 @@
 ; produces the exported `feme_cpu_entry_<name>` symbol.
 
 ; CHECK-LABEL: define internal void @vs_main(
+; CHECK: br i1 %{{.*}}, label %[[STORE:[^, ]+]], label %[[CONT:[^, ]+]]
+; CHECK: [[STORE]]:
+; CHECK-NOT: load float
+; CHECK: store float
+; CHECK: br label %[[CONT]]
+; CHECK: [[CONT]]:
 ; CHECK-NOT: feme.stage.
 ; CHECK-LABEL: define void @feme_cpu_entry_vs_main(ptr %args) {
 

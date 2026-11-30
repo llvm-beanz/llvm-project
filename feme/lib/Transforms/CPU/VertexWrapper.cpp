@@ -26,6 +26,7 @@
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Transforms/Utils/BasicBlockUtils.h"
 
 using namespace llvm;
 using namespace feme;
@@ -317,6 +318,12 @@ void lowerVertexOutputStore(CallInst &CI, const SignatureElement &Elt,
       return;
     }
 
+    // Inactive loop lanes may carry out-of-range row/component indices.
+    // Guard address evaluation as well as the write, never read-modify-write.
+    if (!(MaskConst && MaskConst->isOne()))
+      Builder.SetInsertPoint(
+          SplitBlockAndInsertIfThen(Mask, &CI, /*Unreachable=*/false));
+
     Value *Row = extractLaneOrScalar(Builder, CI.getArgOperand(1), Lane);
     Value *Component = extractLaneOrScalar(Builder, CI.getArgOperand(2), Lane);
     Value *InvocationIndex =
@@ -328,11 +335,8 @@ void lowerVertexOutputStore(CallInst &CI, const SignatureElement &Elt,
         Builder.CreateBitCast(Addr, PointerType::get(Builder.getContext(), 0));
     Value *LaneVal = extractLaneOrScalar(Builder, CI.getArgOperand(3), Lane);
     LaneVal = widenForStageStorageStore(Builder, LaneVal);
-    if (!(MaskConst && MaskConst->isOne())) {
-      Value *OldVal = Builder.CreateLoad(LaneVal->getType(), TypedPtr);
-      LaneVal = Builder.CreateSelect(Mask, LaneVal, OldVal);
-    }
     Builder.CreateStore(LaneVal, TypedPtr);
+    Builder.SetInsertPoint(&CI);
   }
 }
 
@@ -380,10 +384,11 @@ bool lowerVertexStageOps(Function &F) {
   if (!WEnv || !VEnv)
     return false;
 
-  for (Instruction &I : make_early_inc_range(instructions(F))) {
-    auto *CI = dyn_cast<CallInst>(&I);
-    if (!CI)
-      continue;
+  SmallVector<CallInst *, 16> Calls;
+  for (Instruction &I : instructions(F))
+    if (auto *CI = dyn_cast<CallInst>(&I))
+      Calls.push_back(CI);
+  for (CallInst *CI : Calls) {
     if (isMaskedOutputStoreCall(*CI)) {
       auto *EltID = dyn_cast<ConstantInt>(CI->getArgOperand(0));
       const SignatureElement *Elt =
