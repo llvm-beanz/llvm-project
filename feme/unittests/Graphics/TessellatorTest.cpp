@@ -340,8 +340,26 @@ TEST(TessellatorTest, TriangleInsideFactorOneWithSubdividedEdgeGetsEpsilonBump) 
   // case's 4.
   EXPECT_EQ(FractionalOdd.Points.size(), 5u + 3u);
   EXPECT_EQ(FractionalOdd.Indices.size(), 3 * (5u + 3u + 1u));
+  for (const DomainPoint &Point : FractionalOdd.Points)
+    EXPECT_TRUE(Point.U == 0.0f || Point.V == 0.0f || Point.W == 0.0f);
 }
 
+TEST(TessellatorTest, QuadFractionalOddEpsilonBumpRetainsBoundaryVertices) {
+  for (auto Inside :
+       {std::array<float, 2>{1.0f, 1.0f}, std::array<float, 2>{1.0f, 2.0f},
+        std::array<float, 2>{2.0f, 1.0f}}) {
+    TessFactors Factors;
+    Factors.Inside = Inside;
+    Factors.Edges = {3.0f, 5.0f, 7.0f, 3.0f};
+    TessellatedPatch Patch =
+        tessellate(TessellatorDomain::Quad, TessPartitioning::FractionalOdd,
+                   TessOutputPrimitive::TriangleCcw, Factors);
+    ASSERT_FALSE(Patch.Points.empty());
+    for (const DomainPoint &Point : Patch.Points)
+      EXPECT_TRUE(Point.U == 0.0f || Point.U == 1.0f || Point.V == 0.0f ||
+                  Point.V == 1.0f);
+  }
+}
 
 // patch's own three corners toward the centroid. That inset is invisible
 // to affine position/varying interpolation, but not to
@@ -386,10 +404,8 @@ TEST(TessellatorTest,
   // to the plain, unsubdivided corner set for *every* partitioning mode,
   // including `FractionalOdd` -- so `L343`'s change regressed
   // `dEQP-VK.tessellation.tesscoord.triangles_fractional_odd_spacing`.
-  // Confirmed (see `Tessellator.cpp`'s own comment on this fast path) the
-  // two CTS properties are genuinely irreconcilable for this input, with
-  // no third option; this test pins down the restored, `tesscoord`-
-  // matching behavior.
+  // The subdivided epsilon case must instead retain boundary vertices
+  // to satisfy interior-triangle invariance without changing this case.
   TessFactors Factors;
   Factors.Inside = {1.0f, 0.0f};
   Factors.Edges = {1.0f, 1.0f, 1.0f, 0.0f};

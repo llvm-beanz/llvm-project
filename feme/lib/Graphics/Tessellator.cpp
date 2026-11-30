@@ -290,8 +290,8 @@ RingEdges appendTriangleBoundaryRing(TessellatedPatch &Patch, uint32_t E01,
 /// form the spec's own corner-projection construction reduces to, since
 /// composing several homotheties centered on the same point (the
 /// triangle's centroid) is itself a homothety with the product scale).
-/// \p Scale is always in `(0, 1)`, so the ring is always strictly inset
-/// from the true, unscaled reference triangle. No interior triangles are
+/// \p Scale is in `(0, 1]`; the fractional-odd epsilon case retains the
+/// unscaled boundary. No interior triangles are
 /// generated here: every concentric ring's own interior is filled either
 /// by bridging to the next ring inward (`bridgeRingsByEdge`) or, for the
 /// two terminal cases the spec describes, directly by `tessellateTriangle`
@@ -485,35 +485,9 @@ TessellatedPatch tessellateTriangle(const TessFactors &Factors,
   uint32_t N =
       computeSegmentCount(Factors.Inside[0], Partitioning, MaxTessFactor);
 
-  // (Roadmap L343, reverted by L346) `L343` briefly excluded
-  // `Partitioning == FractionalOdd` from this fast path, on the theory
-  // that `FractionalOdd`'s own "N == 1" epsilon rule (a few lines
-  // further down) always forcing a real, non-degenerate `N0 == 3` inner
-  // ring whenever the inside factor rounds to 1 (regardless of the outer
-  // edges) meant the truly-all-ones patch had to keep using that same
-  // ring too, to satisfy `invariance.inner_triangle_set`'s requirement
-  // that the inner-triangle set depend only on the inside factor, never
-  // the outer edges. That exclusion did fix `inner_triangle_set` (2
-  // cases), but a later, broader CTS sweep (`L346`) found it regressed
-  // `dEQP-VK.tessellation.tesscoord.{quads,triangles}_fractional_odd_
-  // spacing(_execution_mode_in_tesc)` (4 cases): dEQP's own domain-point
-  // reference oracle (`generateReferenceTriangleTessCoords`/
-  // `generateReferenceQuadTessCoords` in `vktTessellationUtil.cpp`)
-  // explicitly special-cases the *literally* all-ones patch (every outer
-  // edge *and* the inside factor exactly 1) to the plain, unsubdivided
-  // corner set, for every partitioning mode including `FractionalOdd` --
-  // contradicting `inner_triangle_set`'s own requirement for that exact
-  // same input. A minimal, direct toggle test (flip this condition back
-  // and forth, rebuild, re-run both CTS groups) confirms this is a
-  // genuine, deterministic either/or with no middle ground: excluding
-  // `FractionalOdd` yields `inner_triangle_set` 6/6 but `tesscoord`
-  // 14/18; including it (this fast path's current, restored condition)
-  // yields the reverse, `inner_triangle_set` 4/6 but `tesscoord` 18/18 --
-  // a net +2 passing cases for `tesscoord` over `inner_triangle_set`, and
-  // consistent with the precedent `L341` set for an irreconcilable CTS
-  // property tension (favor not regressing a broader, already-passing
-  // group over a narrower one). See `L346`'s own `VulkanCTSReport.md`
-  // entry for the full analysis.
+  // The all-ones patch remains unsubdivided even in fractional-odd mode.
+  // The epsilon case below retains boundary vertices, so it introduces
+  // no strictly interior triangles that would violate invariance.
   if (E01 == 1 && E12 == 1 && E20 == 1 && N == 1) {
     // (roadmap H7x) At the minimum, fully unsubdivided factor (every edge
     // and the interior both at 1 segment), the general inset+bridge path
@@ -561,8 +535,7 @@ TessellatedPatch tessellateTriangle(const TessFactors &Factors,
   // the case where every one of those *also* rounds to 1): the spec's own
   // "1 + epsilon" rule then applies, since a bare `N == 1` here would
   // otherwise mean "no interior subdivision at all" even though the outer
-  // boundary itself is subdivided -- an invalid, edge-touching interior
-  // ring the spec explicitly disallows. `SpacingFractionalOdd` resolves
+  // boundary itself is subdivided. `SpacingFractionalOdd` resolves
   // that epsilon to a 3-segment ring (matching its own odd-rounding rule);
   // every other partitioning (including `Pow2`, a Direct3D-only mode with
   // no equivalent spec text of its own) resolves it to 2 segments, `Pow2`'s
@@ -591,7 +564,12 @@ TessellatedPatch tessellateTriangle(const TessFactors &Factors,
   uint32_t CurrentN = N0;
   float CumulativeScale = 1.0f;
   for (;;) {
-    CumulativeScale *= 1.0f - 2.0f / static_cast<float>(CurrentN);
+    // At 1 + epsilon the two short fractional-odd segments collapse.
+    // The specification permits the resulting inner vertices on the
+    // boundary; placing them at the factor-three positions instead breaks
+    // interior-triangle invariance relative to the unsubdivided patch.
+    if (N != 1 || Partitioning != TessPartitioning::FractionalOdd)
+      CumulativeScale *= 1.0f - 2.0f / static_cast<float>(CurrentN);
     if (CurrentN == 2) {
       // The next ring is degenerate -- a single point at the centroid
       // (`CumulativeScale` is exactly 0 here, so every ring built from it
@@ -693,21 +671,8 @@ TessellatedPatch tessellateQuad(const TessFactors &Factors,
   // alongside a degenerate (bumped-to-2) interior axis correctly (see
   // `UDegenerate`/`VDegenerate` below).
   //
-  // (Roadmap L343, reverted by L346) As in `tessellateTriangle`'s
-  // equivalent fast path, `L343` briefly excluded `Partitioning ==
-  // FractionalOdd` from this shortcut, to fix `invariance.
-  // inner_triangle_set.quads_fractional_odd_spacing`. A later, broader
-  // CTS sweep (`L346`) found this regressed `tesscoord.{quads,
-  // triangles}_fractional_odd_spacing(_execution_mode_in_tesc)` (dEQP's
-  // own domain-point reference oracle special-cases the literally
-  // all-ones patch to the unsubdivided corner set for every partitioning
-  // mode, including `FractionalOdd`) -- an irreconcilable tension between
-  // the two CTS groups for this exact input, not a FeMe bug either
-  // direction can cleanly fix. Reverted to favor `tesscoord`'s net +2
-  // passing cases over `inner_triangle_set`'s, matching `L341`'s own
-  // established precedent for this class of tension; see
-  // `tessellateTriangle`'s equivalent comment and `L346`'s own
-  // `VulkanCTSReport.md` entry for the full analysis.
+  // Fractional-odd epsilon subdivisions below retain boundary vertices,
+  // preserving interior-triangle invariance with this unsubdivided case.
   if (computeSegmentCount(Factors.Inside[0], Partitioning, MaxTessFactor) ==
           1 &&
       computeSegmentCount(Factors.Inside[1], Partitioning, MaxTessFactor) ==
@@ -768,10 +733,17 @@ TessellatedPatch tessellateQuad(const TessFactors &Factors,
       computeSegmentCount(Factors.Inside[1], Partitioning, MaxTessFactor);
   uint32_t N =
       computeSegmentCount(Factors.Inside[0], Partitioning, MaxTessFactor);
+  bool UOnBoundary = N == 1 && Partitioning == TessPartitioning::FractionalOdd;
+  bool VOnBoundary = M == 1 && Partitioning == TessPartitioning::FractionalOdd;
   if (M == 1)
     M = Partitioning == TessPartitioning::FractionalOdd ? 3 : 2;
   if (N == 1)
     N = Partitioning == TessPartitioning::FractionalOdd ? 3 : 2;
+
+  auto InteriorFraction = [](uint32_t I, uint32_t Segments, bool OnBoundary) {
+    return OnBoundary ? static_cast<float>(I - 1)
+                      : static_cast<float>(I) / Segments;
+  };
 
   TessellatedPatch Patch;
   RingEdges OuterRing = appendQuadBoundaryRing(Patch, Ev0, Eu1, Ev1, Eu0);
@@ -802,7 +774,7 @@ TessellatedPatch tessellateQuad(const TessFactors &Factors,
     llvm::SmallVector<uint32_t, 8> Line;
     for (uint32_t J = 1; J <= M - 1; ++J) {
       Line.push_back(static_cast<uint32_t>(Patch.Points.size()));
-      Patch.Points.push_back({0.5f, static_cast<float>(J) / M, 0.0f});
+      Patch.Points.push_back({0.5f, InteriorFraction(J, M, VOnBoundary), 0.0f});
     }
     // Each bridged edge, per `RingEdges`'s own convention, must exclude
     // its own trailing/shared corner (passed separately as the explicit
@@ -829,7 +801,7 @@ TessellatedPatch tessellateQuad(const TessFactors &Factors,
     llvm::SmallVector<uint32_t, 8> Line;
     for (uint32_t I = 1; I <= N - 1; ++I) {
       Line.push_back(static_cast<uint32_t>(Patch.Points.size()));
-      Patch.Points.push_back({static_cast<float>(I) / N, 0.5f, 0.0f});
+      Patch.Points.push_back({InteriorFraction(I, N, UOnBoundary), 0.5f, 0.0f});
     }
     llvm::ArrayRef<uint32_t> LineButLast(Line.begin(), Line.end() - 1);
     llvm::SmallVector<uint32_t, 8> ReverseLine(llvm::reverse(Line));
@@ -857,8 +829,8 @@ TessellatedPatch tessellateQuad(const TessFactors &Factors,
     for (uint32_t I = 1; I <= N - 1; ++I) {
       for (uint32_t J = 1; J <= M - 1; ++J) {
         Grid[I][J] = static_cast<uint32_t>(Patch.Points.size());
-        Patch.Points.push_back(
-            {static_cast<float>(I) / N, static_cast<float>(J) / M, 0.0f});
+        Patch.Points.push_back({InteriorFraction(I, N, UOnBoundary),
+                                InteriorFraction(J, M, VOnBoundary), 0.0f});
       }
     }
     for (uint32_t I = 1; I <= N - 2; ++I) {
