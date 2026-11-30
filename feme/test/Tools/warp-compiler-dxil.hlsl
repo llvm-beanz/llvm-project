@@ -26,19 +26,30 @@
 // RUN: feme-warp-compiler-test %t.loop.dxil --dxil-loop-cancellation | FileCheck %s --check-prefix=LOOP
 // RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -DLOOP_ACCESS_FIRST=1 -Fo %t.access.loop.dxil %s
 // RUN: feme-warp-compiler-test %t.access.loop.dxil --dxil-access-loop-cancellation | FileCheck %s --check-prefix=LOOP
+// RUN: %dxil_dxc -T cs_6_0 -E loopMain -DLOOP_CANCELLATION=1 -DLOOP_INFINITE=1 -Fo %t.infinite.loop.dxil %s
+// RUN: feme-warp-compiler-test %t.infinite.loop.dxil --dxil-loop-cancellation | FileCheck %s --check-prefix=LOOP
 
 #ifdef LOOP_CANCELLATION
 RWByteAddressBuffer loopOutput : register(u0);
 [numthreads(5, 1, 1)]
-void loopMain(uint local : SV_GroupIndex) {
+void loopMain(uint local : SV_GroupIndex, uint3 group : SV_GroupID) {
   uint value = local;
 #ifdef LOOP_ACCESS_FIRST
   value = loopOutput.Load(local * 4);
 #endif
+#ifdef LOOP_INFINITE
+  [loop]
+  while (true) {
+    value = (value * 1664525u) + 1013904223u;
+    if (group.x != 0)
+      break;
+  }
+#else
   [loop]
   for (uint i = 0; i < 0xfffffffeu; ++i) {
     value = (value ^ (i * 1664525u)) + 1013904223u;
   }
+#endif
   loopOutput.Store(local * 4, value);
 }
 #endif

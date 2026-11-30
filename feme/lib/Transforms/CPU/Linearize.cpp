@@ -2526,6 +2526,18 @@ private:
   /// crosses (see the class comment).
   bool isInCycle(BasicBlock *BB) { return CI.getCycle(BB).isValid(); }
 
+  bool isCooperativePureSelfLoop(BasicBlock *BB) {
+    auto *Flag = mdconst::dyn_extract_or_null<ConstantInt>(
+        F.getParent()->getModuleFlag("feme.cpu.cooperative_execution"));
+    auto *Br = dyn_cast<UncondBrInst>(BB->getTerminator());
+    return IsWholeFunctionPass && Flag && Flag->isOne() &&
+           feme::isShaderEntryPoint(F) &&
+           feme::getShaderStage(F) == feme::ShaderStage::Compute && Br &&
+           Br->getSuccessor(0) == BB && llvm::none_of(*BB, [](Instruction &I) {
+             return I.mayHaveSideEffects();
+           });
+  }
+
   /// Whether \p Target is one of \p Cur's own cycle's two loop-control
   /// edges -- a back edge to the cycle's header, or its one edge to the
   /// cycle's exit block -- as opposed to a branch target that stays
@@ -3237,6 +3249,9 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
 
     if (auto *UBr = dyn_cast<UncondBrInst>(Term)) {
       BasicBlock *Succ = UBr->getSuccessor(0);
+      // EntryWrapper will supply the only exit: cooperative cancellation.
+      if (!End && isCooperativePureSelfLoop(Cur))
+        return true;
       // Roadmap ENV6(c)(2)(h): an ordinary fallthrough successor reached
       // this way must be owned *solely* by this walk -- i.e. `Cur` must
       // be its one and only predecessor -- unless it is `End` itself,
@@ -3805,6 +3820,8 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
 
     if (auto *UBr = dyn_cast<UncondBrInst>(Term)) {
       BasicBlock *Succ = UBr->getSuccessor(0);
+      if (!End && isCooperativePureSelfLoop(Cur))
+        return Masks;
       if (Succ == End) {
         if (RedirectTo != End) {
           UBr->setSuccessor(0, RedirectTo);

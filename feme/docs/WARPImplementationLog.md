@@ -840,6 +840,35 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Opt-in pure unconditional compute self-loops
+
+Linearize now preserves a side-effect-free unconditional self-loop only in an
+opt-in compute entry function and only at the whole-function walk boundary.
+Both validation and mutation stop at the same self-loop instead of revisiting
+it as a second divergent root (the reproduced L375 rejection). EntryWrapper
+then supplies the cooperative exit. Default CPU/Vulkan, noncompute/helper and
+side-effectful/general no-exit admission is not broadened.
+
+A phase test checks successful opt-in preservation, unchanged default,
+noncompute and side-effectful rejection, no spurious diagnostics and valid IR.
+A CompiledStage test cancels a literal unconditional self-loop tagged noreturn
+and memory(none), exercising callback-compatible attribute removal. The existing
+original-DXIL fixture also adds a validated runtime-GroupID loop with an
+observable recurrence that is genuinely nonterminating for the dispatched group.
+The existing cancellation harness checks all four causes, positive status and
+unchanged outputs/padding. Literal HLSL while(true) without a break is rejected
+by DXC validation; no disabled-validation fixture or system WARP hang is used.
+
+Validation: phase **1/1**, CPU guards **5/5**, compiler **12/12** in47.18 seconds,
+callbacks **65/65** in10.77 seconds, full FeMe **4449** passed / **15** skipped /
+**10** unsupported in225.98 seconds, and native/coexistence **5129/5129**
+in331.42 seconds. Both broad phases confirm FeMe ICD identity. Profile **v91**
+audits **5093** unique registered OS gates / **21** existing native sources /
+**5129** registrations, preserving the two required callback gates.
+Bridge14/artifact18, dispatch layout, stock WARP KMD ABI, default Vulkan behavior/
+advertisements and product FL null remain unchanged. General loop/barrier,
+removal/resource and W2 acceptance remain open; CTS remains absent.
+
 #### Cooperative compute loop and wave cancellation
 
 Private bridge14/artifact18 adds optional borrowed execution guards and consumes

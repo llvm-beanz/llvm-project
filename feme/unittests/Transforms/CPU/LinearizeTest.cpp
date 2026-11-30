@@ -25,6 +25,8 @@
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
 
+#include <cstring>
+
 using namespace feme::cpu;
 using namespace llvm;
 
@@ -42,6 +44,45 @@ bool run(Module &M) {
   ModuleAnalysisManager MAM;
   PreservedAnalyses PA = LinearizePass().run(M, MAM);
   return !PA.areAllPreserved();
+}
+
+TEST(LinearizeTest, PreservesOnlyOptInPureUnconditionalSelfLoops) {
+  for (unsigned Case = 0; Case != 4; ++Case) {
+    LLVMContext Ctx;
+    bool Diagnosed = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *Info, void *Context) {
+          if (Info->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &Diagnosed);
+    std::string IR = R"(
+      @storage = internal global i32 0
+      define void @main() #0 {
+      entry:
+        br label %spin
+      spin:
+        br label %spin
+      }
+      attributes #0 = {
+        "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1"
+      }
+    )";
+    if (Case == 2)
+      IR.insert(IR.find("spin:\n") + strlen("spin:\n"),
+                "        store volatile i32 1, ptr @storage\n");
+    if (Case == 3)
+      IR.replace(IR.find("\"hlsl.shader\"=\"compute\""),
+                 strlen("\"hlsl.shader\"=\"compute\""),
+                 "\"hlsl.shader\"=\"vertex\"");
+    auto M = parseIR(Ctx, IR);
+    ASSERT_TRUE(M);
+    if (Case)
+      M->addModuleFlag(Module::Warning, "feme.cpu.cooperative_execution", 1);
+    EXPECT_FALSE(run(*M));
+    EXPECT_EQ(Diagnosed, Case != 1);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+  }
 }
 
 TEST(LinearizeTest, FlattensDivergentDiamondAndReplacesPhiWithSelect) {

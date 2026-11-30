@@ -78,10 +78,12 @@ constexpr char ShaderIR[] = R"(
   attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="1,1,1" }
 )";
 
-Expected<std::unique_ptr<CompiledStage>>
-compile(Context &Ctx, unsigned WaveSize = 4, bool Cooperative = false) {
+Expected<std::unique_ptr<CompiledStage>> compile(Context &Ctx,
+                                                 unsigned WaveSize = 4,
+                                                 bool Cooperative = false,
+                                                 StringRef IR = ShaderIR) {
   SMDiagnostic Err;
-  auto LLVMMod = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+  auto LLVMMod = parseAssemblyString(IR, Err, Ctx.getLLVMContext());
   if (!LLVMMod)
     return createStringError(inconvertibleErrorCode(), "parse error: %s",
                              Err.getMessage().str().c_str());
@@ -143,6 +145,34 @@ TEST(CompiledStageTest, CooperativeExecutionStopsResourceFreeInfiniteLoop) {
   Opts.Stage = ShaderStage::Compute;
   auto Stage =
       CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  CooperativePolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy};
+  DispatchResources Resources;
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(Policy.Calls, 64u);
+  EXPECT_EQ(Policy.Failure, -7);
+  EXPECT_EQ(Policy.Recorded, 1u);
+}
+
+TEST(CompiledStageTest, CooperativeExecutionStopsUnconditionalSelfLoop) {
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, true, R"(
+    define void @main() #0 {
+    entry:
+      br label %spin
+    spin:
+      br label %spin
+    }
+    attributes #0 = {
+      noreturn memory(none) "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1"
+    }
+  )");
   ASSERT_THAT_EXPECTED(Stage, Succeeded());
   CooperativePolicy Policy;
   FemeExecutionGuard Guard{CooperativePolicy::validate,

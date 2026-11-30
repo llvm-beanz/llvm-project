@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v90 inventory
+The generated v91 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -490,8 +490,12 @@ later waves/regions or spill reads; completed writes are not rolled back.
 CPU tests cancel a genuinely nonterminating resource-free loop and a supported
 uniform barrier loop. Original-DXIL/DXBC fixtures cover long pure loops, earlier
 denied accesses followed by pure loops, zero work, positive status normalization,
-partial barrier-wave output and full guards. Unconditional no-exit cycles and
-rotated/nonuniform barrier shapes are still rejected by the CPU compiler;
+partial barrier-wave output and full guards. Opt-in compute entries now also
+admit pure unconditional self-loops for later cancellation; phase tests preserve
+default/noncompute/side-effectful rejection, and a literal self-loop cancels in
+CompiledStage. An original-DXC validated runtime-conditioned loop also cancels
+despite being genuinely nonterminating for the dispatched group.
+General no-exit cycles and rotated/nonuniform barrier shapes remain gaps;
 blocking runtime calls and arbitrary native preemption are not provided.
 Other removal sources, complete residency/shared/reserved resources, DRED
 and broader W2 acceptance remain open.

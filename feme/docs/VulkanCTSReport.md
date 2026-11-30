@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Opt-in unconditional WARP compute self-loops, not CTS
+
+Pure self-loops now survive Linearize for cooperative compute entries without
+broadening default CPU/Vulkan, noncompute/helper or side-effectful admission.
+Phase1/1, CPU guards5/5, compiler12/12, callbacks65/65, full FeMe4449
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. v91 audits5093 OS gates/21 sources/5129 registrations.
+Bridge14/artifact18, WARP KMD, product FL null and Vulkan advertisements remain
+unchanged. CTS, general loop/barrier and broader W2 acceptance remain open.
+
 ## Cooperative WARP compute cancellation, not CTS
 
 Bridge14/artifact18 adds opt-in supported compute loop/wave polling; owned WARP

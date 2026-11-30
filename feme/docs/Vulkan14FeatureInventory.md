@@ -1,5 +1,13 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Opt-in pure unconditional compute self-loop admission leaves default CPU/Vulkan
+behavior and core/limit advertisements unchanged. Phase1/1, CPU guards5/5,
+compiler12/12, callbacks65/65, full FeMe4449 (15 skipped, 10 unsupported) and
+native/coexistence5129/5129 pass with confirmed FeMe ICD identity. v91 audits
+5093 registered OS gates/21 sources/5129 registrations. Bridge14/artifact18,
+WARP KMD and product FL null remain unchanged. CTS, general loop/barrier and
+broader W2 acceptance remain open.
+
 Opt-in cooperative WARP compute loop/wave polling preserves default CPU/Vulkan
 behavior and core/limit advertisements. Bridge14/artifact18 retains the WARP
 KMD ABI and product FL null. CPU guards4/4, compiler12/12, callbacks65/65,

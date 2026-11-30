@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v90
+implementation log and v91
 inventory.
 
 The current private compiler boundary is bridge 14/artifact ABI 18. Shader-info
@@ -2576,8 +2576,16 @@ execution failure through RecordFailure rather than its invocation-ABI Error.
 CPU fixtures cancel a genuinely nonterminating resource-free loop and a supported
 uniform barrier loop across partial waves. Original-DXIL/DXBC fixtures cover long
 pure loops, a denied access followed by a pure loop, positive status, zero work,
-partial barrier-wave output and complete guards. Unconditional no-exit cycles
-and rotated/nonuniform barrier shapes remain compiler gaps; blocking runtime
+partial barrier-wave output and complete guards. Opt-in compute entry functions
+also preserve pure unconditional self-loops through Linearize: both validation
+and mutation stop at the same self-loop boundary, leaving EntryWrapper to supply
+the cooperative exit. Default, noncompute/helper and side-effectful self-loop
+admission is not broadened. Phase and CompiledStage tests cover the literal
+self-loop; an original-DXC validated loop with an observable recurrence and
+runtime GroupID break condition is genuinely nonterminating for the invoked
+group and cancels through the bridge.
+General no-exit cycles and rotated/nonuniform barrier shapes remain compiler
+gaps; blocking runtime
 calls and arbitrary native preemption are not provided. Default CPU/Vulkan
 modules do not enable instrumentation. The existing WARP KMD ABI, Vulkan
 advertisements and product FL null remain unchanged; W2 remains open.
