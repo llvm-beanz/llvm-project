@@ -38,6 +38,8 @@ struct ErrorState {
   HANDLE Resource = nullptr;
   HRESULT AllocateResult = S_OK;
   HRESULT LockResult = S_OK;
+  HRESULT UnlockResult = S_OK;
+  HRESULT DeallocateResult = S_OK;
   HRESULT ResidentResult = S_OK;
   HRESULT EvictResult = S_OK;
   UINT32 ExpectedSize = 65536;
@@ -111,7 +113,7 @@ HRESULT APIENTRY unlock(HANDLE Device, const D3DDDICB_UNLOCK *Args) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
-  return S_OK;
+  return State->UnlockResult;
 }
 
 HRESULT APIENTRY deallocate(D3D12DDI_HRTDEVICE Device,
@@ -127,6 +129,8 @@ HRESULT APIENTRY deallocate(D3D12DDI_HRTDEVICE Device,
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
+  if (State->DeallocateResult != S_OK)
+    return State->DeallocateResult;
   if (!VirtualFree(State->Memory, 0, MEM_RELEASE))
     return HRESULT_FROM_WIN32(GetLastError());
   State->Memory = nullptr;
@@ -641,6 +645,135 @@ bool residency() {
   return Valid;
 }
 
+bool removalCallbacks() {
+  constexpr HRESULT Causes[] = {DXGI_ERROR_DEVICE_REMOVED,
+                                DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_RESET,
+                                DXGI_ERROR_DRIVER_INTERNAL_ERROR};
+  bool Valid = true;
+  for (HRESULT Cause : Causes)
+    for (UINT Source = 0; Source < 4; ++Source) {
+      Fixture F;
+      HRESULT Result = S_OK;
+      if (Source == 0) {
+        F.Errors.AllocateResult = Cause;
+        Result = F.create();
+      } else if (Source == 1) {
+        F.Errors.LockResult = Cause;
+        Result = F.create();
+      } else {
+        Valid &= check(F.create() == S_OK, "create removal callback resource");
+        if (!F.Created)
+          return false;
+        D3D12DDI_HANDLE_AND_TYPE Object{};
+        Object.Type = D3D12DDI_HT_HEAP;
+        Object.Handle = F.Heap.pDrvPrivate;
+        if (Source == 2) {
+          F.Errors.ResidentResult = Cause;
+          D3D12DDI_HRTPAGINGQUEUE Queue{&F.Errors};
+          UINT64 Fence = 99;
+          D3D12DDIARG_MAKERESIDENT_0001 Resident{};
+          Resident.NumAdapters = 1;
+          Resident.pRTPagingQueue = &Queue;
+          Resident.NumObjects = 1;
+          Resident.pObjects = &Object;
+          Resident.pPagingFenceValue = &Fence;
+          Resident.WaitMask = 8;
+          Result = F.Table.pfnMakeResident(F.Device, &Resident);
+          Valid &= check(Fence == 99 && Resident.WaitMask == 8,
+                         "removal does not publish a residency fence");
+        } else {
+          F.Errors.EvictResult = Cause;
+          D3D12DDIARG_EVICT Evict{};
+          Evict.NumObjects = 1;
+          Evict.pObjects = &Object;
+          Result = F.Table.pfnEvict(F.Device, &Evict);
+        }
+      }
+      Valid &= check(Result == Cause && F.State.QueueRemovalResult == Cause &&
+                         !F.Errors.Calls && F.Errors.ValidCallbacks,
+                     "returned removal is retained before any queue exists");
+    }
+
+  for (HRESULT Cause : Causes) {
+    Fixture Unlock;
+    Valid &= check(Unlock.create() == S_OK, "create unlock removal resource");
+    if (!Unlock.Created)
+      return false;
+    Unlock.Errors.UnlockResult = Cause;
+    Unlock.destroy();
+    Valid &=
+        check(Unlock.State.QueueRemovalResult == Cause &&
+                  Unlock.State.HeapCleanupResult == Cause &&
+                  Unlock.Errors.Result == Cause && !Unlock.State.LiveHeaps &&
+                  !Unlock.State.LiveResources && !Unlock.Errors.Memory &&
+                  Unlock.Errors.ValidCallbacks,
+              "unlock removal retains its cause while deallocation cleans");
+
+    Fixture Deallocate;
+    Valid &= check(Deallocate.create() == S_OK,
+                   "create deallocation removal resource");
+    if (!Deallocate.Created)
+      return false;
+    Deallocate.Errors.UnlockResult = E_ACCESSDENIED;
+    Deallocate.Errors.DeallocateResult = Cause;
+    Deallocate.destroy();
+    Valid &= check(Deallocate.State.QueueRemovalResult == Cause &&
+                       Deallocate.State.HeapCleanupResult == E_ACCESSDENIED &&
+                       Deallocate.Errors.Result == E_ACCESSDENIED &&
+                       Deallocate.State.LiveHeaps == 1 &&
+                       !Deallocate.State.LiveResources,
+                   "later cleanup removal survives earlier ordinary failure");
+    Deallocate.Errors.UnlockResult = S_OK;
+    Deallocate.Errors.DeallocateResult = S_OK;
+    Deallocate.Table.pfnDestroyHeapAndResource(Deallocate.Device,
+                                               Deallocate.Heap, {});
+    Valid &=
+        check(!Deallocate.State.LiveHeaps && !Deallocate.Errors.Memory &&
+                  Deallocate.Errors.ValidCallbacks &&
+                  Deallocate.State.QueueRemovalResult == Cause,
+              "cleanup retry balances retained heap without losing removal");
+  }
+
+  Fixture F;
+  F.State.QueueRemovalEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!check(F.State.QueueRemovalEvent != nullptr,
+             "create shared removal event"))
+    return false;
+  F.Errors.AllocateResult = E_OUTOFMEMORY;
+  Valid &= check(
+      F.create() == E_OUTOFMEMORY && F.State.QueueRemovalResult == S_OK &&
+          WaitForSingleObject(F.State.QueueRemovalEvent, 0) == WAIT_TIMEOUT,
+      "ordinary callback failure does not remove the device");
+  F.Errors.AllocateResult = DXGI_ERROR_DEVICE_REMOVED;
+  DWORD Wake[2] = {WAIT_FAILED, WAIT_FAILED};
+  std::thread First(
+      [&] { Wake[0] = WaitForSingleObject(F.State.QueueRemovalEvent, 5000); });
+  std::thread Second(
+      [&] { Wake[1] = WaitForSingleObject(F.State.QueueRemovalEvent, 5000); });
+  Valid &= check(F.create() == DXGI_ERROR_DEVICE_REMOVED,
+                 "allocation removal propagates its original HRESULT");
+  First.join();
+  Second.join();
+  Valid &= check(Wake[0] == WAIT_OBJECT_0 && Wake[1] == WAIT_OBJECT_0,
+                 "callback removal wakes all shared-event waiters");
+  F.Errors.AllocateResult = DXGI_ERROR_DEVICE_RESET;
+  Valid &= check(F.create() == DXGI_ERROR_DEVICE_RESET &&
+                     F.State.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED,
+                 "later callback errors preserve the first removal cause");
+  Valid &= check(CloseHandle(F.State.QueueRemovalEvent) != FALSE,
+                 "close owned removal event");
+  F.State.QueueRemovalEvent = INVALID_HANDLE_VALUE;
+  F.State.QueueRemovalResult = S_OK;
+  Valid &=
+      check(F.create() == DXGI_ERROR_DEVICE_RESET &&
+                F.State.QueueRemovalResult == DXGI_ERROR_DEVICE_RESET &&
+                F.Errors.Calls == 1 &&
+                F.Errors.Result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE),
+            "wake failure is reported without replacing removal");
+  F.State.QueueRemovalEvent = nullptr;
+  return Valid && F.Errors.ValidCallbacks;
+}
+
 bool placement() {
   Fixture F;
   F.HeapArgs.ByteSize = 3 * 65536;
@@ -956,7 +1089,7 @@ bool runHeapScenario(const wchar_t *Name) {
   else if (std::wcscmp(Name, L"validation") == 0)
     Passed = validation() && stateHistory();
   else if (std::wcscmp(Name, L"residency") == 0)
-    Passed = residency();
+    Passed = residency() && removalCallbacks();
   else if (std::wcscmp(Name, L"placement") == 0)
     Passed = placement();
   else {
@@ -1641,7 +1774,8 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
 
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") && textureBarrierRanges() &&
-         atomicCopyBounds() && stateHistory() && testWarpTextureStateHistory();
+         atomicCopyBounds() && stateHistory() &&
+         testWarpTextureStateHistory() && removalCallbacks();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

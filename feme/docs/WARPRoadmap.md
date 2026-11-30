@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v87 inventory
+The generated v88 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -483,6 +483,17 @@ a group. Original DXBC/DXIL controls retain zero-group no-poll behavior, first
 error precedence, partial-dispatch output and complete guards. Preemption inside
 resource-free/nonterminating groups, other removal sources, complete
 residency/shared/reserved resources and DRED remain open.
+
+Returned removal HRESULTs from supported context/fence and heap allocation/
+lock/unlock/deallocation/residency callbacks now retain the same first device
+cause and wake shared queue readiness events, including failure before any
+queue exists. Ordinary callback errors do not remove the device; wake failures
+are explicitly reported without replacing the cause. Existing callback tests
+exercise all four removal HRESULTs, shared waiters and first-cause preservation.
+The real held-queue fixture adds returned context-creation removal, bounded
+teardown and subsequent rejection; asynchronous runtime notification is checked
+after worker join. This closes only that callback-source slice, not the broader
+removal/residency/shared/reserved/DRED or W2 acceptance requirements.
 
 Executed shader buffer and counter accesses now have optional shared CPU
 guards after kind/bounds/active-lane/UAV checks. Native callbacks validate

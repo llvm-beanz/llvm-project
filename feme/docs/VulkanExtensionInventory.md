@@ -1,5 +1,15 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Native callback-observed removal retention and shared readiness wakeup leave
+Vulkan behavior and extension advertisements unchanged. Existing owned callback
+and held-worker fixtures cover returned HRESULTs, first causes, cleanup retry
+and asynchronous notification after join. Compiler fixtures12/12, affected3/3,
+callbacks65/65, full FeMe4443 (15 skipped, 10 unsupported) and
+native/coexistence5129/5129 pass with confirmed FeMe ICD identity. v88
+retains5093 OS gates/21 sources/5129 registrations and requires the existing
+residency callback gate. Bridge13/artifact17, WARP KMD and product FL null
+remain unchanged. CTS is absent; broader removal/resource and W2 stay open.
+
 Native cooperative workgroup/data-access removal polling leaves Vulkan behavior
 and extension advertisements unchanged. Bridge13 rejects older/truncated PODs;
 artifact17 and WARP KMD remain unchanged. Original DXBC/DXIL first-group

@@ -30,6 +30,7 @@ UINT NextFence = 0;
 UINT LiveFences = 0;
 UINT LiveContexts = 0;
 HRESULT FenceCreationResult = S_OK;
+HRESULT ContextCreationResult = S_OK;
 std::atomic<HRESULT> CPUWaitResult{S_OK};
 std::atomic<HRESULT> CPUSignalResult{S_OK};
 bool CancelCPUWait = false;
@@ -46,6 +47,8 @@ HRESULT APIENTRY createQueueContext(D3D12DDI_HRTCOMMANDQUEUE Queue,
       Args->pPrivateDriverData);
   if (!Queue.handle || Args->PrivateDriverDataSize != sizeof(*Private))
     return E_INVALIDARG;
+  if (FAILED(ContextCreationResult))
+    return ContextCreationResult;
   *Private->Buffer = 0x10000;
   *Private->BufferSize = 4096;
   Args->hContext = Queue.handle;
@@ -343,7 +346,8 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
 bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
                             bool Canceled = false,
-                            bool CompletionRemoved = false) {
+                            bool CompletionRemoved = false,
+                            bool CallbackRemoved = false) {
   auto &Source =
       *static_cast<feme::probe::WarpDeviceState *>(SourceDevice.pDrvPrivate);
   feme::probe::WarpDeviceState Owner;
@@ -417,14 +421,24 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
     Queues.pfnExecuteCommandLists(HeldQueue, 1, &List);
     Good &= WaitForSingleObject(ReadyWaitRegistered, 10000) == WAIT_OBJECT_0;
   }
-  CPUWaitResult = Canceled && !CompletionRemoved ? S_OK : E_FAIL;
-  CancelCPUWait = Canceled && !CompletionRemoved;
+  CPUWaitResult =
+      CallbackRemoved || (Canceled && !CompletionRemoved) ? S_OK : E_FAIL;
+  CancelCPUWait = Canceled && !CompletionRemoved && !CallbackRemoved;
   CPUSignalResult = CompletionRemoved ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
   Queues.pfnExecuteCommandLists(Queue, 1, &List);
   Core.pfnDestroyCommandQueue(Device, Queue);
+  if (CallbackRemoved) {
+    ContextCreationResult = DXGI_ERROR_DEVICE_REMOVED;
+    Good &= Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
+                                       {Device.pDrvPrivate}) ==
+            DXGI_ERROR_DEVICE_REMOVED;
+    ContextCreationResult = S_OK;
+  }
   if (Canceled) {
     Queues.pfnExecuteCommandLists(HeldQueue, 1, &List);
-    Good &= LastError == DXGI_ERROR_DEVICE_REMOVED;
+    // A worker can claim its first failure before reporting it. Check the
+    // callback-returned cause now and its asynchronous notification after join.
+    Good &= Owner.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED;
     QueueTeardown Teardown{Device, HeldQueue, &Core};
     HANDLE Thread =
         CreateThread(nullptr, 0, destroyTestQueue, &Teardown, 0, nullptr);
@@ -461,6 +475,16 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   CancelCPUWait = false;
   Good &= LastError == (Canceled ? DXGI_ERROR_DEVICE_REMOVED : E_FAIL) &&
           FenceValues[1] == 1 && !LiveFences && !LiveContexts;
+  if (!Good)
+    std::fprintf(stderr,
+                 "queue failure fixture: canceled=%u completion=%u callback=%u "
+                 "error=0x%08lx removal=0x%08lx done=%llu/%llu live=%u/%u\n",
+                 Canceled, CompletionRemoved, CallbackRemoved,
+                 static_cast<unsigned long>(LastError.load()),
+                 static_cast<unsigned long>(Owner.QueueRemovalResult.load()),
+                 static_cast<unsigned long long>(FenceValues[1].load()),
+                 static_cast<unsigned long long>(FenceValues[3].load()),
+                 LiveFences, LiveContexts);
   Core.pfnDestroyCommandList(Device, List);
   Core.pfnDestroyCommandRecorder(Device, Recorder);
   Core.pfnDestroyCommandPool(Device, Pool);
@@ -2319,6 +2343,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);
   Good &= testQueueWorkerFailure(Device, Core, true, true);
+  Good &= testQueueWorkerFailure(Device, Core, true, false, true);
   std::puts(Good ? "compiled DDI ownership PASS"
                  : "compiled DDI ownership FAIL");
   return Good;

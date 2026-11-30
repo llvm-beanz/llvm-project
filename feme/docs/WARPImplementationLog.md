@@ -840,6 +840,38 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native callback-observed device removal retention
+
+One shared owned-device helper now retains the first DXGI removal/hung/reset/
+driver-internal error from supported context/fence and heap allocation/lock/
+unlock/deallocation/make-resident/evict callbacks, not just queue execution.
+Returned HRESULTs wake every shared-event readiness waiter without requiring
+a SetError notification or an existing queue. Ordinary failures do not remove
+the device. Wake errors are explicitly reported without replacing the cause.
+Cleanup retains a later removal even when an earlier ordinary failure remains
+the operation's returned/reported error.
+
+Existing owned callback fixtures cover all four causes through allocation,
+lock, unlock, deallocation and residency, unsuccessful paging outputs, shared
+waiters, first-cause preservation, explicit wake failure and balanced cleanup
+retry. The real held-queue fixture adds a returned context-creation failure,
+bounded teardown, post-removal rejection and balanced contexts/fences/events.
+Repeated testing exposed a fixture race between claiming the first worker
+failure and notifying the runtime; notification is now checked after worker
+join. Twenty synchronized DXBC DDI repeats pass.
+
+Validation: compiler fixtures **12/12** in34.42 seconds, final affected
+compiler fixtures **3/3** in5.73 seconds, callbacks **65/65** in10.64 seconds,
+full FeMe **4443** passed / **15** skipped / **10** unsupported in293.84 seconds,
+and full native/coexistence **5129/5129** in379.81 seconds. Both broad phases
+confirm FeMe ICD identity. Profile **v88** retains **5093** unique registered
+OS gates / **21** existing unique native sources / **5129** registrations and
+requires the existing residency callback gate as well as placement.
+Bridge13/artifact17, WARP KMD ABI, Vulkan behavior/advertisements and product
+FL null remain unchanged. CTS is absent. Other removal sources, resource-free/
+nonterminating group preemption, full residency/shared/reserved/DRED and broader
+W2 acceptance remain open.
+
 #### Native cooperative workgroup and resource-access removal polling
 
 Private bridge **13** appends an optional borrowed execution-status callback.

@@ -42,6 +42,9 @@ std::atomic<UINT> CopiesExecuted{0};
 
 void reportError(D3D12DDI_HDEVICE Device, HRESULT Result) {
   auto *State = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  HRESULT Wake = feme::probe::retainWarpDeviceRemoval(State, Result);
+  if (FAILED(Wake))
+    reportError(Device, Wake);
   if (State && State->UMCallbacks && State->UMCallbacks->pfnSetErrorCb &&
       State->RTDevice) {
     D3D12DDI_HRTDEVICE RTDevice{};
@@ -2204,7 +2207,11 @@ SIZE_T APIENTRY queueSize(D3D12DDI_HDEVICE Device,
   return sizeof(CommandQueue);
 }
 
-HRESULT checkedCallbackResult(HRESULT Result) {
+HRESULT checkedCallbackResult(feme::probe::WarpDeviceState *Owner,
+                              HRESULT Result) {
+  HRESULT Wake = feme::probe::retainWarpDeviceRemoval(Owner, Result);
+  if (FAILED(Wake))
+    reportError({Owner}, Wake);
   return Result == S_OK || FAILED(Result) ? Result : E_UNEXPECTED;
 }
 
@@ -2218,6 +2225,7 @@ HRESULT createQueueFence(CommandQueue *State, D3DKMT_HANDLE &Handle,
   D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 Create{};
   Create.Info.Type = D3DDDI_MONITORED_FENCE;
   HRESULT Result = checkedCallbackResult(
+      State->Owner,
       State->Owner->KTCallbacks->pfnCreateSynchronizationObject2Cb(
           State->Owner->RTDevice, &Create));
   Handle = Create.hSyncObject;
@@ -2252,6 +2260,7 @@ HRESULT releaseQueueResources(CommandQueue *State) {
   if (State->Context) {
     D3DDDICB_DESTROYCONTEXT Destroy{State->Context};
     HRESULT Result = checkedCallbackResult(
+        Owner,
         Owner->UMCallbacks->pfnDestroyContextCb(State->Runtime, &Destroy));
     if (FAILED(Result))
       return Result;
@@ -2263,8 +2272,8 @@ HRESULT releaseQueueResources(CommandQueue *State) {
     D3DDDICB_DESTROYSYNCHRONIZATIONOBJECT Destroy{};
     Destroy.hSyncObject = *Fence;
     HRESULT Result = checkedCallbackResult(
-        Owner->KTCallbacks->pfnDestroySynchronizationObjectCb(Owner->RTDevice,
-                                                              &Destroy));
+        Owner, Owner->KTCallbacks->pfnDestroySynchronizationObjectCb(
+                   Owner->RTDevice, &Destroy));
     if (FAILED(Result))
       return Result;
     *Fence = 0;
@@ -2328,7 +2337,7 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
   Context.PrivateDriverDataSize = sizeof(Private);
   Result = Owner->UMCallbacks->pfnCreateContextVirtualCb(Runtime, &Context);
   State->Context = Context.hContext;
-  Result = checkedCallbackResult(Result);
+  Result = checkedCallbackResult(Owner, Result);
   if (SUCCEEDED(Result) && (!State->Context || !State->BufferSize))
     Result = E_UNEXPECTED;
   if (SUCCEEDED(Result))
@@ -4044,20 +4053,9 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
 }
 
 void failQueue(CommandQueue *State, HRESULT Result) {
-  if (Result == DXGI_ERROR_DEVICE_REMOVED || Result == DXGI_ERROR_DEVICE_HUNG ||
-      Result == DXGI_ERROR_DEVICE_RESET ||
-      Result == DXGI_ERROR_DRIVER_INTERNAL_ERROR) {
-    auto *Owner = State->Owner;
-    HRESULT Removed = S_OK;
-    if (Owner->QueueRemovalResult.compare_exchange_strong(Removed, Result)) {
-      AcquireSRWLockExclusive(&Owner->CommandQueueLock);
-      HRESULT Wake =
-          SetEvent(Owner->QueueRemovalEvent) ? S_OK : lastWindowsError();
-      ReleaseSRWLockExclusive(&Owner->CommandQueueLock);
-      if (FAILED(Wake))
-        reportError({Owner}, Wake);
-    }
-  }
+  HRESULT Wake = feme::probe::retainWarpDeviceRemoval(State->Owner, Result);
+  if (FAILED(Wake))
+    reportError({State->Owner}, Wake);
   HRESULT Expected = S_OK;
   if (State->Failure.compare_exchange_strong(Expected, Result)) {
     std::fprintf(stderr, "FeMe queue execution failed: 0x%08lx\n",
@@ -4101,8 +4099,8 @@ DWORD WINAPI runQueue(void *Argument) {
       Wait.FenceValueArray = &Submission->Value;
       Wait.hAsyncEvent = State->ReadyEvent;
       Result = checkedCallbackResult(
-          Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromCpuCb(
-              Owner->RTDevice, &Wait));
+          Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromCpuCb(
+                     Owner->RTDevice, &Wait));
     }
     if (SUCCEEDED(Result)) {
       HANDLE Events[] = {State->RemovalEvent, State->ReadyEvent};
@@ -4129,8 +4127,8 @@ DWORD WINAPI runQueue(void *Argument) {
     Signal.ObjectHandleArray = &State->DoneFence;
     Signal.FenceValueArray = &Submission->Value;
     Result = checkedCallbackResult(
-        Owner->KTCallbacks->pfnSignalSynchronizationObjectFromCpuCb(
-            Owner->RTDevice, &Signal));
+        Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromCpuCb(
+                   Owner->RTDevice, &Signal));
     if (FAILED(Result))
       failQueue(State, Result);
   }
@@ -4204,8 +4202,8 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
     Signal.ObjectHandleArray = &State->ReadyFence;
     Signal.MonitoredFenceValueArray = &Submission->Value;
     Result = checkedCallbackResult(
-        Owner->KTCallbacks->pfnSignalSynchronizationObjectFromGpuCb(
-            Owner->RTDevice, &Signal));
+        Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromGpuCb(
+                   Owner->RTDevice, &Signal));
   }
   if (SUCCEEDED(Result)) {
     D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU Wait{};
@@ -4214,8 +4212,8 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
     Wait.ObjectHandleArray = &State->DoneFence;
     Wait.MonitoredFenceValueArray = &Submission->Value;
     Result = checkedCallbackResult(
-        Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromGpuCb(
-            Owner->RTDevice, &Wait));
+        Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromGpuCb(
+                   Owner->RTDevice, &Wait));
   }
   if (SUCCEEDED(Result)) {
     State->Submitted = Submission->Value;

@@ -86,6 +86,28 @@ struct WarpDeviceState {
 
 static_assert(alignof(WarpDeviceState) <= MEMORY_ALLOCATION_ALIGNMENT);
 
+/// Retain the first device-removal cause and wake every queue sharing its
+/// event. Return a wake failure separately so it cannot replace the removal
+/// cause.
+inline HRESULT retainWarpDeviceRemoval(WarpDeviceState *State, HRESULT Result) {
+  if (!State ||
+      (Result != DXGI_ERROR_DEVICE_REMOVED &&
+       Result != DXGI_ERROR_DEVICE_HUNG && Result != DXGI_ERROR_DEVICE_RESET &&
+       Result != DXGI_ERROR_DRIVER_INTERNAL_ERROR))
+    return S_OK;
+  HRESULT Expected = S_OK;
+  if (!State->QueueRemovalResult.compare_exchange_strong(Expected, Result))
+    return S_OK;
+  AcquireSRWLockExclusive(&State->CommandQueueLock);
+  HRESULT Wake = S_OK;
+  if (State->QueueRemovalEvent && !SetEvent(State->QueueRemovalEvent)) {
+    DWORD Error = GetLastError();
+    Wake = Error ? HRESULT_FROM_WIN32(Error) : E_UNEXPECTED;
+  }
+  ReleaseSRWLockExclusive(&State->CommandQueueLock);
+  return Wake;
+}
+
 } // namespace probe
 } // namespace feme
 

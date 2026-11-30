@@ -1,5 +1,19 @@
 # Vulkan CTS status
 
+## Native WARP callback-observed removal, not CTS
+
+Supported context/fence/allocation/lock/unlock/deallocation/residency callback
+errors now retain the first removal cause and wake shared queue readiness
+events, including returned HRESULTs and failure before any queue exists.
+Owned callback and held-worker fixtures verify first-cause/error precedence,
+cleanup retry, bounded teardown and asynchronous notification after join.
+Compiler fixtures12/12, affected3/3, callbacks65/65, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with
+confirmed FeMe ICD identity. v88 retains5093 OS gates/21 sources/5129
+registrations and requires the existing residency callback gate. Bridge13/
+artifact17, WARP KMD, product FL null and Vulkan advertisements remain unchanged.
+CTS is absent; broader removal/resource and W2 acceptance remain open.
+
 ## Native WARP cooperative dispatch cancellation, not CTS
 
 Bridge13 polls borrowed execution status before/after workgroups; native actual

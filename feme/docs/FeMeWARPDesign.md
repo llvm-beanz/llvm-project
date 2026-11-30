@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v87
+implementation log and v88
 inventory.
 
 The current private compiler boundary is bridge 13/artifact ABI 17. Shader-info
@@ -2552,6 +2552,19 @@ default Vulkan behavior remain unchanged. This is cooperative cancellation at
 workgroup/data-access boundaries, not preemption inside a resource-free or
 nonterminating group; other removal sources and full removal acceptance remain
 open.
+
+Supported context/fence and heap allocation/lock/unlock/deallocation/residency
+callbacks now retain returned removal HRESULTs through the same device-wide
+helper as queue failures. Returning an HRESULT does not require a SetError
+notification to wake other queues, and a device may retain removal before its
+first queue exists. Ordinary failures do not remove the device. Wake failures
+are reported separately without overwriting the first removal cause. Existing
+owned callback fixtures cover all four removal causes and shared-event waiters;
+the real queue-worker fixture covers returned context-creation removal while
+another queue is held on readiness, bounded teardown and post-removal rejection.
+Asynchronous error notification is checked after worker join rather than raced
+against its first-failure claim. Bridge13/artifact17, WARP KMD and Vulkan remain
+unchanged; broader removal/residency/shared/reserved/DRED acceptance stays open.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

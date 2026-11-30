@@ -272,6 +272,9 @@ WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
 }
 
 void reportError(WarpDeviceState *State, HRESULT Result) {
+  HRESULT Wake = retainWarpDeviceRemoval(State, Result);
+  if (FAILED(Wake))
+    reportError(State, Wake);
   std::fprintf(stderr, "FeMe WARP heap DDI error: 0x%08lx\n",
                static_cast<unsigned long>(Result));
   if (State && State->RTDevice && State->UMCallbacks &&
@@ -283,6 +286,13 @@ void reportError(WarpDeviceState *State, HRESULT Result) {
   }
   OutputDebugStringA(
       "FeMe WARP heap DDI failed without a runtime error callback.\n");
+}
+
+HRESULT retainCallbackResult(WarpDeviceState *State, HRESULT Result) {
+  HRESULT Wake = retainWarpDeviceRemoval(State, Result);
+  if (FAILED(Wake))
+    reportError(State, Wake);
+  return Result;
 }
 
 HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
@@ -727,7 +737,8 @@ HRESULT releaseAllocation(HeapState *State) {
     D3DDDICB_UNLOCK Unlock{};
     Unlock.NumAllocations = 1;
     Unlock.phAllocations = &State->Allocation;
-    Result = Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock);
+    Result = retainCallbackResult(
+        Owner, Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock));
     if (Result == S_OK)
       State->Locked = false;
     else if (SUCCEEDED(Result))
@@ -744,7 +755,8 @@ HRESULT releaseAllocation(HeapState *State) {
     Deallocate.Flags = D3D12DDI_DEALLOCATE_FLAGS_0022_SYNCHRONOUS_DESTROY;
     D3D12DDI_HRTDEVICE Device{};
     Device.handle = Owner->RTDevice;
-    HRESULT Released = Owner->UMCallbacks->pfnDeallocateCb(Device, &Deallocate);
+    HRESULT Released = retainCallbackResult(
+        Owner, Owner->UMCallbacks->pfnDeallocateCb(Device, &Deallocate));
     if (Released == S_OK) {
       State->Allocation = 0;
       State->Memory = nullptr;
@@ -815,7 +827,9 @@ HRESULT allocateHeap(HeapState *State,
   Allocate.pAllocationInfo = &Info;
   D3D12DDI_HRTDEVICE Device{};
   Device.handle = State->Owner->RTDevice;
-  HRESULT Result = State->Owner->UMCallbacks->pfnAllocateCb(Device, &Allocate);
+  HRESULT Result = retainCallbackResult(
+      State->Owner,
+      State->Owner->UMCallbacks->pfnAllocateCb(Device, &Allocate));
   if (Result != S_OK)
     return FAILED(Result) ? Result : E_UNEXPECTED;
   State->Allocation = Info.hAllocation;
@@ -825,7 +839,9 @@ HRESULT allocateHeap(HeapState *State,
   Lock.hAllocation = State->Allocation;
   Lock.Flags.IgnoreSync = 1;
   Lock.Flags.DonotWait = 1;
-  Result = State->Owner->KTCallbacks->pfnLockCb(State->Owner->RTDevice, &Lock);
+  Result = retainCallbackResult(
+      State->Owner,
+      State->Owner->KTCallbacks->pfnLockCb(State->Owner->RTDevice, &Lock));
   if (Result != S_OK)
     return FAILED(Result) ? Result : E_UNEXPECTED;
   State->Locked = true;
@@ -1163,8 +1179,9 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
   Resident.Flags = Args->Flags;
   D3D12DDI_HRTDEVICE RTDevice{};
   RTDevice.handle = Owner->RTDevice;
-  Result = Owner->UMCallbacks->pfnMakeResidentCb(
-      RTDevice, Args->pRTPagingQueue[0], &Resident);
+  Result = retainCallbackResult(
+      Owner, Owner->UMCallbacks->pfnMakeResidentCb(
+                 RTDevice, Args->pRTPagingQueue[0], &Resident));
   if (Result == E_PENDING && !Resident.PagingFenceValue)
     return E_UNEXPECTED;
   if (Result == S_OK || Result == E_PENDING) {
@@ -1210,7 +1227,8 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
   Evict.Flags = Args->Flags;
   D3D12DDI_HRTDEVICE RTDevice{};
   RTDevice.handle = Owner->RTDevice;
-  Result = Owner->UMCallbacks->pfnEvictCb(RTDevice, &Evict);
+  Result = retainCallbackResult(
+      Owner, Owner->UMCallbacks->pfnEvictCb(RTDevice, &Evict));
   if (Result == S_OK)
     for (UINT I = 0; I < Args->NumObjects; ++I)
       if (Args->pObjects[I].Type == D3D12DDI_HT_HEAP &&
