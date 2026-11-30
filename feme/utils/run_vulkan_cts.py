@@ -266,6 +266,9 @@ def main(argv):
     parser.add_argument("--report",
                         help="write the final reconciliation report here "
                              "(default: <output-dir>/report.txt)")
+    parser.add_argument("--fail-on-error", action="store_true",
+                        help="exit nonzero for unrun cases or verified "
+                             "errors (default: report only)")
     args = parser.parse_args(argv)
     if args.batch_timeout is not None and args.batch_timeout <= 0:
         parser.error("--batch-timeout must be positive")
@@ -373,6 +376,14 @@ def main(argv):
     if args.write_verified_failures:
         reconcile.write_failures(args.write_verified_failures, cases, merged)
 
+    if args.fail_on_error:
+        successful = {"Pass", "NotSupported", "QualityWarning",
+                      "CompatibilityWarning", "Waiver"}
+        if any(case not in merged or (
+                merged[case] not in successful and not (
+                    merged[case] == "Fail" and case in expected_failures))
+               for case in cases):
+            return 1
     return 0
 
 
