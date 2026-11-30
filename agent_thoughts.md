@@ -140550,3 +140550,63 @@ query/indirect contracts and removal/residency/shared/reserved/DRED. W2 remains
 open. CTS is absent; the isolated stock ARM64 maximum-stride JIT crash is not
 resolved by changing system WARP. No vendor implementation copying, driver/
 system DLL/registry/signing changes, push or conformance closure occurred.
+
+# W2 execution-batch resource state history
+
+Implemented and committed supported state history/promotion/decay as
+4bd448afec82. One WarpExecutionBatch spans an entire ExecuteCommandLists
+submission. Actual access callbacks now carry CBV/non-pixel SRV/UAV/counter/
+copy/predicate/query/indirect/immediate roles, without making preparation,
+inactive descriptors, OOB operations or empty spans consume data.
+
+History is lazy per logical resource/subresource, initialized from retained
+creation states and protected by transition locks. Normal barriers check every
+before state before changing any entry; split ends publish the after state.
+COMMON promotion combines eligible implicit reads but does not silently turn
+reads into writes, and ordinary textures do not implicitly promote to UAV.
+The public resource-barrier contract permits a promotable before state for
+barriers on COMMON resources, which matters for legacy buffer state management
+after automatic decay. I preserved this rather than requiring guessed exact
+pre-decay buffer histories.
+
+Completion decays only touched eligible subresources, never between lists in
+one batch. Buffers, simultaneous textures, copy-queue accesses and implicit
+read-only promotions decay; explicit ordinary texture states and pending
+splits persist. A checked unique serial identifies touches. Cleanup walks live
+registry entries instead of holding stale resource pointers between commands.
+Serial exhaustion and lazy history allocation fail explicitly; GPUVA lookup
+still requires a permitted covering logical alias and propagates non-validation
+errors rather than hiding them behind E_INVALIDARG.
+
+Existing callback/compiler fixtures now cover incompatible roles, combined
+read history, exact transition masks, atomic whole-range/resource failures,
+independent mips, buffer/ordinary/simultaneous/copy decay, empty and untouched
+subresources, split retention and serial exhaustion. The original-DXIL owned
+selected-mip fixture now uses batch-aware access and a matching promoted-read
+to-COMMON split. An incorrect SDK enum name initially prevented its build;
+I removed needless casts and used the SDK's typed flag operators, then rebuilt
+before testing. No stale failed-build executable was used.
+
+Validation: callbacks65/65 in10.90 seconds, corrected compiler fixtures12/12
+in81.81 seconds, focused native216/216 in7.81 seconds, full native/coexistence
+5129/5129 in333.01 seconds, full check-feme4443 passed/15 skipped/10 unsupported
+in190.63 seconds. Both broad phases verified FeMe CPU Vulkan Device/vendor0x10000.
+Profile86 audits5093 unique registered OS gates/21 existing unique sources/
+5129 registrations. Bridge12/artifact17, WARP KMD, Vulkan behavior/advertisements
+and complete product FL null remain unchanged. Formatting is nonfunctional.
+
+Previous final notes HEAD93e05c9bf580c517305a561c761dd6c624bca362 had exact
+anchored source provenance and matching main/package SHA256
+11B18AE4AE245919D3DDA601720B3D48B7F826467EF20C98E207D9D43F9BFD94,
+followed by2032/2032 image/sampler/split controls in217.85 seconds. After this
+separate EOF-only notes commit, rebuild main first, then package, verify exact
+final HEAD and matching hashes, and repeat the affected controls.
+
+Next finish broader roots/volatility/unbounded execution, optional formats/
+planes/MSAA, complete sampling and atomic/counter payload contracts, remaining
+query/queue/indirect compatibility, other removal sources/in-dispatch
+cancellation, residency/shared/reserved resources and DRED. This supported
+state-history slice is not complete W2 acceptance. CTS remains absent and the
+isolated stock maximum-stride ARM64 JIT crash is still not resolved. No vendor
+implementation copying, driver/system DLL/registry/signing changes, push or
+conformance closure occurred.
