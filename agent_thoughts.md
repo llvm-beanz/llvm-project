@@ -141176,3 +141176,43 @@ Vulkan advertisements and CTS status are unchanged. No vendor implementation
 copying, system-state/driver change or push occurred. Rebuild main first and
 package second after this notes commit; verify exact HEAD, matching DLL hashes
 and final compiler/native controls before claiming persistent provenance.
+
+# W2 non-null owned runtime inputs and live descriptor rebinding
+
+Commit5fb7886ae9f6 extends the original-DXIL runtime heap fixture from six
+null-input variants to twelve, adding non-null raw buffers and two-mip
+R32_FLOAT2D images. Existing callback allocation helpers are reused with
+distinct allocation handles and one shared device owner. Scoped callbacks
+restore the owner's original pointers after allocation/destruction, and
+ordinary nonshared fixture behavior is preserved. No production ABI or
+advertisement change is needed for this scoped acceptance.
+
+Five lanes select different raw views, selected mips and point/linear samplers.
+Valid post-record buffer/image/sampler replacement changes exact output,
+proving live resolution rather than record-time descriptor snapshots.
+Wrong-class/kind failures, second-wave sampler rejection and zero adjacent
+extents are repeated with actual inputs. Completed first-wave output is
+preserved. Both input allocations remain byte-for-byte unchanged, including
+unused mips/texels and padding, and every output allocation guard is checked.
+All three64KiB allocations lock/unlock/deallocate exactly once and shared
+resource/heap/queue/context/fence teardown balances.
+
+Initial focused image/runtime acceptance passes in39.15s. The final live
+replacement extension passes in full assertions-enabled FeMe:4462 passed/
+15 skipped/10 unsupported in669.71s. Strict MSVC callbacks65/65 pass in11.28s
+and native/reference/coexistence5129/5129 in1038.08s. Both broad phases
+confirm FeMe CPU Vulkan Device/vendor0x10000. Profile98 audits5093 unique
+required OS gates against5129 native registrations, retaining placement/
+residency callbacks. Changed-line LLVM formatting and staged whitespace
+checks pass. Evidence logs use the w2-owned-runtime-inputs prefix.
+
+This is native DDI allocation-fixture evidence, not public higher-tier
+admission or complete runtime format/dimension/volatility coverage. Next
+extend accessed structured stride/type acceptance and the full root,
+resource/view/sampling/state/removal/residency/shared/reserved/DRED matrices.
+W2 remains open, as does isolated stock maximum-stride ARM64 JIT reference
+parity. Bridge17/artifact20, stock WARP KMD ABI, binding tier1, product FL
+null and Vulkan advertisements remain unchanged; CTS absent. No vendor
+implementation copying, system-state/driver change or push occurred.
+Rebuild main first and package second at this notes HEAD, then verify exact
+source revision, matching DLL hashes and final compiler/native controls.
