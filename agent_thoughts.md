@@ -141723,3 +141723,50 @@ isolated and blocked; no system driver workaround is permitted. No vendor
 implementation copying, push or system-state/driver changes occurred.
 Rebuild main then package at this notes HEAD, verify full anchored source
 revision and matching DLL hashes, and run final compiler/native controls.
+
+# CTS run-aoxjq2lj repair: verified outcomes and remaining work
+
+The supplied full CTS report had 199 Fail, 16 InternalError and 17 Unrun
+cases. A fresh serial baseline reproduced all 232 problems. The repair
+now makes 139 pass: 67 from LLVM/FeMe fixes and 72 from CTS corrections.
+All 17 previously unrun cases pass. This was targeted verification, not
+a second full 3,261,994-case CTS run.
+
+The committed compiler/runtime changes cover typed null constants,
+aggregate null-pattern guards, physical struct PtrAccessChain member
+mapping, typed CopyMemory lowering with memory-access flags, uniform
+workgroup pointer broadcasts in comparisons, and per-lane guarded vertex
+output address evaluation/stores. Fractional-odd factor-one epsilon
+tessellation now retains boundary vertices; inner-triangle invariance
+and tesscoord both pass without changing the all-ones fast path.
+
+The adjacent VK-GL-CTS checkout has three isolated commits: d6e476a7d
+corrects signed image-store bias/clamping, 1d3191d31 fixes host std430
+vec3-array strides, and 475a9e91e fixes postmortem compute declarations
+and promoted extension requests. Pre-existing changes in both checkouts
+were preserved. No push or capability/conformance advertisement change
+was made.
+
+Cached, assertions-enabled, PCH-free builds and the explicit FeMe CPU
+Vulkan ICD were used. Final check-feme passes 4,462 checks with 28
+unsupported; the upstream MLIR regression passes. Surrounding CTS checks
+pass 160 supported mesh interface cases (400 NotSupported), 192
+tessellation invariance cases, 18 tesscoord cases, 44 primitive-discard
+cases, and 90 supported 2D image-store cases (65 NotSupported). One
+intervening full-suite run hit a seed-2454 differential reference
+mismatch; isolated and subsequent full-suite runs passed without
+source changes. This transient is recorded, not silently discarded.
+
+The final 231-case non-hanging rerun reports 139 Pass and 92 Fail.
+The experimental device-loss shader timed out in its initial and
+recovery attempts at 60 seconds and was not repeatedly relaunched.
+Remaining work is structural CFG/reconvergence/aggregate-store support
+(68 GraphicsFuzz cases), compute/tessellation barrier-region support
+(six core and 16 experimental cases), actual mandatory-feature
+implementation, truthful conformance/certification, and a tested
+device-loss/watchdog policy. These are not fixed or hidden by this repair.
+
+The detailed report and follow-up breakdown are in
+feme/docs/VulkanCTSReport.md and feme/docs/Roadmap.md. Baseline, final
+reports, debugger evidence and validation logs are retained under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/.
