@@ -141082,3 +141082,52 @@ sampling/state/removal acceptance, W2 and CTS remain open; stock maximum-stride
 reference failure remains isolated/blocked. Rebuild main before package at
 this notes HEAD and verify exact revision/hashes and compiler/native controls
 before the next slice.
+
+# W2 executed-descriptor validation compiler prerequisite
+
+Committed36f499427587 adds artifact20's optional class/physical-index callback
+to the borrowed cooperative compute guard. Actual buffer/image/sampler
+operations validate after runtime bound lookup with real active-lane masks,
+not at handle creation. Dormant handles and inactive/OOB indices do not poll;
+an OOB image cannot cause sampler validation. Uniform operation consumers stay
+lane-aware, and unmasked image level/sample metadata is validated too.
+Failure calls the existing recorder and substitutes an OOB index/false mask
+before descriptor/data reads. Both validation callbacks must keep reporting
+the retained first failure; the invoking frontend still propagates it after
+normal cooperative group return. Null descriptor callbacks and valid default
+OOB samplers retain behavior. Bridge16 PODs, dispatch bytes and stock WARP KMD
+ABI are unchanged; default CPU/Vulkan modules do not get the new hooks.
+
+SIMDize now threads the execution guard before generating operation calls.
+EntryWrapper reuses that argument and retains normal cancellation polling.
+Incompatible callback/memory-effect attributes are removed before intermediate
+optimization. Initial focused controls exposed the missing early argument as
+a compiler crash; threading and wrapper reuse fix it. Metadata tests provide
+a non-null data identity because existing queries return zero for null views;
+the metadata-only path does not read pointed-to data.
+
+Three new compiled-stage tests and extended image/sampler coverage exercise
+callback-dependent uniform results, partial waves, mixed dormant runtime slots,
+active all-class rejection, unmasked metadata and complete output guards.
+CPU controls35/35 pass, and the new SIMDize/EntryWrapper phase fixture passes
+both verifier pipelines. Full assertions-enabled FeMe4462 passed/15 skipped/
+10 unsupported in217.07s, callbacks65/65 in11.92s and full native/reference/
+coexistence5129/5129 in348.45s pass. Both broad phases confirm FeMe CPU Vulkan
+Device/vendor0x10000. Profile96 audits5093 unique registered OS gates and the
+required placement/residency callbacks. Changed-line LLVM formatting and staged
+whitespace checks pass. A new Windows LLVM IR file initially inherited CRLF;
+normalizing it to LF resolves whitespace checks without changing test content.
+This process constraint is recorded in feme/.instructions.md.
+
+This closes only the accessed-descriptor compiler prerequisite. Next retain
+native shader class/identity metadata, connect actual native slot validity/type
+to execution-time validation, derive owned unbounded extents from heap/table/
+range geometry, and prove descriptor volatility and heap/resource/pipeline
+lifetimes without eager dormant-slot rejection or silent invalid nulls.
+Owned unbounded dispatch stays explicitly unsupported until that integration
+is tested. Full root/format/view/sampling/state/removal/residency/shared/
+reserved/DRED acceptance, W2 and CTS remain open; the stock maximum-stride
+reference JIT failure remains isolated/blocked. Binding tier1/product FL null
+and Vulkan advertisements are unchanged. No vendor implementation copying,
+system-state/driver change or push occurred. Rebuild main before package at
+this notes HEAD and verify exact revision/hashes and compiler/native controls.
