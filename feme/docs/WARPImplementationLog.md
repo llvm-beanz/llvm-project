@@ -840,6 +840,37 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Borrowed multisample image preparation
+
+Bridge21 admits checked borrowed2DMS/2DMSArray SRVs with one plane, one mip,
+mapped uncompressed formats and power-of-two sample counts up to32. Existing
+CPU sample-count/stride fields address tightly interleaved samples; checked
+row/slice/allocation geometry covers all samples and array layers. MS UAVs,
+compressed MS formats, malformed extents and non-MS multiple samples reject
+before execution. Original SM6.0 bound resource metadata now retains declared
+sample counts and reconstructs MSTexture handles; annotated handles and the
+existing load.ms/dimension lowering retain their paths.
+
+The original-DXIL five-thread fixture exercises uint4 loads, float4 MS-array
+loads, runtime dimensions, nulls and independent coordinate/layer/sample OOB
+cases. Retained pipelines survive shader/wrapper destruction. Source and
+layout updates, inaccessible-source denial, thirteen malformed preparations
+and complete source/output guards execute. Phase tests cover legacy scalar
+metadata/vector-width reconstruction, arrays, malformed sample metadata and
+idempotence. Focused phase/execution tests pass **2/2** in3.77s.
+
+Full assertions-enabled FeMe passes **4465** / **15** skipped /
+**10** unsupported in311.81s; strict MSVC callbacks pass **65/65** in10.97s;
+full native/reference/coexistence passes **5129/5129** in487.06s.
+Both broad phases confirm FeMe CPU Vulkan Device/vendor0x10000.
+Profile105 audits5093 unique required OS gates/5129 registrations,
+23 required compiler fixtures and mandatory placement/residency callbacks.
+Changed-line LLVM formatting and staged whitespace pass. CPU artifact20,
+stock WARP KMD ABI, binding tier1, product FL null and Vulkan advertisements
+remain unchanged. Owned native MSAA allocation/views, public quality levels,
+planes, complete format/sampling/root/volatility/public and broader W2
+acceptance remain open.
+
 #### Native image view shape compatibility
 
 Retained original DXIL image kinds now distinguish nonarray1D/2D and single-

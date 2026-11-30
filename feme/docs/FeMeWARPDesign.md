@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v104
+implementation log and v105
 inventory.
 
-The current private compiler boundary is bridge 20/artifact ABI 20. Shader-info
+The current private compiler boundary is bridge 21/artifact ABI 20. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2155,6 +2155,20 @@ mismatches retain explicit errors; accessed live two-layer views used by a2D
 shader fail before metadata preparation and output. Finite and runtime
 raw/structured/typed/comparison controls retain full allocation guards and
 lifetime checks. Plane/MSAA and broader resource acceptance remain open.
+Bridge21 additionally prepares borrowed2DMS/2DMSArray SRVs through existing
+CPU sample-count/stride addressing. Samples are tightly interleaved per texel;
+checked row/slice/allocation geometry includes every sample and array layer.
+Only one mip, one plane and mapped uncompressed formats are admitted, with
+power-of-two sample counts up to32. Non-MS multiple samples, MS UAVs, compressed
+MS formats and malformed extents reject before execution. Original SM6.0
+bound resource raising now retains the SRV metadata sample count and rebuilds
+`dx.MSTexture`, reusing the existing load.ms and dimension lowering.
+Original-DXIL five-thread controls execute uint/float sample loads, array
+layers, dimensions, null/OOB samples/coordinates/layers, live layout/source
+updates and guarded inaccessible-source denial with full allocation guards.
+This is borrowed compiler preparation, not owned native MSAA allocation/views,
+public quality-level support or completed W2 MSAA acceptance. CPU artifact20,
+stock WARP KMD, Vulkan advertisements and product FL null remain unchanged.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

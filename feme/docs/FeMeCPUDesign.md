@@ -2358,6 +2358,13 @@ Native image-kind validation additionally rejects multilayer/multicube views
 for nonarray/single-cube shaders while preserving legal singleton-array views
 whose public arrayness is erased by the DDI. This check is native preparation,
 not a change to CPU/Vulkan image descriptors or artifact20.
+Bridge21 admits borrowed2DMS/2DMSArray SRVs through the existing
+`SampleCount`/`SampleStride` runtime fields. Tightly interleaved samples are
+included in checked row/slice/allocation geometry. Original SM6.0 resource
+metadata now reconstructs MSTexture handles with the declared sample count,
+reusing existing load.ms and dimension lowering. Native MSAA allocation/views
+and public quality levels remain separate; artifact20 and Vulkan behavior
+are unchanged.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

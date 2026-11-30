@@ -1,5 +1,15 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Profile105/bridge21 prepares borrowed2DMS/2DMSArray SRVs through existing CPU
+interleaved sample addressing. Original-DXIL uint/float loads, arrays,
+dimensions, null/OOB samples, live updates, invalid geometry and inaccessible
+sources pass with complete guards. Legacy handle phase/execution controls2/2,
+full FeMe4465 (15 skipped,10 unsupported), callbacks65/65 and native/reference/
+coexistence5129/5129 pass with confirmed FeMe ICD. Artifact20, stock WARP KMD,
+binding tier1/product FL null and Vulkan extension advertisements are unchanged.
+Owned native MSAA resources/views, public quality levels and broader W2
+acceptance remain open; CTS absent.
+
 Profile104 validates native multilayer/multicube versus nonarray/single-cube
 image shapes, preserving legal singleton-array and dormant mismatched views.
 All100 finite/runtime output variants, real inputs, live updates and full

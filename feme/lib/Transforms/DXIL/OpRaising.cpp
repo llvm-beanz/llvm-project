@@ -1095,8 +1095,8 @@ unsigned inferTypedBufferWidth(const CallInst &HandleCI, bool IsTexture) {
 }
 
 /// Builds the `target("dx.")` handle type for \p Binding, or returns nullptr
-/// for resource kinds this pass doesn't yet reconstruct (multisampled/
-/// feedback textures, and the norm/packed typed buffer/texture
+/// for resource kinds this pass doesn't yet reconstruct (feedback textures,
+/// and the norm/packed typed buffer/texture
 /// element formats -- see `getElementLLVMType`). \p VectorWidth is the typed
 /// buffer/texture element vector width recovered by `inferTypedBufferWidth`
 /// (legacy `!dx.resources` metadata records a texture's component *type* the
@@ -1106,8 +1106,12 @@ unsigned inferTypedBufferWidth(const CallInst &HandleCI, bool IsTexture) {
 TargetExtType *buildHandleType(LLVMContext &Ctx, const ResourceBinding &Binding,
                                unsigned VectorWidth) {
   bool IsUAV = Binding.Class == dxil::ResourceClass::UAV;
+  bool IsMS = Binding.Kind == dxil::ResourceKind::Texture2DMS ||
+              Binding.Kind == dxil::ResourceKind::Texture2DMSArray;
+  if (IsMS && Binding.Class != dxil::ResourceClass::SRV)
+    return nullptr;
   if (Binding.Kind == dxil::ResourceKind::TypedBuffer ||
-      isPlainTextureKind(Binding.Kind)) {
+      isPlainTextureKind(Binding.Kind) || IsMS) {
     Type *ScalarTy = getElementLLVMType(Binding.ElementType, Ctx);
     if (!ScalarTy)
       return nullptr;
@@ -1115,6 +1119,10 @@ TargetExtType *buildHandleType(LLVMContext &Ctx, const ResourceBinding &Binding,
                        ? cast<Type>(FixedVectorType::get(ScalarTy, VectorWidth))
                        : ScalarTy;
     unsigned IsSigned = isSignedElementType(Binding.ElementType);
+    if (IsMS)
+      return TargetExtType::get(Ctx, "dx.MSTexture", {ElemTy},
+                                {0, Binding.SampleCount, IsSigned,
+                                 static_cast<unsigned>(Binding.Kind)});
     if (Binding.Kind == dxil::ResourceKind::TypedBuffer)
       return TargetExtType::get(
           Ctx, "dx.TypedBuffer", {ElemTy},

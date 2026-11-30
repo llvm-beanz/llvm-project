@@ -322,6 +322,10 @@ imageDimension(FeMeWarpImageDimension Dimension) {
     return D::Texture2D;
   case FeMeWarpImageDimension::Texture2DArray:
     return D::Texture2DArray;
+  case FeMeWarpImageDimension::Texture2DMS:
+    return D::Texture2DMS;
+  case FeMeWarpImageDimension::Texture2DMSArray:
+    return D::Texture2DMSArray;
   case FeMeWarpImageDimension::Texture3D:
     return D::Texture3D;
   case FeMeWarpImageDimension::TextureCube:
@@ -344,10 +348,16 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                      : SRGB     ? 4u
                                 : typedBufferElementSize(Format);
   auto Block = Compressed ? 4u : 1u;
+  bool Multisample =
+      Image.Dimension == FeMeWarpImageDimension::Texture2DMS ||
+      Image.Dimension == FeMeWarpImageDimension::Texture2DMSArray;
   if (!Dimension || Image.Namespace < 1 || Image.Namespace > 2 ||
       ((SRGB || Compressed) && Image.Namespace != 1) ||
       (!Image.Data != !Image.SizeInBytes) || Image.PlaneCount != 1 ||
-      Image.SampleCount != 1 ||
+      !Image.SampleCount || Image.SampleCount > 32 ||
+      (Image.SampleCount & (Image.SampleCount - 1)) ||
+      (!Multisample && Image.SampleCount != 1) ||
+      (Multisample && (Image.Namespace != 1 || Compressed)) ||
       !FeMeWarpValidComponentMapping(Image.Shader4ComponentMapping) ||
       (Image.Namespace == 2 &&
        Image.Shader4ComponentMapping != FeMeWarpDefaultComponentMapping))
@@ -362,7 +372,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
       *Dimension == D::Texture1D || *Dimension == D::Texture1DArray;
   bool Cube = *Dimension == D::TextureCube || *Dimension == D::TextureCubeArray;
   bool Array = *Dimension == D::Texture1DArray ||
-               *Dimension == D::Texture2DArray || Cube;
+               *Dimension == D::Texture2DArray ||
+               *Dimension == D::Texture2DMSArray || Cube;
   if (Compressed && (Volume || OneDimensional))
     return false;
   if (!ElementSize || !Image.Width || !Image.Height || !Image.Depth ||
@@ -374,7 +385,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
       (Cube && (Image.Namespace != 1 || Image.Width != Image.Height ||
                 Image.ArrayLayers % 6)) ||
       (*Dimension == D::TextureCube && Image.ArrayLayers != 6) ||
-      !Image.MipLevels || Image.MipLevels > Layouts.size() ||
+      (Multisample && Image.MipLevels != 1) || !Image.MipLevels ||
+      Image.MipLevels > Layouts.size() ||
       Image.MipLayoutCount != Image.MipLevels || !Image.MipLayouts)
     return false;
   if (Image.FirstDepthSlice &&
@@ -392,8 +404,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
     auto Width = std::max(1u, Image.Width >> I);
     auto Height = (std::max(1u, Image.Height >> I) + Block - 1) / Block;
     auto Slices = Volume ? std::max(1u, Image.Depth >> I) : Image.ArrayLayers;
-    std::uint64_t RowBytes =
-        ((std::uint64_t(Width) + Block - 1) / Block) * ElementSize;
+    std::uint64_t RowBytes = ((std::uint64_t(Width) + Block - 1) / Block) *
+                             ElementSize * Image.SampleCount;
     if (Layout.Offset >= Image.SizeInBytes || Layout.RowPitch < RowBytes ||
         Layout.RowPitch > Image.SizeInBytes ||
         Layout.SlicePitch > Image.SizeInBytes)
@@ -408,7 +420,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
         (Slices > 1 &&
          Layout.SlicePitch > (Remaining - SliceBytes) / (Slices - 1)))
       return false;
-    Layouts[I] = {Layout.Offset, Layout.RowPitch, Layout.SlicePitch, 0};
+    Layouts[I] = {Layout.Offset, Layout.RowPitch, Layout.SlicePitch,
+                  Multisample ? ElementSize : 0};
   }
   Descriptor.Data = Image.Data;
   Descriptor.SizeInBytes = Image.SizeInBytes;
@@ -420,7 +433,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   Descriptor.FirstDepthSlice = Image.FirstDepthSlice;
   Descriptor.MipLevels = Image.MipLevels;
   Descriptor.ArrayLayers = Image.ArrayLayers;
-  Descriptor.PlaneCount = Descriptor.SampleCount = 1;
+  Descriptor.PlaneCount = 1;
+  Descriptor.SampleCount = Image.SampleCount;
   Descriptor.Flags = Image.Namespace == 1 ? feme::cpu::FEME_IMAGE_SAMPLED
                                           : feme::cpu::FEME_IMAGE_STORAGE;
   if (Image.Namespace == 1) {

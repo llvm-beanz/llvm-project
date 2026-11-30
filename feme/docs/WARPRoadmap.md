@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v104 inventory
+The generated v105 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -306,6 +306,13 @@ legal; live accessed two-layer2D replacements fail before metadata preparation.
 Finite/runtime controls retain real inputs, full guards and balanced lifetimes.
 This closes only representable native view-shape compatibility, not plane/
 MSAA, complete format/sampling/volatility/public or broader W2 acceptance.
+Bridge21 adds checked borrowed2DMS/2DMSArray SRVs using existing CPU interleaved
+sample addressing. Original SM6.0 bound handles now retain sample metadata and
+reconstruct MSTexture types; load.ms and runtime dimensions reuse the shared
+lowering. Original-DXIL uint/float samples, arrays, null/OOB bounds, malformed
+geometry, live layout/source updates and guarded inaccessible sources execute
+with complete guards. Owned native MSAA allocation/views and public quality
+levels remain open; this is a compiler prerequisite, not W2 MSAA closure.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 20;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 21;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -117,6 +117,8 @@ enum class FeMeWarpImageDimension : std::uint32_t {
   Texture1DArray = 3,
   Texture2D = 4,
   Texture2DArray = 5,
+  Texture2DMS = 6,
+  Texture2DMSArray = 7,
   Texture3D = 8,
   TextureCube = 9,
   TextureCubeArray = 10,
@@ -129,10 +131,11 @@ struct FeMeWarpImageMipLayout {
   std::uint64_t SlicePitch = 0;
 };
 
-/// Borrowed single-plane/single-sample image view, dense by mip level.
+/// Borrowed single-plane image view, dense by mip level.
 /// Namespace 1/2 is SRV/UAV; Format and mapping use Direct3D values.
 /// Register identifies an individual array descriptor. Storage and layouts
 /// must outlive dispatch. Null images have zero extents/mips and no layouts.
+/// Multisample SRVs have one mip and tightly interleaved samples per texel.
 struct FeMeWarpImageBinding {
   void *Data = nullptr;
   std::uint64_t SizeInBytes = 0;

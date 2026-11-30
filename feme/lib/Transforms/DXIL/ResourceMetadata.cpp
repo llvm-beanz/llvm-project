@@ -98,6 +98,13 @@ readEntry(const MDNode *Entry, llvm::dxil::ResourceClass Class) {
   switch (Class) {
   case llvm::dxil::ResourceClass::SRV:
     Binding.Kind = static_cast<llvm::dxil::ResourceKind>(*KindOrSize);
+    if (Binding.Kind == llvm::dxil::ResourceKind::Texture2DMS ||
+        Binding.Kind == llvm::dxil::ResourceKind::Texture2DMSArray) {
+      auto Samples = getMDInt(Entry->getOperand(7));
+      if (!Samples || *Samples > std::numeric_limits<uint32_t>::max())
+        return std::nullopt;
+      Binding.SampleCount = static_cast<uint32_t>(*Samples);
+    }
     ExtProps = dyn_cast_or_null<MDNode>(Entry->getOperand(8).get());
     break;
   case llvm::dxil::ResourceClass::UAV: {

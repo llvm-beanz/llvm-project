@@ -115,6 +115,178 @@ static bool testUnusedImageAccess(void *Pipeline,
   return Good;
 }
 
+bool testWarpCompilerMultisample(const std::vector<std::uint32_t> &Tokens) {
+  void *Shader = nullptr, *Original = nullptr, *Pipeline = nullptr;
+  FeMeWarpCompiledShaderInfo Info;
+  if (FeMeWarpCompileDXILProgram(Tokens.data(),
+                                 static_cast<std::uint32_t>(Tokens.size()),
+                                 &Shader, &Info))
+    return false;
+  auto Result = FeMeWarpCreateComputePipeline(Shader, &Original);
+  FeMeWarpDestroyCompiledShader(Shader);
+  if (Result)
+    return false;
+  Result = FeMeWarpRetainComputePipeline(Original, &Pipeline);
+  FeMeWarpDestroyComputePipeline(Original);
+  if (Result)
+    return false;
+
+  std::array<std::uint32_t, 128> Output;
+  std::array<std::array<std::uint32_t, 256>, 2> Storage;
+  std::array<FeMeWarpImageBinding, 3> Images{};
+  std::array<FeMeWarpImageMipLayout, 2> Layouts{
+      {{32, 160, 384}, {32, 160, 384}}};
+  for (unsigned I = 0; I < Images.size(); ++I) {
+    auto &Image = Images[I];
+    Image.Space = 7;
+    Image.Register = 3 + I;
+    Image.Dimension = I == 1 ? FeMeWarpImageDimension::Texture2DMSArray
+                             : FeMeWarpImageDimension::Texture2DMS;
+    Image.Format =
+        I == 1 ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R32G32B32A32_UINT;
+    Image.SampleCount = 4;
+    if (I == 2)
+      continue;
+    Image.Data = Storage[I].data();
+    Image.SizeInBytes = sizeof(Storage[I]);
+    Image.Width = Image.Height = 2;
+    Image.Depth = Image.MipLevels = Image.MipLayoutCount = 1;
+    Image.ArrayLayers = I + 1;
+    Image.MipLayouts = &Layouts[I];
+  }
+  FeMeWarpBufferBinding Buffer;
+  Buffer.Data = Output.data() + 4;
+  Buffer.SizeInBytes = 100 * sizeof(Output[0]);
+  FeMeWarpDispatchDesc Desc;
+  Desc.BufferCount = 1;
+  Desc.Buffers = &Buffer;
+  Desc.ImageCount = Images.size();
+  Desc.Images = Images.data();
+  ImageAccessPolicy Policy;
+  Policy.Images = Images.data();
+  Policy.Count = Images.size();
+  Desc.ValidateImageAccess = ImageAccessPolicy::validate;
+  Desc.ImageAccessContext = &Policy;
+  bool Good = true;
+  auto Value = [](unsigned Image, unsigned Layer, unsigned X, unsigned Y,
+                  unsigned Sample, unsigned Component, unsigned Repeat) {
+    std::uint32_t Bits = (Image ? 2000 : 1000) + Layer * 1000 + Y * 100 +
+                         X * 10 + Sample * 4 + Component + Repeat * 10000;
+    if (Image) {
+      float Float = static_cast<float>(Bits);
+      std::memcpy(&Bits, &Float, sizeof(Bits));
+    }
+    return Bits;
+  };
+  for (unsigned Repeat = 0; Repeat != 2; ++Repeat) {
+    Layouts[0].Offset = 32 + Repeat * 16;
+    for (unsigned Image = 0; Image != 2; ++Image) {
+      Storage[Image].fill(0x5a5a5a5a);
+      for (unsigned Layer = 0; Layer != Images[Image].ArrayLayers; ++Layer)
+        for (unsigned Y = 0; Y != 2; ++Y)
+          for (unsigned X = 0; X != 2; ++X)
+            for (unsigned Sample = 0; Sample != 4; ++Sample)
+              for (unsigned Component = 0; Component != 4; ++Component) {
+                auto Offset = Layouts[Image].Offset + Layer * 384 + Y * 160 +
+                              X * 64 + Sample * 16 + Component * 4;
+                Storage[Image][Offset / 4] =
+                    Value(Image, Layer, X, Y, Sample, Component, Repeat);
+              }
+    }
+    auto Before = Storage;
+    Output.fill(0x5a5a5a5a);
+    for (auto &Calls : Policy.Calls)
+      Calls = 0;
+    Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) == S_OK &&
+            Policy.Calls[0] == 3 && Policy.Calls[1] == 3 &&
+            Policy.Calls[2] == 0 && Storage == Before;
+    for (unsigned Word = 0; Word != Output.size(); ++Word) {
+      std::uint32_t Expected = 0x5a5a5a5a;
+      if (Word >= 4 && Word < 104) {
+        unsigned Lane = (Word - 4) / 20;
+        unsigned Field = (Word - 4) % 20;
+        unsigned Component = Field % 4;
+        Expected = 0;
+        if (Field < 4 && Lane != 2 && Lane != 4)
+          Expected = Value(0, 0, Lane & 1, Lane >> 1, Lane, Component, Repeat);
+        if (Field >= 4 && Field < 8 && Lane < 3)
+          Expected =
+              Value(1, Lane & 1, Lane & 1, Lane >> 1, Lane, Component, Repeat);
+        if (Field >= 8 && Field < 12)
+          Expected = Component < 2 ? 2 : Component == 2 ? 4 : Lane;
+        if (Field >= 12 && Field < 16)
+          Expected = Component == 3 ? 4 : 2;
+      }
+      if (Output[Word] != Expected) {
+        std::fprintf(stderr,
+                     "Multisample repeat %u word %u: got 0x%08x, expected "
+                     "0x%08x\n",
+                     Repeat, Word, Output[Word], Expected);
+        Good = false;
+        break;
+      }
+    }
+    if (!Repeat)
+      Good &= testDeniedImageAccess(Pipeline, Desc);
+    for (unsigned Case = 0; Case != 13; ++Case) {
+      auto Invalid = Images;
+      auto BadLayouts = Layouts;
+      Invalid[0].MipLayouts = &BadLayouts[0];
+      auto &Image = Invalid[0];
+      switch (Case) {
+      case 0:
+        Image.SampleCount = 0;
+        break;
+      case 1:
+        Image.SampleCount = 3;
+        break;
+      case 2:
+        Image.SampleCount = 64;
+        break;
+      case 3:
+        Image.Dimension = FeMeWarpImageDimension::Texture2D;
+        break;
+      case 4:
+        Image.ArrayLayers = 2;
+        break;
+      case 5:
+        Image.Namespace = 2;
+        break;
+      case 6:
+        Image.MipLevels = 2;
+        break;
+      case 7:
+        BadLayouts[0].RowPitch = 32;
+        break;
+      case 8:
+        BadLayouts[0].SlicePitch = 200;
+        break;
+      case 9:
+        Image.SizeInBytes = BadLayouts[0].Offset + 160 + 128 - 1;
+        break;
+      case 10:
+        Invalid[1].SizeInBytes = Layouts[1].Offset + 384 + 160 + 128 - 1;
+        break;
+      case 11:
+        Image.PlaneCount = 2;
+        break;
+      case 12:
+        Image.Format = DXGI_FORMAT_BC1_UNORM;
+        break;
+      }
+      auto Bad = Desc;
+      Bad.Images = Invalid.data();
+      Output.fill(0x5a5a5a5a);
+      Good &= FeMeWarpDispatchCompute(Pipeline, &Bad) == E_INVALIDARG;
+      for (auto Word : Output)
+        Good &= Word == 0x5a5a5a5a;
+      Good &= Storage == Before;
+    }
+  }
+  FeMeWarpDestroyComputePipeline(Pipeline);
+  return Good;
+}
+
 bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
                                   bool RuntimeExtents) {
   constexpr unsigned Count = 300;

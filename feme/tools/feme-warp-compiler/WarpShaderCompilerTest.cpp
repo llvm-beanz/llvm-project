@@ -34,6 +34,7 @@ bool testWarpCompilerImageAtomics(const std::vector<std::uint32_t> &Tokens,
 bool testWarpCompilerFullImageRange(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerWideBindings(const std::vector<std::uint32_t> &Tokens,
                                   bool RuntimeExtents);
+bool testWarpCompilerMultisample(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                      bool RuntimeExtents,
                                      std::uint32_t BufferKind = 0,
@@ -740,6 +741,12 @@ int main(int Argc, char **Argv) {
     bool Good = testWarpCompilerWideBindings(Tokens, false) &&
                 testWarpCompilerWideBindingDDIs(Tokens, false);
     std::printf("count-sized native buffer/image/sampler bindings %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good ? 0 : 1;
+  }
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-multisample") == 0) {
+    bool Good = testWarpCompilerMultisample(Tokens);
+    std::printf("borrowed multisample image addressing and validation %s\n",
                 Good ? "PASS" : "FAIL");
     return Good ? 0 : 1;
   }
