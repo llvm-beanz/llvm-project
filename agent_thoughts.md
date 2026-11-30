@@ -140731,3 +140731,55 @@ queue and full residency/shared/reserved/DRED acceptance also remain open.
 CTS is absent and the stock maximum-stride ARM64 JIT parity defect remains
 isolated, not fixed. No reference implementation copying, system driver/DLL/
 registry/signing changes, push or conformance closure occurred.
+
+# W2 cooperative compute loop and wave cancellation
+
+Implemented and committed 3ab56229f1e2: private bridge14/artifact18 borrows a
+persistent execution guard through one reserved compute-dispatch pointer,
+without changing dispatch byte size or the stock WARP KMD ABI. Compute modules
+opt in with feme.cpu.cooperative_execution; ordinary CPU/Vulkan modules do
+not. Guard argument extension happens at EntryWrapper, and natural-loop polls
+are inserted after barrier outlining to avoid changing barrier-shape matching.
+Before/after-wave polls unwind the entire group rather than letting a canceled
+wave expose unwritten spills or execute later regions. Completed writes remain
+visible; no rollback or unsafe thread termination is attempted.
+
+Guarded functions discard incompatible memory/callback/termination assumptions,
+and the helper is created once per pass rather than trusting input attributes.
+Owned WARP dispatches enable cooperative polling; borrowed callers default to
+the existing group-only status polling. Unknown flags, truncated/older ABI,
+missing callbacks, malformed module flags and reference opt-in reject explicitly.
+Native guard validation observes the first resource-access failure before
+calling execution status; positive status is normalized and first errors persist.
+The caller observes compiled-stage execution errors through RecordFailure;
+the invokeGroup Error still validates the invocation ABI.
+
+CPU guards4/4 cover genuinely nonterminating resource-free execution, a supported
+uniform barrier loop across partial waves, guard opt-in/callback validation and
+malformed/reference flags. Existing original-DXIL/DXBC controls cover long pure
+loops, earlier denied access followed by a pure loop, all four removal causes,
+positive status, zero groups, exact first-wave completed writes, cancellation
+before a barrier and full unchanged/padding guards. Compiler12/12 passed in35.51s,
+callbacks65/65 in10.75s, full FeMe4447 with15 skipped/10 unsupported in240.94s,
+and full native/coexistence5129/5129 in335.89s. Both broad phases confirmed
+FeMe ICD identity. After LLVM formatting, CPU4/4 and affected compiler4/4 passed.
+Profile90 audits5093 unique registered OS gates,21 existing native sources and
+5129 registrations with the existing placement/residency callback gates.
+
+The initial unconditional self-loop was rejected by the existing Linearize
+shared-root admission check, before guard instrumentation. A supported loop
+conditioned on runtime GroupID is genuinely nonterminating for the invoked
+group and provides the passing cancellation test. Attempted native barrier-loop
+fixtures also failed existing EntryWrapper shape admission; the passing CPU
+barrier-loop and native straight-line barrier-wave controls do not claim expanded
+loop admission. Unsupported loop/barrier shapes, blocking runtime calls and
+arbitrary native preemption remain open.
+
+Next verify exact final notes HEAD and matching main/package DLL hashes after
+rebuilding main first, then package; repeat the affected compiler/CPU controls
+and native216 gate set. Continue W2 with genuine runtime-backed unbounded roots,
+remaining formats/views/sampling/atomic/query/queue/resource-state acceptance,
+other removal sources and full residency/shared/reserved/DRED. W2 is not closed.
+CTS remains absent and the stock maximum-stride ARM64 reference JIT defect is
+isolated, not fixed. No vendor implementation copying, system driver/DLL/registry/
+signing changes, push or product/conformance closure occurred.
