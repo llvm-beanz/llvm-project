@@ -57,6 +57,8 @@ struct ShaderBindingRequirement {
   uint32_t HeapClass = 0;
   /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
   uint32_t BufferKind = UINT32_MAX;
+  /// Original DXIL texture resource kind; zero for other resources.
+  uint32_t ImageKind = 0;
 };
 
 using ShaderBindingRequirements =

@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v99
+implementation log and v100
 inventory.
 
 The current private compiler boundary is bridge 17/artifact ABI 20. Shader-info
@@ -2096,6 +2096,17 @@ stride. The latter fails before reads. An independent raw sentinel shares
 the allocation without changing its own kind, and zero extents, partial
 completion and full allocation guards remain checked. Complete structured/
 typed runtime, counter and volatility acceptance is not inferred.
+Bridge18 additionally retains the original DXIL texture resource kind through
+requirements and command/submission snapshots. Native runtime image slots
+compare live SRV/UAV dimensions to the shader's1D/2D/3D/cube family before
+image metadata preparation. Mismatches retain explicit errors and only fail
+on executed access. A dormant1D slot in the2D array remains legal; live
+replacement of an accessed2D slot with a valid null1D view returns E_INVALIDARG
+without reads, output or device removal. Fourteen raw and sixteen structured
+native null/non-null variants preserve input/output guards and ownership.
+The native DDI uses one base dimension for array/nonarray views, so this check
+does not prove arrayness, component type, planes or multisample compatibility.
+Older/truncated bridge PODs are rejected; artifact20 and WARP KMD ABI remain.
 Original-DXIL borrowed
 300-element arrays for all three classes execute indices258/299, reversed
 binding order, point/linear explicit LOD, partial waves, callback identities,

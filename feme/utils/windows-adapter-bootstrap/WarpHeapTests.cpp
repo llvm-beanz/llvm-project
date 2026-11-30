@@ -1709,12 +1709,15 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
 bool testWarpHeapRuntimeBindingOutput(const std::vector<std::uint32_t> &Tokens,
                                       bool Structured) {
   bool Valid = true;
-  UINT Variants = Structured ? 7 : 6;
+  UINT Variants = Structured ? 8 : 7;
   UINT WordStride = Structured ? 3 : 1;
   for (UINT Case = 0; Case != 2 * Variants; ++Case) {
     bool Inputs = Case >= Variants;
     UINT Variant = Case % Variants;
-    UINT Class = Variant < 4 ? Variant : Variant == 6 ? 4 : UINT_MAX;
+    UINT Class = Variant < 4    ? Variant
+                 : Variant == 6 ? 5
+                 : Variant == 7 ? 4
+                                : UINT_MAX;
     Fixture F;
     F.ResourceArgs.Width = 96;
     F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;

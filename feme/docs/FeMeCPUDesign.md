@@ -2339,6 +2339,10 @@ physical heap/range table and sorted input identities. It requires cooperative
 execution and translates nonzero success codes to E_UNEXPECTED. Owned native
 preparation retains explicit errors for dormant mixed/uninitialized slots;
 accessed invalid slots fail rather than becoming accepted null descriptors.
+Bridge18 additionally carries original DXIL texture kinds through native
+requirements/snapshots and rejects accessed base-dimension mismatches before
+native image metadata preparation. It does not change CPU runtime artifact20,
+Vulkan behavior or establish arrayness/component/plane/MSAA acceptance.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

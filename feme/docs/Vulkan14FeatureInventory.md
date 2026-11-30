@@ -1,5 +1,14 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile100/bridge18 retains original texture kinds and denies accessed runtime
+base-dimension mismatches while allowing dormant wrong-dimension slots.
+Root29/29, original-DXIL raw/structured fixtures, full FeMe4463 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Artifact20, stock WARP KMD, binding tier1/
+product FL null and Vulkan core/limit advertisements remain unchanged.
+Arrayness/component/plane/MSAA, complete runtime/volatility/public and W2
+acceptance stay open; CTS absent.
+
 Profile99 validates original-DXIL unbounded structured uint3 arrays,
 12-byte stride/nonzero element loads and accessed wrong-stride denial beside
 an independent raw sentinel. Null/non-null inputs, live rebinding, partial

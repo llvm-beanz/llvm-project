@@ -1008,7 +1008,8 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
                   Binding.Count,
                   Binding.HeapClass,
                   Binding.BufferKind,
-                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0};
+                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0,
+                  Binding.ImageKind};
   return 0;
 }
 

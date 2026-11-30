@@ -611,6 +611,7 @@ TEST(RootBindingPlanTest, ValidatesResourceClassesFromCanonicalHandleTypes) {
   uint32_t HeapClasses[] = {0, 0, 0, 1, 1, 1, 0, 2};
   uint32_t Kinds[] = {1,          1,          2, UINT32_MAX,
                       UINT32_MAX, UINT32_MAX, 0, UINT32_MAX};
+  uint32_t ImageKinds[] = {0, 0, 0, 2, 3, 2, 0, 0};
   for (auto [Index, Ty] : enumerate(Types)) {
     Module M("binding", C);
     auto *F = makeShaderFunction(M, "main");
@@ -620,6 +621,7 @@ TEST(RootBindingPlanTest, ValidatesResourceClassesFromCanonicalHandleTypes) {
     ASSERT_EQ(Requirements->size(), 1u);
     EXPECT_EQ(Requirements->front().HeapClass, HeapClasses[Index]);
     EXPECT_EQ(Requirements->front().BufferKind, Kinds[Index]);
+    EXPECT_EQ(Requirements->front().ImageKind, ImageKinds[Index]);
     auto Plan = RootBindingPlan::parse(
         root(2, {table(2, {Classes[Index], 1, 3, 7, 0, 0})}));
     ASSERT_TRUE(bool(Plan));
@@ -631,6 +633,23 @@ TEST(RootBindingPlanTest, ValidatesResourceClassesFromCanonicalHandleTypes) {
     ASSERT_TRUE(bool(Wrong));
     EXPECT_THAT_ERROR(
         Wrong->checkShaderBindings(*F, dxbc::ShaderVisibility::All), Failed());
+  }
+}
+
+TEST(RootBindingPlanTest, CapturesTextureKindsAcrossReachableHelpers) {
+  LLVMContext C;
+  for (uint32_t Kind : {1u, 2u, 4u, 5u, 6u, 7u, 9u}) {
+    Module M("image-kind", C);
+    auto *Entry = makeShaderFunction(M, "main");
+    auto *Helper = makeShaderFunction(M, "helper");
+    auto *Ty = TargetExtType::get(C, "dx.Texture", {Type::getFloatTy(C)},
+                                  {0, 0, 0, Kind});
+    addBinding(M, *Helper, Ty);
+    IRBuilder<>(Entry->getEntryBlock().getTerminator()).CreateCall(Helper);
+    auto Requirements = getShaderBindingRequirements(*Entry);
+    ASSERT_TRUE(bool(Requirements));
+    ASSERT_EQ(Requirements->size(), 1u);
+    EXPECT_EQ(Requirements->front().ImageKind, Kind);
   }
 }
 

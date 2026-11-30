@@ -719,6 +719,15 @@ static bool testWideBindingCommands(
     Core.pfnCreateShaderResourceView(Device, &Image,
                                      {CPU.ptr + (300 + I) * Stride});
   }
+  D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 WrongImage{};
+  WrongImage.ResourceDimension = D3D12DDI_RD_TEXTURE1D;
+  WrongImage.Format = DXGI_FORMAT_R32_FLOAT;
+  WrongImage.Shader4ComponentMapping =
+      D3D12DDI_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  WrongImage.Tex1D.MipLevels = WrongImage.Tex1D.ArraySize = 1;
+  if (RuntimeExtents)
+    Core.pfnCreateShaderResourceView(Device, &WrongImage,
+                                     {CPU.ptr + (300 + 17) * Stride});
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 Output{};
   Output.ResourceDimension = D3D12DDI_RD_BUFFER;
   Output.hDrvResource = OutputResource;
@@ -863,6 +872,11 @@ static bool testWideBindingCommands(
     Core.pfnCreateShaderResourceView(Device, &WrongStride,
                                      {CPU.ptr + 258 * Stride});
     CheckError("live structured stride update");
+  }
+  if (InvalidClass == 5) {
+    Core.pfnCreateShaderResourceView(Device, &WrongImage,
+                                     {CPU.ptr + (300 + 258) * Stride});
+    CheckError("live image dimension update");
   }
   Lists.pfnCloseCommandList(List);
   CheckError("close");
@@ -1129,7 +1143,9 @@ bool testWarpCompilerWideBindingDDIs(const std::vector<std::uint32_t> &Tokens,
                                        true, false, UINT_MAX, nullptr, {},
                                        false, {}, {}, Structured);
   if (RuntimeExtents)
-    for (UINT Class = 0; Class != (Structured ? 5u : 4u); ++Class) {
+    for (UINT Class = 0; Class != 6; ++Class) {
+      if (Class == 4 && !Structured)
+        continue;
       if (LiveFences || LiveContexts)
         return false;
       NextFence = 0;

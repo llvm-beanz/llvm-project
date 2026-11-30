@@ -1059,6 +1059,25 @@ struct DescriptorHeap {
   feme::probe::WarpCpuPageableRegistration Registration{};
 };
 
+bool imageKindMatches(UINT Kind, UINT Dimension) {
+  // DXIL array kinds share their base dimension in the native DDI.
+  switch (Kind) {
+  case 1:
+  case 6:
+    return Dimension == D3D12DDI_RD_TEXTURE1D;
+  case 2:
+  case 7:
+    return Dimension == D3D12DDI_RD_TEXTURE2D;
+  case 4:
+    return Dimension == D3D12DDI_RD_TEXTURE3D;
+  case 5:
+  case 9:
+    return Dimension == D3D12DDI_RD_TEXTURECUBE;
+  default:
+    return false;
+  }
+}
+
 SRWLOCK DescriptorLock = SRWLOCK_INIT;
 DescriptorHeap *DescriptorHeaps = nullptr;
 
@@ -1791,6 +1810,7 @@ struct RecordedBinding {
   UINT Class = UINT_MAX;
   UINT Kind = UINT_MAX;
   UINT StructuredStride = 0;
+  UINT ImageKind = 0;
   bool RuntimeExtent = false;
 };
 
@@ -2899,6 +2919,7 @@ HRESULT prepareDispatch(CommandList *State,
             Binding.Class = Requirement.Class;
             Binding.Kind = Requirement.Kind;
             Binding.StructuredStride = Requirement.StructuredStride;
+            Binding.ImageKind = Requirement.ImageKind;
             Binding.RuntimeExtent = Runtime;
           }
         }
@@ -2970,6 +2991,7 @@ HRESULT prepareDispatch(CommandList *State,
                         Binding.Class,
                         Binding.Kind,
                         Binding.StructuredStride,
+                        Binding.ImageKind,
                         Binding.RuntimeExtent};
     };
     for (UINT I = 1; I < Command->BindingCount; ++I)
@@ -3893,6 +3915,11 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
       Valid = Kind == Binding.Kind &&
               (Kind != 1 || Slot->Stride == Binding.StructuredStride);
     }
+    if (Valid && Binding.RuntimeExtent && Class == 1)
+      Valid = imageKindMatches(Binding.ImageKind,
+                               Slot->Namespace == 2
+                                   ? Slot->UAVImageView.ResourceDimension
+                                   : Slot->ImageView.ResourceDimension);
     if (Class == 2) {
       UINT Index = Prepared.Dispatch.SamplerCount++;
       auto &Sampler = Prepared.Samplers[Index];

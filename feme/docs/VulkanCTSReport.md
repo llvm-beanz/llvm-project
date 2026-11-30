@@ -1,5 +1,16 @@
 # Vulkan CTS status
 
+## Runtime WARP texture base dimensions, not CTS
+
+Profile100/bridge18 retains shader texture kinds and rejects accessed runtime
+SRV/UAV base-dimension mismatches before metadata preparation. Dormant wrong-
+dimension slots remain legal. Root29/29, focused original-DXIL raw/structured
+fixtures, full FeMe4463 (15 skipped,10 unsupported), callbacks65/65 and native/
+reference/coexistence5129/5129 pass with confirmed FeMe ICD.
+Artifact20, stock WARP KMD, binding tier1, product FL null and Vulkan
+advertisements are unchanged. Arrayness, component/plane/MSAA compatibility,
+full runtime/volatility/public and W2 acceptance remain open; CTS absent.
+
 ## Owned structured WARP runtime arrays, not CTS
 
 Profile99 adds original-DXIL unbounded uint3 structured arrays with12-byte

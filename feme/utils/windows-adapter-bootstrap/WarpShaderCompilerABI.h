@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 17;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 18;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -59,6 +59,8 @@ struct FeMeWarpBindingRequirement {
   /// Buffer view kind: 0 raw/CBV, 1 structured, 2 typed; otherwise UINT32_MAX.
   std::uint32_t Kind = UINT32_MAX;
   std::uint32_t StructuredStride = 0;
+  /// Original DXIL texture resource kind; zero for other resources.
+  std::uint32_t ImageKind = 0;
 };
 
 /// Actual dense extent of one unbounded shader declaration, not a heap size

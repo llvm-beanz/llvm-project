@@ -840,6 +840,38 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Accessed runtime texture base-dimension compatibility
+
+Bridge18 appends the original DXIL texture resource kind to retained binding
+requirements. Capture follows reachable helpers and preserves ordinary,
+multisample and feedback kinds independently of heap class. Owned command
+and submission rows retain this value and include it in alias consistency.
+Execution-time runtime image classification compares the live SRV/UAV base
+dimension to the shader1D/2D/3D/cube family before metadata preparation.
+Unsupported kinds and mismatches carry explicit descriptor errors; dormant
+slots do not fail and actual accesses report E_INVALIDARG before reads.
+Older/truncated bridge PODs are rejected; artifact20 and stock WARP KMD stay.
+
+Original-DXIL raw/structured runtime fixtures now retain a dormant null1D view
+inside their2D range and repeat active live wrong-dimension replacement.
+Fourteen raw and sixteen structured native null/non-null output variants
+preserve real input/output allocation guards, zero extents, live rebinding,
+partial failure and balanced lifetime. Active dimension mismatch writes no
+output and does not invent device removal. The native DDI shares one base
+dimension between array/nonarray views; this is not arrayness, component type,
+plane or multisample compatibility acceptance.
+
+Root capture **29/29** and focused original-DXIL image/runtime acceptance
+pass in81.46 seconds. Full assertions-enabled FeMe **4463** passed /
+**15** skipped / **10** unsupported in409.33 seconds, strict MSVC callbacks
+**65/65** in11.47 seconds and native/reference/coexistence **5129/5129**
+in585.13 seconds pass. Both broad phases confirm FeMe ICD identity.
+Profile100 audits5093 unique required OS gates/5129 registrations and retains
+placement/residency callbacks. Changed-line LLVM formatting passes.
+Binding tier1, product FL null and Vulkan advertisements remain unchanged;
+complete runtime image/type/format/volatility/public and other W2 acceptance
+remain open; CTS absent.
+
 #### Owned structured runtime arrays and accessed stride validation
 
 The original-DXIL runtime image fixture adds unbounded

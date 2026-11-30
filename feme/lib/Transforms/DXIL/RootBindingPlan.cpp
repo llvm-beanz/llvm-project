@@ -439,6 +439,12 @@ feme::dxil::getShaderBindingRequirements(const Function &Entry) {
       Requirement.Register = Values[1];
       Requirement.Count = Values[2];
       Requirement.HeapClass = HeapClass;
+      if (auto *Texture = dyn_cast<llvm::dxil::TextureExtType>(Ty))
+        Requirement.ImageKind = uint32_t(Texture->getDimension());
+      else if (auto *Texture = dyn_cast<llvm::dxil::MSTextureExtType>(Ty))
+        Requirement.ImageKind = uint32_t(Texture->getDimension());
+      else if (auto *Texture = dyn_cast<llvm::dxil::FeedbackTextureExtType>(Ty))
+        Requirement.ImageKind = uint32_t(Texture->getDimension());
       if (HeapClass == 0)
         Requirement.BufferKind =
             isa<llvm::dxil::TypedBufferExtType>(Ty) ? 2 : 0;

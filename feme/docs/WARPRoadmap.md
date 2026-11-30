@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v99 inventory
+The generated v100 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -276,6 +276,10 @@ descriptor replacement, unchanged input allocations and partial failure.
 An original-DXIL structured uint3 variant additionally exercises retained
 12-byte stride, nonzero element loads and active rejection of an otherwise
 valid16-byte-stride descriptor, beside an independently raw sentinel range.
+Bridge18 retains original texture kinds and validates live runtime image
+base dimensions before metadata preparation. Dormant mismatches remain legal;
+accessed wrong-dimension slots fail explicitly. Native DDI arrayness,
+component type, plane and multisample compatibility remain separate acceptance.
 Remaining: the full runtime format/dimension, volatility/resource-lifetime and
 higher-tier public acceptance matrices. Artifact20, WARP KMD ABI, binding tier1
 and product FL null remain unchanged.
