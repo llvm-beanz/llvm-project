@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v91
+implementation log and v92
 inventory.
 
-The current private compiler boundary is bridge 14/artifact ABI 18. Shader-info
+The current private compiler boundary is bridge 14/artifact ABI 19. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2031,10 +2031,16 @@ runtime-supplied descriptors after finite and native-dynamic slots, preserving
 their indices, and retains a reflection-ordered range table. All heap sizes,
 finite prefix bounds and root-constant sizes are checked before descriptor
 copies; JIT dispatch returns preparation errors. This prerequisite does not
-enable unbounded shader normalization, expose the table through an entry ABI,
-remove the native 256-binding budget or alter binding-tier advertisements.
-Compiler runtime lookup, complete live root-heap extent resolution and owned/
-borrowed execution remain open.
+by itself remove the native 256-binding budget or alter binding-tier
+advertisements.
+Opt-in CPU compute now resolves bound indices through an artifact19 runtime
+range pointer/count, consuming reserved compute slots without changing byte
+size or preceding offsets. Divergent buffer and explicit-LOD image/sampler
+arrays execute with partial waves, per-range OOB isolation and runtime rebinding.
+Default CPU/Vulkan admission remains unchanged. Native WARP explicitly rejects
+an enabled source opt-in until complete live root-heap extent resolution and
+owned/borrowed preparation/execution are connected. Native unbounded execution
+and binding capacity/tier acceptance remain open.
 
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight

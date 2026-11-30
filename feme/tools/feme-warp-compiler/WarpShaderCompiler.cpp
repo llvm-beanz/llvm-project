@@ -588,6 +588,12 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   Options.Stage = Stage;
   Options.WaveSize = 4;
   Options.PromoteInferredRootConstants = false;
+  if (auto *Flag = llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
+          Module.getLLVMModule().getModuleFlag("feme.cpu.unbounded_bindings"));
+      Flag && !Flag->isZero())
+    return report(llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "native runtime-backed binding preparation is not yet supported"));
   if (Stage == feme::ShaderStage::Compute)
     Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
                                          "feme.cpu.cooperative_execution", 1);

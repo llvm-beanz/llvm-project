@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v91 inventory
+The generated v92 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -249,10 +249,12 @@ than finite guesses. Finite prefixes, null padding and native dynamic indices
 are preserved; checked preparation rejects physical/register overflow and
 ambiguous variable bindings before descriptor copies. JIT dispatch propagates
 these errors. This completes only the host-materialization prerequisite.
-Remaining: compiler normalization/runtime lookup and entry-ABI plumbing,
-live root-heap extent and descriptor recording/resolution, removal of fixed
+Opt-in CPU compute additionally executes artifact19 runtime table lookups for
+divergent buffer and explicit-LOD image/sampler arrays, preserving partial-wave
+guards, OOB/default-sampler behavior, rebinding and default CPU/Vulkan admission.
+Remaining: live root-heap extent and descriptor recording/resolution, removal of fixed
 native binding storage limits, and owned/borrowed execution acceptance.
-Unbounded shader arrays remain rejected and binding tier/product FL unchanged.
+Native unbounded shader arrays remain rejected and binding tier/product FL unchanged.
 
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
 typed SRV component mappings (artifact ABI 15), including post-record updates,

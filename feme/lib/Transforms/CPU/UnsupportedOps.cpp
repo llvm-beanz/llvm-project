@@ -8,6 +8,7 @@
 
 #include "feme/Transforms/CPU/UnsupportedOps.h"
 
+#include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/ResourceLowering.h"
 #include "feme/Transforms/CPU/RootConstantLowering.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -45,6 +46,19 @@ Error checkSupportedRaisedOps(const Module &M) {
   for (const Function &F : M) {
     if (!F.isDeclaration() || F.use_empty())
       continue;
+    if (F.getName() == "feme.cpu.bound.index") {
+      if (!hasRuntimeBoundResourceIndexing(M))
+        return createStringError(
+            inconvertibleErrorCode(),
+            "runtime bound index requires the compute module opt-in");
+      for (const User *U : F.users()) {
+        const auto *Call = dyn_cast<CallInst>(U);
+        if (!Call || !isRuntimeBoundResourceIndexCall(*Call))
+          return createStringError(inconvertibleErrorCode(),
+                                   "malformed runtime bound index call");
+      }
+      continue;
+    }
 
     // A leftover DXIL-specific op the front end didn't raise: the CPU
     // pipeline only understands the format-agnostic `llvm.{dx,spv}.*`

@@ -2109,19 +2109,21 @@ for the resource, image and sampler heaps:
    logical dynamic slot 0 still names the caller's slot 0 after the runtime
    prepends the emulated bindings.
 
-Only finite ranges can be assigned this way. An unbounded traditional range
-is diagnosed with guidance to express it using the source format's native
-dynamic-resource operation. Resource kinds that `ResourceLoweringPass` does
-not yet canonicalize remain unsupported regardless of whether their source
+Only finite ranges receive compile-time slots. By default, an unbounded
+traditional range is diagnosed with guidance to use native dynamic resources.
+Compute modules opting into `feme.cpu.unbounded_bindings = 1` instead resolve
+zero/UINT32_MAX ranges through the dispatch's physical range table. Their
+metadata HeapBase is the reflection index, not a physical slot. Resource kinds
+that `ResourceLoweringPass` does not yet canonicalize remain unsupported regardless of whether their source
 handle was bound or dynamic; normalization changes addressing, not the set of
 implemented resource operations.
 
 DXIL normalization now covers `dx.Texture`, `dx.MSTexture` and `dx.Sampler`
 alongside buffers. SRV/UAV image namespaces remain separate, while samplers
 occupy their own class with an unspecified namespace. Prefix accumulation and
-native dynamic-index rebasing are class-specific. Zero/UINT32_MAX ranges,
-overflowing register extents, conflicting declarations and overflowing
-class-specific prefixes remain unnormalized for admission to reject. An
+native dynamic-index rebasing are class-specific. Non-opt-in zero/UINT32_MAX
+ranges, overflowing finite register extents, conflicting declarations and
+overflowing class-specific prefixes remain unnormalized for admission to reject. An
 overflowing image prefix does not consume buffer or sampler slots. The
 normalizer changes addressing, not which texture operations are executable.
 
@@ -2301,10 +2303,20 @@ indices remain unchanged. Empty/missing variable bindings consume no slots.
 The dispatch owns descriptor copies and a `PreparedBoundResourceRange` table
 indexed by reflection order, including finite ranges whenever variable ranges
 exist. Register-space and total-heap overflow and ambiguous variable bindings
-are errors, not truncation or guessed sizes. This is preparation infrastructure:
-the table is not yet passed through the entry ABI, and normalization/admission
-still rejects unbounded shader declarations. Compiler lookup and frontend
-recording/execution integration remain required.
+are errors, not truncation or guessed sizes.
+
+Artifact19 consumes two reserved compute argument slots for the range pointer
+and count without changing the argument byte size, shared graphics resources,
+or preceding offsets. Opt-in normalization emits fixed reflection-index
+lookups; SIMDize resolves each lane against the table/count and actual range
+extent, with checked addition and UINT32_MAX for OOB indices. Consumer chains
+remain lane-aware even for uniform source indices. Null/OOB buffer/image and
+default-nearest OOB sampler behavior remain the existing runtime semantics.
+CompiledStage rejects malformed flags, reference/noncompute opt-ins and missing
+range tables. Native WARP does not enable this flag and explicitly rejects an
+enabled source flag until its root-heap recording/resolution and bridge
+preparation are connected. Default CPU/Vulkan admission and advertisements
+remain unchanged.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

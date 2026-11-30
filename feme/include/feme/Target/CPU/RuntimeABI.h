@@ -1768,6 +1768,12 @@ struct FemeExecutionGuard {
   void *Context;
 };
 
+/// One reflected bound range's actual class-specific physical heap extent.
+struct FemeBoundResourceRange {
+  uint32_t HeapBase;
+  uint32_t DescriptorCount;
+};
+
 /// The single argument every compiled compute entry point takes:
 ///
 /// \code
@@ -1799,9 +1805,14 @@ struct FemeDispatchArgs {
   /// Optional guard for compute code compiled with cooperative execution.
   /// Consumes one reserved pointer slot without changing the argument size.
   const FemeExecutionGuard *ExecutionGuard;
+  /// Owned by PreparedDispatch and borrowed through synchronous invocation.
+  /// Consumed only by compute modules enabling feme.cpu.unbounded_bindings.
+  /// These fields consume two reserved slots without changing the byte size.
+  const FemeBoundResourceRange *BoundRanges;
+  uint32_t BoundRangeCount;
   /// ABI headroom for fields a future revision may add without breaking
   /// binary compatibility with already-compiled shaders.
-  void *Reserved[3];
+  void *Reserved[1];
 };
 
 /// The single argument a compiled mesh entry point takes:

@@ -87,7 +87,8 @@ public:
                 std::array<uint32_t, 3> GroupSize,
                 GroupSharedRequirements GroupSharedReqs,
                 uint32_t SideEffectFlags, std::vector<uint8_t> Signature,
-                bool SupportsExecutionGuard = false);
+                bool SupportsExecutionGuard = false,
+                bool SupportsRuntimeBindings = false);
 
   std::unique_ptr<llvm::orc::LLJIT> JIT;
   void *EntryFn;
@@ -99,6 +100,7 @@ public:
   uint32_t SideEffectFlags = 0;
   std::vector<uint8_t> Signature;
   bool SupportsExecutionGuard = false;
+  bool SupportsRuntimeBindings = false;
 };
 
 } // namespace feme::cpu

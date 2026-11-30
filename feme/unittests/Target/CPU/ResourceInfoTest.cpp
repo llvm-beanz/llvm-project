@@ -367,8 +367,8 @@ TEST(ResourceInfoTest, FromModuleWithoutBoundResourcesLeavesThemEmpty) {
   EXPECT_TRUE(Info->BoundRanges.empty());
 }
 
-TEST(ResourceInfoTest, ArtifactAbiVersionIsEighteen) {
-  EXPECT_EQ(ArtifactAbiVersion, 18u);
+TEST(ResourceInfoTest, ArtifactAbiVersionIsNineteen) {
+  EXPECT_EQ(ArtifactAbiVersion, 19u);
 }
 
 TEST(ResourceInfoTest, FromModuleReadsImageAndSamplerHeapPrefixes) {

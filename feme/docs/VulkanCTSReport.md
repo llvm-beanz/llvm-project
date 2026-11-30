@@ -1,5 +1,17 @@
 # Vulkan CTS status
 
+## Opt-in runtime-backed compute bindings, not CTS
+
+Artifact19 consumes reserved compute argument slots for checked physical range
+lookup without changing byte size or preceding offsets. Explicit CPU opt-ins
+execute divergent buffer/image/sampler arrays with partial waves, per-range OOB
+isolation, rebinding and guards; default CPU/Vulkan admission stays unchanged.
+CPU32/32, phase15/15, full FeMe4457 (15 skipped, 10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. v92 retains bridge14, WARP KMD, binding capacity/tier,
+product FL null and advertisements. Native preparation/execution and W2 remain
+open; CTS is absent.
+
 ## Checked variable bound-range preparation, not CTS
 
 Shared CPU preparation owns actual extents for multiple reflected unbounded

@@ -119,6 +119,7 @@
 #include "DispatchArgsLayout.h"
 #include "GroupShared.h"
 #include "feme/Core/ShaderStage.h"
+#include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/SIMDize.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -289,6 +290,8 @@ Value *buildEntryMask(IRBuilder<> &Builder, Value *W, unsigned WaveSize,
 struct WrapperEnv {
   Value *ExecutionGuard = nullptr;
   Function *ExecutionContinue = nullptr;
+  Value *BoundRanges = nullptr;
+  Value *BoundRangeCount = nullptr;
   Value *ResourceHeap;
   Value *ResourceHeapCount;
   Value *SamplerHeap;
@@ -402,6 +405,13 @@ WrapperEnv buildWrapperEnv(IRBuilder<> &Entry, StructType *ArgsTy, Value *Args,
   Type *I32x3 = ArrayType::get(I32Ty, 3);
 
   WrapperEnv Env;
+  if (!IsMesh && !IsTask &&
+      hasRuntimeBoundResourceIndexing(*Entry.GetInsertBlock()->getModule())) {
+    Env.BoundRanges = loadArgsField(Entry, ArgsTy, Args,
+                                    DispatchArgsField::BoundRanges, PtrTy);
+    Env.BoundRangeCount = loadArgsField(
+        Entry, ArgsTy, Args, DispatchArgsField::BoundRangeCount, I32Ty);
+  }
   if (!IsMesh && !IsTask &&
       hasCooperativeExecution(*Entry.GetInsertBlock()->getModule())) {
     Env.ExecutionGuard = loadArgsField(
@@ -541,6 +551,8 @@ bool isKnownWaveBodyParameter(StringRef Name) {
       "wave_sideeffect_mask",
       "wave_groupshared",
       "wave_execution_guard",
+      "wave_bound_ranges",
+      "wave_bound_range_count",
       "barrier_spill",
       "mesh_vertex_output_layout",
       "mesh_vertex_outputs",
@@ -651,6 +663,10 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       CallArgs.push_back(Env.GroupShared);
     else if (Arg.getName() == "wave_execution_guard")
       CallArgs.push_back(Env.ExecutionGuard);
+    else if (Arg.getName() == "wave_bound_ranges")
+      CallArgs.push_back(Env.BoundRanges);
+    else if (Arg.getName() == "wave_bound_range_count")
+      CallArgs.push_back(Env.BoundRangeCount);
     else if (Arg.getName() == "barrier_spill")
       CallArgs.push_back(Env.BarrierSpill);
     else if (Arg.getName() == "mesh_vertex_output_layout")

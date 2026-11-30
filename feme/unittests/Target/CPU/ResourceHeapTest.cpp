@@ -140,6 +140,8 @@ TEST(ResourceHeapTest, UnboundedExtentsAreOwnedAndKeepDynamicIndicesStable) {
   EXPECT_EQ(Args.Resources.SamplerHeap[4].MaxLod, 21);
   auto Ranges = Prepared->getBoundResourceRanges();
   ASSERT_EQ(Ranges.size(), 8u);
+  EXPECT_EQ(Args.BoundRanges, Ranges.data());
+  EXPECT_EQ(Args.BoundRangeCount, Ranges.size());
   const uint32_t Bases[] = {3, 0, 3, 5, 3, 0, 6, 0};
   const uint32_t Counts[] = {2, 2, 2, 1, 2, 2, 0, 2};
   for (size_t I = 0; I != Ranges.size(); ++I) {

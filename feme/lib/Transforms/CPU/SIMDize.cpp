@@ -77,6 +77,7 @@
 #include "feme/Core/StageOps.h"
 #include "feme/Target/CPU/WaveSize.h"
 #include "feme/Transforms/CPU/AtomicRMWIdentity.h"
+#include "feme/Transforms/CPU/BoundResourceNormalization.h"
 #include "feme/Transforms/CPU/BuiltinCalls.h"
 #include "feme/Transforms/CPU/ImageCalls.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
@@ -141,6 +142,10 @@ std::optional<WaveBodyEnv> getWaveBodyEnv(Function &F) {
       Env.GroupShared = &Arg, Found = true;
     else if (Arg.getName() == "wave_execution_guard")
       Env.ExecutionGuard = &Arg, Found = true;
+    else if (Arg.getName() == "wave_bound_ranges")
+      Env.BoundRanges = &Arg, Found = true;
+    else if (Arg.getName() == "wave_bound_range_count")
+      Env.BoundRangeCount = &Arg, Found = true;
   }
   if (!Found)
     return std::nullopt;
@@ -881,6 +886,8 @@ class FunctionWidener {
   DenseMap<Value *, SmallVector<Value *, 8>> WidenedAggregateComponents;
 
   SmallVector<Instruction *, 16> ToErase;
+  Function *BoundIndexResolver = nullptr;
+  void widenRuntimeBoundIndexCall(CallInst &Call, IRBuilder<> &Builder);
 
   /// (Roadmap L84) Every plain (non-groupshared) local variable's `alloca`
   /// reached, directly or through a `getelementptr` chain, by at least one
@@ -2008,6 +2015,13 @@ void FunctionWidener::computeForcedDivergentValues() {
   // is already complete by the time this runs.
   SmallVector<Value *, 16> Worklist;
   for (Instruction &I : instructions(*OldF)) {
+    if (auto *Call = dyn_cast<CallInst>(&I);
+        Call && isRuntimeBoundResourceIndexCall(*Call)) {
+      // Resolution produces lane vectors even for uniform source indices.
+      ForcedDivergentValues.insert(Call);
+      Worklist.push_back(Call);
+      continue;
+    }
     // See `collectMaskedAllocas`'s own `!SI->isAtomic()` comment just
     // above: a `Volatile`-decorated load must not be excluded here
     // either, for the same reason (only a real atomic read-modify-write
@@ -2043,6 +2057,9 @@ Function *FunctionWidener::buildWidenedFunction() {
   SmallVector<Type *, 8> ParamTypes(OldF->getFunctionType()->params());
   ParamTypes.append(
       {I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, I32Ty, MaskTy, MaskTy, PtrTy});
+  bool RuntimeBindings = hasRuntimeBoundResourceIndexing(*OldF->getParent());
+  if (RuntimeBindings)
+    ParamTypes.append({PtrTy, I32Ty});
 
   FunctionType *NewTy = FunctionType::get(OldF->getReturnType(), ParamTypes,
                                           OldF->getFunctionType()->isVarArg());
@@ -2050,6 +2067,8 @@ Function *FunctionWidener::buildWidenedFunction() {
       Function::Create(NewTy, OldF->getLinkage(), OldF->getAddressSpace(), "",
                        OldF->getParent());
   F->copyAttributesFrom(OldF);
+  if (RuntimeBindings)
+    F->setMemoryEffects(MemoryEffects::unknown());
   F->setComdat(OldF->getComdat());
   SmallVector<std::pair<unsigned, MDNode *>, 4> MDs;
   OldF->getAllMetadata(MDs);
@@ -2083,6 +2102,12 @@ Function *FunctionWidener::buildWidenedFunction() {
   Env.SideEffectMask->setName("wave_sideeffect_mask");
   Env.GroupShared = &*ArgIt++;
   Env.GroupShared->setName("wave_groupshared");
+  if (RuntimeBindings) {
+    Env.BoundRanges = &*ArgIt++;
+    Env.BoundRanges->setName("wave_bound_ranges");
+    Env.BoundRangeCount = &*ArgIt++;
+    Env.BoundRangeCount->setName("wave_bound_range_count");
+  }
 
   F->takeName(OldF);
   OldF->replaceAllUsesWith(F);
@@ -5386,8 +5411,69 @@ void FunctionWidener::widenElementwise(Instruction &I, IRBuilder<> &Builder) {
   ToErase.push_back(&I);
 }
 
+void FunctionWidener::widenRuntimeBoundIndexCall(CallInst &Call,
+                                                 IRBuilder<> &Builder) {
+  if (!Env.BoundRanges || !Env.BoundRangeCount) {
+    Ctx.emitError("runtime bound index requires the compute module opt-in");
+    return;
+  }
+  Type *I32Ty = Builder.getInt32Ty();
+  if (!BoundIndexResolver) {
+    Module &M = *Builder.GetInsertBlock()->getModule();
+    auto *Ty = FunctionType::get(
+        I32Ty, {PointerType::get(Ctx, 0), I32Ty, I32Ty, I32Ty}, false);
+    BoundIndexResolver = Function::Create(Ty, GlobalValue::InternalLinkage,
+                                          "feme.cpu.bound.index.resolve", M);
+    BoundIndexResolver->addFnAttr(Attribute::NoUnwind);
+    BoundIndexResolver->addFnAttr(Attribute::WillReturn);
+    BoundIndexResolver->setMemoryEffects(MemoryEffects::readOnly());
+    auto *Entry = BasicBlock::Create(Ctx, "entry", BoundIndexResolver);
+    auto *Valid = BasicBlock::Create(Ctx, "valid", BoundIndexResolver);
+    auto *Invalid = BasicBlock::Create(Ctx, "invalid", BoundIndexResolver);
+    IRBuilder<> B(Entry);
+    Value *Table = BoundIndexResolver->getArg(0);
+    Value *TableCount = BoundIndexResolver->getArg(1);
+    Value *RangeID = BoundIndexResolver->getArg(2);
+    Value *Index = BoundIndexResolver->getArg(3);
+    B.CreateCondBr(
+        B.CreateOr(B.CreateIsNull(Table), B.CreateICmpUGE(RangeID, TableCount)),
+        Invalid, Valid);
+    B.SetInsertPoint(Invalid);
+    B.CreateRet(B.getInt32(UINT32_MAX));
+    B.SetInsertPoint(Valid);
+    auto *RangeTy = StructType::get(Ctx, {I32Ty, I32Ty});
+    Value *Range = B.CreateGEP(RangeTy, Table, RangeID);
+    Value *Base = B.CreateLoad(I32Ty, B.CreateStructGEP(RangeTy, Range, 0));
+    Value *Count = B.CreateLoad(I32Ty, B.CreateStructGEP(RangeTy, Range, 1));
+    Value *Sum = B.CreateAdd(B.CreateZExt(Base, B.getInt64Ty()),
+                             B.CreateZExt(Index, B.getInt64Ty()));
+    Value *OutOfRange =
+        B.CreateOr(B.CreateICmpUGE(Index, Count),
+                   B.CreateICmpUGT(Sum, B.getInt64(UINT32_MAX)));
+    B.CreateRet(B.CreateSelect(OutOfRange, B.getInt32(UINT32_MAX),
+                               B.CreateTrunc(Sum, I32Ty)));
+  }
+  Value *Indices = getWidened(Call.getArgOperand(1), Builder);
+  Value *Result = PoisonValue::get(FixedVectorType::get(I32Ty, WaveSize));
+  for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
+    Value *Index =
+        Builder.CreateExtractElement(Indices, Builder.getInt32(Lane));
+    Value *Resolved = Builder.CreateCall(
+        BoundIndexResolver,
+        {Env.BoundRanges, Env.BoundRangeCount, Call.getArgOperand(0), Index});
+    Result =
+        Builder.CreateInsertElement(Result, Resolved, Builder.getInt32(Lane));
+  }
+  Widened[&Call] = Result;
+  ToErase.push_back(&Call);
+}
+
 bool FunctionWidener::widenInstruction(Instruction &I, IRBuilder<> &Builder) {
   if (auto *CI = dyn_cast<CallInst>(&I)) {
+    if (isRuntimeBoundResourceIndexCall(*CI)) {
+      widenRuntimeBoundIndexCall(*CI, Builder);
+      return true;
+    }
     if (std::optional<MatchedResourceCall> Matched = matchResourceCall(*CI)) {
       widenResourceCall(*CI, *Matched, Builder);
       return true;

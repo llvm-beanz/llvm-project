@@ -47,7 +47,9 @@ enum DispatchArgsField : unsigned {
   GroupCount = 2,
   GroupShared = 3,
   ExecutionGuard = 4,
-  Reserved = 5,
+  BoundRanges = 5,
+  BoundRangeCount = 6,
+  Reserved = 7,
 };
 
 /// Builds the LLVM struct type mirroring `FemeDispatchArgs`: field
@@ -57,9 +59,9 @@ inline llvm::StructType *getDispatchArgsType(llvm::LLVMContext &Ctx) {
   llvm::Type *PtrTy = llvm::PointerType::get(Ctx, 0);
   llvm::Type *I32Ty = llvm::Type::getInt32Ty(Ctx);
   llvm::Type *I32x3 = llvm::ArrayType::get(I32Ty, 3);
-  llvm::Type *PtrX3 = llvm::ArrayType::get(PtrTy, 3);
-  return llvm::StructType::get(
-      Ctx, {getShaderResourcesType(Ctx), I32x3, I32x3, PtrTy, PtrTy, PtrX3});
+  llvm::Type *PtrX1 = llvm::ArrayType::get(PtrTy, 1);
+  return llvm::StructType::get(Ctx, {getShaderResourcesType(Ctx), I32x3, I32x3,
+                                     PtrTy, PtrTy, PtrTy, I32Ty, PtrX1});
 }
 
 /// Loads field \p Field of `*Args` (a `getDispatchArgsType()`-typed

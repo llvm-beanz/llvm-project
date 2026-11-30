@@ -134,11 +134,12 @@ enum class BoundResourceNamespace : uint32_t {
 /// "Bound-resource normalization" in feme/docs/FeMeCPUDesign.md): source
 /// register space and base register, the range's declared array length, the
 /// heap its slots live in, and the contiguous base slot it was assigned
-/// there. A host materializing a physical heap for a dispatch matches its
-/// own bound resources to one of these by (Namespace, Space, BaseRegister),
-/// then writes
-/// array element `j`'s descriptor at index `HeapBase + j` of the heap
-/// `Class` names.
+/// there. For a UINT32_MAX range, HeapBase is its reflection-table index,
+/// not a compile-time physical slot; PreparedDispatch resolves the actual
+/// extent from runtime descriptors. A host materializing a physical heap
+/// matches its own bound resources by (Namespace, Space, BaseRegister).
+/// Finite ranges use HeapBase + j; variable ranges use the prepared table's
+/// physical base + j in the heap Class names.
 struct BoundResourceRange {
   uint32_t Space = 0;
   uint32_t BaseRegister = 0;
@@ -274,7 +275,9 @@ struct ResourceInfo {
 /// Version 15 admits format-converted Direct3D RGBA8 UNORM border colors.
 /// Version 16 adds an optional executed-access guard to buffer descriptors.
 /// Version 17 extends executed-access guards to image descriptors.
-constexpr uint32_t ArtifactAbiVersion = 18;
+/// Version 18 adds optional cooperative compute execution.
+/// Version 19 adds opt-in runtime bound-range lookup to compute arguments.
+constexpr uint32_t ArtifactAbiVersion = 19;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

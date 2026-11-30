@@ -78,10 +78,9 @@ constexpr char ShaderIR[] = R"(
   attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="1,1,1" }
 )";
 
-Expected<std::unique_ptr<CompiledStage>> compile(Context &Ctx,
-                                                 unsigned WaveSize = 4,
-                                                 bool Cooperative = false,
-                                                 StringRef IR = ShaderIR) {
+Expected<std::unique_ptr<CompiledStage>>
+compile(Context &Ctx, unsigned WaveSize = 4, bool Cooperative = false,
+        StringRef IR = ShaderIR, bool RuntimeBindings = false) {
   SMDiagnostic Err;
   auto LLVMMod = parseAssemblyString(IR, Err, Ctx.getLLVMContext());
   if (!LLVMMod)
@@ -90,6 +89,9 @@ Expected<std::unique_ptr<CompiledStage>> compile(Context &Ctx,
   if (Cooperative)
     LLVMMod->addModuleFlag(llvm::Module::Warning,
                            "feme.cpu.cooperative_execution", 1);
+  if (RuntimeBindings)
+    LLVMMod->addModuleFlag(llvm::Module::Warning, "feme.cpu.unbounded_bindings",
+                           1);
 
   feme::Module Mod = feme::Module::fromLLVMIR(std::move(LLVMMod));
   JITOptions Opts;
@@ -118,6 +120,247 @@ struct CooperativePolicy {
     }
   }
 };
+
+TEST(CompiledStageTest,
+     RuntimeBindingsResolveMultipleRangesAndPreserveDynamic) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %a = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding(
+          i32 3, i32 7, i32 -1, i32 %tid, ptr null)
+      %b = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding(
+          i32 4, i32 7, i32 0, i32 %tid, ptr null)
+      %out = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding(
+          i32 0, i32 9, i32 1, i32 0, ptr null)
+      %dyn = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32 0)
+      %av = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0) %a, i32 0, i32 4)
+      %bv = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0) %b, i32 0, i32 4)
+      %dv = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0) %dyn, i32 0, i32 4)
+      %ai = extractvalue {i32, i1} %av, 0
+      %bi = extractvalue {i32, i1} %bv, 0
+      %di = extractvalue {i32, i1} %dv, 0
+      %sum = add i32 %ai, %bi
+      %value = add i32 %sum, %di
+      %offset = mul i32 %tid, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0) %out,
+        i32 %offset, i32 poison, i32 %value)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  EXPECT_THAT_EXPECTED(compile(Ctx, 4, false, IR), Failed());
+  auto Stage = compile(Ctx, 4, false, IR, true);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  const auto &Info = (*Stage)->getResourceInfo();
+  EXPECT_EQ(Info.ReservedResourceHeapSize, 1u);
+  ASSERT_EQ(Info.BoundRanges.size(), 3u);
+  EXPECT_EQ(Info.BoundRanges[1].RangeSize, UINT32_MAX);
+  EXPECT_EQ(Info.BoundRanges[2].RangeSize, UINT32_MAX);
+  int32_t A[] = {1, 2}, B[] = {10, 20, 30}, Dynamic = 1000;
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  auto Descriptor = [](void *Data, uint64_t Size) {
+    FemeDescriptor D{};
+    D.Data = Data;
+    D.SizeInBytes = Size;
+    D.Kind = uint32_t(ResourceKind::Raw);
+    D.Flags = FEME_DESCRIPTOR_UAV;
+    return D;
+  };
+  std::vector<FemeDescriptor> AD = {Descriptor(&A[0], 4), Descriptor(&A[1], 4)};
+  std::vector<FemeDescriptor> BD = {Descriptor(&B[0], 4), Descriptor(&B[1], 4),
+                                    Descriptor(&B[2], 4)};
+  FemeDescriptor OutD = Descriptor(Output + 1, 20);
+  FemeDescriptor DynD = Descriptor(&Dynamic, 4);
+  BoundResourceBinding Bindings[] = {
+      {4, 7, BD, BoundResourceNamespace::UAV},
+      {0, 9, ArrayRef(&OutD, 1), BoundResourceNamespace::UAV},
+      {3, 7, AD, BoundResourceNamespace::UAV}};
+  DispatchResources Resources;
+  Resources.BoundResources = Bindings;
+  Resources.ResourceHeap = ArrayRef(&DynD, 1);
+  auto Prepared = PreparedDispatch::createChecked(Info, Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<int32_t>({-99, 1011, 1022, 1030, 1000, 1000, -99}));
+  Bindings[0].Descriptors = {};
+  Bindings[2].Descriptors = ArrayRef(AD).take_front(1);
+  auto Resized = PreparedDispatch::createChecked(Info, Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Resized, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Resized, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<int32_t>({-99, 1001, 1000, 1000, 1000, 1000, -99}));
+  auto Wrong = PreparedDispatch::create(ResourceInfo{}, {}, {1, 1, 1});
+  EXPECT_THAT_ERROR((*Stage)->invokeGroup(Wrong, {0, 0, 0}, {}),
+                    FailedWithMessage(testing::HasSubstr("wrong extent")));
+}
+
+TEST(CompiledStageTest, RuntimeBindingsResolveImageAndSamplerExtents) {
+  auto IR = R"(
+    define void @main() #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %tex = call target("dx.Texture", <4 x float>, 0, 0, 0, 2)
+        @llvm.dx.resource.handlefrombinding.img(
+          i32 1, i32 0, i32 -1, i32 %tid, ptr null)
+      %sampler = call target("dx.Sampler", 0)
+        @llvm.dx.resource.handlefrombinding.samp(
+          i32 2, i32 0, i32 -1, i32 %tid, ptr null)
+      %sample = call <4 x float> @llvm.dx.resource.samplelevel.img(
+        target("dx.Texture", <4 x float>, 0, 0, 0, 2) %tex,
+        target("dx.Sampler", 0) %sampler,
+        <2 x float> <float 0.5, float 0.5>, float 0.0,
+        <2 x i32> zeroinitializer)
+      %value = extractelement <4 x float> %sample, i32 0
+      %bits = bitcast float %value to i32
+      %out = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding.out(
+          i32 0, i32 9, i32 1, i32 0, ptr null)
+      %offset = mul i32 %tid, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0) %out, i32 %offset, i32 poison, i32 %bits)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare target("dx.Texture", <4 x float>, 0, 0, 0, 2)
+      @llvm.dx.resource.handlefrombinding.img(i32, i32, i32, i32, ptr)
+    declare target("dx.Sampler", 0)
+      @llvm.dx.resource.handlefrombinding.samp(i32, i32, i32, i32, ptr)
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefrombinding.out(i32, i32, i32, i32, ptr)
+    declare <4 x float> @llvm.dx.resource.samplelevel.img(
+      target("dx.Texture", <4 x float>, 0, 0, 0, 2),
+      target("dx.Sampler", 0), <2 x float>, float, <2 x i32>)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR, true);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  float A[] = {1, 9}, B[] = {10, 30};
+  float Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeImageSubresourceLayout Layout{0, 8, 8, 0};
+  auto Image = [&Layout](float *Data) {
+    FemeImageDescriptor D{};
+    D.Data = Data;
+    D.SizeInBytes = 8;
+    D.Dimension = uint32_t(ImageDimension::Texture2D);
+    D.Format = uint32_t(ResourceFormat::R32_FLOAT);
+    D.Width = 2;
+    D.Height = D.Depth = D.MipLevels = D.ArrayLayers = D.PlaneCount =
+        D.SampleCount = 1;
+    D.Flags = FEME_IMAGE_SAMPLED;
+    D.MipLayouts = &Layout;
+    D.MipLayoutCount = 1;
+    return D;
+  };
+  FemeImageDescriptor Images[] = {Image(A), Image(B)};
+  FemeImageDescriptor DynamicImage = Image(B);
+  FemeSamplerDescriptor Samplers[2]{};
+  for (auto &Sampler : Samplers)
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+        uint32_t(SamplerAddressMode::ClampToEdge);
+  Samplers[1].MinFilter = Samplers[1].MagFilter =
+      uint32_t(SamplerFilter::Linear);
+  FemeSamplerDescriptor DynamicSampler = Samplers[1];
+  FemeDescriptor Out{};
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 20;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  const BoundResourceBinding BufferBinding{0, 9, ArrayRef(&Out, 1),
+                                           BoundResourceNamespace::UAV};
+  const BoundImageBinding ImageBinding{1, 0, Images,
+                                       BoundResourceNamespace::SRV};
+  BoundSamplerBinding SamplerBinding{2, 0, Samplers};
+  DispatchResources Resources;
+  Resources.BoundResources = ArrayRef(&BufferBinding, 1);
+  Resources.BoundImages = ArrayRef(&ImageBinding, 1);
+  Resources.BoundSamplers = ArrayRef(&SamplerBinding, 1);
+  Resources.ImageHeap = ArrayRef(&DynamicImage, 1);
+  Resources.SamplerHeap = ArrayRef(&DynamicSampler, 1);
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<float>({-99, 9, 20, 0, 0, 0, -99}));
+  SamplerBinding.Descriptors = ArrayRef(Samplers).take_front(1);
+  auto Resized = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                 Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Resized, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Resized, {0, 0, 0}, {}),
+                    Succeeded());
+  // Out-of-range samplers retain the runtime's default nearest filtering.
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<float>({-99, 9, 30, 0, 0, 0, -99}));
+}
+
+TEST(CompiledStageTest, RuntimeBindingsRejectInvalidFlagsAndReference) {
+  for (unsigned Flag : {2u, 1u}) {
+    Context Ctx;
+    SMDiagnostic Err;
+    auto M = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+    ASSERT_TRUE(M) << Err.getMessage().str();
+    M->addModuleFlag(llvm::Module::Warning, "feme.cpu.unbounded_bindings",
+                     Flag);
+    JITOptions Opts;
+    Opts.Reference = Flag == 1;
+    EXPECT_THAT_EXPECTED(
+        CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)),
+                              Opts),
+        FailedWithMessage(testing::HasSubstr(Flag == 1 ? "non-reference compute"
+                                                       : "module flag")));
+  }
+  Context Ctx;
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  M->addModuleFlag(llvm::Module::Warning, "feme.cpu.unbounded_bindings", 1);
+  StageCompileOptions Opts;
+  Opts.Stage = ShaderStage::Vertex;
+  EXPECT_THAT_EXPECTED(
+      CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts),
+      FailedWithMessage(testing::HasSubstr("non-reference compute")));
+  EXPECT_THAT_EXPECTED(compile(Ctx, 4, false, R"(
+    @feme.cpu.bound.index = alias i32 (i32, i32), ptr @resolver
+    define i32 @resolver(i32 %x, i32 %y) { ret i32 %x }
+    define void @main() #0 {
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding(
+          i32 0, i32 0, i32 -1, i32 0, ptr null)
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0) %h, i32 0, i32 poison, i32 1)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="1,1,1" }
+  )",
+                               true),
+                       Failed());
+}
 
 TEST(CompiledStageTest, CooperativeExecutionStopsResourceFreeInfiniteLoop) {
   Context Ctx;

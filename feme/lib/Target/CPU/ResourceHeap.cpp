@@ -252,6 +252,9 @@ PreparedDispatch::createChecked(const ResourceInfo &Info,
   if (Resources.RootConstants.size() > UINT32_MAX)
     return createStringError(inconvertibleErrorCode(),
                              "root constant block exceeds uint32 extent");
+  if (Info.BoundRanges.size() > UINT32_MAX)
+    return createStringError(inconvertibleErrorCode(),
+                             "bound range table exceeds uint32 extent");
   auto BufferSize =
       getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Buffer,
                   Info.ReservedResourceHeapSize, Resources.BoundResources,
@@ -313,6 +316,8 @@ PreparedDispatch::argsFor(std::array<uint32_t, 3> GroupID,
   Args.GroupID[2] = GroupID[2];
   Args.GroupShared = GroupShared.data();
   Args.ExecutionGuard = ExecutionGuard;
+  Args.BoundRanges = BoundRanges.data();
+  Args.BoundRangeCount = static_cast<uint32_t>(BoundRanges.size());
   return Args;
 }
 

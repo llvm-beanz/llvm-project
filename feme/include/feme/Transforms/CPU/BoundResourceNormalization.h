@@ -32,8 +32,9 @@
 //    by `feme::cpu::checkSupportedRaisedOps`, unchanged from before this
 //    pass existed.
 //  - DXIL CBV, SRV and UAV register namespaces remain distinct, even when their
-//    space/register numbers coincide. An unbounded range (range size 0 or
-//    UINT32_MAX), an overflowing register extent or class-specific prefix,
+//    space/register numbers coincide. Unbounded ranges (0 or UINT32_MAX) use
+//    runtime extent lookup only with feme.cpu.unbounded_bindings = 1; otherwise
+//    they remain rejected. An overflowing register extent or finite prefix,
 //    or two bindings that disagree
 //    about a shared (namespace, space, register) identity's family or range
 //    size are left as `handlefrombinding` calls rather than
@@ -47,7 +48,15 @@
 
 #include "llvm/IR/PassManager.h"
 
+namespace llvm {
+class CallInst;
+}
+
 namespace feme::cpu {
+
+/// Opt-in runtime-backed compute bindings; ordinary CPU/Vulkan stays unchanged.
+bool hasRuntimeBoundResourceIndexing(const llvm::Module &M);
+bool isRuntimeBoundResourceIndexCall(const llvm::CallInst &Call);
 
 /// Normalizes traditional, register-bound resource access into the bindless
 /// descriptor-heap form the rest of the CPU pipeline understands. See the

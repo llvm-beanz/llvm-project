@@ -186,6 +186,18 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
     return createStringError(
         inconvertibleErrorCode(),
         "cooperative execution requires a non-reference compute stage");
+  auto *BindingFlag = Mod.getModuleFlag("feme.cpu.unbounded_bindings");
+  auto *BindingsEnabled =
+      mdconst::dyn_extract_or_null<ConstantInt>(BindingFlag);
+  if (BindingFlag &&
+      (!BindingsEnabled || BindingsEnabled->getValue().getActiveBits() > 1))
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid runtime-binding module flag");
+  bool RuntimeBindings = BindingsEnabled && !BindingsEnabled->isZero();
+  if (RuntimeBindings && (Reference || Stage != ShaderStage::Compute))
+    return createStringError(
+        inconvertibleErrorCode(),
+        "runtime bindings require a non-reference compute stage");
   Expected<Function *> Entry = selectEntryPoint(Mod, EntryPoint, Stage);
   if (!Entry)
     return Entry.takeError();
@@ -406,7 +418,7 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
   return std::unique_ptr<CompiledStage>(new CompiledStage(
       std::move(JIT), EntryAddr->toPtr<void *>(), Stage,
       std::move(ResolvedInfo), WaveSize, GroupSize, GroupSharedReqs,
-      SideEffectFlags, std::move(Signature), Cooperative));
+      SideEffectFlags, std::move(Signature), Cooperative, RuntimeBindings));
 }
 
 } // namespace
@@ -431,12 +443,14 @@ CompiledStage::CompiledStage(
     std::unique_ptr<orc::LLJIT> JIT, void *EntryFn, ShaderStage Stage,
     ResourceInfo Info, unsigned WaveSize, std::array<uint32_t, 3> GroupSize,
     GroupSharedRequirements GroupSharedReqs, uint32_t SideEffectFlags,
-    std::vector<uint8_t> Signature, bool SupportsExecutionGuard)
+    std::vector<uint8_t> Signature, bool SupportsExecutionGuard,
+    bool SupportsRuntimeBindings)
     : JIT(std::move(JIT)), EntryFn(EntryFn), Stage(Stage),
       Info(std::move(Info)), WaveSize(WaveSize), GroupSize(GroupSize),
       GroupSharedReqs(GroupSharedReqs), SideEffectFlags(SideEffectFlags),
       Signature(std::move(Signature)),
-      SupportsExecutionGuard(SupportsExecutionGuard) {}
+      SupportsExecutionGuard(SupportsExecutionGuard),
+      SupportsRuntimeBindings(SupportsRuntimeBindings) {}
 
 CompiledStage::~CompiledStage() = default;
 CompiledStage::CompiledStage(CompiledStage &&) noexcept = default;
@@ -469,6 +483,16 @@ Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,
   if (Stage != ShaderStage::Compute)
     return createStringError(inconvertibleErrorCode(),
                              "invokeGroup is only legal for compute stages");
+  auto Ranges = Prepared.getBoundResourceRanges();
+  if (!Ranges.empty() && !SupportsRuntimeBindings)
+    return createStringError(inconvertibleErrorCode(),
+                             "compute stage has no runtime-binding support");
+  if (llvm::any_of(
+          Info.BoundRanges,
+          [](const auto &Range) { return Range.RangeSize == UINT32_MAX; }) &&
+      Ranges.size() != Info.BoundRanges.size())
+    return createStringError(inconvertibleErrorCode(),
+                             "runtime bound range table has the wrong extent");
   if (const auto *Guard = Prepared.getExecutionGuard()) {
     if (!SupportsExecutionGuard)
       return createStringError(inconvertibleErrorCode(),

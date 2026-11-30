@@ -35,6 +35,21 @@
 using namespace llvm;
 using namespace feme::cpu;
 
+bool feme::cpu::hasRuntimeBoundResourceIndexing(const Module &M) {
+  auto *Flag = mdconst::dyn_extract_or_null<ConstantInt>(
+      M.getModuleFlag("feme.cpu.unbounded_bindings"));
+  return Flag && Flag->getValue() == 1;
+}
+
+bool feme::cpu::isRuntimeBoundResourceIndexCall(const CallInst &Call) {
+  const Function *F = Call.getCalledFunction();
+  return F && F->isDeclaration() && F->getName() == "feme.cpu.bound.index" &&
+         Call.getType()->isIntegerTy(32) && Call.arg_size() == 2 &&
+         isa<ConstantInt>(Call.getArgOperand(0)) &&
+         Call.getArgOperand(0)->getType()->isIntegerTy(32) &&
+         Call.getArgOperand(1)->getType()->isIntegerTy(32);
+}
+
 namespace {
 
 /// Which resource family `feme::cpu::ResourceLoweringPass`
@@ -163,14 +178,19 @@ void collectBoundHandles(Module &M, SmallVectorImpl<BoundHandle> &Handles,
                    : Ty->getIntParameter(0) ? BoundResourceNamespace::UAV
                                             : BoundResourceNamespace::SRV};
       uint32_t RangeSize = static_cast<uint32_t>(RangeSizeC->getZExtValue());
+      bool Unbounded = hasRuntimeBoundResourceIndexing(M) &&
+                       (RangeSize == 0 || RangeSize == UINT32_MAX);
+      if (Unbounded)
+        RangeSize = UINT32_MAX;
 
       auto It = Ranges.find(Key);
       if (It == Ranges.end()) {
         Ranges.emplace(
-            Key, RangeEntry{*Kind, RangeSize,
-                            /*Conflicting=*/RangeSize == 0 ||
-                                RangeSize == UINT32_MAX ||
-                                Key.LowerBound > UINT32_MAX - (RangeSize - 1)});
+            Key,
+            RangeEntry{*Kind, RangeSize,
+                       /*Conflicting=*/!Unbounded &&
+                           (RangeSize == 0 || RangeSize == UINT32_MAX ||
+                            Key.LowerBound > UINT32_MAX - (RangeSize - 1))});
       } else if (It->second.Kind != *Kind ||
                  It->second.RangeSize != RangeSize) {
         It->second.Conflicting = true;
@@ -189,20 +209,26 @@ void collectBoundHandles(Module &M, SmallVectorImpl<BoundHandle> &Handles,
 HeapPrefixes assignHeapBases(std::map<RangeKey, RangeEntry> &Ranges) {
   std::array<uint64_t, 3> Totals{};
   for (const auto &[Key, Entry] : Ranges)
-    if (!Entry.Conflicting) {
+    if (!Entry.Conflicting && Entry.RangeSize != UINT32_MAX) {
       auto &Total = Totals[uint32_t(resourceClass(Entry.Kind))];
       if (Total <= std::numeric_limits<uint32_t>::max())
         Total += Entry.RangeSize;
     }
   HeapPrefixes Prefixes{};
+  uint32_t RangeIndex = 0;
   for (auto &[Key, Entry] : Ranges) {
     auto Class = uint32_t(resourceClass(Entry.Kind));
     if (Totals[Class] > std::numeric_limits<uint32_t>::max())
       Entry.Conflicting = true;
     if (Entry.Conflicting)
       continue;
-    Entry.HeapBase = Prefixes[Class];
-    Prefixes[Class] += Entry.RangeSize;
+    if (Entry.RangeSize == UINT32_MAX)
+      Entry.HeapBase = RangeIndex;
+    else {
+      Entry.HeapBase = Prefixes[Class];
+      Prefixes[Class] += Entry.RangeSize;
+    }
+    ++RangeIndex;
   }
   return Prefixes;
 }
@@ -253,8 +279,30 @@ void rewriteBoundHandles(const SmallVectorImpl<BoundHandle> &Handles,
 
     IRBuilder<> Builder(BH.Handle);
     Value *Index = BH.Handle->getArgOperand(3);
-    Value *NewIndex =
-        computeClampedIndex(Builder, Index, Entry.HeapBase, BH.RangeSize);
+    Value *NewIndex;
+    if (Entry.RangeSize == UINT32_MAX) {
+      Type *I32Ty = Builder.getInt32Ty();
+      auto *ResolveTy = FunctionType::get(I32Ty, {I32Ty, I32Ty}, false);
+      if (GlobalValue *Existing =
+              BH.Handle->getModule()->getNamedValue("feme.cpu.bound.index")) {
+        auto *Fn = dyn_cast<Function>(Existing);
+        if (!Fn || Fn->getFunctionType() != ResolveTy || !Fn->isDeclaration()) {
+          BH.Handle->getContext().emitError(
+              "invalid runtime bound index declaration");
+          continue;
+        }
+      }
+      FunctionCallee Resolve = BH.Handle->getModule()->getOrInsertFunction(
+          "feme.cpu.bound.index", I32Ty, I32Ty, I32Ty);
+      auto *ResolveFn = cast<Function>(Resolve.getCallee());
+      ResolveFn->setMemoryEffects(MemoryEffects::none());
+      ResolveFn->addFnAttr(Attribute::NoUnwind);
+      ResolveFn->addFnAttr(Attribute::WillReturn);
+      NewIndex = Builder.CreateCall(Resolve,
+                                    {Builder.getInt32(Entry.HeapBase), Index});
+    } else
+      NewIndex =
+          computeClampedIndex(Builder, Index, Entry.HeapBase, BH.RangeSize);
 
     Function *HeapFn = Intrinsic::getOrInsertDeclaration(
         BH.Handle->getModule(), Intrinsic::dx_resource_handlefromheap,

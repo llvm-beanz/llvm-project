@@ -73,10 +73,7 @@ struct BoundSamplerBinding {
 /// Entries correspond to ResourceInfo::BoundRanges, not host binding order.
 /// An unbounded declaration consumes only its supplied descriptors, after the
 /// finite prefix and dynamic heap; an absent binding has an empty extent.
-struct PreparedBoundResourceRange {
-  uint32_t HeapBase = 0;
-  uint32_t DescriptorCount = 0;
-};
+using PreparedBoundResourceRange = FemeBoundResourceRange;
 
 /// Builds the physical resource heap a compiled stage indexes: \p Info's
 /// reserved prefix, with each `BoundResourceClass::Buffer` range filled from

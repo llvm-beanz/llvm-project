@@ -840,6 +840,42 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Opt-in runtime-backed compute binding indices
+
+Artifact19 consumes two reserved compute slots for the owned physical range
+pointer/count without changing argument byte size or preceding offsets.
+Compute modules explicitly enabling feme.cpu.unbounded_bindings normalize
+zero/UINT32_MAX declarations into reflection-index lookups, not fixed slots.
+SIMDize checks the table pointer/count, each runtime extent and index addition,
+retaining lane-aware consumer chains and existing OOB resource semantics.
+Default CPU/Vulkan admission stays unchanged; CompiledStage rejects malformed
+flags, reference/noncompute opt-ins, missing range tables and conflicting
+reserved marker symbols (including aliases, without an unsafe function cast).
+
+End-to-end CPU tests execute multiple divergent raw-buffer ranges beside finite
+and native-dynamic bindings, plus divergent image/sampler arrays with explicit
+LOD, point/linear filtering, partial waves, rebinding and complete output guards.
+The sampler OOB oracle preserves the existing valid nearest/repeat default,
+not a zero sample from a valid image. Initial implicit compute sampling was
+correctly unsupported; explicit LOD and valid mip layout/count fix the fixture
+without broadening sampling admission. Phase coverage checks reflection IDs
+across all classes while finite-only/default rejection controls remain.
+
+Validation: affected CPU **32/32**, normalization **15/15**, full FeMe **4457**
+passed / **15** skipped / **10** unsupported in187.59 seconds, callbacks
+**65/65** in10.68 seconds and native/reference/coexistence **5129/5129**
+in315.81 seconds. Both broad phases confirm FeMe ICD identity. A preceding
+full repeat exposed a seed325 differential-harness mismatch; the isolated
+test and the full repeat then passed without code changes. This transient
+is recorded, not asserted fixed. Compiled ABI
+assertions compare the previous artifact18 struct's byte size and preceding
+offsets and verify exactly two reserved-slot positions. Profile **v92** retains
+bridge14, the native capacity/tier, stock WARP KMD ABI, Vulkan advertisements
+and product FL null. Native WARP explicitly rejects an enabled source flag until
+live root-heap recording/resolution and bridge preparation are connected.
+Native unbounded execution, fixed binding storage removal and W2 acceptance
+remain open; CTS remains absent.
+
 #### Checked runtime-backed bound-range materialization
 
 CPU host preparation now materializes multiple reflected UINT32_MAX buffer,

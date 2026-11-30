@@ -21,6 +21,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
 
@@ -82,6 +83,69 @@ TEST(BoundResourceNormalizationTest, RewritesFiniteRangeToHandleFromHeap) {
   ASSERT_TRUE(F);
   EXPECT_TRUE(hasHandleFromHeapCall(*F));
   EXPECT_FALSE(M->getFunction("llvm.dx.resource.handlefrombinding"));
+}
+
+TEST(BoundResourceNormalizationTest,
+     RuntimeRangesUseReflectionIndicesNotPrefixes) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main(i32 %idx) {
+      %finite = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding.raw(
+          i32 0, i32 0, i32 2, i32 %idx, ptr null)
+      %image = call target("dx.Texture", <4 x float>, 0, 0, 0, 2)
+        @llvm.dx.resource.handlefrombinding.img(
+          i32 1, i32 1, i32 -1, i32 %idx, ptr null)
+      %sampler = call target("dx.Sampler", 0)
+        @llvm.dx.resource.handlefrombinding.samp(
+          i32 2, i32 2, i32 -1, i32 %idx, ptr null)
+      %buffer = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding.raw(
+          i32 3, i32 3, i32 0, i32 %idx, ptr null)
+      %dynamic = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32 0)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefrombinding.raw(i32, i32, i32, i32, ptr)
+    declare target("dx.Texture", <4 x float>, 0, 0, 0, 2)
+      @llvm.dx.resource.handlefrombinding.img(i32, i32, i32, i32, ptr)
+    declare target("dx.Sampler", 0)
+      @llvm.dx.resource.handlefrombinding.samp(i32, i32, i32, i32, ptr)
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefromheap(i32)
+  )");
+  ASSERT_TRUE(M);
+  M->addModuleFlag(Module::Warning, "feme.cpu.unbounded_bindings", 1);
+  runPass(*M);
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  auto *MD = M->getNamedMetadata("feme.cpu.bound_resources.v2");
+  ASSERT_TRUE(MD);
+  ASSERT_EQ(MD->getNumOperands(), 1u);
+  auto *Entry = MD->getOperand(0);
+  ASSERT_EQ(Entry->getNumOperands(), 28u);
+  EXPECT_EQ(mdconst::extract<ConstantInt>(Entry->getOperand(1))->getZExtValue(),
+            2u);
+  EXPECT_EQ(mdconst::extract<ConstantInt>(Entry->getOperand(2))->getZExtValue(),
+            0u);
+  EXPECT_EQ(mdconst::extract<ConstantInt>(Entry->getOperand(3))->getZExtValue(),
+            0u);
+  unsigned Resolvers = 0;
+  for (Instruction &I : instructions(*M->getFunction("main")))
+    if (auto *Call = dyn_cast<CallInst>(&I);
+        Call && isRuntimeBoundResourceIndexCall(*Call)) {
+      uint32_t ID = cast<ConstantInt>(Call->getArgOperand(0))->getZExtValue();
+      EXPECT_GE(ID, 1u);
+      EXPECT_LE(ID, 3u);
+      EXPECT_EQ(mdconst::extract<ConstantInt>(Entry->getOperand(4 + ID * 6 + 2))
+                    ->getZExtValue(),
+                UINT32_MAX);
+      EXPECT_EQ(mdconst::extract<ConstantInt>(Entry->getOperand(4 + ID * 6 + 3))
+                    ->getZExtValue(),
+                ID);
+      ++Resolvers;
+    }
+  EXPECT_EQ(Resolvers, 3u);
 }
 
 TEST(BoundResourceNormalizationTest, RecordsBoundResourceMetadata) {

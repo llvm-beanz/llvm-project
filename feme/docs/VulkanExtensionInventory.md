@@ -1,5 +1,13 @@
 # Vulkan `KHR`/`EXT` extension inventory
 
+Artifact19 opt-in CPU runtime bound-index lookup preserves default CPU/Vulkan
+admission, extension advertisements and argument byte size/preceding offsets.
+Divergent buffer/image/sampler arrays, OOB isolation, partial waves and rebinding
+pass CPU32/32 and phase15/15. Full FeMe4457 (15 skipped, 10 unsupported),
+callbacks65/65 and native/reference/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. v92 retains bridge14, WARP KMD, binding capacity/tier and
+product FL null. Native preparation/execution and W2 remain open; CTS absent.
+
 Checked CPU preparation of runtime-sized bound ranges preserves finite/dynamic
 indices and extension advertisements; unbounded shader execution is not enabled.
 Focused29/29, full FeMe4453 (15 skipped, 10 unsupported), callbacks65/65 and

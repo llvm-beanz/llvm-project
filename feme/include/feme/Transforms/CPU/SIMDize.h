@@ -70,6 +70,8 @@ struct WaveBodyEnv {
   llvm::Value *GroupShared = nullptr;
   /// Optional cooperative-execution guard appended after wave lowering.
   llvm::Value *ExecutionGuard = nullptr;
+  llvm::Value *BoundRanges = nullptr;
+  llvm::Value *BoundRangeCount = nullptr;
 };
 
 /// Recovers \p F's `WaveBodyEnv`, i.e. the parameters `SIMDizePass` appended
