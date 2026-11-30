@@ -140694,3 +140694,40 @@ Resource-free/nonterminating workgroup preemption remains unsupported, CTS is
 absent, and the isolated stock maximum-stride ARM64 reference JIT crash is not
 fixed. No reference implementation copying, system driver/DLL/registry/signing
 changes, push or conformance closure occurred.
+
+# W2 removed-device resource operation rejection
+
+After callback removal became device-wide, valid resource creation and
+residency could still return success or issue new KMD work. Added entry checks
+for committed/heap creation, placed aliases and make-resident/evict, returning
+the first retained cause before private-output construction, alias publication
+or paging callbacks. CPU-only metadata does not publish successful paging
+outputs after removal. Destruction and failed-cleanup retry stay available.
+These checks do not serialize or preempt operations already in flight.
+
+Existing owned fixtures cover all four removal causes, unchanged creation
+sentinels, paging fence/wait-mask preservation, exact callback counts, no alias
+publication, CPU-only metadata, every unchanged backing byte and balanced
+release. The earlier wake-error fixture now uses a separate fresh device
+rather than resetting retained removal. Later creation returns the original
+cause without invoking another allocation callback.
+
+Compiler12/12 passed in47.13s, callbacks65/65 in10.85s, full FeMe4443 with15
+skipped/10 unsupported in215.87s, and native/coexistence5129/5129 in358.40s.
+Both broad phases confirmed the FeMe Vulkan ICD. Profile89 audits5093 unique
+registered OS gates,21 existing source fixtures and5129 registrations, with
+the existing placement/residency callback gates. Bridge13/artifact17, WARP
+KMD ABI, product FL null and Vulkan behavior/advertisements remain unchanged.
+Implementation commit a605b3dada8f; verify exact final source provenance,
+matching compiler DLL hashes and affected controls after this notes commit.
+
+W2 remains open. Next investigate cooperative cancellation inside resource-free
+loops without unsafe OS thread termination: EntryWrapper generates wave/region
+loops rather than a runtime fiber scheduler, so cancellation must propagate
+through wave-body parameters and stop the whole group before later barrier
+regions. Do not merely return from one wave or change the unmodified KMD ABI.
+Genuine runtime-backed unbounded roots, remaining format/sampling/atomic/query/
+queue and full residency/shared/reserved/DRED acceptance also remain open.
+CTS is absent and the stock maximum-stride ARM64 JIT parity defect remains
+isolated, not fixed. No reference implementation copying, system driver/DLL/
+registry/signing changes, push or conformance closure occurred.
