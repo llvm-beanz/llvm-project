@@ -277,7 +277,7 @@ struct ResourceInfo {
 /// Version 17 extends executed-access guards to image descriptors.
 /// Version 18 adds optional cooperative compute execution.
 /// Version 19 adds opt-in runtime bound-range lookup to compute arguments.
-constexpr uint32_t ArtifactAbiVersion = 19;
+constexpr uint32_t ArtifactAbiVersion = 20;
 
 /// Bits of `StageArtifactInfo::Flags`, mirrored in the serialized byte
 /// layout.

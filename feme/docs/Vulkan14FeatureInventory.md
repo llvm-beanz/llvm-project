@@ -1,5 +1,14 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Profile96/artifact20 adds optional executed-descriptor validation only to
+cooperative compute. Inactive/OOB/dormant slots do not poll; uniform consumers,
+unmasked metadata and first-failure guards pass. Full FeMe4462 (15 skipped,
+10 unsupported), callbacks65/65 and native/reference/coexistence5129/5129
+pass with confirmed FeMe ICD. Default Vulkan behavior and core/limit
+advertisements, bridge16 PODs, dispatch bytes and WARP KMD ABI are unchanged.
+Binding tier1/product FL null remain; owned unbounded/higher-tier acceptance
+and W2 stay open, CTS absent.
+
 Profile95 count-sized native root/list ranges remove the combined64-row budget
 without changing bridge16/artifact19, WARP KMD or core/limit advertisements.
 Root parameter/DWORD limits remain. Retained84-range/901-binding dispatch and

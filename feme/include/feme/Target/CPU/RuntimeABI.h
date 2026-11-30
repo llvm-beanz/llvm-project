@@ -1761,11 +1761,19 @@ struct FemeGeometryArgs {
 /// Borrowed cooperative compute-execution validation. A failed validation
 /// must be retained by RecordFailure so subsequent polls keep failing.
 /// Only compute modules enabling feme.cpu.cooperative_execution consume it.
-/// Both callbacks must be valid and must not unwind through compiled code.
+/// The two required callbacks must be valid; no callback may unwind through
+/// compiled code.
 struct FemeExecutionGuard {
   int32_t (*Validate)(void *Context);
   void (*RecordFailure)(void *Context, int32_t Result);
   void *Context;
+  /// Optional validation of an executed in-heap descriptor, before resource
+  /// metadata/data access. Class 0/1/2 selects buffer/image/sampler; Index is
+  /// physical, after bound-range resolution. Inactive/OOB indices do not poll.
+  /// Failures are recorded and suppress the operation, not silently accepted.
+  /// Like Validate, this callback must keep failing after a recorded failure.
+  int32_t (*ValidateDescriptor)(void *Context, uint32_t Class,
+                                uint32_t Index) = nullptr;
 };
 
 /// One reflected bound range's actual class-specific physical heap extent.

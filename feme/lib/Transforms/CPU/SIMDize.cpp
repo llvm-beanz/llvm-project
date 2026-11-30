@@ -888,6 +888,16 @@ class FunctionWidener {
   SmallVector<Instruction *, 16> ToErase;
   Function *BoundIndexResolver = nullptr;
   void widenRuntimeBoundIndexCall(CallInst &Call, IRBuilder<> &Builder);
+  Function *DescriptorValidator = nullptr;
+  bool validatesDescriptors() const {
+    auto *F = NewF ? NewF : OldF;
+    auto *Flag = mdconst::dyn_extract_or_null<ConstantInt>(
+        F->getParent()->getModuleFlag("feme.cpu.cooperative_execution"));
+    return Flag && Flag->isOne() &&
+           feme::getShaderStage(*F) == feme::ShaderStage::Compute;
+  }
+  Value *validateDescriptor(Value *Index, Value *Count, unsigned Class,
+                            Value *Mask, IRBuilder<> &Builder);
 
   /// (Roadmap L84) Every plain (non-groupshared) local variable's `alloca`
   /// reached, directly or through a `getelementptr` chain, by at least one
@@ -2016,7 +2026,9 @@ void FunctionWidener::computeForcedDivergentValues() {
   SmallVector<Value *, 16> Worklist;
   for (Instruction &I : instructions(*OldF)) {
     if (auto *Call = dyn_cast<CallInst>(&I);
-        Call && isRuntimeBoundResourceIndexCall(*Call)) {
+        Call && (isRuntimeBoundResourceIndexCall(*Call) ||
+                 (validatesDescriptors() &&
+                  (matchResourceCall(*Call) || matchImageCall(*Call))))) {
       // Resolution produces lane vectors even for uniform source indices.
       ForcedDivergentValues.insert(Call);
       Worklist.push_back(Call);
@@ -2060,6 +2072,9 @@ Function *FunctionWidener::buildWidenedFunction() {
   bool RuntimeBindings = hasRuntimeBoundResourceIndexing(*OldF->getParent());
   if (RuntimeBindings)
     ParamTypes.append({PtrTy, I32Ty});
+  bool DescriptorValidation = validatesDescriptors();
+  if (DescriptorValidation)
+    ParamTypes.push_back(PtrTy);
 
   FunctionType *NewTy = FunctionType::get(OldF->getReturnType(), ParamTypes,
                                           OldF->getFunctionType()->isVarArg());
@@ -2067,8 +2082,15 @@ Function *FunctionWidener::buildWidenedFunction() {
       Function::Create(NewTy, OldF->getLinkage(), OldF->getAddressSpace(), "",
                        OldF->getParent());
   F->copyAttributesFrom(OldF);
-  if (RuntimeBindings)
+  if (RuntimeBindings || DescriptorValidation)
     F->setMemoryEffects(MemoryEffects::unknown());
+  if (DescriptorValidation) {
+    for (auto Attr :
+         {Attribute::NoReturn, Attribute::NoCallback, Attribute::NoFree,
+          Attribute::NoSync, Attribute::NoRecurse, Attribute::WillReturn,
+          Attribute::Speculatable})
+      F->removeFnAttr(Attr);
+  }
   F->setComdat(OldF->getComdat());
   SmallVector<std::pair<unsigned, MDNode *>, 4> MDs;
   OldF->getAllMetadata(MDs);
@@ -2107,6 +2129,10 @@ Function *FunctionWidener::buildWidenedFunction() {
     Env.BoundRanges->setName("wave_bound_ranges");
     Env.BoundRangeCount = &*ArgIt++;
     Env.BoundRangeCount->setName("wave_bound_range_count");
+  }
+  if (DescriptorValidation) {
+    Env.ExecutionGuard = &*ArgIt++;
+    Env.ExecutionGuard->setName("wave_execution_guard");
   }
 
   F->takeName(OldF);
@@ -3136,6 +3162,61 @@ void FunctionWidener::replaceNumSubgroupsCall(CallInst &CI) {
   ToErase.push_back(&CI);
 }
 
+Value *FunctionWidener::validateDescriptor(Value *Index, Value *Count,
+                                           unsigned Class, Value *Mask,
+                                           IRBuilder<> &Builder) {
+  if (!validatesDescriptors())
+    return Mask;
+  if (!DescriptorValidator) {
+    auto *PtrTy = Builder.getPtrTy();
+    auto *I32Ty = Builder.getInt32Ty();
+    auto *Ty = FunctionType::get(
+        Builder.getInt1Ty(), {PtrTy, I32Ty, I32Ty, I32Ty, Builder.getInt1Ty()},
+        false);
+    DescriptorValidator = Function::Create(
+        Ty, GlobalValue::InternalLinkage, "feme.cpu.descriptor.validate",
+        Builder.GetInsertBlock()->getModule());
+    DescriptorValidator->addFnAttr(Attribute::NoUnwind);
+    auto *Entry = BasicBlock::Create(Ctx, "entry", DescriptorValidator);
+    auto *Check = BasicBlock::Create(Ctx, "check", DescriptorValidator);
+    auto *Invoke = BasicBlock::Create(Ctx, "invoke", DescriptorValidator);
+    auto *Failure = BasicBlock::Create(Ctx, "failure", DescriptorValidator);
+    auto *Done = BasicBlock::Create(Ctx, "done", DescriptorValidator);
+    Value *Guard = DescriptorValidator->getArg(0);
+    Value *HeapIndex = DescriptorValidator->getArg(1);
+    Value *HeapCount = DescriptorValidator->getArg(2);
+    Value *HeapClass = DescriptorValidator->getArg(3);
+    Value *Active = DescriptorValidator->getArg(4);
+    IRBuilder<> B(Entry);
+    B.CreateCondBr(
+        B.CreateOr(B.CreateIsNull(Guard),
+                   B.CreateOr(B.CreateNot(Active),
+                              B.CreateICmpUGE(HeapIndex, HeapCount))),
+        Done, Check);
+    B.SetInsertPoint(Check);
+    auto *GuardTy = StructType::get(Ctx, {PtrTy, PtrTy, PtrTy, PtrTy});
+    Value *Validate = B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 3));
+    B.CreateCondBr(B.CreateIsNull(Validate), Done, Invoke);
+    B.SetInsertPoint(Invoke);
+    Value *Context = B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 2));
+    auto *ValidateTy = FunctionType::get(I32Ty, {PtrTy, I32Ty, I32Ty}, false);
+    Value *Status =
+        B.CreateCall(ValidateTy, Validate, {Context, HeapClass, HeapIndex});
+    B.CreateCondBr(B.CreateICmpEQ(Status, B.getInt32(0)), Done, Failure);
+    B.SetInsertPoint(Failure);
+    Value *Record = B.CreateLoad(PtrTy, B.CreateStructGEP(GuardTy, Guard, 1));
+    auto *RecordTy = FunctionType::get(B.getVoidTy(), {PtrTy, I32Ty}, false);
+    B.CreateCall(RecordTy, Record, {Context, Status});
+    B.CreateRet(B.getFalse());
+    B.SetInsertPoint(Done);
+    B.CreateRet(Active);
+  }
+  return Builder.CreateCall(
+      DescriptorValidator,
+      {Env.ExecutionGuard, Index, Count, Builder.getInt32(Class), Mask},
+      "descriptor.active");
+}
+
 void FunctionWidener::widenResourceCall(CallInst &CI,
                                         const MatchedResourceCall &Matched,
                                         IRBuilder<> &Builder) {
@@ -3183,7 +3264,7 @@ void FunctionWidener::widenResourceCall(CallInst &CI,
   // uniform by every operand's own value, was otherwise executed exactly
   // once for the whole wave instead of once per lane, undercounting the
   // final counter value by a factor of the active lane count).
-  if (!AnyDivergent && !isAtomic(Matched.Kind))
+  if (!AnyDivergent && !isAtomic(Matched.Kind) && !validatesDescriptors())
     return; // Every operand is uniform and this call isn't atomic: leave
              // the scalar call as-is.
 
@@ -3250,6 +3331,11 @@ void FunctionWidener::widenResourceCall(CallInst &CI,
         LaneMaskBase, Builder.getInt32(Lane), "lane.mask");
     Value *LaneDescriptorIndex = Builder.CreateExtractElement(
         WideDescriptorIndex, Builder.getInt32(Lane), "lane.desc");
+    LaneMask = validateDescriptor(LaneDescriptorIndex, CI.getArgOperand(1), 0,
+                                  LaneMask, Builder);
+    if (validatesDescriptors())
+      LaneDescriptorIndex = Builder.CreateSelect(LaneMask, LaneDescriptorIndex,
+                                                 Builder.getInt32(UINT32_MAX));
     SmallVector<Value *, 6> CallArgs;
     CallArgs.push_back(CI.getArgOperand(0)); // ResourceHeap
     CallArgs.push_back(CI.getArgOperand(1)); // ResourceHeapCount
@@ -3382,7 +3468,7 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   // uniform by every operand's own value, was otherwise executed exactly
   // once for the whole wave instead of once per lane, undercounting by a
   // factor of the active lane count.
-  if (!AnyDivergent && !Matched.AtomicValue)
+  if (!AnyDivergent && !Matched.AtomicValue && !validatesDescriptors())
     return; // A uniform sample/store: leave the scalar call as-is.
 
   SmallVector<Value *, 12> WideArgs(MaskIdx, nullptr);
@@ -3405,7 +3491,7 @@ void FunctionWidener::widenImageCall(CallInst &CI,
   Value *LaneMaskBase = (Matched.Texel || Matched.AtomicValue)
                            ? Env.SideEffectMask
                            : Env.EntryMask;
-  if (HasMask && !isa<Constant>(Matched.Mask))
+  if (HasMask && Matched.Mask != Builder.getTrue())
     LaneMaskBase = Builder.CreateAnd(
         LaneMaskBase, getWidened(Matched.Mask, Builder), "image.mask");
 
@@ -3425,6 +3511,7 @@ void FunctionWidener::widenImageCall(CallInst &CI,
 
   for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
     SmallVector<Value *, 12> CallArgs;
+    unsigned ImageIndexArg = Matched.SamplerIndex ? 4 : 2;
     for (unsigned I = 0; I != MaskIdx; ++I) {
       if (static_cast<int>(I) == TexelArgIdx) {
         if (!TexelDivergent) {
@@ -3451,9 +3538,25 @@ void FunctionWidener::widenImageCall(CallInst &CI,
                                            "lane.image.arg")
                                      : CI.getArgOperand(I));
     }
+    Value *LaneMask = Builder.CreateExtractElement(
+        LaneMaskBase, Builder.getInt32(Lane), "lane.mask");
+    assert(CI.getArgOperand(ImageIndexArg) == Matched.ImageIndex &&
+           "matched image call must have a canonical index operand");
+    LaneMask =
+        validateDescriptor(CallArgs[ImageIndexArg], Matched.Env.ImageHeapCount,
+                           1, LaneMask, Builder);
+    if (Matched.SamplerIndex && validatesDescriptors()) {
+      LaneMask = Builder.CreateAnd(
+          LaneMask, Builder.CreateICmpULT(CallArgs[ImageIndexArg],
+                                          Matched.Env.ImageHeapCount));
+      LaneMask = validateDescriptor(CallArgs[5], Matched.Env.SamplerHeapCount,
+                                    2, LaneMask, Builder);
+    }
     if (HasMask)
-      CallArgs.push_back(Builder.CreateExtractElement(
-          LaneMaskBase, Builder.getInt32(Lane), "lane.mask"));
+      CallArgs.push_back(LaneMask);
+    if (validatesDescriptors())
+      CallArgs[ImageIndexArg] = Builder.CreateSelect(
+          LaneMask, CallArgs[ImageIndexArg], Builder.getInt32(UINT32_MAX));
 
     Value *LaneResult = Builder.CreateCall(Callee, CallArgs);
     if (ResultIsVoid)

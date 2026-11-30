@@ -201,12 +201,30 @@ Function *executionContinueFunction(Module &M) {
 }
 
 Function *appendExecutionGuard(Function &Old) {
-  SmallVector<Type *, 16> Types(Old.getFunctionType()->params());
-  Types.push_back(PointerType::get(Old.getContext(), 0));
-  auto *F = Function::Create(
-      FunctionType::get(Old.getReturnType(), Types, false), Old.getLinkage(),
-      Old.getAddressSpace(), "", Old.getParent());
-  F->copyAttributesFrom(&Old);
+  auto Env = getWaveBodyEnv(Old);
+  Function *F = &Old;
+  if (!Env || !Env->ExecutionGuard) {
+    SmallVector<Type *, 16> Types(Old.getFunctionType()->params());
+    Types.push_back(PointerType::get(Old.getContext(), 0));
+    F = Function::Create(FunctionType::get(Old.getReturnType(), Types, false),
+                         Old.getLinkage(), Old.getAddressSpace(), "",
+                         Old.getParent());
+    F->copyAttributesFrom(&Old);
+    F->setComdat(Old.getComdat());
+    SmallVector<std::pair<unsigned, MDNode *>, 4> Metadata;
+    Old.getAllMetadata(Metadata);
+    for (auto [Kind, Node] : Metadata)
+      F->setMetadata(Kind, Node);
+    F->splice(F->begin(), &Old);
+    for (auto [Before, After] : zip(Old.args(), F->args())) {
+      After.takeName(&Before);
+      Before.replaceAllUsesWith(&After);
+    }
+    F->getArg(F->arg_size() - 1)->setName("wave_execution_guard");
+    F->takeName(&Old);
+    Old.replaceAllUsesWith(F);
+    Old.eraseFromParent();
+  }
   F->removeFnAttr(Attribute::NoReturn);
   F->removeFnAttr(Attribute::NoCallback);
   F->removeFnAttr(Attribute::NoFree);
@@ -215,20 +233,6 @@ Function *appendExecutionGuard(Function &Old) {
   F->removeFnAttr(Attribute::WillReturn);
   F->removeFnAttr(Attribute::Speculatable);
   F->setMemoryEffects(MemoryEffects::unknown());
-  F->setComdat(Old.getComdat());
-  SmallVector<std::pair<unsigned, MDNode *>, 4> Metadata;
-  Old.getAllMetadata(Metadata);
-  for (auto [Kind, Node] : Metadata)
-    F->setMetadata(Kind, Node);
-  F->splice(F->begin(), &Old);
-  for (auto [Before, After] : zip(Old.args(), F->args())) {
-    After.takeName(&Before);
-    Before.replaceAllUsesWith(&After);
-  }
-  F->getArg(F->arg_size() - 1)->setName("wave_execution_guard");
-  F->takeName(&Old);
-  Old.replaceAllUsesWith(F);
-  Old.eraseFromParent();
   return F;
 }
 

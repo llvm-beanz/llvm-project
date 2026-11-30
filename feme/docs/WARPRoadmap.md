@@ -280,6 +280,18 @@ Protocol counts, the existing64KiB serialized-root guard and available memory
 still bound preparation; no higher public binding tier is inferred.
 Full root/volatility acceptance and owned unbounded execution remain open.
 
+Artifact20 adds optional accessed-descriptor validation to cooperative compute
+guards. Actual buffer/image/sampler operations, including uniform consumers and
+unmasked metadata, validate class/physical indices after runtime lookup.
+Dormant handles, inactive/OOB indices and samplers beside OOB images do not poll.
+Recorded first failures suppress descriptor/data reads; null callbacks and
+default OOB samplers retain behavior. Partial-wave CPU fixtures prove the
+compiler prerequisite, not native live heap acceptance. Remaining: connect
+native slot validity/type to execution-time classification, derive owned
+extents and prove volatility/lifetime and higher-tier public admission.
+Bridge16 PODs, dispatch bytes, stock WARP KMD, Vulkan advertisements, binding
+tier1 and product FL null remain unchanged; W2 stays open.
+
 The shared typed-buffer runtime and Windows bridge 10 execute descriptor-backed
 typed SRV component mappings (artifact ABI 15), including post-record updates,
 nulls and held execution. Sixteen additional narrow SRV formats reuse existing

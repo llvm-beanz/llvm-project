@@ -2313,10 +2313,26 @@ extent, with checked addition and UINT32_MAX for OOB indices. Consumer chains
 remain lane-aware even for uniform source indices. Null/OOB buffer/image and
 default-nearest OOB sampler behavior remain the existing runtime semantics.
 CompiledStage rejects malformed flags, reference/noncompute opt-ins and missing
-range tables. Native WARP does not enable this flag and explicitly rejects an
-enabled source flag until its root-heap recording/resolution and bridge
-preparation are connected. Default CPU/Vulkan admission and advertisements
-remain unchanged.
+range tables. Native bridge16 enables it for unbounded compute declarations
+with explicit borrowed dense extents; owned live root-heap execution remains
+unsupported. Default CPU/Vulkan admission and advertisements remain unchanged.
+
+Artifact20 appends optional `ValidateDescriptor(Context, Class, Index)` to
+`FemeExecutionGuard`, without changing compute argument byte size or offsets.
+Only cooperative compute consumes the callback. Class0/1/2 denotes the physical
+buffer/image/sampler heap after bound-range resolution. SIMDize supplies the
+guard argument before lowering operations; EntryWrapper reuses it for polling.
+Every active in-heap operation validates before descriptor metadata or data
+reads, including otherwise uniform operations and unmasked image queries.
+Dormant handles, inactive lanes and OOB indices do not validate; an OOB image
+also cannot trigger sampler validation. OOB samplers retain their valid runtime
+default. Null optional callbacks preserve existing behavior. Validation failure
+calls the required recorder and substitutes an OOB index/false operation mask,
+preventing descriptor/data reads. Both validation callbacks must keep reporting
+the retained first error. CompiledStage's cooperative invocation still returns
+normally; its frontend must propagate the recorded failure. Default CPU/Vulkan
+modules do not acquire descriptor-validation hooks. Older artifacts and hosts
+embedding live execution guards must be rebuilt.
 
 Artifact ABI16 adds the optional buffer/counter access guard and changes
 descriptor stride; older artifacts and embedding hosts must be rebuilt.

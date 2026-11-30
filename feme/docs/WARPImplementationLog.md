@@ -840,6 +840,39 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Executed-descriptor validation compiler prerequisite
+
+Artifact20 appends an optional class/physical-index callback to the cooperative
+compute guard. SIMDize threads its argument before widening actual operations;
+EntryWrapper reuses it instead of appending a second argument. Callback effects
+remove incompatible function attributes and keep uniform consumer chains
+lane-aware. Validation occurs after runtime bound lookup, per active in-heap
+buffer/image/sampler operation, including unmasked metadata. Dormant handles,
+inactive/OOB indices and samplers beside OOB images do not poll.
+Failure records the first error and substitutes an OOB index/false mask before
+descriptor/data reads; null callbacks and valid OOB sampler defaults preserve
+behavior. Dispatch bytes, bridge16 PODs and stock WARP KMD ABI are unchanged.
+
+CPU fixtures cover callback-dependent uniform results, partial waves, dormant
+mixed runtime slots, active buffer/image/sampler rejection, query-level/sample
+metadata and complete output guards. Three new compiled-stage cases plus
+extended image/sampler coverage pass with the existing CPU controls: **35/35**.
+The new SIMDize/EntryWrapper phase fixture passes both pipelines. Initial
+development exposed a missing guard argument at SIMD lowering; early threading
+and wrapper reuse resolve the crash. The metadata fixture also explicitly
+provides a non-null data identity, matching existing query semantics without
+reading the pointed-to data.
+
+Full assertions-enabled FeMe **4462** passed / **15** skipped / **10** unsupported
+in217.07 seconds, callbacks **65/65** in11.92 seconds and full native/reference/
+coexistence **5129/5129** in348.45 seconds pass. Both broad phases confirm FeMe
+ICD identity. Profile96 audits5093 unique registered OS gates and required
+placement/residency callbacks. Changed-line LLVM formatting passes.
+Owned native slot classification, live unbounded extents, volatility and
+higher-tier public admission remain open. This is a compiler prerequisite,
+not W2 closure; binding tier1, Vulkan advertisements, product FL null and
+CTS status remain unchanged.
+
 #### Count-sized native root table ranges
 
 Native validation, public serialization conversion, owned root storage and

@@ -34,6 +34,7 @@
 #include "gtest/gtest.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -120,6 +121,255 @@ struct CooperativePolicy {
     }
   }
 };
+
+struct DescriptorPolicy : CooperativePolicy {
+  std::array<std::array<unsigned, 8>, 3> Accesses{};
+  uint32_t RejectClass = UINT32_MAX;
+  uint32_t RejectIndex = UINT32_MAX;
+  int32_t *UniformSource = nullptr;
+
+  static int32_t validateDescriptor(void *Context, uint32_t Class,
+                                    uint32_t Index) {
+    auto &Policy = *static_cast<DescriptorPolicy *>(Context);
+    assert(Class < Policy.Accesses.size() &&
+           Index < Policy.Accesses[Class].size());
+    ++Policy.Accesses[Class][Index];
+    if (Policy.Failure)
+      return Policy.Failure;
+    if (Class == Policy.RejectClass && Index == Policy.RejectIndex)
+      return -11;
+    if (Policy.UniformSource && Class == 0 && Index == 0)
+      ++*Policy.UniformSource;
+    return 0;
+  }
+};
+
+TEST(CompiledStageTest, CooperativeExecutionValidatesUniformDescriptorResults) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32 0)
+      %out = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32 1)
+      %load = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0) %h, i32 0, i32 4)
+      %value = extractvalue {i32, i1} %load, 0
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %offset = mul i32 %tid, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0) %out,
+        i32 %offset, i32 poison, i32 %value)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, true, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Source = 0, Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeDescriptor Descriptors[2]{};
+  for (auto &D : Descriptors) {
+    D.Kind = uint32_t(ResourceKind::Raw);
+    D.Flags = FEME_DESCRIPTOR_UAV;
+  }
+  Descriptors[0].Data = &Source;
+  Descriptors[0].SizeInBytes = 4;
+  Descriptors[1].Data = Output + 1;
+  Descriptors[1].SizeInBytes = 20;
+  DescriptorPolicy Policy;
+  Policy.UniformSource = &Source;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy,
+                           DescriptorPolicy::validateDescriptor};
+  DispatchResources Resources;
+  Resources.ResourceHeap = Descriptors;
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 1, 2, 3, 4, 5, -99}));
+  EXPECT_EQ(Policy.Accesses[0][0], 5u);
+  EXPECT_EQ(Policy.Accesses[0][1], 5u);
+  EXPECT_EQ(Policy.Recorded, 0u);
+
+  Guard.ValidateDescriptor = nullptr;
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 5, 5, 5, 5, 5, -99}));
+}
+
+TEST(CompiledStageTest, CooperativeExecutionValidatesOnlyExecutedRuntimeSlots) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefrombinding(
+          i32 0, i32 3, i32 -1, i32 %tid, ptr null)
+      %out = call target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32 0)
+      %bit = and i32 %tid, 1
+      %even = icmp eq i32 %bit, 0
+      br i1 %even, label %read, label %merge
+    read:
+      %load = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0) %h, i32 0, i32 4)
+      %value = extractvalue {i32, i1} %load, 0
+      br label %merge
+    merge:
+      %result = phi i32 [ %value, %read ], [ 100, %0 ]
+      %offset = mul i32 %tid, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0) %out,
+        i32 %offset, i32 poison, i32 %result)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+    declare target("dx.RawBuffer", i8, 1, 0)
+      @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+      target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, true, IR, true);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Source[] = {7, 8, 9};
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeDescriptor Inputs[3]{}, Out{};
+  for (unsigned I = 0; I != 3; ++I) {
+    Inputs[I].Data = &Source[I];
+    Inputs[I].SizeInBytes = 4;
+    Inputs[I].Kind = uint32_t(ResourceKind::Raw);
+    Inputs[I].Flags = FEME_DESCRIPTOR_UAV;
+  }
+  Inputs[1].Data = reinterpret_cast<void *>(uintptr_t{1});
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 20;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  const BoundResourceBinding Binding{0, 3, Inputs, BoundResourceNamespace::UAV};
+  DescriptorPolicy Policy;
+  Policy.RejectClass = 0;
+  Policy.RejectIndex = 2;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy,
+                           DescriptorPolicy::validateDescriptor};
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef(&Out, 1);
+  Resources.BoundResources = ArrayRef(&Binding, 1);
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 7, 100, 9, 100, 0, -99}));
+  EXPECT_EQ(Policy.Accesses[0][0], 5u);
+  EXPECT_EQ(Policy.Accesses[0][1], 1u);
+  EXPECT_EQ(Policy.Accesses[0][2], 0u);
+  EXPECT_EQ(Policy.Accesses[0][3], 1u);
+  EXPECT_EQ(Policy.Recorded, 0u);
+
+  Policy = DescriptorPolicy{};
+  Policy.RejectClass = 0;
+  Policy.RejectIndex = 3;
+  Inputs[2].Data = reinterpret_cast<void *>(uintptr_t{1});
+  std::fill(Output + 1, Output + 6, -1);
+  Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                             Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<int32_t>({-99, -1, -1, -1, -1, -1, -99}));
+  EXPECT_EQ(Policy.Failure, -11);
+  EXPECT_EQ(Policy.Recorded, 1u);
+  EXPECT_EQ(Policy.Accesses[0][2], 0u);
+}
+
+TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %levels = call i32 @feme.cpu.image.querylevels.i32(
+        ptr %image_heap, i32 %image_heap_count, i32 %tid)
+      %samples = call i32 @feme.cpu.image.querysamples.i32(
+        ptr %image_heap, i32 %image_heap_count, i32 %tid)
+      %result = add i32 %levels, %samples
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %result, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.image.querylevels.i32(ptr, i32, i32)
+    declare i32 @feme.cpu.image.querysamples.i32(ptr, i32, i32)
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, true, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeDescriptor Out{};
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 20;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  FemeImageDescriptor Images[2]{};
+  for (unsigned I = 0; I != 2; ++I) {
+    Images[I].Data = reinterpret_cast<void *>(uintptr_t{1});
+    Images[I].Dimension = uint32_t(ImageDimension::Texture2D);
+    Images[I].Format = uint32_t(ResourceFormat::R32_FLOAT);
+    Images[I].MipLevels = 3 + 2 * I;
+    Images[I].SampleCount = 4 + 4 * I;
+    Images[I].Flags = FEME_IMAGE_SAMPLED;
+  }
+  DescriptorPolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy,
+                           DescriptorPolicy::validateDescriptor};
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef(&Out, 1);
+  Resources.ImageHeap = Images;
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {1, 1, 1});
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 7, 13, 0, 0, 0, -99}));
+  EXPECT_EQ(Policy.Accesses[1][0], 2u);
+  EXPECT_EQ(Policy.Accesses[1][1], 2u);
+  EXPECT_EQ(Policy.Accesses[0][0], 5u);
+  Policy = DescriptorPolicy{};
+  Policy.RejectClass = 1;
+  Policy.RejectIndex = 0;
+  std::fill(Output + 1, Output + 6, -1);
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<int32_t>({-99, -1, -1, -1, -1, -1, -99}));
+  EXPECT_EQ(Policy.Failure, -11);
+  EXPECT_EQ(Policy.Recorded, 1u);
+}
 
 TEST(CompiledStageTest,
      RuntimeBindingsResolveMultipleRangesAndPreserveDynamic) {
@@ -313,6 +563,39 @@ TEST(CompiledStageTest, RuntimeBindingsResolveImageAndSamplerExtents) {
                     Succeeded());
   // Out-of-range samplers retain the runtime's default nearest filtering.
   EXPECT_EQ(ArrayRef(Output), ArrayRef<float>({-99, 9, 30, 0, 0, 0, -99}));
+
+  auto GuardedStage = compile(Ctx, 4, true, IR, true);
+  ASSERT_THAT_EXPECTED(GuardedStage, Succeeded());
+  DescriptorPolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy,
+                           DescriptorPolicy::validateDescriptor};
+  Resources.ExecutionGuard = &Guard;
+  auto Guarded = PreparedDispatch::createChecked(
+      (*GuardedStage)->getResourceInfo(), Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Guarded, Succeeded());
+  ASSERT_THAT_ERROR((*GuardedStage)->invokeGroup(*Guarded, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<float>({-99, 9, 30, 0, 0, 0, -99}));
+  EXPECT_EQ(Policy.Accesses[0][0], 5u);
+  EXPECT_EQ(Policy.Accesses[1][0], 0u);
+  EXPECT_EQ(Policy.Accesses[1][1], 1u);
+  EXPECT_EQ(Policy.Accesses[1][2], 1u);
+  EXPECT_EQ(Policy.Accesses[2][0], 0u);
+  EXPECT_EQ(Policy.Accesses[2][1], 1u);
+  for (uint32_t Class : {1u, 2u}) {
+    Policy = DescriptorPolicy{};
+    Policy.RejectClass = Class;
+    Policy.RejectIndex = 1;
+    std::fill(Output + 1, Output + 6, -1.0f);
+    ASSERT_THAT_ERROR((*GuardedStage)->invokeGroup(*Guarded, {0, 0, 0}, {}),
+                      Succeeded());
+    EXPECT_EQ(ArrayRef(Output),
+              ArrayRef<float>({-99, -1, -1, -1, -1, -1, -99}));
+    EXPECT_EQ(Policy.Failure, -11);
+    EXPECT_EQ(Policy.Recorded, 1u);
+    EXPECT_EQ(Policy.Accesses[2][1], Class == 2 ? 1u : 0u);
+  }
 }
 
 TEST(CompiledStageTest, RuntimeBindingsRejectInvalidFlagsAndReference) {

@@ -368,7 +368,7 @@ TEST(ResourceInfoTest, FromModuleWithoutBoundResourcesLeavesThemEmpty) {
 }
 
 TEST(ResourceInfoTest, ArtifactAbiVersionIsNineteen) {
-  EXPECT_EQ(ArtifactAbiVersion, 19u);
+  EXPECT_EQ(ArtifactAbiVersion, 20u);
 }
 
 TEST(ResourceInfoTest, FromModuleReadsImageAndSamplerHeapPrefixes) {

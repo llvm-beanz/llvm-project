@@ -1955,10 +1955,10 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v95
+implementation log and v96
 inventory.
 
-The current private compiler boundary is bridge 15/artifact ABI 19. Shader-info
+The current private compiler boundary is bridge 16/artifact ABI 20. Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures
@@ -2026,11 +2026,10 @@ rejects large/unbounded UAV tables before the DDI. Do not raise the tier merely
 to bypass runtime validation. Unbounded shader arrays and higher-tier resource
 binding remain open.
 
-Prepared and borrowed buffer/image/sampler binding capacity is now 256,
-separate from the unchanged 64 root parameter and DWORD limits. A shared
-private-ABI constant keeps native recording, dispatch preparation and compiler
-range binding consistent without changing POD layouts or bridge/artifact
-versions. Four further owned/reference controls use a complete 128-element
+Prepared and borrowed buffer/image/sampler storage is fallible and count-sized,
+separate from the unchanged 64 root parameter and DWORD limits. Native
+recording, dispatch preparation and compiler range binding no longer share a
+fixed descriptor budget. Four further owned/reference controls use a complete 128-element
 shader SRV declaration with divergent indices 126/127, not merely a wide root.
 Retained requirement enumeration verifies the full declaration despite repeated
 helper uses. Every heap slot is initialized, copied views stay live, and null,
@@ -2087,6 +2086,21 @@ recording. Late range overlap and combined count overflow reject explicitly.
 The existing64KiB serialized-root guard and uint32 protocol remain; bridge16,
 artifact19, WARP KMD, Vulkan advertisements and binding tier1 do not change.
 General root/volatility acceptance and owned unbounded execution remain open.
+
+Artifact20 supplies accessed-descriptor validation as a compiler prerequisite
+for live owned unbounded heaps. An optional cooperative compute guard callback
+validates class0/1/2 physical buffer/image/sampler indices at actual operations,
+not handle creation. Runtime bound lookup precedes validation; inactive/OOB
+indices and dormant slots do not poll, including samplers beside an OOB image.
+Uniform operation results remain lane-aware, and unmasked image metadata
+queries are gated too. Failure records the first error and prevents descriptor/
+data reads; null callbacks and valid default OOB samplers preserve behavior.
+CPU tests exercise partial waves, runtime mixed dormant slots, callback-dependent
+uniform results, per-class denial, metadata and complete output guards.
+The dispatch byte layout, bridge16 PODs and unmodified WARP KMD ABI do not change.
+Owned native classification, extent derivation, volatility and public higher-tier
+acceptance remain open; this does not enable owned unbounded dispatch or raise
+binding tier1. Default Vulkan behavior and product FL null are unchanged.
 
 Native R32_FLOAT 2D-array comparison samplers execute original-DXIL
 SampleCmpLevelZero through the existing shared comparison helpers. All eight

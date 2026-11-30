@@ -1,5 +1,15 @@
 # Vulkan CTS status
 
+## Executed-descriptor validation prerequisite, not CTS
+
+Artifact20 adds optional active-lane cooperative compute descriptor validation,
+including uniform results and unmasked metadata. Default Vulkan behavior,
+bridge16 PODs, dispatch bytes and WARP KMD ABI remain unchanged.
+Full FeMe4462 (15 skipped,10 unsupported), callbacks65/65 and native/reference/
+coexistence5129/5129 pass with confirmed FeMe ICD. Profile96 retains binding
+tier1 and product FL null. Owned unbounded/higher-tier acceptance and W2 remain
+open; no CTS run or advertisement change is claimed.
+
 ## Count-sized native root ranges, not CTS
 
 Native validation/serialization/root/list snapshots remove the combined64-row
