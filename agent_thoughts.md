@@ -141416,3 +141416,49 @@ implementation copying, push or system-state/driver change occurred.
 Rebuild main first and package second at the notes HEAD, verify the full
 anchored source revision and matching compiler hashes, then run final
 compiler/native controls before reporting persistent provenance.
+
+# W2 native image view shape compatibility
+
+Commit27704d35bb36 extends retained original DXIL image-kind validation to
+native view shape. Nonarray1D/2D declarations require one layer and a
+single-cube declaration requires one cube. Array declarations preserve
+singleton views because native DDI dimensions erase public singleton
+arrayness; volume behavior is unchanged. Validation precedes metadata
+preparation. Dormant wrong-shape descriptors retain explicit errors without
+rejecting dispatch, while an accessed live two-layer2D replacement returns
+E_INVALIDARG before output.
+
+The original-DXIL finite and raw/structured/typed/comparison runtime fixtures
+now include dormant and active wrong-shape slots. Twenty raw, twenty-two
+structured, twenty-two typed, twenty comparison and sixteen finite null/
+non-null output variants retain real inputs, live rebinding, zero extents,
+partial failure, full64KiB allocation guards and balanced lifetimes.
+Existing public native scalar/array/singleton-array/cube execution remains.
+
+The focused image file timed out at its cumulative480-second limit during
+the final comparison cases, with no preceding functional failures. Full
+assertions-enabled check-feme without that short override passes4464/
+15 skipped/10 unsupported in1026.54s, including every shape case. Strict
+MSVC callbacks65/65 in14.61s and full native/reference/coexistence5129/5129
+in962.30s pass. Both broad phases confirm FeMe CPU Vulkan Device/
+vendor0x10000. The instructions now clarify that LIT limits the complete
+file, not individual RUN lines, and shared-host timing should determine
+focused limits rather than historical360/480-second values.
+
+Profile104 audits5093 unique required OS gates/5129 registrations and
+preserves mandatory placement/residency callbacks. Changed-line LLVM
+formatting and staged whitespace pass. Evidence logs use this session's
+w2-image-shape prefix. Bridge20/artifact20, stock WARP KMD ABI, binding tier1,
+product FL null, default Vulkan behavior and CTS status remain unchanged.
+
+W2 remains open. Next address remaining view/plane/MSAA/format/sampling,
+counter/root/visibility/volatility/public and resource/state/query/queue/
+removal/residency/shared/reserved/DRED acceptance. Root1.1 static descriptor
+promises need deliberate invalid-use acceptance, not a record-time snapshot
+applied to volatile1.0 tables. Missing-counter validity may need operation-
+specific guarding rather than rejecting all uses of a declaration with a
+dormant counter operation. The stock ARM64 maximum-stride WARP JIT defect
+remains an isolated reference blocker. No vendor implementation copying,
+push or system-state/driver changes occurred. Rebuild main then package at
+the notes HEAD, verify full anchored source revision and matching compiler
+hashes, and run final compiler/native controls before reporting provenance.
