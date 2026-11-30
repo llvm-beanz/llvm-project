@@ -864,7 +864,10 @@ HRESULT APIENTRY createHeapAndResource(
       (ResourceArgs && !Resource.pDrvPrivate) ||
       (!ResourceArgs && Resource.pDrvPrivate) || ClearValues)
     return E_INVALIDARG;
-  HRESULT Result = validateCreation(HeapArgs, ResourceArgs, Protected);
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
+  Result = validateCreation(HeapArgs, ResourceArgs, Protected);
   if (FAILED(Result))
     return Result;
   ResourceGeometry Geometry;
@@ -1148,7 +1151,12 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
       !Args->pPagingFenceValue)
     return E_INVALIDARG;
   auto *Owner = deviceState(Device);
-  HRESULT Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
+  if (!Owner)
+    return E_INVALIDARG;
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
+  Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;
   UINT HeapCount = 0;
@@ -1202,7 +1210,12 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
   if (!Args)
     return E_INVALIDARG;
   auto *Owner = deviceState(Device);
-  HRESULT Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
+  if (!Owner)
+    return E_INVALIDARG;
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
+  Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;
   UINT HeapCount = 0;

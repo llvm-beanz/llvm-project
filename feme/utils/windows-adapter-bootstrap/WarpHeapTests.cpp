@@ -14,6 +14,7 @@
 #include "WarpTables.h"
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
@@ -757,21 +758,123 @@ bool removalCallbacks() {
   Valid &= check(Wake[0] == WAIT_OBJECT_0 && Wake[1] == WAIT_OBJECT_0,
                  "callback removal wakes all shared-event waiters");
   F.Errors.AllocateResult = DXGI_ERROR_DEVICE_RESET;
-  Valid &= check(F.create() == DXGI_ERROR_DEVICE_RESET &&
-                     F.State.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED,
-                 "later callback errors preserve the first removal cause");
+  UINT Allocations = F.Errors.Allocations;
+  Valid &= check(F.create() == DXGI_ERROR_DEVICE_REMOVED &&
+                     F.State.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED &&
+                     F.Errors.Allocations == Allocations,
+                 "later creation returns the first cause without allocation");
   Valid &= check(CloseHandle(F.State.QueueRemovalEvent) != FALSE,
                  "close owned removal event");
-  F.State.QueueRemovalEvent = INVALID_HANDLE_VALUE;
-  F.State.QueueRemovalResult = S_OK;
-  Valid &=
-      check(F.create() == DXGI_ERROR_DEVICE_RESET &&
-                F.State.QueueRemovalResult == DXGI_ERROR_DEVICE_RESET &&
-                F.Errors.Calls == 1 &&
-                F.Errors.Result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE),
-            "wake failure is reported without replacing removal");
   F.State.QueueRemovalEvent = nullptr;
-  return Valid && F.Errors.ValidCallbacks;
+  Fixture FailedWake;
+  FailedWake.State.QueueRemovalEvent = INVALID_HANDLE_VALUE;
+  FailedWake.Errors.AllocateResult = DXGI_ERROR_DEVICE_RESET;
+  Valid &= check(
+      FailedWake.create() == DXGI_ERROR_DEVICE_RESET &&
+          FailedWake.State.QueueRemovalResult == DXGI_ERROR_DEVICE_RESET &&
+          FailedWake.Errors.Calls == 1 &&
+          FailedWake.Errors.Result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE),
+      "wake failure is reported without replacing removal");
+  FailedWake.State.QueueRemovalEvent = nullptr;
+  return Valid && F.Errors.ValidCallbacks && FailedWake.Errors.ValidCallbacks;
+}
+
+bool removedResourceOperations() {
+  bool Valid = true;
+  for (HRESULT Cause :
+       {DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG,
+        DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR}) {
+    Fixture F;
+    Valid &= check(F.create() == S_OK, "create post-removal resource");
+    if (!F.Created)
+      return false;
+    Fixture Output;
+    auto Sizes = F.Table.pfnCalcPrivateHeapAndResourceSizes(
+        F.Device, &F.HeapArgs, &F.ResourceArgs, {});
+    if (!check(Output.Heap.pDrvPrivate && Output.Resource.pDrvPrivate &&
+                   Sizes.Heap && Sizes.Resource,
+               "allocate removed-creation output storage"))
+      return false;
+    std::memset(Output.Heap.pDrvPrivate, 0xa5, Sizes.Heap);
+    std::memset(Output.Resource.pDrvPrivate, 0x5a, Sizes.Resource);
+    std::vector<unsigned char> HeapBefore(Sizes.Heap, 0xa5);
+    std::vector<unsigned char> ResourceBefore(Sizes.Resource, 0x5a);
+    std::memset(F.Errors.Memory, 0x3c, F.Errors.ExpectedSize);
+
+    D3D12DDI_HANDLE_AND_TYPE Object{};
+    Object.Handle = F.Heap.pDrvPrivate;
+    Object.Type = D3D12DDI_HT_HEAP;
+    D3D12DDI_HRTPAGINGQUEUE Queue{&F.Errors};
+    UINT64 Fence = 99;
+    D3D12DDIARG_MAKERESIDENT_0001 Resident{};
+    Resident.NumAdapters = 1;
+    Resident.pRTPagingQueue = &Queue;
+    Resident.NumObjects = 1;
+    Resident.pObjects = &Object;
+    Resident.pPagingFenceValue = &Fence;
+    Resident.WaitMask = 8;
+    F.Errors.ResidentResult = Cause;
+    Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == Cause &&
+                       F.State.QueueRemovalResult == Cause,
+                   "residency callback supplies removal cause");
+    F.Errors.ResidentResult = S_OK;
+    Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == Cause &&
+                       Fence == 99 && Resident.WaitMask == 8 &&
+                       F.Errors.ResidentCalls == 1,
+                   "removed residency preserves outputs without KMD work");
+    D3D12DDIARG_EVICT Evict{};
+    Evict.NumObjects = 1;
+    Evict.pObjects = &Object;
+    Valid &= check(F.Table.pfnEvict(F.Device, &Evict) == Cause &&
+                       !F.Errors.EvictCalls,
+                   "removed eviction does not issue KMD work");
+    F.Errors.AllocateResult = E_ACCESSDENIED;
+    Valid &= check(
+        F.Table.pfnCreateHeapAndResource(F.Device, &F.HeapArgs, Output.Heap, {},
+                                         &F.ResourceArgs, nullptr, {},
+                                         Output.Resource) == Cause &&
+            F.Errors.Allocations == 1 &&
+            std::memcmp(Output.Heap.pDrvPrivate, HeapBefore.data(),
+                        HeapBefore.size()) == 0 &&
+            std::memcmp(Output.Resource.pDrvPrivate, ResourceBefore.data(),
+                        ResourceBefore.size()) == 0,
+        "removed creation leaves private outputs untouched without allocation");
+    auto Placed = F.ResourceArgs;
+    Placed.ReuseBufferGPUVA.BaseAddress.UMD = {F.Resource, 0};
+    HRESULT Created = F.Table.pfnCreateHeapAndResource(
+        F.Device, nullptr, {}, {}, &Placed, nullptr, {}, Output.Resource);
+    Valid &= check(Created == Cause && F.State.LiveResources == 1 &&
+                       std::memcmp(Output.Resource.pDrvPrivate,
+                                   ResourceBefore.data(),
+                                   ResourceBefore.size()) == 0,
+                   "removed placement does not publish a logical alias");
+    if (Created == S_OK)
+      F.Table.pfnDestroyHeapAndResource(F.Device, {}, Output.Resource);
+
+    int Descriptor = 0;
+    feme::probe::WarpCpuPageableRegistration Registration{nullptr, &Descriptor};
+    F.State.CpuPageableList = &Registration;
+    Object.Handle = &Descriptor;
+    Object.Type = D3D12DDI_HT_DESCRIPTOR_HEAP;
+    Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == Cause &&
+                       F.Table.pfnEvict(F.Device, &Evict) == Cause &&
+                       Fence == 99 && Resident.WaitMask == 8 &&
+                       F.Errors.ResidentCalls == 1 && !F.Errors.EvictCalls,
+                   "CPU-only residency cannot report success after removal");
+    F.State.CpuPageableList = nullptr;
+    Valid &= check(std::all_of(static_cast<unsigned char *>(F.Errors.Memory),
+                               static_cast<unsigned char *>(F.Errors.Memory) +
+                                   F.Errors.ExpectedSize,
+                               [](unsigned char Byte) { return Byte == 0x3c; }),
+                   "removed operations preserve every backing byte");
+    F.destroy();
+    Valid &= check(
+        !F.State.LiveHeaps && !F.State.LiveResources && !F.Errors.Memory &&
+            F.Errors.Unlocks == 1 && F.Errors.Deallocations == 1 &&
+            F.State.QueueRemovalResult == Cause && F.Errors.ValidCallbacks,
+        "removed device still releases owned resources");
+  }
+  return Valid;
 }
 
 bool placement() {
@@ -1089,7 +1192,7 @@ bool runHeapScenario(const wchar_t *Name) {
   else if (std::wcscmp(Name, L"validation") == 0)
     Passed = validation() && stateHistory();
   else if (std::wcscmp(Name, L"residency") == 0)
-    Passed = residency() && removalCallbacks();
+    Passed = residency() && removalCallbacks() && removedResourceOperations();
   else if (std::wcscmp(Name, L"placement") == 0)
     Passed = placement();
   else {
@@ -1775,7 +1878,8 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") && textureBarrierRanges() &&
          atomicCopyBounds() && stateHistory() &&
-         testWarpTextureStateHistory() && removalCallbacks();
+         testWarpTextureStateHistory() && removalCallbacks() &&
+         removedResourceOperations();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

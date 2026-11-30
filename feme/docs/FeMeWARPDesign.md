@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v88
+implementation log and v89
 inventory.
 
 The current private compiler boundary is bridge 13/artifact ABI 17. Shader-info
@@ -2565,6 +2565,16 @@ another queue is held on readiness, bounded teardown and post-removal rejection.
 Asynchronous error notification is checked after worker join rather than raced
 against its first-failure claim. Bridge13/artifact17, WARP KMD and Vulkan remain
 unchanged; broader removal/residency/shared/reserved/DRED acceptance stays open.
+
+Valid resource-creation/placement and make-resident/evict entries now reject
+an already removed device before private-output construction, logical-alias
+publication or KMD callbacks. They return the first retained cause even when a
+later callback would return another error or success. CPU-only pageable metadata
+does not publish a successful residency fence after removal. Owned destruction
+and cleanup retry remain available. Existing owned fixtures verify all four
+causes, callback counts, private-output sentinels, alias counts, paging outputs,
+unchanged backing bytes and balanced release. These are entry checks, not
+serialization or preemption of operations already in flight.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

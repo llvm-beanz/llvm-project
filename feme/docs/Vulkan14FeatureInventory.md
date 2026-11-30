@@ -1,5 +1,15 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native resource-creation/placement and residency entry checks reject retained
+removal without KMD work or successful output mutation, while cleanup remains
+available. All four causes, callback counts and caller/backing guards reuse
+existing fixtures. Compiler12/12, callbacks65/65, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with
+confirmed FeMe ICD identity. v89 retains5093 OS gates/21 sources/5129
+registrations and two required callback gates. Bridge13/artifact17, WARP KMD,
+product FL null and Vulkan behavior/core/limit advertisements remain unchanged.
+CTS is absent; broader removal/resource and W2 acceptance remain open.
+
 Native callback-observed removal retention and shared readiness wakeup leave
 Vulkan behavior and core/limit advertisements unchanged. Existing owned callback
 and held-worker fixtures cover returned HRESULTs, first causes, cleanup retry

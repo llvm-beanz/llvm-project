@@ -1,5 +1,18 @@
 # Vulkan CTS status
 
+## Native WARP removed-resource operation rejection, not CTS
+
+Resource creation/placement and residency now reject retained removal without
+new KMD work, private-output mutation or successful paging outputs. CPU-only
+residency also rejects removal; owned destruction and cleanup retry remain
+available. Existing callback/compiler fixtures cover all four causes, callback
+counts, caller/backing guards and balanced release. Compiler12/12,
+callbacks65/65, full FeMe4443 (15 skipped, 10 unsupported) and native/
+coexistence5129/5129 pass with confirmed FeMe ICD identity. v89 retains5093
+OS gates/21 sources/5129 registrations and two required callback gates.
+Bridge13/artifact17, WARP KMD, product FL null and Vulkan advertisements remain
+unchanged. CTS is absent; broader removal/resource and W2 acceptance stay open.
+
 ## Native WARP callback-observed removal, not CTS
 
 Supported context/fence/allocation/lock/unlock/deallocation/residency callback

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v88 inventory
+The generated v89 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -494,6 +494,14 @@ The real held-queue fixture adds returned context-creation removal, bounded
 teardown and subsequent rejection; asynchronous runtime notification is checked
 after worker join. This closes only that callback-source slice, not the broader
 removal/residency/shared/reserved/DRED or W2 acceptance requirements.
+
+Resource creation/placement and make-resident/evict now return an already
+retained removal cause at entry, without new KMD callbacks, private-output
+construction, alias publication or successful CPU-metadata residency outputs.
+Owned destruction and cleanup retry remain available. Existing fixtures check
+all four causes, callback counts, caller/storage guards and balanced teardown.
+In-flight operations are not serialized or preempted by these checks; broader
+removal/resource and W2 acceptance remain open.
 
 Executed shader buffer and counter accesses now have optional shared CPU
 guards after kind/bounds/active-lane/UAV checks. Native callbacks validate

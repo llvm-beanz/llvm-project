@@ -840,6 +840,33 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native removed-device resource operation rejection
+
+Valid resource/heap creation, placed-alias publication, make-resident and evict
+entries now return the first retained removal cause before constructing caller
+private outputs, publishing logical resources or invoking KMD callbacks.
+CPU-only pageable metadata also cannot publish successful residency outputs
+after removal. Destruction and failed-cleanup retries remain available.
+These entry checks do not serialize or preempt already in-flight operations.
+
+Existing owned callback/compiler fixtures cover all four removal HRESULTs,
+allocation/residency/eviction callback counts, unchanged private-output
+sentinels and paging fence/wait-mask outputs, no placed-alias publication,
+CPU-metadata-only residency, every unchanged backing byte and balanced release.
+The wake-failure fixture now uses an independent device rather than manually
+resetting retained removal, and later creation verifies first-cause rejection
+without another allocation callback.
+
+Validation: compiler fixtures **12/12** in47.13 seconds, callbacks **65/65**
+in10.85 seconds, full FeMe **4443** passed / **15** skipped / **10** unsupported
+in215.87 seconds, and full native/coexistence **5129/5129** in358.40 seconds.
+Both broad phases confirm FeMe ICD identity. Profile **v89** retains **5093**
+unique registered OS gates / **21** existing unique native sources / **5129**
+registrations and the two existing required callback gates.
+Bridge13/artifact17, WARP KMD ABI, Vulkan behavior/advertisements and product
+FL null remain unchanged. CTS is absent; broader removal/resource and W2
+acceptance remain open.
+
 #### Native callback-observed device removal retention
 
 One shared owned-device helper now retains the first DXGI removal/hung/reset/
