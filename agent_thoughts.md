@@ -141131,3 +141131,48 @@ reference JIT failure remains isolated/blocked. Binding tier1/product FL null
 and Vulkan advertisements are unchanged. No vendor implementation copying,
 system-state/driver change or push occurred. Rebuild main before package at
 this notes HEAD and verify exact revision/hashes and compiler/native controls.
+
+# W2 live owned unbounded descriptor heaps
+
+Commit e22543b83315 connects owned runtime extents and executed descriptor
+classification through bridge17, retaining artifact20 and the unmodified WARP
+KMD ABI. Original shader heap class, buffer kind and structured stride survive
+compilation separately from register namespace. Recording derives checked
+actual counts from the root table/range and live heap, accepts heap-end zero
+extents, deduplicates metadata and deep-copies it into submission snapshots.
+UINT32_MAX is never enumerated. Live preparation remains under the descriptor
+lock and retains explicit errors for dormant mixed/uninitialized slots, not
+accepted invalid nulls. The cooperative callback resolves physical indices to
+original class-specific inputs and denies executed invalid descriptors before
+metadata/data reads while preserving the first error and completed writes.
+
+Original-DXIL all-class arrays execute five lanes/two waves with a finite real
+owned UAV output. The existing allocation fixture checks the entire64KiB
+backing, root destruction, pool-reset snapshots, empty adjacent extents, live
+wrong buffer/image/sampler class, wrong buffer kind and balanced teardown.
+Second-wave sampler failure preserves four completed lanes. E_INVALIDARG
+reports an error without falsely asserting device removal. Independent cases
+reset only exhausted fake fence IDs after context/fence teardown; live-object
+counters are never reset to conceal leaks. Existing callback fixture allocation
+helpers are reused, with temporary DDI callbacks restored after execution.
+Borrowed original-index callback mapping and invalid opt-ins are also tested.
+
+Root capture28/28 and compiler12/12 in53.44s pass. Full assertions-enabled
+FeMe4462 passed/15 skipped/10 unsupported in209.65s, callbacks65/65 in10.68s
+and native/reference/coexistence5129/5129 in342.28s pass. Standalone MSVC
+/W4 /WX builds pass. Both broad phases confirm FeMe CPU Vulkan Device/vendor
+0x10000. Profile97 audits5093 unique required OS gates against5129 native
+registrations, with required placement/residency callbacks. Changed-line LLVM
+formatting and staged whitespace checks pass. Evidence logs use the
+w2-owned-runtime-heaps prefix in this session's files directory.
+
+This closes only the scoped owned runtime integration, not W2. Next prove
+non-null owned runtime image/buffer inputs and complete volatility/lifetime
+and public higher-tier admission without bypassing advertised binding tier1.
+Full root/resource/format/plane/MSAA/sampling/atomic/query/state/removal/
+residency/shared/reserved/DRED contracts and W2 remain open; isolated stock
+maximum-stride ARM64 JIT reference parity remains blocked. Product FL null,
+Vulkan advertisements and CTS status are unchanged. No vendor implementation
+copying, system-state/driver change or push occurred. Rebuild main first and
+package second after this notes commit; verify exact HEAD, matching DLL hashes
+and final compiler/native controls before claiming persistent provenance.
