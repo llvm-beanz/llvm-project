@@ -141462,3 +141462,46 @@ remains an isolated reference blocker. No vendor implementation copying,
 push or system-state/driver changes occurred. Rebuild main then package at
 the notes HEAD, verify full anchored source revision and matching compiler
 hashes, and run final compiler/native controls before reporting provenance.
+
+# W2 borrowed multisample image preparation
+
+Implementation d3ae0d132882 adds bridge21 borrowed2DMS/2DMSArray SRVs while
+retaining CPU artifact20 and the unmodified stock WARP KMD ABI. Existing
+sample-count/stride fields address packed interleaved samples. Checked
+row/slice/allocation geometry includes every sample and array layer. Only
+one plane/mip, mapped uncompressed formats and power-of-two sample counts
+up to32 are admitted; unsupported MS UAV/compressed geometry rejects.
+No native resource/quality-level advertisement was added.
+
+The initial original-DXIL fixture exposed a legacy SM6.0 handle-raising gap:
+bound resources did not reconstruct MSTexture, unlike annotated handles.
+Retaining declared SRV sample metadata and rebuilding that type reuses the
+existing load.ms and dimension lowering. Phase tests cover plain/array
+handles, vector-width inference, malformed sample metadata and idempotence.
+The five-thread retained-pipeline fixture proves uint4/float4 sample loads,
+array layers, dimensions, nulls and independent sample/coordinate/layer OOB
+behavior, source/layout updates, thirteen invalid preparations, inaccessible
+source denial and complete allocation guards. Focused tests pass2/2 in3.77s.
+
+Full assertions-enabled check-feme passes4465/15 skipped/10 unsupported in
+311.81s; strict MSVC callbacks65/65 in10.97s and full native/reference/
+coexistence5129/5129 in487.06s pass. Both broad phases confirm FeMe CPU
+Vulkan Device/vendor0x10000. Profile105 audits5093 unique required OS gates
+against5129 registrations, all23 compiler fixture paths and mandatory
+placement/residency callbacks. Changed-line LLVM formatting and staged
+whitespace pass. Instructions now cover LF normalization for edited IR as
+well as newly created files. Evidence uses the w2-borrowed-msaa prefix.
+
+W2 remains open. Next extend owned native MSAA allocation/views with
+operation-appropriate sampling/type checks and complete public acceptance,
+without inferring rasterization or quality-level support from borrowed loads.
+Remaining plane/format/sampling, counter/root/visibility/volatility and
+resource/state/query/queue/removal/residency/shared/reserved/DRED acceptance
+also remains. Missing-counter validation must distinguish actual counter
+operations from ordinary accesses and dormant branches, preserving null/OOB
+semantics. The isolated stock ARM64 stride2048 reference JIT defect remains
+blocked; no system driver workaround is permitted. No vendor implementation
+copying, push or system-state/driver changes occurred. Rebuild main first,
+then package at this notes HEAD; verify the full anchored source revision,
+matching DLL hashes and final compiler/native controls before reporting
+exact-HEAD provenance.
