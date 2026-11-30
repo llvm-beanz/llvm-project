@@ -65,6 +65,7 @@ struct WarpDeviceState {
   std::atomic<SIZE_T> LiveResources{0};
   SRWLOCK ResourceLock = SRWLOCK_INIT;
   void *ResourceList = nullptr;
+  std::atomic<UINT64> ResourceExecutionSerial{0};
   SRWLOCK CpuPageableLock = SRWLOCK_INIT;
   WarpCpuPageableRegistration *CpuPageableList = nullptr;
   std::atomic<SIZE_T> LiveRootSignatures{0};

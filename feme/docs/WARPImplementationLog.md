@@ -840,6 +840,42 @@ with confirmed FeMe ICD identity. Inventory **v24** retains bridge 5/artifact 12
 and a null complete product FL. Native narrow formats, volume/dimensional views,
 the remaining image/sampling matrix and general W2 contracts stay open.
 
+#### Native execution-batch state history and promotion/decay
+
+One owned execution scope spans each complete ExecuteCommandLists submission.
+Actual CBV/non-pixel SRV/UAV/counter/copy/predicate/query/indirect/immediate
+spans carry their required state; metadata/inactive/OOB/empty spans do not
+promote. Lazy per-resource/subresource history retains initial states and
+validates complete before-state masks before atomic transition updates.
+Split ends publish their after-state; pending entries survive batch completion.
+
+COMMON promotion supports eligible reads and exclusive writes, including
+combined implicit read states but excluding implicit ordinary-texture UAV
+writes. Explicit COMMON barriers accept promotable before-states. Completion
+decays only actually touched buffer/simultaneous/copy-queue/implicit-read
+subresources, never between lists or on unrelated resources. Explicit ordinary
+texture states persist. Checked serial allocation and allocation errors cannot
+become successful accesses. Cleanup walks the live registry rather than storing
+resource pointers across commands.
+
+Existing owned callback/compiler fixtures cover ordinary and combined history,
+incompatible accesses, exact before states, atomic whole-span/whole-resource
+failures, independent mips, all admitted decay classes, empty batches, pending
+splits and serial exhaustion. The selected-mip original-DXIL image fixture now
+uses batch-aware guards and a matching read-to-COMMON split after promotion.
+An initial fixture build used an incorrect SDK enum name; replaced the needless
+casts with the SDK's typed flag operators before running the corrected binary.
+
+Validation: corrected compiler fixtures **12/12** in81.81 seconds, callbacks
+**65/65** in10.90 seconds, focused native **216/216** in7.81 seconds,
+full native/coexistence **5129/5129** in333.01 seconds, and full FeMe
+**4443** passed / **15** skipped / **10** unsupported in190.63 seconds.
+Both broad phases confirm FeMe ICD identity. Profile **v86** audits **5093**
+unique registered OS gates / **21** existing unique native sources / **5129**
+registrations. Bridge12/artifact17, existing WARP KMD ABI, default Vulkan
+behavior/advertisements and product FL null remain unchanged. CTS is absent.
+Broader root/resource/sampling/queue/removal contracts keep W2 open.
+
 #### Native executed shader image guards and lazy BC decoding
 
 Image descriptors now borrow the same optional resource guard as buffers.

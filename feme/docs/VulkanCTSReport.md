@@ -1,5 +1,19 @@
 # Vulkan CTS status
 
+## Native WARP execution-batch state history, not CTS
+
+Actual native data-access roles now track supported ordinary states and
+promotion/decay across one complete ExecuteCommandLists batch. Metadata,
+inactive/OOB/empty accesses remain legal; pending splits and explicit ordinary
+texture states persist where required. Decay touches only accessed subresources,
+never between lists or in an unrelated empty batch. Owned buffer/texture/
+selected-mip fixtures cover state errors, atomic failure and all admitted decay
+classes. Compiler fixtures12/12, callbacks65/65, focused native216/216,
+full FeMe4443 (15 skipped, 10 unsupported) and native/coexistence5129/5129
+pass with confirmed FeMe ICD identity. v86 audits5093 unique registered OS
+gates/21 fixtures. Bridge12/artifact17, WARP KMD, product FL null and Vulkan
+behavior/advertisements remain unchanged. CTS is absent; broader W2 remains open.
+
 ## Native WARP image guards and lazy BC decoding, not CTS
 
 Optional executed image guards validate original-resource spans after

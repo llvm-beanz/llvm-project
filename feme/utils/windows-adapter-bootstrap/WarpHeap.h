@@ -41,25 +41,46 @@ bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
 /// device contract.
 void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table);
 
+/// State promotion/decay scope for one ExecuteCommandLists operation.
+class WarpExecutionBatch {
+  WarpDeviceState *Owner;
+  UINT64 Serial = 0;
+  bool CopyQueue;
+  HRESULT Result = S_OK;
+  friend class WarpBufferAccess;
+
+public:
+  WarpExecutionBatch(WarpDeviceState *Owner, bool CopyQueue);
+  ~WarpExecutionBatch();
+  WarpExecutionBatch(const WarpExecutionBatch &) = delete;
+  WarpExecutionBatch &operator=(const WarpExecutionBatch &) = delete;
+  HRESULT status() const { return Result; }
+};
+
 /// Keep live buffer mappings stable throughout a CPU command.
 class WarpBufferAccess {
   WarpDeviceState *Owner;
+  WarpExecutionBatch *Batch;
   HRESULT storageRange(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
                        void *&Data, bool UnorderedAccess, bool BufferOnly,
-                       bool DataAccess);
+                       bool DataAccess, D3D12DDI_RESOURCE_STATES Usage);
 
 public:
-  explicit WarpBufferAccess(WarpDeviceState *Owner);
+  explicit WarpBufferAccess(WarpDeviceState *Owner,
+                            WarpExecutionBatch *Batch = nullptr);
   ~WarpBufferAccess();
   WarpBufferAccess(const WarpBufferAccess &) = delete;
   WarpBufferAccess &operator=(const WarpBufferAccess &) = delete;
-  HRESULT range(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
-                void *&Data, bool UnorderedAccess = false,
-                bool DataAccess = false);
+  HRESULT
+  range(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size, void *&Data,
+        bool UnorderedAccess = false, bool DataAccess = false,
+        D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON);
   /// Resolve copy storage without admitting textures as shader buffers.
   /// Nonempty data accesses reject overlap with pending split transitions.
-  HRESULT resourceRange(D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size,
-                        void *&Data, bool DataAccess = false);
+  HRESULT resourceRange(
+      D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size, void *&Data,
+      bool DataAccess = false,
+      D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON);
   /// Translate D3D mip/array indexing into owned physical subresource metadata.
   HRESULT subresource(
       D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
@@ -70,7 +91,7 @@ public:
   /// Validate transition state masks and the selected owned subresource.
   HRESULT validateTransition(
       const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition);
-  /// Apply live per-subresource split pairing without tracking ordinary states.
+  /// Apply split pairing and, within a batch, ordinary state history.
   HRESULT
   executeTransition(const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition,
                     UINT Flags);
@@ -87,8 +108,10 @@ public:
       FeMeWarpImageBinding &Image,
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> &Layouts);
 #endif
-  HRESULT address(UINT64 Address, void *&Data, UINT64 &Size,
-                  bool UnorderedAccess = false, UINT64 AccessSize = 0);
+  HRESULT
+  address(UINT64 Address, void *&Data, UINT64 &Size,
+          bool UnorderedAccess = false, UINT64 AccessSize = 0,
+          D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON);
 };
 
 /// Borrow a checked, persistently locked buffer extent for CPU commands.

@@ -853,12 +853,108 @@ bool placement() {
                  "placed resources release one physical allocation");
   return Valid;
 }
+bool stateHistory() {
+  Fixture F;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  if (!check(F.create() == S_OK, "create state-history buffer"))
+    return false;
+  bool Valid = true;
+  void *Data = nullptr;
+  constexpr auto Source = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  constexpr auto Destination = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  constexpr auto ShaderRead = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  constexpr auto Combined =
+      static_cast<D3D12DDI_RESOURCE_STATES>(Source | ShaderRead);
+  D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+  Transition.hResource = F.Resource;
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    {
+      feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+      Valid &= check(Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                  false) == S_OK &&
+                         Access.range(F.Resource, 0, 0, Data, false, true,
+                                      Destination) == S_OK &&
+                         Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                      true, Source) == S_OK &&
+                         Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                      true, ShaderRead) == S_OK,
+                     "metadata/empty spans do not promote; reads combine");
+    }
+    {
+      feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+      Valid &= check(Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                  true, Destination) == E_INVALIDARG &&
+                         !Data,
+                     "states do not decay between commands/lists in one batch");
+      Transition.StateBefore = Source;
+      Transition.StateAfter = Destination;
+      Valid &= check(Access.executeTransition(Transition, 0) == E_INVALIDARG,
+                     "barriers require the complete promoted read state");
+      Transition.StateBefore = Combined;
+      Valid &= check(Access.executeTransition(Transition, 0) == S_OK &&
+                         Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                      true, Destination) == S_OK &&
+                         Access.range(F.Resource, 0, sizeof(UINT), Data, false,
+                                      true, Source) == E_INVALIDARG,
+                     "explicit transitions preserve ordinary state history");
+    }
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(Access.range(F.Resource, 0, sizeof(UINT), Data, false, true,
+                                Source) == S_OK,
+                   "buffers decay after the completed execution batch");
+    Transition.StateBefore = Source;
+    Transition.StateAfter = Destination;
+    Valid &= check(Access.executeTransition(
+                       Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
+                       S_OK,
+                   "begin split from tracked state");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(
+        Access.range(F.Resource, 0, sizeof(UINT), Data, false, true, Source) ==
+                E_INVALIDARG &&
+            Access.executeTransition(
+                Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK &&
+            Access.range(F.Resource, 0, sizeof(UINT), Data, false, true,
+                         Destination) == S_OK,
+        "pending splits survive batch decay and restore end state");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Transition.StateBefore = Source;
+    Transition.StateAfter = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    Valid &= check(
+        Access.executeTransition(Transition, 0) == S_OK &&
+            Access.range(F.Resource, 0, sizeof(UINT), Data, true, true,
+                         D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS) == S_OK,
+        "decayed common permits promotable barrier before states");
+  }
+  F.State.ResourceExecutionSerial = std::numeric_limits<UINT64>::max();
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(Batch.status() == E_UNEXPECTED &&
+                       Access.range(F.Resource, 0, sizeof(UINT), Data) ==
+                           E_UNEXPECTED &&
+                       !Data,
+                   "execution serial exhaustion reports an explicit error");
+  }
+  return Valid;
+}
+
 bool runHeapScenario(const wchar_t *Name) {
   bool Passed = false;
   if (std::wcscmp(Name, L"lifecycle") == 0)
     Passed = lifecycle();
   else if (std::wcscmp(Name, L"validation") == 0)
-    Passed = validation();
+    Passed = validation() && stateHistory();
   else if (std::wcscmp(Name, L"residency") == 0)
     Passed = residency();
   else if (std::wcscmp(Name, L"placement") == 0)
@@ -1202,6 +1298,140 @@ bool textureBarrierRanges() {
 } // namespace
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
+bool testWarpTextureStateHistory() {
+  Fixture F;
+  F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+  F.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  F.ResourceArgs.Width = F.ResourceArgs.Height = 4;
+  F.ResourceArgs.DepthOrArraySize = F.ResourceArgs.MipLevels = 2;
+  F.ResourceArgs.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+  F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE |
+                         D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  F.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  F.Errors.ExpectedHeight = 4;
+  F.Errors.ExpectedArraySize = F.Errors.ExpectedMipLevels = 2;
+  if (!check(F.create() == S_OK, "create texture state-history fixture"))
+    return false;
+  std::array<D3D12DDI_SUBRESOURCE_INFO, 4> Infos{};
+  void *Data = nullptr;
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    for (UINT I = 0; I < Infos.size(); ++I)
+      if (Access.subresource(F.Resource, I, Infos[I]) != S_OK)
+        return false;
+  }
+  constexpr auto Read = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  constexpr auto Source = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  constexpr auto Destination = D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  constexpr auto UAV = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+  D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+  Transition.hResource = F.Resource;
+  bool Valid = true;
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(
+        Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT), Data,
+                             true, UAV) == E_INVALIDARG &&
+            Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT),
+                                 Data, true, Read) == S_OK &&
+            Access.resourceRange(F.Resource, Infos[1].Offset, sizeof(UINT),
+                                 Data, true, Read) == S_OK,
+        "ordinary textures promote reads but not UAV writes");
+    Valid &= check(
+        Access.resourceRange(F.Resource, 0, 0, Data, true, Destination) ==
+                S_OK &&
+            Access.resourceRange(F.Resource, 0, Infos[3].Offset + sizeof(UINT),
+                                 Data, true, Destination) == E_INVALIDARG &&
+            !Data &&
+            Access.resourceRange(F.Resource, Infos[3].Offset, sizeof(UINT),
+                                 Data, true, Source) == S_OK,
+        "whole-span access failures do not partially promote mips");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &=
+        check(Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT),
+                                   Data, true, Destination) == S_OK &&
+                  Access.resourceRange(F.Resource, Infos[1].Offset,
+                                       sizeof(UINT), Data, true, Read) == S_OK,
+              "implicitly promoted texture reads decay at batch end");
+    Transition.Subresource = 1;
+    Transition.StateBefore = Read;
+    Transition.StateAfter = Destination;
+    Valid &= check(Access.executeTransition(Transition, 0) == S_OK,
+                   "explicit texture transition clears implicit-read decay");
+    Transition.Subresource = 3;
+    Transition.StateBefore = Source;
+    Transition.StateAfter = UAV;
+    Valid &= check(Access.executeTransition(Transition, 0) == S_OK,
+                   "common accepts promotable before state on a texture");
+  }
+  {
+    feme::probe::WarpExecutionBatch Empty(&F.State, true);
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(
+        Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT), Data,
+                             true, Read) == E_INVALIDARG &&
+            Access.resourceRange(F.Resource, Infos[1].Offset, sizeof(UINT),
+                                 Data, true, Read) == E_INVALIDARG,
+        "empty copy batches do not decay unrelated texture states");
+    Transition.Subresource = std::numeric_limits<UINT>::max();
+    Transition.StateBefore = Destination;
+    Transition.StateAfter = Source;
+    Valid &= check(
+        Access.executeTransition(Transition, 0) == E_INVALIDARG &&
+            Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT),
+                                 Data, true, Destination) == S_OK &&
+            Access.resourceRange(F.Resource, Infos[3].Offset, sizeof(UINT),
+                                 Data, true, UAV) == S_OK,
+        "whole-resource barrier failures preserve every mip state");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, true);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &=
+        check(Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT),
+                                   Data, true, Destination) == S_OK,
+              "copy batch touches only its selected subresource");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(
+        Access.resourceRange(F.Resource, Infos[0].Offset, sizeof(UINT), Data,
+                             true, Read) == S_OK &&
+            Access.resourceRange(F.Resource, Infos[3].Offset, sizeof(UINT),
+                                 Data, true, UAV) == S_OK &&
+            Access.resourceRange(F.Resource, Infos[1].Offset, sizeof(UINT),
+                                 Data, true, Read) == E_INVALIDARG,
+        "copy decay affects only actually touched subresources");
+  }
+  F.destroy();
+  F.ResourceArgs.Flags |= D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS;
+  if (!check(F.create() == S_OK, "create simultaneous-access state fixture"))
+    return false;
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(Access.resourceRange(F.Resource, Infos[0].Offset,
+                                        sizeof(UINT), Data, true, UAV) == S_OK,
+                   "simultaneous-access textures promote UAV writes");
+  }
+  {
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
+    Valid &= check(Access.resourceRange(F.Resource, Infos[0].Offset,
+                                        sizeof(UINT), Data, true, Read) == S_OK,
+                   "simultaneous-access textures decay after writes");
+  }
+  return Valid;
+}
+
 bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
   Fixture F;
   F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
@@ -1217,7 +1447,8 @@ bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
     return false;
   bool Valid = true;
   {
-    feme::probe::WarpBufferAccess Access(&F.State);
+    feme::probe::WarpExecutionBatch Batch(&F.State, false);
+    feme::probe::WarpBufferAccess Access(&F.State, &Batch);
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 View{};
     View.hDrvResource = F.Resource;
     View.Format = F.ResourceArgs.Format;
@@ -1258,8 +1489,9 @@ bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
         if (Index)
           return E_ACCESSDENIED;
         void *Data = nullptr;
-        return State.Access->resourceRange(State.Resource, Offset, Size, Data,
-                                           true);
+        return State.Access->resourceRange(
+            State.Resource, Offset, Size, Data, true,
+            D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
       }
     } Guard{&Access, F.Resource};
     std::array<UINT, 32> Output{};
@@ -1296,6 +1528,8 @@ bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
                        Run(),
                    "pending independent mip permits actual selected-mip reads");
     Transition.Subresource = 3;
+    Transition.StateBefore = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Transition.StateAfter = D3D12DDI_RESOURCE_STATE_COMMON;
     Valid &= check(
         Access.executeTransition(
             Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) == S_OK &&
@@ -1314,6 +1548,8 @@ bool testWarpHeapPendingImageShaderAccess(void *Pipeline) {
             Run(),
         "matching image split end restores guarded reads and padding");
     Transition.Subresource = 2;
+    Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+    Transition.StateAfter = D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     Valid &=
         check(Access.executeTransition(
                   Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) == S_OK,
@@ -1405,7 +1641,7 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
 
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") && textureBarrierRanges() &&
-         atomicCopyBounds();
+         atomicCopyBounds() && stateHistory() && testWarpTextureStateHistory();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

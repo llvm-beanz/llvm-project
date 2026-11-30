@@ -241,6 +241,12 @@ struct PendingTransition {
   D3D12DDI_RESOURCE_STATES After = D3D12DDI_RESOURCE_STATE_COMMON;
 };
 
+struct ExecutionState {
+  D3D12DDI_RESOURCE_STATES State = D3D12DDI_RESOURCE_STATE_COMMON;
+  UINT64 LastBatch = 0;
+  bool PromotedRead = false;
+};
+
 struct ResourceState {
   WarpDeviceState *Owner;
   HeapState *Heap;
@@ -251,6 +257,7 @@ struct ResourceState {
   bool PlacementBacking = false;
   SRWLOCK TransitionLock = SRWLOCK_INIT;
   std::unique_ptr<PendingTransition[]> PendingTransitions{};
+  std::unique_ptr<ExecutionState[]> ExecutionStates{};
 };
 
 UINT subresourceCount(const ResourceState &Resource) {
@@ -324,11 +331,47 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   return S_OK;
 }
 
+bool readOnlyState(D3D12DDI_RESOURCE_STATES State) {
+  constexpr UINT Reads = D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+                         D3D12DDI_RESOURCE_STATE_INDEX_BUFFER |
+                         D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                         D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                         D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
+                         D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+  return State && !(static_cast<UINT>(State) & ~Reads);
+}
+
+bool promotableState(const ResourceState &Resource,
+                     D3D12DDI_RESOURCE_STATES State) {
+  if (FAILED(validateResourceState(Resource.Desc, State)))
+    return false;
+  if (Resource.Desc.ResourceType == D3D12DDI_RT_BUFFER ||
+      (Resource.Desc.Flags & D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS))
+    return true;
+  constexpr UINT TextureStates =
+      D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+      D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+      D3D12DDI_RESOURCE_STATE_COPY_SOURCE | D3D12DDI_RESOURCE_STATE_COPY_DEST;
+  return !(static_cast<UINT>(State) & ~TextureStates);
+}
+
+HRESULT ensureExecutionStates(ResourceState &Resource) {
+  if (Resource.ExecutionStates)
+    return S_OK;
+  UINT Count = subresourceCount(Resource);
+  Resource.ExecutionStates.reset(new (std::nothrow) ExecutionState[Count]);
+  if (!Resource.ExecutionStates)
+    return E_OUTOFMEMORY;
+  for (UINT I = 0; I < Count; ++I)
+    Resource.ExecutionStates[I].State = Resource.Desc.InitialResourceState;
+  return S_OK;
+}
+
 // The caller holds the registry and per-resource transition locks.
 HRESULT
 applyTransition(ResourceState &Resource,
                 const D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 &Transition,
-                UINT Flags) {
+                UINT Flags, UINT64 Batch) {
   if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY)
@@ -337,6 +380,11 @@ applyTransition(ResourceState &Resource,
   bool All = Transition.Subresource == std::numeric_limits<UINT>::max();
   UINT First = All ? 0 : Transition.Subresource;
   UINT End = All ? Count : First + 1;
+  if (Batch) {
+    HRESULT Result = ensureExecutionStates(Resource);
+    if (FAILED(Result))
+      return Result;
+  }
   for (UINT I = First; I < End; ++I) {
     auto *Pending =
         Resource.PendingTransitions ? &Resource.PendingTransitions[I] : nullptr;
@@ -347,28 +395,68 @@ applyTransition(ResourceState &Resource,
         return E_INVALIDARG;
     } else if (Pending && Pending->Active)
       return E_INVALIDARG;
+    if (Batch && Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
+      auto State = Resource.ExecutionStates[I].State;
+      if (State != Transition.StateBefore &&
+          !(State == D3D12DDI_RESOURCE_STATE_COMMON &&
+            promotableState(Resource, Transition.StateBefore)))
+        return E_INVALIDARG;
+    }
   }
-  if (Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_NONE)
-    return S_OK;
-  if (!Resource.PendingTransitions) {
+  if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
+      !Resource.PendingTransitions) {
     Resource.PendingTransitions.reset(new (std::nothrow)
                                           PendingTransition[Count]);
     if (!Resource.PendingTransitions)
       return E_OUTOFMEMORY;
   }
-  for (UINT I = First; I < End; ++I)
-    Resource.PendingTransitions[I] = {
-        Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
-        Transition.StateBefore, Transition.StateAfter};
+  for (UINT I = First; I < End; ++I) {
+    if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE)
+      Resource.PendingTransitions[I] = {
+          Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
+          Transition.StateBefore, Transition.StateAfter};
+    if (Batch) {
+      auto &State = Resource.ExecutionStates[I];
+      State.LastBatch = Batch;
+      if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) {
+        State.State = Transition.StateAfter;
+        State.PromotedRead = false;
+      }
+    }
+  }
   return S_OK;
 }
 
-HRESULT validateDataAccess(ResourceState &Resource, UINT64 Offset,
-                           UINT64 Size) {
+bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
+                         UINT64 Size) {
+  if (Resource.Desc.ResourceType == D3D12DDI_RT_BUFFER)
+    return true;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  bool Is3D = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
+  UINT Mip = I % Resource.Desc.MipLevels;
+  UINT Layer = I / Resource.Desc.MipLevels;
+  const auto &MipLayout = Resource.Geometry.Mips[Mip];
+  auto Layout = feme::image::computeSubresourceLayout(
+      Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
+  UINT Depth =
+      Is3D ? std::max(1u, UINT(Resource.Desc.DepthOrArraySize) >> Mip) : 1;
+  return Offset < Layout.Offset + MipLayout.SlicePitch * Depth &&
+         Layout.Offset < Offset + Size;
+#else
+  (void)I;
+  (void)Offset;
+  (void)Size;
+  return true;
+#endif
+}
+
+HRESULT validateDataAccess(
+    ResourceState &Resource, UINT64 Offset, UINT64 Size, UINT64 Batch = 0,
+    D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON) {
   if (!Size)
     return S_OK;
   HRESULT Result = S_OK;
-  AcquireSRWLockShared(&Resource.TransitionLock);
+  AcquireSRWLockExclusive(&Resource.TransitionLock);
   if (Resource.PendingTransitions) {
     for (UINT I = 0, Count = subresourceCount(Resource); I < Count; ++I) {
       if (!Resource.PendingTransitions[I].Active)
@@ -377,32 +465,44 @@ HRESULT validateDataAccess(ResourceState &Resource, UINT64 Offset,
         Result = E_INVALIDARG;
         break;
       }
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      bool Is3D = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
-      UINT Mip = I % Resource.Desc.MipLevels;
-      UINT Layer = I / Resource.Desc.MipLevels;
-      const auto &MipLayout = Resource.Geometry.Mips[Mip];
-      auto Layout = feme::image::computeSubresourceLayout(
-          Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip,
-          Layer);
-      UINT Depth =
-          Is3D ? std::max(1u,
-                          static_cast<UINT>(Resource.Desc.DepthOrArraySize) >>
-                              Mip)
-               : 1;
-      UINT64 End = Layout.Offset + MipLayout.SlicePitch * Depth;
-      if (Offset < End && Layout.Offset < Offset + Size) {
+      if (overlapsSubresource(Resource, I, Offset, Size)) {
         Result = E_INVALIDARG;
         break;
       }
-#else
-      (void)Offset;
-      Result = E_NOTIMPL;
-      break;
-#endif
     }
   }
-  ReleaseSRWLockShared(&Resource.TransitionLock);
+  if (SUCCEEDED(Result) && Batch) {
+    Result = Usage ? validateResourceState(Resource.Desc, Usage) : E_INVALIDARG;
+    if (SUCCEEDED(Result))
+      Result = ensureExecutionStates(Resource);
+    for (UINT I = 0, Count = subresourceCount(Resource);
+         I < Count && SUCCEEDED(Result); ++I) {
+      if (!overlapsSubresource(Resource, I, Offset, Size))
+        continue;
+      const auto &State = Resource.ExecutionStates[I];
+      if ((State.State & Usage) == Usage ||
+          (State.State == D3D12DDI_RESOURCE_STATE_COMMON &&
+           promotableState(Resource, Usage)) ||
+          (State.PromotedRead && readOnlyState(Usage) &&
+           promotableState(Resource, Usage)))
+        continue;
+      Result = E_INVALIDARG;
+    }
+    if (SUCCEEDED(Result))
+      for (UINT I = 0, Count = subresourceCount(Resource); I < Count; ++I) {
+        if (!overlapsSubresource(Resource, I, Offset, Size))
+          continue;
+        auto &State = Resource.ExecutionStates[I];
+        if (State.State == D3D12DDI_RESOURCE_STATE_COMMON) {
+          State.State = Usage;
+          State.PromotedRead = readOnlyState(Usage);
+        } else if (State.PromotedRead && readOnlyState(Usage))
+          State.State =
+              static_cast<D3D12DDI_RESOURCE_STATES>(State.State | Usage);
+        State.LastBatch = Batch;
+      }
+  }
+  ReleaseSRWLockExclusive(&Resource.TransitionLock);
   return Result;
 }
 
@@ -1120,7 +1220,56 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
 }
 } // namespace
 
-WarpBufferAccess::WarpBufferAccess(WarpDeviceState *Owner) : Owner(Owner) {
+WarpExecutionBatch::WarpExecutionBatch(WarpDeviceState *Owner, bool CopyQueue)
+    : Owner(Owner), CopyQueue(CopyQueue) {
+  if (!Owner) {
+    Result = E_INVALIDARG;
+    return;
+  }
+  UINT64 Previous = Owner->ResourceExecutionSerial.load();
+  for (;;) {
+    if (Previous == std::numeric_limits<UINT64>::max()) {
+      Result = E_UNEXPECTED;
+      return;
+    }
+    if (Owner->ResourceExecutionSerial.compare_exchange_weak(Previous,
+                                                             Previous + 1)) {
+      Serial = Previous + 1;
+      return;
+    }
+  }
+}
+
+WarpExecutionBatch::~WarpExecutionBatch() {
+  if (!Serial)
+    return;
+  AcquireSRWLockShared(&Owner->ResourceLock);
+  for (auto *Resource = static_cast<ResourceState *>(Owner->ResourceList);
+       Resource; Resource = Resource->Next) {
+    AcquireSRWLockExclusive(&Resource->TransitionLock);
+    if (Resource->ExecutionStates)
+      for (UINT I = 0, Count = subresourceCount(*Resource); I < Count; ++I) {
+        auto &State = Resource->ExecutionStates[I];
+        if (State.LastBatch != Serial ||
+            (Resource->PendingTransitions &&
+             Resource->PendingTransitions[I].Active))
+          continue;
+        if (CopyQueue || Resource->Desc.ResourceType == D3D12DDI_RT_BUFFER ||
+            (Resource->Desc.Flags &
+             D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS) ||
+            State.PromotedRead) {
+          State.State = D3D12DDI_RESOURCE_STATE_COMMON;
+          State.PromotedRead = false;
+        }
+      }
+    ReleaseSRWLockExclusive(&Resource->TransitionLock);
+  }
+  ReleaseSRWLockShared(&Owner->ResourceLock);
+}
+
+WarpBufferAccess::WarpBufferAccess(WarpDeviceState *Owner,
+                                   WarpExecutionBatch *Batch)
+    : Owner(Owner), Batch(Batch) {
   if (Owner)
     AcquireSRWLockShared(&Owner->ResourceLock);
 }
@@ -1132,24 +1281,30 @@ WarpBufferAccess::~WarpBufferAccess() {
 
 HRESULT WarpBufferAccess::range(D3D12DDI_HRESOURCE Resource, UINT64 Offset,
                                 UINT64 Size, void *&Data, bool UnorderedAccess,
-                                bool DataAccess) {
+                                bool DataAccess,
+                                D3D12DDI_RESOURCE_STATES Usage) {
   return storageRange(Resource, Offset, Size, Data, UnorderedAccess, true,
-                      DataAccess);
+                      DataAccess, Usage);
 }
 
 HRESULT WarpBufferAccess::resourceRange(D3D12DDI_HRESOURCE Resource,
                                         UINT64 Offset, UINT64 Size, void *&Data,
-                                        bool DataAccess) {
-  return storageRange(Resource, Offset, Size, Data, false, false, DataAccess);
+                                        bool DataAccess,
+                                        D3D12DDI_RESOURCE_STATES Usage) {
+  return storageRange(Resource, Offset, Size, Data, false, false, DataAccess,
+                      Usage);
 }
 
 HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
                                        UINT64 Offset, UINT64 Size, void *&Data,
                                        bool UnorderedAccess, bool BufferOnly,
-                                       bool DataAccess) {
+                                       bool DataAccess,
+                                       D3D12DDI_RESOURCE_STATES Usage) {
   Data = nullptr;
   if (!Owner || !Resource.pDrvPrivate)
     return E_INVALIDARG;
+  if (Batch && (Batch->Owner != Owner || FAILED(Batch->status())))
+    return Batch->Owner != Owner ? E_INVALIDARG : Batch->status();
   for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList); Buffer;
        Buffer = Buffer->Next) {
     if (Buffer != Resource.pDrvPrivate)
@@ -1162,7 +1317,8 @@ HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
          !(Buffer->Desc.Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
     if (DataAccess) {
-      HRESULT Result = validateDataAccess(*Buffer, Offset, Size);
+      HRESULT Result = validateDataAccess(*Buffer, Offset, Size,
+                                          Batch ? Batch->Serial : 0, Usage);
       if (FAILED(Result))
         return Result;
     }
@@ -1202,12 +1358,15 @@ HRESULT WarpBufferAccess::executeTransition(
   HRESULT Result = validateTransition(Transition);
   if (FAILED(Result))
     return Result;
+  if (Batch && (Batch->Owner != Owner || FAILED(Batch->status())))
+    return Batch->Owner != Owner ? E_INVALIDARG : Batch->status();
   for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
        Entry = Entry->Next) {
     if (Entry != Transition.hResource.pDrvPrivate)
       continue;
     AcquireSRWLockExclusive(&Entry->TransitionLock);
-    Result = applyTransition(*Entry, Transition, Flags);
+    Result =
+        applyTransition(*Entry, Transition, Flags, Batch ? Batch->Serial : 0);
     ReleaseSRWLockExclusive(&Entry->TransitionLock);
     return Result;
   }
@@ -1472,11 +1631,14 @@ HRESULT WarpBufferAccess::imageView(
 #endif
 
 HRESULT WarpBufferAccess::address(UINT64 Address, void *&Data, UINT64 &Size,
-                                  bool UnorderedAccess, UINT64 AccessSize) {
+                                  bool UnorderedAccess, UINT64 AccessSize,
+                                  D3D12DDI_RESOURCE_STATES Usage) {
   Data = nullptr;
   Size = 0;
   if (!Owner || !Address)
     return E_INVALIDARG;
+  if (Batch && (Batch->Owner != Owner || FAILED(Batch->status())))
+    return Batch->Owner != Owner ? E_INVALIDARG : Batch->status();
   auto ExtentAtAddress = [&](const ResourceState &Buffer) -> UINT64 {
     UINT64 Base = reinterpret_cast<UINT64>(Buffer.Heap->Memory) + Buffer.Offset;
     if (Buffer.Desc.ResourceType != D3D12DDI_RT_BUFFER ||
@@ -1503,10 +1665,16 @@ HRESULT WarpBufferAccess::address(UINT64 Address, void *&Data, UINT64 &Size,
          Buffer; Buffer = Buffer->Next) {
       UINT64 Extent = ExtentAtAddress(*Buffer);
       if (Extent >= AccessSize) {
-        HRESULT Result = validateDataAccess(
-            *Buffer, Buffer->Desc.Width - Extent, AccessSize);
+        HRESULT Result =
+            validateDataAccess(*Buffer, Buffer->Desc.Width - Extent, AccessSize,
+                               Batch ? Batch->Serial : 0, Usage);
         if (SUCCEEDED(Result))
           return Result;
+        if (Result != E_INVALIDARG) {
+          Data = nullptr;
+          Size = 0;
+          return Result;
+        }
       }
     }
   }

@@ -1,5 +1,15 @@
 # Vulkan core mandatory-feature/limit/extension inventory
 
+Native execution-batch state history/promotion/decay leaves Vulkan behavior and
+core/limit advertisements unchanged. Actual access roles track supported states;
+metadata/inactive/OOB/empty accesses do not promote. Decay affects only touched
+eligible subresources, never between lists or across pending splits. Compiler
+fixtures12/12, callbacks65/65, focused native216/216, full FeMe4443
+(15 skipped, 10 unsupported) and native/coexistence5129/5129 pass with confirmed
+FeMe ICD identity. v86 audits5093 unique registered OS gates/21 fixtures.
+Bridge12/artifact17, WARP KMD and product FL null remain unchanged. CTS is
+absent; broader W2 acceptance remains open.
+
 Optional image guards and actual-access lazy BC decoding preserve default
 Vulkan behavior and core/limit advertisements. Original-resource spans validate
 after bounds/masks; metadata, null/OOB/inactive and border-only paths remain

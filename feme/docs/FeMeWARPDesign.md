@@ -1955,7 +1955,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v85
+implementation log and v86
 inventory.
 
 The current private compiler boundary is bridge 12/artifact ABI 17. Shader-info
@@ -2052,8 +2052,8 @@ layers have individual subresource extents; 3D mips include their shrinking
 depth. The existing real callback allocation fixtures also build into compiler
 DDI tests, preserving standalone scenarios while testing actual native resource
 geometry and command-list ranged-barrier admission across all five ordinary
-texture shapes. Full transition/split/state/promotion/decay validation is
-separate.
+texture shapes. Supported transition/split/state/promotion/decay execution is
+described below; complete resource/queue acceptance remains separate.
 Adapter-dependent texture layouts retain the required full-range marker rather
 than accepting finite byte hints merely because FeMe internally stores them
 linearly.
@@ -2508,7 +2508,36 @@ active texels, dormant dimensions, independent pending mips, denied selected mip
 matching-END restoration and complete source/output padding. Bridge12 extends
 the private image-validator POD; artifact17 changes image descriptor stride and
 requires rebuilding older hosts/artifacts. WARP KMD remains unchanged. Ordinary
-state history, promotion/decay and complete removal acceptance remain open.
+complete resource/queue/removal acceptance remains open.
+
+One `WarpExecutionBatch` now spans the entire submitted `ExecuteCommandLists`
+operation, not each recorded list. Actual data-access callbacks carry the
+required CBV/non-pixel SRV/UAV/counter/copy/predicate/query/indirect/immediate
+state. Metadata-only preparation, inactive/OOB accesses and empty spans do not
+promote resources. Per-logical-resource/subresource history starts from the
+retained creation state and is synchronized by the transition lock. Normal
+barriers validate every selected before-state before changing any entry;
+matching split ends publish their after-state.
+
+COMMON promotes only to supported eligible states. Implicit read states may
+combine, but reads/writes do not silently interchange. Ordinary textures cannot
+implicitly promote to UAV writes. Explicit barriers on a COMMON resource may
+use a promotable before-state, preserving traditional buffer state management.
+Batch completion decays only touched subresources: buffers, simultaneous-access
+textures, copy-queue accesses and implicitly promoted read-only states. Explicit
+ordinary texture states persist, pending splits do not decay, and empty batches
+cannot decay unrelated resources. The batch serial is checked for exhaustion;
+lazy history allocation failures propagate explicitly. Registry-based cleanup
+does not retain potentially destroyed resource pointers.
+
+Existing real owned heap/compiler fixtures cover combined reads, incompatible
+accesses, exact before-state history, whole-span/whole-resource atomic failure,
+buffer/texture/simultaneous/copy decay, independent mips, pending split retention,
+empty batches and serial exhaustion. Owned selected-mip shader guards now run
+inside that batch scope. Rules follow the public
+[resource-barrier promotion/decay contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12);
+stock-runtime native controls retain their existing independent oracles.
+Private bridge12/artifact17 and the existing WARP KMD ABI remain unchanged.
 
 Compute pipeline validation reads the root-owned blob through the existing
 RootBindingPlan reader and matcher before acquiring a compiled pipeline.

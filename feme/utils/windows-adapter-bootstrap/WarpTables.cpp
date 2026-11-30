@@ -1785,27 +1785,32 @@ struct DispatchBindings {
         (Flags & ~1u))
       return E_INVALIDARG;
     const auto &Span = Prepared.BufferAccess[Index];
+    auto Usage = Prepared.Buffers[Index].Namespace == 3
+                     ? D3D12DDI_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                 : Prepared.Buffers[Index].Namespace == 2
+                     ? D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS
+                     : D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     void *Data = nullptr;
     if (Flags & 1u) {
       if (!Span.CounterResource.pDrvPrivate ||
           Offset > std::numeric_limits<UINT64>::max() - Span.CounterOffset)
         return E_INVALIDARG;
-      return Prepared.Access->range(Span.CounterResource,
-                                    Span.CounterOffset + Offset, Size, Data,
-                                    true, true);
+      return Prepared.Access->range(
+          Span.CounterResource, Span.CounterOffset + Offset, Size, Data, true,
+          true, D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
     }
     if (Span.Resource.pDrvPrivate) {
       if (Offset > std::numeric_limits<UINT64>::max() - Span.Offset)
         return E_INVALIDARG;
       return Prepared.Access->range(Span.Resource, Span.Offset + Offset, Size,
-                                    Data, Span.UnorderedAccess, true);
+                                    Data, Span.UnorderedAccess, true, Usage);
     }
     if (Span.Address) {
       if (Offset > std::numeric_limits<UINT64>::max() - Span.Address)
         return E_INVALIDARG;
       UINT64 Extent = 0;
       return Prepared.Access->address(Span.Address + Offset, Data, Extent,
-                                      Span.UnorderedAccess, Size);
+                                      Span.UnorderedAccess, Size, Usage);
     }
     return Span.InlineConstants ? S_OK : E_INVALIDARG;
   }
@@ -1819,8 +1824,11 @@ struct DispatchBindings {
         !Prepared.ImageResources[Index].pDrvPrivate)
       return E_INVALIDARG;
     void *Data = nullptr;
-    return Prepared.Access->resourceRange(Prepared.ImageResources[Index],
-                                          Offset, Size, Data, true);
+    return Prepared.Access->resourceRange(
+        Prepared.ImageResources[Index], Offset, Size, Data, true,
+        Prepared.Images[Index].Namespace == 2
+            ? D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS
+            : D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   }
 };
 
@@ -3756,6 +3764,10 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
 }
 
 HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
+  feme::probe::WarpExecutionBatch Batch(
+      State->Owner, State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+  if (FAILED(Batch.status()))
+    return Batch.status();
   HRESULT Result = S_OK;
   bool Predicated = false;
   for (auto *Command = Submission->First; Command && SUCCEEDED(Result);
@@ -3763,7 +3775,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     Result = State->Owner->QueueRemovalResult.load();
     if (FAILED(Result))
       break;
-    feme::probe::WarpBufferAccess Access(State->Owner);
+    feme::probe::WarpBufferAccess Access(State->Owner, &Batch);
     if (Command->BeginsList)
       Predicated = false;
     if (Command->Type == RecordedCommand::Kind::Predication) {
@@ -3772,7 +3784,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         void *Data = nullptr;
         Result =
             Access.range(Command->Predicate.Resource, Command->Predicate.Offset,
-                         sizeof(UINT64), Data, false, true);
+                         sizeof(UINT64), Data, false, true,
+                         D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
         if (FAILED(Result))
           continue;
         UINT64 Value = 0;
@@ -3799,7 +3812,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         Result = Access.range(Command->Destination.BaseAddress.UMD.hResource,
                               Command->Destination.BaseAddress.UMD.Offset,
                               UINT64(Command->QueryCount) * Data->resultSize(),
-                              Destination, false, true);
+                              Destination, false, true,
+                              D3D12DDI_RESOURCE_STATE_COPY_DEST);
       if (FAILED(Result))
         continue;
       AcquireSRWLockExclusive(&Data->Lock);
@@ -3874,8 +3888,9 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
       void *Data = nullptr;
       UINT64 Size = 0;
-      Result = Access.address(Command->ImmediateAddress, Data, Size, false,
-                              sizeof(UINT32));
+      Result =
+          Access.address(Command->ImmediateAddress, Data, Size, false,
+                         sizeof(UINT32), D3D12DDI_RESOURCE_STATE_COPY_DEST);
       if (SUCCEEDED(Result) && Size < sizeof(UINT32))
         Result = E_INVALIDARG;
       if (SUCCEEDED(Result)) {
@@ -3908,7 +3923,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
           void *Data = nullptr;
           Result = Access.range(Command->CountBuffer.BaseAddress.UMD.hResource,
                                 Command->CountBuffer.BaseAddress.UMD.Offset,
-                                sizeof(UINT), Data, false, true);
+                                sizeof(UINT), Data, false, true,
+                                D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
           if (SUCCEEDED(Result)) {
             UINT Requested = 0;
             std::memcpy(&Requested, Data, sizeof(Requested));
@@ -3920,7 +3936,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
           Result = Access.range(
               Command->ArgumentBuffer.BaseAddress.UMD.hResource,
               Command->ArgumentBuffer.BaseAddress.UMD.Offset,
-              UINT64(Count) * Command->ByteStride, Arguments, false, true);
+              UINT64(Count) * Command->ByteStride, Arguments, false, true,
+              D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT);
       }
       for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
         const char *Argument = Arguments
@@ -3966,7 +3983,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
         UINT64(Command->CopySlices - 1) * Command->DestinationSlicePitch +
             UINT64(Command->CopyRows - 1) * Command->DestinationRowPitch +
             Command->Bytes,
-        Destination, true);
+        Destination, true, D3D12DDI_RESOURCE_STATE_COPY_DEST);
     if (SUCCEEDED(Result))
       Result = Access.resourceRange(
           Command->Source.BaseAddress.UMD.hResource,
@@ -3974,7 +3991,7 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
           UINT64(Command->CopySlices - 1) * Command->SourceSlicePitch +
               UINT64(Command->CopyRows - 1) * Command->SourceRowPitch +
               Command->Bytes,
-          Source, true);
+          Source, true, D3D12DDI_RESOURCE_STATE_COPY_SOURCE);
     if (SUCCEEDED(Result)) {
       if (Command->Type == RecordedCommand::Kind::AtomicCopy) {
         if (reinterpret_cast<UINT_PTR>(Source) % Command->Bytes ||

@@ -205,7 +205,7 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
-The generated v85 inventory
+The generated v86 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -467,8 +467,8 @@ splits. Disjoint subresources, empty spans and metadata queries remain legal.
 Indirect maximum bounds remain metadata-validated before count-limited data
 access; GPUVAs retain logical-alias bounds without borrowing backing memory.
 Executed supported shader buffer/image/counter spans now receive the guards
-described below. Ordinary state history, promotion/decay and removal acceptance
-remain open; split pairing alone does not close W2(d).
+described below. Supported ordinary state history and promotion/decay now execute
+at batch boundaries; broader resource/queue/removal acceptance remains open.
 
 Queue-observed DXGI removal/hung/reset/internal errors now retain the first
 device-wide status and wake other queues' readiness waits through a shared
@@ -499,7 +499,19 @@ retain independent pending mips, deny actual pending reads, preserve dormant
 dimensions and restore reads on matching END with full source/output guards.
 Bridge12/artifact17 version the private image callback and descriptor stride,
 requiring host/artifact rebuilds without changing WARP KMD or default Vulkan
-behavior. Ordinary state history/promotion/decay and broader W2 remain open.
+behavior. Broader W2 resource/queue/removal acceptance remains open.
+
+Supported ordinary state history now tracks actual access roles and physical
+subresources within one `ExecuteCommandLists` batch. Normal barriers validate
+complete before-state history atomically; COMMON promotion combines eligible
+reads without permitting implicit read/write changes or ordinary-texture UAV
+promotion. Completion decays only touched buffer/simultaneous/copy-queue/
+implicit-read subresources, never between lists or across pending splits.
+Owned buffer/texture fixtures cover invalid access/before-state rejection,
+whole-range atomic failure, independent mips, empty/unrelated decay, split
+retention and explicit serial exhaustion. Selected-mip shader controls now
+exercise the batch scope. Broader roots/resource classes/queue/removal
+acceptance still keeps W2 open.
 
 The shared compiler/runtime and Windows bridge now support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/
