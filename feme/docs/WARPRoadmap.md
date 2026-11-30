@@ -205,6 +205,11 @@ initialized UINT64 results and zero raster samples around compute/indirect work.
 Owned/reference same-queue and direct-queue handoff controls preserve every
 result/guard byte, shader invocation counts, replay and held query ownership.
 Nonzero raster sample accumulation remains W3 work.
+The shared CPU runtime's raw/structured/typed bounds check now rejects a
+large execution-time offset or element index that previously wrapped
+64-bit arithmetic and spuriously passed, instead of only checking already
+well-formed ranges; this is overflow-safety for already-claimed format
+coverage, not new format/view coverage.
 The generated v106 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.

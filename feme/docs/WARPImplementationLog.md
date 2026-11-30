@@ -6395,6 +6395,55 @@ ABI 8 and argument layouts remain unchanged. Bound/static D3D12
 descriptors and broader conformance remain open; `CreateDevice` remains
 `E_NOTIMPL`; W2(a)/W2(b)/W3(b) are not closed.
 
+**W2(b) overflow-safe typed/raw/structured bounds checks (2026-11-30).**
+
+The shared CPU runtime's `femeRTCheckAccess` computed `Offset + AccessSize`
+and compared the sum against `SizeInBytes`. A sufficiently large `Offset`
+(as can reach the helper from an execution-time element index multiplied
+by an element size) can wrap `uint64_t` addition, producing a small sum
+that spuriously passes bounds checking even though the real access falls
+far outside the descriptor's storage. The comparison is rewritten as
+`AccessSize <= Size && Offset <= Size - AccessSize`, which cannot overflow
+for any `uint64_t` inputs. Typed loads/stores/atomic-address computation
+separately formed `ByteOffset = ElementIndex * ElemSize` before calling the
+byte-range check, so that multiplication could itself wrap before the
+(now-safe) range comparison ran. A new `femeRTCheckTypedAccess` helper
+validates typed accesses in element units against an element count derived
+from `SizeInBytes / ElemSize`, so a wrapped byte offset cannot alias a
+valid texel; every typed load/store/atomic-address helper now calls it
+instead of recomputing the byte-range check directly.
+
+No C ABI field, artifact version, stock KMD contract or public capability
+changed; this closes an unconditional-overflow correctness gap present
+across every already-claimed typed/raw/structured format, not new format
+coverage. `BufferWrappedScalarAccesses`, `TypedBufferWrappedVectorAccesses`,
+and `TypedBufferWrappedFloatAndPackedAccesses` add focused runtime
+regression coverage: raw/structured/typed loads, stores and atomics driven
+with indices and byte offsets chosen to wrap the old 64-bit arithmetic
+(e.g. `UINT64_MAX`, `UINT64_MAX / ElemSize + 1`) across all exercised typed
+formats (`R32_UINT`, `R32G32B32A32_UINT`, `R32_FLOAT`, `R32G32_FLOAT`,
+`R32G32B32A32_FLOAT`, `R32G32_UINT`, `R8_UINT`, `R16_UINT`), confirming the
+guard rejects every wrapped access (zero reads, no-op stores, access-guard
+callback not invoked) while a genuinely in-range final element still reads,
+writes and atomically updates correctly.
+
+Focused `FeMeRuntimeCPUTests` (348/348, including the three new cases)
+passes in ~125s. Targeted-line `clang-format --style=file` reports no
+changes on either modified file. `git diff --check` is clean. A full
+`check-feme`/native/reference sweep was not re-run this session; the change
+is scoped to bounds-check arithmetic shared by already-tested helpers and
+is covered directly by the new unit tests. No vendor implementation
+copying, push, or system-state/driver change occurred.
+
+W2 remains open. This is a correctness fix, not new sub-milestone closure;
+the W2(a)-(d) remaining-work lists are unchanged by it. Next: pick up one
+of the previously recorded next steps (native MSAA allocation/view
+sample-aware contracts, remaining plane/format/sampling/counter/root/
+visibility/volatility/public acceptance, or resource/state/query/queue/
+removal/residency/shared/reserved/DRED acceptance). The isolated stock
+ARM64 maximum-stride WARP JIT reference defect remains a separately
+blocked, unrelated issue.
+
 **W2(a)/W2(b) RGB32 integer read decoding (2026-11-24).**
 
 The shared CPU runtime now recognizes `R32G32B32_UINT` and
