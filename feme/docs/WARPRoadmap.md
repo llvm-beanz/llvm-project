@@ -225,9 +225,11 @@ tail padding forwarded by the stock runtime instead of removing valid devices.
 Heap residency additionally validates live per-owner registrations before
 dereferencing handles. Native null/inaccessible/foreign/stale requests preserve
 caller outputs and avoid KMD paging callbacks; failed deallocation retains
-registration until cleanup retry. Other handle-taking callbacks, public
-residency priorities/budgets and the remaining W2 resource contracts are not
-closed by this correction.
+registration until cleanup retry. Map/Unmap now use the same live heap
+registry. Invalid maps preserve their output; invalid unmaps report an error.
+A heap left unlocked after failed deallocation no longer returns an invalid
+mapping. Other handle-taking callbacks, public residency priorities/budgets,
+and the remaining W2 resource contracts stay open.
 The compiler-backed adapter now admits unbounded binding publicly with
 resource binding tier3. Eight owned/reference Root Signature 1.0/1.1 controls
 execute 300-slot CBV/raw-SRV/raw-UAV/image-SRV classes through mixed
@@ -266,7 +268,16 @@ also pass owned/reference execution. Nonzero first elements and independently
 weighted vector components distinguish actual structured data and stride;
 all 104 finite/unbounded/failure promise controls pass, including wrong-class
 and never-opened secondary-queue cases for the new kinds.
-The generated v116 inventory
+Unbounded R32_UINT 2D UAV arrays additionally cover non-uniform reads and
+writes through slot 299, live mip replacement, inter-dispatch visibility,
+and exact mip readback. Unbounded comparison sampler arrays independently
+rebind through slot 2047 and match stock WARP for point `SampleCmpLevelZero`,
+including border sampling and null SRVs. Owned comparison controls reject
+an accessed regular sampler but allow an unused wrong-mode descriptor.
+Root Signature 1.0/1.1 tables also execute same-type ranges sharing one
+physical descriptor slot at disjoint shader registers/spaces. Shader-register
+overlaps and cross-type physical overlaps remain invalid.
+The generated v118 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -735,7 +746,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders, including cross-root unique static-sampler budgets rather than declaration-count caps. Extend passing public tier3 unbounded all-class and wrong-class failure controls to remaining view kinds and sampler-mode hardening. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
+| W2(a) | Finish root-signature 1.0/1.1 register/range/visibility validation against retained shaders, including cross-root unique static-sampler budgets rather than declaration-count caps. Extend the tier 3 controls beyond the passing typed/structured buffers, 2D UAVs and point comparison samplers to counter arrays, other image shapes and remaining sampler modes. Exercise finite static/static-while-set policies for UAV/image/sampler operations and GPU-side changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/priority/budget behavior or explicitly constrain public admission. Extend live-registry handle validation beyond residency callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |

@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 117)
+  set(FEME_WARP_PROFILE_VERSION 118)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_OCCLUSION_GATES "")
@@ -955,6 +955,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_custom_target(warp-root-promise-fixture
       DEPENDS "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")
     add_dependencies(warp-compiler-harness warp-root-promise-fixture)
+    set(WARP_DXIL_TABLE_ALIAS_FIXTURE
+      "${WARP_COMPILER_OUTPUT_DIR}/owned-table-alias-promises.dxil")
+    add_custom_command(OUTPUT "${WARP_DXIL_TABLE_ALIAS_FIXTURE}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+      COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main -DTABLE_ALIAS=1
+        -Fo "${WARP_DXIL_TABLE_ALIAS_FIXTURE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/RootSignaturePromises.hlsl"
+      DEPENDS RootSignaturePromises.hlsl
+      VERBATIM)
+    add_custom_target(warp-table-alias-fixture
+      DEPENDS "${WARP_DXIL_TABLE_ALIAS_FIXTURE}")
+    add_dependencies(warp-compiler-harness warp-table-alias-fixture)
     set(WARP_DXIL_RUNTIME_PROMISE_FIXTURE
       "${WARP_COMPILER_OUTPUT_DIR}/owned-runtime-promises.dxil")
     add_custom_command(OUTPUT "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}"
@@ -966,35 +978,45 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_custom_target(warp-runtime-promise-fixture
       DEPENDS "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
     add_dependencies(warp-compiler-harness warp-runtime-promise-fixture)
-    foreach(buffer_kind IN ITEMS typed structured image)
+    foreach(view_kind IN ITEMS typed structured image comparison)
       set(runtime_fixture
-        "${WARP_COMPILER_OUTPUT_DIR}/owned-${buffer_kind}-runtime-promises.dxil")
-      set(WARP_DXIL_RUNTIME_${buffer_kind}_PROMISE_FIXTURE "${runtime_fixture}")
-      string(TOUPPER "${buffer_kind}" buffer_define)
+        "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
+      set(WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE "${runtime_fixture}")
+      string(TOUPPER "${view_kind}" view_define)
+      if(view_kind STREQUAL "comparison")
+        set(view_define COMPARISON_SAMPLERS)
+      else()
+        string(APPEND view_define "_BUFFERS")
+      endif()
       add_custom_command(OUTPUT "${runtime_fixture}"
         COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main -DRUNTIME_ARRAYS=1
-          "-D${buffer_define}_BUFFERS=1" -Fo "${runtime_fixture}"
+          "-D${view_define}=1" -Fo "${runtime_fixture}"
           "${CMAKE_CURRENT_SOURCE_DIR}/RootSignaturePromises.hlsl"
         DEPENDS RootSignaturePromises.hlsl
         VERBATIM)
-      add_custom_target(warp-${buffer_kind}-runtime-promise-fixture
+      add_custom_target(warp-${view_kind}-runtime-promise-fixture
         DEPENDS "${runtime_fixture}")
       add_dependencies(warp-compiler-harness
-        warp-${buffer_kind}-runtime-promise-fixture)
+        warp-${view_kind}-runtime-promise-fixture)
     endforeach()
-    foreach(binding IN ITEMS root table unbounded unbounded-typed unbounded-structured unbounded-image)
+    foreach(binding IN ITEMS root table table-alias unbounded unbounded-typed
+                             unbounded-structured unbounded-image
+                             unbounded-comparison)
       set(policies legacy default volatile static-execute static)
       set(promise_fixture "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")
       if(binding STREQUAL "table")
         list(APPEND policies descriptors-volatile all-volatile
           volatile-static-execute bounds bounds-volatile bounds-static-execute
           bounds-static)
+      elseif(binding STREQUAL "table-alias")
+        set(policies legacy all-volatile)
+        set(promise_fixture "${WARP_DXIL_TABLE_ALIAS_FIXTURE}")
       elseif(binding MATCHES "^unbounded")
         set(policies legacy all-volatile)
         set(promise_fixture "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
         if(NOT binding STREQUAL "unbounded")
-          string(REPLACE "unbounded-" "" buffer_kind "${binding}")
-          set(promise_fixture "${WARP_DXIL_RUNTIME_${buffer_kind}_PROMISE_FIXTURE}")
+          string(REPLACE "unbounded-" "" view_kind "${binding}")
+          set(promise_fixture "${WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE}")
         endif()
       endif()
       foreach(policy IN LISTS policies)

@@ -708,6 +708,42 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public descriptor-table aliases, unbounded texture UAVs and comparison samplers
+
+The shared root-binding parser now permits same-type descriptor ranges to share
+physical table offsets at distinct shader registers or spaces. It still rejects
+cross-type physical overlap and overlapping visible shader registers. Before the
+fix, stock WARP executed the original DXIL on Root Signatures 1.0 and 1.1 but
+FeMe rejected the valid root at pipeline creation. Owned/reference tests
+exercise the aliased SRV with live heap updates, nulls, guarded replay and held
+recording lifetime.
+
+The unbounded R32_UINT 2D UAV controls load and store across two live mip
+views. Later dispatches read GPU-written texels behind UAV barriers; the
+oracle checks both mip readbacks, padding, source guards and null operations.
+The unbounded comparison sampler controls use point `SampleCmpLevelZero`
+with LESS/GREATER, texel and border comparisons, separate resource/sampler
+heap rebinding, replay and held ownership. An owned-only control keeps a
+wrong-mode sampler at an unused slot; selecting one at slot 2047 instead
+fails after two dispatches, skips the final readback copy, and wakes both
+queues in the never-opened secondary-queue case.
+
+All 136 public promise cases, including eight alias cases and 24 new
+unbounded-image/comparison cases, passed on Windows ARM64 build 26300 with SDK
+10.0.26100.0. All 31 root-binding planner unit tests passed.
+
+These are W2(a)/W2(b) slices, not general root/volatility, counter-array,
+format, resource or synchronization conformance.
+
+#### Live heap mapping validation
+
+Map and unmap now pin the per-device pageable registry and verify heap
+membership before using private storage. Native tests cover invalid handles,
+unchanged map outputs and unmap error reporting. A failed deallocation still
+keeps the allocation registered for cleanup retry, but a successful unlock
+prevents subsequent maps. This hardens W2(c) mapping without changing public
+resource admission or general residency support.
+
 #### Public unbounded typed and structured buffer kinds
 
 The existing all-class unbounded workload now also compiles original DXIL

@@ -2432,7 +2432,14 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
 }
 
 enum class RootPromiseFault { None, DescriptorClass, HeldQueue };
-enum class RootPromiseViewKind { Raw, Typed, Structured, ImageUAV };
+enum class RootPromiseViewKind {
+  Raw,
+  Typed,
+  Structured,
+  ImageUAV,
+  Comparison,
+  TableAlias,
+};
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
@@ -2442,8 +2449,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const bool ImageUAV = ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool Comparison = ViewKind == RootPromiseViewKind::Comparison;
+  const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured;
-  const bool Raw = ViewKind == RootPromiseViewKind::Raw || ImageUAV;
+  const bool Raw = ViewKind != RootPromiseViewKind::Typed && !Structured;
   const UINT Components = Structured ? 3 : 1;
   const UINT InputFirstWord = Structured ? 6 : 4;
   const UINT ExtraFirstWord = Structured ? 54 : 56;
@@ -2475,6 +2484,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                                        : D3D_ROOT_SIGNATURE_VERSION_1_1))
     return report("Missing root-signature version", E_FAIL);
   D3D12_DESCRIPTOR_RANGE1 Ranges[5]{};
+  D3D12_DESCRIPTOR_RANGE1 AliasedSRVs[2]{};
   D3D12_ROOT_PARAMETER1 Parameters[7]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
   Parameters[0].Descriptor = {3, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
@@ -2509,23 +2519,34 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     Parameters[Classes + 1].DescriptorTable = {1, &Ranges[Classes]};
   }
+  if (TableAlias) {
+    AliasedSRVs[0] = AliasedSRVs[1] = Ranges[0];
+    AliasedSRVs[1].BaseShaderRegister = 7;
+    AliasedSRVs[1].RegisterSpace = 8;
+    Parameters[1].DescriptorTable = {2, AliasedSRVs};
+  }
   Parameters[ConstantsIndex].ParameterType =
       D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
   Parameters[ConstantsIndex].Constants = {0, 0, 2};
   ComPtr<ID3DBlob> Blob, Errors;
   if (Legacy) {
     D3D12_ROOT_PARAMETER LegacyParameters[7]{};
-    D3D12_DESCRIPTOR_RANGE LegacyRanges[5]{};
+    D3D12_DESCRIPTOR_RANGE LegacyRanges[6]{};
+    UINT RangeCursor = 0;
     for (UINT I = 0; I <= ConstantsIndex; ++I) {
       const auto &Input = Parameters[I];
       auto &Output = LegacyParameters[I];
       Output.ParameterType = Input.ParameterType;
       if (Input.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
-        const auto &Range = Ranges[I - 1];
-        LegacyRanges[I - 1] = {Range.RangeType, Range.NumDescriptors,
-                               Range.BaseShaderRegister, Range.RegisterSpace,
-                               Range.OffsetInDescriptorsFromTableStart};
-        Output.DescriptorTable = {1, &LegacyRanges[I - 1]};
+        const auto &Table = Input.DescriptorTable;
+        Output.DescriptorTable = {Table.NumDescriptorRanges,
+                                  &LegacyRanges[RangeCursor]};
+        for (UINT J = 0; J < Table.NumDescriptorRanges; ++J) {
+          const auto &Range = Table.pDescriptorRanges[J];
+          LegacyRanges[RangeCursor++] = {
+              Range.RangeType, Range.NumDescriptors, Range.BaseShaderRegister,
+              Range.RegisterSpace, Range.OffsetInDescriptorsFromTableStart};
+        }
       } else if (Input.ParameterType ==
                  D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
         Output.Constants = Input.Constants;
@@ -2629,7 +2650,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         Source[SeedOffset / sizeof(UINT) + 60 + C] =
             503 + Iteration * 700 + C * 109;
       }
-      float Texel = static_cast<float>(11 + Iteration * 10);
+      float Texel = Comparison ? (Iteration & 1 ? 0.75f : 0.25f)
+                               : static_cast<float>(11 + Iteration * 10);
       std::memcpy(&Source[ImageOffset / sizeof(UINT)], &Texel, sizeof(Texel));
     }
     if (ImageUAV)
@@ -2690,7 +2712,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       return Result;
     D3D12_DESCRIPTOR_HEAP_DESC SamplerHeapDesc{};
     SamplerHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-    SamplerHeapDesc.NumDescriptors = 2;
+    SamplerHeapDesc.NumDescriptors = Comparison ? 3 : 2;
     Result = report("Create unbounded CPU samplers",
                     Device->CreateDescriptorHeap(&SamplerHeapDesc,
                                                  IID_PPV_ARGS(&CPUSamplers)));
@@ -2701,18 +2723,28 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     if (!SamplerStride)
       return report("Missing unbounded sampler stride", E_FAIL);
     auto CPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
-    for (UINT I = 0; I < 2; ++I) {
+    for (UINT I = 0; I < SamplerHeapDesc.NumDescriptors; ++I) {
       D3D12_SAMPLER_DESC Sampler{};
-      Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+      bool ComparisonFilter = Comparison && I < 2;
+      Sampler.Filter = ComparisonFilter
+                           ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
+                           : D3D12_FILTER_MIN_MAG_MIP_POINT;
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
           D3D12_TEXTURE_ADDRESS_MODE_BORDER;
       Sampler.MaxAnisotropy = 1;
-      Sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+      Sampler.ComparisonFunc = !ComparisonFilter ? D3D12_COMPARISON_FUNC_NEVER
+                               : I               ? D3D12_COMPARISON_FUNC_GREATER
+                                                 : D3D12_COMPARISON_FUNC_LESS;
       Sampler.MaxLOD = D3D12_FLOAT32_MAX;
-      Sampler.BorderColor[0] = I ? 47.0f : 31.0f;
+      Sampler.BorderColor[0] =
+          Comparison ? (I ? 0.625f : 0.875f) : (I ? 47.0f : 31.0f);
       Sampler.BorderColor[3] = 1.0f;
       Device->CreateSampler(&Sampler, {CPU.ptr + I * SamplerStride});
     }
+    Result = report("Create unbounded sampler status",
+                    Device->GetDeviceRemovedReason());
+    if (FAILED(Result))
+      return Result;
     SamplerHeapDesc.NumDescriptors = SamplerCount;
     SamplerHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     for (UINT I = 0; I < 2; ++I) {
@@ -3020,6 +3052,17 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           }
         }
       }
+      if (Comparison && !Reference) {
+        auto CPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
+        auto GPU = GPUSamplers[InvalidAccess ? 1 : 0]
+                       ->GetCPUDescriptorHandleForHeapStart();
+        // The failure is reached on the third dispatch. Positive runs leave an
+        // unused wrong-mode descriptor in the bound heap instead.
+        const UINT Slot = InvalidAccess ? SamplerCount - 1 : SamplerCount - 2;
+        Device->CopyDescriptorsSimple(1, {GPU.ptr + Slot * SamplerStride},
+                                      {CPU.ptr + 2 * SamplerStride},
+                                      D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+      }
       void *Memory = nullptr;
       HRESULT Status = report("Seed root-promise readback",
                               Readback->Map(0, &NoRead, &Memory));
@@ -3031,11 +3074,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       if (!Memory)
         return report("Missing root-promise readback", E_FAIL);
       if (InvalidAccess) {
-        auto GPU = GPUHeaps[1]->GetCPUDescriptorHandleForHeapStart();
-        auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
-        Device->CopyDescriptorsSimple(1, {GPU.ptr + (Count + 299) * Stride},
-                                      {CPU.ptr + 2 * Stride},
-                                      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        if (!Comparison) {
+          auto GPU = GPUHeaps[1]->GetCPUDescriptorHandleForHeapStart();
+          auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
+          Device->CopyDescriptorsSimple(1, {GPU.ptr + (Count + 299) * Stride},
+                                        {CPU.ptr + 2 * Stride},
+                                        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        }
         Status = report("Map invalid-access readback guards",
                         Readback->Map(0, &Full, &FaultReadback));
         FaultReadbackMapped = SUCCEEDED(Status);
@@ -3140,16 +3185,22 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
         for (UINT I = 0; I < 5; ++I) {
           UINT Index = Unbounded ? (I == 4 ? 299 : I * 67) : 0;
-          bool Second = ((Dispatch & 1) != Swap) != ((Index & 1) != 0);
+          bool Second = (((Dispatch & 1) != 0) != Swap) != ((Index & 1) != 0);
           UINT Sample = 0;
           if (Unbounded) {
             float Texel;
             std::memcpy(&Texel, &Source[ImageOffset / sizeof(UINT)],
                         sizeof(Texel));
+            UINT SamplerIndex = I == 4 ? SamplerCount - 1 : I * 521;
             bool SamplerSecond =
-                ((Dispatch >= 2) != Swap) != ((Index & 1) != 0);
-            Sample =
-                I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
+                ((Dispatch >= 2) != Swap) != ((SamplerIndex & 1) != 0);
+            if (Comparison) {
+              float Value = I & 1 ? (SamplerSecond ? 0.625f : 0.875f) : Texel;
+              Sample = SamplerSecond ? 0.5f > Value : 0.5f < Value;
+            } else {
+              Sample =
+                  I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
+            }
           }
           UINT BufferValue = 0, ExtraValue = 0;
           if (!Bounds || I != 4) {
@@ -3238,7 +3289,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   }
   if (SUCCEEDED(Result)) {
     if (InvalidAccess)
-      std::printf("Accessed wrong-class descriptor, removal event and "
+      std::printf("Accessed invalid descriptor, removal event and "
                   "source/readback guards PASS (ordered=%u held-queue=%u)\n",
                   Ordered, HeldFailureQueue);
     else
@@ -6594,10 +6645,12 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-root-promises") == 0) &&
       (std::wcscmp(Argv[3], L"root") == 0 ||
        std::wcscmp(Argv[3], L"table") == 0 ||
+       std::wcscmp(Argv[3], L"table-alias") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
-       std::wcscmp(Argv[3], L"unbounded-image") == 0)) {
+       std::wcscmp(Argv[3], L"unbounded-image") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-comparison") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
                           ? RootPromiseViewKind::Typed
@@ -6605,8 +6658,14 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::Structured
                       : std::wcscmp(Argv[3], L"unbounded-image") == 0
                           ? RootPromiseViewKind::ImageUAV
+                      : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
+                          ? RootPromiseViewKind::Comparison
+                      : std::wcscmp(Argv[3], L"table-alias") == 0
+                          ? RootPromiseViewKind::TableAlias
                           : RootPromiseViewKind::Raw;
-    TablePromises = UnboundedPromises || std::wcscmp(Argv[3], L"table") == 0;
+    TablePromises = UnboundedPromises ||
+                    PromiseViewKind == RootPromiseViewKind::TableAlias ||
+                    std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
       const wchar_t *Name;
       UINT Flags;
@@ -6645,6 +6704,7 @@ int wmain(int Argc, wchar_t **Argv) {
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
   bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV;
+  bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
 #ifdef FEME_WARP_COEXIST
@@ -8225,7 +8285,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Audit &&
           Dispatches ==
-              (InvalidAccessPromises ? 1u
+              (InvalidAccessPromises ? (ComparisonPromises ? 2u : 1u)
                : RootPromises        ? (ImageUAVPromises    ? 5u
                                         : UnboundedPromises ? 4u
                                                             : 3u) *

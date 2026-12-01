@@ -22,9 +22,17 @@ struct BiasData {
 };
 ConstantBuffer<BiasData> biases[] : register(b3, space7);
 Texture2D<float> images[] : register(t3, space8);
+#ifdef COMPARISON_SAMPLERS
+SamplerComparisonState samplers[] : register(s3, space8);
+#else
 SamplerState samplers[] : register(s3, space8);
+#endif
+#else
+#ifdef TABLE_ALIAS
+ByteAddressBuffer input : register(t7, space8);
 #else
 ByteAddressBuffer input : register(t3, space7);
+#endif
 cbuffer Bias : register(b3, space7) { uint bias; }
 #endif
 cbuffer Destination : register(b0) {
@@ -55,8 +63,13 @@ RWByteAddressBuffer output : register(u3);
   uint bufferValue = inputs[index].Load(element * 4);
   uint extraValue = extraInputs[index].Load(0);
 #endif
-  uint value = bufferValue + biases[index].bias + extraValue +
-               (uint)images[index].SampleLevel(samplers[samplerIndex], uv, 0);
+#ifdef COMPARISON_SAMPLERS
+  uint sample =
+      (uint)images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5);
+#else
+  uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex], uv, 0);
+#endif
+  uint value = bufferValue + biases[index].bias + extraValue + sample;
 #else
   uint value = input.Load(element * 4) + bias;
 #endif
