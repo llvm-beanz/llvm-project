@@ -1158,6 +1158,15 @@ disabled, stopped before generating tests. The pinned
 file were not staged. Existing packaged WARP probes are separate from that
 corpus.
 
+The package was subsequently restored from the checkout's configured feed
+into `build-rel\w2pkgs`, along with the pinned NuGet and VPack dependencies.
+Keep the staging path short: NuGet extracted the same package successfully
+there after rolling back under the longer session-artifact path. The
+ARM64 configure succeeded in `build-rel\w2arm64` with both `-A ARM64`
+and `-DPLATFORM_NAME=ARM64`; the latter selects the vcpkg target triplet.
+The generated `D3DConf_12_Core` target links all six W2 test selections.
+Successful configuration does not establish a deployed or passing corpus.
+
 #### Public unbounded binding admission
 
 Inventory v150 extends the finite static-descriptor and unbounded linear
