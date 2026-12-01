@@ -1297,9 +1297,11 @@ deallocation obligations to the existing heap lifecycle.
 The owned and stock same-device public controls close the shared handle
 and release the exporter resource before checking the imported buffer's
 exact copied payload and destination guards. Five standalone heap tests and
-29 packaged regressions passed. A separate ARM64 probe loads the selected
-UMD by absolute path in each process, checks the device LUID, then uses a
-named share and a two-event handshake. The consumer closes its handle and
+29 packaged regressions passed. The assertions-enabled `check-feme` run
+reported 4,472 passed, 15 skipped, and 10 unsupported. A separate ARM64
+probe loads the selected UMD by absolute path in each process, checks the
+device LUID, then uses a named share and a two-event handshake. The
+consumer closes its handle and
 waits for the producer to close its handle and release the exporting
 resource and device before starting guarded readback. All four FeMe and
 stock WARP producer/consumer combinations passed. Shared heaps, textures,
