@@ -142132,3 +142132,22 @@ documented build needs the Direct3D dependency packages. Keep W2 open
 until the applicable conformance binaries can be run on the FeMe route,
 and until shared import/refusal and the remaining residency, binding
 and synchronization coverage have their own evidence.
+
+## W2 shared-buffer export and mixed residency
+
+- `2a02a5c0d853` verifies FeMe shared committed buffer export, ordinary
+  buffer export rejection without device removal, and guarded copy bytes
+  after handle closure. Stock WARP passes the additional reopen and read
+  after releasing the exporter. FeMe's experimental import callbacks
+  were removed: the opened handle differed from the exported allocation,
+  the private record lacked UMD provenance and original resource flags,
+  and returning unsupported removed the device.
+- `75e3cc1339ca` verifies a bounded two-object residency cycle between
+  the copy-queue producer and direct-queue consumer, including an explicit
+  placed heap, a committed readback buffer, distinct priorities and
+  guarded alias bytes. All 36 focused public regression tests passed.
+
+W2 stays open. Shared import needs a provenance and ownership contract,
+or a public refusal that leaves the device usable. The residency test
+does not validate eviction ordering under memory pressure. The native
+ARM64 Direct3D conformance corpus for the FeMe route is still unavailable.
