@@ -2433,7 +2433,8 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
-                             UINT Flags, bool Legacy, bool Unbounded) {
+                             UINT Flags, bool Legacy, bool Unbounded,
+                             bool InvalidAccess) {
   const UINT Classes = Unbounded ? 4 : 2;
   const UINT Count = Unbounded ? 300 : 1;
   const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
@@ -2861,6 +2862,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     return Result;
   bool Held = false;
   UINT Pending = 0;
+  void *FaultReadback = nullptr, *FaultSource = nullptr;
+  bool FaultReadbackMapped = false, FaultSourceMapped = false;
   std::array<UINT, Bytes / sizeof(UINT)> Expected;
   Result = [&]() -> HRESULT {
     for (UINT Repeat = 1; Repeat <= (Ordered ? 1u : 3u); ++Repeat) {
@@ -2911,6 +2914,25 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Readback->Unmap(0, &Full);
       if (!Memory)
         return report("Missing root-promise readback", E_FAIL);
+      if (InvalidAccess) {
+        auto GPU = GPUHeaps[1]->GetCPUDescriptorHandleForHeapStart();
+        auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
+        Device->CopyDescriptorsSimple(1, {GPU.ptr + (Count + 299) * Stride},
+                                      {CPU.ptr + 2 * Stride},
+                                      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        Status = report("Map invalid-access readback guards",
+                        Readback->Map(0, &Full, &FaultReadback));
+        FaultReadbackMapped = SUCCEEDED(Status);
+        if (FAILED(Status))
+          return Status;
+        Status = report("Map invalid-access source guards",
+                        Upload->Map(0, &FullUpload, &FaultSource));
+        FaultSourceMapped = SUCCEEDED(Status);
+        if (FAILED(Status))
+          return Status;
+        if (!FaultReadback || !FaultSource)
+          return report("Missing invalid-access guard mappings", E_FAIL);
+      }
       if (Ordered) {
         Status = report("Hold root-promise queue", Queue->Wait(Gate.Get(), 1));
         if (FAILED(Status))
@@ -2921,9 +2943,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Queue->ExecuteCommandLists(1, Lists);
       Status = report("Signal root-promise completion",
                       Queue->Signal(Completion.Get(), Repeat));
-      if (FAILED(Status))
+      if (FAILED(Status) &&
+          (!InvalidAccess || Ordered || Status != DXGI_ERROR_DEVICE_REMOVED))
         return Status;
-      Pending = Repeat;
+      Pending = SUCCEEDED(Status) ? Repeat : 0;
       if (Ordered) {
         Status = report("Check held root-promise readback",
                         Readback->Map(0, &Full, &Memory));
@@ -2949,10 +2972,25 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           return Status;
         Held = false;
       }
-      Status = waitFence(Completion.Get(), Repeat);
-      if (FAILED(Status))
-        return Status;
+      if (Pending) {
+        Status = waitFence(Completion.Get(), Repeat);
+        if (FAILED(Status) &&
+            (!InvalidAccess || Status != DXGI_ERROR_DEVICE_REMOVED))
+          return Status;
+      }
       Pending = 0;
+      if (InvalidAccess) {
+        HRESULT Reason = Device->GetDeviceRemovedReason();
+        report("Invalid-access device removal reason", Reason);
+        if (Reason != DXGI_ERROR_DRIVER_INTERNAL_ERROR ||
+            Completion->GetCompletedValue() != UINT64_MAX)
+          return report("Invalid access did not remove the device", E_FAIL);
+        bool Valid = std::memcmp(FaultSource, Source.data(), UploadBytes) == 0;
+        for (UINT I = 0; I < Bytes; ++I)
+          Valid &= static_cast<const unsigned char *>(FaultReadback)[I] == 0xcd;
+        return report("Invalid-access source and skipped-copy guards",
+                      Valid ? S_OK : E_FAIL);
+      }
       std::copy_n(Source.data() + SeedOffset / sizeof(UINT), Expected.size(),
                   Expected.data());
       for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
@@ -3008,6 +3046,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     return report("Root-promise removal status",
                   Device->GetDeviceRemovedReason());
   }();
+  if (FaultReadbackMapped)
+    Readback->Unmap(0, &NoRead);
+  if (FaultSourceMapped)
+    Upload->Unmap(0, &NoRead);
   if (Held) {
     HRESULT Cleanup =
         report("Release failed root-promise gate", Gate->Signal(1));
@@ -3019,11 +3061,17 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     if (FAILED(Cleanup))
       return Cleanup;
   }
-  if (SUCCEEDED(Result))
-    std::printf("Root-signature promises, heap rebinding, nulls, guards, "
-                "replay and held lifetime PASS (tables=%u flags=%u legacy=%u "
-                "unbounded=%u)\n",
-                Tables, Flags, Legacy, Unbounded);
+  if (SUCCEEDED(Result)) {
+    if (InvalidAccess)
+      std::printf("Accessed wrong-class descriptor, removal event and "
+                  "source/readback guards PASS (ordered=%u)\n",
+                  Ordered);
+    else
+      std::printf("Root-signature promises, heap rebinding, nulls, guards, "
+                  "replay and held lifetime PASS (tables=%u flags=%u legacy=%u "
+                  "unbounded=%u)\n",
+                  Tables, Flags, Legacy, Unbounded);
+  }
   return Result;
 }
 
@@ -6360,7 +6408,7 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
-  bool UnboundedPromises = false;
+  bool UnboundedPromises = false, InvalidAccessPromises = false;
   UINT PromiseFlags = 0;
   if (Argc == 5 &&
       (std::wcscmp(Argv[1], L"--root-promises") == 0 ||
@@ -6383,6 +6431,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                      {L"static", 8},
                                      {L"descriptors-volatile", 1},
                                      {L"all-volatile", 3},
+                                     {L"invalid-access", 3},
                                      {L"volatile-static-execute", 5},
                                      {L"bounds", 0x10000},
                                      {L"bounds-volatile", 0x10002},
@@ -6390,12 +6439,17 @@ int wmain(int Argc, wchar_t **Argv) {
                                      {L"bounds-static", 0x10008}};
     for (const auto &Option : Options)
       if (std::wcscmp(Argv[4], Option.Name) == 0 &&
+          (std::wcscmp(Option.Name, L"invalid-access") != 0 ||
+           (UnboundedPromises &&
+            std::wcsstr(Argv[1], L"reference") == nullptr)) &&
           (TablePromises || !(Option.Flags & ~14u)) &&
           (!UnboundedPromises || Option.Flags == 3 ||
            std::wcscmp(Option.Name, L"legacy") == 0)) {
         RootPromises = true;
         PromiseFlags = Option.Flags;
         LegacyPromises = std::wcscmp(Option.Name, L"legacy") == 0;
+        InvalidAccessPromises =
+            std::wcscmp(Option.Name, L"invalid-access") == 0;
       }
   }
   bool OrderedRootPromises =
@@ -7496,7 +7550,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "direct|bundle|compute|copy|"
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
-        "--[reference-][ordered-]root-promises FILE root|table POLICY|"
+        "--[reference-][ordered-]root-promises FILE root|table|unbounded "
+        "POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
         "--indirect-commands|--reference-indirect-commands|"
@@ -7698,9 +7753,9 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
-    Result = exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises,
-                                  Reference, TablePromises, PromiseFlags,
-                                  LegacyPromises, UnboundedPromises);
+    Result = exerciseRootPromises(
+        Device.Get(), DXIL, OrderedRootPromises, Reference, TablePromises,
+        PromiseFlags, LegacyPromises, UnboundedPromises, InvalidAccessPromises);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
@@ -7975,11 +8030,12 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Audit &&
           Dispatches ==
-              (RootPromises         ? (UnboundedPromises ? 4u : 3u) *
-                                          (OrderedRootPromises ? 1u : 3u)
-               : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
-               : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
-               : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
+              (InvalidAccessPromises ? 1u
+               : RootPromises        ? (UnboundedPromises ? 4u : 3u) *
+                                           (OrderedRootPromises ? 1u : 3u)
+               : IndirectConstants   ? (OrderedIndirectConstants ? 4u : 7u)
+               : RecordCounters      ? (OrderedRecordCounters ? 2u : 6u)
+               : PipelineStatistics  ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ? 0u
                : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
                : Predication                 ? 11u
@@ -7987,8 +8043,9 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (RootPromises ? (UnboundedPromises ? 3u : 2u) *
-                                        (OrderedRootPromises ? 1u : 3u)
+          Copies == (InvalidAccessPromises ? 2u
+                     : RootPromises        ? (UnboundedPromises ? 3u : 2u) *
+                                                 (OrderedRootPromises ? 1u : 3u)
                      : IndirectConstants
                          ? (IndirectBuffers ? 5u : 3u) *
                                (OrderedIndirectConstants ? 1u : 3u)

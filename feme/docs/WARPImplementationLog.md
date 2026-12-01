@@ -708,6 +708,33 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public invalid unbounded descriptor execution
+
+Two owned-only ordinary/ordered controls replace the actively selected CBV
+at unbounded index299 in the second resource heap with a valid raw UAV after
+recording. The first dispatch completes; the accessed wrong-class descriptor
+in the next dispatch reports `E_INVALIDARG` through the owned execution path.
+Stock D3D12 translates that asynchronous error into
+`DXGI_ERROR_DRIVER_INTERNAL_ERROR` and completes the public fence at
+`UINT64_MAX`. The controls explicitly require that reason and event progress,
+not merely any failed HRESULT.
+
+Persistent mappings established before submission prove the entire upload
+source is unchanged and the final readback copy was skipped. Audits require
+one successfully completed dispatch, exactly two initialization copies,
+balanced native code/allocation/recording lifetimes and clean device teardown.
+The ordered control releases recording/code/CPU-heaps while work is held.
+The invalid access is deliberately not run on reference WARP.
+
+All **78** finite/unbounded promise gates pass, and the two invalid controls
+pass sixteen additional ordinary/held repetitions. Before this addition,
+the complete **5295-control** v113 compiler OS matrix passed, as did
+assertions-enabled cached PCH-disabled `check-feme` (**4471 passed,
+15 skipped, 10 unsupported**) with FeMe Vulkan identity verified in the
+launching shell. Inventory v114 requires the two additional failure gates.
+Other descriptor kinds, cross-queue failure wakeups and the remaining W2
+resource/binding/synchronization acceptance are still open.
+
 #### Count-sized static samplers and serialized root layouts
 
 Static sampler storage now follows declared counts through native root

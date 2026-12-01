@@ -5,6 +5,8 @@
   "resource_binding_tier": 3,
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
+  "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "public_invalid_descriptor_scope": ["owned-only original-DXIL unbounded tables replace the actively selected CBV at index299 in the second resource heap with a valid raw UAV descriptor after recording", "the first dispatch completes before the accessed wrong-class descriptor fails; later dispatches and the final readback copy do not execute", "stock D3D12 reports DXGI_ERROR_DRIVER_INTERNAL_ERROR and signals the completion fence to UINT64_MAX; mapped source and skipped-copy readback guards remain unchanged", "ordinary and queue-held controls require balanced native allocation/code/recording teardown under bounded lit execution; undefined descriptor accesses are not submitted to reference WARP", "this does not close remaining view-kind, sampler-mode, resource-state or cross-queue removal acceptance"],
   "pointer_bytes": @CMAKE_SIZEOF_VOID_P@,
   "runtime": "stock D3D12/DXGI with the existing unmodified WARP KMD",
   "ddi": {
