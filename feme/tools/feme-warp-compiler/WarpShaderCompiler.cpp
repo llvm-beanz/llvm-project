@@ -275,6 +275,8 @@ std::uint32_t componentSwizzle(std::uint32_t Mapping) {
 feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   using F = feme::cpu::ResourceFormat;
   switch (Format) {
+  case DXGI_FORMAT_R8G8_UNORM:
+    return F::R8G8_UNORM;
   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
     return F::R8G8B8A8_UNORM_SRGB;
   case DXGI_FORMAT_BC1_UNORM:
@@ -341,18 +343,18 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                   std::array<feme::cpu::FemeImageSubresourceLayout,
                              FeMeWarpMaxImageMipLevels> &Layouts) {
   auto Dimension = imageDimension(Image.Dimension);
-  bool SRGB = Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   auto Format = sampledImageFormat(Image.Format);
   bool Compressed = feme::cpu::isBCFormat(Format);
-  auto ElementSize = Compressed ? feme::image::bytesPerBlock(Format)
-                     : SRGB     ? 4u
-                                : typedBufferElementSize(Format);
+  bool SampledOnly = Compressed || Image.Format == DXGI_FORMAT_R8G8_UNORM ||
+                     Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  auto ElementSize = SampledOnly ? feme::image::bytesPerBlock(Format)
+                                 : typedBufferElementSize(Format);
   auto Block = Compressed ? 4u : 1u;
   bool Multisample =
       Image.Dimension == FeMeWarpImageDimension::Texture2DMS ||
       Image.Dimension == FeMeWarpImageDimension::Texture2DMSArray;
   if (!Dimension || Image.Namespace < 1 || Image.Namespace > 2 ||
-      ((SRGB || Compressed) && Image.Namespace != 1) ||
+      (SampledOnly && Image.Namespace != 1) ||
       (!Image.Data != !Image.SizeInBytes) || Image.PlaneCount != 1 ||
       !Image.SampleCount || Image.SampleCount > 32 ||
       (Image.SampleCount & (Image.SampleCount - 1)) ||

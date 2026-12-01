@@ -935,6 +935,17 @@ untouched slices, padding, nulls, descriptor updates and replay.
 The owned wrong-class cases still require clean cancellation and
 resource guards after device removal.
 
+Inventory v130 replaces the committed NV12 allocation failure with
+separate, aligned luma and chroma backing in one allocation. Plane
+subresource indices resolve independently for barriers and copies.
+The checked SRV path maps `R8_UNORM` luma and `R8G8_UNORM` chroma to
+their plane extents and storage. Public owned/reference controls
+compare both copy footprints, all readback bytes and padding, exact
+shader dimensions and normalized loads, and a chroma out-of-bounds
+load. Secondary-plane views still reject unsupported formats and UAVs,
+including null descriptors. This does not claim NV12 UAVs, video
+processing or shared import.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

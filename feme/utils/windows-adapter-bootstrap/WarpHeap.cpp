@@ -100,6 +100,7 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R8_SINT:
     return DXGI_FORMAT_R8_TYPELESS;
   case DXGI_FORMAT_R8G8_TYPELESS:
+  case DXGI_FORMAT_R8G8_UNORM:
   case DXGI_FORMAT_R8G8_UINT:
   case DXGI_FORMAT_R8G8_SINT:
     return DXGI_FORMAT_R8G8_TYPELESS;
@@ -191,13 +192,14 @@ UINT warpTextureBlockExtent(DXGI_FORMAT Format) {
 
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
   if (!warpFormatElementSize(View) && View != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
-      View != DXGI_FORMAT_BC1_UNORM && View != DXGI_FORMAT_BC1_UNORM_SRGB &&
-      View != DXGI_FORMAT_BC2_UNORM && View != DXGI_FORMAT_BC2_UNORM_SRGB &&
-      View != DXGI_FORMAT_BC3_UNORM && View != DXGI_FORMAT_BC3_UNORM_SRGB &&
-      View != DXGI_FORMAT_BC4_UNORM && View != DXGI_FORMAT_BC4_SNORM &&
-      View != DXGI_FORMAT_BC5_UNORM && View != DXGI_FORMAT_BC5_SNORM &&
-      View != DXGI_FORMAT_BC6H_UF16 && View != DXGI_FORMAT_BC6H_SF16 &&
-      View != DXGI_FORMAT_BC7_UNORM && View != DXGI_FORMAT_BC7_UNORM_SRGB)
+      View != DXGI_FORMAT_R8G8_UNORM && View != DXGI_FORMAT_BC1_UNORM &&
+      View != DXGI_FORMAT_BC1_UNORM_SRGB && View != DXGI_FORMAT_BC2_UNORM &&
+      View != DXGI_FORMAT_BC2_UNORM_SRGB && View != DXGI_FORMAT_BC3_UNORM &&
+      View != DXGI_FORMAT_BC3_UNORM_SRGB && View != DXGI_FORMAT_BC4_UNORM &&
+      View != DXGI_FORMAT_BC4_SNORM && View != DXGI_FORMAT_BC5_UNORM &&
+      View != DXGI_FORMAT_BC5_SNORM && View != DXGI_FORMAT_BC6H_UF16 &&
+      View != DXGI_FORMAT_BC6H_SF16 && View != DXGI_FORMAT_BC7_UNORM &&
+      View != DXGI_FORMAT_BC7_UNORM_SRGB)
     return false;
   return Resource == View || (Resource == warpTextureFormatFamily(View));
 }
@@ -308,11 +310,14 @@ struct ResourceState {
   std::unique_ptr<ExecutionState[]> ExecutionStates{};
 };
 
+UINT layerCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  return Desc.ResourceType == D3D12DDI_RT_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
+}
+
 UINT subresourceCount(const ResourceState &Resource) {
-  return Resource.Desc.MipLevels *
-         (Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D
-              ? 1
-              : Resource.Desc.DepthOrArraySize);
+  const auto &Desc = Resource.Desc;
+  return Desc.MipLevels * layerCount(Desc) *
+         (Desc.Format == DXGI_FORMAT_NV12 ? 2 : 1);
 }
 
 WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
@@ -492,8 +497,11 @@ bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   bool Is3D = Resource.Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
   UINT Mip = I % Resource.Desc.MipLevels;
-  UINT Layer = I / Resource.Desc.MipLevels;
-  const auto &MipLayout = Resource.Geometry.Mips[Mip];
+  UINT Layers = layerCount(Resource.Desc);
+  UINT Layer = (I / Resource.Desc.MipLevels) % Layers;
+  UINT Plane = I / (Layers * Resource.Desc.MipLevels);
+  const auto &MipLayout =
+      Resource.Geometry.Mips[Plane * Resource.Desc.MipLevels + Mip];
   auto Layout = feme::image::computeSubresourceLayout(
       Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
   UINT Depth =
@@ -601,7 +609,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (Args->Layout != D3D12DDI_TL_UNDEFINED &&
         Args->Layout != D3D12DDI_TL_ROW_MAJOR)
       return E_NOTIMPL;
-    UINT ElementSize = warpTextureElementSize(Args->Format);
+    bool NV12 = Args->Format == DXGI_FORMAT_NV12;
+    UINT ElementSize = NV12 ? 1 : warpTextureElementSize(Args->Format);
     UINT Block = warpTextureBlockExtent(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
@@ -610,7 +619,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          Args->Height % Block ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
-    if (Args->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+    if ((Args->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+         Args->Format == DXGI_FORMAT_R8G8_UNORM) &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
       return E_INVALIDARG;
     UINT DimensionLimit = Is3D ? 2048 : 16384;
@@ -627,11 +637,24 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       ++MaxMips;
     if (Args->MipLevels > MaxMips)
       return E_INVALIDARG;
+    if (NV12 &&
+        (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2 ||
+         Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout ||
+         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
+      return E_INVALIDARG;
     auto Layout = feme::image::computeSubresourceLayouts(
         Is3D, static_cast<UINT>(Args->Width), Args->Height,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
         Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize, 256,
         512);
+    if (NV12) {
+      auto Chroma = feme::image::computeSubresourceLayouts(
+          false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2, 1, 1,
+          Args->DepthOrArraySize, 1, 1, 1, 2, 256, 512);
+      Chroma.first[0].Offset += Layout.second;
+      Layout.first.push_back(Chroma.first[0]);
+      Layout.second += Chroma.second;
+    }
     if (Args->pRowMajorLayout) {
       if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->MipLevels != 1 ||
           (!Is3D && Args->DepthOrArraySize != 1))
@@ -1553,20 +1576,26 @@ HRESULT WarpBufferAccess::subresource(
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     const auto &Desc = Entry->Desc;
     bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
-    UINT Mip = Index % Desc.MipLevels, Layer = Index / Desc.MipLevels;
-    if (Layer >= (Is3D ? 1u : Desc.DepthOrArraySize))
+    if (Index >= subresourceCount(*Entry))
       return E_INVALIDARG;
-    const auto &MipLayout = Entry->Geometry.Mips[Mip];
+    UINT Mip = Index % Desc.MipLevels;
+    UINT Layers = layerCount(Desc);
+    UINT Layer = (Index / Desc.MipLevels) % Layers;
+    UINT Plane = Index / (Layers * Desc.MipLevels);
+    const auto &MipLayout = Entry->Geometry.Mips[Plane * Desc.MipLevels + Mip];
     auto Layout = feme::image::computeSubresourceLayout(
         Is3D, Is3D ? Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
     Info.Offset = Layout.Offset;
     Info.RowStride = MipLayout.RowPitch;
     Info.DepthStride = MipLayout.SlicePitch;
     if (Pitched) {
-      UINT Block = warpTextureBlockExtent(Desc.Format);
-      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Mip);
-      UINT Height = std::max(1u, Desc.Height >> Mip);
-      *Pitched = {Desc.Format,
+      DXGI_FORMAT Format = Desc.Format;
+      if (Format == DXGI_FORMAT_NV12)
+        Format = Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
+      UINT Block = warpTextureBlockExtent(Format);
+      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> (Mip + Plane));
+      UINT Height = std::max(1u, Desc.Height >> (Mip + Plane));
+      *Pitched = {Format,
                   (Width + Block - 1) / Block * Block,
                   (Height + Block - 1) / Block * Block,
                   Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> Mip) : 1,
@@ -1590,7 +1619,8 @@ HRESULT WarpBufferAccess::imageView(
   Image = {};
   Image.Namespace = UnorderedAccess ? 2 : 1;
   if (!Owner || !warpTextureViewFormatCompatible(View.Format, View.Format) ||
-      (UnorderedAccess && View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) ||
+      (UnorderedAccess && (View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                           View.Format == DXGI_FORMAT_R8G8_UNORM)) ||
       (warpTextureBlockExtent(View.Format) > 1 &&
        (UnorderedAccess ||
         (View.ResourceDimension != D3D12DDI_RD_TEXTURE2D &&
@@ -1598,6 +1628,7 @@ HRESULT WarpBufferAccess::imageView(
       !FeMeWarpValidComponentMapping(View.Shader4ComponentMapping))
     return E_INVALIDARG;
   UINT FirstMip = 0, MipCount = 0, FirstLayer = 0, LayerCount = 1;
+  UINT Plane = 0;
   FLOAT Clamp = 0;
   D3D12DDI_RESOURCE_TYPE Type = D3D12DDI_RT_TEXTURE2D;
   switch (View.ResourceDimension) {
@@ -1617,7 +1648,10 @@ HRESULT WarpBufferAccess::imageView(
     FirstLayer = View.Tex2D.FirstArraySlice;
     LayerCount = View.Tex2D.ArraySize;
     Clamp = View.Tex2D.ResourceMinLODClamp;
-    if (View.Tex2D.PlaneSlice)
+    Plane = View.Tex2D.PlaneSlice;
+    if (Plane && (Plane != 1 || UnorderedAccess ||
+                  (View.Format != DXGI_FORMAT_R8G8_UNORM &&
+                   View.Format != DXGI_FORMAT_R8G8_UINT)))
       return E_NOTIMPL;
     Image.Dimension = LayerCount > 1 ? FeMeWarpImageDimension::Texture2DArray
                                      : FeMeWarpImageDimension::Texture2D;
@@ -1666,15 +1700,28 @@ HRESULT WarpBufferAccess::imageView(
     const auto &Desc = Entry->Desc;
     bool Volume = Type == D3D12DDI_RT_TEXTURE3D;
     UINT Layers = Volume ? 1 : Desc.DepthOrArraySize;
-    if (Desc.ResourceType != Type ||
-        !warpTextureViewFormatCompatible(Desc.Format, View.Format) ||
+    bool NV12 = Desc.Format == DXGI_FORMAT_NV12;
+    bool Compatible =
+        NV12 ? !UnorderedAccess &&
+                   View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
+                   warpTextureViewFormatCompatible(
+                       Plane ? DXGI_FORMAT_R8G8_TYPELESS
+                             : DXGI_FORMAT_R8_TYPELESS,
+                       View.Format) &&
+                   (View.Format == DXGI_FORMAT_R8_UNORM ||
+                    View.Format == DXGI_FORMAT_R8_UINT ||
+                    View.Format == DXGI_FORMAT_R8G8_UNORM ||
+                    View.Format == DXGI_FORMAT_R8G8_UINT)
+             : !Plane &&
+                   warpTextureViewFormatCompatible(Desc.Format, View.Format);
+    if (Desc.ResourceType != Type || !Compatible ||
         !(Desc.Flags &
           (UnorderedAccess ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
                            : D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE)) ||
         !Entry->Heap->Locked || !Entry->Heap->Memory ||
         FirstMip >= Desc.MipLevels || FirstLayer >= Layers ||
         LayerCount > Layers - FirstLayer ||
-        Entry->Geometry.Mips.size() != Desc.MipLevels ||
+        Entry->Geometry.Mips.size() != Desc.MipLevels * (NV12 ? 2u : 1u) ||
         (View.ResourceDimension == D3D12DDI_RD_TEXTURECUBE &&
          Desc.Width != Desc.Height))
       return E_INVALIDARG;
@@ -1685,14 +1732,16 @@ HRESULT WarpBufferAccess::imageView(
     Image.Data =
         static_cast<unsigned char *>(Entry->Heap->Memory) + Entry->Offset;
     Image.SizeInBytes = Entry->Geometry.ByteSize;
-    Image.Width = std::max(1u, static_cast<UINT>(Desc.Width) >> FirstMip);
-    Image.Height = std::max(1u, Desc.Height >> FirstMip);
+    Image.Width =
+        std::max(1u, static_cast<UINT>(Desc.Width) >> (FirstMip + Plane));
+    Image.Height = std::max(1u, Desc.Height >> (FirstMip + Plane));
     Image.Depth =
         Volume ? std::max(1u, UINT(Desc.DepthOrArraySize) >> FirstMip) : 1;
     Image.ArrayLayers = LayerCount;
     Image.MipLevels = Image.MipLayoutCount = MipCount;
     for (UINT I = 0; I < MipCount; ++I) {
-      const auto &Mip = Entry->Geometry.Mips[FirstMip + I];
+      const auto &Mip =
+          Entry->Geometry.Mips[Plane * Desc.MipLevels + FirstMip + I];
       Layouts[I] = {Mip.Offset + UINT64(FirstLayer) * Mip.SlicePitch,
                     Mip.RowPitch, Mip.SlicePitch};
     }

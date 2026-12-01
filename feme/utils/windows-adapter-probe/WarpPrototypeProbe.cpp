@@ -789,6 +789,244 @@ HRESULT exerciseReservedBufferRejection(ID3D12Device *Device) {
                 Device->GetDeviceRemovedReason());
 }
 
+HRESULT exercisePlanarTexture(ID3D12Device *Device) {
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = 8;
+  Desc.Height = 6;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_NV12;
+  Desc.SampleDesc.Count = 1;
+  D3D12_FEATURE_DATA_FORMAT_INFO Format{Desc.Format};
+  HRESULT Result = Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO,
+                                               &Format, sizeof(Format));
+  if (FAILED(Result) || Format.PlaneCount != 2)
+    return report("Query NV12 plane count", FAILED(Result) ? Result : E_FAIL);
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  ComPtr<ID3D12Resource> Texture, Upload, Readback, Output;
+  Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                           D3D12_RESOURCE_STATE_COPY_DEST,
+                                           nullptr, IID_PPV_ARGS(&Texture));
+  if (FAILED(Result))
+    return report("Create committed NV12 texture", Result);
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[2]{};
+  UINT Rows[2]{};
+  UINT64 RowBytes[2]{}, TotalBytes = 0;
+  Device->GetCopyableFootprints(&Desc, 0, 2, 0, Footprints, Rows, RowBytes,
+                                &TotalBytes);
+  constexpr UINT Bytes = 8192;
+  constexpr UINT OutputOffset = Bytes - 256;
+  for (UINT Plane = 0; Plane < 2; ++Plane) {
+    const auto &F = Footprints[Plane].Footprint;
+    std::printf("NV12 plane %u: fmt=%u width=%u height=%u depth=%u stride=%u "
+                "rows=%u rowBytes=%llu offset=%llu total=%llu\n",
+                Plane, F.Format, F.Width, F.Height, F.Depth, F.RowPitch,
+                Rows[Plane], RowBytes[Plane], Footprints[Plane].Offset,
+                TotalBytes);
+    if (F.Format !=
+            (Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS) ||
+        Rows[Plane] != (6u >> Plane) || RowBytes[Plane] != 8 ||
+        F.Width != (8u >> Plane) || F.Height != Rows[Plane] || F.Depth != 1 ||
+        F.RowPitch < 8 || F.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
+        Footprints[Plane].Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT ||
+        Footprints[Plane].Offset > OutputOffset ||
+        UINT64(F.RowPitch) * Rows[Plane] >
+            OutputOffset - Footprints[Plane].Offset ||
+        TotalBytes > OutputOffset)
+      return report("NV12 plane footprint mismatch", E_FAIL);
+  }
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                           D3D12_RESOURCE_STATE_GENERIC_READ,
+                                           nullptr, IID_PPV_ARGS(&Upload));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&Readback));
+  if (FAILED(Result))
+    return report("Create NV12 staging buffers", Result);
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Buffer.Width = 256;
+  Buffer.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  Result = Device->CreateCommittedResource(
+      &Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+      D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Output));
+  if (FAILED(Result))
+    return report("Create NV12 shader output", Result);
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  void *Memory = nullptr;
+  auto Seed = [&](ID3D12Resource *Resource, unsigned char Value,
+                  bool Pattern) -> HRESULT {
+    HRESULT Status = Resource->Map(0, &None, &Memory);
+    if (FAILED(Status))
+      return Status;
+    if (!Memory) {
+      Resource->Unmap(0, &None);
+      return E_FAIL;
+    }
+    std::memset(Memory, Value, Bytes);
+    if (Pattern)
+      for (UINT Plane = 0; Plane < 2; ++Plane)
+        for (UINT Row = 0; Row < Rows[Plane]; ++Row)
+          for (UINT X = 0; X < RowBytes[Plane]; ++X)
+            static_cast<unsigned char *>(
+                Memory)[Footprints[Plane].Offset +
+                        Row * Footprints[Plane].Footprint.RowPitch + X] =
+                static_cast<unsigned char>(Plane * 97 + Row * 11 + X);
+    Resource->Unmap(0, &Full);
+    return S_OK;
+  };
+  Result = Seed(Upload.Get(), 0xab, true);
+  if (SUCCEEDED(Result))
+    Result = Seed(Readback.Get(), 0xcd, false);
+  if (FAILED(Result))
+    return report("Seed NV12 staging buffers", Result);
+  constexpr char Shader[] = R"(
+    Texture2D<float> Luma : register(t0);
+    Texture2D<float2> Chroma : register(t1);
+    RWByteAddressBuffer Output : register(u0);
+    [numthreads(1,1,1)]
+    void main() {
+      uint yw, yh, cw, ch;
+      Luma.GetDimensions(yw, yh);
+      Chroma.GetDimensions(cw, ch);
+      Output.Store4(0, uint4(yw, yh, cw, ch));
+      uint y = (uint)round(Luma.Load(int3(5, 3, 0)) * 255);
+      uint2 uv = (uint2)round(Chroma.Load(int3(2, 1, 0)) * 255);
+      uint outside = (uint)round(Chroma.Load(int3(4, 1, 0)).x * 255);
+      Output.Store4(16, uint4(y, uv, outside));
+    }
+  )";
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {1, &Range};
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{2, Parameters, 0, nullptr,
+                                     D3D12_ROOT_SIGNATURE_FLAG_NONE};
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  Result = createComputePipeline(Device, Shader, sizeof(Shader) - 1, RootDesc,
+                                 Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12DescriptorHeap> Views;
+  D3D12_DESCRIPTOR_HEAP_DESC ViewHeap{};
+  ViewHeap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  ViewHeap.NumDescriptors = 2;
+  ViewHeap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  Result = Device->CreateDescriptorHeap(&ViewHeap, IID_PPV_ARGS(&Views));
+  if (FAILED(Result))
+    return report("Create NV12 plane descriptors", Result);
+  auto CPU = Views->GetCPUDescriptorHandleForHeapStart();
+  UINT Stride = Device->GetDescriptorHandleIncrementSize(ViewHeap.Type);
+  if (!Stride)
+    return report("Missing NV12 descriptor stride", E_FAIL);
+  for (UINT Plane = 0; Plane < 2; ++Plane) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC View{};
+    View.Format = Plane ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
+    View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    View.Texture2D.MipLevels = 1;
+    View.Texture2D.PlaneSlice = Plane;
+    Device->CreateShaderResourceView(Texture.Get(), &View,
+                                     {CPU.ptr + Plane * Stride});
+  }
+  Result = Device->GetDeviceRemovedReason();
+  if (FAILED(Result))
+    return report("Create NV12 plane views", Result);
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create NV12 command objects", Result);
+  for (UINT Plane = 0; Plane < 2; ++Plane) {
+    D3D12_TEXTURE_COPY_LOCATION Tex{}, Staging{};
+    Tex.pResource = Texture.Get();
+    Tex.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    Tex.SubresourceIndex = Plane;
+    Staging.pResource = Upload.Get();
+    Staging.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    Staging.PlacedFootprint = Footprints[Plane];
+    List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, nullptr);
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Texture.Get(), Plane, D3D12_RESOURCE_STATE_COPY_DEST,
+                          D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(1, &Barrier);
+    Staging.pResource = Readback.Get();
+    List->CopyTextureRegion(&Staging, 0, 0, 0, &Tex, nullptr);
+    Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Barrier.Transition.StateAfter =
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    List->ResourceBarrier(1, &Barrier);
+  }
+  ID3D12DescriptorHeap *Heaps[] = {Views.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  List->SetPipelineState(Pipeline.Get());
+  List->SetComputeRootSignature(Root.Get());
+  List->SetComputeRootDescriptorTable(
+      0, Views->GetGPUDescriptorHandleForHeapStart());
+  List->SetComputeRootUnorderedAccessView(1, Output->GetGPUVirtualAddress());
+  List->Dispatch(1, 1, 1);
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition = {Output.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE};
+  List->ResourceBarrier(1, &Barrier);
+  List->CopyBufferRegion(Readback.Get(), OutputOffset, Output.Get(), 0, 32);
+  Result = List->Close();
+  if (FAILED(Result))
+    return report("Close NV12 copy list", Result);
+  ID3D12CommandList *Commands[] = {List.Get()};
+  Queue->ExecuteCommandLists(1, Commands);
+  Result = waitQueue(Queue.Get(), Fence.Get(), 1);
+  if (SUCCEEDED(Result))
+    Result = Device->GetDeviceRemovedReason();
+  if (FAILED(Result))
+    return report("Execute NV12 plane commands", Result);
+  std::array<unsigned char, Bytes> Expected;
+  Expected.fill(0xcd);
+  for (UINT Plane = 0; Plane < 2; ++Plane)
+    for (UINT Row = 0; Row < Rows[Plane]; ++Row)
+      for (UINT X = 0; X < RowBytes[Plane]; ++X)
+        Expected[Footprints[Plane].Offset +
+                 Row * Footprints[Plane].Footprint.RowPitch + X] =
+            static_cast<unsigned char>(Plane * 97 + Row * 11 + X);
+  const UINT Sampled[] = {8, 6, 4, 3, 38, 112, 113, 0};
+  std::memcpy(Expected.data() + OutputOffset, Sampled, sizeof(Sampled));
+  Result = Readback->Map(0, &Full, &Memory);
+  if (FAILED(Result))
+    return report("Map NV12 plane readback", Result);
+  bool Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
+  Readback->Unmap(0, &None);
+  return Valid ? S_OK
+               : report("NV12 plane storage or padding mismatch", E_FAIL);
+}
+
 HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -7715,6 +7953,10 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
+  bool ReferencePlanar =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-planar-nv12") == 0;
+  bool Planar = ReferencePlanar ||
+                (Argc == 2 && std::wcscmp(Argv[1], L"--planar-nv12") == 0);
   bool ReferenceResidency =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-budgeted-residency") == 0;
   bool BudgetedResidency =
@@ -8490,17 +8732,18 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ComputeRootValidation =
       ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
-  bool Reference =
-      ReferenceRootPromises || ReferenceStaticSamplerBudget ||
-      ReferenceResidency || ReferenceRecordCounters || ReferenceStatistics ||
-      ReferenceImmediateWrites || ReferenceAtomicCopies ||
-      ReferenceIndirectConstants || ReferenceTimestampQueries ||
-      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
-      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
-      ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
-      ReferenceFences || ReferenceExplicitRemoval ||
-      ReferenceComputeRootValidation ||
-      (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
+  bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
+                   ReferenceResidency || ReferencePlanar ||
+                   ReferenceRecordCounters || ReferenceStatistics ||
+                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
+                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
+                   ReferenceViews || ReferenceTables || ReferenceConstants ||
+                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
+                   ReferenceBufferCommands || ReferencePlacedBuffers ||
+                   ReferenceFootprints || ReferenceTextureViews ||
+                   ReferenceFences || ReferenceExplicitRemoval ||
+                   ReferenceComputeRootValidation ||
+                   (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
@@ -8526,7 +8769,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !TextureViews && !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
-      !ReservedResource && !RejectMSAA && !BudgetedResidency) {
+      !ReservedResource && !RejectMSAA && !Planar && !BudgetedResidency) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -8537,6 +8780,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-buffer|"
         "--reject-msaa-texture|"
+        "--[reference-]planar-nv12|"
         "--[reference-]budgeted-residency|"
         "--[reference-][cross-queue-]placed-buffers|"
         "--[reference-]compute-root-validation|"
@@ -8742,6 +8986,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseReservedBufferRejection(Device.Get());
   if (SUCCEEDED(Result) && RejectMSAA)
     Result = exerciseMultisampleTextureRejection(Device.Get());
+  if (SUCCEEDED(Result) && Planar)
+    Result = exercisePlanarTexture(Device.Get());
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
@@ -8912,7 +9158,7 @@ int wmain(int Argc, wchar_t **Argv) {
       UINT ExpectedShaders =
           BufferCommands || RecordCounters || ComputeRootValidation ? 4
           : Commands || TextureViews || PipelineStatistics ||
-                  IndirectConstants || RootPromises
+                  IndirectConstants || RootPromises || Planar
               ? 3
               : 2;
       ValidOwned &=
@@ -8990,6 +9236,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CounterDelta                               ? 9
                            : CBV || Indirect || Predication             ? 6
                            : BufferCommands                             ? 4
+                           : Planar                                     ? 5
                            : CrossQueuePlacedBuffers || ExplicitRemoval ? 4
                            : PlacedBuffers || Footprints                ? 3
                                                                         : 1;
@@ -9011,6 +9258,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CounterDelta                               ? 10u
                          : CBV || Indirect || Predication             ? 7u
                          : BufferCommands                             ? 5u
+                         : Planar                                     ? 6u
                          : CrossQueuePlacedBuffers || ExplicitRemoval ? 5u
                          : PlacedBuffers || Footprints                ? 4u
                                                                       : 2u) &&
@@ -9020,7 +9268,7 @@ int wmain(int Argc, wchar_t **Argv) {
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
         TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
-        RootPromises || ExplicitRemoval) {
+        RootPromises || ExplicitRemoval || Planar) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -9080,6 +9328,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : TimestampQueries || ImmediateWrites ||
                                  AtomicCopies || ExplicitRemoval
                              ? 0u
+                         : Planar         ? 1u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
@@ -9107,6 +9356,7 @@ int wmain(int Argc, wchar_t **Argv) {
                      : CounterDelta       ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
+                     : Planar                      ? 5u
                      : CrossQueuePlacedBuffers     ? 4u
                      : PlacedBuffers || Footprints ? 2u
                                                    : 0u);
