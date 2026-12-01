@@ -349,7 +349,12 @@ The fence progress gate now checks copied payloads and untouched guards
 while one queue is held and another completes.
 The unbounded table tests now cover singleton Texture2DArray SRVs
 with physical-layer rebinding and out-of-view loads.
-The generated v149 inventory
+Unbounded R32_UINT Texture1DArray and Texture2DArray UAV controls now
+verify dependent writes to different mip/layer pairs and out-of-view
+loads and stores without modifying adjacent subresources.
+The linear sampler tables also distinguish clamp and mirror-once at
+slot 2047 under finite and unbounded descriptor policies.
+The generated v150 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

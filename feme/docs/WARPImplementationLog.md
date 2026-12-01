@@ -1160,6 +1160,23 @@ corpus.
 
 #### Public unbounded binding admission
 
+Inventory v150 extends the finite static-descriptor and unbounded linear
+sampler controls to clamp and mirror-once. At slot 2047 and a negative U
+coordinate, clamp selects the edge texel but mirror-once interpolates two
+texels. An above-range coordinate verifies that both modes clamp rather than
+repeat. All 20 packaged address-sampling cases passed, including owned and
+stock WARP, replay, and held submissions.
+
+The same inventory adds 24 unbounded R32_UINT Texture1DArray and
+Texture2DArray UAV gates under Root Signature 1.0/1.1. Slot 299 can
+select either of two singleton mip/layer views. Later dispatches read
+back earlier writes; loads just outside each view return zero and
+stores leave all other subresources unchanged. Both routes check
+typed nulls, every mip/layer and its padding, heap rebinding, replay
+and held execution. The owned wrong-class cases also verify removal
+wakeups. The complete packaged descriptor-promise and profile
+selection passed 260 cases.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

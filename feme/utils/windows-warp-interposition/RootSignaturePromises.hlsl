@@ -22,6 +22,10 @@ ByteAddressBuffer inputs[RESOURCE_COUNT] : register(t3, space7);
 RWTexture1D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #elif defined(IMAGE3D_BUFFERS)
 RWTexture3D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
+#elif defined(ARRAY1D_UAV)
+RWTexture1DArray<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
+#elif defined(ARRAY2D_UAV)
+RWTexture2DArray<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #elif defined(IMAGE_BUFFERS) || defined(FINITE_IMAGE_BUFFERS)
 RWTexture2D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #else
@@ -79,17 +83,27 @@ RWByteAddressBuffer output : register(u3);
   uint bufferValue = inputs[index].Load(element);
   uint extraValue = extraInputs[index][0];
 #elif defined(IMAGE_BUFFERS) || defined(IMAGE1D_BUFFERS) || \
-    defined(IMAGE3D_BUFFERS) || defined(FINITE_IMAGE_BUFFERS)
+    defined(IMAGE3D_BUFFERS) || defined(ARRAY1D_UAV) || defined(ARRAY2D_UAV) || \
+    defined(FINITE_IMAGE_BUFFERS)
   uint bufferValue = inputs[index].Load(element * 4);
 #ifdef IMAGE1D_BUFFERS
   uint coordinate = id.x;
-#elif defined(IMAGE3D_BUFFERS)
+#elif defined(IMAGE3D_BUFFERS) || defined(ARRAY2D_UAV)
   uint3 coordinate = uint3(id.x, 0, 0);
 #else
   uint2 coordinate = uint2(id.x, 0);
 #endif
   uint extraValue = extraInputs[index][coordinate];
   extraInputs[index][coordinate] = extraValue + 100 + id.x;
+#if defined(ARRAY1D_UAV) || defined(ARRAY2D_UAV)
+#ifdef ARRAY1D_UAV
+  uint2 outsideView = uint2(id.x, 1);
+#else
+  uint3 outsideView = uint3(id.x, 0, 1);
+#endif
+  extraValue += 3 * extraInputs[index][outsideView];
+  extraInputs[index][outsideView] = 0x12345678;
+#endif
 #else
   uint bufferValue = inputs[index].Load(element * 4);
   uint extraValue = extraInputs[index].Load(0);
