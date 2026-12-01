@@ -142382,3 +142382,13 @@ fence. FeMe preserves every readback byte through queue teardown. All 28
 targeted removal, fence and held-queue tests passed. The assertions-enabled
 `check-feme` suite for the preceding v151 driver change passed 4,472 tests,
 with 15 skipped and 10 unsupported.
+
+## W2 native ARM64 corpus staging
+
+The pinned NuGet and VPack dependencies restored to `build-rel\w2pkgs`;
+the short staging path avoided extraction failures. Direct3D configured and
+generated ARM64 projects in `build-rel\w2arm64` after passing both `-A ARM64`
+and `-DPLATFORM_NAME=ARM64`. The bounded `D3DConf_12_Core` build logs to
+`build-rel\w2arm64\w2-corpus-build.log` and links all six W2 selections.
+After building and deploying, enumerate the actual TAEF tests and confirm
+that owned runs use FeMe's UMD and the created device's expected LUID.
