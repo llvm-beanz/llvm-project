@@ -420,9 +420,10 @@ HRESULT exerciseBuffer(ID3D12Device *Device,
   return report("GetDeviceRemovedReason", Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open) {
+HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
   constexpr UINT Bytes = 4097, PayloadBytes = 193, SourceOffset = 19,
                  DestinationOffset = 33;
+  constexpr UINT64 Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
@@ -432,12 +433,33 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open) {
   Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Heap> SharedHeap, ImportedHeap;
   ComPtr<ID3D12Resource> Buffer, Opened, Upload, Readback;
-  HRESULT Result =
-      report("Create shared buffer",
-             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
-                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
-                                             nullptr, IID_PPV_ARGS(&Buffer)));
+  auto CreatePlaced = [&](ID3D12Heap *Backing,
+                          ComPtr<ID3D12Resource> &Resource) {
+    return report("Place buffer at a nonzero shared-heap offset",
+                  Device->CreatePlacedResource(
+                      Backing, Alignment, &Desc, D3D12_RESOURCE_STATE_COMMON,
+                      nullptr, IID_PPV_ARGS(&Resource)));
+  };
+  HRESULT Result;
+  if (Placed) {
+    D3D12_HEAP_DESC HeapDesc{};
+    HeapDesc.SizeInBytes = 3 * Alignment;
+    HeapDesc.Alignment = Alignment;
+    HeapDesc.Properties = Heap;
+    HeapDesc.Flags =
+        D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    Result = report("Create shared heap",
+                    Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&SharedHeap)));
+    if (SUCCEEDED(Result))
+      Result = CreatePlaced(SharedHeap.Get(), Buffer);
+  } else
+    Result = report(
+        "Create shared buffer",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED, &Desc,
+                                        D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                        IID_PPV_ARGS(&Buffer)));
   if (FAILED(Result))
     return Result;
   Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
@@ -517,14 +539,21 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open) {
   if (FAILED(Result))
     return Result;
   HANDLE Shared = nullptr;
-  Result = report("Export shared buffer",
-                  Device->CreateSharedHandle(Buffer.Get(), nullptr, GENERIC_ALL,
+  ID3D12DeviceChild *Exported = Buffer.Get();
+  if (Placed)
+    Exported = SharedHeap.Get();
+  Result = report("Export shared allocation",
+                  Device->CreateSharedHandle(Exported, nullptr, GENERIC_ALL,
                                              nullptr, &Shared));
   if (FAILED(Result))
     return Result;
   if (!Shared)
     return report("Missing exported shared buffer handle", E_FAIL);
-  if (Open)
+  if (Placed)
+    Result =
+        report("Open shared heap",
+               Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&ImportedHeap)));
+  else if (Open)
     Result = report("Open shared buffer",
                     Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Opened)));
   HRESULT Reason =
@@ -537,10 +566,18 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open) {
   if (FAILED(Reason))
     return Reason;
   if (Open) {
+    Buffer.Reset();
+    SharedHeap.Reset();
+    if (Placed) {
+      if (!ImportedHeap || ImportedHeap->GetDesc().SizeInBytes != 3 * Alignment)
+        return report("Invalid opened shared heap", E_FAIL);
+      Result = CreatePlaced(ImportedHeap.Get(), Opened);
+      if (FAILED(Result))
+        return Result;
+    }
     if (!Opened || Opened->GetDesc().Width != Desc.Width ||
         !Opened->GetGPUVirtualAddress())
       return report("Invalid opened shared buffer", E_FAIL);
-    Buffer.Reset();
   }
   Result = Allocator->Reset();
   if (SUCCEEDED(Result))
@@ -9764,10 +9801,16 @@ int wmain(int Argc, wchar_t **Argv) {
       StaticSamplerBudget && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool ReferenceFences =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-fences") == 0;
+  bool ReferenceSharedHeap =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-shared-heap") == 0;
+  bool OwnedSharedHeap =
+      Argc == 2 && std::wcscmp(Argv[1], L"--shared-heap-import") == 0;
   bool ReferenceSharedBuffer =
-      Argc == 2 && std::wcscmp(Argv[1], L"--reference-shared-buffer") == 0;
+      ReferenceSharedHeap ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reference-shared-buffer") == 0);
   bool OwnedSharedBufferImport =
-      Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-import") == 0;
+      OwnedSharedHeap ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-import") == 0);
   bool SharedBuffer =
       ReferenceSharedBuffer || OwnedSharedBufferImport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-export") == 0);
@@ -9836,7 +9879,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]copy-handoff-planar-{nv12,p010,p016}-array|"
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
-        "buffer|"
+        "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
         "residency|"
         "--[reference-]compute-root-validation|"
@@ -10058,8 +10101,9 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseCrossQueueFenceProgress(Device.Get());
   if (SUCCEEDED(Result) && SharedBuffer)
-    Result = exerciseSharedBuffer(Device.Get(), ReferenceSharedBuffer ||
-                                                    OwnedSharedBufferImport);
+    Result = exerciseSharedBuffer(
+        Device.Get(), ReferenceSharedBuffer || OwnedSharedBufferImport,
+        ReferenceSharedHeap || OwnedSharedHeap);
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)

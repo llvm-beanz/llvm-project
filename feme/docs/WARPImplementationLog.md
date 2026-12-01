@@ -1305,6 +1305,15 @@ resource and device before starting guarded readback. All four FeMe and
 stock WARP producer/consumer combinations passed. Shared heaps, textures,
 other allocation shapes and clean public refusal remain open.
 
+Inventory v158 verifies that the same open implementation handles the
+runtime's implicit buffer for a shared default buffer-only heap. The
+producer writes a buffer placed one alignment unit into the heap; the
+importer creates its own matching placed buffer only after the exporting
+heap, resource and handles are released. Seven packaged sharing and
+residency cases passed. The separate ARM64 probe passed all four
+cross-process WARP combinations for this shape too. Other heap classes,
+shared textures and clean public refusal remain open.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

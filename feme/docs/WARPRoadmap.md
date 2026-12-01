@@ -339,11 +339,11 @@ The same planar cases now verify exact UINT reads alongside UNORM
 and rebind to typed null views.
 The public resource path rejects 420_OPAQUE, NV11, P208, V208 and V408
 without device removal.
-Both routes round-trip a committed default-heap buffer through a shared
-handle, with exact payload and guards after closing the handle and releasing
-the exporter resource. A separate ARM64 probe also verifies that shape
-across processes in both directions between FeMe and stock WARP. Shared
-heaps, textures and other allocation shapes remain open.
+Both routes share committed default-heap buffers and default buffer-only
+heaps with a buffer placed at a nonzero offset. The imported allocation
+preserves payload and guards after handle and exporter release. Separate
+ARM64 probes verify both shapes across processes in both directions
+between FeMe and stock WARP. Other heap classes and textures remain open.
 Both root versions now also reject ordinary and comparison static
 samplers with incompatible registers, spaces or visibility at public
 compute PSO creation. Clean refusal of a static filter-mode mismatch
@@ -365,7 +365,7 @@ The placed-buffer residency gate now makes the consumer queue wait directly
 on the residency fence before copying, without a CPU residency wait.
 Both root signature versions reject typed buffer and texture root SRVs
 at compute PSO creation while accepting the same shaders with SRV tables.
-The generated v157 inventory
+The generated v158 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -838,7 +838,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | Establish clean static sampler filter-mode mismatch rejection and extend retained-shader checks beyond the passing compute SRV register/range/space/class/visibility and typed buffer/texture root descriptor cases. Extend the tier 3 controls to other image shapes and sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Extend sharing beyond the passing committed default-heap buffer shape or reject the remaining shapes without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Extend sharing beyond committed default-heap buffers and buffer-only default heaps or reject the remaining shapes without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
