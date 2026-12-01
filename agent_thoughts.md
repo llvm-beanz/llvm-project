@@ -144883,3 +144883,79 @@ entry-mask probe. Preserve existing fallback ownership and prove runtime
 equivalence before broadening loop handling. Hull sibling-output storage
 and multiphase scheduling, finite-workload/infinite-shader watchdog behavior,
 mandatory features and conformance certification remain separate work.
+
+# CTS pure gated child entry and resource/image masks
+
+Continued the run-aoxjq2lj repair from the verified 187-pass baseline.
+The next original failure, graphicsfuzz.array-idx-multiplied-by-for-loop-idx,
+now passes. Its optional child loop has a normal header exit and a
+resource-derived early return. After child lowering, the parent's exit-region
+collector could follow the gate's bypass back around the parent header rather
+than through the child's captured exit decision. Relaxing that collector
+would not establish correct skipped-lane semantics.
+
+The repair instead folds a narrowly recognized pure entry bypass into the
+child's normal header check before child linearization. It requires a leaf
+child, a uniform header check, safely speculatable header work, a unique
+external entry, pure single-predecessor bypass glue, and equal parent-merge
+values after translating PHIs along the normal exit relay. Both gate and
+header-exit polarities are covered. Unequal bypass values and effectful headers
+remain diagnosed rather than silently serialized.
+
+Existing resource/image call predicates also need intersection with the
+enclosing live/side-effect masks. The old guard preserved an earlier branch
+predicate but omitted the enclosing loop predicate. An executable seven-lane
+regression at widths four/eight demonstrates zero-trip and completed lanes
+writing the wrong values before this change. The new implementation preserves
+both masks, including existing false/branch predicates. Transform tests cover
+resource loads, resource stores and image stores. All three new regressions
+fail with the repairs disabled and pass with them restored.
+
+Production/design changes are committed as 8732ea46e0d2; CTS report/roadmap
+updates are f89ee09e3728. Full cached, assertions-enabled, PCH-free check-feme
+passes 4496 tests with 29 Unsupported. A separate native scalar comparison
+checks the original and transformed gated-child fixture against an independent
+oracle: 378 output/guard checks pass across seven invocation IDs, three child
+limits and both early-return flag values. Resource-read counts are checked
+separately, including skipped and zero-trip lanes. The probe executable was
+removed; source, IR and logs remain in the session artifacts.
+
+The latest original-problem rerun explicitly excludes only the four known
+large-compute runner timeouts: all 227 selected cases complete, with 188 Pass
+and 39 Fail. The only transition from the preceding baseline is the array-index
+case changing Fail to Pass. The full 769-case broader run reports 731 Pass,
+36 Fail and two NotSupported; its only transition is the same repair, with
+no previously passing regressions. All 757 GraphicsFuzz cases account for
+721 Pass and 36 Fail. All 72 additional loop controls pass.
+
+Every Vulkan run verified FeMe in its own shell before execution and used
+single-case initial/recovery batches. All one focused, 805 broader, 266
+original and 72 loop-control QPA headers verify vendor 0x10000 and
+FeMe CPU Vulkan Device. Vulkan runs were serial and separate from heavy
+builds/testing. Neither the four known runner timeouts nor the separately
+tracked intentional device-loss timeout was relaunched.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/
+include array-entry-probe/report.txt, array-entry-original-final/report.txt,
+array-entry-broader-final/report.txt, array-entry-loop-controls/report.txt,
+array-entry-comparison-verification.log and array-entry-check-feme.log.
+Session files retain array-entry-fail-before.log, array-entry-semantics.log,
+native comparison sources, exact captured shader IR and investigation traces.
+Unrelated user files and adjacent CTS changes were preserved. Nothing pushed.
+
+A hand-authored nested-loop runtime fixture was not adopted: the full pipeline
+re-structurizes it into additional Flow gates/exit checks that remain unsupported.
+Those traces are retained in array-entry-runtime-pre.log and related session
+files. The committed runtime regression tests the resource-mask bug; actual
+CTS validates the full-pipeline child-entry repair, while the direct native
+pre/post comparison validates the reduced bypass/return semantics. Do not
+generalize this bounded normalization into arbitrary gated child-loop support.
+
+Remaining original problems are 35 GraphicsFuzz failures, one multiphase
+tessellation-control barrier, two feature/conformance failures, one experimental
+fence-timeout failure, four previously measured runner timeouts and the separate
+intentional device-loss timeout. Next work should use an actual remaining
+shader capture or the retained uniform-child entry-mask lifetime probe, not
+broaden the collector or suppress feature/conformance failures. General CFG
+handling, genuine multiphase scheduling and watchdog/device-loss support remain
+open.
