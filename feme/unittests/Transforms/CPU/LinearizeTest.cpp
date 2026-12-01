@@ -259,6 +259,169 @@ TEST(LinearizeTest, RemasksSerializedOutputWithItsLoopPredicate) {
   EXPECT_TRUE(Dependencies.contains(Take));
 }
 
+TEST(LinearizeTest, RemasksResourceAndImageCallsWithTheirLoopPredicate) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main(ptr %heap, i32 %count) #0 {
+    entry:
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %take = icmp ne i32 %id, 1
+      br label %loop
+    loop:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %more = icmp ult i32 %i, %id
+      br i1 %more, label %body, label %done
+    body:
+      %value = call i32 @feme.cpu.resource.load.raw.i32(
+          ptr %heap, i32 %count, i32 0, i64 0, i1 %take)
+      call void @feme.cpu.resource.store.raw.i32(
+          ptr %heap, i32 %count, i32 0, i64 0, i32 %value, i1 %take)
+      call void @feme.cpu.image.store.2d.v4i32(
+          ptr %heap, i32 %count, i32 0, i32 %id, i32 0,
+          <4 x i32> zeroinitializer, i1 %take)
+      br label %latch
+    latch:
+      %next = add i32 %i, 1
+      br label %loop
+    done:
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+    declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
+    declare void @feme.cpu.image.store.2d.v4i32(
+        ptr, i32, i32, i32, i32, <4 x i32>, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  ASSERT_FALSE(verifyModule(*M, &errs()));
+  Value *Take = nullptr;
+  Value *More = nullptr;
+  SmallVector<Value *, 3> Masks;
+  for (Instruction &I : instructions(M->getFunction("main"))) {
+    if (I.getName() == "take")
+      Take = &I;
+    if (I.getName() == "more")
+      More = &I;
+    if (auto *Call = dyn_cast<CallInst>(&I)) {
+      if (auto Resource = matchResourceCall(*Call))
+        Masks.push_back(Resource->Mask);
+      if (auto Image = matchImageCall(*Call))
+        Masks.push_back(Image->Mask);
+    }
+  }
+  ASSERT_TRUE(Take);
+  ASSERT_TRUE(More);
+  ASSERT_EQ(Masks.size(), 3u);
+  for (Value *Mask : Masks) {
+    SmallPtrSet<Value *, 32> Dependencies;
+    SmallVector<Value *, 16> Worklist{Mask};
+    while (!Worklist.empty()) {
+      Value *V = Worklist.pop_back_val();
+      if (!Dependencies.insert(V).second)
+        continue;
+      if (auto *I = dyn_cast<Instruction>(V))
+        for (Value *Operand : I->operands())
+          Worklist.push_back(Operand);
+    }
+    EXPECT_TRUE(Dependencies.contains(Take));
+    EXPECT_TRUE(Dependencies.contains(More));
+  }
+}
+
+TEST(LinearizeTest, FoldsOnlyEquivalentPureConditionalChildEntries) {
+  for (unsigned Case = 0; Case != 6; ++Case) {
+    SCOPED_TRACE(Case);
+    LLVMContext Ctx;
+    bool Diagnosed = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *Info, void *Context) {
+          if (Info->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &Diagnosed);
+    std::string IR = R"(
+      define void @main(ptr %out, ptr %heap, i32 %count) #0 {
+      entry:
+        %id = call i32 @llvm.dx.thread.id(i32 0)
+        %take = icmp ne i32 %id, 0
+        br label %outer
+      outer:
+        %i = phi i32 [0, %entry], [%next.i, %outer.latch]
+        %more = icmp ult i32 %i, %id
+        br i1 %more, label %gate, label %done
+      gate:
+        br i1 %take, label %child.entry, label %bypass
+      child.entry:
+        br label %child
+      child:
+        %j = phi i32 [0, %child.entry], [%child.next, %child.backedge]
+        %child.more = icmp ult i32 %j, 2
+        br i1 %child.more, label %body, label %normal
+      body:
+        store i32 %j, ptr %out
+        %flag = call i32 @feme.cpu.resource.load.raw.i32(
+            ptr %heap, i32 %count, i32 0, i64 0, i1 true)
+        %early = icmp ne i32 %flag, 0
+        br i1 %early, label %early.exit, label %child.latch
+      child.latch:
+        %next.j = add i32 %j, 1
+        br label %child.dispatch
+      normal:
+        br label %child.dispatch
+      early.exit:
+        br label %child.dispatch
+      child.dispatch:
+        %child.next = phi i32 [poison, %normal], [poison, %early.exit],
+                             [%next.j, %child.latch]
+        %keep = phi i1 [true, %normal], [false, %early.exit],
+                      [false, %child.latch]
+        %exit = phi i1 [true, %normal], [true, %early.exit],
+                      [false, %child.latch]
+        br i1 %exit, label %child.done, label %child.backedge
+      child.backedge:
+        br label %child
+      child.done:
+        br label %merge
+      bypass:
+        br label %merge
+      merge:
+        %continue = phi i1 [true, %bypass], [%keep, %child.done]
+        br i1 %continue, label %outer.latch, label %done
+      outer.latch:
+        %next.i = add i32 %i, 1
+        br label %outer
+      done:
+        ret void
+      }
+      declare i32 @llvm.dx.thread.id(i32)
+      declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+      attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+    )";
+    if (Case & 1)
+      IR.replace(IR.find("label %child.entry, label %bypass"),
+                 strlen("label %child.entry, label %bypass"),
+                 "label %bypass, label %child.entry");
+    if (Case == 2 || Case == 3)
+      IR.replace(IR.find("label %body, label %normal"),
+                 strlen("label %body, label %normal"),
+                 "label %normal, label %body");
+    if (Case == 4)
+      IR.replace(IR.find("[true, %bypass]"), strlen("[true, %bypass]"),
+                 "[false, %bypass]");
+    if (Case == 5)
+      IR.insert(IR.find("        %child.more"),
+                "        store volatile i32 7, ptr %out\n");
+    auto M = parseIR(Ctx, IR);
+    ASSERT_TRUE(M);
+    EXPECT_TRUE(run(*M));
+    EXPECT_EQ(Diagnosed, Case >= 4);
+    if (!Diagnosed)
+      EXPECT_FALSE(verifyModule(*M, &errs()));
+  }
+}
+
 TEST(LinearizeTest, PredictsResourceBodyExitBesideNestedCycleChecks) {
   LLVMContext Ctx;
   auto M = parseIR(Ctx, R"(

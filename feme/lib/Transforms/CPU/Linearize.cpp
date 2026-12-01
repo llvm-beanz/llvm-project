@@ -298,84 +298,30 @@ static bool isKnownConstantMask(Value *V) {
   return isa<Constant>(lookThroughTrivialPhi(V));
 }
 
-/// (Roadmap L419(w)) Narrows a `feme.cpu.resource.*`/`feme.cpu.image.*`
-/// call's trailing mask operand (at \p MaskArgIdx) to \p Mask, but only
-/// when doing so can only ever *narrow* (never *widen* or otherwise
-/// discard) whatever masking the call already carries: skips the
-/// overwrite when \p Call's own current mask operand is already known
-/// non-constant (i.e. some earlier pass -- typically an enclosing
-/// `DiamondFlattener::flatten()` walk that ran over this same call
-/// before `LoopLinearizer` ever began processing its own cycle -- has
-/// already narrowed it to something genuinely branch/iteration-
-/// dependent), regardless of whether \p Mask itself is currently known
-/// constant. An earlier version of this check only ever looked at
-/// \p Mask's own constant-ness (unconditionally overwriting the call's
-/// existing operand whenever \p Mask looked non-constant) -- correct as
-/// long as every call this ever ran on still carried
-/// `SPIRVResourceLoweringPass`'s own original, universally-constant
-/// `true` placeholder at that point, but not once `LoopLinearizer`'s own
-/// `poison`-seeded `active.live`/`active.sideeffect` phis (see
-/// `LoopLinearizer::linearizeCycle`'s own `makeActivePNPair` comment)
-/// made \p Mask *look* non-constant -- via `isKnownConstantMask`'s
-/// `lookThroughTrivialPhi`, which (correctly) cannot yet tell a
-/// `poison` placeholder's eventual real value apart from a genuinely
-/// divergent one -- for a cycle whose masking will, once fully resolved,
-/// actually turn out trivially uniform after all. That premature "looks
-/// non-constant" state let this function clobber a call's already-
-/// correct, `DiamondFlattener`-narrowed mask (e.g. an outer divergent
-/// diamond's own `%sideeffect.t`) with the cycle's own, structurally
-/// different (if ultimately equivalent) `active.sideeffect` phi --
-/// discarding the outer diamond's own condition dependency outright, a
-/// real regression caught by `PromotesUniformLatchCheckBehindTrivialRelay`.
-/// Requiring the call's own *current* operand to itself be a known
-/// constant before ever overwriting it keeps this function's original,
-/// still-necessary behavior (narrowing a still-untouched `true`
-/// placeholder once `Mask` genuinely becomes non-constant) while never
-/// discarding a narrower mask some earlier walk already installed.
+/// Narrows a resource/image call's mask without discarding earlier masking.
+/// Intersect an existing branch predicate with the enclosing
+/// region's predicate rather than replacing it or omitting the region mask.
 static void narrowCallMask(CallInst *Call, unsigned MaskArgIdx, Value *Mask) {
-  if (!isKnownConstantMask(Mask) &&
-      isKnownConstantMask(Call->getArgOperand(MaskArgIdx)))
+  Value *OldMask = Call->getArgOperand(MaskArgIdx);
+  if (OldMask == Mask)
+    return;
+  if (auto *C = dyn_cast<ConstantInt>(lookThroughTrivialPhi(Mask));
+      C && C->isOne())
+    return;
+  if (auto *C = dyn_cast<ConstantInt>(lookThroughTrivialPhi(OldMask));
+      C && C->isOne()) {
     Call->setArgOperand(MaskArgIdx, Mask);
+    return;
+  }
+  IRBuilder<> B(Call);
+  Call->setArgOperand(MaskArgIdx,
+                      B.CreateLogicalAnd(Mask, OldMask, "resource.active"));
 }
 
-/// (Roadmap ENV7(f)) Re-narrows \p Call's own mask operand from \p OldLive/
-/// \p OldSideEffect down to \p NewLive/\p NewSideEffect, but *only* by exact
-/// identity (unlike `narrowCallMask`'s own "only if still constant" guard,
-/// which deliberately never overwrites an already-non-constant mask -- see
-/// its own comment). Exists solely for
-/// `DiamondFlattener::flattenKnownDivergentBranch`'s own two call sites: its
-/// only caller (`LoopLinearizer::flattenTaintedBranchesInRegion`) is reached
-/// only *after* `LoopLinearizer::linearizeCycle`'s own blanket
-/// `applyStageMasks(*BB, Masks)` loop over the whole `PreRegion` (including
-/// `T`'s/`Fsucc`'s own interior -- `collectUniformPassThroughRegion` cannot
-/// yet tell a soon-to-be-divergent diamond's two arms apart from any other
-/// `PreRegion` block, since the branch gating them still looks uniform
-/// before that very masking narrows the load/image/resource call its
-/// condition depends on) already converted every stage op in `T`/`Fsucc`
-/// into its final, masked form using that one coarse, whole-region
-/// `Masks.Live`/`Masks.SideEffect` -- `flattenKnownDivergentBranch`'s own
-/// freshly-computed, properly per-arm `TMasks`/`FMasks` then have nothing
-/// left to apply to: `applyStageMasks`'s ordinary `LoadInst`/`StoreInst`
-/// cases, which only ever run once per instruction, have already replaced
-/// every one of `T`'s/`Fsucc`'s raw memory ops with a masked call baked to
-/// the coarse mask, and `narrowCallMask`'s "only if still constant" guard
-/// (relied on everywhere else to protect an already-correctly-narrowed
-/// mask from being clobbered) means the ordinary resource/image path does
-/// not fix this either. Left unfixed, every lane merely *entering* `T`
-/// (rather than only the lanes `Cond` genuinely selects) still runs `T`'s
-/// side effects -- found reducing
-/// `dEQP-VK.graphicsfuzz.stable-colorgrid-modulo-vec3-values-from-matrix`'s
-/// own `if (c[i] >= 1.0) { c[i] *= c[i]; if (cond) break; }` loop-body
-/// diamond: the inner `break` is exactly what makes
-/// `collectUniformPassThroughRegion`'s own pre-masking uniformity check
-/// miss this diamond's outer `if`, routing it through this exact
-/// mask-already-baked path instead of the ordinary, already-correct
-/// `DiamondFlattener::flatten` case. Identity (rather than
-/// `isKnownConstantMask`) is the right, sound test here: `OldLive`/
-/// `OldSideEffect` are literally the same `Value *` the blanket pass just
-/// used a moment ago in this exact lexical scope, so any call whose mask
-/// operand is *not* that same value was narrowed by some other, unrelated
-/// walk and must be left alone.
+/// Replaces an exact coarse-region mask with the narrower per-arm mask when
+/// flattening a diamond exposed by loop masking (roadmap ENV7(f)).
+/// Nonmatching predicates belong to another masking step and are preserved;
+/// subsequent applyStageMasks calls intersect them with the current mask.
 static void renarrowAlreadyMaskedOp(CallInst *Call, Value *OldLive,
                                     Value *NewLive, Value *OldSideEffect,
                                     Value *NewSideEffect) {
@@ -4523,6 +4469,10 @@ private:
     SmallVector<BasicBlock *, 4> RelayChain;
   };
 
+  /// Turns a pure bypass of a leaf child into its equivalent zero-trip exit.
+  bool foldConditionalChildEntry(CycleRef C, BasicBlock *ExitBlock,
+                                 ExitCheck &HeaderExit);
+
   /// Recognizes \p BB's terminator as an `ExitCheck` targeting \p ExitBlock,
   /// or `std::nullopt` if it isn't a conditional branch to/from it at all.
   std::optional<ExitCheck> matchExitCheck(BasicBlock &BB,
@@ -6639,6 +6589,113 @@ LoopLinearizer::recognizeUniformChainGateMergeBypass(
   return std::nullopt;
 }
 
+bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
+                                               BasicBlock *ExitBlock,
+                                               ExitCheck &HeaderExit) {
+  CycleRef Parent = CI.getParentCycle(C);
+  BasicBlock *Header = CI.getHeader(C);
+  if (!Parent.isValid() || !CI.children(C).empty() ||
+      HeaderExit.Br->getParent() != Header || isDivergentBranch(HeaderExit.Br))
+    return false;
+  // Skipping the loop must not introduce observable header work.
+  for (Instruction &I : *Header)
+    if (!isa<PHINode>(I) && !I.isTerminator() &&
+        !isSafeToSpeculativelyExecute(&I))
+      return false;
+  BasicBlock *EntryPred = nullptr;
+  for (BasicBlock *Pred : predecessors(Header)) {
+    if (CI.contains(C, Pred))
+      continue;
+    if (EntryPred)
+      return false;
+    EntryPred = Pred;
+  }
+  BasicBlock *Entry = Header;
+  BasicBlock *Gate = EntryPred;
+  for (unsigned Depth = 0; Gate && Depth != 8; ++Depth) {
+    if (Gate->size() != 1 || !isa<UncondBrInst>(Gate->getTerminator()) ||
+        !Gate->getUniquePredecessor())
+      break;
+    Entry = Gate;
+    Gate = Gate->getUniquePredecessor();
+  }
+  auto *GateBr = Gate ? dyn_cast<CondBrInst>(Gate->getTerminator()) : nullptr;
+  if (!GateBr || CI.getCycle(Gate) != Parent || Gate == CI.getHeader(Parent) ||
+      !isDivergentBranch(GateBr))
+    return false;
+  bool EnterOnTrue = GateBr->getSuccessor(0) == Entry;
+  if (!EnterOnTrue && GateBr->getSuccessor(1) != Entry)
+    return false;
+  auto *ExitBr = dyn_cast<UncondBrInst>(ExitBlock->getTerminator());
+  if (!ExitBr || !isPureRelayBlock(ExitBlock))
+    return false;
+  BasicBlock *Merge = ExitBr->getSuccessor(0);
+  if (CI.getCycle(Merge) != Parent)
+    return false;
+  SmallVector<BasicBlock *, 8> Bypass;
+  BasicBlock *Cur = GateBr->getSuccessor(EnterOnTrue ? 1 : 0);
+  BasicBlock *Prev = Gate;
+  while (Cur != Merge) {
+    auto *Br = dyn_cast<UncondBrInst>(Cur->getTerminator());
+    if (Bypass.size() == 8 || Cur->size() != 1 || !Br ||
+        Cur->getUniquePredecessor() != Prev || CI.getCycle(Cur) != Parent)
+      return false;
+    Bypass.push_back(Cur);
+    Prev = Cur;
+    Cur = Br->getSuccessor(0);
+  }
+  BasicBlock *BypassTail = Prev;
+  if (!llvm::all_of(predecessors(Merge), [&](BasicBlock *Pred) {
+        return Pred == ExitBlock || Pred == BypassTail;
+      }))
+    return false;
+
+  DenseMap<BasicBlock *, BasicBlock *> NormalExitPreds;
+  Prev = Header;
+  for (BasicBlock *Relay : HeaderExit.RelayChain) {
+    if (!isPureRelayBlock(Relay))
+      return false;
+    NormalExitPreds[Relay] = Prev;
+    Prev = Relay;
+  }
+  NormalExitPreds[ExitBlock] = HeaderExit.RelayBlock;
+  // A normal zero-trip exit must supply exactly the values the bypass did.
+  for (PHINode &PN : Merge->phis()) {
+    Value *V = PN.getIncomingValueForBlock(ExitBlock);
+    SmallPtrSet<Value *, 8> Visited;
+    while (auto *Phi = dyn_cast<PHINode>(V)) {
+      auto It = NormalExitPreds.find(Phi->getParent());
+      if (It == NormalExitPreds.end() || !Visited.insert(V).second)
+        break;
+      int Idx = Phi->getBasicBlockIndex(It->second);
+      if (Idx < 0)
+        return false;
+      V = Phi->getIncomingValue(Idx);
+    }
+    if (V != PN.getIncomingValueForBlock(BypassTail))
+      return false;
+  }
+  IRBuilder<> GateB(GateBr);
+  Value *Take = GateBr->getCondition();
+  if (!EnterOnTrue)
+    Take = GateB.CreateNot(Take, "child.entry");
+  IRBuilder<> HeaderB(HeaderExit.Br);
+  Value *Stay = HeaderExit.Cond;
+  if (HeaderExit.ExitOnTrue)
+    Stay = HeaderB.CreateNot(Stay);
+  Stay = HeaderB.CreateLogicalAnd(Take, Stay, "child.entry.active");
+  HeaderExit.Cond = HeaderExit.ExitOnTrue ? HeaderB.CreateNot(Stay) : Stay;
+  HeaderExit.Br->setCondition(HeaderExit.Cond);
+  Merge->removePredecessor(BypassTail, /*KeepOneInputPHIs=*/true);
+  UncondBrInst::Create(Entry, GateBr->getIterator());
+  GateBr->eraseFromParent();
+  for (BasicBlock *BB : Bypass)
+    BB->eraseFromParent();
+  DT.recalculate(F);
+  PDT.recalculate(F);
+  return true;
+}
+
 bool LoopLinearizer::isKnownUniform(const Value *V) const {
   return isa<Constant>(V) || KnownUniformValues.contains(V);
 }
@@ -7509,7 +7566,10 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       }
     }
   }
-  bool HeaderDivergent = HeaderExit && isDivergentBranch(HeaderExit->Br);
+  bool FoldedChildEntry =
+      HeaderExit && foldConditionalChildEntry(C, ExitBlock, *HeaderExit);
+  bool HeaderDivergent =
+      FoldedChildEntry || (HeaderExit && isDivergentBranch(HeaderExit->Br));
   bool LatchDivergent = LatchExit && isDivergentBranch(LatchExit->Br);
 
   // Roadmap L419(y): `isDivergentBranch` above only sees `UniformityInfo`'s
@@ -8482,16 +8542,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // terminator, far below it) and narrow only the
     // `[Cond's-next-instruction, Br)` sub-range with it: a resource/
     // atomic call *there* picks up this check's own condition the same
-    // way a masked load in the same sub-range already does (a masked
-    // load is a fresh `createMaskedLoad` call every time `applyStageMasks`
-    // walks past a still-raw `LoadInst`, so it always reflects whichever
-    // mask is current *then*; a resource/image call's own mask operand,
-    // once narrowed away from `SPIRVResourceLoweringPass`'s original
-    // constant-`true` placeholder, is permanently stuck there by
-    // `narrowCallMask`'s own "only if still constant" guard -- see its
-    // comment -- so which mask is current the *first* time
-    // `applyStageMasks` reaches it is the only one that will ever
-    // stick). A call *before* `Cond` must still keep using the raw,
+    // way a masked load in the same sub-range already does.
+    // A call *before* `Cond` must still keep using the raw,
     // not-yet-check-narrowed `Masks` exactly as before: `Cond` itself can
     // depend on a value that same call just produced (e.g. a shared
     // counter's own break check, see `loop-internal-break-with-mask-op.

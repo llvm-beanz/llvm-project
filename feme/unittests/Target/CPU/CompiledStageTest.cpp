@@ -299,6 +299,67 @@ TEST(CompiledStageTest, CooperativeExecutionValidatesOnlyExecutedRuntimeSlots) {
   EXPECT_EQ(Policy.Accesses[0][2], 0u);
 }
 
+TEST(CompiledStageTest, ResourceStoresKeepBranchAndLoopMasks) {
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %write = icmp ne i32 %id, 3
+      %offset32 = mul i32 %id, 4
+      %offset = zext i32 %offset32 to i64
+      br label %loop
+    loop:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %more = icmp ult i32 %i, %id
+      br i1 %more, label %body, label %done
+    body:
+      %result = add i32 %i, 1
+      call void @feme.cpu.resource.store.raw.i32(
+          ptr %resource_heap, i32 %resource_heap_count,
+          i32 0, i64 %offset, i32 %result, i1 %write)
+      br label %latch
+    latch:
+      %next = add i32 %i, 1
+      br label %loop
+    done:
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare void @feme.cpu.resource.store.raw.i32(
+        ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )";
+  for (unsigned Width : {4u, 8u}) {
+    SCOPED_TRACE(Width);
+    Context Ctx;
+    auto Stage = compile(Ctx, Width, false, IR);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    std::array<int32_t, 9> Output;
+    FemeDescriptor Out{};
+    Out.Data = Output.data() + 1;
+    Out.SizeInBytes = 7 * sizeof(int32_t);
+    Out.Kind = uint32_t(ResourceKind::Raw);
+    Out.Flags = FEME_DESCRIPTOR_UAV;
+    DispatchResources Resources;
+    Resources.ResourceHeap = ArrayRef(&Out, 1);
+    auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                    Resources, {1, 1, 1});
+    ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+    Output.fill(-99);
+    ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                      Succeeded());
+    EXPECT_EQ(Output.front(), -99);
+    EXPECT_EQ(Output.back(), -99);
+    for (unsigned Lane = 0; Lane != 7; ++Lane) {
+      int32_t Expected = Lane && Lane != 3 ? Lane : -99;
+      EXPECT_EQ(Output[Lane + 1], Expected) << "lane " << Lane;
+    }
+  }
+}
+
 TEST(CompiledStageTest, PreservesEarlyExitValuesAcrossUniformHeaderExit) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,
