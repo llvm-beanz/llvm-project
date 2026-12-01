@@ -1041,6 +1041,15 @@ filter experiment passed on stock WARP but returned
 sampler DDI validation diagnostic. No reduction admission or broader
 sampling support is claimed.
 
+Inventory v140 adds nonuniform unbounded `Texture1DArray` SRVs through
+slot 299 under Root Signature 1.0 and 1.1. Distinct data in three
+physical slices makes the selected singleton views of slices one and
+two, as well as a mistaken slice-zero access, distinguishable.
+`SampleLevel` and `Load` check exact returned values; view-relative
+out-of-bounds loads must return zero even if a neighboring physical
+slice exists. Both routes cover null views, heap rebinding, replay and
+held execution, with owned descriptor fault and wakeup controls.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

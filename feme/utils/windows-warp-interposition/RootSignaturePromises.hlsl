@@ -32,7 +32,11 @@ struct BiasData {
   uint bias;
 };
 ConstantBuffer<BiasData> biases[RESOURCE_COUNT] : register(b3, space7);
+#ifdef ARRAY1D_SRV
+Texture1DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
+#else
 Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
+#endif
 #ifdef COMPARISON_SAMPLERS
 SamplerComparisonState samplers[] : register(s3, space8);
 #else
@@ -59,6 +63,8 @@ RWByteAddressBuffer output : register(u3);
   uint samplerIndex = NonUniformResourceIndex(id.x == 4 ? 2047 : id.x * 521);
 #ifdef ADDRESS_SAMPLERS
   float2 uv = float2(id.x & 1 ? 1.375 : -0.375, 0.5);
+#elif defined(ARRAY1D_SRV)
+  float2 uv = float2(id.x & 1 ? 2.0 : 0.5, 0.0);
 #else
   float2 uv = float2(id.x & 1 ? 2.0 : 0.5, 0.5);
 #endif
@@ -91,6 +97,11 @@ RWByteAddressBuffer output : register(u3);
       (uint)images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5);
 #else
   uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex], uv, 0);
+#endif
+#ifdef ARRAY1D_SRV
+  uint live = (uint)images[index].Load(int3(0, 0, 0));
+  uint outsideView = (uint)images[index].Load(int3(0, 1, 0));
+  sample += 2 * live + 4 * outsideView;
 #endif
   uint value = bufferValue + biases[index].bias + extraValue + sample;
 #else

@@ -331,7 +331,9 @@ Cross-queue pipeline-statistics resolves drive zero and nonzero copy
 predicates on both routes, including guarded replay and held submissions.
 Linear wrap and mirror now pass on both routes through unbounded
 Root Signature 1.0/1.1 and finite Root Signature 1.1 static tables.
-The generated v139 inventory
+Unbounded Texture1DArray SRVs now pass selected-slice sample/load,
+view-relative bounds, nulls and heap rebinding on both routes.
+The generated v140 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
