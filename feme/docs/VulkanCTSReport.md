@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **173 cases pass**:
-101 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **187 cases pass**:
+115 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -140,6 +140,8 @@ This is a rerun of the reported problems, not another full CTS run.
 | Uniform non-reconverging branches and non-returning loops | 5 |
 | Resource-derived exits in pure and dual-exit child loops | 2 |
 | Mask-dependent maze relay diamonds and safe inactive integer division | 6 |
+| Parent-cycle resource exits and enclosing masks on predicated outputs | 3 |
+| Finite nested-barrier postmortem compute loops | 11 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -280,30 +282,53 @@ The six newly passing original cases are `graphicsfuzz.spv-access-chains`,
 `graphicsfuzz.spv-stable-maze-O-memory-accesses`, and
 `graphicsfuzz.spv-stable-maze-flatten-copy-composite`.
 
+The next nested-loop repair distinguishes a cycle's own conditional checks
+from checks belonging to nested children without changing the shared
+conditional inventory. A sole current-cycle resource-dependent body exit
+can now use exit lowering even when child checks coexist with it; multiple
+same-cycle decisions retain their existing whole-body fallback. Compilation
+alone exposed a yellow-versus-red rendering mismatch: already-predicated
+output stores retained their branch predicate but not the enclosing loop's
+side-effect mask. Intersecting both predicates restores scalar execution
+equivalence and the expected CTS rendering.
+
+The three newly passing GraphicsFuzz cases are
+`cov-nested-loops-identical-iterators-compare-same-array-elements`,
+`nested-for-loops-switch-fallthrough`, and `write-before-break`.
+The same exit repair lets the experimental finite nested-barrier compute
+shader compile: all eleven power-of-two sizes from `compute_1x1` through
+`compute_1024x1024` pass. Reverting only the depth-local exit gate reproduces
+the original no-recognized-uniform-exit diagnostic on its actual captured IR.
+The `2048x2048` case exceeds its Vulkan fence timeout; the four larger sizes
+reach execution but exceed the runner's 60-second limit. These timeouts are
+not counted as repairs or evidence of watchdog/device-loss support.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
 functionality already promoted to the requested core version. The postmortem
-source corrections expose compiler/runtime limitations; they do not make those
-experimental cases pass.
+source corrections alone exposed compiler/runtime limitations; the finite-loop
+compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 58 Fail and one bounded timeout.**
+**Remaining original problem cases: 40 Fail, four runner timeouts and the
+separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 39 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 36 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
-| Experimental shader timeout | 16 | GLSL now compiles; linearization rejects loops without a recognized uniform exit; a real watchdog/device-loss policy is still needed |
+| Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
 | Experimental device loss | 1 timeout | An intentional infinite shader needs device-loss/watchdog support; killed at the 60-second runner limit |
 
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-173 Pass, 58 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all 34 new passes were originally failing cases,
+187 Pass, 40 Fail, four TimedOut, zero InternalError and zero Unrun.
+An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
+originally failing cases,
 and none of that baseline's passing cases regressed. The preceding two loop repairs
 add six passes without regressing any of the preceding 148 passes. The
 single-wave barrier repair adds two without regressing the preceding 154.
@@ -312,11 +337,14 @@ Uniform non-reconverging CFG support adds five without regressing the
 preceding 160.
 The child-loop exit repairs add two without regressing the preceding 165.
 The maze repairs add six without regressing the preceding 167.
+The parent-cycle exit/output-mask repairs add fourteen without regressing
+the preceding 173; four formerly compiler-rejected experimental cases now
+time out during execution instead and remain open.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,489 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,493 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -421,6 +449,29 @@ including verification attempts, confirm FeMe.
 `maze-divguard-after/report.txt` retains the focused actual-shader rerun.
 The earlier `maze-masked-memory-after/` experiment was stopped after
 execution timeouts and is not a successful or complete result.
+
+The nested resource/output follow-up records 187 Pass / 40 Fail /
+4 TimedOut in `nested-original-final/report.txt`, and
+730 Pass / 37 Fail / 2 NotSupported in `nested-broader-final/report.txt`.
+The latter contains all 757 GraphicsFuzz cases (720 Pass / 37 Fail) and
+the unchanged mesh/task controls (10 Pass / 2 NotSupported).
+Per-case comparisons against the maze baseline find fourteen and three
+Fail-to-Pass changes respectively, with no previously passing regressions.
+All 277 original-run and 806 broader-run QPA headers confirm FeMe.
+`nested-loop-controls/report.txt` adds 72 Pass across mixed-break/continue,
+nested, nested-sequence and do/while-trap cases, covering all three loop
+forms, count sources and both shader stages. All 72 headers confirm FeMe.
+`nested-root-capture/report.txt` records the three new GraphicsFuzz passes
+and smallest postmortem case passing again, with all four headers verified.
+`nested-comparison-verification.log` records the exact comparisons.
+`nested-exit-check-feme.log` records 4,493 Pass / 29 Unsupported.
+`nested-exit-old-transform-regressions.log`,
+`nested-output-old-runtime-regression.log` and
+`nested-postmortem-old-regression.log` retain fail-before evidence.
+Three new unit tests cover depth-local exit ownership and preservation of
+both output predicates, with executable fragment checks at widths four/eight,
+zero/nonzero loop trips, helper masks, partial waves and guard words.
+The intentional device-loss case was not relaunched.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
