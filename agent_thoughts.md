@@ -142320,3 +142320,16 @@ handoff and residency tests passed.
 
 This does not close pressure residency, general state histories, shared
 import, or the required native ARM64 Direct3D conformance run.
+
+## W2 unbounded Texture2DArray SRV controls
+
+`0415a08475ed` adds twelve v149 gates for nonuniform Texture2DArray
+SRVs through slot 299. The reference and owned paths verify sampling
+and loading singleton views of physical layers one and two, typed
+nulls, out-of-view loads, replay and held execution. The dedicated
+array selection passed 24 cases; the full packaged descriptor and
+fence selection passed 238.
+
+The inventory remains an internal headless subset. Shared import and
+pressure residency still need acceptance evidence, and the required
+ARM64 Direct3D corpus has not been staged.
