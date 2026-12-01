@@ -2432,24 +2432,25 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
 }
 
 enum class RootPromiseFault { None, DescriptorClass, HeldQueue };
-enum class RootPromiseBufferKind { Raw, Typed, Structured };
+enum class RootPromiseViewKind { Raw, Typed, Structured, ImageUAV };
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
                              UINT Flags, bool Legacy, bool Unbounded,
                              RootPromiseFault Fault,
-                             RootPromiseBufferKind BufferKind) {
+                             RootPromiseViewKind ViewKind) {
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
-  const bool Structured = BufferKind == RootPromiseBufferKind::Structured;
-  const bool Raw = BufferKind == RootPromiseBufferKind::Raw;
+  const bool ImageUAV = ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool Structured = ViewKind == RootPromiseViewKind::Structured;
+  const bool Raw = ViewKind == RootPromiseViewKind::Raw || ImageUAV;
   const UINT Components = Structured ? 3 : 1;
   const UINT InputFirstWord = Structured ? 6 : 4;
   const UINT ExtraFirstWord = Structured ? 54 : 56;
   const UINT Classes = Unbounded ? 4 : 2;
   const UINT Count = Unbounded ? 300 : 1;
   const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
-  const UINT DispatchCount = Unbounded ? 4 : 3;
+  const UINT DispatchCount = ImageUAV ? 5 : Unbounded ? 4 : 3;
   constexpr UINT SamplerCount = 2048;
   if (Unbounded) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
@@ -2565,8 +2566,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                                                      IID_PPV_ARGS(&Pipeline)));
   if (FAILED(Result))
     return Result;
-  constexpr UINT Bytes = 256, UploadBytes = 2048, SeedOffset = 1024;
+  constexpr UINT Bytes = 256, UploadBytes = 3072, SeedOffset = 1024;
   constexpr UINT ImageOffset = 1536;
+  constexpr UINT UAVImageOffsets[] = {2048, 2560};
+  constexpr UINT UAVReadbackOffsets[] = {512, 1024};
+  const UINT ReadbackBytes = ImageUAV ? 1536 : Bytes;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   D3D12_RESOURCE_DESC Desc{};
@@ -2595,6 +2599,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (FAILED(Result))
     return Result;
   Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  Desc.Width = ReadbackBytes;
   Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
   Result =
       report("Create root-promise readback",
@@ -2603,7 +2608,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                                              nullptr, IID_PPV_ARGS(&Readback)));
   if (FAILED(Result))
     return Result;
-  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes}, FullUpload{0, UploadBytes};
+  D3D12_RANGE NoRead{0, 0}, Full{0, ReadbackBytes}, FullUpload{0, UploadBytes};
   std::array<UINT, UploadBytes / sizeof(UINT)> Source;
   Source.fill(0xabababab);
   auto WriteSource = [&](UINT Iteration) {
@@ -2627,6 +2632,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       float Texel = static_cast<float>(11 + Iteration * 10);
       std::memcpy(&Source[ImageOffset / sizeof(UINT)], &Texel, sizeof(Texel));
     }
+    if (ImageUAV)
+      for (UINT Mip = 0; Mip < 2; ++Mip)
+        for (UINT I = 0; I < 5; ++I)
+          Source[UAVImageOffsets[Mip] / sizeof(UINT) + I] =
+              (Mip ? 503 : 401) + Iteration * 700 + I * (Mip ? 23 : 17);
     void *Memory = nullptr;
     HRESULT Status =
         report("Map root-promise input", Upload->Map(0, &NoRead, &Memory));
@@ -2641,9 +2651,28 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12Resource> Image;
+  ComPtr<ID3D12Resource> WritableImage;
   ComPtr<ID3D12DescriptorHeap> CPUHeap, GPUHeaps[2];
   ComPtr<ID3D12DescriptorHeap> CPUSamplers, GPUSamplers[2];
   UINT Stride = 0, SamplerStride = 0;
+  if (ImageUAV) {
+    D3D12_RESOURCE_DESC ImageDesc{};
+    ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    ImageDesc.Width = 10;
+    ImageDesc.Height = ImageDesc.DepthOrArraySize = 1;
+    ImageDesc.MipLevels = 2;
+    ImageDesc.Format = DXGI_FORMAT_R32_UINT;
+    ImageDesc.SampleDesc.Count = 1;
+    ImageDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    Result = report(
+        "Create unbounded UAV image",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &ImageDesc,
+                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                        IID_PPV_ARGS(&WritableImage)));
+    if (FAILED(Result))
+      return Result;
+  }
   if (Unbounded) {
     D3D12_RESOURCE_DESC ImageDesc{};
     ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -2752,9 +2781,17 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         UAV.Buffer.StructureByteStride = Structured ? 12 : 0;
         UAV.Buffer.Flags =
             Raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+        if (ImageUAV) {
+          UAV = {};
+          UAV.Format = DXGI_FORMAT_R32_UINT;
+          UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+          UAV.Texture2D.MipSlice = I == 1 ? 1 : 0;
+        }
         Device->CreateUnorderedAccessView(
-            I == 2 ? nullptr : Output.Get(), nullptr, &UAV,
-            {CPU.ptr + (I * Classes + 2) * Stride});
+            I == 2     ? nullptr
+            : ImageUAV ? WritableImage.Get()
+                       : Output.Get(),
+            nullptr, &UAV, {CPU.ptr + (I * Classes + 2) * Stride});
         Result = report("Create unbounded UAV status",
                         Device->GetDeviceRemovedReason());
         if (FAILED(Result))
@@ -2840,6 +2877,21 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                           Before, After};
     List->ResourceBarrier(1, &Barrier);
   };
+  if (ImageUAV) {
+    for (UINT Mip = 0; Mip < 2; ++Mip) {
+      D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
+      Destination.pResource = WritableImage.Get();
+      Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      Destination.SubresourceIndex = Mip;
+      Input.pResource = Upload.Get();
+      Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      Input.PlacedFootprint = {UAVImageOffsets[Mip],
+                               {DXGI_FORMAT_R32_UINT, 10u >> Mip, 1, 1, 256}};
+      List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
+    }
+    Transition(WritableImage.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  }
   if (Unbounded) {
     D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
     Destination.pResource = Image.Get();
@@ -2866,7 +2918,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   List->SetComputeRoot32BitConstant(ConstantsIndex, Bounds, 1);
   for (UINT I = 0; I < DispatchCount; ++I) {
     if (Tables) {
-      const UINT HeapIndex = I == 1 ? 1 : 0;
+      const UINT HeapIndex = I & 1;
       ID3D12DescriptorHeap *Heaps[] = {GPUHeaps[HeapIndex].Get(),
                                        GPUSamplers[I >= 2 ? 1 : 0].Get()};
       List->SetDescriptorHeaps(Unbounded ? 2 : 1, Heaps);
@@ -2887,6 +2939,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     }
     List->SetComputeRoot32BitConstant(ConstantsIndex, 4 + I * 12, 0);
     List->Dispatch(1, 1, 1);
+    if (ImageUAV) {
+      D3D12_RESOURCE_BARRIER Barrier{};
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+      Barrier.UAV.pResource = WritableImage.Get();
+      List->ResourceBarrier(1, &Barrier);
+    }
   }
   Transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
              D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -2896,6 +2954,24 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (Unbounded)
     Transition(Image.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                D3D12_RESOURCE_STATE_COPY_DEST);
+  if (ImageUAV) {
+    Transition(WritableImage.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    for (UINT Mip = 0; Mip < 2; ++Mip) {
+      D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
+      Destination.pResource = Readback.Get();
+      Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      Destination.PlacedFootprint = {
+          UAVReadbackOffsets[Mip],
+          {DXGI_FORMAT_R32_UINT, 10u >> Mip, 1, 1, 256}};
+      Input.pResource = WritableImage.Get();
+      Input.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      Input.SubresourceIndex = Mip;
+      List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
+    }
+    Transition(WritableImage.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+  }
   Result = report("Close root-promise list", List->Close());
   if (FAILED(Result))
     return Result;
@@ -2904,7 +2980,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   UINT Pending = 0;
   void *FaultReadback = nullptr, *FaultSource = nullptr;
   bool FaultReadbackMapped = false, FaultSourceMapped = false;
-  std::array<UINT, Bytes / sizeof(UINT)> Expected;
+  std::array<UINT, 1536 / sizeof(UINT)> Expected;
   Result = [&]() -> HRESULT {
     for (UINT Repeat = 1; Repeat <= (Ordered ? 1u : 3u); ++Repeat) {
       if (Legacy || !(Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC)) {
@@ -2950,7 +3026,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       if (FAILED(Status))
         return Status;
       if (Memory)
-        std::memset(Memory, 0xcd, Bytes);
+        std::memset(Memory, 0xcd, ReadbackBytes);
       Readback->Unmap(0, &Full);
       if (!Memory)
         return report("Missing root-promise readback", E_FAIL);
@@ -3009,7 +3085,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           return Status;
         bool Valid = Memory && Completion->GetCompletedValue() == 0;
         if (Memory)
-          for (UINT I = 0; I < Bytes; ++I)
+          for (UINT I = 0; I < ReadbackBytes; ++I)
             Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
         Readback->Unmap(0, &NoRead);
         if (!Valid)
@@ -3048,17 +3124,23 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             return report("Held queue did not observe device removal", E_FAIL);
         }
         bool Valid = std::memcmp(FaultSource, Source.data(), UploadBytes) == 0;
-        for (UINT I = 0; I < Bytes; ++I)
+        for (UINT I = 0; I < ReadbackBytes; ++I)
           Valid &= static_cast<const unsigned char *>(FaultReadback)[I] == 0xcd;
         return report("Invalid-access source and skipped-copy guards",
                       Valid ? S_OK : E_FAIL);
       }
-      std::copy_n(Source.data() + SeedOffset / sizeof(UINT), Expected.size(),
-                  Expected.data());
+      Expected.fill(0xcdcdcdcd);
+      std::copy_n(Source.data() + SeedOffset / sizeof(UINT),
+                  Bytes / sizeof(UINT), Expected.data());
+      UINT ImageValues[2][5]{};
+      if (ImageUAV)
+        for (UINT Mip = 0; Mip < 2; ++Mip)
+          std::copy_n(Source.data() + UAVImageOffsets[Mip] / sizeof(UINT), 5,
+                      ImageValues[Mip]);
       for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
         for (UINT I = 0; I < 5; ++I) {
           UINT Index = Unbounded ? (I == 4 ? 299 : I * 67) : 0;
-          bool Second = ((Dispatch == 1) != Swap) != ((Index & 1) != 0);
+          bool Second = ((Dispatch & 1) != Swap) != ((Index & 1) != 0);
           UINT Sample = 0;
           if (Unbounded) {
             float Texel;
@@ -3085,6 +3167,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             if (Structured)
               ExtraValue += Extra[1] * 5 + Extra[2] * 11;
           }
+          if (ImageUAV) {
+            ExtraValue = ImageValues[Second][I];
+            if (Dispatch + 1 != DispatchCount)
+              ImageValues[Second][I] += 100 + I;
+          }
           Expected[4 + Dispatch * 12 + I] =
               (Tables && Dispatch + 1 == DispatchCount
                    ? 0
@@ -3092,13 +3179,19 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                          Sample) +
               I;
         }
+      if (ImageUAV)
+        for (UINT Mip = 0; Mip < 2; ++Mip)
+          for (UINT I = 0; I < (10u >> Mip); ++I)
+            Expected[UAVReadbackOffsets[Mip] / sizeof(UINT) + I] =
+                I < 5 ? ImageValues[Mip][I]
+                      : Source[UAVImageOffsets[Mip] / sizeof(UINT) + I];
       Status =
           report("Map root-promise results", Readback->Map(0, &Full, &Memory));
       if (FAILED(Status))
         return Status;
       bool Valid = Memory != nullptr;
       if (Memory)
-        for (UINT I = 0; I < Expected.size(); ++I)
+        for (UINT I = 0; I < ReadbackBytes / sizeof(UINT); ++I)
           if (static_cast<const UINT *>(Memory)[I] != Expected[I]) {
             std::fprintf(stderr,
                          "Root-promise word %u: actual=%u expected=%u\n", I,
@@ -6491,7 +6584,7 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
   bool UnboundedPromises = false;
-  RootPromiseBufferKind PromiseBufferKind = RootPromiseBufferKind::Raw;
+  RootPromiseViewKind PromiseViewKind = RootPromiseViewKind::Raw;
   RootPromiseFault PromiseFault = RootPromiseFault::None;
   UINT PromiseFlags = 0;
   if (Argc == 5 &&
@@ -6503,13 +6596,16 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"table") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
-       std::wcscmp(Argv[3], L"unbounded-structured") == 0)) {
+       std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-image") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
-    PromiseBufferKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
-                            ? RootPromiseBufferKind::Typed
-                        : std::wcscmp(Argv[3], L"unbounded-structured") == 0
-                            ? RootPromiseBufferKind::Structured
-                            : RootPromiseBufferKind::Raw;
+    PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
+                          ? RootPromiseViewKind::Typed
+                      : std::wcscmp(Argv[3], L"unbounded-structured") == 0
+                          ? RootPromiseViewKind::Structured
+                      : std::wcscmp(Argv[3], L"unbounded-image") == 0
+                          ? RootPromiseViewKind::ImageUAV
+                          : RootPromiseViewKind::Raw;
     TablePromises = UnboundedPromises || std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
       const wchar_t *Name;
@@ -6548,6 +6644,7 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
+  bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV;
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
 #ifdef FEME_WARP_COEXIST
@@ -7645,7 +7742,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
         "--[reference-][ordered-]root-promises FILE "
-        "root|table|unbounded[-typed|-structured] "
+        "root|table|unbounded[-typed|-structured|-image] "
         "POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
@@ -7848,10 +7945,10 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
-    Result = exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises,
-                                  Reference, TablePromises, PromiseFlags,
-                                  LegacyPromises, UnboundedPromises,
-                                  PromiseFault, PromiseBufferKind);
+    Result =
+        exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises, Reference,
+                             TablePromises, PromiseFlags, LegacyPromises,
+                             UnboundedPromises, PromiseFault, PromiseViewKind);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
@@ -8037,7 +8134,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = UnboundedPromises                   ? 5
+      UINT ExpectedHeaps = ImageUAVPromises                    ? 6
+                           : UnboundedPromises                 ? 5
                            : IndirectBuffers                   ? 6
                            : AtomicCopies || IndirectConstants ? 5
                            : RecordCounters                    ? 6
@@ -8056,7 +8154,8 @@ int wmain(int Argc, wchar_t **Argv) {
                     Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
                     Data.Maps == Data.Unmaps &&
                     Data.MakeResidentCallbacks ==
-                        (UnboundedPromises                   ? 6u
+                        (ImageUAVPromises                    ? 7u
+                         : UnboundedPromises                 ? 6u
                          : IndirectBuffers                   ? 7u
                          : AtomicCopies || IndirectConstants ? 6u
                          : RecordCounters                    ? 7u
@@ -8127,7 +8226,9 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit &&
           Dispatches ==
               (InvalidAccessPromises ? 1u
-               : RootPromises        ? (UnboundedPromises ? 4u : 3u) *
+               : RootPromises        ? (ImageUAVPromises    ? 5u
+                                        : UnboundedPromises ? 4u
+                                                            : 3u) *
                                            (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants   ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters      ? (OrderedRecordCounters ? 2u : 6u)
@@ -8139,8 +8240,10 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (InvalidAccessPromises ? 2u
-                     : RootPromises        ? (UnboundedPromises ? 3u : 2u) *
+          Copies == (InvalidAccessPromises ? (ImageUAVPromises ? 4u : 2u)
+                     : RootPromises        ? (ImageUAVPromises    ? 7u
+                                              : UnboundedPromises ? 3u
+                                                                  : 2u) *
                                                  (OrderedRootPromises ? 1u : 3u)
                      : IndirectConstants
                          ? (IndirectBuffers ? 5u : 3u) *

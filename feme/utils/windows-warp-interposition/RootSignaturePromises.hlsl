@@ -11,7 +11,11 @@ Buffer<uint> inputs[] : register(t3, space7);
 RWBuffer<uint> extraInputs[] : register(u3, space7);
 #else
 ByteAddressBuffer inputs[] : register(t3, space7);
+#ifdef IMAGE_BUFFERS
+RWTexture2D<uint> extraInputs[] : register(u3, space7);
+#else
 RWByteAddressBuffer extraInputs[] : register(u3, space7);
+#endif
 #endif
 struct BiasData {
   uint bias;
@@ -43,6 +47,10 @@ RWByteAddressBuffer output : register(u3);
 #elif defined(TYPED_BUFFERS)
   uint bufferValue = inputs[index].Load(element);
   uint extraValue = extraInputs[index][0];
+#elif defined(IMAGE_BUFFERS)
+  uint bufferValue = inputs[index].Load(element * 4);
+  uint extraValue = extraInputs[index][uint2(id.x, 0)];
+  extraInputs[index][uint2(id.x, 0)] = extraValue + 100 + id.x;
 #else
   uint bufferValue = inputs[index].Load(element * 4);
   uint extraValue = extraInputs[index].Load(0);
