@@ -1946,8 +1946,9 @@ root versions remain unsupported. Static execution fixtures use separate scalar
 sampler declarations: the stock runtime rejects a dynamically indexed array
 covered only by scalar static samplers before issuing shader DDIs.
 Original-DXIL owned/reference controls execute point/linear filtering,
-clamp/custom-border/opaque-black addressing, copied live sampler updates, null
-images, replay and held list/allocator/CPU-heap release. Complete sampling
+clamp/custom-border/opaque-black addressing and sRGB 2D-array mirrored-repeat/
+mirror-once addressing, copied live sampler updates, null images, replay and
+held list/allocator/CPU-heap release. Complete sampling
 operation/format coverage remains open. Native cube/cube-array FP32
 `SampleLevel` controls cover all six face orientations at exact texel centers
 with point and linear samplers. Eight-thread groups execute two four-lane
@@ -1955,7 +1956,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v106
+implementation log and v107
 inventory.
 
 The current private compiler boundary is bridge 21/artifact ABI 20. Shader-info

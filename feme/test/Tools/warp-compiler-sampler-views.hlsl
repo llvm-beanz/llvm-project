@@ -130,7 +130,11 @@ RWByteAddressBuffer output : register(u0);
       float2 secondCoordinate = float2(-0.5, 0.25);
 #else
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, id.x >> 1);
+#ifdef MIRROR_SAMPLERS
+      float3 secondCoordinate = float3(-1.4, 0.25, id.x >> 1);
+#else
       float3 secondCoordinate = float3(-0.5, 0.25, id.x >> 1);
+#endif
 #endif
       float4 value;
 #ifdef COMPARISON

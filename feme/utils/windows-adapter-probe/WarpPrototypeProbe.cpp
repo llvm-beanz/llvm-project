@@ -3185,7 +3185,8 @@ HRESULT exerciseTextureViews(
     bool FullWide = false, bool Comparison = false,
     D3D12_COMPARISON_FUNC ComparisonFunc =
         static_cast<D3D12_COMPARISON_FUNC>(0),
-    bool Typeless = false, bool CrossListSplit = false) {
+    bool Typeless = false, bool CrossListSplit = false,
+    bool MirrorSampling = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -3844,8 +3845,10 @@ HRESULT exerciseTextureViews(
             Sampler.ComparisonFunc = ComparisonFunc;
         }
         Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
-            Selected && !I ? D3D12_TEXTURE_ADDRESS_MODE_BORDER
-                           : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            MirrorSampling   ? (I ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
+                                  : D3D12_TEXTURE_ADDRESS_MODE_MIRROR)
+            : Selected && !I ? D3D12_TEXTURE_ADDRESS_MODE_BORDER
+                             : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         constexpr std::array<float, 4> Border{2, 3, 5, 7};
         std::copy(Border.begin(), Border.end(), Sampler.BorderColor);
         if (FloatSamples)
@@ -4328,7 +4331,11 @@ HRESULT exerciseTextureViews(
               Null && !Index ? 0
               : !Sampling
                   ? (!Index && C >= 2 ? (C == 2 ? 1.0 : 0.0) : Decode(Base))
-              : Cube  ? Decode(Base) + Decode(Base + 40)
+              : Cube ? Decode(Base) + Decode(Base + 40)
+              : MirrorSampling
+                  ? Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
+                                Decode(Base + 3 - Thread)
+                          : Decode(Base) + Decode(Base + 2 - Thread)
               : Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                             Decode(Base - Thread)
                       : Decode(Base) + LinearBorder);
@@ -6173,8 +6180,15 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-static-srgb-sampler-views") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-static-srgb-sampler-views") ==
            0);
+  bool MirrorSamplerViews =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--mirror-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-mirror-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-mirror-srgb-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-mirror-srgb-sampler-views") ==
+           0);
   bool SRGBSamplerViews =
-      StaticSRGBSamplerViews ||
+      StaticSRGBSamplerViews || MirrorSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--srgb-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-srgb-sampler-views") == 0 ||
@@ -7011,7 +7025,7 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
         TypelessTextureSRVViews || TypelessTextureUAVViews,
-        CrossListSplitTextureViews);
+        CrossListSplitTextureViews, MirrorSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

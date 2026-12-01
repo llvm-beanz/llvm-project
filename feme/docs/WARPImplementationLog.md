@@ -717,9 +717,22 @@ mirror-once's clamped texel and interpolated pair at out-of-range coordinates.
 All fourteen BC formats and RGBA8 sRGB retain decoded-value, untouched-source,
 null-image and output-guard checks. The focused
 `Tools/warp-compiler-samplers.hlsl` LIT test passes with the cached,
-assertions-enabled Windows build. This covers the private compiler bridge,
-not owned public sampler descriptors or reference-WARP parity; W2(c) remains
-open.
+assertions-enabled Windows build. This covers the private compiler bridge;
+W2(c) remains open.
+
+#### Owned mirrored sampler addressing
+
+The original-DXIL sRGB 2D-array fixture additionally samples beyond the
+negative U edge at a non-texel-tie coordinate. Its live point sampler uses
+mirrored repeat and its linear sampler uses mirror once. Independent encoded
+texel and sRGB decode oracles distinguish reflected texels from the clamped
+edge, while the existing selected-mip/layer, live copies, null replacement,
+source/output guards, replay and queue-held CPU heap/list teardown remain.
+All four owned/reference ordered/unordered OS gates pass, alongside the
+existing two sRGB controls. Inventory v107 adds these four required gates;
+compiler bridge 21/artifact 20, WARP KMD, advertised binding tier 1 and
+product feature level null are unchanged. Other dimensions, formats and
+sampling modes still keep W2(c) open.
 
 #### Shared descriptor-backed CBV prerequisite
 
