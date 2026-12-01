@@ -498,6 +498,14 @@ where it's discussed, and summarized here:
   diagnosed and left completely untouched) before anything is mutated,
   matching how `feme::cpu::SIMDizePass` already bails rather than mis-widens
   an unsupported CFG.
+- **Entirely uniform CFGs need no reconvergence.** When every conditional
+  branch is uniform and at least one lacks a real common postdominator,
+  the pass preserves the CFG, including non-returning arms and loops.
+  Stage operations must be limited to input loads and output stores, so
+  no discard/demote/helper state needs merging or carrying across iterations.
+  Stores still receive the entry side-effect mask. This does not support a
+  divergent branch into a non-returning arm or establish a Vulkan watchdog
+  policy; cooperative execution can cancel supported infinite compute loops.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::

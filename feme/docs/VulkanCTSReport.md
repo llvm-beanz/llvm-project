@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **160 cases pass**:
-88 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **165 cases pass**:
+93 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -137,6 +137,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Resource-dependent body-entry exits in divergent outer loops | 2 |
 | Nonlinear compute barriers within a single SIMD wave | 2 |
 | Nonlinear multi-wave compute barrier continuations | 4 |
+| Uniform non-reconverging branches and non-returning loops | 5 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -225,6 +226,21 @@ Group/Device/All fences, non-returning kernels that must yield, updated
 memory/synchronization attributes, and diagnosed dynamic private allocation.
 Existing specialized paths remain unchanged.
 
+Entirely uniform CFGs no longer require a common postdominator when no
+discard/demote/helper state needs merging. Their original branches and
+non-returning arms remain intact; stage output stores still receive masks.
+This repairs `graphicsfuzz.color-set-in-for-loop`,
+`graphicsfuzz.cov-dead-code-unreachable-merge`,
+`graphicsfuzz.cov-tail-duplicator-infinite-loops`,
+`graphicsfuzz.undefined-assign-in-infinite-loop`, and
+`graphicsfuzz.unreachable-loops`. Both new regressions fail before the fix.
+The transform test preserves the output-writing backedge and rejects
+divergent control flow or demote. The executable test checks a
+resource-selected returning path over seven invocations in width four,
+guarded writes, and actual non-returning resource writes stopped by
+cooperative cancellation. Divergent non-returning arms remain unsupported;
+this is not a general Vulkan watchdog/device-loss implementation.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -234,11 +250,11 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 71 Fail and one bounded timeout.**
+**Remaining original problem cases: 66 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 52 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 47 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 16 | GLSL now compiles; linearization rejects loops without a recognized uniform exit; a real watchdog/device-loss policy is still needed |
@@ -247,17 +263,19 @@ and `475a9e91e` (postmortem sources).
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-160 Pass, 71 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all 21 new passes were originally failing cases,
+165 Pass, 66 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all 26 new passes were originally failing cases,
 and none of that baseline's passing cases regressed. The preceding two loop repairs
 add six passes without regressing any of the preceding 148 passes. The
 single-wave barrier repair adds two without regressing the preceding 154.
 The continuation fallback adds four without regressing the preceding 156.
+Uniform non-reconverging CFG support adds five without regressing the
+preceding 160.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,482 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,484 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -319,6 +337,17 @@ attempts, confirm the FeMe device. `check-feme-multi-wave-final.log` records
 executable regression fails before continuation lowering, and
 `multi-wave-barriers-after/` retains the focused actual-shader rerun.
 The previously unsupported multi-wave captures now wrap and verify.
+
+The uniform non-reconverging CFG follow-up records 165 Pass / 66 Fail in
+`uniform-nonreconverging-original/report.txt`, and 709 Pass / 48 Fail across
+all 757 GraphicsFuzz cases in
+`uniform-nonreconverging-graphicsfuzz/report.txt`. Both have exactly the five
+listed Fail-to-Pass changes and no regressions. All 297 original-problem and
+805 GraphicsFuzz QPA headers, including recovery attempts, confirm FeMe.
+`check-feme-uniform-nonreconverging.log` records 4,484 Pass / 29 Unsupported;
+`uniform-nonreconverging-old-regression.log` retains both old failures.
+`reconvergence-capture/` preserves actual shader inputs and
+`uniform-nonreconverging-after/` the focused rerun.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
