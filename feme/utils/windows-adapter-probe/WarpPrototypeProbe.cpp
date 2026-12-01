@@ -3644,6 +3644,7 @@ enum class RootPromiseViewKind {
   ImageUAV3D,
   FiniteImageUAV,
   FiniteImageUAV1D,
+  FiniteImageUAV3D,
   Comparison,
   AddressSampling,
   FiniteAddressSampling,
@@ -3654,6 +3655,7 @@ enum class RootPromiseViewKind {
 bool isFiniteImagePromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::FiniteImageUAV ||
          Kind == RootPromiseViewKind::FiniteImageUAV1D ||
+         Kind == RootPromiseViewKind::FiniteImageUAV3D ||
          Kind == RootPromiseViewKind::FiniteAddressSampling;
 }
 
@@ -3950,7 +3952,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D ||
                           ViewKind == RootPromiseViewKind::FiniteImageUAV1D;
-  const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D;
+  const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D ||
+                          ViewKind == RootPromiseViewKind::FiniteImageUAV3D;
   const bool FiniteImage = isFiniteImagePromise(ViewKind);
   const bool ImageUAV = ImageUAV1D || ImageUAV3D || FiniteImage ||
                         ViewKind == RootPromiseViewKind::ImageUAV;
@@ -8313,6 +8316,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"table-alias") == 0 ||
        std::wcscmp(Argv[3], L"finite-image") == 0 ||
        std::wcscmp(Argv[3], L"finite-image1d") == 0 ||
+       std::wcscmp(Argv[3], L"finite-image3d") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
@@ -8338,6 +8342,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::FiniteImageUAV
                       : std::wcscmp(Argv[3], L"finite-image1d") == 0
                           ? RootPromiseViewKind::FiniteImageUAV1D
+                      : std::wcscmp(Argv[3], L"finite-image3d") == 0
+                          ? RootPromiseViewKind::FiniteImageUAV3D
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
                       : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0

@@ -1111,6 +1111,10 @@ same checks for writable UAV data, nulls, heap rebinding, replay and held
 execution as the existing Texture2D fixture. The static and
 static-while-set-at-execute promises apply to the read-only ranges.
 
+Inventory v146 extends the finite controls to R32_UINT Texture3D
+UAVs, including nonzero W-slice origins in both selected mips and
+byte checks of writes and untouched slices on both runtime routes.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
