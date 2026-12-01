@@ -967,6 +967,11 @@ under-target copy signal and its completion fence leave compute held.
 The next copy signal releases compute; both routes check exact values
 and an unremoved device.
 
+Inventory v134 verifies that the unadvertised tiled-resource path
+rejects a reserved RGBA8 Texture2D with 64 KiB undefined swizzle.
+Like the reserved buffer control, it returns `E_INVALIDARG` and no
+resource without removing the owned device.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

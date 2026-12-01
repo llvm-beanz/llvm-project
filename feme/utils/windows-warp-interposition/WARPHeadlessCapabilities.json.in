@@ -372,6 +372,7 @@
     "os-routed-warp-compiler-owned-cross-queue-placed-buffers",
     "os-routed-warp-compiler-reference-cross-queue-placed-buffers",
     "os-routed-warp-compiler-reject-reserved-buffer",
+    "os-routed-warp-compiler-reject-reserved-texture",
     "os-routed-warp-compiler-reject-msaa-texture",
     "os-routed-warp-compiler-owned-planar-nv12",
     "os-routed-warp-compiler-reference-planar-nv12",

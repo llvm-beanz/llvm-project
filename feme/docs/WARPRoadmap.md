@@ -317,7 +317,7 @@ Committed NV12 and placed NV12 arrays pass independent plane footprints,
 state transitions and guarded copies on both routes. Committed luma/chroma
 and placed array luma views pass on both routes; placed array chroma shader
 loads use an exact scalar oracle because stock WARP deviates.
-The generated v133 inventory
+The generated v134 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -788,7 +788,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | Both root-signature versions reject incompatible compute SRV register/range/space/class/visibility and typed buffer or texture root UAVs cleanly at public PSO creation. Extend retained-shader checks to remaining resource and sampler declaration cases. Extend the tier 3 controls to other image shapes and remaining sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed NV12 and placed NV12 arrays pass plane copy and normalized SRV controls; other planar formats and state/lifetime combinations still need coverage. Support shared resources or reject them without device removal. Reserved buffers and 4x MSAA RGBA8 textures already reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed NV12 and placed NV12 arrays pass plane copy and normalized SRV controls; other planar formats and state/lifetime combinations still need coverage. Support shared resources or reject them without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 ```text

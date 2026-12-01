@@ -812,7 +812,7 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   return Result;
 }
 
-HRESULT exerciseReservedBufferRejection(ID3D12Device *Device) {
+HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
   D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
   HRESULT Result =
       report("Query tiled resource tier",
@@ -823,18 +823,22 @@ HRESULT exerciseReservedBufferRejection(ID3D12Device *Device) {
   if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED)
     return report("Unexpected tiled resource support", E_FAIL);
   D3D12_RESOURCE_DESC Desc{};
-  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-  Desc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Dimension = Texture ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                           : D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = Texture ? 128 : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  Desc.Height = Texture ? 128 : 1;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = Texture ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN;
   Desc.SampleDesc.Count = 1;
-  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Desc.Layout = Texture ? D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
+                        : D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   ComPtr<ID3D12Resource> Resource;
   Result =
-      report("Reject reserved buffer",
+      report(Texture ? "Reject reserved texture" : "Reject reserved buffer",
              Device->CreateReservedResource(&Desc, D3D12_RESOURCE_STATE_COMMON,
                                             nullptr, IID_PPV_ARGS(&Resource)));
   if (Result != E_INVALIDARG || Resource)
-    return report("Unexpected reserved buffer result", E_FAIL);
+    return report("Unexpected reserved resource result", E_FAIL);
   return report("Device status after unsupported resource creation",
                 Device->GetDeviceRemovedReason());
 }
@@ -8123,8 +8127,11 @@ int wmain(int Argc, wchar_t **Argv) {
   bool PlacedBuffers =
       ReferencePlacedBuffers || CrossQueuePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-buffers") == 0);
+  bool ReservedTexture =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-texture") == 0;
   bool ReservedResource =
-      Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
+      ReservedTexture ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0);
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
   bool ReferencePlanar =
@@ -8958,7 +8965,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
-        "--reject-reserved-buffer|"
+        "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
         "--[reference-]planar-nv12[-array]|"
         "--[reference-]budgeted-residency|"
@@ -9163,7 +9170,7 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers);
   if (SUCCEEDED(Result) && ReservedResource)
-    Result = exerciseReservedBufferRejection(Device.Get());
+    Result = exerciseReservedResourceRejection(Device.Get(), ReservedTexture);
   if (SUCCEEDED(Result) && RejectMSAA)
     Result = exerciseMultisampleTextureRejection(Device.Get());
   if (SUCCEEDED(Result) && Planar)

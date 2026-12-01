@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 133)
+  set(FEME_WARP_PROFILE_VERSION 134)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -545,6 +545,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reference-cross-queue-placed-buffers)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-buffer
     COMMAND warp-compiler-harness --reject-reserved-buffer)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-texture
+    COMMAND warp-compiler-harness --reject-reserved-texture)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-msaa-texture
     COMMAND warp-compiler-harness --reject-msaa-texture)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-planar-nv12
