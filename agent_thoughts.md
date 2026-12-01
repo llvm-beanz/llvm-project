@@ -144575,3 +144575,94 @@ multiphase tessellation-control scheduling, safe infinite-loop lowering
 together with a tested watchdog/device-loss policy, and missing mandatory
 features. Specialized branch-arm spilling and dynamic continuation storage
 remain independent implementation limits. Certification must remain truthful.
+
+# CTS uniform non-reconverging control flow and child-loop exits
+
+Continued the original run-aoxjq2lj repair from 160 Pass / 71 Fail. The rebase
+was already complete; unrelated untracked files and adjacent CTS changes were
+left untouched. No auxiliary CTS source changes or capability/conformance
+advertisement changes were made.
+
+The remaining genuine tessellation-control barrier case is not solved by
+relaxing the one-barrier canonicalization check. Its shader repeatedly reads
+patch and neighboring control-point outputs across six barriers. Canonical
+output shadows are invocation-private, and the current hull wrapper exposes
+neither a shared sibling-output read representation nor generalized hull
+continuations. Correct repair requires both storage semantics and scheduling.
+No speculative tessellation change was retained.
+
+Captured exact pre-linearization IR for four reconvergence failures. The
+smallest had a uniform resource-dependent branch selecting a return versus
+an output-writing infinite loop. Requiring a common postdominator there was
+unnecessary: the entire CFG is uniform and contains no live/helper mask
+mutation. Linearize now preserves such CFGs while still lowering output
+stores with entry masks. The gate requires every conditional to be uniform,
+only supported branch/return terminators, and stage operations limited to
+input loads and output stores. It does not erase infinite arms, fabricate
+reconvergence, or admit genuinely divergent non-returning paths.
+
+Five original cases now pass: color-set-in-for-loop,
+cov-dead-code-unreachable-merge, cov-tail-duplicator-infinite-loops,
+undefined-assign-in-infinite-loop, and unreachable-loops. The transform
+regression preserves the real output-writing backedge and rejects divergence
+and demote. The executable regression checks seven invocations in width four,
+guarded returning writes, and non-returning resource writes actually stopped
+by cooperative cancellation. Both tests genuinely failed before the repair.
+Code is committed in 587bcab1019c; 843662cb921e records its measured outcomes.
+
+Captured pre-linearization and pre-SIMD inputs for nine surviving-branch
+failures, using print<feme-cpu-uniformity> to trace actual divergent branches.
+One pure arithmetic child loop was skipped before checking whether an
+ancestor's resource load would later acquire a divergent mask. Moving that
+prediction ahead of the no-work shortcut repairs
+cov-function-loops-vector-mul-matrix-never-executed (1cf0a130522f).
+
+A second child already used combined header/body-exit lowering, but its
+header's ancestor-resource dependency was still ignored. Predicting that
+header within the existing combined path repairs
+cov-nested-loops-temporary-copy-output-color-index-matrix (82ac2b3004e6).
+Do not globally promote all uniform headers onto a different lowering path.
+An intermediate broader run caught a new sample-opposite-corners failure:
+a forward-relayed header and the body exit named the same branch. The final
+gate leaves that exit owned by one handler. A separate transform variant
+covers this alias, and all three affected CTS controls pass afterward.
+Executable variants cover pure children and divergent body breaks, zero,
+one and three inner iterations, different outer bounds, accumulated values,
+partial waves and guard words. Both variants have retained fail-before logs.
+
+Two experimental late read-only diamond cleanup attempts did not repair the
+remaining maze shader and were removed completely. No late cleanup pass,
+fresh ownership bypass, or speculative memory transformation was retained.
+The captured maze still has a divergent branch at Flow6 after linearization;
+future reductions should preserve that particular branch rather than accept
+any surviving-branch diagnostic and accidentally minimize a different bug.
+
+Final cached, assertion-enabled, PCH-disabled check-feme is 4,486 Pass /
+29 Unsupported. The 231 bounded original cases are 167 Pass / 64 Fail,
+with zero InternalError or Unrun. All 757 GraphicsFuzz cases are 711 Pass /
+46 Fail; 12 mesh/task barrier controls retain 10 Pass / 2 NotSupported.
+Both final per-case comparisons against the preceding 160-pass compiler
+contain exactly the same seven improvements and no regressions. All 295
+original-problem and 815 broader-run QPA headers confirm vendor 0x10000 and
+FeMe CPU Vulkan Device. Vulkan runs were serial and separate from builds.
+
+Final artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/:
+child-exits-original-guarded-final/report.txt,
+child-exits-broader-guarded-final/report.txt,
+check-feme-child-exits-guarded-final.log,
+uniform-nonreconverging-old-regression.log,
+pure-child-resource-old-regression.log, and
+child-dual-exit-old-regression.log. Intermediate unguarded reports are not
+the final result. Shader captures and focused regression controls remain
+alongside them; session files retain the extracted compiler modules.
+
+The original request remains partial: 45 original GraphicsFuzz control-flow
+failures, one genuine multiphase hull barrier, 16 experimental shader-timeout
+failures, and two feature/conformance failures remain. The intentional
+device-loss timeout stays separately bounded and was not relaunched. The
+additional pre-existing GraphicsFuzz timeout also remains. Next work is the
+remaining divergent-loop/reconvergence representation, shared hull output
+reads and multiphase scheduling, tested infinite-shader watchdog/device-loss
+behavior, and actual mandatory-feature implementation. Do not mask failures
+by changing advertised conformance or by silently terminating spinning lanes.
