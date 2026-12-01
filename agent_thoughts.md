@@ -142464,3 +142464,29 @@ device. For shared imports, continue with verifiable KMD backing and
 original resource semantics or a clean pre-open rejection; never replace
 the allocation or count a removed device as rejection. For residency, do
 not induce unbounded pressure on the shared host.
+
+# W2 committed shared-buffer import
+
+v157 imports the original runtime-opened KMD allocation for committed
+default-heap buffers. It validates metadata, bind permissions, and the
+writable mapping extent before publishing. Failed opens unlock any acquired
+mapping without deallocating the runtime-owned backing. Successful imports
+use the existing heap teardown. Five standalone heap tests and 29 packaged
+regressions passed. The assertions-enabled full suite reported 4,472 passed,
+15 skipped and 10 unsupported.
+
+A separate ARM64 probe also passed all four FeMe/stock WARP cross-process
+combinations with verified module and adapter identity. It checks every
+payload and guard byte after both handles are closed and the exporter
+resource and device are released. Source and logs are in the session's
+`files` directory under `w2-shared-interop.cpp` and `w2-shared-*-to-*.log`.
+The packaged positive import fixture uses one device. v158 adds the same
+checks for a placed buffer at a nonzero offset in a shared default
+buffer-only heap. Both new packaged cases and all four cross-process
+heap combinations passed. The latter source and logs use the
+`w2-shared-heap-` prefix in the same artifact directory.
+
+Continue with other heap classes and textures only after verifying their
+KMD layout and ownership contracts. Clean public refusal outside the admitted
+shape, static sampler filter mismatch, residency under pressure, broader
+resource and synchronization matrices, and native conformance still gate W2.
