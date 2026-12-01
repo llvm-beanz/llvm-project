@@ -871,6 +871,12 @@ method still fails the unsupported 4x MSAA row, and its general
 descriptor-heap method hits the unsupported CPU-only RTV heap. Keep
 those failures separate from the passing headless cases.
 
+Owned and stock packaged fence controls also establish that releasing
+the last reference to an unsignaled fence wakes its CPU event and
+unblocks a waiting compute queue without device removal. The independent
+multi-fence and multithreaded wait/signal cases pass; this does not close
+the remaining removal and state-history matrices.
+
 ```text
 WS0 -> WS1 --------------------------> W2
 WS2 --------------------------------> W1

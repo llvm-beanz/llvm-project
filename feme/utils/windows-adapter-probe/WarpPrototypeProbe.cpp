@@ -778,8 +778,35 @@ HRESULT exerciseFences(ID3D12Device *Device) {
     Status = exerciseMultipleFenceEvents(Device, Queue.Get(), Event);
     if (FAILED(Status))
       return Status;
+    ComPtr<ID3D12Fence> Abandoned;
+    Status =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Abandoned));
+    if (FAILED(Status))
+      return report("Create fence for pending release", Status);
+    if (!ResetEvent(Event))
+      return report("Reset fence completion event",
+                    HRESULT_FROM_WIN32(GetLastError()));
+    Status = Abandoned->SetEventOnCompletion(UINT64_MAX, Event);
+    if (FAILED(Status))
+      return report("Arm released fence completion", Status);
+    Status = Queue->Wait(Abandoned.Get(), UINT64_MAX);
+    if (FAILED(Status))
+      return report("Queue wait on fence to be released", Status);
+    Status = Queue->Signal(Fence.Get(), 5);
+    bool Held = WaitForSingleObject(Event, 100) == WAIT_TIMEOUT &&
+                Fence->GetCompletedValue() == 4;
+    Abandoned.Reset();
+    if (FAILED(Status))
+      return report("Signal after wait on released fence", Status);
+    if (!Held || WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0)
+      return report("Release did not wake the pending CPU fence event", E_FAIL);
+    Status = waitFence(Fence.Get(), 5);
+    if (FAILED(Status))
+      return Status;
+    if (Fence->GetCompletedValue() != 5)
+      return report("Release did not unblock the queue fence signal", E_FAIL);
     std::printf("Monitored fence lifecycle, future kernel wait and multiple "
-                "completion events PASS\n");
+                "completion events, release with pending wait PASS\n");
     return report("Fence removal status", Device->GetDeviceRemovedReason());
   }();
   if (PendingWait) {

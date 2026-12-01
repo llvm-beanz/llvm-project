@@ -1414,6 +1414,25 @@ they demonstrate the first readback direction only. The separate
 texture-to-buffer method passes 64 assertions on both routes. Neither
 method constitutes independent whole-texture `CopyResource` coverage.
 
+#### Pending fence release
+
+The owned and stock packaged fence controls now wait on an unsignaled
+fence at `UINT64_MAX`, verify that both the CPU event and a subsequent
+compute-queue signal are held, and release the final fence reference.
+Both routes wake the CPU event and complete the queue signal without
+device removal. This is a bounded lifetime check with no GPU workload
+or shared resources.
+
+The independent multithreaded fence waits (30 assertions), duplicate
+event handle method (22), multiple-fence wait (39), and concurrent
+queue signal stress (13,103) pass on both routes. The separate
+`test_fence_wait_robustness` method passes on stock but removes FeMe:
+its second list reverses two buffers initially in explicit COPY_SOURCE
+and COPY_DEST states and can run when the producer fence is released,
+without waiting for the producer batch to finish. Do not treat this
+method as a standalone failure of final fence release, or relax resource
+state checking to make it pass.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
