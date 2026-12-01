@@ -141824,3 +141824,28 @@ Next steps: add owned/reference stock-runtime sampler controls for both mirror
 modes, with coordinates away from exact texel ties and live sampler rebinding.
 Continue W2(c)'s remaining sampling and resource matrices and rerun the full
 assertions-enabled `check-feme` gate once the FeMe Vulkan device is selected.
+
+# WARP W2 owned mirrored sampler controls
+
+I followed the previous compiler-bridge mirror test with a public stock-D3D12
+sRGB 2D-array control. The shader's second U coordinate is -1.4 only for the
+new fixture, away from a texel tie: the owned point MIRROR descriptor selects
+the reflected texel, while the linear MIRROR_ONCE descriptor selects the far
+clamped edge. The independent oracles decode original stored sRGB texels
+rather than deriving expected values from the owned sampler. Live sampler
+copies, selected views, null replacement, unchanged upload bytes, output and
+padding guards, fresh replay and queue-held recording teardown reuse the
+existing sampler harness. Both owned and reference stock-WARP gates pass in
+ordinary and ordered modes; the prior owned/reference sRGB gates also pass.
+The portable HLSL sampler compiler LIT fixture passes unchanged.
+
+The existing ARM64 standalone probe tree rebuilt with the cached, PCH-disabled
+MSVC configuration, and the generated inventory v107 contains the four new
+required gates with product feature level still null. The host still lacks
+the FeMe CPU Vulkan device in `vulkaninfo --summary`, so I did not run
+`check-feme` on the wrong ICD. W2(c) is not closed by this narrow parity slice.
+
+Next steps: broaden mirrored-mode owned/reference coverage to other
+filterable formats and dimensions, including static sampler state, then
+continue W2(c)'s outstanding resource and sampling matrix. Run the full
+assertions-enabled `check-feme` gate after restoring FeMe Vulkan selection.
