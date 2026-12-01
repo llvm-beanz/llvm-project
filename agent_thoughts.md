@@ -142201,3 +142201,19 @@ the preceding assertions-enabled `check-feme` run passed 4,472 tests.
 The remaining image dimensional gates still need separate evidence;
 these cases do not certify every sampled shape or min/max filtering.
 The ARM64 Direct3D conformance suite remains a separate W2 requirement.
+
+## W2 planar copy-queue handoff
+
+`a01def3af6ba` adds six v141 public controls for NV12, P010 and P016
+placed arrays. The copy producer implicitly promotes the two planes
+from COMMON and patches a boxed chroma texel. Following a GPU fence
+wait, the direct consumer implicitly promotes the decayed planes for
+readback, transitions to shader reads, and verifies guarded bytes.
+Both routes test array luma; FeMe chroma uses the exact scalar oracle
+because stock WARP's array chroma reports different dimensions.
+All 38 selected public resource and synchronization tests passed;
+the generated inventory still declares no complete feature level.
+This changes only the public probe, not the execution implementation.
+
+The handoff does not verify general split/UAV histories, shared import,
+residency pressure or the unavailable ARM64 Direct3D conformance suite.
