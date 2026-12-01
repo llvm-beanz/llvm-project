@@ -1539,6 +1539,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     FenceCreationResult = S_OK;
     Good &=
         Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) == S_OK;
+    Good &= Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue, RTQueue) ==
+                E_INVALIDARG &&
+            Owner.LiveCommandQueues == 1;
     D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
     RecorderArgs.QueueFlags =
         QueueArgs.QueueFlags | D3D12DDI_COMMAND_QUEUE_FLAG_3D;
@@ -2343,6 +2346,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Queues.pfnExecuteCommandLists(Queue, 1, &List);
     Good &= LastError == E_INVALIDARG;
     Core.pfnDestroyCommandList(Device, List);
+    LastError = E_FAIL;
+    Lists.pfnDispatch(List, 1, 1, 1);
+    Good &= LastError == E_FAIL;
     Core.pfnDestroyCommandRecorder(Device, Recorder);
     LastError = S_OK;
     Core.pfnDestroyCommandRecorder(Device, Recorder);
@@ -2351,6 +2357,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Core.pfnResetCommandPool(Device, Pool);
     Good &= LastError == E_INVALIDARG && Owner.LiveCommandPools == 0;
     Core.pfnDestroyCommandQueue(Device, Queue);
+    LastError = E_FAIL;
+    Queues.pfnExecuteCommandLists(Queue, 1, &List);
+    Good &= LastError == E_FAIL;
+    LastError = S_OK;
+    Core.pfnDestroyCommandQueue(Device, Queue);
+    Good &= LastError == E_INVALIDARG;
     Good &= LiveFences == 0 && FenceValues[1] == 3;
     Good &= Owner.LiveCommandQueues == 0 && Owner.LiveCommandRecorders == 0 &&
             Owner.LiveCommandLists == 0 && Owner.LiveCommandPools == 0;

@@ -1928,7 +1928,21 @@ struct CommandQueue {
   std::atomic<HRESULT> Failure{S_OK};
   UINT64 ComputeInvocations = 0;
   UINT64 RasterSamples = 0;
+  CommandQueue *Next = nullptr;
 };
+
+CommandQueue *CommandQueues = nullptr;
+
+CommandQueue **findCommandQueue(D3D12DDI_HCOMMANDQUEUE Handle) {
+  return findCommandObject(CommandQueues, Handle.pDrvPrivate);
+}
+
+CommandQueue *lookupCommandQueue(D3D12DDI_HCOMMANDQUEUE Handle) {
+  AcquireSRWLockShared(&CommandObjectLock);
+  auto *State = *findCommandQueue(Handle);
+  ReleaseSRWLockShared(&CommandObjectLock);
+  return State;
+}
 
 DWORD WINAPI runQueue(void *Argument);
 
@@ -2229,6 +2243,13 @@ CommandList **findCommandList(D3D12DDI_HCOMMANDLIST Handle) {
   return findCommandObject(CommandLists, Handle.pDrvPrivate);
 }
 
+CommandList *lookupCommandList(D3D12DDI_HCOMMANDLIST Handle) {
+  AcquireSRWLockShared(&CommandObjectLock);
+  auto *State = *findCommandList(Handle);
+  ReleaseSRWLockShared(&CommandObjectLock);
+  return State;
+}
+
 struct CommandSignature {
   CommandSignature *Next;
   feme::probe::WarpDeviceState *Owner;
@@ -2393,13 +2414,19 @@ void APIENTRY destroyCommandSignature(D3D12DDI_HDEVICE Device,
 }
 
 void reportObjectError(D3D12DDI_HCOMMANDQUEUE Queue, HRESULT Result) {
-  auto *State = static_cast<CommandQueue *>(Queue.pDrvPrivate);
-  reportError({State ? State->Owner : nullptr}, Result);
+  AcquireSRWLockShared(&CommandObjectLock);
+  auto *State = *findCommandQueue(Queue);
+  D3D12DDI_HDEVICE Device{State ? State->Owner : nullptr};
+  ReleaseSRWLockShared(&CommandObjectLock);
+  reportError(Device, Result);
 }
 
 void reportObjectError(D3D12DDI_HCOMMANDLIST List, HRESULT Result) {
-  auto *State = static_cast<CommandList *>(List.pDrvPrivate);
-  reportError({State ? State->Owner : nullptr}, Result);
+  AcquireSRWLockShared(&CommandObjectLock);
+  auto *State = *findCommandList(List);
+  D3D12DDI_HDEVICE Device{State ? State->Owner : nullptr};
+  ReleaseSRWLockShared(&CommandObjectLock);
+  reportError(Device, Result);
 }
 
 bool validQueueFlags(D3D12DDI_COMMAND_QUEUE_FLAGS Flags) {
@@ -2546,6 +2573,8 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
   Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
+  if (lookupCommandQueue(Queue))
+    return E_INVALIDARG;
   auto *State = new (Queue.pDrvPrivate) CommandQueue{Owner, Args->QueueFlags};
   State->Runtime = Runtime;
   State->BufferSize = sizeof(State->Buffer);
@@ -2590,16 +2619,28 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     State->~CommandQueue();
     return Result;
   }
+  {
+    CommandObjectAccess Access;
+    State->Next = CommandQueues;
+    CommandQueues = State;
+  }
   return S_OK;
 }
 
 void APIENTRY destroyQueue(D3D12DDI_HDEVICE Device,
                            D3D12DDI_HCOMMANDQUEUE Queue) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandQueue *>(Queue.pDrvPrivate);
-  if (!Owner || !State || State->Owner != Owner) {
-    reportError(Device, E_INVALIDARG);
-    return;
+  CommandQueue *State;
+  {
+    CommandObjectAccess Access;
+    auto **Entry = findCommandQueue(Queue);
+    State = *Entry;
+    if (!Owner || !State || State->Owner != Owner) {
+      Access.unlock();
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    *Entry = State->Next;
   }
   AcquireSRWLockExclusive(&State->Lock);
   State->Stopping = true;
@@ -2815,7 +2856,8 @@ void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
 }
 
 CommandList *recordingList(D3D12DDI_HCOMMANDLIST List) {
-  auto *State = static_cast<CommandList *>(List.pDrvPrivate);
+  // The runtime serializes recording and destruction of the destination list.
+  auto *State = lookupCommandList(List);
   if (!State || !State->Open) {
     reportObjectError(List, E_INVALIDARG);
     return nullptr;
@@ -3411,6 +3453,7 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
       Source->Type != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE || Source->Open ||
       !Source->Epoch || !Source->Epoch->Alive ||
       Source->Generation != Source->Epoch->Generation) {
+    Access.unlock();
     reportObjectError(List, E_INVALIDARG);
     return;
   }
@@ -3418,11 +3461,13 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
   for (auto *Command = Source->First; Command; Command = Command->Next) {
     // This bundle subset has no inherited graphics or root state.
     if (Command->Type != RecordedCommand::Kind::ImmediateWrite) {
+      Access.unlock();
       reportObjectError(List, E_NOTIMPL);
       return;
     }
     HRESULT Result = copyCommand(Command, Prepared, false);
     if (FAILED(Result)) {
+      Access.unlock();
       reportObjectError(List, Result);
       return;
     }
@@ -4594,9 +4639,10 @@ HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
 
 void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
                            const D3D12DDI_HCOMMANDLIST *Lists) {
-  auto *State = static_cast<CommandQueue *>(Queue.pDrvPrivate);
+  // The runtime keeps the queue alive across the submission callback.
+  auto *State = lookupCommandQueue(Queue);
   if (!State || (Count && !Lists)) {
-    reportObjectError(Queue, E_INVALIDARG);
+    reportError({State ? State->Owner : nullptr}, E_INVALIDARG);
     return;
   }
   if (!Count)
@@ -4604,7 +4650,7 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
   std::unique_ptr<PendingSubmission> Submission(new (std::nothrow)
                                                     PendingSubmission);
   if (!Submission) {
-    reportObjectError(Queue, E_OUTOFMEMORY);
+    reportError({State->Owner}, E_OUTOFMEMORY);
     return;
   }
   HRESULT Result = S_OK;
@@ -4616,14 +4662,15 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
           List->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
           List->Flags != State->Flags || !List->Epoch || !List->Epoch->Alive ||
           List->Generation != List->Epoch->Generation) {
-        reportObjectError(Queue, E_INVALIDARG);
-        return;
+        Result = E_INVALIDARG;
+        break;
       }
     }
-    Result = snapshotSubmission(Count, Lists, *Submission);
+    if (SUCCEEDED(Result))
+      Result = snapshotSubmission(Count, Lists, *Submission);
   }
   if (FAILED(Result)) {
-    reportObjectError(Queue, Result);
+    reportError({State->Owner}, Result);
     return;
   }
   AcquireSRWLockExclusive(&State->Lock);

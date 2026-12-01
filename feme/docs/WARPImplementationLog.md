@@ -1098,6 +1098,13 @@ passed on Windows ARM64.
 This does not change public feature admission or close the remaining
 handle-validation and conformance gates.
 
+Command-list recording now validates the destination against the live
+registry. Queue creation publishes a queue only after successful
+initialization, and destruction removes it before joining the worker.
+Submission and unsupported-operation reporting no longer dereference
+unregistered queue handles. Direct DDI controls cover duplicate queue
+creation and callbacks after list and queue destruction.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
