@@ -634,6 +634,56 @@ HRESULT waitQueue(ID3D12CommandQueue *Queue, ID3D12Fence *Fence, UINT64 Value) {
   return FAILED(Result) ? Result : waitFence(Fence, Value);
 }
 
+HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
+  ComPtr<ID3D12Fence> Gate, HeldDone, CopyDone;
+  for (auto **Fence : {Gate.GetAddressOf(), HeldDone.GetAddressOf(),
+                       CopyDone.GetAddressOf()}) {
+    HRESULT Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(Fence));
+    if (FAILED(Result))
+      return report("Create cross-queue progress fence", Result);
+  }
+  ComPtr<ID3D12CommandQueue> Compute, Copy;
+  D3D12_COMMAND_QUEUE_DESC Desc{};
+  Desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  HRESULT Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Compute));
+  Desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Copy));
+  if (FAILED(Result))
+    return report("Create cross-queue progress queues", Result);
+  Result = Compute->Wait(Gate.Get(), 3);
+  if (FAILED(Result))
+    return report("Hold compute on a future copy signal", Result);
+  Result = [&]() -> HRESULT {
+    HRESULT Status = Compute->Signal(HeldDone.Get(), 5);
+    if (FAILED(Status))
+      return report("Register held compute completion", Status);
+    Status = Copy->Signal(Gate.Get(), 2);
+    if (FAILED(Status))
+      return report("Signal below the compute wait value", Status);
+    Status = waitQueue(Copy.Get(), CopyDone.Get(), 1);
+    if (FAILED(Status))
+      return Status;
+    if (CopyDone->GetCompletedValue() != 1 || Gate->GetCompletedValue() != 2 ||
+        HeldDone->GetCompletedValue() != 0)
+      return report("Copy progress changed held compute ordering", E_FAIL);
+    Status = Copy->Signal(Gate.Get(), 3);
+    if (FAILED(Status))
+      return report("Release the compute wait from the copy queue", Status);
+    Status = waitFence(HeldDone.Get(), 5);
+    if (FAILED(Status))
+      return Status;
+    if (Gate->GetCompletedValue() != 3 || HeldDone->GetCompletedValue() != 5)
+      return report("Cross-queue fence completion mismatch", E_FAIL);
+    return report("Cross-queue fence removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (FAILED(Result))
+    report("Release failed cross-queue fence test wait", Gate->Signal(3));
+  return Result;
+}
+
 HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   ComPtr<ID3D12Device5> Removable;
   HRESULT Result = Device->QueryInterface(IID_PPV_ARGS(&Removable));
@@ -9124,6 +9174,8 @@ int wmain(int Argc, wchar_t **Argv) {
         BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
+  if (SUCCEEDED(Result) && Fences)
+    Result = exerciseCrossQueueFenceProgress(Device.Get());
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)

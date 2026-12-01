@@ -961,6 +961,12 @@ root descriptor with `E_INVALIDARG` on both routes without removing the
 device. Binding the same shader UAV in a descriptor table succeeds;
 the FeMe audit counts only compatible shaders and pipelines.
 
+Inventory v133 extends both public fence probes with independent progress
+on a copy queue while a compute queue waits on a future value. An
+under-target copy signal and its completion fence leave compute held.
+The next copy signal releases compute; both routes check exact values
+and an unremoved device.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

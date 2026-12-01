@@ -308,6 +308,8 @@ volatile UAV data and dependent GPU writes.
 Explicit public device removal wakes both held queue completion fences
 on FeMe and stock WARP. FeMe also skips both pending copies and preserves
 the readback guards through queue teardown.
+Both routes verify copy-queue progress while a compute wait is held and
+compute completion when the copy queue signals the required value.
 Unbounded `Texture3D` UAVs now pass on both routes with nonzero first W
 slices at two mips and exact storage checks for selected and untouched
 slices.
@@ -315,7 +317,7 @@ Committed NV12 and placed NV12 arrays pass independent plane footprints,
 state transitions and guarded copies on both routes. Committed luma/chroma
 and placed array luma views pass on both routes; placed array chroma shader
 loads use an exact scalar oracle because stock WARP deviates.
-The generated v132 inventory
+The generated v133 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
