@@ -1012,6 +1012,14 @@ Returning `DXGI_ERROR_UNSUPPORTED` from the callback surfaced as public
 device removal with `DXGI_ERROR_DRIVER_INTERNAL_ERROR`. The callbacks
 were not retained; neither import nor clean public refusal is verified.
 
+FeMe and stock WARP also pass a bounded mixed residency cycle between
+the producer and consumer of a cross-queue placed-buffer copy. The test
+sets distinct priorities on the placed heap and committed readback
+resource, evicts both, and enqueues both in reverse order with
+`DENY_OVERBUDGET`. It waits for the residency fence before checking
+exact bytes from both placements, including the alias handoff. This
+does not show eviction ordering or budget failure under pressure.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

@@ -1412,7 +1412,8 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
                 Device->GetDeviceRemovedReason());
 }
 
-HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue) {
+HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
+                              bool CycleResidency) {
   constexpr UINT64 Bytes = 4097;
   constexpr unsigned char AliasByte = 0x42;
   auto Pattern = [](UINT Bank, UINT64 Index) -> unsigned char {
@@ -1587,6 +1588,38 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue) {
         report("Signal producer handoff", Producer->Signal(Fence.Get(), 1));
     if (FAILED(Result))
       return Result;
+    if (CycleResidency) {
+      Result = waitFence(Fence.Get(), 1);
+      if (FAILED(Result))
+        return Result;
+      ComPtr<ID3D12Device3> ResidentDevice;
+      Result = Device->QueryInterface(IID_PPV_ARGS(&ResidentDevice));
+      if (FAILED(Result))
+        return report("Query placed-buffer residency interface", Result);
+      ID3D12Pageable *Objects[] = {Heap.Get(), Readback.Get()};
+      D3D12_RESIDENCY_PRIORITY Priorities[] = {D3D12_RESIDENCY_PRIORITY_HIGH,
+                                               D3D12_RESIDENCY_PRIORITY_LOW};
+      Result =
+          report("Set mixed residency priorities",
+                 ResidentDevice->SetResidencyPriority(2, Objects, Priorities));
+      if (SUCCEEDED(Result))
+        Result =
+            report("Evict mixed pageable objects", Device->Evict(2, Objects));
+      if (FAILED(Result))
+        return Result;
+      std::swap(Objects[0], Objects[1]);
+      Result = report("Enqueue mixed pageable objects",
+                      ResidentDevice->EnqueueMakeResident(
+                          D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, 2, Objects,
+                          Fence.Get(), 2));
+      if (FAILED(Result))
+        return Result;
+      Result = waitFence(Fence.Get(), 2);
+      if (FAILED(Result))
+        return Result;
+      if (Fence->GetCompletedValue() != 2)
+        return report("Mixed residency fence value mismatch", E_FAIL);
+    }
     Result = report("Wait for producer handoff", Queue->Wait(Fence.Get(), 1));
     if (FAILED(Result)) {
       waitFence(Fence.Get(), 1);
@@ -1595,7 +1628,10 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue) {
   }
   ID3D12CommandList *Lists[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Lists);
-  Result = waitQueue(Queue.Get(), Fence.Get(), CrossQueue ? 2 : 1);
+  Result = waitQueue(Queue.Get(), Fence.Get(),
+                     CycleResidency ? 3
+                     : CrossQueue   ? 2
+                                    : 1);
   if (FAILED(Result))
     return Result;
   Buffers[2].Reset();
@@ -8325,11 +8361,17 @@ int wmain(int Argc, wchar_t **Argv) {
   ReferencePredication |= ReferenceIndirectPredication;
   OrderedPredication |= OrderedIndirectPredication;
   DXILPredication |= DXILIndirectPredication;
+  bool ReferencePlacedResidency =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-placed-residency") == 0;
+  bool PlacedResidency =
+      ReferencePlacedResidency ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--placed-residency") == 0);
   bool ReferenceCrossQueuePlacedBuffers =
-      Argc == 2 &&
-      std::wcscmp(Argv[1], L"--reference-cross-queue-placed-buffers") == 0;
+      ReferencePlacedResidency ||
+      (Argc == 2 &&
+       std::wcscmp(Argv[1], L"--reference-cross-queue-placed-buffers") == 0);
   bool CrossQueuePlacedBuffers =
-      ReferenceCrossQueuePlacedBuffers ||
+      PlacedResidency || ReferenceCrossQueuePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--cross-queue-placed-buffers") == 0);
   bool ReferencePlacedBuffers =
       ReferenceCrossQueuePlacedBuffers ||
@@ -9200,7 +9242,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]planar-{nv12,p010,p016}[-array]|"
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--reference-shared-buffer|"
-        "--[reference-][cross-queue-]placed-buffers|"
+        "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
+        "residency|"
         "--[reference-]compute-root-validation|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
@@ -9399,7 +9442,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseBuffer(Device.Get(),
                             BudgetedResidency ? Adapter.Get() : nullptr);
   if (SUCCEEDED(Result) && PlacedBuffers)
-    Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers);
+    Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers,
+                                   PlacedResidency);
   if (SUCCEEDED(Result) && ReservedResource)
     Result = exerciseReservedResourceRejection(Device.Get(), ReservedTexture);
   if (SUCCEEDED(Result) && RejectMSAA)
@@ -9682,10 +9726,12 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CBV || Indirect || Predication             ? 7u
                          : BufferCommands                             ? 5u
                          : Planar || SharedBuffer                     ? 6u
+                         : PlacedResidency                            ? 7u
                          : CrossQueuePlacedBuffers || ExplicitRemoval ? 5u
                          : PlacedBuffers || Footprints                ? 4u
                                                                       : 2u) &&
-                    Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
+                    Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
+                    Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||

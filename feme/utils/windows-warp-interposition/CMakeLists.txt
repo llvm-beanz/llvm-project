@@ -543,6 +543,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --cross-queue-placed-buffers)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-cross-queue-placed-buffers
     COMMAND warp-compiler-harness --reference-cross-queue-placed-buffers)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-placed-residency
+    COMMAND warp-compiler-harness --placed-residency)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-placed-residency
+    COMMAND warp-compiler-harness --reference-placed-residency)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-buffer
     COMMAND warp-compiler-harness --reject-reserved-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-texture
