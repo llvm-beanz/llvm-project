@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **187 cases pass**:
-115 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **188 cases pass**:
+116 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -142,6 +142,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Mask-dependent maze relay diamonds and safe inactive integer division | 6 |
 | Parent-cycle resource exits and enclosing masks on predicated outputs | 3 |
 | Finite nested-barrier postmortem compute loops | 11 |
+| Pure conditional child-loop entry and enclosing resource/image masks | 1 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -303,6 +304,20 @@ The `2048x2048` case exceeds its Vulkan fence timeout; the four larger sizes
 reach execution but exceed the runner's 60-second limit. These timeouts are
 not counted as repairs or evidence of watchdog/device-loss support.
 
+`graphicsfuzz.array-idx-multiplied-by-for-loop-idx` also passes after
+normalizing a pure conditional child entry into its equivalent zero-trip
+header exit. The child's resource-derived early return remains distinct
+from its normal exit. Recognition requires safely speculatable header work,
+pure single-predecessor bypass glue and identical parent-merge values after
+translating the normal-exit relay PHIs. Resource/image calls already masked
+by an earlier branch now also intersect the enclosing loop predicate.
+Three fail-before regressions cover this normalization, rejection of
+inequivalent/effectful shapes, resource/image mask dependencies and native
+resource stores at widths four/eight with a partial wave and guard words.
+A separate native reference/transformed comparison passes 378 checks over
+skipped, zero-trip, normally exiting and early-returning lanes, including
+resource-read counts and complete output guards.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -312,12 +327,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 40 Fail, four runner timeouts and the
+**Remaining original problem cases: 39 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 36 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 35 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -325,8 +340,10 @@ separately bounded intentional device-loss timeout.**
 
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
-was not repeatedly relaunched. The final rerun of the other 231 cases reports
-187 Pass, 40 Fail, four TimedOut, zero InternalError and zero Unrun.
+was not repeatedly relaunched. The latest 227-case follow-up reports
+188 Pass, 39 Fail, zero InternalError and zero Unrun. It excludes exactly four
+known large-compute runner timeouts from the preceding 231-case baseline
+(187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
 originally failing cases,
 and none of that baseline's passing cases regressed. The preceding two loop repairs
@@ -340,11 +357,13 @@ The maze repairs add six without regressing the preceding 167.
 The parent-cycle exit/output-mask repairs add fourteen without regressing
 the preceding 173; four formerly compiler-rejected experimental cases now
 time out during execution instead and remain open.
+The conditional child-entry repair adds one pass without regressing any
+previously passing case in the 227-case follow-up.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,493 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,496 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -468,6 +487,22 @@ and smallest postmortem case passing again, with all four headers verified.
 `nested-exit-old-transform-regressions.log`,
 `nested-output-old-runtime-regression.log` and
 `nested-postmortem-old-regression.log` retain fail-before evidence.
+
+The conditional child-entry follow-up records 731 Pass / 36 Fail /
+2 NotSupported in `array-entry-broader-final/report.txt`, including all
+757 GraphicsFuzz cases (721 Pass / 36 Fail). Its only transition from the
+nested resource/output baseline is the array-index case changing Fail to
+Pass; all 805 QPA headers confirm FeMe. `array-entry-probe/report.txt`
+independently records that case passing on the selected FeMe ICD.
+`array-entry-check-feme.log` records 4,496 Pass / 29 Unsupported.
+Session artifacts retain `array-entry-fail-before.log`, the native
+comparison sources and `array-entry-semantics.log`.
+`array-entry-original-final/report.txt` records the scoped 227-case result
+(188 Pass / 39 Fail), excluding only the four previously measured runner
+timeouts. Its only transition is the same array-index Fail-to-Pass change.
+All 266 QPA headers confirm FeMe. `array-entry-loop-controls/report.txt`
+records 72 Pass with all headers verified. Exact comparisons and device
+checks are in `array-entry-comparison-verification.log`.
 Three new unit tests cover depth-local exit ownership and preservation of
 both output predicates, with executable fragment checks at widths four/eight,
 zero/nonzero loop trips, helper masks, partial waves and guard words.
