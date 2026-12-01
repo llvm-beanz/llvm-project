@@ -142295,3 +142295,16 @@ Remaining work includes shared import or a refusal that preserves the
 device, pressure residency admission and eviction ordering, and the
 remaining binding and synchronization rows. The local Direct3D source
 checkout does not provide deployed ARM64 conformance tests.
+
+## W2 finite comparison samplers and shared-open error contract
+
+`be18133041a6` adds finite Root Signature 1.1 comparison sampler tables
+through slot 2047, without post-record descriptor mutation. All 224
+packaged descriptor-promise cases passed, including the eight new v147
+gates. The inventory still reports no complete product feature level.
+
+The shared-open callback returning `E_INVALIDARG` also removed the
+device. The runtime's creation-DDI error contract accounts for this,
+and does not provide an unsupported-operation status at that boundary.
+Do not treat out-of-memory as a substitute refusal. The experiment
+was removed and four existing sharing/root admission controls passed.
