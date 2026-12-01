@@ -1517,9 +1517,22 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           Owner.LivePipelines == 1;
   if (!Good)
     return false;
+  Good &= Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
+              E_INVALIDARG &&
+          Owner.LivePipelines == 1;
+  Core.pfnDestroyPipelineState(Device, Pipeline);
+  Good &= Owner.LivePipelines == 0 &&
+          Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
+              S_OK &&
+          Owner.LivePipelines == 1;
   Core.pfnDestroyShader(Device, Shader);
   Core.pfnDestroyPipelineState(OtherDevice, Pipeline);
   Good &= LastError == E_INVALIDARG && Owner.LivePipelines == 1;
+  D3D12DDI_HPIPELINESTATE InvalidPipeline{reinterpret_cast<void *>(1)};
+  LastError = S_OK;
+  Core.pfnDestroyPipelineState(Device, InvalidPipeline);
+  Good &= LastError == E_INVALIDARG && Owner.LivePipelines == 1;
+  LastError = S_OK;
   if (Compute) {
     Good &= testTextureAllocationInfo(Device, Core);
     Good &= testWarpHeapRangeBounds();
@@ -2348,6 +2361,16 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Alias.Ranged.hResource.pDrvPrivate = &Other;
     Lists.pfnResourceBarrier(List, 1, &Alias);
     Good &= LastError == E_INVALIDARG;
+    Core.pfnDestroyPipelineState(Device, Pipeline);
+    Good &= Owner.LivePipelines == 0;
+    for (auto Invalid : {Pipeline, InvalidPipeline}) {
+      LastError = S_OK;
+      Lists.pfnSetPipelineState(List, Invalid);
+      Good &= LastError == E_INVALIDARG;
+    }
+    LastError = S_OK;
+    Core.pfnDestroyPipelineState(Device, Pipeline);
+    Good &= LastError == E_INVALIDARG && Owner.LivePipelines == 0;
     LastError = S_OK;
     Lists.pfnDispatch(List, 2, 1, 1);
     Good &= LastError == S_OK;
@@ -2358,7 +2381,6 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Good &= LastError == E_INVALIDARG;
     LastError = S_OK;
     Lists.pfnCloseCommandList(List);
-    Core.pfnDestroyPipelineState(Device, Pipeline);
     Queues.pfnExecuteCommandLists(Queue, 1, &List);
     Queues.pfnExecuteCommandLists(Queue, 1, &List);
     Good &= LastError == S_OK;

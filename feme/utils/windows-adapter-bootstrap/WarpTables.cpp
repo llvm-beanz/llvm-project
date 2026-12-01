@@ -1729,11 +1729,21 @@ UINT APIENTRY descriptorSize(D3D12DDI_HDEVICE Device,
 }
 
 struct PipelineObject {
+  PipelineObject *Next;
   feme::probe::WarpDeviceState *Owner;
   void *Compiled;
   bool Compute;
   UINT64 ThreadsPerGroup;
 };
+
+PipelineObject *Pipelines = nullptr;
+
+void releaseCompiledPipeline(void *Compiled, bool Compute) {
+  if (Compute)
+    FeMeWarpDestroyComputePipeline(Compiled);
+  else
+    FeMeWarpDestroyVertexPipeline(Compiled);
+}
 
 HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
                      const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
@@ -1876,8 +1886,14 @@ HRESULT APIENTRY createPipeline(
   if (Compute)
     ThreadsPerGroup = UINT64(Vertex->Info.GroupSize[0]) *
                       Vertex->Info.GroupSize[1] * Vertex->Info.GroupSize[2];
-  new (Pipeline.pDrvPrivate)
-      PipelineObject{Owner, Compiled, Compute, ThreadsPerGroup};
+  CommandObjectAccess Access;
+  if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate)) {
+    Access.unlock();
+    releaseCompiledPipeline(Compiled, Compute);
+    return E_INVALIDARG;
+  }
+  Pipelines = new (Pipeline.pDrvPrivate)
+      PipelineObject{Pipelines, Owner, Compiled, Compute, ThreadsPerGroup};
   ++Owner->LivePipelines;
   ++PipelinesCreated;
   return S_OK;
@@ -1886,18 +1902,22 @@ HRESULT APIENTRY createPipeline(
 void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
                               D3D12DDI_HPIPELINESTATE Pipeline) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<PipelineObject *>(Pipeline.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto **Entry = findCommandObject(Pipelines, Pipeline.pDrvPrivate);
+  auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
-  if (State->Compute)
-    FeMeWarpDestroyComputePipeline(State->Compiled);
-  else
-    FeMeWarpDestroyVertexPipeline(State->Compiled);
+  *Entry = State->Next;
+  void *Compiled = State->Compiled;
+  bool Compute = State->Compute;
   State->~PipelineObject();
   --Owner->LivePipelines;
   ++PipelinesDestroyed;
+  Access.unlock();
+  releaseCompiledPipeline(Compiled, Compute);
 }
 
 struct FenceObject {
@@ -2932,14 +2952,17 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   auto *State = recordingList(List);
   if (!State)
     return;
-  auto *Object = static_cast<PipelineObject *>(Pipeline.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto *Object = *findCommandObject(Pipelines, Pipeline.pDrvPrivate);
   if (!Object || Object->Owner != State->Owner ||
       !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
       (!Object->Compute && !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D))) {
+    Access.unlock();
     reportObjectError(List, E_INVALIDARG);
     return;
   }
   if (!Object->Compute) {
+    Access.unlock();
     if (State->Pipeline)
       FeMeWarpDestroyComputePipeline(State->Pipeline);
     State->Pipeline = nullptr;
@@ -2947,11 +2970,14 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   if (State->Type == D3D12DDI_COMMAND_LIST_TYPE_BUNDLE) {
+    Access.unlock();
     reportObjectError(List, E_NOTIMPL);
     return;
   }
   void *Retained = nullptr;
   HRESULT Result = FeMeWarpRetainComputePipeline(Object->Compiled, &Retained);
+  UINT64 ThreadsPerGroup = Object->ThreadsPerGroup;
+  Access.unlock();
   if (FAILED(Result)) {
     reportObjectError(List, Result);
     return;
@@ -2959,7 +2985,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   if (State->Pipeline)
     FeMeWarpDestroyComputePipeline(State->Pipeline);
   State->Pipeline = Retained;
-  State->ThreadsPerGroup = Object->ThreadsPerGroup;
+  State->ThreadsPerGroup = ThreadsPerGroup;
 }
 
 HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {

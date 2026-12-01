@@ -1076,16 +1076,19 @@ no resource, and FeMe reports no removal after either operation.
 Inventory v144 adds ordinary and comparison static sampler declarations
 to the public compute PSO matrix. Both root versions and runtime routes
 reject an incompatible register, space or graphics-only visibility
-without removal and create the matching PSOs. A separate mode-mismatch
-trial found that stock WARP created an ordinary-sampling PSO with a
-comparison filter, whereas FeMe removed the device. Moving retained
-binding validation from sizing to the HRESULT-returning creation DDI
-did not change the public failure, so that change was not retained.
+without removal and create the matching PSOs. Stock WARP also accepted
+both filter-mode mismatch directions under both root-signature versions.
+On FeMe the first mismatch removed the device. Moving retained binding
+validation from sizing to the HRESULT-returning creation DDI still
+produced `DXGI_ERROR_DEVICE_REMOVED`, so that change was not retained.
 
 Returning zero sizes without reporting an error from the shared-import
 size callback also did not decline the operation: the stock runtime
 still invoked the open DDI. `E_NOTIMPL` there removed the device with
-driver-internal-error status. No experimental import callbacks remain.
+driver-internal-error status. The historical runtime source also requires
+both open callbacks at device initialization and classifies open failures
+under its out-of-memory-only creation policy. A null callback is not a
+valid capability opt-out. No experimental import callbacks remain.
 
 Command pool and recorder lifecycle callbacks now validate handles against
 live registries before reading private storage. Pool reset, recorder
@@ -1207,6 +1210,19 @@ and verified device selection are needed before qualifying these methods;
 do not replace the versioned feature query with a fallback and count it as
 an unmodified corpus result.
 
+The historical ARM64 corpus from Direct3D `acd983eff` and its D3D12Conf
+gitlink `e27d78e6498abcdca349730595213f6651d9448f` builds and runs with the
+intended static Debug CRT (`/MTd`) and the same test-DLL-only delay link.
+Stock WARP passes `AllocationInfo`; the FeMe-local run reaches the
+unimplemented input element layout DDI. The historical binding, root
+constants, compute-queue indirect dispatch and query methods fail in common
+setup on both routes: `CreateCommandList` requests
+`ID3D12GraphicsCommandListLatest` and returns `E_NOINTERFACE`. This pin
+avoids the newer device query but still does not qualify those methods on
+the inbox runtime. The logs are under `build-rel\w2old\D3D12Conf\LinkDll\Debug`;
+use `w2-static-*-indirect-compute.log` for the one-row indirect selection,
+not the earlier run where TAEF rejected the selector containing spaces.
+
 #### Public unbounded binding admission
 
 Inventory v150 extends the finite static-descriptor and unbounded linear
@@ -1258,7 +1274,16 @@ pipeline validation, indirect signature validation, and compute root binding
 resolve the handle through the registry before reading private storage.
 Recorded lists still copy the root metadata they need for execution. Two
 compiler DDI tests and 36 packaged binding, counter, and synchronization
-regressions passed.
+regressions passed. The assertions-enabled `check-feme` run reported
+4,472 passed, 15 skipped, and 10 unsupported.
+
+Inventory v156 validates live pipeline ownership during destruction and
+command-list binding, and rejects duplicate live private storage. Binding
+takes its own compiled compute reference before releasing the registry
+lock. An invalid rebind leaves the previous binding intact, even after
+the original pipeline object has been destroyed. Two focused compiler/DDI
+tests and 41 packaged binding, indirect, removal, residency and
+observer-only tests passed.
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
