@@ -279,13 +279,13 @@ an accessed regular sampler but allow an unused wrong-mode descriptor.
 Root Signature 1.0/1.1 tables also execute same-type ranges sharing one
 physical descriptor slot at disjoint shader registers/spaces. Shader-register
 overlaps and cross-type physical overlaps remain invalid.
-Unbounded SM 5.1 structured UAV counters exercise increment, decrement,
+Unbounded SM 5.1 and DXIL structured UAV counters exercise increment, decrement,
 append and consume through slots 0 and 299, with live descriptor updates,
 nulls, guarded readback, replay and held recording lifetime. Stock WARP
 controls use two branch-selected counter operations; the owned probes use
 non-uniform indexing. Public reserved-buffer creation rejects without
 device removal; native resource metadata queries use live per-device handles.
-The generated v119 inventory
+The generated v120 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -754,7 +754,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Finish root-signature 1.0/1.1 register/range/visibility validation against retained shaders. Extend the tier 3 controls to DXIL counter arrays, other image shapes and remaining sampler modes. Exercise finite static/static-while-set policies for UAV/image/sampler operations and GPU-side changes. |
+| W2(a) | Finish root-signature 1.0/1.1 register/range/visibility validation against retained shaders. Extend the tier 3 controls to other image shapes and remaining sampler modes. Exercise finite static/static-while-set policies for UAV/image/sampler operations and GPU-side changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Support shared resources or reject them without device removal; reserved buffers already reject with tiled resources unadvertised. Complete residency/priority/budget behavior or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |

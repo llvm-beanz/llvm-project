@@ -7081,13 +7081,14 @@ int wmain(int Argc, wchar_t **Argv) {
     for (UINT J = 0; J < 4; ++J)
       if (Argc >= 2 && std::wcscmp(Argv[1], CounterModes[I][J]) == 0 &&
           (Argc == (J == 3 ? 3 : 2) ||
-           (Argc == 3 && J != 3 && std::wcscmp(Argv[2], L"unbounded") == 0))) {
+           (Argc == 3 && J != 3 && std::wcscmp(Argv[2], L"unbounded") == 0) ||
+           (Argc == 4 && std::wcscmp(Argv[3], L"unbounded") == 0))) {
         CounterDelta = I == 1 || I == 3 ? -1 : 1;
         CounterOperation = CounterOperations[I];
-        UnboundedCounters = Argc == 3 && J != 3;
+        UnboundedCounters = Argc == 4 || (Argc == 3 && J != 3);
         ReferenceArrays |= J == 1;
         OrderedArrays |= J == 2;
-        DXILArrays |= J == 3;
+        DXILArrays |= J == 3 || Argc == 4;
       }
   Arrays |= Typed != DXGI_FORMAT_UNKNOWN || CounterDelta;
   ReferenceArrays |= ReferenceTyped;

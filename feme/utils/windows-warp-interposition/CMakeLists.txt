@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 119)
+  set(FEME_WARP_PROFILE_VERSION 120)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -890,6 +890,40 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         VERBATIM)
       feme_add_probe_test(NAME os-routed-warp-compiler-owned-dxil-counter-${operation}-commands
         COMMAND warp-compiler-harness --dxil-counter-${operation}-commands "${fixture}")
+      foreach(variant IN ITEMS owned reference)
+        set(runtime_fixture "${WARP_COMPILER_OUTPUT_DIR}/${variant}-unbounded-counter-${operation}.dxil")
+        set(runtime_fixture_${variant} "${runtime_fixture}")
+        set(selection_define)
+        if(variant STREQUAL "reference")
+          set(selection_define -DBRANCH_COUNTER_SELECTION=1)
+        endif()
+        list(APPEND WARP_DXIL_COUNTER_FIXTURES "${runtime_fixture}")
+        add_custom_command(OUTPUT "${runtime_fixture}"
+          COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+            -DBUFFER=1 -DCBV=1 -DBUFFER_VIEWS=1 -DSTRUCTURED_VIEWS=1
+            -DDESCRIPTOR_ARRAYS=1 -DCOUNTER_VIEWS=1 -DFAR_COUNTER_INDEX=299
+            -DCOUNTER_OPERATION=${counter_operation} ${counter_define} ${selection_define}
+            -DROOT_REGISTER=u3 -Fo "${runtime_fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-dxil.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-dxil.hlsl
+          VERBATIM)
+      endforeach()
+      foreach(mode IN ITEMS dxil ordered reference)
+        set(runtime_fixture "${runtime_fixture_owned}")
+        if(mode STREQUAL "reference")
+          set(owner "reference-dxil")
+          set(runtime_fixture "${runtime_fixture_reference}")
+        elseif(mode STREQUAL "ordered")
+          set(owner "owned-ordered-dxil")
+        else()
+          set(owner "owned-dxil")
+        endif()
+        set(gate "os-routed-warp-compiler-${owner}-unbounded-counter-${operation}-commands")
+        feme_add_probe_test(NAME "${gate}"
+          COMMAND warp-compiler-harness "--${mode}-counter-${operation}-commands" "${runtime_fixture}" unbounded)
+        string(APPEND FEME_WARP_UNBOUNDED_COUNTER_GATES "    \"${gate}\",\n")
+      endforeach()
     endforeach()
     add_custom_target(warp-dxil-counter-fixtures
       DEPENDS ${WARP_DXIL_COUNTER_FIXTURES})

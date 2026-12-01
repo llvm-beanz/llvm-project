@@ -853,7 +853,9 @@ guards, post-record descriptor copies, null replacement, replay and held
 recordings. Stock WARP did not consistently select the right counter with
 the single non-uniformly indexed operation, so reference probes select
 between two operations in a branch and retain the same scalar readback
-checks. DXIL runtime-indexed counter coverage remains open.
+checks. Inventory v120 adds twelve corresponding DXIL controls. The same
+stock reference limitation reproduced with DXIL. All 40 finite and unbounded
+counter controls pass with the branch-selected reference fixtures.
 
 The public reserved-buffer probe verifies the unsupported tiled-resource
 tier, `E_INVALIDARG`, null output and an unremoved device. Allocation info,

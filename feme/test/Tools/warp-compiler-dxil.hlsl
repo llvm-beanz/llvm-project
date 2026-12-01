@@ -93,13 +93,22 @@ Buffer<TYPED_SCALAR> input : register(t3);
 #endif
 #elif defined(STRUCTURED_VIEWS)
 #ifdef DESCRIPTOR_ARRAYS
-#ifdef APPEND_VIEWS
-AppendStructuredBuffer<uint> output[2] : register(ROOT_REGISTER);
+#if defined(FAR_COUNTER_INDEX) && !defined(CONSUME_VIEWS)
+#define COUNTER_OUTPUT_COUNT
 #else
-RWStructuredBuffer<uint> output[2] : register(ROOT_REGISTER);
+#define COUNTER_OUTPUT_COUNT 2
+#endif
+#ifdef APPEND_VIEWS
+AppendStructuredBuffer<uint> output[COUNTER_OUTPUT_COUNT] : register(ROOT_REGISTER);
+#else
+RWStructuredBuffer<uint> output[COUNTER_OUTPUT_COUNT] : register(ROOT_REGISTER);
 #endif
 #ifdef CONSUME_VIEWS
+#ifdef FAR_COUNTER_INDEX
+ConsumeStructuredBuffer<uint> counterInput[] : register(u7);
+#else
 ConsumeStructuredBuffer<uint> counterInput[2] : register(u7);
+#endif
 #endif
 #else
 RWStructuredBuffer<uint> output : register(ROOT_REGISTER);
@@ -141,7 +150,16 @@ cbuffer B : register(b3, space7) { uint valuesB[2]; };
 #endif
 #endif
 #ifdef DESCRIPTOR_ARRAYS
+#ifdef FAR_COUNTER_INDEX
+#define SECOND_COUNTER FAR_COUNTER_INDEX
+#else
+#define SECOND_COUNTER 1
+#endif
+#if defined(FAR_COUNTER_INDEX) && !defined(CONSUME_VIEWS)
+#define OUTPUT output[NonUniformResourceIndex(index % 2 ? FAR_COUNTER_INDEX : 0)]
+#else
 #define OUTPUT output[NonUniformResourceIndex(index % 2)]
+#endif
 #else
 #define OUTPUT output
 #endif
@@ -181,21 +199,32 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
   }
 #endif
 #ifdef COUNTER_VIEWS
+#if defined(FAR_COUNTER_INDEX) && !defined(BRANCH_COUNTER_SELECTION)
+  uint counterIndex = NonUniformResourceIndex(index % 2 ? FAR_COUNTER_INDEX : 0);
+#ifdef APPEND_VIEWS
+  output[counterIndex].Append(index);
+#elif defined(CONSUME_VIEWS)
+  OUTPUT[index] = counterInput[counterIndex].Consume();
+#else
+  output[counterIndex][index] = output[counterIndex].COUNTER_OPERATION();
+#endif
+#else
 #ifdef APPEND_VIEWS
   if (index % 2)
-    output[1].Append(index);
+    output[SECOND_COUNTER].Append(index);
   else
     output[0].Append(index);
 #elif defined(CONSUME_VIEWS)
   if (index % 2)
-    OUTPUT[index] = counterInput[1].Consume();
+    OUTPUT[index] = counterInput[SECOND_COUNTER].Consume();
   else
     OUTPUT[index] = counterInput[0].Consume();
 #else
   if (index % 2)
-    OUTPUT[index] = output[1].COUNTER_OPERATION();
+    OUTPUT[index] = output[SECOND_COUNTER].COUNTER_OPERATION();
   else
     OUTPUT[index] = output[0].COUNTER_OPERATION();
+#endif
 #endif
 #elif defined(TYPED_UAV_VIEWS)
   OUTPUT[index] = OUTPUT[index] +
