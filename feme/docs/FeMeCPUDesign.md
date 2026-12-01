@@ -524,12 +524,17 @@ where it's discussed, and summarized here:
   branch predicate nor the enclosing iteration predicate may be discarded;
   inactive iterations and helper lanes must not write stage outputs.
 - **Pure conditional child entries can become zero-trip exits.** For a leaf
-  child with a uniform header check, a divergent entry gate may be folded
-  into that check when its bypass contains only single-predecessor branch
-  glue. Header work must be safe to speculate, and translating normal-exit
-  relay PHIs must prove that the zero-trip exit supplies exactly the bypass
-  values at the parent merge. Other shapes retain their existing handling;
-  this does not allow arbitrary internal branches around child exits.
+  child with a header check, a divergent entry gate may be folded into that
+  check when its bypass contains only single-predecessor branch glue.
+  Resource/image-derived gates anticipate enclosing masks, including gates
+  in the parent header; the child header may already be divergent. Header
+  work must be safe to speculate. Exit selects preserve the bypass's values
+  and return-dispatch flags rather than assuming a forced zero-trip exit
+  reproduces them. A parent live-out must feed in-loop-only parent-header
+  state, and the child's normal zero-trip path must reproduce that state,
+  so later inactive parent iterations retain the last value. Other shapes
+  retain their existing handling; this does not allow arbitrary internal
+  branches around child exits or general body-value live-out capture.
 - **Resource/image predicates also retain enclosing masks.** A call already
   predicated by an earlier diamond is intersected with the current live or
   side-effect mask. Preserving its old predicate alone would still allow

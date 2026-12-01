@@ -16,6 +16,7 @@
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DiagnosticInfo.h"
+#include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -25,6 +26,7 @@
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
 #include <cstring>
@@ -330,17 +332,20 @@ TEST(LinearizeTest, RemasksResourceAndImageCallsWithTheirLoopPredicate) {
   }
 }
 
-TEST(LinearizeTest, FoldsOnlyEquivalentPureConditionalChildEntries) {
-  for (unsigned Case = 0; Case != 6; ++Case) {
+TEST(LinearizeTest, FoldsPureConditionalChildEntriesAndPreservesBypassValues) {
+  for (unsigned Case = 0; Case != 9; ++Case) {
     SCOPED_TRACE(Case);
     LLVMContext Ctx;
-    bool Diagnosed = false;
+    std::string Diagnostic;
     Ctx.setDiagnosticHandlerCallBack(
         [](const DiagnosticInfo *Info, void *Context) {
-          if (Info->getSeverity() == DS_Error)
-            *static_cast<bool *>(Context) = true;
+          if (Info->getSeverity() == DS_Error) {
+            raw_string_ostream OS(*static_cast<std::string *>(Context));
+            DiagnosticPrinterRawOStream Printer(OS);
+            Info->print(Printer);
+          }
         },
-        &Diagnosed);
+        &Diagnostic);
     std::string IR = R"(
       define void @main(ptr %out, ptr %heap, i32 %count) #0 {
       entry:
@@ -367,18 +372,19 @@ TEST(LinearizeTest, FoldsOnlyEquivalentPureConditionalChildEntries) {
         br i1 %early, label %early.exit, label %child.latch
       child.latch:
         %next.j = add i32 %j, 1
-        br label %child.dispatch
+        br label %body.merge
       normal:
         br label %child.dispatch
       early.exit:
+        br label %body.merge
+      body.merge:
+        %body.next = phi i32 [%next.j, %child.latch], [poison, %early.exit]
+        %body.exit = phi i1 [false, %child.latch], [true, %early.exit]
         br label %child.dispatch
       child.dispatch:
-        %child.next = phi i32 [poison, %normal], [poison, %early.exit],
-                             [%next.j, %child.latch]
-        %keep = phi i1 [true, %normal], [false, %early.exit],
-                      [false, %child.latch]
-        %exit = phi i1 [true, %normal], [true, %early.exit],
-                      [false, %child.latch]
+        %child.next = phi i32 [poison, %normal], [%body.next, %body.merge]
+        %keep = phi i1 [true, %normal], [false, %body.merge]
+        %exit = phi i1 [true, %normal], [%body.exit, %body.merge]
         br i1 %exit, label %child.done, label %child.backedge
       child.backedge:
         br label %child
@@ -399,7 +405,7 @@ TEST(LinearizeTest, FoldsOnlyEquivalentPureConditionalChildEntries) {
       declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
       attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
     )";
-    if (Case & 1)
+    if (Case == 1 || Case == 3)
       IR.replace(IR.find("label %child.entry, label %bypass"),
                  strlen("label %child.entry, label %bypass"),
                  "label %bypass, label %child.entry");
@@ -413,11 +419,35 @@ TEST(LinearizeTest, FoldsOnlyEquivalentPureConditionalChildEntries) {
     if (Case == 5)
       IR.insert(IR.find("        %child.more"),
                 "        store volatile i32 7, ptr %out\n");
+    if (Case == 6 || Case == 8)
+      IR.replace(IR.find("icmp ult i32 %j, 2"), strlen("icmp ult i32 %j, 2"),
+                 "icmp ult i32 %j, %id");
+    if (Case == 7 || Case == 8) {
+      StringRef Gate = R"(        br i1 %more, label %gate, label %done
+      gate:
+        br i1 %take, label %child.entry, label %bypass)";
+      IR.replace(IR.find(Gate.str()), Gate.size(), R"(
+        %switch = call i32 @feme.cpu.resource.load.raw.i32(
+            ptr %heap, i32 %count, i32 0, i64 4, i1 true)
+        %enter = icmp ne i32 %switch, 0
+        br i1 %enter, label %child.entry, label %bypass)");
+      StringRef Latch = R"(        %next.i = add i32 %i, 1
+        br label %outer)";
+      IR.replace(IR.find(Latch.str()), Latch.size(),
+                 R"(        %next.i = add i32 %i, 1
+        br i1 %more, label %outer, label %done)");
+    }
+    if (Case == 8) {
+      IR.replace(IR.find("[true, %bypass]"), strlen("[true, %bypass]"),
+                 "[false, %bypass]");
+      IR.insert(IR.find("      done:\n") + strlen("      done:\n"),
+                "        store i1 %continue, ptr %out\n");
+    }
     auto M = parseIR(Ctx, IR);
     ASSERT_TRUE(M);
     EXPECT_TRUE(run(*M));
-    EXPECT_EQ(Diagnosed, Case >= 4);
-    if (!Diagnosed)
+    EXPECT_EQ(!Diagnostic.empty(), Case == 5 || Case == 8) << Diagnostic;
+    if (Diagnostic.empty())
       EXPECT_FALSE(verifyModule(*M, &errs()));
   }
 }

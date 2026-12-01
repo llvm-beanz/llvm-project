@@ -6595,7 +6595,7 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
   CycleRef Parent = CI.getParentCycle(C);
   BasicBlock *Header = CI.getHeader(C);
   if (!Parent.isValid() || !CI.children(C).empty() ||
-      HeaderExit.Br->getParent() != Header || isDivergentBranch(HeaderExit.Br))
+      HeaderExit.Br->getParent() != Header)
     return false;
   // Skipping the loop must not introduce observable header work.
   for (Instruction &I : *Header)
@@ -6620,9 +6620,14 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
     Gate = Gate->getUniquePredecessor();
   }
   auto *GateBr = Gate ? dyn_cast<CondBrInst>(Gate->getTerminator()) : nullptr;
-  if (!GateBr || CI.getCycle(Gate) != Parent || Gate == CI.getHeader(Parent) ||
-      !isDivergentBranch(GateBr))
+  if (!GateBr || CI.getCycle(Gate) != Parent || !DT.dominates(Gate, ExitBlock))
     return false;
+  if (!isDivergentBranch(GateBr)) {
+    SmallPtrSet<Value *, 8> Visited;
+    if (!dependsOnResourceOrImageLoadInCycle(GateBr->getCondition(), Parent, CI,
+                                             Visited))
+      return false;
+  }
   bool EnterOnTrue = GateBr->getSuccessor(0) == Entry;
   if (!EnterOnTrue && GateBr->getSuccessor(1) != Entry)
     return false;
@@ -6651,6 +6656,7 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
     return false;
 
   DenseMap<BasicBlock *, BasicBlock *> NormalExitPreds;
+  NormalExitPreds[Header] = EntryPred;
   Prev = Header;
   for (BasicBlock *Relay : HeaderExit.RelayChain) {
     if (!isPureRelayBlock(Relay))
@@ -6659,21 +6665,46 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
     Prev = Relay;
   }
   NormalExitPreds[ExitBlock] = HeaderExit.RelayBlock;
-  // A normal zero-trip exit must supply exactly the values the bypass did.
+  SmallVector<std::pair<PHINode *, Value *>, 4> BypassValues;
   for (PHINode &PN : Merge->phis()) {
-    Value *V = PN.getIncomingValueForBlock(ExitBlock);
-    SmallPtrSet<Value *, 8> Visited;
-    while (auto *Phi = dyn_cast<PHINode>(V)) {
-      auto It = NormalExitPreds.find(Phi->getParent());
-      if (It == NormalExitPreds.end() || !Visited.insert(V).second)
-        break;
-      int Idx = Phi->getBasicBlockIndex(It->second);
-      if (Idx < 0)
-        return false;
-      V = Phi->getIncomingValue(Idx);
-    }
-    if (V != PN.getIncomingValueForBlock(BypassTail))
+    Value *V = PN.getIncomingValueForBlock(BypassTail);
+    if (auto *I = dyn_cast<Instruction>(V); I && !DT.dominates(I, GateBr))
       return false;
+    if (llvm::any_of(PN.users(), [&](User *U) {
+          return !CI.contains(Parent, cast<Instruction>(U)->getParent());
+        })) {
+      // Parent live-outs need an in-loop carry preserved by both the
+      // bypass and zero-trip paths during inactive parent iterations.
+      auto *Carry = dyn_cast<PHINode>(V);
+      if (!Carry || Carry->getParent() != CI.getHeader(Parent) ||
+          llvm::any_of(Carry->users(), [&](User *U) {
+            return !CI.contains(Parent, cast<Instruction>(U)->getParent());
+          }))
+        return false;
+      bool HasBackedge = false;
+      for (unsigned I = 0; I != Carry->getNumIncomingValues(); ++I)
+        if (CI.contains(Parent, Carry->getIncomingBlock(I))) {
+          if (Carry->getIncomingValue(I) != &PN)
+            return false;
+          HasBackedge = true;
+        }
+      if (!HasBackedge)
+        return false;
+      Value *Normal = PN.getIncomingValueForBlock(ExitBlock);
+      SmallPtrSet<Value *, 8> Visited;
+      while (auto *Phi = dyn_cast<PHINode>(Normal)) {
+        auto It = NormalExitPreds.find(Phi->getParent());
+        if (It == NormalExitPreds.end() || !Visited.insert(Phi).second)
+          break;
+        int Idx = Phi->getBasicBlockIndex(It->second);
+        if (Idx < 0)
+          return false;
+        Normal = Phi->getIncomingValue(Idx);
+      }
+      if (Normal != Carry)
+        return false;
+    }
+    BypassValues.emplace_back(&PN, V);
   }
   IRBuilder<> GateB(GateBr);
   Value *Take = GateBr->getCondition();
@@ -6686,6 +6717,15 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
   Stay = HeaderB.CreateLogicalAnd(Take, Stay, "child.entry.active");
   HeaderExit.Cond = HeaderExit.ExitOnTrue ? HeaderB.CreateNot(Stay) : Stay;
   HeaderExit.Br->setCondition(HeaderExit.Cond);
+  // A forced zero-trip exit need not produce the bypass's original values,
+  // particularly when the parent merge also dispatches an early return.
+  IRBuilder<> ExitB(ExitBlock->getTerminator());
+  for (auto [PN, BypassValue] : BypassValues) {
+    Value *NormalValue = PN->getIncomingValueForBlock(ExitBlock);
+    PN->setIncomingValueForBlock(
+        ExitBlock, ExitB.CreateSelect(Take, NormalValue, BypassValue,
+                                      "child.entry.merge"));
+  }
   Merge->removePredecessor(BypassTail, /*KeepOneInputPHIs=*/true);
   UncondBrInst::Create(Entry, GateBr->getIterator());
   GateBr->eraseFromParent();
