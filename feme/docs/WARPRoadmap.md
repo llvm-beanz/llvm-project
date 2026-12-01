@@ -215,7 +215,14 @@ large execution-time offset or element index that previously wrapped
 64-bit arithmetic and spuriously passed, instead of only checking already
 well-formed ranges; this is overflow-safety for already-claimed format
 coverage, not new format/view coverage.
-The generated v110 inventory
+Root Signature 1.0/1.1 CBV/raw-SRV root and table promises additionally pass
+68 owned/reference controls. Legal data/descriptor flag combinations retain
+static inputs, permitted post-record updates, independent heap rebinding,
+null table views, required buffer bounds, partial waves, guards, replay and
+held recording/code lifetime. Native admission rejects volatile descriptors
+combined with static data. CBV creation ignores unspecified public descriptor
+tail padding forwarded by the stock runtime instead of removing valid devices.
+The generated v111 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

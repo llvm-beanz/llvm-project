@@ -2431,6 +2431,420 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   return S_OK;
 }
 
+HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
+                             bool Ordered, bool Reference, bool Tables,
+                             UINT Flags, bool Legacy) {
+  D3D12_FEATURE_DATA_ROOT_SIGNATURE Support{D3D_ROOT_SIGNATURE_VERSION_1_1};
+  HRESULT Result =
+      report("Query root-signature version",
+             Device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &Support,
+                                         sizeof(Support)));
+  if (FAILED(Result))
+    return Result;
+  if (Support.HighestVersion < (Legacy ? D3D_ROOT_SIGNATURE_VERSION_1_0
+                                       : D3D_ROOT_SIGNATURE_VERSION_1_1))
+    return report("Missing root-signature version", E_FAIL);
+  D3D12_DESCRIPTOR_RANGE1 Ranges[2]{};
+  D3D12_ROOT_PARAMETER1 Parameters[4]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[0].Descriptor = {3, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+  for (UINT I = 0; I < 2; ++I) {
+    auto &Parameter = Parameters[I + 1];
+    if (Tables) {
+      Ranges[I] = {I ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
+                     : D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                   1,
+                   3,
+                   7,
+                   static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Flags),
+                   0};
+      Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      Parameter.DescriptorTable = {1, &Ranges[I]};
+    } else {
+      Parameter.ParameterType =
+          I ? D3D12_ROOT_PARAMETER_TYPE_CBV : D3D12_ROOT_PARAMETER_TYPE_SRV;
+      Parameter.Descriptor = {3, 7,
+                              static_cast<D3D12_ROOT_DESCRIPTOR_FLAGS>(Flags)};
+    }
+  }
+  Parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[3].Constants = {0, 0, 2};
+  ComPtr<ID3DBlob> Blob, Errors;
+  if (Legacy) {
+    D3D12_ROOT_PARAMETER LegacyParameters[4]{};
+    D3D12_DESCRIPTOR_RANGE LegacyRanges[2]{};
+    for (UINT I = 0; I < ARRAYSIZE(Parameters); ++I) {
+      const auto &Input = Parameters[I];
+      auto &Output = LegacyParameters[I];
+      Output.ParameterType = Input.ParameterType;
+      if (Input.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
+        const auto &Range = Ranges[I - 1];
+        LegacyRanges[I - 1] = {Range.RangeType, Range.NumDescriptors,
+                               Range.BaseShaderRegister, Range.RegisterSpace,
+                               Range.OffsetInDescriptorsFromTableStart};
+        Output.DescriptorTable = {1, &LegacyRanges[I - 1]};
+      } else if (Input.ParameterType ==
+                 D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
+        Output.Constants = Input.Constants;
+      else
+        Output.Descriptor = {Input.Descriptor.ShaderRegister,
+                             Input.Descriptor.RegisterSpace};
+    }
+    D3D12_ROOT_SIGNATURE_DESC Desc{};
+    Desc.NumParameters = ARRAYSIZE(LegacyParameters);
+    Desc.pParameters = LegacyParameters;
+    Result = report("Serialize 1.0 root promises",
+                    D3D12SerializeRootSignature(
+                        &Desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &Blob, &Errors));
+  } else {
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+    Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    Desc.Desc_1_1.NumParameters = ARRAYSIZE(Parameters);
+    Desc.Desc_1_1.pParameters = Parameters;
+    Result =
+        report("Serialize 1.1 root promises",
+               D3D12SerializeVersionedRootSignature(&Desc, &Blob, &Errors));
+  }
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12RootSignature> Root;
+  Result = report("Create root promises",
+                  Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                              Blob->GetBufferSize(),
+                                              IID_PPV_ARGS(&Root)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+  PipelineDesc.pRootSignature = Root.Get();
+  PipelineDesc.CS = Shader;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  Result = report("Create root-promise pipeline",
+                  Device->CreateComputePipelineState(&PipelineDesc,
+                                                     IID_PPV_ARGS(&Pipeline)));
+  if (FAILED(Result))
+    return Result;
+  constexpr UINT Bytes = 256, UploadBytes = 1536, SeedOffset = 1024;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = UploadBytes;
+  Desc.Height = 1;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> Upload, Output, Readback;
+  Result =
+      report("Create root-promise input",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_GENERIC_READ,
+                                             nullptr, IID_PPV_ARGS(&Upload)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Desc.Width = Bytes;
+  Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  Result =
+      report("Create root-promise output",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_COPY_DEST,
+                                             nullptr, IID_PPV_ARGS(&Output)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+  Result =
+      report("Create root-promise readback",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_COPY_DEST,
+                                             nullptr, IID_PPV_ARGS(&Readback)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_RANGE NoRead{0, 0}, Full{0, Bytes}, FullUpload{0, UploadBytes};
+  std::array<UINT, UploadBytes / sizeof(UINT)> Source;
+  Source.fill(0xabababab);
+  auto WriteSource = [&](UINT Iteration) {
+    for (UINT I = 0; I < 5; ++I) {
+      Source[4 + I] = 100 + Iteration * 10000 + I * 13;
+      Source[132 + I] = 1000 + Iteration * 10000 + I * 17;
+    }
+    Source[64] = 17 + Iteration * 100;
+    Source[192] = 29 + Iteration * 100;
+    void *Memory = nullptr;
+    HRESULT Status =
+        report("Map root-promise input", Upload->Map(0, &NoRead, &Memory));
+    if (FAILED(Status))
+      return Status;
+    if (Memory)
+      std::memcpy(Memory, Source.data(), UploadBytes);
+    Upload->Unmap(0, &FullUpload);
+    return Memory ? S_OK : report("Missing root-promise input", E_FAIL);
+  };
+  Result = WriteSource(0);
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12DescriptorHeap> CPUHeap, GPUHeaps[2];
+  UINT Stride = 0;
+  if (Tables) {
+    D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+    HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    HeapDesc.NumDescriptors = 6;
+    Result =
+        report("Create root-promise CPU descriptors",
+               Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&CPUHeap)));
+    if (FAILED(Result))
+      return Result;
+    Stride = Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
+    if (!Stride)
+      return report("Missing root-promise descriptor stride", E_FAIL);
+    auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
+    for (UINT I = 0; I < 3; ++I) {
+      D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+      SRV.Format = DXGI_FORMAT_R32_TYPELESS;
+      SRV.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+      SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      SRV.Buffer.FirstElement = I == 1 ? 132 : 4;
+      SRV.Buffer.NumElements = 5;
+      SRV.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+      Device->CreateShaderResourceView(I == 2 ? nullptr : Upload.Get(), &SRV,
+                                       {CPU.ptr + I * 2 * Stride});
+      Result = report("Create root-promise SRV status",
+                      Device->GetDeviceRemovedReason());
+      if (FAILED(Result))
+        return Result;
+      D3D12_CONSTANT_BUFFER_VIEW_DESC CBV;
+      // The public structure's tail padding is not a driver input.
+      std::memset(&CBV, 0xcc, sizeof(CBV));
+      CBV.BufferLocation =
+          I == 2 ? 0 : Upload->GetGPUVirtualAddress() + (I ? 768 : 256);
+      CBV.SizeInBytes = 256;
+      Device->CreateConstantBufferView(&CBV, {CPU.ptr + (I * 2 + 1) * Stride});
+      Result = report("Create root-promise CBV status",
+                      Device->GetDeviceRemovedReason());
+      if (FAILED(Result))
+        return Result;
+    }
+    HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    HeapDesc.NumDescriptors = 4;
+    for (UINT I = 0; I < 2; ++I) {
+      Result = report(
+          "Create root-promise GPU descriptors",
+          Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&GPUHeaps[I])));
+      if (FAILED(Result))
+        return Result;
+      auto GPU = GPUHeaps[I]->GetCPUDescriptorHandleForHeapStart();
+      Device->CopyDescriptorsSimple(2, GPU, {CPU.ptr + I * 2 * Stride},
+                                    HeapDesc.Type);
+      Device->CopyDescriptorsSimple(2, {GPU.ptr + 2 * Stride},
+                                    {CPU.ptr + 4 * Stride}, HeapDesc.Type);
+    }
+  }
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  Result = report("Create root-promise queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (SUCCEEDED(Result))
+    Result = report("Create root-promise allocator",
+                    Device->CreateCommandAllocator(QueueDesc.Type,
+                                                   IID_PPV_ARGS(&Allocator)));
+  if (SUCCEEDED(Result))
+    Result =
+        report("Create root-promise list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         Pipeline.Get(), IID_PPV_ARGS(&List)));
+  if (SUCCEEDED(Result))
+    Result = report("Create root-promise completion",
+                    Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                        IID_PPV_ARGS(&Completion)));
+  if (SUCCEEDED(Result) && Ordered)
+    Result = report(
+        "Create root-promise gate",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (FAILED(Result))
+    return Result;
+  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Output.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
+  Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+             D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetComputeRootUnorderedAccessView(0, Output->GetGPUVirtualAddress());
+  bool Bounds =
+      Tables &&
+      (Legacy ||
+       (Flags &
+        (D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE |
+         D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS)));
+  List->SetComputeRoot32BitConstant(3, Bounds, 1);
+  for (UINT I = 0; I < 3; ++I) {
+    if (Tables) {
+      auto *DescriptorHeap = GPUHeaps[I == 1 ? 1 : 0].Get();
+      List->SetDescriptorHeaps(1, &DescriptorHeap);
+      auto GPU = DescriptorHeap->GetGPUDescriptorHandleForHeapStart();
+      if (I == 2)
+        GPU.ptr += 2 * Stride;
+      List->SetComputeRootDescriptorTable(1, GPU);
+      List->SetComputeRootDescriptorTable(2, {GPU.ptr + Stride});
+    } else {
+      List->SetComputeRootShaderResourceView(1, Upload->GetGPUVirtualAddress() +
+                                                    (I == 1 ? 528 : 16));
+      List->SetComputeRootConstantBufferView(2, Upload->GetGPUVirtualAddress() +
+                                                    (I == 1 ? 768 : 256));
+    }
+    List->SetComputeRoot32BitConstant(3, 4 + I * 12, 0);
+    List->Dispatch(1, 1, 1);
+  }
+  Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_COPY_SOURCE);
+  List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, Bytes);
+  Transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+  Result = report("Close root-promise list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  bool Held = false;
+  UINT Pending = 0;
+  std::array<UINT, Bytes / sizeof(UINT)> Expected;
+  Result = [&]() -> HRESULT {
+    for (UINT Repeat = 1; Repeat <= (Ordered ? 1u : 3u); ++Repeat) {
+      if (Legacy || !(Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC)) {
+        HRESULT Status = WriteSource(Repeat);
+        if (FAILED(Status))
+          return Status;
+      }
+      bool Swap =
+          Tables &&
+          (Legacy ||
+           (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE)) &&
+          Repeat % 2;
+      if (Tables &&
+          (Legacy ||
+           (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE))) {
+        auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
+        for (UINT I = 0; I < 2; ++I)
+          Device->CopyDescriptorsSimple(
+              2, GPUHeaps[I]->GetCPUDescriptorHandleForHeapStart(),
+              {CPU.ptr + (Swap ? 1 - I : I) * 2 * Stride},
+              D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+      }
+      void *Memory = nullptr;
+      HRESULT Status = report("Seed root-promise readback",
+                              Readback->Map(0, &NoRead, &Memory));
+      if (FAILED(Status))
+        return Status;
+      if (Memory)
+        std::memset(Memory, 0xcd, Bytes);
+      Readback->Unmap(0, &Full);
+      if (!Memory)
+        return report("Missing root-promise readback", E_FAIL);
+      if (Ordered) {
+        Status = report("Hold root-promise queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        Held = true;
+      }
+      ID3D12CommandList *Lists[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Lists);
+      Status = report("Signal root-promise completion",
+                      Queue->Signal(Completion.Get(), Repeat));
+      if (FAILED(Status))
+        return Status;
+      Pending = Repeat;
+      if (Ordered) {
+        Status = report("Check held root-promise readback",
+                        Readback->Map(0, &Full, &Memory));
+        if (FAILED(Status))
+          return Status;
+        bool Valid = Memory && Completion->GetCompletedValue() == 0;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Valid &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Valid)
+          return report("Root promises bypassed queue gate", E_FAIL);
+        if (!Reference) {
+          List.Reset();
+          Allocator.Reset();
+          Pipeline.Reset();
+          Root.Reset();
+          CPUHeap.Reset();
+        }
+        Status = report("Release root-promise gate", Gate->Signal(1));
+        if (FAILED(Status))
+          return Status;
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Repeat);
+      if (FAILED(Status))
+        return Status;
+      Pending = 0;
+      Expected.fill(0xabababab);
+      for (UINT Dispatch = 0; Dispatch < 3; ++Dispatch)
+        for (UINT I = 0; I < 5; ++I) {
+          bool Second = (Dispatch == 1) != Swap;
+          Expected[4 + Dispatch * 12 + I] =
+              (Tables && Dispatch == 2
+                   ? 0
+                   : (Bounds && I == 4 ? 0 : Source[(Second ? 132 : 4) + I]) +
+                         Source[Second ? 192 : 64]) +
+              I;
+        }
+      Status =
+          report("Map root-promise results", Readback->Map(0, &Full, &Memory));
+      if (FAILED(Status))
+        return Status;
+      bool Valid = Memory != nullptr;
+      if (Memory)
+        for (UINT I = 0; I < Expected.size(); ++I)
+          if (static_cast<const UINT *>(Memory)[I] != Expected[I]) {
+            std::fprintf(stderr,
+                         "Root-promise word %u: actual=%u expected=%u\n", I,
+                         static_cast<const UINT *>(Memory)[I], Expected[I]);
+            Valid = false;
+          }
+      Readback->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Root-promise values or guards mismatch", E_FAIL);
+      Status = report("Check root-promise source guards",
+                      Upload->Map(0, &FullUpload, &Memory));
+      if (FAILED(Status))
+        return Status;
+      Valid = Memory && std::memcmp(Memory, Source.data(), UploadBytes) == 0;
+      Upload->Unmap(0, &NoRead);
+      if (!Valid)
+        return report("Root promises modified source storage", E_FAIL);
+    }
+    return report("Root-promise removal status",
+                  Device->GetDeviceRemovedReason());
+  }();
+  if (Held) {
+    HRESULT Cleanup =
+        report("Release failed root-promise gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (Pending) {
+    HRESULT Cleanup = waitFence(Completion.Get(), Pending);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (SUCCEEDED(Result))
+    std::printf(
+        "Root-signature promises, heap rebinding, nulls, guards, "
+        "replay and held lifetime PASS (tables=%u flags=%u legacy=%u)\n",
+        Tables, Flags, Legacy);
+  return Result;
+}
+
 enum class IndirectRootMode { Constants, CBV, SRV, UAV };
 
 HRESULT exerciseIndirectConstants(ID3D12Device *Device,
@@ -5756,6 +6170,44 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
+  bool RootPromises = false, TablePromises = false, LegacyPromises = false;
+  UINT PromiseFlags = 0;
+  if (Argc == 5 &&
+      (std::wcscmp(Argv[1], L"--root-promises") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-root-promises") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-root-promises") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-root-promises") == 0) &&
+      (std::wcscmp(Argv[3], L"root") == 0 ||
+       std::wcscmp(Argv[3], L"table") == 0)) {
+    TablePromises = std::wcscmp(Argv[3], L"table") == 0;
+    struct PromiseOption {
+      const wchar_t *Name;
+      UINT Flags;
+    };
+    const PromiseOption Options[] = {{L"legacy", 2},
+                                     {L"default", 0},
+                                     {L"volatile", 2},
+                                     {L"static-execute", 4},
+                                     {L"static", 8},
+                                     {L"descriptors-volatile", 1},
+                                     {L"all-volatile", 3},
+                                     {L"volatile-static-execute", 5},
+                                     {L"bounds", 0x10000},
+                                     {L"bounds-volatile", 0x10002},
+                                     {L"bounds-static-execute", 0x10004},
+                                     {L"bounds-static", 0x10008}};
+    for (const auto &Option : Options)
+      if (std::wcscmp(Argv[4], Option.Name) == 0 &&
+          (TablePromises || !(Option.Flags & ~14u))) {
+        RootPromises = true;
+        PromiseFlags = Option.Flags;
+        LegacyPromises = std::wcscmp(Option.Name, L"legacy") == 0;
+      }
+  }
+  bool OrderedRootPromises =
+      RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool ReferenceRootPromises =
+      RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
 #ifdef FEME_WARP_COEXIST
   bool Coexist = Argc == 4 && std::wcscmp(Argv[1], L"--coexist") == 0;
   CoexistState Coexistence;
@@ -6771,14 +7223,14 @@ int wmain(int Argc, wchar_t **Argv) {
       RecordCounters && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceRecordCounters =
       RecordCounters && std::wcsstr(Argv[1], L"reference") != nullptr;
-  bool Reference = ReferenceRecordCounters || ReferenceStatistics ||
-                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
-                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
-                   ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
-                   ReferenceBufferCommands || ReferencePlacedBuffers ||
-                   ReferenceFootprints || ReferenceTextureViews ||
-                   (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
+  bool Reference =
+      ReferenceRootPromises || ReferenceRecordCounters || ReferenceStatistics ||
+      ReferenceImmediateWrites || ReferenceAtomicCopies ||
+      ReferenceIndirectConstants || ReferenceTimestampQueries ||
+      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
+      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
+      ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
@@ -6801,7 +7253,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
-      !IndirectConstants && !PipelineStatistics && !RecordCounters) {
+      !IndirectConstants && !PipelineStatistics && !RecordCounters &&
+      !RootPromises) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -6838,6 +7291,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "direct|bundle|compute|copy|"
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
+        "--[reference-][ordered-]root-promises FILE root|table POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
         "--indirect-commands|--reference-indirect-commands|"
@@ -6907,7 +7361,8 @@ int wmain(int Argc, wchar_t **Argv) {
             Coexistence.Shader->GetBufferSize()};
   }
 #endif
-  if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants) {
+  if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants ||
+      RootPromises) {
     FILE *Input = nullptr;
     if (_wfopen_s(&Input, Argv[2], L"rb") || !Input) {
       report("Open original DXC shader", E_FAIL);
@@ -7033,9 +7488,14 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseIndirectConstants(Device.Get(), DXIL,
                                        OrderedIndirectConstants, Reference,
                                        IndirectMode, StructuredRootStride);
-  if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants))
+  if (SUCCEEDED(Result) &&
+      (Commands || TextureViews || IndirectConstants || RootPromises))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
+  if (SUCCEEDED(Result) && RootPromises)
+    Result =
+        exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises, Reference,
+                             TablePromises, PromiseFlags, LegacyPromises);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
@@ -7154,11 +7614,11 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders =
-          BufferCommands || RecordCounters ? 4
-          : Commands || TextureViews || PipelineStatistics || IndirectConstants
-              ? 3
-              : 2;
+      UINT ExpectedShaders = BufferCommands || RecordCounters ? 4
+                             : Commands || TextureViews || PipelineStatistics ||
+                                     IndirectConstants || RootPromises
+                                 ? 3
+                                 : 2;
       ValidOwned &=
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
@@ -7220,42 +7680,45 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps =
-          IndirectBuffers                                               ? 6
-          : AtomicCopies || IndirectConstants                           ? 5
-          : RecordCounters                                              ? 6
-          : PredicateSnapshots || ImmediateWrites || PipelineStatistics ? 4
-          : TimestampQueries                                            ? 3
-          : TextureViews                                                ? 6
-          : TextureCopies                                               ? 4
-          : CounterDelta                                                ? 9
-          : CBV || Indirect || Predication                              ? 6
-          : BufferCommands                                              ? 4
-          : PlacedBuffers || Footprints                                 ? 3
-                                                                        : 1;
-      ValidOwned &=
-          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
-          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
-          Data.MakeResidentCallbacks ==
-              (IndirectBuffers                     ? 7u
-               : AtomicCopies || IndirectConstants ? 6u
-               : RecordCounters                    ? 7u
-               : PredicateSnapshots || ImmediateWrites || PipelineStatistics
-                   ? 5u
-               : TimestampQueries               ? 4u
-               : TextureViews                   ? 7u
-               : TextureCopies                  ? 5u
-               : CounterDelta                   ? 10u
-               : CBV || Indirect || Predication ? 7u
-               : BufferCommands                 ? 5u
-               : PlacedBuffers || Footprints    ? 4u
-                                                : 2u) &&
-          Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
+      UINT ExpectedHeaps = IndirectBuffers                     ? 6
+                           : AtomicCopies || IndirectConstants ? 5
+                           : RecordCounters                    ? 6
+                           : PredicateSnapshots || ImmediateWrites ||
+                                   PipelineStatistics || RootPromises
+                               ? 4
+                           : TimestampQueries               ? 3
+                           : TextureViews                   ? 6
+                           : TextureCopies                  ? 4
+                           : CounterDelta                   ? 9
+                           : CBV || Indirect || Predication ? 6
+                           : BufferCommands                 ? 4
+                           : PlacedBuffers || Footprints    ? 3
+                                                            : 1;
+      ValidOwned &= Data.Created == ExpectedHeaps &&
+                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
+                    Data.Maps == Data.Unmaps &&
+                    Data.MakeResidentCallbacks ==
+                        (IndirectBuffers                     ? 7u
+                         : AtomicCopies || IndirectConstants ? 6u
+                         : RecordCounters                    ? 7u
+                         : PredicateSnapshots || ImmediateWrites ||
+                                 PipelineStatistics || RootPromises
+                             ? 5u
+                         : TimestampQueries               ? 4u
+                         : TextureViews                   ? 7u
+                         : TextureCopies                  ? 5u
+                         : CounterDelta                   ? 10u
+                         : CBV || Indirect || Predication ? 7u
+                         : BufferCommands                 ? 5u
+                         : PlacedBuffers || Footprints    ? 4u
+                                                          : 2u) &&
+                    Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
         TimestampQueries || ImmediateWrites || AtomicCopies ||
-        IndirectConstants || PipelineStatistics || RecordCounters) {
+        IndirectConstants || PipelineStatistics || RecordCounters ||
+        RootPromises) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -7304,7 +7767,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Audit &&
           Dispatches ==
-              (IndirectConstants    ? (OrderedIndirectConstants ? 4u : 7u)
+              (RootPromises         ? (OrderedRootPromises ? 3u : 9u)
+               : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ? 0u
@@ -7314,7 +7778,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (IndirectConstants
+          Copies == (RootPromises ? (OrderedRootPromises ? 2u : 6u)
+                     : IndirectConstants
                          ? (IndirectBuffers ? 5u : 3u) *
                                (OrderedIndirectConstants ? 1u : 3u)
                      : AtomicCopies       ? (OrderedAtomicCopies ? 11u : 33u)

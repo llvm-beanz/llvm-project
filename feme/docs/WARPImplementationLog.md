@@ -708,6 +708,36 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public root-signature promises and CBV padding
+
+The original-DXIL `RootSignaturePromises.hlsl` public workload now executes
+Root Signature 1.0 and 1.1 root/table CBVs and raw SRVs with overlapping register
+numbers in the same space. Four root-data choices and all eleven legal
+CBV/SRV range-flag combinations preserve immutable static data and descriptors,
+permitted post-record changes, and independent shader-visible heap rebinding.
+Volatile and static-keeping-bounds table ranges additionally check a one-past-end
+buffer read. Ordinary static ranges do not depend on undefined buffer bounds
+behavior, and null descriptors are exercised only through tables, not accessed
+zero root GPUVAs.
+
+All **68 owned/reference ordinary/ordered controls pass**, including five-thread
+partial waves, complete source/output guards, three fresh-data replays, and
+queue-held owned list/allocator/root/pipeline/CPU-heap teardown. Shader-visible
+heaps and resources remain live through completion. Native DDI tests also
+exercise all four range classes and reject illegal flag combinations without
+modifying private outputs. In particular, `DESCRIPTORS_VOLATILE | DATA_STATIC`
+now fails during both size and creation admission.
+
+The workload exposed another real native compatibility failure: the stock
+runtime copies the public CBV descriptor's unspecified trailing bytes into
+the DDI's `Padding` field. Rejecting that field removed valid devices.
+Creation now validates only semantic fields; a native nonzero-padding
+regression and deterministic `0xcc` public padding cover the correction.
+Inventory v111 requires the new public controls. Compiler bridge21/artifact20,
+stock WARP KMD, public binding tier1 and product feature level null remain
+unchanged. This closes the scoped CBV/raw-SRV promise matrix, not complete
+W2(a) validation, other resource/sampler promises, or W2.
+
 #### Borrowed mirrored sampler coverage
 
 The original-DXIL borrowed-image sampler fixture now exercises mirrored-repeat
