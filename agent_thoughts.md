@@ -142228,3 +142228,17 @@ slice returned `DXGI_ERROR_INVALID_CALL` on both routes, so the valid
 null descriptors use plane zero. All 38 selected public resource and
 synchronization regressions passed, including all 18 planar cases.
 Inventory v142 does not broaden the format or feature-level claim.
+
+## W2 unsupported planar admission
+
+`fa91f8a033a6` adds v143 public controls for 420_OPAQUE, NV11, P208,
+V208 and V408. Each committed 2D format returns the invalid allocation
+size sentinel, fails creation without returning a resource, and leaves
+the FeMe device usable. All 44 selected public resource and
+synchronization regressions passed. Only the probe and inventory
+changed; this is rejection evidence, not format support.
+
+Do not treat clean format rejection as shared-resource rejection.
+The existing WARP kernel sharing path is separate, and FeMe still
+needs a validated import or a clean public refusal. The missing
+ARM64 Direct3D conformance suite still prevents W2 sign-off.
