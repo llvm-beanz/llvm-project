@@ -142242,3 +142242,18 @@ Do not treat clean format rejection as shared-resource rejection.
 The existing WARP kernel sharing path is separate, and FeMe still
 needs a validated import or a clean public refusal. The missing
 ARM64 Direct3D conformance suite still prevents W2 sign-off.
+
+## W2 static sampler declarations and refusal experiments
+
+`aee0bdb4c020` extends public compute PSO creation tests to ordinary
+and comparison static sampler declarations. Both root versions and
+routes reject wrong registers, spaces and pixel-only visibility with
+`E_INVALIDARG` and admit matching declarations. All 40 selected public
+root, sampler and sharing tests passed; the package records v144.
+
+Two negative experiments were not retained. The runtime still invoked
+shared open after a zero private-size result; `E_NOTIMPL` from open
+removed the device. Stock WARP accepted an ordinary shader paired
+with a comparison static sampler, but FeMe's validation removed the
+device. Moving that validation into the creation DDI also removed it.
+Neither path supports a clean-refusal claim.
