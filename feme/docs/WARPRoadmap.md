@@ -261,7 +261,12 @@ Two further controls retain a submission behind a never-opened gate on a
 second compute queue. The primary descriptor failure signals both completion
 events to `UINT64_MAX`, skips all secondary commands and tears down both queues
 without CPU-signaling the secondary gate. All 80 public promise controls pass.
-The generated v115 inventory
+Unbounded R32_UINT typed and 12-byte uint3 structured SRV/UAV variants now
+also pass owned/reference execution. Nonzero first elements and independently
+weighted vector components distinguish actual structured data and stride;
+all 104 finite/unbounded/failure promise controls pass, including wrong-class
+and never-opened secondary-queue cases for the new kinds.
+The generated v116 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

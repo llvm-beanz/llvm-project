@@ -2432,13 +2432,20 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
 }
 
 enum class RootPromiseFault { None, DescriptorClass, HeldQueue };
+enum class RootPromiseBufferKind { Raw, Typed, Structured };
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
                              UINT Flags, bool Legacy, bool Unbounded,
-                             RootPromiseFault Fault) {
+                             RootPromiseFault Fault,
+                             RootPromiseBufferKind BufferKind) {
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
+  const bool Structured = BufferKind == RootPromiseBufferKind::Structured;
+  const bool Raw = BufferKind == RootPromiseBufferKind::Raw;
+  const UINT Components = Structured ? 3 : 1;
+  const UINT InputFirstWord = Structured ? 6 : 4;
+  const UINT ExtraFirstWord = Structured ? 54 : 56;
   const UINT Classes = Unbounded ? 4 : 2;
   const UINT Count = Unbounded ? 300 : 1;
   const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
@@ -2601,14 +2608,22 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   Source.fill(0xabababab);
   auto WriteSource = [&](UINT Iteration) {
     for (UINT I = 0; I < 5; ++I) {
-      Source[4 + I] = 100 + Iteration * 10000 + I * 13;
-      Source[132 + I] = 1000 + Iteration * 10000 + I * 17;
+      for (UINT C = 0; C < Components; ++C) {
+        Source[InputFirstWord + I * Components + C] =
+            100 + Iteration * 10000 + I * 13 + C * 37;
+        Source[132 + I * Components + C] =
+            1000 + Iteration * 10000 + I * 17 + C * 41;
+      }
     }
     Source[64] = 17 + Iteration * 100;
     Source[192] = 29 + Iteration * 100;
     if (Unbounded) {
-      Source[SeedOffset / sizeof(UINT) + 56] = 401 + Iteration * 700;
-      Source[SeedOffset / sizeof(UINT) + 60] = 503 + Iteration * 700;
+      for (UINT C = 0; C < Components; ++C) {
+        Source[SeedOffset / sizeof(UINT) + ExtraFirstWord + C] =
+            401 + Iteration * 700 + C * 103;
+        Source[SeedOffset / sizeof(UINT) + 60 + C] =
+            503 + Iteration * 700 + C * 109;
+      }
       float Texel = static_cast<float>(11 + Iteration * 10);
       std::memcpy(&Source[ImageOffset / sizeof(UINT)], &Texel, sizeof(Texel));
     }
@@ -2700,12 +2715,16 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
     for (UINT I = 0; I < 3; ++I) {
       D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
-      SRV.Format = DXGI_FORMAT_R32_TYPELESS;
+      SRV.Format = Raw          ? DXGI_FORMAT_R32_TYPELESS
+                   : Structured ? DXGI_FORMAT_UNKNOWN
+                                : DXGI_FORMAT_R32_UINT;
       SRV.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
       SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      SRV.Buffer.FirstElement = I == 1 ? 132 : 4;
+      SRV.Buffer.FirstElement = (I == 1 ? 132 : InputFirstWord) / Components;
       SRV.Buffer.NumElements = 5;
-      SRV.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+      SRV.Buffer.StructureByteStride = Structured ? 12 : 0;
+      SRV.Buffer.Flags =
+          Raw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
       Device->CreateShaderResourceView(I == 2 ? nullptr : Upload.Get(), &SRV,
                                        {CPU.ptr + I * Classes * Stride});
       Result = report("Create root-promise SRV status",
@@ -2726,11 +2745,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         return Result;
       if (Unbounded) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
-        UAV.Format = DXGI_FORMAT_R32_TYPELESS;
+        UAV.Format = SRV.Format;
         UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        UAV.Buffer.FirstElement = I == 1 ? 60 : 56;
+        UAV.Buffer.FirstElement = (I == 1 ? 60 : ExtraFirstWord) / Components;
         UAV.Buffer.NumElements = 1;
-        UAV.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        UAV.Buffer.StructureByteStride = Structured ? 12 : 0;
+        UAV.Buffer.Flags =
+            Raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
         Device->CreateUnorderedAccessView(
             I == 2 ? nullptr : Output.Get(), nullptr, &UAV,
             {CPU.ptr + (I * Classes + 2) * Stride});
@@ -3048,15 +3069,27 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             Sample =
                 I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
           }
+          UINT BufferValue = 0, ExtraValue = 0;
+          if (!Bounds || I != 4) {
+            const UINT *Input = Source.data() +
+                                (Second ? 132 : InputFirstWord) +
+                                I * Components;
+            BufferValue = Input[0];
+            if (Structured)
+              BufferValue += Input[1] * 3 + Input[2] * 7;
+          }
+          if (Unbounded) {
+            const UINT *Extra = Source.data() + SeedOffset / sizeof(UINT) +
+                                (Second ? 60 : ExtraFirstWord);
+            ExtraValue = Extra[0];
+            if (Structured)
+              ExtraValue += Extra[1] * 5 + Extra[2] * 11;
+          }
           Expected[4 + Dispatch * 12 + I] =
               (Tables && Dispatch + 1 == DispatchCount
                    ? 0
-                   : (Bounds && I == 4 ? 0 : Source[(Second ? 132 : 4) + I]) +
-                         Source[Second ? 192 : 64] +
-                         (Unbounded ? Source[SeedOffset / sizeof(UINT) +
-                                             (Second ? 60 : 56)] +
-                                          Sample
-                                    : 0)) +
+                   : BufferValue + Source[Second ? 192 : 64] + ExtraValue +
+                         Sample) +
               I;
         }
       Status =
@@ -6458,6 +6491,7 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
   bool UnboundedPromises = false;
+  RootPromiseBufferKind PromiseBufferKind = RootPromiseBufferKind::Raw;
   RootPromiseFault PromiseFault = RootPromiseFault::None;
   UINT PromiseFlags = 0;
   if (Argc == 5 &&
@@ -6467,8 +6501,15 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-root-promises") == 0) &&
       (std::wcscmp(Argv[3], L"root") == 0 ||
        std::wcscmp(Argv[3], L"table") == 0 ||
-       std::wcscmp(Argv[3], L"unbounded") == 0)) {
-    UnboundedPromises = std::wcscmp(Argv[3], L"unbounded") == 0;
+       std::wcscmp(Argv[3], L"unbounded") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-structured") == 0)) {
+    UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
+    PromiseBufferKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
+                            ? RootPromiseBufferKind::Typed
+                        : std::wcscmp(Argv[3], L"unbounded-structured") == 0
+                            ? RootPromiseBufferKind::Structured
+                            : RootPromiseBufferKind::Raw;
     TablePromises = UnboundedPromises || std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
       const wchar_t *Name;
@@ -7603,7 +7644,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "direct|bundle|compute|copy|"
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
-        "--[reference-][ordered-]root-promises FILE root|table|unbounded "
+        "--[reference-][ordered-]root-promises FILE "
+        "root|table|unbounded[-typed|-structured] "
         "POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
@@ -7806,9 +7848,10 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
-    Result = exerciseRootPromises(
-        Device.Get(), DXIL, OrderedRootPromises, Reference, TablePromises,
-        PromiseFlags, LegacyPromises, UnboundedPromises, PromiseFault);
+    Result = exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises,
+                                  Reference, TablePromises, PromiseFlags,
+                                  LegacyPromises, UnboundedPromises,
+                                  PromiseFault, PromiseBufferKind);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,

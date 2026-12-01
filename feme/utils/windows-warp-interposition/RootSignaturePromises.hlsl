@@ -3,12 +3,20 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #ifdef RUNTIME_ARRAYS
+#ifdef STRUCTURED_BUFFERS
+StructuredBuffer<uint3> inputs[] : register(t3, space7);
+RWStructuredBuffer<uint3> extraInputs[] : register(u3, space7);
+#elif defined(TYPED_BUFFERS)
+Buffer<uint> inputs[] : register(t3, space7);
+RWBuffer<uint> extraInputs[] : register(u3, space7);
+#else
 ByteAddressBuffer inputs[] : register(t3, space7);
+RWByteAddressBuffer extraInputs[] : register(u3, space7);
+#endif
 struct BiasData {
   uint bias;
 };
 ConstantBuffer<BiasData> biases[] : register(b3, space7);
-RWByteAddressBuffer extraInputs[] : register(u3, space7);
 Texture2D<float> images[] : register(t3, space8);
 SamplerState samplers[] : register(s3, space8);
 #else
@@ -27,8 +35,19 @@ RWByteAddressBuffer output : register(u3);
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 67);
   uint samplerIndex = NonUniformResourceIndex(id.x == 4 ? 2047 : id.x * 521);
   float2 uv = float2(id.x & 1 ? 2.0 : 0.5, 0.5);
-  uint value = inputs[index].Load(element * 4) + biases[index].bias +
-               extraInputs[index].Load(0) +
+#ifdef STRUCTURED_BUFFERS
+  uint3 input = inputs[index].Load(element);
+  uint3 extra = extraInputs[index][0];
+  uint bufferValue = input.x + input.y * 3 + input.z * 7;
+  uint extraValue = extra.x + extra.y * 5 + extra.z * 11;
+#elif defined(TYPED_BUFFERS)
+  uint bufferValue = inputs[index].Load(element);
+  uint extraValue = extraInputs[index][0];
+#else
+  uint bufferValue = inputs[index].Load(element * 4);
+  uint extraValue = extraInputs[index].Load(0);
+#endif
+  uint value = bufferValue + biases[index].bias + extraValue +
                (uint)images[index].SampleLevel(samplers[samplerIndex], uv, 0);
 #else
   uint value = input.Load(element * 4) + bias;

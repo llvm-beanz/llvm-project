@@ -708,6 +708,25 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public unbounded typed and structured buffer kinds
+
+The existing all-class unbounded workload now also compiles original DXIL
+for `Buffer<uint>`/`RWBuffer<uint>` and
+`StructuredBuffer<uint3>`/`RWStructuredBuffer<uint3>`. Native views use
+R32_UINT or UNKNOWN with an actual 12-byte stride, independently of raw
+buffer preparation. Nonzero first elements, all three distinctly weighted
+components, non-uniform indices through299 and GPU-copied UAV input markers
+are checked against the source-based scalar oracle.
+
+The two added kinds retain Root Signature1.0/1.1 owned/reference execution,
+independent resource/sampler heaps, legal post-record replacement,
+guaranteed SRV OOB defaults, nulls, full guards, fresh replay and held
+recording lifetime. Their owned wrong-class and never-opened secondary
+queue failure controls also pass. All **104** promise controls pass,
+adding24 required gates in inventory v116. Image-UAV/counter arrays,
+remaining dimension/format and data-promise cases and complete root
+validation still keep W2 open.
+
 #### Public descriptor-failure propagation to a held queue
 
 Two additional ordinary/ordered owned controls submit the retained root-promise
