@@ -1283,7 +1283,8 @@ takes its own compiled compute reference before releasing the registry
 lock. An invalid rebind leaves the previous binding intact, even after
 the original pipeline object has been destroyed. Two focused compiler/DDI
 tests and 41 packaged binding, indirect, removal, residency and
-observer-only tests passed.
+observer-only tests passed. The assertions-enabled `check-feme` run reported
+4,472 passed, 15 skipped, and 10 unsupported.
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
