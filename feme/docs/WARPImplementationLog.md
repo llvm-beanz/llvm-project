@@ -986,6 +986,12 @@ Stock WARP reports luma extents for both array chroma formats, as it
 does with NV12. FeMe must match the independent scalar chroma oracle,
 including exact extents, complete stored words and an OOB zero.
 
+Inventory v137 adds one boxed chroma texel upload from a nonzero
+coordinate in a different layer's staging footprint. Both routes
+verify that only the destination texel changed and continue to check
+all six subresources and padding. FeMe's shader reads the replaced
+texel and a separate untouched texel.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

@@ -1013,6 +1013,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       uint2 uv = UNPACK(uint2, Chroma.Load(int4(2, 1, 1, 0)));
       uint outside = UNPACK(uint, Chroma.Load(int4(4, 1, 1, 0)).x);
       Output.Store2(32, uint2(yl, cl));
+      Output.Store2(40, UNPACK(uint2, Chroma.Load(int4(0, 0, 1, 0))));
 #else
       Luma.GetDimensions(yw, yh);
       Chroma.GetDimensions(cw, ch);
@@ -1113,6 +1114,12 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Staging.PlacedFootprint = Footprints[I];
     List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, nullptr);
   }
+  if (PlacedArray) {
+    D3D12_BOX ChromaTexel{2, 1, 0, 3, 2, 1};
+    Staging.PlacedFootprint = Footprints[Layers];
+    Tex.SubresourceIndex = Subresources - 1;
+    List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, &ChromaTexel);
+  }
   Staging.pResource = Readback.Get();
   for (UINT I = Subresources; I-- != 0;) {
     Tex.SubresourceIndex = I;
@@ -1142,7 +1149,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_COPY_SOURCE};
   List->ResourceBarrier(1, &Barrier);
-  const UINT OutputBytes = LumaOnly ? 16 : PlacedArray ? 40 : 32;
+  const UINT OutputBytes = LumaOnly ? 16 : PlacedArray ? 48 : 32;
   List->CopyBufferRegion(Readback.Get(), OutputOffset, Output.Get(), 0,
                          OutputBytes);
   Result = List->Close();
@@ -1158,6 +1165,14 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   std::array<unsigned char, Bytes> Expected;
   Expected.fill(0xcd);
   WriteTexels(Expected.data());
+  if (PlacedArray) {
+    size_t TexelBytes = Wide ? 4 : 2;
+    const auto &From = Footprints[Layers];
+    std::memcpy(Expected.data() + Footprints[Subresources - 1].Offset,
+                Expected.data() + From.Offset + From.Footprint.RowPitch +
+                    2 * TexelBytes,
+                TexelBytes);
+  }
   auto Sample = [&](UINT Byte) { return Wide ? (Byte << 8) | LowByte : Byte; };
   const UINT Sampled[] = {8,
                           6,
@@ -1168,7 +1183,9 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                           Sample(PlacedArray ? 221u : 57u),
                           0,
                           2,
-                          2};
+                          2,
+                          Sample(138),
+                          Sample(139)};
   const UINT Luma[] = {8, 6, 2, Sample(79)};
   std::memcpy(Expected.data() + OutputOffset, LumaOnly ? Luma : Sampled,
               OutputBytes);
@@ -9580,7 +9597,7 @@ int wmain(int Argc, wchar_t **Argv) {
                      : CounterDelta       ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
-                     : Planar                      ? (PlacedPlanar ? 13u : 5u)
+                     : Planar                      ? (PlacedPlanar ? 14u : 5u)
                      : CrossQueuePlacedBuffers     ? 4u
                      : PlacedBuffers || Footprints ? 2u
                                                    : 0u);
