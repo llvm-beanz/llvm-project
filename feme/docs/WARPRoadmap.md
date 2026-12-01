@@ -339,7 +339,11 @@ The same planar cases now verify exact UINT reads alongside UNORM
 and rebind to typed null views.
 The public resource path rejects 420_OPAQUE, NV11, P208, V208 and V408
 without device removal.
-The generated v143 inventory
+Both root versions now also reject ordinary and comparison static
+samplers with incompatible registers, spaces or visibility at public
+compute PSO creation. Clean refusal of a static filter-mode mismatch
+remains open.
+The generated v144 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

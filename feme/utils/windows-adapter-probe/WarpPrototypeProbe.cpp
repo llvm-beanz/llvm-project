@@ -3651,6 +3651,33 @@ enum class RootPromiseViewKind {
 };
 
 HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
+  auto CheckPipeline = [&](const D3D12_VERSIONED_ROOT_SIGNATURE_DESC &Desc,
+                           ID3DBlob *Shader, const char *Label,
+                           bool Valid) -> HRESULT {
+    ComPtr<ID3DBlob> Blob;
+    HRESULT Result =
+        D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
+    if (FAILED(Result))
+      return report("Serialize compute root validation case", Result);
+    ComPtr<ID3D12RootSignature> Root;
+    Result =
+        Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                    Blob->GetBufferSize(), IID_PPV_ARGS(&Root));
+    if (FAILED(Result))
+      return report("Create compute root validation case", Result);
+    D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+    PipelineDesc.pRootSignature = Root.Get();
+    PipelineDesc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
+    ComPtr<ID3D12PipelineState> Pipeline;
+    Result = Device->CreateComputePipelineState(&PipelineDesc,
+                                                IID_PPV_ARGS(&Pipeline));
+    report(Label, Result);
+    if (Result != (Valid ? S_OK : E_INVALIDARG) ||
+        static_cast<bool>(Pipeline) != Valid ||
+        Device->GetDeviceRemovedReason() != S_OK)
+      return report("Unexpected compute root validation result", E_FAIL);
+    return S_OK;
+  };
   constexpr char Source[] = R"(
     ByteAddressBuffer Inputs[2] : register(t5, space7);
     OUTPUT_TYPE Output : register(u1, space3);
@@ -3748,29 +3775,87 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       else
         Desc.Desc_1_1 = {2, Params1, 0, nullptr,
                          D3D12_ROOT_SIGNATURE_FLAG_NONE};
-      ComPtr<ID3DBlob> Blob;
-      HRESULT Result =
-          D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
+      HRESULT Result = CheckPipeline(Desc, Shaders[Test.Output].Get(),
+                                     Test.Label, Test.Valid);
       if (FAILED(Result))
-        return report("Serialize compute root validation case", Result);
-      ComPtr<ID3D12RootSignature> Root;
-      Result = Device->CreateRootSignature(0, Blob->GetBufferPointer(),
-                                           Blob->GetBufferSize(),
-                                           IID_PPV_ARGS(&Root));
-      if (FAILED(Result))
-        return report("Create compute root validation case", Result);
-      D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
-      PipelineDesc.pRootSignature = Root.Get();
-      const auto &Shader = Shaders[Test.Output];
-      PipelineDesc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
-      ComPtr<ID3D12PipelineState> Pipeline;
-      Result = Device->CreateComputePipelineState(&PipelineDesc,
-                                                  IID_PPV_ARGS(&Pipeline));
-      report(Test.Label, Result);
-      if (Result != (Test.Valid ? S_OK : E_INVALIDARG) ||
-          static_cast<bool>(Pipeline) != Test.Valid ||
-          Device->GetDeviceRemovedReason() != S_OK)
-        return report("Unexpected compute root validation result", E_FAIL);
+        return Result;
+    }
+  }
+  constexpr char SamplerSource[] = R"(
+    Texture2D<float> Input : register(t0);
+    SAMPLER_TYPE Sampler : register(s5, space7);
+    RWByteAddressBuffer Output : register(u0);
+    [numthreads(1,1,1)]
+    void main() { Output.Store(0, asuint(SAMPLE)); }
+  )";
+  for (bool Comparison : {false, true}) {
+    D3D_SHADER_MACRO Macros[] = {
+        {"SAMPLER_TYPE",
+         Comparison ? "SamplerComparisonState" : "SamplerState"},
+        {"SAMPLE", Comparison ? "Input.SampleCmpLevelZero(Sampler, 0.5, 0.25)"
+                              : "Input.SampleLevel(Sampler, 0.5, 0)"},
+        {nullptr, nullptr}};
+    ComPtr<ID3DBlob> Shader, Errors;
+    HRESULT Result = D3DCompile(SamplerSource, sizeof(SamplerSource) - 1,
+                                "static sampler compatibility", Macros, nullptr,
+                                "main", "cs_5_1", 0, 0, &Shader, &Errors);
+    if (FAILED(Result)) {
+      if (Errors)
+        std::fprintf(stderr, "%s\n",
+                     static_cast<const char *>(Errors->GetBufferPointer()));
+      return report("Compile static sampler validation shader", Result);
+    }
+    D3D12_DESCRIPTOR_RANGE Range{SRV, 1, 0, 0, 0};
+    D3D12_DESCRIPTOR_RANGE1 Range1{
+        SRV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 0};
+    D3D12_ROOT_PARAMETER Params[2]{};
+    Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Params[0].DescriptorTable = {1, &Range};
+    Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_PARAMETER1 Params1[2]{};
+    Params1[0].ParameterType = Params[0].ParameterType;
+    Params1[0].DescriptorTable = {1, &Range1};
+    Params1[1].ParameterType = Params[1].ParameterType;
+    D3D12_STATIC_SAMPLER_DESC Sampler{};
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+        D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    Sampler.MaxAnisotropy = 1;
+    Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    struct SamplerCase {
+      const char *Label;
+      UINT Register, Space;
+      D3D12_SHADER_VISIBILITY Visibility;
+      bool Valid;
+    };
+    const SamplerCase SamplerCases[] = {
+        {"Wrong static sampler register", 6, 7, All, false},
+        {"Wrong static sampler space", 5, 8, All, false},
+        {"Graphics-only static sampler", 5, 7, D3D12_SHADER_VISIBILITY_PIXEL,
+         false},
+        {"Matching static sampler declaration", 5, 7, All, true},
+    };
+    for (auto Version :
+         {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
+      for (const auto &Test : SamplerCases) {
+        Sampler.ShaderRegister = Test.Register;
+        Sampler.RegisterSpace = Test.Space;
+        Sampler.ShaderVisibility = Test.Visibility;
+        Sampler.Filter = Comparison ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
+                                    : D3D12_FILTER_MIN_MAG_MIP_POINT;
+        Sampler.ComparisonFunc = Comparison ? D3D12_COMPARISON_FUNC_LESS
+                                            : D3D12_COMPARISON_FUNC_NEVER;
+        D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+        Desc.Version = Version;
+        if (Version == D3D_ROOT_SIGNATURE_VERSION_1_0)
+          Desc.Desc_1_0 = {2, Params, 1, &Sampler,
+                           D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        else
+          Desc.Desc_1_1 = {2, Params1, 1, &Sampler,
+                           D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        Result = CheckPipeline(Desc, Shader.Get(), Test.Label, Test.Valid);
+        if (FAILED(Result))
+          return Result;
+      }
     }
   }
   return S_OK;
@@ -9875,7 +9960,7 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = ComputeRootValidation              ? 8
+      UINT ExpectedShaders = ComputeRootValidation              ? 12
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises || Planar

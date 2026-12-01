@@ -1073,6 +1073,20 @@ For each format the allocation-info query returns the invalid size
 sentinel, creation returns an expected unsupported/invalid status with
 no resource, and FeMe reports no removal after either operation.
 
+Inventory v144 adds ordinary and comparison static sampler declarations
+to the public compute PSO matrix. Both root versions and runtime routes
+reject an incompatible register, space or graphics-only visibility
+without removal and create the matching PSOs. A separate mode-mismatch
+trial found that stock WARP created an ordinary-sampling PSO with a
+comparison filter, whereas FeMe removed the device. Moving retained
+binding validation from sizing to the HRESULT-returning creation DDI
+did not change the public failure, so that change was not retained.
+
+Returning zero sizes without reporting an error from the shared-import
+size callback also did not decline the operation: the stock runtime
+still invoked the open DDI. `E_NOTIMPL` there removed the device with
+driver-internal-error status. No experimental import callbacks remain.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
