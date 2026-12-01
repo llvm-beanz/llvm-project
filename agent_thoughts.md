@@ -141950,3 +141950,79 @@ W2 stays open. Next gates include public cross-root unique static-sampler
 budgets, remaining view/volatility and counter/atomic cases, owned MSAA and
 plane coverage, explicit shared/reserved resource admission and residency
 budgets, and the remaining barrier/query/indirect and queue-removal cases.
+
+# WARP W2 sampler budgets, counter arrays, and resource admission
+
+FeMe now enforces the 2032-unique-state static sampler budget across live
+roots, not a declaration-count cap. Public 1.0/1.1 probes verify reuse and
+partial-reservation rollback. `E_OUTOFMEMORY` preserves the public device;
+`E_INVALIDARG` from the create DDI caused removal. Stock WARP passed the
+within-limit controls but admitted a 2033rd distinct state.
+
+The v119 package passed 43 focused public controls covering static samplers,
+SM 5.1 unbounded/finite counters, reserved buffers, placements and footprints.
+FeMe's unbounded counters select slot 299 non-uniformly. The stock-WARP
+oracle branches between two operations because a single divergent counter
+operation selected the wrong state in the stock runtime. All four standalone
+heap fixtures passed; metadata queries now check live per-device ownership.
+Inventory v120 adds the same counter cases with original DXIL and separate
+branch-selected stock-WARP shaders. The combined 55 public controls passed;
+all 29 new test names are in the generated inventory, with product feature
+level still null.
+With the build-tree FeMe Vulkan ICD verified, the cached assertions-enabled
+`check-feme` rerun passed 4472 tests, with 15 skipped and 10 unsupported.
+The first run's Vulkan CTS tools failure passed in isolation and on the full
+rerun.
+Inventory v121 added unbounded 1D UAV read/write and 4x MSAA RGBA8 rejection.
+The rebuilt package passed all 24 1D/2D UAV tests and the MSAA control.
+Inventory v122 adds two public in-budget residency cases. Both FeMe and
+stock WARP passed high priority, `DENY_OVERBUDGET` fence completion,
+nonzero local DXGI budget and post-residency byte/VA checks. This avoids
+allocating to exhaustion on the VM and does not prove pressure policy.
+
+Inventory v123 adds the copy-to-direct placed-buffer controls. The copy
+queue initializes two DEFAULT placements; the direct queue waits, activates
+the other overlapping alias, and reads both byte patterns. Both routes
+passed along with the same-queue CPU-mapped controls. All 211 tests in the
+combined public regression passed at that checkpoint.
+
+Heap teardown now checks membership before dereferencing private heap and
+resource handles, and unlinks/decrements the resource under the registry
+lock. Foreign, fabricated and stale handles report `E_INVALIDARG` without
+destroying live objects. The four targeted native heap scenarios and
+12 resource/runtime probes passed.
+
+Inventory v124 adds simultaneous ANY/ALL completion events to the public
+fence control and adds a stock-WARP control. Inventory v125 adds public
+compute PSO rejection and recovery for malformed binding coverage in
+valid root signatures 1.0 and 1.1. Both routes pass the raw SRV range,
+register/space/class/visibility cases. Invalid PSOs do not reach native
+shader/pipeline creation, so the public checks complement rather than
+replace the retained-shader DDI tests.
+
+The rebuilt v125 package passed all 240 selected public binding, resource
+and synchronization tests and lists the three new required gates. The
+Windows test kit has a working native ARM64 TAEF runner at
+`C:\Program Files (x86)\Windows Kits\10\Testing\Runtimes\TAEF\arm64\TE.exe`;
+it is not on PATH. The installed kit and adjacent Direct3D checkout did
+not supply built D3D12 conformance test binaries. The documented source
+build requires the Direct3D dependency packages; use an authorized ARM64
+conformance build or provision those dependencies before attempting that
+gate. No Direct3D conformance pass is claimed.
+
+The assertions-enabled `check-feme` rerun with the verified FeMe Vulkan
+ICD passed 4,472 tests (15 skipped, 10 unsupported). W2 remains in
+progress. The next acceptance slices are finite UAV/image/sampler
+promises, clean shared-import and planar admission, bounded residency
+pressure controls, and the remaining cross-queue state/removal cases.
+
+Shared-buffer creation and export succeeded, but import removed the device
+even when an experimental open DDI explicitly returned
+`DXGI_ERROR_UNSUPPORTED`. Omitting the KMD shared-allocation bit did not
+prevent export. Neither experiment shipped. Reserved buffers, in contrast,
+are unadvertised and reject without removal. NV12 reports `TEXTURE2D`
+publicly but its allocation-info DDI reports `E_NOTIMPL`, resulting in
+`DXGI_ERROR_DEVICE_REMOVED` on committed creation. The remaining W2 work
+includes clean planar/shared admission, residency priorities/budgets, additional
+image and sampler promise/view controls, and query/synchronization gates.
+Direct3D conformance evidence is still missing.
