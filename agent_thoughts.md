@@ -142217,3 +142217,14 @@ This changes only the public probe, not the execution implementation.
 
 The handoff does not verify general split/UAV histories, shared import,
 residency pressure or the unavailable ARM64 Direct3D conformance suite.
+
+## W2 integer planar SRVs and null rebinding
+
+`72f458ea0f7c` extends the public NV12, P010 and P016 controls with
+exact UINT loads alongside UNORM reads. A second dispatch rebinds
+standalone typed null views and checks zero dimensions and loads
+in a guarded readback region. Null descriptors with a nonzero plane
+slice returned `DXGI_ERROR_INVALID_CALL` on both routes, so the valid
+null descriptors use plane zero. All 38 selected public resource and
+synchronization regressions passed, including all 18 planar cases.
+Inventory v142 does not broaden the format or feature-level claim.
