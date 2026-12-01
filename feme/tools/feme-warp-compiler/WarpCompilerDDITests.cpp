@@ -429,6 +429,10 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
       CallbackRemoved || (Canceled && !CompletionRemoved) ? S_OK : E_FAIL;
   CancelCPUWait = Canceled && !CompletionRemoved && !CallbackRemoved;
   CPUSignalResult = CompletionRemoved ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
+  // A completion callback cannot replace an earlier fatal readiness failure.
+  const HRESULT ExpectedRemoval = FAILED(CPUWaitResult.load())
+                                      ? DXGI_ERROR_DRIVER_INTERNAL_ERROR
+                                      : DXGI_ERROR_DEVICE_REMOVED;
   Queues.pfnExecuteCommandLists(Queue, 1, &List);
   Core.pfnDestroyCommandQueue(Device, Queue);
   if (CallbackRemoved) {
@@ -441,8 +445,8 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   if (Canceled) {
     Queues.pfnExecuteCommandLists(HeldQueue, 1, &List);
     // A worker can claim its first failure before reporting it. Check the
-    // callback-returned cause now and its asynchronous notification after join.
-    Good &= Owner.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED;
+    // retained cause now and its asynchronous notification after join.
+    Good &= Owner.QueueRemovalResult == ExpectedRemoval;
     QueueTeardown Teardown{Device, HeldQueue, &Core};
     HANDLE Thread =
         CreateThread(nullptr, 0, destroyTestQueue, &Teardown, 0, nullptr);
@@ -469,16 +473,16 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
     ReadyWaitRegistered = nullptr;
     Good &= FenceValues[3] == 1 && !Owner.LiveCommandQueues &&
             !Owner.QueueRemovalEvent &&
-            Owner.QueueRemovalResult == DXGI_ERROR_DEVICE_REMOVED &&
+            Owner.QueueRemovalResult == ExpectedRemoval &&
             Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
-                                       {Device.pDrvPrivate}) ==
-                DXGI_ERROR_DEVICE_REMOVED;
+                                       {Device.pDrvPrivate}) == ExpectedRemoval;
   }
   CPUWaitResult = S_OK;
   CPUSignalResult = S_OK;
   CancelCPUWait = false;
-  Good &= LastError == (Canceled ? DXGI_ERROR_DEVICE_REMOVED : E_FAIL) &&
-          FenceValues[1] == 1 && !LiveFences && !LiveContexts;
+  Good &= LastError == ExpectedRemoval &&
+          Owner.QueueRemovalResult == ExpectedRemoval && FenceValues[1] == 1 &&
+          !LiveFences && !LiveContexts;
   if (!Good)
     std::fprintf(stderr,
                  "queue failure fixture: canceled=%u completion=%u callback=%u "
@@ -1081,16 +1085,17 @@ static bool testWideBindingCommands(
     Core.pfnResetCommandPool(Device, Pool);
     Core.pfnDestroyCommandQueue(Device, Queue);
     FeMeWarpGetCommandAudit(&After, &Copies);
-    HRESULT Expected = InvalidClass == UINT_MAX ? S_OK : E_INVALIDARG;
+    HRESULT Expected =
+        InvalidClass == UINT_MAX ? S_OK : DXGI_ERROR_DRIVER_INTERNAL_ERROR;
     UINT Executed = InvalidClass == UINT_MAX ? 1 : 0;
-    if (LastError != Expected || Owner.QueueRemovalResult != S_OK ||
+    if (LastError != Expected || Owner.QueueRemovalResult != Expected ||
         After != Before + Executed)
       std::fprintf(stderr,
                    "Wide bindings queue: error=0x%08lx removal=0x%08lx "
                    "dispatches=%u->%u\n",
                    LastError.load(), Owner.QueueRemovalResult.load(), Before,
                    After);
-    Good &= LastError == Expected && Owner.QueueRemovalResult == S_OK &&
+    Good &= LastError == Expected && Owner.QueueRemovalResult == Expected &&
             After == Before + Executed;
     LastError = S_OK;
   } else {
