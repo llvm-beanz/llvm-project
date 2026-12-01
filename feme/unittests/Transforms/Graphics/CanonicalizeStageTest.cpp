@@ -8,8 +8,8 @@
 
 #include "feme/Transforms/Graphics/CanonicalizeStage.h"
 
-#include "feme/Core/Signature.h"
 #include "feme/Core/ShaderStage.h"
+#include "feme/Core/Signature.h"
 #include "feme/Core/StageOps.h"
 #include "feme/Graphics/StageStorage.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
@@ -17,6 +17,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -4355,6 +4356,74 @@ TEST(CanonicalizeStageTest, SplitsHullEntryAtGroupSyncBarrier) {
   EXPECT_EQ(PCSig->Elements[0].Direction, SignatureDirection::PatchOutput);
   EXPECT_EQ(PCSig->Elements[0].SystemValue,
             SignatureSystemValue::TessFactorEdge);
+}
+
+TEST(CanonicalizeStageTest, HoistsMatchingHullSelectionBarriers) {
+  for (unsigned Mode = 0; Mode != 4; ++Mode) {
+    SCOPED_TRACE(Mode);
+    LLVMContext Ctx;
+    bool SawError = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *DI, void *Context) {
+          if (DI->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &SawError);
+    StringRef Branch =
+        Mode == 1 ? "switch i32 %choice, label %left [i32 0, label %right "
+                    "i32 1, label %right]\n"
+                  : "br i1 %cond, label %left, label %right\n";
+    StringRef Prefix =
+        Mode == 2 ? "store float 2.0, ptr addrspace(8) @gl_TessLevelOuter\n"
+                  : "";
+    StringRef RightSemantics = Mode == 3 ? "0" : "264";
+    std::string Assembly = (Twine(R"(
+      @gl_out_pos = external addrspace(8) global <4 x float>, !spirv.Decorations !0
+      @gl_in_pos = external addrspace(7) constant <4 x float>, !spirv.Decorations !0
+      @gl_TessLevelOuter = external addrspace(8) global [4 x float], !spirv.Decorations !2
+      define void @main(i1 %cond, i32 %choice) #0 {
+      entry:
+        %v = load <4 x float>, ptr addrspace(7) @gl_in_pos
+        store <4 x float> %v, ptr addrspace(8) @gl_out_pos
+    )") + Branch + R"(
+      left:
+    )" + Prefix + R"(
+        call void @_Z22__spirv_ControlBarrieriii(i32 2, i32 2, i32 264)
+        br label %merge
+      right:
+        %value = fadd float 1.0, 1.0
+        call void @_Z22__spirv_ControlBarrieriii(i32 2, i32 2, i32 )" +
+                            RightSemantics + R"()
+        br label %merge
+      merge:
+        %result = phi float [1.0, %left], [%value, %right]
+        store float %result, ptr addrspace(8) @gl_TessLevelOuter
+        ret void
+      }
+      declare void @_Z22__spirv_ControlBarrieriii(i32, i32, i32)
+      attributes #0 = { "feme.shader.stage"="hull" }
+      !0 = !{!1}
+      !1 = !{i32 11, i32 0}
+      !2 = !{!3}
+      !3 = !{i32 11, i32 11}
+    )")
+                               .str();
+    std::unique_ptr<Module> M = parseIR(Ctx, Assembly);
+    ASSERT_TRUE(M);
+    run(*M);
+    bool CanHoist = Mode < 2;
+    EXPECT_EQ(SawError, !CanHoist);
+    EXPECT_EQ(M->getFunction("main.patchconstant") != nullptr, CanHoist);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+    unsigned Barriers = 0;
+    for (Function &F : *M)
+      for (Instruction &I : instructions(F))
+        if (auto *CI = dyn_cast<CallInst>(&I))
+          if (CI->getCalledFunction() && CI->getCalledFunction()->getName() ==
+                                             "_Z22__spirv_ControlBarrieriii")
+            ++Barriers;
+    EXPECT_EQ(Barriers, CanHoist ? 0u : 2u);
+  }
 }
 
 /// (Roadmap H4b) A genuine MLIR-imported SPIR-V module's own

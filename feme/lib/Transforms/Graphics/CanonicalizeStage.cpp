@@ -20,6 +20,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Analysis/PostDominators.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -3737,8 +3738,81 @@ bool splitBarrierlessTessellationControlEntry(Function &F,
   return true;
 }
 
+/// Hoist identical barriers from every selection arm when no preceding
+/// instruction in an arm can observe or affect synchronization.
+void hoistCommonTessellationControlBarriers(Function &F) {
+  PostDominatorTree PDT(F);
+  bool Changed = true;
+  while (Changed) {
+    Changed = false;
+    for (BasicBlock &BB : F) {
+      Instruction *Term = BB.getTerminator();
+      if ((!isa<CondBrInst>(Term) && !isa<SwitchInst>(Term)) ||
+          !PDT.getNode(&BB) || !PDT.getNode(&BB)->getIDom())
+        continue;
+      BasicBlock *Merge = PDT.getNode(&BB)->getIDom()->getBlock();
+      SmallPtrSet<BasicBlock *, 4> ArmStarts;
+      SmallPtrSet<BasicBlock *, 8> Visited;
+      SmallVector<CallInst *, 4> Barriers;
+      bool CanHoist = true;
+      for (BasicBlock *Succ : successors(&BB)) {
+        // A switch can have several edges to the same arm.
+        if (!ArmStarts.insert(Succ).second)
+          continue;
+        CallInst *Barrier = nullptr;
+        BasicBlock *Previous = &BB;
+        BasicBlock *Cur = Succ;
+        while (Cur != Merge) {
+          if (!Cur || Cur == &BB || !Visited.insert(Cur).second ||
+              Cur->getUniquePredecessor() != Previous) {
+            CanHoist = false;
+            break;
+          }
+          for (Instruction &I : *Cur) {
+            if (I.isTerminator())
+              continue;
+            auto *CI = dyn_cast<CallInst>(&I);
+            if (CI && isSPIRVGroupSyncBarrier(*CI)) {
+              if (Barrier || CI->hasOperandBundles() ||
+                  (!Barriers.empty() && !CI->isIdenticalTo(Barriers.front()))) {
+                CanHoist = false;
+                break;
+              }
+              Barrier = CI;
+            } else if (!Barrier &&
+                       (I.mayReadOrWriteMemory() || I.mayHaveSideEffects() ||
+                        isa<CallBase>(I))) {
+              CanHoist = false;
+              break;
+            }
+          }
+          auto *Br = dyn_cast<UncondBrInst>(Cur->getTerminator());
+          if (!CanHoist || !Br) {
+            CanHoist = false;
+            break;
+          }
+          Previous = Cur;
+          Cur = Br->getSuccessor(0);
+        }
+        if (!CanHoist || !Barrier) {
+          CanHoist = false;
+          break;
+        }
+        Barriers.push_back(Barrier);
+      }
+      if (!CanHoist || Barriers.size() < 2)
+        continue;
+      Barriers.front()->clone()->insertBefore(Term->getIterator());
+      for (CallInst *Barrier : Barriers)
+        Barrier->eraseFromParent();
+      Changed = true;
+    }
+  }
+}
+
 bool splitTessellationControlEntry(Function &F, Function *&PatchConstantPhase) {
   PatchConstantPhase = nullptr;
+  hoistCommonTessellationControlBarriers(F);
   SmallVector<CallInst *, 2> Barriers;
   for (Instruction &I : instructions(F))
     if (auto *CI = dyn_cast<CallInst>(&I); CI && isSPIRVGroupSyncBarrier(*CI))
