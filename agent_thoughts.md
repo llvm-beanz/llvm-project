@@ -144308,3 +144308,44 @@ HEAD in the default owned-buffer smoke, identical DLL hashes and schema203/
 Preserve final checks in build-rel\w2-v203-final-native.log,
 build-rel\w2-v203-final-mirrors.log and
 build-rel\w2-v203-final-provenance.log.
+
+# CTS run-aoxjq2lj repair follow-up after the completed rebase
+
+Seven focused commits repair divergent private aggregate stores
+(`e85e1e3442f4`), matching tessellation selection barriers (`82df93e87bf2`),
+finite memory-free barrier loops (`33c824490527`), pure math in those loops
+(`2de1b0972484`), inactive nested uniform memory loops (`64432bc9185c`),
+early-return captures across uniform header exits (`cff6343225b5`), and
+previously masked memory missing enclosing-loop liveness (`456cc83dc9c2`).
+Executable regressions exercise mixed-lane early exits and dynamically indexed
+private arrays, including partial waves and guard words. Captured scalar and
+SIMD shader execution helped reproduce the original silent rendering failures.
+
+The final assertions-enabled, sccache-backed, PCH-disabled build passes
+`cmake --build build-rel --target feme_vulkan feme-opt check-feme --parallel 6`:
+4,474 checks pass and 29 are unsupported. After confirming the FeMe device,
+the explicit macOS Vulkan loader path and serial 231-case original-problem
+rerun produce 146 Pass, 85 Fail, zero InternalError and zero Unrun.
+Every result matches the preceding premasked-memory run; all seven changes
+from the fresh 139 Pass / 92 Fail baseline are new passes, with no regressions.
+The separately bounded intentional device-loss timeout was not relaunched.
+The CTS report and roadmap now distinguish these repairs from open work.
+
+Evidence is under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261130/`:
+`final-verification/report.txt`, `check-feme-final.log`, and captured IR/native
+reproducers in `diagnostic/`. The isolated `cov-loops-same-code-outside-loop`
+shader still leaves a divergent `Flow12` branch after linearization.
+Refreshing parent uniformity and invalidating explicit uniform-value cache
+entries did not repair it; that unsuccessful experiment was removed before
+final verification.
+
+The request is not fully resolved. Remaining work includes 64 GraphicsFuzz
+cases needing broader divergent-loop/reconvergence/discard lowering, nonlinear
+compute and genuine multiphase tessellation barriers, 16 experimental timeout
+cases, mandatory feature gaps, unclaimed conformance, and real watchdog/device
+loss support. No capability advertisements or comparisons were weakened.
+Next steps: use the retained Flow12 reproducer to extend mask-aware parent
+reconvergence safely, implement barrier phase splitting for actual shared-memory
+communication, and independently validate watchdog/loss behavior. Conformance
+cannot truthfully be claimed without certification.
