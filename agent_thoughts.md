@@ -142490,3 +142490,26 @@ Continue with other heap classes and textures only after verifying their
 KMD layout and ownership contracts. Clean public refusal outside the admitted
 shape, static sampler filter mismatch, residency under pressure, broader
 resource and synchronization matrices, and native conformance still gate W2.
+
+# W2 live shader handles and DDI limits
+
+The shader registry rejects duplicate creation across devices, rejects
+foreign or destroyed handles, and does not dereference unregistered
+private storage. Pipeline creation holds the shared shader lock until
+the compiled PSO owns its state. Keep valid registered null stages and
+allow storage reuse only after destruction. The ARM64 compiler and
+observer packages build, three focused DDI fixtures pass, and thirteen
+packaged compute/sharing/residency controls pass. Full `check-feme` passed
+4,472 tests, with 15 skipped and 10 unsupported, using the verified FeMe
+Vulkan device. The log is `build-rel\w2-shader-registry-check-feme.log`.
+The capability inventory remains v158.
+
+The historical runtime classifies pipeline sizing as no-errors and
+creation as out-of-memory-only, consistent with the earlier public
+device-removal result for static sampler mode mismatches. Look for an
+admission path before those callbacks instead of returning another
+driver error. For shared textures, runtime-private descriptor chunks
+recover the API flags for the runtime, but aren't passed to the UMD.
+Keep texture import unadmitted until the open contract supplies enough
+information to reproduce the original layout and access semantics, or a
+valid public boundary can reject unsupported shapes without removal.
