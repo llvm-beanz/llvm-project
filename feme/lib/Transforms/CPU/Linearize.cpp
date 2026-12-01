@@ -950,6 +950,16 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
         Call->setArgOperand(3, Mask);
         continue;
       }
+      if (isMaskedOutputStoreCall(*Call)) {
+        IRBuilder<> B(Call);
+        Value *OldMask = Call->getArgOperand(5);
+        Value *Mask = Masks.SideEffect == OldMask
+                          ? OldMask
+                          : B.CreateLogicalAnd(Masks.SideEffect, OldMask,
+                                               "output.active");
+        Call->setArgOperand(5, Mask);
+        continue;
+      }
       feme::StageOpKind Kind;
       if (feme::isStageOpCall(*Call, &Kind)) {
         IRBuilder<> B(Call);
@@ -7765,8 +7775,24 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                       "'); unsupported (roadmap milestone 6 deviation)");
       return false;
     }
+    SmallVector<BasicBlock *, 2> UniformExitCandidates = OtherCondBrBlocks;
+    if (UniformExitCandidates.size() > 1) {
+      // Child-cycle checks are not decisions of this loop. Predict a sole
+      // resource-dependent body exit without redirecting uniform switch
+      // regions or changing the shared conditional-block inventory.
+      llvm::erase_if(UniformExitCandidates,
+                     [&](BasicBlock *BB) { return CI.getCycle(BB) != C; });
+      if (UniformExitCandidates.size() == 1) {
+        SmallPtrSet<Value *, 8> Visited;
+        auto *Br =
+            cast<CondBrInst>(UniformExitCandidates.front()->getTerminator());
+        if (!dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
+                                                 Visited))
+          UniformExitCandidates.clear();
+      }
+    }
     if (RealExitCandidates.empty() && cycleHasMaskOps(C) &&
-        OtherCondBrBlocks.size() == 1) {
+        UniformExitCandidates.size() == 1) {
       // Roadmap L419(h): a body-level break check whose own condition is
       // *uniform* (not divergent) is invisible to `DivergentCandidates`
       // above (filtered by `isDivergentBranch`), so it never reaches
@@ -7810,13 +7836,10 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // diamonds at all); `mixed_break_continue_fragment`'s `switch`-
       // lowered body always has more (three here: `NodeBlock`, `Flow3`,
       // `Flow3.Flow4_crit_edge`), even though only one of them ends up
-      // matching `matchExitCheckWithRelay`. Restricting this widening to
-      // cycles whose *entire* `OtherCondBrBlocks` list has exactly one
-      // member (not just one *match*) is therefore the precise
-      // discriminator: it accepts the single-check shape this widening
-      // was built for, while leaving any cycle with further internal
-      // branching -- `switch`-lowered or otherwise -- to the fallback
-      // path that already handles it.
+      // matching `matchExitCheckWithRelay`. Keep that single-check restriction
+      // for this cycle's own decisions. Nested child checks may additionally
+      // coexist with a sole resource-dependent body exit, whose predicate
+      // will become divergent when its enclosing masks are applied.
       SmallVector<BasicBlock *, 2> WidenedCandidates;
       if (::getenv("FEME_DEBUG_L419H_TRACE")) {
         errs() << "L419HTRACE: scanning cycle Header='" << Header->getName()
@@ -7827,7 +7850,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           errs() << "L419HTRACE: candidate block '" << BB->getName()
                  << "' terminator: " << *BB->getTerminator() << "\n";
       }
-      for (BasicBlock *BB : OtherCondBrBlocks) {
+      for (BasicBlock *BB : UniformExitCandidates) {
         if (llvm::is_contained(DivergentCandidates, BB))
           continue;
         if (matchExitCheckWithRelay(*BB, ExitBlock, Latch)) {

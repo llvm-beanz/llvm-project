@@ -11,6 +11,8 @@
 #include "feme/Transforms/CPU/ImageCalls.h"
 #include "feme/Transforms/CPU/MaskIntrinsics.h"
 #include "feme/Transforms/CPU/ResourceCalls.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DiagnosticInfo.h"
@@ -191,6 +193,126 @@ TEST(LinearizeTest, RemasksLoopMemoryDiamondAfterItsConditionBecomesDivergent) {
     ASSERT_TRUE(Relay);
     EXPECT_EQ(isa<CondBrInst>(Relay->getTerminator()), HasOpaqueCall);
   }
+}
+
+TEST(LinearizeTest, RemasksSerializedOutputWithItsLoopPredicate) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main() #0 {
+    entry:
+      %input = call float @feme.stage.input.load.f32(
+          i32 0, i32 0, i32 0, i32 0)
+      %limit = fptosi float %input to i32
+      %take = fcmp one float %input, 0.0
+      br label %loop
+    loop:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %more = icmp slt i32 %i, %limit
+      br i1 %more, label %body, label %done
+    body:
+      call void @feme.cpu.masked.stage.output.store.f32(
+          i32 1, i32 0, i32 0, float 1.0, i32 0, i1 %take)
+      br label %latch
+    latch:
+      %next = add i32 %i, 1
+      br label %loop
+    done:
+      ret void
+    }
+    declare float @feme.stage.input.load.f32(i32, i32, i32, i32)
+    declare void @feme.cpu.masked.stage.output.store.f32(
+        i32, i32, i32, float, i32, i1)
+    attributes #0 = { "feme.shader.stage"="fragment" }
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  ASSERT_FALSE(verifyModule(*M, &errs()));
+  Function *F = M->getFunction("main");
+  Value *More = nullptr;
+  Value *Take = nullptr;
+  Value *OutputMask = nullptr;
+  for (Instruction &I : instructions(F)) {
+    if (I.getName() == "more")
+      More = &I;
+    if (I.getName() == "take")
+      Take = &I;
+    if (auto *Call = dyn_cast<CallInst>(&I);
+        Call && Call->getCalledFunction() &&
+        Call->getCalledFunction()->getName().starts_with(
+            "feme.cpu.masked.stage.output.store."))
+      OutputMask = Call->getArgOperand(5);
+  }
+  ASSERT_TRUE(More);
+  ASSERT_TRUE(Take);
+  ASSERT_TRUE(OutputMask);
+  SmallPtrSet<Value *, 32> Dependencies;
+  SmallVector<Value *, 16> Worklist{OutputMask};
+  while (!Worklist.empty()) {
+    Value *V = Worklist.pop_back_val();
+    if (!Dependencies.insert(V).second)
+      continue;
+    if (auto *I = dyn_cast<Instruction>(V))
+      for (Value *Operand : I->operands())
+        Worklist.push_back(Operand);
+  }
+  EXPECT_TRUE(Dependencies.contains(More));
+  EXPECT_TRUE(Dependencies.contains(Take));
+}
+
+TEST(LinearizeTest, PredictsResourceBodyExitBesideNestedCycleChecks) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main(ptr %heap, i32 %heap_count, i32 %child.limit) #0 {
+    entry:
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %limit = add i32 %id, 1
+      br label %outer
+    outer:
+      %i = phi i32 [0, %entry], [%next.i, %middle.done]
+      %more = icmp ult i32 %i, %limit
+      br i1 %more, label %outer.body, label %done
+    outer.body:
+      br label %middle
+    middle:
+      %j = phi i32 [0, %outer.body], [%next.j, %middle.latch]
+      %middle.more = icmp ult i32 %j, 2
+      br i1 %middle.more, label %child.entry, label %middle.done
+    child.entry:
+      br label %child
+    child:
+      %k = phi i32 [0, %child.entry], [%next.k, %child.body]
+      %child.more = icmp ult i32 %k, %child.limit
+      br i1 %child.more, label %child.body, label %body.check
+    child.body:
+      %next.k = add i32 %k, 1
+      br label %child
+    body.check:
+      %flag = call i32 @feme.cpu.resource.load.raw.i32(
+          ptr %heap, i32 %heap_count, i32 0, i64 0, i1 true)
+      %keep = icmp ne i32 %flag, 0
+      br i1 %keep, label %middle.latch, label %middle.done
+    middle.latch:
+      %next.j = add i32 %j, 1
+      br label %middle
+    middle.done:
+      %next.i = add i32 %i, 1
+      br label %outer
+    done:
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  ASSERT_FALSE(verifyModule(*M, &errs()));
+  BasicBlock *BodyCheck = nullptr;
+  for (BasicBlock &BB : *M->getFunction("main"))
+    if (BB.getName() == "body.check")
+      BodyCheck = &BB;
+  ASSERT_TRUE(BodyCheck);
+  EXPECT_TRUE(isa<UncondBrInst>(BodyCheck->getTerminator()));
 }
 
 TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {

@@ -512,6 +512,17 @@ where it's discussed, and summarized here:
   lowering also include that predicted header condition in their masks.
   Forward-relayed headers that name the same branch as the body exit remain
   owned by that one exit handler, never rewritten twice.
+- **A sole parent-cycle resource exit is distinct from child checks.**
+  Uniform body-exit prediction may ignore nested-cycle checks when there is
+  exactly one conditional owned by the current cycle and its predicate
+  depends on a resource/image load in that cycle. The complete shared
+  conditional inventory remains intact, and multiple same-cycle decisions
+  retain their existing whole-body lowering path.
+- **Already-predicated output stores retain both masks.** When enclosing
+  loop/branch masks are subsequently applied, the store's existing predicate
+  is intersected with the current side-effect mask. Neither the original
+  branch predicate nor the enclosing iteration predicate may be discarded;
+  inactive iterations and helper lanes must not write stage outputs.
 - **Serialized integer division and remainder use safe inactive divisors.**
   Predication selects divisor one for inactive live lanes, including
   vector-valued operations. Selecting away an unused result alone is

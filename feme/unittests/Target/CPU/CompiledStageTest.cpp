@@ -2181,6 +2181,105 @@ TEST(CompiledStageTest, InvokeFragmentsRunsStageAwarePath) {
   EXPECT_EQ(Result.SideEffectMask, 0x7u);
 }
 
+TEST(CompiledStageTest, FragmentOutputKeepsBranchAndLoopMasks) {
+  constexpr char IR[] = R"(
+    define void @ps_main() #0 {
+    entry:
+      %input = call float @feme.stage.input.load.f32(
+          i32 0, i32 0, i32 0, i32 0)
+      %limit = fptosi float %input to i32
+      %take = fcmp one float %input, 0.0
+      call void @feme.stage.output.store.f32(
+          i32 1, i32 0, i32 0, float 0.0, i32 0)
+      br label %loop
+    loop:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %more = icmp slt i32 %i, %limit
+      br i1 %more, label %body, label %done
+    body:
+      %value = add i32 %i, 10
+      %result = uitofp i32 %value to float
+      call void @feme.cpu.masked.stage.output.store.f32(
+          i32 1, i32 0, i32 0, float %result, i32 0, i1 %take)
+      br label %latch
+    latch:
+      %next = add i32 %i, 1
+      br label %loop
+    done:
+      ret void
+    }
+    declare float @feme.stage.input.load.f32(i32, i32, i32, i32)
+    declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+    declare void @feme.cpu.masked.stage.output.store.f32(
+        i32, i32, i32, float, i32, i1)
+    attributes #0 = { "feme.shader.stage"="fragment" }
+  )";
+  for (unsigned Width : {4u, 8u}) {
+    SCOPED_TRACE(Width);
+    Context Ctx;
+    EntrySignature Sig;
+    Sig.Elements = {makeFloatInput(0), makeFloatOutput(1)};
+    auto Stage = compileGraphicsStage(Ctx, IR, "ps_main", Sig,
+                                      ShaderStage::Fragment, Width);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    FemeStageElement InputElement{};
+    InputElement.ElementID = 0;
+    InputElement.ComponentCount = 1;
+    InputElement.RowCount = 1;
+    InputElement.InvocationStride = sizeof(float);
+    FemeStageLayout InputLayout{};
+    InputLayout.Elements = &InputElement;
+    InputLayout.ElementCount = 1;
+    std::array<FemeStageElement, 2> OutputElements{};
+    OutputElements[1] = InputElement;
+    OutputElements[1].ElementID = 1;
+    FemeStageLayout OutputLayout{};
+    OutputLayout.Elements = OutputElements.data();
+    OutputLayout.ElementCount = OutputElements.size();
+    for (unsigned QuadCount : {1u, 3u}) {
+      for (uint32_t SideEffectMask : {0xfu, 0xbu}) {
+        SCOPED_TRACE(std::to_string(QuadCount) +
+                     " quads, mask=" + std::to_string(SideEffectMask));
+        std::vector<float> Inputs(QuadCount * 4 + 2, -9.0f);
+        std::vector<float> Outputs(Inputs.size(), -9.0f);
+        std::vector<FemeFragmentInvocation> Invocations(QuadCount);
+        std::vector<FemeFragmentResult> Results(QuadCount);
+        constexpr std::array<float, 4> Limits{-1.0f, 1.0f, 3.0f, 0.0f};
+        for (unsigned Q = 0; Q != QuadCount; ++Q) {
+          Invocations[Q].LiveMask = Q + 1 == QuadCount ? 0xb : 0xf;
+          Invocations[Q].SideEffectMask =
+              SideEffectMask & Invocations[Q].LiveMask;
+          for (unsigned Lane = 0; Lane != 4; ++Lane)
+            Inputs[1 + Q * 4 + Lane] = Limits[Lane];
+        }
+        FragmentResources Resources;
+        Resources.InputLayout = &InputLayout;
+        Resources.Inputs = Inputs.data() + 1;
+        Resources.OutputLayout = &OutputLayout;
+        Resources.Outputs = Outputs.data() + 1;
+        Resources.Invocations = Invocations;
+        Resources.Results = Results;
+        auto Prepared = PreparedFragmentBatch::create(
+            (*Stage)->getResourceInfo(), Resources);
+        ASSERT_THAT_ERROR((*Stage)->invokeFragments(Prepared), Succeeded());
+        EXPECT_EQ(Outputs.front(), -9.0f);
+        EXPECT_EQ(Outputs.back(), -9.0f);
+        for (unsigned Q = 0; Q != QuadCount; ++Q) {
+          EXPECT_EQ(Results[Q].LiveMask, Invocations[Q].LiveMask);
+          EXPECT_EQ(Results[Q].SideEffectMask, Invocations[Q].SideEffectMask);
+          for (unsigned Lane = 0; Lane != 4; ++Lane) {
+            float Expected = -9.0f;
+            if (Invocations[Q].SideEffectMask & (1u << Lane))
+              Expected = Limits[Lane] > 0 ? Limits[Lane] + 9.0f : 0.0f;
+            EXPECT_EQ(Outputs[1 + Q * 4 + Lane], Expected);
+            EXPECT_EQ(Inputs[1 + Q * 4 + Lane], Limits[Lane]);
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST(CompiledStageTest,
      FragmentExplicitGradientsSelectMipOffsetsAndComponents) {
   constexpr char IR[] = R"(
