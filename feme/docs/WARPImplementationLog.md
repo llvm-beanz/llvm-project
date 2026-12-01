@@ -1087,6 +1087,17 @@ size callback also did not decline the operation: the stock runtime
 still invoked the open DDI. `E_NOTIMPL` there removed the device with
 driver-internal-error status. No experimental import callbacks remain.
 
+Command pool and recorder lifecycle callbacks now validate handles against
+live registries before reading private storage. Pool reset, recorder
+retargeting, list reset/close and submission snapshots serialize changes
+to the shared pool generation and recording counts. DDI controls cover
+duplicate creation, unregistered targets, and stale pool/recorder handles.
+Three focused compiler/DDI fixtures and two packaged stock-runtime
+selections (57 resource/synchronization and 204 promise/bundle cases)
+passed on Windows ARM64.
+This does not change public feature admission or close the remaining
+handle-validation and conformance gates.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

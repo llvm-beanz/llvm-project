@@ -1080,11 +1080,39 @@ QueryData *retainQueryData(feme::probe::WarpDeviceState *Owner,
   return Data;
 }
 
+SRWLOCK CommandObjectLock = SRWLOCK_INIT;
+
+class CommandObjectAccess {
+  bool Locked = true;
+
+public:
+  CommandObjectAccess() { AcquireSRWLockExclusive(&CommandObjectLock); }
+  ~CommandObjectAccess() {
+    if (Locked)
+      unlock();
+  }
+  void unlock() {
+    ReleaseSRWLockExclusive(&CommandObjectLock);
+    Locked = false;
+  }
+};
+
+template <typename Object>
+Object **findCommandObject(Object *&Head, const void *Handle) {
+  auto **Entry = &Head;
+  while (*Entry && *Entry != Handle)
+    Entry = &(*Entry)->Next;
+  return Entry;
+}
+
 struct CommandPool {
   feme::probe::WarpDeviceState *Owner;
   std::vector<UINT8> Bytes;
   PoolEpoch *Epoch;
+  CommandPool *Next;
 };
+
+CommandPool *CommandPools = nullptr;
 
 SIZE_T APIENTRY commandPoolSize(
     D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_COMMAND_POOL_0040 *Args) {
@@ -1102,10 +1130,14 @@ HRESULT APIENTRY createCommandPool(
   if (!Owner || !Pool.pDrvPrivate || !Args ||
       Args->PoolFlags != D3D12DDI_COMMAND_POOL_FLAG_NONE)
     return E_INVALIDARG;
+  CommandObjectAccess Access;
+  if (*findCommandObject(CommandPools, Pool.pDrvPrivate))
+    return E_INVALIDARG;
   auto *Epoch = new (std::nothrow) PoolEpoch;
   if (!Epoch)
     return E_OUTOFMEMORY;
-  new (Pool.pDrvPrivate) CommandPool{Owner, {}, Epoch};
+  CommandPools =
+      new (Pool.pDrvPrivate) CommandPool{Owner, {}, Epoch, CommandPools};
   ++Owner->LiveCommandPools;
   return S_OK;
 }
@@ -1113,11 +1145,15 @@ HRESULT APIENTRY createCommandPool(
 void APIENTRY destroyCommandPool(D3D12DDI_HDEVICE Device,
                                  D3D12DDI_HCOMMANDPOOL_0040 Pool) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandPool *>(Pool.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto **Entry = findCommandObject(CommandPools, Pool.pDrvPrivate);
+  auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner || State->Epoch->Recording) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
+  *Entry = State->Next;
   State->Epoch->Alive = false;
   releaseEpoch(State->Epoch);
   State->~CommandPool();
@@ -1127,8 +1163,10 @@ void APIENTRY destroyCommandPool(D3D12DDI_HDEVICE Device,
 void APIENTRY resetCommandPool(D3D12DDI_HDEVICE Device,
                                D3D12DDI_HCOMMANDPOOL_0040 Pool) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandPool *>(Pool.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto *State = *findCommandObject(CommandPools, Pool.pDrvPrivate);
   if (!Owner || !State || State->Owner != Owner || State->Epoch->Recording) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
@@ -1899,7 +1937,10 @@ struct CommandRecorder {
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
   PoolEpoch *Target = nullptr;
   bool InUse = false;
+  CommandRecorder *Next = nullptr;
 };
+
+CommandRecorder *CommandRecorders = nullptr;
 
 struct PredicationState {
   D3D12DDI_HRESOURCE Resource{};
@@ -2182,20 +2223,10 @@ struct CommandList {
   void append(RecordedCommand *Command) { appendCommand(First, Last, Command); }
 };
 
-SRWLOCK CommandListLock = SRWLOCK_INIT;
 CommandList *CommandLists = nullptr;
 
-class CommandListAccess {
-public:
-  CommandListAccess() { AcquireSRWLockExclusive(&CommandListLock); }
-  ~CommandListAccess() { ReleaseSRWLockExclusive(&CommandListLock); }
-};
-
 CommandList **findCommandList(D3D12DDI_HCOMMANDLIST Handle) {
-  auto **Entry = &CommandLists;
-  while (*Entry && *Entry != Handle.pDrvPrivate)
-    Entry = &(*Entry)->Next;
-  return Entry;
+  return findCommandObject(CommandLists, Handle.pDrvPrivate);
 }
 
 struct CommandSignature {
@@ -2612,7 +2643,13 @@ createRecorder(D3D12DDI_HDEVICE Device,
       !validQueueFlags(Args->QueueFlags) ||
       Args->RecorderFlags != D3D12DDI_COMMAND_RECORDER_FLAG_NONE)
     return E_INVALIDARG;
-  new (Recorder.pDrvPrivate) CommandRecorder{Owner, Args->QueueFlags};
+  CommandObjectAccess Access;
+  if (*findCommandObject(CommandRecorders, Recorder.pDrvPrivate))
+    return E_INVALIDARG;
+  auto *State =
+      new (Recorder.pDrvPrivate) CommandRecorder{Owner, Args->QueueFlags};
+  State->Next = CommandRecorders;
+  CommandRecorders = State;
   ++Owner->LiveCommandRecorders;
   return S_OK;
 }
@@ -2620,11 +2657,15 @@ createRecorder(D3D12DDI_HDEVICE Device,
 void APIENTRY destroyRecorder(D3D12DDI_HDEVICE Device,
                               D3D12DDI_HCOMMANDRECORDER_0040 Recorder) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandRecorder *>(Recorder.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto **Entry = findCommandObject(CommandRecorders, Recorder.pDrvPrivate);
+  auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner || State->InUse) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
+  *Entry = State->Next;
   releaseEpoch(State->Target);
   State->~CommandRecorder();
   --Owner->LiveCommandRecorders;
@@ -2634,10 +2675,12 @@ void APIENTRY recorderTarget(D3D12DDI_HDEVICE Device,
                              D3D12DDI_HCOMMANDRECORDER_0040 Recorder,
                              D3D12DDI_HCOMMANDPOOL_0040 Pool) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<CommandRecorder *>(Recorder.pDrvPrivate);
-  auto *Target = static_cast<CommandPool *>(Pool.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto *State = *findCommandObject(CommandRecorders, Recorder.pDrvPrivate);
+  auto *Target = *findCommandObject(CommandPools, Pool.pDrvPrivate);
   if (!Owner || !State || State->Owner != Owner || State->InUse ||
-      (Target && Target->Owner != Owner)) {
+      (Pool.pDrvPrivate && (!Target || Target->Owner != Owner))) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
@@ -2680,15 +2723,15 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
       !Owner->CommandListTables || !Owner->CommandListTables[Args->Type].handle)
     return E_NOINTERFACE;
   {
-    CommandListAccess Access;
+    CommandObjectAccess Access;
     if (*findCommandList(List))
       return E_INVALIDARG;
     auto *State =
         new (List.pDrvPrivate) CommandList{Owner, Args->QueueFlags, Args->Type};
     State->Next = CommandLists;
     CommandLists = State;
+    ++Owner->LiveCommandLists;
   }
-  ++Owner->LiveCommandLists;
   Owner->UMCallbacks->pfnSetCommandListDDITableCb(
       Runtime, Owner->CommandListTables[Args->Type]);
   return S_OK;
@@ -2705,10 +2748,11 @@ void closeListState(CommandList *State) {
 
 void APIENTRY destroyList(D3D12DDI_HDEVICE Device, D3D12DDI_HCOMMANDLIST List) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  CommandListAccess Access;
+  CommandObjectAccess Access;
   auto **Entry = findCommandList(List);
   auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
@@ -2722,17 +2766,21 @@ void APIENTRY destroyList(D3D12DDI_HDEVICE Device, D3D12DDI_HCOMMANDLIST List) {
 
 void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
                         const D3D12DDIARG_RESETCOMMANDLIST_0040 *Args) {
-  auto *State = static_cast<CommandList *>(List.pDrvPrivate);
-  auto *Recorder = Args ? static_cast<CommandRecorder *>(
-                              Args->hDrvCommandRecorder.pDrvPrivate)
-                        : nullptr;
+  CommandObjectAccess Access;
+  auto *State = *findCommandList(List);
+  auto *Recorder =
+      Args ? *findCommandObject(CommandRecorders,
+                                Args->hDrvCommandRecorder.pDrvPrivate)
+           : nullptr;
   if (!State || State->Open || !Recorder || Recorder->Owner != State->Owner ||
       (Recorder->Flags & State->Flags) != State->Flags || Recorder->InUse ||
       !Recorder->Target || !Recorder->Target->Alive ||
       (Args->CommandListFlags &
        ~(D3D12DDI_COMMAND_LIST_FLAG_ENABLE_MARKERS |
          D3D12DDI_COMMAND_LIST_FLAG_0010_ENABLE_FULLPIPELINE_MARKERS))) {
-    reportObjectError(List, E_INVALIDARG);
+    D3D12DDI_HDEVICE Device{State ? State->Owner : nullptr};
+    Access.unlock();
+    reportError(Device, E_INVALIDARG);
     return;
   }
   State->clear();
@@ -2755,9 +2803,12 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
 }
 
 void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
-  auto *State = static_cast<CommandList *>(List.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto *State = *findCommandList(List);
   if (!State || !State->Open || State->ActiveQueries) {
-    reportObjectError(List, E_INVALIDARG);
+    D3D12DDI_HDEVICE Device{State ? State->Owner : nullptr};
+    Access.unlock();
+    reportError(Device, E_INVALIDARG);
     return;
   }
   closeListState(State);
@@ -3352,7 +3403,7 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
   auto *State = recordingList(List);
   if (!State)
     return;
-  CommandListAccess Access;
+  CommandObjectAccess Access;
   auto *Source = *findCommandList(Bundle);
   if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
       !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) || !Source ||
@@ -4558,7 +4609,7 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
   }
   HRESULT Result = S_OK;
   {
-    CommandListAccess Access;
+    CommandObjectAccess Access;
     for (UINT I = 0; I < Count; ++I) {
       auto *List = *findCommandList(Lists[I]);
       if (!List || List->Owner != State->Owner || List->Open ||

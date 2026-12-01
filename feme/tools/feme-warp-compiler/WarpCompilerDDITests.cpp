@@ -1516,6 +1516,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Storage PoolStorage(Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs));
     D3D12DDI_HCOMMANDPOOL_0040 Pool{PoolStorage.data()};
     Good &= Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == S_OK;
+    Good &= Core.pfnCreateCommandPool(Device, &PoolArgs, Pool) == E_INVALIDARG;
     D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
     QueueArgs.NodeMask = 1;
     QueueArgs.QueueFlags =
@@ -1546,7 +1547,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     D3D12DDI_HCOMMANDRECORDER_0040 Recorder{RecorderStorage.data()};
     Good &=
         Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Recorder) == S_OK;
+    Good &= Core.pfnCreateCommandRecorder(Device, &RecorderArgs, Recorder) ==
+            E_INVALIDARG;
     Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Recorder, Pool);
+    LastError = S_OK;
+    Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, Recorder, {&Other});
+    Good &= LastError == E_INVALIDARG;
     D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
     ListArgs.NodeMask = 1;
     ListArgs.QueueFlags = QueueArgs.QueueFlags;
@@ -1565,6 +1571,9 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
         Core.pfnCreateCommandList(Device, &ListArgs, List, {&Owner}) == S_OK;
     Good &= LastError == S_OK;
     D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+    Reset.hDrvCommandRecorder = {&Other};
+    Lists.pfnResetCommandList(List, &Reset);
+    Good &= LastError == E_INVALIDARG;
     Reset.hDrvCommandRecorder = Recorder;
     LastError = S_OK;
     Lists.pfnResetCommandList(List, &Reset);
@@ -2335,6 +2344,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     Good &= LastError == E_INVALIDARG;
     Core.pfnDestroyCommandList(Device, List);
     Core.pfnDestroyCommandRecorder(Device, Recorder);
+    LastError = S_OK;
+    Core.pfnDestroyCommandRecorder(Device, Recorder);
+    Good &= LastError == E_INVALIDARG && Owner.LiveCommandRecorders == 0;
+    LastError = S_OK;
+    Core.pfnResetCommandPool(Device, Pool);
+    Good &= LastError == E_INVALIDARG && Owner.LiveCommandPools == 0;
     Core.pfnDestroyCommandQueue(Device, Queue);
     Good &= LiveFences == 0 && FenceValues[1] == 3;
     Good &= Owner.LiveCommandQueues == 0 && Owner.LiveCommandRecorders == 0 &&
