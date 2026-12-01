@@ -697,6 +697,19 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
           LastError == E_INVALIDARG &&
           Core.pfnCreateRootSignature(Device, &Args, Root) == E_INVALIDARG &&
           std::memcmp(Data.data(), Guard.data(), Size) == 0;
+  Full.back().ShaderRegister = static_cast<UINT>(Full.size() - 1);
+  for (UINT I = 0; I < Full.size(); ++I)
+    Full[I].MipLODBias = static_cast<float>(I) / 128.0f;
+  LastError = S_OK;
+  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &Args) == Size &&
+          LastError == S_OK &&
+          Core.pfnCreateRootSignature(Device, &Args, Root) == E_OUTOFMEMORY &&
+          std::memcmp(Data.data(), Guard.data(), Size) == 0;
+  Full.back().MipLODBias = Full.front().MipLODBias;
+  Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+  Good &= Created == S_OK;
+  if (Created == S_OK)
+    Core.pfnDestroyRootSignature(Device, Root);
   return Good;
 }
 

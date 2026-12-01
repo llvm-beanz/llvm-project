@@ -20,6 +20,7 @@
 #endif
 
 #include <array>
+#include <cassert>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -29,6 +30,59 @@
 #include <tuple>
 #include <type_traits>
 #include <vector>
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+struct feme::probe::WarpStaticSamplerBudget {
+  struct Entry {
+    FeMeWarpSamplerBinding Sampler;
+    SIZE_T References = 0;
+  };
+  std::array<Entry, D3D12_MAX_LIVE_STATIC_SAMPLERS> Entries{};
+  UINT Live = 0;
+
+  static auto samplerKey(const FeMeWarpSamplerBinding &S) {
+    return std::tie(S.Filter, S.AddressU, S.AddressV, S.AddressW, S.MipLODBias,
+                    S.MaxAnisotropy, S.ComparisonFunc, S.BorderColor[0],
+                    S.BorderColor[1], S.BorderColor[2], S.BorderColor[3],
+                    S.MinLOD, S.MaxLOD);
+  }
+
+  HRESULT retain(const FeMeWarpSamplerBinding &Sampler) {
+    Entry *Free = nullptr;
+    for (auto &Slot : Entries) {
+      if (!Slot.References) {
+        if (!Free)
+          Free = &Slot;
+      } else if (samplerKey(Slot.Sampler) == samplerKey(Sampler)) {
+        if (Slot.References == std::numeric_limits<SIZE_T>::max())
+          return E_OUTOFMEMORY;
+        ++Slot.References;
+        return S_OK;
+      }
+    }
+    if (!Free)
+      return E_OUTOFMEMORY;
+    *Free = {Sampler, 1};
+    ++Live;
+    return S_OK;
+  }
+
+  void release(const FeMeWarpSamplerBinding &Sampler) {
+    for (auto &Slot : Entries)
+      if (Slot.References && samplerKey(Slot.Sampler) == samplerKey(Sampler)) {
+        if (!--Slot.References)
+          --Live;
+        return;
+      }
+    assert(false && "root static sampler was not retained");
+  }
+};
+
+void feme::probe::destroyWarpStaticSamplerBudget(
+    WarpStaticSamplerBudget *Budget) {
+  delete Budget;
+}
+#endif
 
 namespace {
 std::atomic<const char *> LastUnsupported{nullptr};
@@ -276,6 +330,33 @@ HRESULT staticSamplerState(const D3D12DDI_STATIC_SAMPLER &Desc,
   else if (Desc.BorderColor == D3D12DDI_STATIC_BORDER_COLOR_OPAQUE_BLACK)
     State.Sampler.BorderColor[3] = 1;
   return FeMeWarpValidSampler(State.Sampler) ? S_OK : E_INVALIDARG;
+}
+
+HRESULT retainStaticSamplers(
+    feme::probe::WarpDeviceState &Owner,
+    const FeMeWarpBindingStorage<StaticSamplerState> &Samplers) {
+  if (!Samplers.size())
+    return S_OK;
+  AcquireSRWLockExclusive(&Owner.StaticSamplerBudgetLock);
+  auto &Budget = Owner.StaticSamplerBudget;
+  if (!Budget)
+    Budget = new (std::nothrow) feme::probe::WarpStaticSamplerBudget;
+  HRESULT Result = Budget ? S_OK : E_OUTOFMEMORY;
+  UINT Count = 0;
+  while (SUCCEEDED(Result) && Count < Samplers.size()) {
+    Result = Budget->retain(Samplers[Count].Sampler);
+    if (SUCCEEDED(Result))
+      ++Count;
+  }
+  if (FAILED(Result))
+    while (Count)
+      Budget->release(Samplers[--Count].Sampler);
+  if (Budget && !Budget->Live) {
+    delete Budget;
+    Budget = nullptr;
+  }
+  ReleaseSRWLockExclusive(&Owner.StaticSamplerBudgetLock);
+  return Result;
 }
 #endif
 
@@ -656,6 +737,12 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   FeMeWarpBindingStorage<StaticSamplerState> Samplers;
   if (!Samplers.allocate(Args->pRootSignature_1_1->NumStaticSamplers))
     return E_OUTOFMEMORY;
+  for (UINT I = 0; I < Samplers.size(); ++I) {
+    Result = staticSamplerState(Args->pRootSignature_1_1->pStaticSamplers[I],
+                                Samplers[I]);
+    if (FAILED(Result))
+      return Result;
+  }
   UINT64 Generation = RootSignatureGeneration.load(std::memory_order_relaxed);
   do {
     if (Generation == std::numeric_limits<UINT64>::max()) {
@@ -664,6 +751,12 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
     }
   } while (!RootSignatureGeneration.compare_exchange_weak(
       Generation, Generation + 1, std::memory_order_relaxed));
+  Result = retainStaticSamplers(*Owner, Samplers);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP root static sampler budget: 0x%08lx\n",
+                 Result);
+    return Result;
+  }
 #endif
   auto *State = new (Root.pDrvPrivate)
       RootSignature{Owner, Args->pRootSignature_1_1->Flags};
@@ -703,14 +796,6 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   State->Serialized = std::move(Serialized);
   State->SerializedSize = SerializedSize;
   State->StaticSamplerCount = Args->pRootSignature_1_1->NumStaticSamplers;
-  for (UINT I = 0; I < State->StaticSamplerCount; ++I) {
-    Result = staticSamplerState(Args->pRootSignature_1_1->pStaticSamplers[I],
-                                State->StaticSamplers[I]);
-    if (FAILED(Result)) {
-      State->~RootSignature();
-      return Result;
-    }
-  }
 #endif
   ++Owner->LiveRootSignatures;
   return S_OK;
@@ -724,6 +809,18 @@ void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (State->StaticSamplerCount) {
+    AcquireSRWLockExclusive(&Owner->StaticSamplerBudgetLock);
+    for (UINT I = 0; I < State->StaticSamplerCount; ++I)
+      Owner->StaticSamplerBudget->release(State->StaticSamplers[I].Sampler);
+    if (!Owner->StaticSamplerBudget->Live) {
+      delete Owner->StaticSamplerBudget;
+      Owner->StaticSamplerBudget = nullptr;
+    }
+    ReleaseSRWLockExclusive(&Owner->StaticSamplerBudgetLock);
+  }
+#endif
   State->~RootSignature();
   --Owner->LiveRootSignatures;
 }

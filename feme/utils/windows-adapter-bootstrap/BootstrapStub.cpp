@@ -838,6 +838,10 @@ void destroyWarpDeviceContext(D3D12DDI_HDEVICE Device) {
   Probe.LiveHeapsAtDestroy = State->LiveHeaps.load();
   Probe.LiveResourcesAtDestroy = State->LiveResources.load();
   Probe.LiveFencesAtDestroy = State->LiveFences.load();
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  feme::probe::destroyWarpStaticSamplerBudget(State->StaticSamplerBudget);
+  State->StaticSamplerBudget = nullptr;
+#endif
 }
 #endif
 

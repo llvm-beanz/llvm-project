@@ -40,6 +40,11 @@ struct WarpCpuPageableRegistration {
   D3D12DDI_HANDLETYPE Type = D3D12DDI_HT_DESCRIPTOR_HEAP;
 };
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+struct WarpStaticSamplerBudget;
+void destroyWarpStaticSamplerBudget(WarpStaticSamplerBudget *Budget);
+#endif
+
 /// Runtime-owned private device storage and its retained KMD objects.
 struct WarpDeviceState {
   const D3DDDI_DEVICECALLBACKS *KTCallbacks = nullptr;
@@ -69,6 +74,10 @@ struct WarpDeviceState {
   SRWLOCK CpuPageableLock = SRWLOCK_INIT;
   WarpCpuPageableRegistration *CpuPageableList = nullptr;
   std::atomic<SIZE_T> LiveRootSignatures{0};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  SRWLOCK StaticSamplerBudgetLock = SRWLOCK_INIT;
+  WarpStaticSamplerBudget *StaticSamplerBudget = nullptr;
+#endif
   std::atomic<SIZE_T> LiveNullShaders{0};
   std::atomic<SIZE_T> LiveCompiledShaders{0};
   std::atomic<SIZE_T> LiveImmutableStates{0};
