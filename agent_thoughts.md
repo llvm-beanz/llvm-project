@@ -142169,3 +142169,20 @@ the Direct3D conformance dependencies or payload. `BindingTests` is an
 object library in that checkout and requires its test framework and
 generated shader targets. Obtain an authorized ARM64 conformance build
 or stage those dependencies before attempting the FeMe LUID-qualified run.
+
+## W2 linear sampler addressing
+
+`1412756d38b8` adds v139 coverage for linear wrap and mirror with
+negative and greater-than-one U coordinates, nonuniform sampler
+indices through 2047, two distinguishable FP32 texels, exact scalar
+weights and full guards. FeMe and stock WARP pass both unbounded root
+versions and finite static/static-while-set policies. All 188 promise
+tests and the 28-case final packaged W2 selection passed. The generated
+inventory still reports no complete product feature level.
+
+Public min/max filtering still needs an admission contract. Stock WARP
+passed the trial, but FeMe reported `DXGI_ERROR_INVALID_CALL` when
+creating the reduction samplers, without entering its sampler
+validation diagnostic. The runtime still negotiates an 11_0 floor;
+do not raise it just to make this probe pass without evidence for the
+rest of the higher feature level.
