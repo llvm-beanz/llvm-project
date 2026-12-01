@@ -566,6 +566,8 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
         UINT DataFlags = Flags & DataMask;
         if ((Flags & ~(DataMask | Volatile | KeepingBounds)) ||
             (DataFlags && (DataFlags & (DataFlags - 1))) ||
+            ((Flags & Volatile) &&
+             (Flags & D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_STATIC)) ||
             ((Flags & Volatile) && (Flags & KeepingBounds)) ||
             (Namespace == 4 && (Flags & (DataMask | KeepingBounds))))
           return E_INVALIDARG;

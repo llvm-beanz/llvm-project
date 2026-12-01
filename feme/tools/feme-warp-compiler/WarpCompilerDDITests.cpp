@@ -666,6 +666,85 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
           LastError == E_INVALIDARG;
   return Good;
 }
+
+bool testRootVolatility(D3D12DDI_HDEVICE Device,
+                        const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  D3D12DDI_DESCRIPTOR_RANGE_0013 Range{};
+  Range.NumDescriptors = 2;
+  D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
+  Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {1, &Range};
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  Desc.NumParameters = 1;
+  Desc.pRootParameters = &Parameter;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  Args.pRootSignature_1_1 = &Desc;
+  Args.NodeMask = 1;
+  SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+  if (!Size)
+    return false;
+  Storage Data(Size);
+  D3D12DDI_HROOTSIGNATURE Root{Data.data()};
+  auto Check = [&](bool Accept) {
+    std::memset(Data.data(), 0x5a, Size);
+    LastError = S_OK;
+    SIZE_T Required = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+    bool Good = Accept ? Required == Size && LastError == S_OK
+                       : !Required && LastError == E_INVALIDARG;
+    HRESULT Result = Core.pfnCreateRootSignature(Device, &Args, Root);
+    if (Accept) {
+      Good &= Result == S_OK;
+      if (Result == S_OK)
+        Core.pfnDestroyRootSignature(Device, Root);
+    } else {
+      Good &= Result == E_INVALIDARG;
+      for (SIZE_T I = 0; I < Size; ++I)
+        Good &= static_cast<const unsigned char *>(Data.data())[I] == 0x5a;
+    }
+    return Good;
+  };
+  constexpr UINT DataFlags[] = {
+      0, D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_VOLATILE,
+      D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_STATIC_WHILE_SET_AT_EXECUTE,
+      D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_STATIC};
+  constexpr UINT DescriptorFlags[] = {
+      0, D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE,
+      D3D12DDI_DESCRIPTOR_RANGE_FLAG_0052_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS};
+  bool Good = true;
+  for (auto Class :
+       {D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV, D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV,
+        D3D12DDI_DESCRIPTOR_RANGE_TYPE_CBV,
+        D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER}) {
+    Range.RangeType = Class;
+    for (UINT Data : DataFlags)
+      for (UINT Descriptors : DescriptorFlags) {
+        Range.Flags =
+            static_cast<D3D12DDI_DESCRIPTOR_RANGE_FLAGS>(Data | Descriptors);
+        bool Accept =
+            Class == D3D12DDI_DESCRIPTOR_RANGE_TYPE_SAMPLER
+                ? !Data &&
+                      Descriptors !=
+                          D3D12DDI_DESCRIPTOR_RANGE_FLAG_0052_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS
+                : !(Data == D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_STATIC &&
+                    Descriptors ==
+                        D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE);
+        Good &= Check(Accept);
+      }
+    for (
+        UINT Invalid :
+        {UINT(D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_VOLATILE |
+              D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DATA_STATIC),
+         UINT(
+             D3D12DDI_DESCRIPTOR_RANGE_FLAG_0013_DESCRIPTORS_VOLATILE |
+             D3D12DDI_DESCRIPTOR_RANGE_FLAG_0052_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS),
+         UINT(0x80000000)}) {
+      Range.Flags = static_cast<D3D12DDI_DESCRIPTOR_RANGE_FLAGS>(Invalid);
+      Good &= Check(false);
+    }
+  }
+  return Good;
+}
 } // namespace
 
 static bool testWideBindingCommands(
@@ -2828,6 +2907,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= Owner.LiveImmutableStates == 0;
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
   Good &= testStaticSamplers(Device, Core);
+  Good &= testRootVolatility(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);
   Good &= testQueueWorkerFailure(Device, Core, true, true);
