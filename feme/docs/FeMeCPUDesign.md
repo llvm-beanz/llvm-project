@@ -506,6 +506,12 @@ where it's discussed, and summarized here:
   Stores still receive the entry side-effect mask. This does not support a
   divergent branch into a non-returning arm or establish a Vulkan watchdog
   policy; cooperative execution can cancel supported infinite compute loops.
+- **Child-loop exits anticipate ancestor resource masking.** A pure arithmetic
+  child is not skipped when its bound will become per-lane after an ancestor
+  masks a resource/image load. Loops already using combined header/body-exit
+  lowering also include that predicted header condition in their masks.
+  Forward-relayed headers that name the same branch as the body exit remain
+  owned by that one exit handler, never rewritten twice.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::
