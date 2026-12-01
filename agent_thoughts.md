@@ -142633,3 +142633,14 @@ The full run is in `build-rel\w2-v163-check-feme.log`.
 Remaining public gaps include clean rejection for incompatible static
 samplers and shared textures, and pressure/priority evidence or an
 explicit residency admission constraint. The v163 fixes do not close W2.
+
+# W2 v163 full-suite follow-up
+
+The first v163 `check-feme` run passed 4,468 tests and failed four
+compiler tests. Their direct-DDI fixtures still expected queue-local
+errors. The updated fixtures check the reported and retained removal
+codes, including a completion callback that cannot overwrite a prior
+readiness failure. The original completion, execution-count, output
+and guard checks remain intact. All four failed lit tests passed after
+the update. The full rerun logs to
+`build-rel\w2-v163-fixtures-check-feme.log`.
