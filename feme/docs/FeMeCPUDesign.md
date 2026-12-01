@@ -923,7 +923,8 @@ the first two's own remaining narrowings):
   split but the entire workgroup fits in one wave, the wrapper keeps its CFG
   and lowers group-sync calls to in-place acquire-release fences with the
   original memory scope. Lockstep active lanes need no inter-wave rendezvous.
-  The restrictions below still apply to multi-wave groups.
+  Other unsupported nonlinear multi-wave shapes use the continuation fallback
+  described below; the restrictions below describe specialized splitting.
   A `..._with_group_sync` barrier
   inside the design's own worked example -- a uniform loop, keeping the
   iteration outside the region/wave loops -- is recognized by
@@ -981,13 +982,14 @@ the first two's own remaining narrowings):
   have introduced is already gone by this point
   (`feme::cpu::LinearizePass`), so this shape only needs to handle a
   barrier that survives inside genuinely uniform (e.g. group-id-derived)
-  branchy control flow. Two things about a branch remain out of scope: a
-  merge block with a phi (a value one arm computes differently from the
-  other) and a value live across a barrier *within* one arm (each arm is
+  branchy control flow. A merge block with a phi (a value one arm computes
+  differently from the other) uses the continuation fallback rather than
+  hoisting the branch. A value live across a barrier *within* one arm remains
+  out of scope for the specialized branch path (each arm is
   barrier-split independently, and `feme::cpu::EntryWrapperPass` allocates
   only one `barrier_spill` buffer per wrapper, which two independently
-  split arms cannot safely share) -- both are diagnosed rather than
-  mis-compiled. (Roadmap L45) These two narrowings apply only to a branch
+  split arms cannot safely share) and is still diagnosed. (Roadmap L45)
+  These narrowings apply only to a branch
   `matchBranchShape` chooses to *hoist* out of the region (its own
   condition cloned into the wrapper and run once for the whole group); a
   uniform branch that is instead *barrier-free in both arms*, entirely
@@ -2000,7 +2002,32 @@ wrapper retains the wave body's CFG and SSA values and emits in-place
 acquire-release fences instead of splitting it. Group memory retains
 `singlethread` scope; device/all memory retains system scope. This includes
 partial waves: inactive SIMD lanes are not workgroup invocations. Existing
-supported splitting paths and all multi-wave restrictions remain unchanged.
+supported splitting paths remain unchanged.
+
+Nonlinear multi-wave bodies that do not match the specialized splitting
+shapes use **barrier continuations**. Each wave has a context holding a resume
+point, cross-block SSA values, and fixed-size entry-block private allocations.
+The wrapper runs every wave until its next barrier or return, then starts
+another round only if a wave yielded. Resume dispatch skips initialization
+already performed in earlier rounds; completed waves remain completed.
+PHIs and cross-block registers are demoted using LLVM's reg2mem utilities
+before adding resume edges, preserving simultaneous recurrences. Private
+storage and every context-array element retain their required alignment;
+their lifetimes extend across re-entry rather than ending at a yield.
+Each yield retains the source barrier's acquire-release fence and scope,
+and the group-wide round boundary fences at the strongest required scope.
+Function memory/synchronization attributes account for the new context
+accesses and fences, and even a non-returning shader's continuation can yield.
+
+This fallback preserves the original wave-body control flow, including
+nested loops and branch merges, instead of trying to clone resource-dependent
+decisions into a scalar wrapper. It still assumes source-valid workgroup
+barrier convergence; it does not legalize divergent source barriers or
+provide concurrent progress for a barrier-free cross-wave spin wait.
+Dynamic or non-entry private allocations are diagnosed rather than
+recreated on resume. Existing specialized branch-arm spilling restrictions,
+the separate hull-stage multiphase barrier work, and device-loss/watchdog
+policy remain outstanding.
 
 Barrier raising preserves execution scope, memory scope, affected memory
 classes and ordering rather than collapsing every source operation into one
@@ -4731,13 +4758,13 @@ remaining steps here interleave with the ones still open in
    (`feme::cpu::matchBarrierCall`, BarrierCalls.h) cuts the wave body into
    one region per barrier, each wrapped in its own wave loop with a memory
    fence in between; a barrier with no group-sync requirement becomes an
-   in-place `fence` instead. See the Status section's Deviation note for
-   what narrowed (only a straight-line wave body is split -- a barrier
-   inside a surviving branch or a loop is diagnosed; no SSA value may be
-   live across a `..._with_group_sync` barrier, only groupshared/resource
-   memory may carry state across one; only a uniform groupshared access is
-   canonicalized, a divergent one is diagnosed; `Device` and `All` memory
-   scope are not distinguished).
+   in-place `fence` instead. Recognized uniform loops and branches retain
+   specialized splitting. Otherwise nonlinear single-wave bodies use
+   in-place fences, while multi-wave bodies use continuations with live
+   SSA values and fixed private storage retained in per-wave contexts.
+   See the Status section's Deviation note and Phase 6 for remaining
+   specialized branch-arm spilling and dynamic-private-storage limits.
+   `Device` and `All` retain the same system memory scope.
 10. **End-to-end HLSL test coverage** (done): real HLSL source, compiled to
    a DXIL `DXContainer` by Clang's own HLSL front end and DirectX backend,
    imported, raised, and JIT-dispatched by `feme-run` -- covering a loop, a

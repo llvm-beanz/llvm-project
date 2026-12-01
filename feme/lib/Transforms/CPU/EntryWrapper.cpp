@@ -72,8 +72,8 @@
 //    the usual per-wave `buildWaveLoop`, once per iteration (see "A barrier
 //    inside a uniform loop" in "Phase 6: Group Execution and Barriers").
 //    The loop's own induction variable(s) become a `loopvarN` parameter
-//    threaded through every body region. A loop shape other than this one
-//    remains diagnosed rather than mis-split.
+//    threaded through every body region. Other nonlinear shapes use
+//    per-wave continuations rather than cloning the recurrence.
 //
 // Roadmap step R24 closes milestone 9's remaining two narrowings:
 //
@@ -89,10 +89,8 @@
 //    (`splitArmAtBarriers`), with the wrapper's own real control flow
 //    choosing which arm's wave loops run. A merge block with a phi (a
 //    value one arm computes differently from the other, needed after the
-//    branch) remains diagnosed: threading it would mean spilling across a
-//    control-flow choice made once, scalar, in the wrapper, not just across
-//    a barrier within a single region, which this milestone's spilling
-//    does not yet support. A value live across a barrier *within* one arm
+//    branch) uses the continuation fallback instead of this hoisted-branch
+//    path. A value live across a barrier *within* one arm
 //    (not across the branch itself) is also still diagnosed, for the same
 //    reason `buildWaveLoop`'s simple argument-name dispatch narrowed
 //    milestone 9 in the first place: each arm would need its own spill
@@ -103,6 +101,13 @@
 //    placed after its own block's last phi rather than immediately after
 //    itself (a phi must stay grouped with any others at the top of a
 //    block).
+//
+// Nonlinear multi-wave bodies outside these recognized shapes use a
+// continuation: a per-wave context stores the resume point, cross-block
+// registers, and fixed private allocations. Every wave runs to its next
+// barrier or return before the wrapper starts another round. Single-wave
+// bodies need only in-place fences. The existing specialized paths remain
+// unchanged; continuation lowering rejects dynamic private allocations.
 //
 // The emitted `FemeDispatchArgs` field accesses assume an LLVM struct built
 // from exactly feme/include/feme/Target/CPU/RuntimeABI.h's field types, in
@@ -137,9 +142,12 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/ModRef.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
+#include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
 
 #include <array>
@@ -327,6 +335,7 @@ struct WrapperEnv {
   /// region writes and reads only its own slot (index `wave_index`), so
   /// this needs no synchronization beyond the barrier's own fence.
   Value *BarrierSpill;
+  Value *BarrierPending = nullptr;
 
   /// The `FemeMeshArgs`-only fields `feme::cpu::MeshOutputWrapperPass`
   /// (roadmap H6c-a-a) appends to a mesh entry's wave body before this
@@ -558,6 +567,7 @@ bool isKnownWaveBodyParameter(StringRef Name) {
       "wave_bound_ranges",
       "wave_bound_range_count",
       "barrier_spill",
+      "barrier_pending",
       "mesh_vertex_output_layout",
       "mesh_vertex_outputs",
       "mesh_primitive_output_layout",
@@ -673,6 +683,8 @@ BasicBlock *buildWaveLoop(Function &Wrapper, BasicBlock *Pred,
       CallArgs.push_back(Env.BoundRangeCount);
     else if (Arg.getName() == "barrier_spill")
       CallArgs.push_back(Env.BarrierSpill);
+    else if (Arg.getName() == "barrier_pending")
+      CallArgs.push_back(Env.BarrierPending);
     else if (Arg.getName() == "mesh_vertex_output_layout")
       CallArgs.push_back(Env.MeshVertexOutputLayout);
     else if (Arg.getName() == "mesh_vertex_outputs")
@@ -1251,6 +1263,145 @@ struct WavePersistentValue {
   ArrayRef<BasicBlock *> ExitOrder;
 };
 
+struct BarrierContinuationInfo {
+  bool Enabled = false;
+  Align Alignment{4};
+  BarrierMemoryScope MemoryScope = BarrierMemoryScope::Group;
+};
+
+/// Suspend a wave at each barrier and resume it on the next group-wide round.
+/// Cross-block registers and fixed private allocations live in a per-wave
+/// context, so re-entry does not recreate loop state or private pointers.
+bool lowerBarrierContinuations(Function *&WaveBody, StructType *&SpillTy,
+                               BarrierContinuationInfo &Info) {
+  for (Instruction &I : instructions(*WaveBody))
+    if (auto *AI = dyn_cast<AllocaInst>(&I);
+        AI && (!AI->isStaticAlloca() || AI->getAddressSpace() != 0)) {
+      WaveBody->getContext().emitError(
+          "feme-cpu-wrap-entry: nonlinear barrier continuation requires "
+          "fixed-size entry-block private allocations in address space zero");
+      return false;
+    }
+
+  LLVMContext &Ctx = WaveBody->getContext();
+  Type *PtrTy = PointerType::get(Ctx, 0);
+  WaveBody = appendTrailingParam(*WaveBody, PtrTy, "barrier_spill").first;
+  WaveBody = appendTrailingParam(*WaveBody, PtrTy, "barrier_pending").first;
+  WaveBody->removeFnAttr(Attribute::NoReturn);
+  WaveBody->removeFnAttr(Attribute::NoSync);
+  WaveBody->setMemoryEffects(WaveBody->getMemoryEffects() |
+                             MemoryEffects::argMemOnly());
+  Argument *SpillArg = WaveBody->getArg(WaveBody->arg_size() - 2);
+  Argument *PendingArg = WaveBody->getArg(WaveBody->arg_size() - 1);
+  Value *WaveIndex = getWaveBodyEnv(*WaveBody)->WaveIndex;
+
+  SmallVector<CallInst *, 8> Barriers;
+  for (Instruction &I : make_early_inc_range(instructions(*WaveBody))) {
+    if (auto *II = dyn_cast<IntrinsicInst>(&I);
+        II && II->isLifetimeStartOrEnd()) {
+      II->eraseFromParent();
+      continue;
+    }
+    if (auto *CI = dyn_cast<CallInst>(&I))
+      if (auto Matched = matchBarrierCall(*CI); Matched && Matched->GroupSync) {
+        Barriers.push_back(CI);
+        if (Matched->MemoryScope != BarrierMemoryScope::Group)
+          Info.MemoryScope = Matched->MemoryScope;
+      }
+  }
+  SmallVector<BasicBlock *, 8> Resumes;
+  for (CallInst *Barrier : Barriers)
+    Resumes.push_back(SplitBlock(Barrier->getParent(), Barrier->getNextNode(),
+                                 static_cast<DominatorTree *>(nullptr)));
+
+  // Match reg2mem's two-stage demotion, including PHI users on same-block
+  // backedges: simultaneous recurrences must read the old values first.
+  SplitAllCriticalEdges(*WaveBody);
+  SmallVector<Instruction *, 32> Escaping;
+  for (Instruction &I : instructions(*WaveBody)) {
+    if (isa<AllocaInst>(I) || I.getType()->isVoidTy())
+      continue;
+    if (any_of(I.users(), [&](User *U) {
+          auto *UI = cast<Instruction>(U);
+          return UI->getParent() != I.getParent() || isa<PHINode>(UI);
+        }))
+      Escaping.push_back(&I);
+  }
+  for (Instruction *I : Escaping)
+    DemoteRegToStack(*I);
+  SmallVector<PHINode *, 16> Phis;
+  for (BasicBlock &BB : *WaveBody)
+    for (PHINode &Phi : BB.phis())
+      Phis.push_back(&Phi);
+  for (PHINode *Phi : Phis)
+    DemotePHIToStack(Phi);
+
+  const DataLayout &DL = WaveBody->getDataLayout();
+  SmallVector<AllocaInst *, 32> Allocas;
+  SmallVector<unsigned, 32> Fields;
+  SmallVector<Type *, 32> Types{Type::getInt32Ty(Ctx)};
+  uint64_t Offset = DL.getTypeAllocSize(Types.front()).getFixedValue();
+  auto padTo = [&](uint64_t Aligned) {
+    if (Aligned != Offset)
+      Types.push_back(ArrayType::get(Type::getInt8Ty(Ctx), Aligned - Offset));
+    Offset = Aligned;
+  };
+  for (Instruction &I : instructions(*WaveBody))
+    if (auto *AI = dyn_cast<AllocaInst>(&I)) {
+      Align Alignment =
+          std::max(AI->getAlign(), DL.getABITypeAlign(AI->getAllocatedType()));
+      Info.Alignment = std::max(Info.Alignment, Alignment);
+      padTo(alignTo(Offset, Alignment.value()));
+      Allocas.push_back(AI);
+      Fields.push_back(Types.size());
+      Type *Storage =
+          ArrayType::get(AI->getAllocatedType(),
+                         cast<ConstantInt>(AI->getArraySize())->getZExtValue());
+      Types.push_back(Storage);
+      Offset += DL.getTypeAllocSize(Storage).getFixedValue();
+    }
+  // Both the allocation and every array element must honor over-alignment.
+  padTo(alignTo(Offset, Info.Alignment.value()));
+  SpillTy = StructType::create(Ctx, Types,
+                               (WaveBody->getName() + ".continuation").str());
+
+  BasicBlock *Start = &WaveBody->getEntryBlock();
+  BasicBlock *Dispatch =
+      BasicBlock::Create(Ctx, "barrier.dispatch", WaveBody, Start);
+  BasicBlock *Done = BasicBlock::Create(Ctx, "barrier.done", WaveBody);
+  IRBuilder<> Entry(Dispatch);
+  Value *Slot =
+      Entry.CreateGEP(SpillTy, SpillArg, WaveIndex, "barrier.context");
+  Value *PC = Entry.CreateStructGEP(SpillTy, Slot, 0, "barrier.pc");
+  for (auto [AI, Field] : zip(Allocas, Fields)) {
+    AI->replaceAllUsesWith(Entry.CreateStructGEP(SpillTy, Slot, Field));
+    AI->eraseFromParent();
+  }
+  SmallVector<ReturnInst *, 4> Returns;
+  for (Instruction &I : instructions(*WaveBody))
+    if (auto *Ret = dyn_cast<ReturnInst>(&I))
+      Returns.push_back(Ret);
+  for (ReturnInst *Ret : Returns)
+    IRBuilder<>(Ret).CreateStore(Entry.getInt32(-1), PC);
+  IRBuilder<>(Done).CreateRetVoid();
+  SwitchInst *Resume = Entry.CreateSwitch(
+      Entry.CreateLoad(Entry.getInt32Ty(), PC), Done, Resumes.size() + 1);
+  Resume->addCase(Entry.getInt32(0), Start);
+  for (auto [Index, Barrier] : enumerate(Barriers)) {
+    Resume->addCase(Entry.getInt32(Index + 1), Resumes[Index]);
+    IRBuilder<> Yield(Barrier);
+    Yield.CreateFence(AtomicOrdering::AcquireRelease,
+                      syncScopeFor(matchBarrierCall(*Barrier)->MemoryScope));
+    Yield.CreateStore(Yield.getInt32(Index + 1), PC);
+    Yield.CreateStore(Yield.getTrue(), PendingArg);
+    Barrier->getParent()->getTerminator()->eraseFromParent();
+    Yield.CreateRetVoid();
+    Barrier->eraseFromParent();
+  }
+  Info.Enabled = true;
+  return true;
+}
+
 /// Spills every SSA value in \p Order that is live across one of
 /// \p Barriers (defined before it, used strictly after -- see "Values
 /// live across a barrier" in the file comment above) into a per-wave
@@ -1474,7 +1625,8 @@ bool spillValuesLiveAcrossBarriers(
 std::optional<SmallVector<Function *, 4>>
 splitAtGroupSyncBarriers(Function *&WaveBody,
                          SmallVectorImpl<RegionBoundary> &Boundaries,
-                         StructType *&SpillTyOut, bool SingleWave) {
+                         StructType *&SpillTyOut, bool SingleWave,
+                         BarrierContinuationInfo &Continuation) {
   // Roadmap L229: SIMDizePass's own if-conversion (predicating an
   // `if`-statement into straight-line masked code rather than a real
   // branch) can leave genuinely unreachable blocks behind (e.g. a stale
@@ -1492,13 +1644,9 @@ splitAtGroupSyncBarriers(Function *&WaveBody,
       SpillTyOut = nullptr;
       return SmallVector<Function *, 4>{WaveBody};
     }
-    WaveBody->getContext().emitError(
-        "feme-cpu-wrap-entry: function '" + WaveBody->getName() +
-        "' has a barrier inside non-linear control flow (a surviving "
-        "branch not part of a supported loop); region splitting only "
-        "supports a straight-line wave body or a single uniform loop "
-        "(roadmap milestone 9 deviation)");
-    return std::nullopt;
+    if (!lowerBarrierContinuations(WaveBody, SpillTyOut, Continuation))
+      return std::nullopt;
+    return SmallVector<Function *, 4>{WaveBody};
   }
 
   SmallVector<CallInst *, 4> Barriers;
@@ -3375,6 +3523,7 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
   SmallVector<RegionBoundary, 4> Boundaries;
   SmallVector<Function *, 4> Regions;
   StructType *SpillTy = nullptr;
+  BarrierContinuationInfo Continuation;
   bool HasGroupSyncBarrier =
       any_of(instructions(*WaveBody), [](Instruction &I) {
         auto *CI = dyn_cast<CallInst>(&I);
@@ -3392,9 +3541,9 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
       return buildWrapperForBranch(*WaveBody, *Shape, WaveSize, GroupSizeTotal,
                                    WavesPerGroup, ExecutionContinue);
     }
-    std::optional<SmallVector<Function *, 4>> Split =
-        splitAtGroupSyncBarriers(WaveBody, Boundaries, SpillTy,
-                                 /*SingleWave=*/WavesPerGroup == 1);
+    std::optional<SmallVector<Function *, 4>> Split = splitAtGroupSyncBarriers(
+        WaveBody, Boundaries, SpillTy,
+        /*SingleWave=*/WavesPerGroup == 1, Continuation);
     if (!Split)
       return nullptr;
     Regions = std::move(*Split);
@@ -3424,6 +3573,21 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
                       IsMesh, IsTask, ExecutionContinue);
 
   BasicBlock *Pred = EntryBB;
+  BasicBlock *Phase = nullptr;
+  if (Continuation.Enabled) {
+    cast<AllocaInst>(WEnv.BarrierSpill)->setAlignment(Continuation.Alignment);
+    Entry.CreateMemSet(
+        WEnv.BarrierSpill, Entry.getInt8(0),
+        M.getDataLayout().getTypeAllocSize(SpillTy).getFixedValue() *
+            WavesPerGroup,
+        Continuation.Alignment);
+    WEnv.BarrierPending =
+        Entry.CreateAlloca(Entry.getInt1Ty(), nullptr, "barrier.pending");
+    Phase = BasicBlock::Create(Ctx, "barrier.phase", Wrapper);
+    Entry.CreateBr(Phase);
+    IRBuilder<>(Phase).CreateStore(Entry.getFalse(), WEnv.BarrierPending);
+    Pred = Phase;
+  }
   for (unsigned R = 0, E = Regions.size(); R != E; ++R) {
     // See BodyRegions' loop above for why this must be a `std::string`
     // rendered eagerly via `.str()`, not a stored `Twine`.
@@ -3437,6 +3601,16 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
                               syncScopeFor(Boundaries[R].MemoryScope));
     }
     Pred = ExitBB;
+  }
+  if (Phase) {
+    BasicBlock *Done = BasicBlock::Create(Ctx, "barrier.complete", Wrapper);
+    IRBuilder<> EndPhase(Pred);
+    EndPhase.CreateFence(AtomicOrdering::AcquireRelease,
+                         syncScopeFor(Continuation.MemoryScope));
+    EndPhase.CreateCondBr(
+        EndPhase.CreateLoad(EndPhase.getInt1Ty(), WEnv.BarrierPending), Phase,
+        Done);
+    Pred = Done;
   }
   IRBuilder<>(Pred).CreateRetVoid();
 

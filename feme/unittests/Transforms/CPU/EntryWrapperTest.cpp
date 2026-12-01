@@ -11,15 +11,17 @@
 #include "feme/Transforms/CPU/SIMDize.h"
 #include "feme/Transforms/CPU/WaveLowering.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
-#include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/ModRef.h"
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
 
@@ -310,12 +312,8 @@ TEST(EntryWrapperTest, SplitsBarrierInsideUniformBranch) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
-// Roadmap step R24's remaining narrowing: a merge block with a phi (a
-// value one arm of the branch computes differently from the other) is
-// still diagnosed for multi-wave groups -- threading it would mean spilling
-// across the wrapper's own scalar branch choice, which this milestone's
-// spilling does not support.
-TEST(EntryWrapperTest, BranchMergePhiIsDiagnosed) {
+// A branch merge value survives re-entry through the per-wave context.
+TEST(EntryWrapperTest, BranchMergePhiUsesBarrierContinuation) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main() #0 {
@@ -344,7 +342,10 @@ TEST(EntryWrapperTest, BranchMergePhiIsDiagnosed) {
   WaveLoweringPass().run(*M, MAM);
   EntryWrapperPass().run(*M, MAM);
 
-  EXPECT_FALSE(M->getFunction("feme_cpu_entry_main"));
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_EQ(M->getFunction("main")->getEntryBlock().getName(),
+            "barrier.dispatch");
+  EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
 // Roadmap H155 (feme/docs/Roadmap.md, real-world case
@@ -583,16 +584,8 @@ TEST(EntryWrapperTest, SplitsSafeDiamondWithOutOfOrderTrueArmBeforeBarrier) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
-// Roadmap L45: a genuinely unsafe diamond -- one whose arm itself
-// contains a `..._with_group_sync` barrier, *and* whose merge block has a
-// phi -- is still diagnosed for multi-wave groups: `matchBranchShape`
-// declines it (a merge phi needs threading a value across the scalar branch
-// choice, see `BranchMergePhiIsDiagnosed` above), and `isLinearChain`'s own new
-// "safe diamond" case declines it too, since the arm containing the
-// barrier is not itself barrier-free (`walkBarrierFreeArm`) -- so this
-// case correctly falls through to the pre-existing diagnostic rather
-// than being (unsoundly) accepted as if it were the safe shape above.
-TEST(EntryWrapperTest, BarrierInsideDiamondArmWithMergePhiStillDiagnosed) {
+// A barrier-containing arm is suspended, not outlined as a barrier-free arm.
+TEST(EntryWrapperTest, BarrierInsideDiamondArmWithMergePhiUsesContinuation) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main() #0 {
@@ -622,7 +615,10 @@ TEST(EntryWrapperTest, BarrierInsideDiamondArmWithMergePhiStillDiagnosed) {
   WaveLoweringPass().run(*M, MAM);
   EntryWrapperPass().run(*M, MAM);
 
-  EXPECT_FALSE(M->getFunction("feme_cpu_entry_main"));
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_EQ(M->getFunction("main")->getEntryBlock().getName(),
+            "barrier.dispatch");
+  EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
 // Roadmap step R5 (feme/docs/Roadmap.md): a divergent (per-lane) value
@@ -1202,12 +1198,8 @@ TEST(EntryWrapperTest, SplitsLoopWithBarrierFreeBranchNestBeforeIt) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
-// Roadmap H163 (feme/docs/Roadmap.md): the same nest, but with a
-// group-sync barrier inside one of its arms. The region would then have
-// to be split across two region functions along a path that does not
-// exist in every execution, which is not a shape this milestone
-// supports for multi-wave groups, so the loop match must decline.
-TEST(EntryWrapperTest, LoopWithBarrierInBranchNestBeforeItIsDiagnosed) {
+// Continuations retain conditional prefix barriers before a barrier loop.
+TEST(EntryWrapperTest, LoopWithBarrierInBranchNestBeforeItUsesContinuation) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main() #0 {
@@ -1242,7 +1234,9 @@ TEST(EntryWrapperTest, LoopWithBarrierInBranchNestBeforeItIsDiagnosed) {
   WaveLoweringPass().run(*M, MAM);
   EntryWrapperPass().run(*M, MAM);
 
-  EXPECT_FALSE(M->getFunction("feme_cpu_entry_main"));
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_EQ(M->getFunction("main")->getEntryBlock().getName(),
+            "barrier.dispatch");
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
@@ -1413,14 +1407,10 @@ TEST(EntryWrapperTest, SplitsFlowMergeLoopWithLateWavePersistentUse) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
-// Roadmap H163 (feme/docs/Roadmap.md): the same late use, but with a
-// group-sync barrier between the recurrence and the use. In multi-wave groups,
-// the two land in *different* region functions, so the later one's region-top
-// reload would observe the value already stored back -- the next
-// iteration's. That shape must still be declined rather than
-// miscompiled.
+// The old recurrence value must survive a barrier after its next value is
+// computed; they occupy separate fields in the continuation context.
 TEST(EntryWrapperTest,
-     FlowMergeLoopWithWavePersistentUseAcrossBarrierIsDiagnosed) {
+     FlowMergeLoopWithWavePersistentUseAcrossBarrierUsesContinuation) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main() #0 {
@@ -1453,7 +1443,9 @@ TEST(EntryWrapperTest,
   WaveLoweringPass().run(*M, MAM);
   EntryWrapperPass().run(*M, MAM);
 
-  EXPECT_FALSE(M->getFunction("feme_cpu_entry_main"));
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_EQ(M->getFunction("main")->getEntryBlock().getName(),
+            "barrier.dispatch");
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
@@ -1976,14 +1968,9 @@ TEST(EntryWrapperTest, SplitsShortCircuitChainWithMergePhiBeforeBarrier) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
-// Roadmap L205: a barrier inside one of the chain's own middle links (not
-// just at the shared merge block) is not this shape's barrier-free
-// region at all -- `matchShortCircuitChain` must decline it (the same as
-// `matchSafeDiamond` already declines a barrier inside one of its own
-// arms), leaving the multi-wave diagnostic in place rather than
-// mis-outlining a region split that does not exist on every execution
-// path.
-TEST(EntryWrapperTest, BarrierInsideShortCircuitChainLinkStillDiagnosed) {
+// Short-circuit links containing barriers use continuations, not safe
+// outlining.
+TEST(EntryWrapperTest, BarrierInsideShortCircuitChainLinkUsesContinuation) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main() #0 {
@@ -2021,6 +2008,87 @@ TEST(EntryWrapperTest, BarrierInsideShortCircuitChainLinkStillDiagnosed) {
       },
       &SawError);
 
+  EntryWrapperPass().run(*M, MAM);
+  EXPECT_FALSE(SawError);
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_EQ(M->getFunction("main")->getEntryBlock().getName(),
+            "barrier.dispatch");
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+}
+
+TEST(EntryWrapperTest, NonReturningBarrierContinuationKeepsFenceScopes) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main() #0 {
+    entry:
+      br label %loop
+    loop:
+      call void @llvm.dx.group.memory.barrier.with.group.sync()
+      call void @llvm.dx.device.memory.barrier.with.group.sync()
+      call void @llvm.dx.all.memory.barrier.with.group.sync()
+      br label %loop
+    }
+    declare void @llvm.dx.group.memory.barrier.with.group.sync()
+    declare void @llvm.dx.device.memory.barrier.with.group.sync()
+    declare void @llvm.dx.all.memory.barrier.with.group.sync()
+    attributes #0 = { noreturn nosync memory(none) "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  ModuleAnalysisManager MAM;
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  EntryWrapperPass().run(*M, MAM);
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  Function *Body = M->getFunction("main");
+  ASSERT_TRUE(Body);
+  EXPECT_FALSE(Body->hasFnAttribute(Attribute::NoReturn));
+  EXPECT_FALSE(Body->hasFnAttribute(Attribute::NoSync));
+  EXPECT_EQ(Body->getMemoryEffects().getModRef(IRMemLocation::ArgMem),
+            ModRefInfo::ModRef);
+  SmallVector<SyncScope::ID, 3> Scopes;
+  for (Instruction &I : instructions(Body))
+    if (auto *Fence = dyn_cast<FenceInst>(&I)) {
+      EXPECT_EQ(Fence->getOrdering(), AtomicOrdering::AcquireRelease);
+      Scopes.push_back(Fence->getSyncScopeID());
+    }
+  EXPECT_EQ(ArrayRef(Scopes),
+            ArrayRef<SyncScope::ID>({SyncScope::SingleThread, SyncScope::System,
+                                     SyncScope::System}));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+}
+
+TEST(EntryWrapperTest, BarrierContinuationDiagnosesDynamicPrivateAllocation) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main() #0 {
+    entry:
+      br label %loop
+    loop:
+      call void @llvm.dx.group.memory.barrier.with.group.sync()
+      br label %loop
+    }
+    declare void @llvm.dx.group.memory.barrier.with.group.sync()
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  ModuleAnalysisManager MAM;
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  Function *Body = M->getFunction("main");
+  ASSERT_TRUE(Body);
+  auto Env = getWaveBodyEnv(*Body);
+  ASSERT_TRUE(Env);
+  IRBuilder<> Builder(&*Body->getEntryBlock().getFirstInsertionPt());
+  Value *Count = Builder.CreateAdd(Env->WaveIndex, Builder.getInt32(1));
+  Value *Storage = Builder.CreateAlloca(Builder.getInt32Ty(), Count);
+  Builder.CreateStore(Builder.getInt32(42), Storage);
+  bool SawError = false;
+  M->getContext().setDiagnosticHandlerCallBack(
+      [](const DiagnosticInfo *DI, void *Handle) {
+        if (DI->getSeverity() == DS_Error)
+          *static_cast<bool *>(Handle) = true;
+      },
+      &SawError);
   EntryWrapperPass().run(*M, MAM);
   EXPECT_TRUE(SawError);
   EXPECT_FALSE(M->getFunction("feme_cpu_entry_main"));

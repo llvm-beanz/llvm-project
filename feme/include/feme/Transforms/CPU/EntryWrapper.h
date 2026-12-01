@@ -22,7 +22,9 @@
 // narrowings -- a value live across a barrier is spilled rather than
 // diagnosed, and a barrier inside a uniform loop (not just a straight-line
 // wave body) is split -- see EntryWrapper.cpp's file comment for the
-// current scope and what remains diagnosed (a barrier inside a branch).
+// current scope. Nonlinear multi-wave bodies outside the specialized shapes
+// use per-wave barrier continuations; fixed private storage and live values
+// survive re-entry. Dynamic private allocations remain diagnosed.
 //
 //===----------------------------------------------------------------------===//
 
