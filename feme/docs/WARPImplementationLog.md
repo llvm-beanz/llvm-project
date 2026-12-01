@@ -734,6 +734,20 @@ compiler bridge 21/artifact 20, WARP KMD, advertised binding tier 1 and
 product feature level null are unchanged. Other dimensions, formats and
 sampling modes still keep W2(c) open.
 
+#### Owned static mirrored sampler addressing
+
+The same original-DXIL sRGB 2D-array fixture now also uses two scalar static
+root samplers instead of a shader-visible sampler heap. The immutable point
+MIRROR and linear MIRROR_ONCE definitions retain the same independent
+out-of-range texel and sRGB decode oracles as the dynamic controls.
+Owned/reference ordered/unordered execution passes all four new gates,
+including selected live image views, null replacement, complete guards,
+replay and held root/list teardown. The prior four dynamic mirrored gates
+and four static-sRGB controls also pass. Inventory v108 adds the new required
+gates without changing bridge 21/artifact 20, WARP KMD, advertised binding
+tier 1 or product feature level null. Other dimensions, formats and sampling
+combinations remain W2(c) work.
+
 #### Shared descriptor-backed CBV prerequisite
 
 The shared CPU compiler now lowers finite byte-array-backed CBVs independently
