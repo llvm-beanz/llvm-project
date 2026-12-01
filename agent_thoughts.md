@@ -142257,3 +142257,19 @@ removed the device. Stock WARP accepted an ordinary shader paired
 with a comparison static sampler, but FeMe's validation removed the
 device. Moving that validation into the creation DDI also removed it.
 Neither path supports a clean-refusal claim.
+
+## W2 command-object lifecycle validation
+
+`441c49e4447c` adds live command-pool and recorder lookups and serializes
+pool epochs with list reset, close and submission snapshots. Three focused
+compiler/DDI fixtures and 261 packaged stock-runtime regression cases
+passed. This does not change public feature admission.
+
+The assertions-enabled `check-feme` run lost a lit worker with two jobs.
+It passed with `LIT_OPTS='-j 1 --timeout=900'` and no concurrent test
+run: 4,472 passed, 15 skipped, and 10 unsupported.
+
+Keep W2 open. Finish the recording and queue handle audit, and establish
+shared-resource import or clean public refusal. The ARM64 Direct3D
+conformance binaries and generated test data must be staged, then run
+against a device verified to be backed by FeMe.
