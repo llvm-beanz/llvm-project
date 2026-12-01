@@ -1007,6 +1007,9 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   const DXGI_FORMAT PlaneView[] = {
       Wide ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM,
       Wide ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM};
+  const DXGI_FORMAT IntegerPlaneView[] = {
+      Wide ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R8_UINT,
+      Wide ? DXGI_FORMAT_R16G16_UINT : DXGI_FORMAT_R8G8_UINT};
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   Desc.Width = 8;
@@ -1140,12 +1143,16 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
 #endif
 #ifdef PLANAR_ARRAY
     Texture2DArray<float> Luma : register(t0);
+    Texture2DArray<uint> IntegerLuma : register(t2);
 #ifndef LUMA_ONLY
     Texture2DArray<float2> Chroma : register(t1);
+    Texture2DArray<uint2> IntegerChroma : register(t3);
 #endif
 #else
     Texture2D<float> Luma : register(t0);
     Texture2D<float2> Chroma : register(t1);
+    Texture2D<uint> IntegerLuma : register(t2);
+    Texture2D<uint2> IntegerChroma : register(t3);
 #endif
     RWByteAddressBuffer Output : register(u0);
     [numthreads(1,1,1)]
@@ -1155,6 +1162,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       Luma.GetDimensions(yw, yh, yl);
       uint y = UNPACK(uint, Luma.Load(int4(5, 3, 0, 0)));
       Output.Store4(0, uint4(yw, yh, yl, y));
+      Output.Store(16, IntegerLuma.Load(int4(5, 3, 0, 0)));
 #else
       uint yw, yh, cw, ch;
 #ifdef PLANAR_ARRAY
@@ -1166,19 +1174,26 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       uint outside = UNPACK(uint, Chroma.Load(int4(4, 1, 1, 0)).x);
       Output.Store2(32, uint2(yl, cl));
       Output.Store2(40, UNPACK(uint2, Chroma.Load(int4(0, 0, 1, 0))));
+      Output.Store4(48, uint4(IntegerLuma.Load(int4(5, 3, 0, 0)),
+                             IntegerChroma.Load(int4(2, 1, 1, 0)),
+                             IntegerChroma.Load(int4(4, 1, 1, 0)).x));
+      Output.Store2(64, IntegerChroma.Load(int4(0, 0, 1, 0)));
 #else
       Luma.GetDimensions(yw, yh);
       Chroma.GetDimensions(cw, ch);
       uint y = UNPACK(uint, Luma.Load(int3(5, 3, 0)));
       uint2 uv = UNPACK(uint2, Chroma.Load(int3(2, 1, 0)));
       uint outside = UNPACK(uint, Chroma.Load(int3(4, 1, 0)).x);
+      Output.Store4(32, uint4(IntegerLuma.Load(int3(5, 3, 0)),
+                             IntegerChroma.Load(int3(2, 1, 0)),
+                             IntegerChroma.Load(int3(4, 1, 0)).x));
 #endif
       Output.Store4(0, uint4(yw, yh, cw, ch));
       Output.Store4(16, uint4(y, uv, outside));
 #endif
     }
   )";
-  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 0, 0, 0};
   D3D12_ROOT_PARAMETER Parameters[2]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
   Parameters[0].DescriptorTable = {1, &Range};
@@ -1202,7 +1217,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   ComPtr<ID3D12DescriptorHeap> Views;
   D3D12_DESCRIPTOR_HEAP_DESC ViewHeap{};
   ViewHeap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-  ViewHeap.NumDescriptors = 2;
+  ViewHeap.NumDescriptors = 8;
   ViewHeap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   Result = Device->CreateDescriptorHeap(&ViewHeap, IID_PPV_ARGS(&Views));
   if (FAILED(Result))
@@ -1228,6 +1243,19 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     }
     Device->CreateShaderResourceView(Texture.Get(), &View,
                                      {CPU.ptr + Plane * Stride});
+    View.Format = IntegerPlaneView[Plane];
+    Device->CreateShaderResourceView(Texture.Get(), &View,
+                                     {CPU.ptr + (Plane + 2) * Stride});
+    // Null descriptors use standalone typed formats, not a planar resource.
+    if (PlacedArray)
+      View.Texture2DArray.PlaneSlice = 0;
+    else
+      View.Texture2D.PlaneSlice = 0;
+    Device->CreateShaderResourceView(nullptr, &View,
+                                     {CPU.ptr + (Plane + 6) * Stride});
+    View.Format = PlaneView[Plane];
+    Device->CreateShaderResourceView(nullptr, &View,
+                                     {CPU.ptr + (Plane + 4) * Stride});
   }
   Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
@@ -1334,9 +1362,14 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   List->SetDescriptorHeaps(1, Heaps);
   List->SetPipelineState(Pipeline.Get());
   List->SetComputeRootSignature(Root.Get());
-  List->SetComputeRootDescriptorTable(
-      0, Views->GetGPUDescriptorHandleForHeapStart());
+  auto GPU = Views->GetGPUDescriptorHandleForHeapStart();
+  List->SetComputeRootDescriptorTable(0, GPU);
   List->SetComputeRootUnorderedAccessView(1, Output->GetGPUVirtualAddress());
+  List->Dispatch(1, 1, 1);
+  constexpr UINT NullOffset = 128;
+  List->SetComputeRootDescriptorTable(0, {GPU.ptr + 4 * Stride});
+  List->SetComputeRootUnorderedAccessView(1, Output->GetGPUVirtualAddress() +
+                                                 NullOffset);
   List->Dispatch(1, 1, 1);
   D3D12_RESOURCE_BARRIER Barrier{};
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1344,9 +1377,13 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_COPY_SOURCE};
   List->ResourceBarrier(1, &Barrier);
-  const UINT OutputBytes = LumaOnly ? 16 : PlacedArray ? 48 : 32;
+  const UINT NormalizedBytes = LumaOnly ? 16 : PlacedArray ? 48 : 32;
+  const UINT IntegerBytes = LumaOnly ? 4 : PlacedArray ? 24 : 16;
   List->CopyBufferRegion(Readback.Get(), OutputOffset, Output.Get(), 0,
-                         OutputBytes);
+                         NormalizedBytes + IntegerBytes);
+  List->CopyBufferRegion(Readback.Get(), OutputOffset + NullOffset,
+                         Output.Get(), NullOffset,
+                         NormalizedBytes + IntegerBytes);
   Result = List->Close();
   if (FAILED(Result))
     return report("Close planar copy list", Result);
@@ -1400,7 +1437,13 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                           Sample(139)};
   const UINT Luma[] = {8, 6, 2, Sample(79)};
   std::memcpy(Expected.data() + OutputOffset, LumaOnly ? Luma : Sampled,
-              OutputBytes);
+              NormalizedBytes);
+  const UINT IntegerValues[] = {Sampled[4], Sampled[5],  Sampled[6],
+                                Sampled[7], Sampled[10], Sampled[11]};
+  std::memcpy(Expected.data() + OutputOffset + NormalizedBytes, IntegerValues,
+              IntegerBytes);
+  std::memset(Expected.data() + OutputOffset + NullOffset, 0,
+              NormalizedBytes + IntegerBytes);
   Result = Readback->Map(0, &Full, &Memory);
   if (FAILED(Result))
     return report("Map planar readback", Result);
@@ -9966,7 +10009,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : TimestampQueries || ImmediateWrites ||
                                  AtomicCopies || ExplicitRemoval || SharedBuffer
                              ? 0u
-                         : Planar         ? 1u
+                         : Planar         ? 2u
                          : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
                          : Predication    ? 11u
                          : Indirect       ? 10u
@@ -9997,7 +10040,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : CounterDelta            ? 10u
                : Indirect || Predication ? 7u
                : BufferCommands          ? 4u
-               : Planar                  ? (PlacedPlanar ? 14u : 5u)
+               : Planar                  ? (PlacedPlanar ? 15u : 6u)
                : CrossQueuePlacedBuffers ? 4u
                : PlacedBuffers || Footprints || SharedBuffer ? 2u
                                                              : 0u);

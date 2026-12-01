@@ -335,7 +335,9 @@ Unbounded Texture1DArray SRVs now pass selected-slice sample/load,
 view-relative bounds, nulls and heap rebinding on both routes.
 Placed NV12, P010 and P016 arrays also pass copy-queue promotion and
 decay with a GPU fence handoff to direct-queue readback and sampling.
-The generated v141 inventory
+The same planar cases now verify exact UINT reads alongside UNORM
+and rebind to typed null views.
+The generated v142 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

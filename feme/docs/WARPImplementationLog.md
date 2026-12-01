@@ -1058,6 +1058,15 @@ and implicit COPY_SOURCE promotion before transitioning for shader reads.
 Both routes verify every plane, layer and padding byte plus array luma;
 the owned route also verifies array chroma against the scalar oracle.
 
+Inventory v142 checks UINT plane views alongside UNORM in the same
+dispatch. Exact loads preserve NV12 bytes and full P010/P016 words.
+The owned route also checks the boxed chroma replacement and an
+out-of-bounds chroma load for placed arrays. Stock WARP continues to
+act as a luma-only shader oracle for arrays. A second dispatch binds
+standalone typed null SRVs and checks zero dimensions and loads at a
+separate guarded offset. Both runtimes reject a nonzero plane slice
+for a resource-less descriptor; the null control uses plane zero.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
