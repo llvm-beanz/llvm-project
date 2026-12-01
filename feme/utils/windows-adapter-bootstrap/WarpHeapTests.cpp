@@ -403,6 +403,26 @@ bool lifecycle() {
                      Allocation.ResourceDataAlignment == 65536 &&
                      Allocation.Layout == D3D12DDI_TL_ROW_MAJOR,
                  "buffer allocation size and alignment");
+  D3D12DDI_HANDLE_AND_TYPE HeapObject{};
+  HeapObject.Type = D3D12DDI_HT_HEAP;
+  HeapObject.Handle = F.Heap.pDrvPrivate;
+  UINT VAInfos = 0, KMTInfos = 0;
+  F.Table.pfnGetDebugAllocationInfo(F.Device, HeapObject, &VAInfos, nullptr,
+                                    &KMTInfos, nullptr);
+  Valid &= check(!VAInfos && KMTInfos == 1, "debug allocation count");
+  D3D12DDI_DEBUG_KMT_ALLOCATION_INFO_0014 KMT[2] = {{}, {1, 2, 3, 4}};
+  KMTInfos = 0;
+  F.Table.pfnGetDebugAllocationInfo(F.Device, HeapObject, &VAInfos, nullptr,
+                                    &KMTInfos, &KMT[1]);
+  Valid &= check(KMTInfos == 1 && KMT[1].Size == 4,
+                 "zero-capacity debug allocation query does not write");
+  KMTInfos = 2;
+  F.Table.pfnGetDebugAllocationInfo(F.Device, HeapObject, &VAInfos, nullptr,
+                                    &KMTInfos, KMT);
+  Valid &= check(!VAInfos && KMTInfos == 1 && !KMT[0].PhysicalAdapterIndex &&
+                     KMT[0].hAllocation == F.Errors.AllocationHandle &&
+                     !KMT[0].Offset && KMT[0].Size == 65536 && KMT[1].Size == 4,
+                 "debug allocation query reports only live KMD backing");
   const auto OriginalAllocation = Allocation;
   F.Table.pfnCheckResourceAllocationInfo(
       F.Device, &F.ResourceArgs,
@@ -494,6 +514,10 @@ bool lifecycle() {
   Valid &= check(Bytes[0] == 0x42 && Bytes[4096] == 0x93,
                  "unmap preserves data in remaining mapping");
   F.destroy();
+  F.Table.pfnGetDebugAllocationInfo(F.Device, HeapObject, &VAInfos, nullptr,
+                                    &KMTInfos, KMT);
+  Valid &= check(!VAInfos && !KMTInfos && KMT[0].Size == 65536,
+                 "destroyed heap has no debug allocation");
   Valid &= check(feme::probe::getWarpBufferAddress(&F.State, Address, Borrowed,
                                                    Extent) == E_INVALIDARG &&
                      !Borrowed && !Extent,

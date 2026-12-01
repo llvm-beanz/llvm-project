@@ -1266,6 +1266,33 @@ void APIENTRY checkSubresourceInfo(D3D12DDI_HDEVICE Device,
     reportError(deviceState(Device), Result);
 }
 
+void APIENTRY getDebugAllocationInfo(
+    D3D12DDI_HDEVICE Device, D3D12DDI_HANDLE_AND_TYPE Object, UINT *NumVAInfos,
+    D3D12DDI_DEBUG_VIRTUAL_ADDRESS_ALLOCATION_INFO_0012 *, UINT *NumKMTInfos,
+    D3D12DDI_DEBUG_KMT_ALLOCATION_INFO_0014 *KMTInfos) {
+  auto *Owner = deviceState(Device);
+  if (!NumVAInfos || !NumKMTInfos) {
+    reportError(Owner, E_INVALIDARG);
+    return;
+  }
+  const bool CanWriteKMTInfo = KMTInfos && *NumKMTInfos;
+  *NumVAInfos = 0;
+  *NumKMTInfos = 0;
+  // Only heaps own KMD allocations. Other objects use CPU storage or borrow
+  // a heap's allocation, and our software addresses are not KMD VA ranges.
+  if (!Owner || Object.Type != D3D12DDI_HT_HEAP)
+    return;
+  PageableAccess Access(Owner);
+  if (!Access.contains(Object.Handle, Object.Type))
+    return;
+  auto &Heap = *static_cast<const HeapState *>(Object.Handle);
+  if (!Heap.Allocation)
+    return;
+  *NumKMTInfos = 1;
+  if (CanWriteKMTInfo)
+    KMTInfos[0] = {0, Heap.Allocation, 0, Heap.ByteSize};
+}
+
 HRESULT validateObjects(const PageableAccess &Access, UINT Count,
                         const D3D12DDI_HANDLE_AND_TYPE *Objects) {
   if (Count && !Objects)
@@ -1909,6 +1936,7 @@ void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table) {
   Table.pfnCheckResourceVirtualAddress = checkVirtualAddress;
   Table.pfnCheckResourceAllocationHandle = checkAllocationHandle;
   Table.pfnCheckSubresourceInfo = checkSubresourceInfo;
+  Table.pfnGetDebugAllocationInfo = getDebugAllocationInfo;
   Table.pfnMakeResident = makeResident;
   Table.pfnEvict = evict;
 }
