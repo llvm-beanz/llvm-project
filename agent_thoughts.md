@@ -141921,3 +141921,32 @@ detail in the repository instructions.
 Next steps: test mirrored addressing in other image dimensions and remaining
 sampling combinations. Continue W2(a)-W2(d) binding, resources, residency and
 queue acceptance; run `check-feme` after confirming FeMe Vulkan selection.
+
+# WARP W2 descriptor aliases, unbounded bindings, and heap mappings
+
+Stock WARP passed all four reference controls for Root Signature 1.0/1.1
+descriptor-table aliases while the old FeMe compiler rejected all four owned
+controls at PSO creation. The root plan now allows same-type physical overlap
+at disjoint shader registers and still rejects different-type physical overlap
+and shader-register conflicts. All 31 root-binding planner tests passed.
+
+Inventory v118 lists 136 passing root-promise controls, including eight alias
+cases and 24 unbounded R32_UINT 2D UAV/comparison sampler cases. Owned fault
+controls distinguish an unused wrong-mode sampler from a selected one at slot
+2047 and verify that removal wakes the held queue. Heap Map/Unmap now validates
+the pageable registry before dereferencing handles and rejects a retained heap
+after unlock if deallocation failed. All four standalone heap callback tests
+and seven public mapping/readback checks passed. The final package also passed
+all 32 alias, image and comparison controls.
+
+The Windows ARM64 build 26300 checks used DDI SDK 10.0.26100.0. With
+`VK_DRIVER_FILES` pointing at the build-tree manifest, `vulkaninfo --summary`
+identified FeMe CPU Vulkan Device. Cached, assertions-enabled, PCH-disabled
+`check-feme` passed 4472 tests, with 15 skipped and 10 unsupported. This was
+not the Direct3D conformance corpus. After rebuilding the main compiler test
+with the heap change, both focused compute/root-compatibility lit tests passed.
+
+W2 stays open. Next gates include public cross-root unique static-sampler
+budgets, remaining view/volatility and counter/atomic cases, owned MSAA and
+plane coverage, explicit shared/reserved resource admission and residency
+budgets, and the remaining barrier/query/indirect and queue-removal cases.
