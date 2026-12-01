@@ -142308,3 +142308,15 @@ device. The runtime's creation-DDI error contract accounts for this,
 and does not provide an unsupported-operation status at that boundary.
 Do not treat out-of-memory as a substitute refusal. The experiment
 was removed and four existing sharing/root admission controls passed.
+
+## W2 cross-queue fence progress with real work
+
+`792237b5bab7` updates the v148 fence gate to run guarded copies on
+both queues. The copy queue progresses below the compute wait value,
+and the held readback remains untouched until the second GPU signal.
+The owned audit counts both native copies and balanced heap/mapping
+lifetimes. Eight owned/reference fence, explicit-removal, placed
+handoff and residency tests passed.
+
+This does not close pressure residency, general state histories, shared
+import, or the required native ARM64 Direct3D conformance run.
