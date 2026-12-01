@@ -142438,3 +142438,29 @@ call. `/p:UseWarp=true` does not supply the fixture's `UseWarp` data row.
 Use a corpus selection with actual WARP test data and trace the device
 used by the test rather than counting a successful adapter cache probe.
 Shared-resource import and residency pressure remain open.
+
+# W2 live pipeline handles and historical ARM64 conformance
+
+FeMe v155 passed the assertions-enabled `check-feme` suite (4,472 passed,
+15 skipped, 10 unsupported). v156 also looks up pipeline storage in the
+live command-object registry before binding or destruction. The recording
+owns a separate compute pipeline reference; stale and unregistered
+rebinds do not change it. Both focused compiler/DDI tests and 41 packaged
+regressions passed. The full v156 `check-feme` run also passed with
+4,472 passes, 15 skips, and 10 unsupported tests.
+
+The historical ARM64 test DLL links and runs when explicitly configured
+for `/MTd` and delay-linked against inbox D3D12. Stock `AllocationInfo`
+passes. FeMe reaches the graphics input-layout DDI, which remains W3 work.
+The historical binding, compute indirect, root constants and query
+fixtures are blocked in `CreateCommandList` on both routes, despite
+bypassing the current corpus's device interface prerequisite. Keep the
+corpus unmodified, use the bounded selectors and verify the actual device.
+
+Static sampler filter-mode mismatch is still a public blocker. Stock WARP
+accepted both directions on both root versions. Returning `E_INVALIDARG`
+from FeMe's creation DDI instead of the size path still removed the
+device. For shared imports, continue with verifiable KMD backing and
+original resource semantics or a clean pre-open rejection; never replace
+the allocation or count a removed device as rejection. For residency, do
+not induce unbounded pressure on the shared host.
