@@ -2853,6 +2853,7 @@ enum class RootPromiseViewKind {
   Structured,
   ImageUAV,
   ImageUAV1D,
+  ImageUAV3D,
   FiniteImageUAV,
   Comparison,
   TableAlias,
@@ -3029,9 +3030,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D;
+  const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D;
   const bool FiniteImage = ViewKind == RootPromiseViewKind::FiniteImageUAV;
-  const bool ImageUAV =
-      ImageUAV1D || FiniteImage || ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool ImageUAV = ImageUAV1D || ImageUAV3D || FiniteImage ||
+                        ViewKind == RootPromiseViewKind::ImageUAV;
   const bool AllClasses = Unbounded || FiniteImage;
   const bool StaticImage =
       FiniteImage && (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
@@ -3177,11 +3179,21 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                                                      IID_PPV_ARGS(&Pipeline)));
   if (FAILED(Result))
     return Result;
-  constexpr UINT Bytes = 256, UploadBytes = 3072, SeedOffset = 1024;
+  constexpr UINT Bytes = 256, MaxUploadBytes = 3584, SeedOffset = 1024;
   constexpr UINT ImageOffset = 1536;
-  constexpr UINT UAVImageOffsets[] = {2048, 2560};
-  constexpr UINT UAVReadbackOffsets[] = {512, 1024};
-  const UINT ReadbackBytes = ImageUAV ? 1536 : Bytes;
+  const UINT UAVImageOffsets[] = {2048, ImageUAV3D ? 3072u : 2560u};
+  const UINT UAVReadbackOffsets[] = {512, ImageUAV3D ? 1536u : 1024u};
+  const UINT UploadBytes = ImageUAV3D ? MaxUploadBytes : 3072;
+  constexpr UINT MaxReadbackBytes = 2048;
+  const UINT ReadbackBytes = ImageUAV3D ? MaxReadbackBytes
+                             : ImageUAV ? 1536
+                                        : Bytes;
+  auto Depth = [&](UINT Mip) { return ImageUAV3D ? 4u >> Mip : 1u; };
+  auto FirstW = [&](UINT Mip) { return ImageUAV3D ? 2u >> Mip : 0u; };
+  auto ImageFootprint = [&](UINT Offset, UINT Mip) {
+    return D3D12_PLACED_SUBRESOURCE_FOOTPRINT{
+        Offset, {DXGI_FORMAT_R32_UINT, 10u >> Mip, 1, Depth(Mip), 256}};
+  };
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   D3D12_RESOURCE_DESC Desc{};
@@ -3220,7 +3232,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (FAILED(Result))
     return Result;
   D3D12_RANGE NoRead{0, 0}, Full{0, ReadbackBytes}, FullUpload{0, UploadBytes};
-  std::array<UINT, UploadBytes / sizeof(UINT)> Source;
+  std::array<UINT, MaxUploadBytes / sizeof(UINT)> Source;
   Source.fill(0xabababab);
   auto WriteSource = [&](UINT Iteration) {
     for (UINT I = 0; I < 5; ++I) {
@@ -3246,9 +3258,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     }
     if (ImageUAV)
       for (UINT Mip = 0; Mip < 2; ++Mip)
-        for (UINT I = 0; I < 5; ++I)
-          Source[UAVImageOffsets[Mip] / sizeof(UINT) + I] =
-              (Mip ? 503 : 401) + Iteration * 700 + I * (Mip ? 23 : 17);
+        for (UINT Z = 0; Z < Depth(Mip); ++Z)
+          for (UINT I = 0; I < 5; ++I)
+            Source[(UAVImageOffsets[Mip] + Z * 256) / sizeof(UINT) + I] =
+                (Mip ? 503 : 401) + Iteration * 700 + Z * 311 +
+                I * (Mip ? 23 : 17);
     void *Memory = nullptr;
     HRESULT Status =
         report("Map root-promise input", Upload->Map(0, &NoRead, &Memory));
@@ -3269,10 +3283,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   UINT Stride = 0, SamplerStride = 0;
   if (ImageUAV) {
     D3D12_RESOURCE_DESC ImageDesc{};
-    ImageDesc.Dimension = ImageUAV1D ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
-                                     : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    ImageDesc.Dimension = ImageUAV1D   ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
+                          : ImageUAV3D ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                                       : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     ImageDesc.Width = 10;
-    ImageDesc.Height = ImageDesc.DepthOrArraySize = 1;
+    ImageDesc.Height = 1;
+    ImageDesc.DepthOrArraySize = static_cast<UINT16>(Depth(0));
     ImageDesc.MipLevels = 2;
     ImageDesc.Format = DXGI_FORMAT_R32_UINT;
     ImageDesc.SampleDesc.Count = 1;
@@ -3410,6 +3426,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           if (ImageUAV1D) {
             UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1D;
             UAV.Texture1D.MipSlice = I == 1 ? 1 : 0;
+          } else if (ImageUAV3D) {
+            UINT Mip = I == 1 ? 1 : 0;
+            UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            UAV.Texture3D = {Mip, FirstW(Mip), 1};
           } else {
             UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
             UAV.Texture2D.MipSlice = I == 1 ? 1 : 0;
@@ -3545,8 +3565,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Destination.SubresourceIndex = Mip;
       Input.pResource = Upload.Get();
       Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-      Input.PlacedFootprint = {UAVImageOffsets[Mip],
-                               {DXGI_FORMAT_R32_UINT, 10u >> Mip, 1, 1, 256}};
+      Input.PlacedFootprint = ImageFootprint(UAVImageOffsets[Mip], Mip);
       List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
     }
     Transition(WritableImage.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -3611,9 +3630,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
       Destination.pResource = Readback.Get();
       Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-      Destination.PlacedFootprint = {
-          UAVReadbackOffsets[Mip],
-          {DXGI_FORMAT_R32_UINT, 10u >> Mip, 1, 1, 256}};
+      Destination.PlacedFootprint =
+          ImageFootprint(UAVReadbackOffsets[Mip], Mip);
       Input.pResource = WritableImage.Get();
       Input.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
       Input.SubresourceIndex = Mip;
@@ -3630,7 +3648,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   UINT Pending = 0;
   void *FaultReadback = nullptr, *FaultSource = nullptr;
   bool FaultReadbackMapped = false, FaultSourceMapped = false;
-  std::array<UINT, 1536 / sizeof(UINT)> Expected;
+  std::array<UINT, MaxReadbackBytes / sizeof(UINT)> Expected;
   Result = [&]() -> HRESULT {
     for (UINT Repeat = 1; Repeat <= (Ordered ? 1u : 3u); ++Repeat) {
       if (Legacy || !(Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC)) {
@@ -3798,8 +3816,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       UINT ImageValues[2][5]{};
       if (ImageUAV)
         for (UINT Mip = 0; Mip < 2; ++Mip)
-          std::copy_n(Source.data() + UAVImageOffsets[Mip] / sizeof(UINT), 5,
-                      ImageValues[Mip]);
+          std::copy_n(Source.data() +
+                          (UAVImageOffsets[Mip] + FirstW(Mip) * 256) /
+                              sizeof(UINT),
+                      5, ImageValues[Mip]);
       for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
         for (UINT I = 0; I < 5; ++I) {
           UINT Index = AllClasses ? (I == 4 ? 299 : I * 67) : 0;
@@ -3850,10 +3870,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         }
       if (ImageUAV)
         for (UINT Mip = 0; Mip < 2; ++Mip)
-          for (UINT I = 0; I < (10u >> Mip); ++I)
-            Expected[UAVReadbackOffsets[Mip] / sizeof(UINT) + I] =
-                I < 5 ? ImageValues[Mip][I]
-                      : Source[UAVImageOffsets[Mip] / sizeof(UINT) + I];
+          for (UINT Z = 0; Z < Depth(Mip); ++Z)
+            for (UINT I = 0; I < (10u >> Mip); ++I)
+              Expected[(UAVReadbackOffsets[Mip] + Z * 256) / sizeof(UINT) + I] =
+                  I < 5 && Z == FirstW(Mip)
+                      ? ImageValues[Mip][I]
+                      : Source[(UAVImageOffsets[Mip] + Z * 256) / sizeof(UINT) +
+                               I];
       Status =
           report("Map root-promise results", Readback->Map(0, &Full, &Memory));
       if (FAILED(Status))
@@ -7325,6 +7348,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image1d") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-image3d") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-comparison") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
@@ -7335,6 +7359,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::ImageUAV
                       : std::wcscmp(Argv[3], L"unbounded-image1d") == 0
                           ? RootPromiseViewKind::ImageUAV1D
+                      : std::wcscmp(Argv[3], L"unbounded-image3d") == 0
+                          ? RootPromiseViewKind::ImageUAV3D
                       : std::wcscmp(Argv[3], L"finite-image") == 0
                           ? RootPromiseViewKind::FiniteImageUAV
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
@@ -7390,6 +7416,7 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ImageUAVPromises =
       PromiseViewKind == RootPromiseViewKind::ImageUAV ||
       PromiseViewKind == RootPromiseViewKind::ImageUAV1D ||
+      PromiseViewKind == RootPromiseViewKind::ImageUAV3D ||
       PromiseViewKind == RootPromiseViewKind::FiniteImageUAV;
   bool StaticImagePromises =
       PromiseViewKind == RootPromiseViewKind::FiniteImageUAV &&

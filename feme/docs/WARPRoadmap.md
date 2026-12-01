@@ -307,7 +307,10 @@ volatile UAV data and dependent GPU writes.
 Explicit public device removal wakes both held queue completion fences
 on FeMe and stock WARP. FeMe also skips both pending copies and preserves
 the readback guards through queue teardown.
-The generated v128 inventory
+Unbounded `Texture3D` UAVs now pass on both routes with nonzero first W
+slices at two mips and exact storage checks for selected and untouched
+slices.
+The generated v129 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

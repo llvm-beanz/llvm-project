@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 128)
+  set(FEME_WARP_PROFILE_VERSION 129)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -1055,7 +1055,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_custom_target(warp-runtime-promise-fixture
       DEPENDS "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
     add_dependencies(warp-compiler-harness warp-runtime-promise-fixture)
-    foreach(view_kind IN ITEMS typed structured image image1d comparison finite-image)
+    foreach(view_kind IN ITEMS typed structured image image1d image3d comparison finite-image)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
       set(WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE "${runtime_fixture}")
@@ -1079,7 +1079,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         warp-${view_kind}-runtime-promise-fixture)
     endforeach()
     foreach(binding IN ITEMS root table table-alias finite-image unbounded unbounded-typed
-                             unbounded-structured unbounded-image unbounded-image1d
+                             unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
                              unbounded-comparison)
       set(policies legacy default volatile static-execute static)
       set(promise_fixture "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")

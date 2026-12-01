@@ -927,6 +927,14 @@ copies, leaves both mapped readback guards unchanged and tears down
 cleanly. Stock WARP changed a readback guard in the same experiment,
 so its control does not assert resource contents after removal.
 
+Inventory v129 adds twelve unbounded volume UAV cases to the public
+promise matrix. Original DXIL dynamically indexes two mip views of a
+`Texture3D<uint>` with one W slice per view and nonzero `FirstWSlice`.
+Both routes verify read-after-write results, selected slices and
+untouched slices, padding, nulls, descriptor updates and replay.
+The owned wrong-class cases still require clean cancellation and
+resource guards after device removal.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
