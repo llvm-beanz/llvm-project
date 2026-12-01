@@ -1316,6 +1316,25 @@ residency cases passed. The separate ARM64 probe passed all four
 cross-process WARP combinations for this shape too. Other heap classes,
 shared textures and clean public refusal remain open.
 
+Shader lifecycle now uses a live handle registry in both bootstrap builds.
+Pipeline sizing and creation reject foreign, inaccessible and destroyed
+shader handles without touching their storage. An owned, registered null
+stage remains valid. Creation holds the shader read lock through compiled
+pipeline acquisition, so destroying the shader after PSO creation does
+not invalidate the PSO. Direct DXBC compute, DXBC vertex and DXIL DDI
+fixtures pass; thirteen packaged compute, sharing and residency controls
+also pass. Assertions-enabled `check-feme` with verified FeMe Vulkan
+device selection passed 4,472 tests, with 15 skipped and 10 unsupported.
+This does not change the v158 capability inventory.
+
+The historical runtime assigns `e_NoErrors` to pipeline sizing and
+`e_AllowOutOfMemory12` to pipeline creation. This explains why moving the
+static sampler mismatch error between these callbacks did not produce a
+clean public rejection. The historical runtime also reconstructs shared
+resource descriptors from runtime-private chunks but does not pass those
+chunks to the UMD's open callback. The texture path cannot use that data
+to recover simultaneous-access semantics. Neither gate is closed.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
