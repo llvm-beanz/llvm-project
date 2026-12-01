@@ -801,13 +801,94 @@ HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
     Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Copy));
   if (FAILED(Result))
     return report("Create cross-queue progress queues", Result);
+  constexpr UINT Bytes = 256, Payload = 127;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> Upload, Readback[2];
+  ComPtr<ID3D12CommandAllocator> Allocators[2];
+  ComPtr<ID3D12GraphicsCommandList> Lists[2];
+  auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, D3D12_RESOURCE_STATES State,
+                          ID3D12Resource **Resource) {
+    Heap.Type = Type;
+    return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                           State, nullptr,
+                                           IID_PPV_ARGS(Resource));
+  };
+  Result =
+      CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ,
+                   Upload.GetAddressOf());
+  for (auto &Output : Readback)
+    if (SUCCEEDED(Result))
+      Result =
+          CreateBuffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST,
+                       Output.GetAddressOf());
+  if (FAILED(Result))
+    return report("Create cross-queue progress buffers", Result);
+
+  auto Pattern = [](UINT Byte) {
+    return static_cast<unsigned char>(Byte * 31);
+  };
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  for (auto *Resource : {Upload.Get(), Readback[0].Get(), Readback[1].Get()}) {
+    void *Memory = nullptr;
+    Result = Resource->Map(0, &None, &Memory);
+    if (FAILED(Result))
+      return report("Map cross-queue progress buffer", Result);
+    if (Memory)
+      for (UINT I = 0; I < Bytes; ++I)
+        static_cast<unsigned char *>(Memory)[I] =
+            Resource == Upload.Get() ? Pattern(I) : 0xcd;
+    Resource->Unmap(0, Memory ? &Full : &None);
+    if (!Memory)
+      return report("Missing cross-queue progress mapping", E_FAIL);
+  }
+  auto CheckReadback = [&](UINT Index, bool Copied) {
+    void *Memory = nullptr;
+    HRESULT Status = Readback[Index]->Map(0, &Full, &Memory);
+    if (FAILED(Status))
+      return report("Map cross-queue progress readback", Status);
+    bool Valid = Memory != nullptr;
+    for (UINT I = 0; Memory && I < Bytes; ++I) {
+      unsigned char Expected = Copied && I >= 16 && I < 16 + Payload
+                                   ? Pattern(I - 16 + Index)
+                                   : 0xcd;
+      Valid &= static_cast<const unsigned char *>(Memory)[I] == Expected;
+    }
+    Readback[Index]->Unmap(0, &None);
+    return report("Check cross-queue progress payload and guards",
+                  Valid ? S_OK : E_FAIL);
+  };
+  for (UINT I = 0; I < 2; ++I) {
+    auto Type =
+        I ? D3D12_COMMAND_LIST_TYPE_COPY : D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    Result = Device->CreateCommandAllocator(Type, IID_PPV_ARGS(&Allocators[I]));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandList(0, Type, Allocators[I].Get(), nullptr,
+                                         IID_PPV_ARGS(&Lists[I]));
+    if (FAILED(Result))
+      return report("Create cross-queue progress list", Result);
+    Lists[I]->CopyBufferRegion(Readback[I].Get(), 16, Upload.Get(), I, Payload);
+    Result = Lists[I]->Close();
+    if (FAILED(Result))
+      return report("Close cross-queue progress list", Result);
+  }
   Result = Compute->Wait(Gate.Get(), 3);
   if (FAILED(Result))
     return report("Hold compute on a future copy signal", Result);
   Result = [&]() -> HRESULT {
+    ID3D12CommandList *Held[] = {Lists[0].Get()};
+    Compute->ExecuteCommandLists(1, Held);
     HRESULT Status = Compute->Signal(HeldDone.Get(), 5);
     if (FAILED(Status))
       return report("Register held compute completion", Status);
+    ID3D12CommandList *Independent[] = {Lists[1].Get()};
+    Copy->ExecuteCommandLists(1, Independent);
     Status = Copy->Signal(Gate.Get(), 2);
     if (FAILED(Status))
       return report("Signal below the compute wait value", Status);
@@ -817,6 +898,11 @@ HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
     if (CopyDone->GetCompletedValue() != 1 || Gate->GetCompletedValue() != 2 ||
         HeldDone->GetCompletedValue() != 0)
       return report("Copy progress changed held compute ordering", E_FAIL);
+    Status = CheckReadback(1, true);
+    if (SUCCEEDED(Status))
+      Status = CheckReadback(0, false);
+    if (FAILED(Status))
+      return Status;
     Status = Copy->Signal(Gate.Get(), 3);
     if (FAILED(Status))
       return report("Release the compute wait from the copy queue", Status);
@@ -825,11 +911,16 @@ HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
       return Status;
     if (Gate->GetCompletedValue() != 3 || HeldDone->GetCompletedValue() != 5)
       return report("Cross-queue fence completion mismatch", E_FAIL);
+    Status = CheckReadback(0, true);
+    if (FAILED(Status))
+      return Status;
     return report("Cross-queue fence removal status",
                   Device->GetDeviceRemovedReason());
   }();
   if (FAILED(Result))
     report("Release failed cross-queue fence test wait", Gate->Signal(3));
+  Compute.Reset();
+  Copy.Reset();
   return Result;
 }
 
@@ -10044,55 +10135,56 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = ImageUAVPromises                    ? 6
-                           : UnboundedPromises                 ? 5
-                           : IndirectBuffers                   ? 6
-                           : AtomicCopies || IndirectConstants ? 5
-                           : RecordCounters                    ? 6
-                           : PredicateSnapshots || ImmediateWrites ||
-                                   PipelineStatistics || RootPromises
-                               ? 4
-                           : TimestampQueries                           ? 3
-                           : TextureViews                               ? 6
-                           : TextureCopies                              ? 4
-                           : CounterDelta                               ? 9
-                           : CBV || Indirect || Predication             ? 6
-                           : BufferCommands                             ? 4
-                           : Planar || SharedBuffer                     ? 5
-                           : CrossQueuePlacedBuffers || ExplicitRemoval ? 4
-                           : PlacedBuffers || Footprints                ? 3
-                                                                        : 1;
-      ValidOwned &= Data.Created == ExpectedHeaps &&
-                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
-                    Data.Maps == Data.Unmaps &&
-                    Data.MakeResidentCallbacks ==
-                        (ImageUAVPromises                    ? 7u
-                         : UnboundedPromises                 ? 6u
-                         : IndirectBuffers                   ? 7u
-                         : AtomicCopies || IndirectConstants ? 6u
-                         : RecordCounters                    ? 7u
-                         : PredicateSnapshots || ImmediateWrites ||
-                                 PipelineStatistics || RootPromises
-                             ? 5u
-                         : TimestampQueries                           ? 4u
-                         : TextureViews                               ? 7u
-                         : TextureCopies                              ? 5u
-                         : CounterDelta                               ? 10u
-                         : CBV || Indirect || Predication             ? 7u
-                         : BufferCommands                             ? 5u
-                         : Planar || SharedBuffer                     ? 6u
-                         : PlacedResidency                            ? 7u
-                         : CrossQueuePlacedBuffers || ExplicitRemoval ? 5u
-                         : PlacedBuffers || Footprints                ? 4u
+      UINT ExpectedHeaps =
+          ImageUAVPromises                    ? 6
+          : UnboundedPromises                 ? 5
+          : IndirectBuffers                   ? 6
+          : AtomicCopies || IndirectConstants ? 5
+          : RecordCounters                    ? 6
+          : PredicateSnapshots || ImmediateWrites || PipelineStatistics ||
+                  RootPromises
+              ? 4
+          : TimestampQueries                                     ? 3
+          : TextureViews                                         ? 6
+          : TextureCopies                                        ? 4
+          : CounterDelta                                         ? 9
+          : CBV || Indirect || Predication                       ? 6
+          : BufferCommands                                       ? 4
+          : Planar || SharedBuffer                               ? 5
+          : CrossQueuePlacedBuffers || ExplicitRemoval || Fences ? 4
+          : PlacedBuffers || Footprints                          ? 3
+                                                                 : 1;
+      ValidOwned &=
+          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
+          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
+          Data.MakeResidentCallbacks ==
+              (ImageUAVPromises                    ? 7u
+               : UnboundedPromises                 ? 6u
+               : IndirectBuffers                   ? 7u
+               : AtomicCopies || IndirectConstants ? 6u
+               : RecordCounters                    ? 7u
+               : PredicateSnapshots || ImmediateWrites || PipelineStatistics ||
+                       RootPromises
+                   ? 5u
+               : TimestampQueries                                     ? 4u
+               : TextureViews                                         ? 7u
+               : TextureCopies                                        ? 5u
+               : CounterDelta                                         ? 10u
+               : CBV || Indirect || Predication                       ? 7u
+               : BufferCommands                                       ? 5u
+               : Planar || SharedBuffer                               ? 6u
+               : PlacedResidency                                      ? 7u
+               : CrossQueuePlacedBuffers || ExplicitRemoval || Fences ? 5u
+               : PlacedBuffers || Footprints                          ? 4u
                                                                       : 2u) &&
-                    Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
-                    Data.HasRuntimePagingQueue;
+          Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
+          Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
         TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
-        RootPromises || ExplicitRemoval || Planar || SharedBuffer) {
+        RootPromises || ExplicitRemoval || Planar || SharedBuffer || Fences) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -10140,25 +10232,25 @@ int wmain(int Argc, wchar_t **Argv) {
           (OrderedImmediateWrites ? 1u : 3u);
       ValidOwned &=
           Audit &&
-          Dispatches == (InvalidAccessPromises ? (ComparisonPromises ? 2u : 1u)
-                         : RootPromises ? (ImageUAVPromises    ? 5u
-                                           : UnboundedPromises ? 4u
-                                                               : 3u) *
-                                              (OrderedRootPromises ? 1u : 3u)
-                         : IndirectConstants
-                             ? (OrderedIndirectConstants ? 4u : 7u)
-                         : RecordCounters ? (OrderedRecordCounters ? 2u : 6u)
-                         : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
-                         : TimestampQueries || ImmediateWrites ||
-                                 AtomicCopies || ExplicitRemoval || SharedBuffer
-                             ? 0u
-                         : Planar         ? 2u
-                         : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
-                         : Predication    ? 11u
-                         : Indirect       ? 10u
-                         : BufferCommands ? 9u
-                         : PlacedBuffers || Footprints ? 0u
-                                                       : 6u) &&
+          Dispatches ==
+              (InvalidAccessPromises ? (ComparisonPromises ? 2u : 1u)
+               : RootPromises        ? (ImageUAVPromises    ? 5u
+                                        : UnboundedPromises ? 4u
+                                                            : 3u) *
+                                           (OrderedRootPromises ? 1u : 3u)
+               : IndirectConstants   ? (OrderedIndirectConstants ? 4u : 7u)
+               : RecordCounters      ? (OrderedRecordCounters ? 2u : 6u)
+               : PipelineStatistics  ? (OrderedStatistics ? 5u : 15u)
+               : TimestampQueries || ImmediateWrites || AtomicCopies ||
+                       ExplicitRemoval || SharedBuffer || Fences
+                   ? 0u
+               : Planar                      ? 2u
+               : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
+               : Predication                 ? 11u
+               : Indirect                    ? 10u
+               : BufferCommands              ? 9u
+               : PlacedBuffers || Footprints ? 0u
+                                             : 6u) &&
           Copies ==
               (StaticImagePromises ? (OrderedRootPromises ? 7u : 19u)
                : InvalidAccessPromises
@@ -10185,8 +10277,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands          ? 4u
                : Planar                  ? (PlacedPlanar ? 15u : 6u)
                : CrossQueuePlacedBuffers ? 4u
-               : PlacedBuffers || Footprints || SharedBuffer ? 2u
-                                                             : 0u);
+               : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
+                                                                       : 0u);
     }
   }
 #ifdef FEME_WARP_COEXIST

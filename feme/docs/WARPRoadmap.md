@@ -345,7 +345,9 @@ compute PSO creation. Clean refusal of a static filter-mode mismatch
 remains open. Finite Root Signature 1.1 static descriptor tables now
 also cover writable R32_UINT Texture1D and Texture3D, and point
 comparison sampling through slot 2047.
-The generated v147 inventory
+The fence progress gate now checks copied payloads and untouched guards
+while one queue is held and another completes.
+The generated v148 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

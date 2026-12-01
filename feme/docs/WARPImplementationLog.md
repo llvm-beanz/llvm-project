@@ -1130,6 +1130,13 @@ must be declined before this DDI, or the backing allocation must be
 opened correctly. The experiment was removed; the owned export and
 reference import controls pass unchanged.
 
+Inventory v148 extends fence progress from signal-only checks to two
+guarded copies. The copy queue completes and signals below the compute
+wait; the held destination is still untouched. Only after the copy
+queue reaches the wait value does the compute copy complete. Both
+runtime routes check every destination byte, and the FeMe route audits
+two native copies and balanced WARP allocation and mapping lifetimes.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
