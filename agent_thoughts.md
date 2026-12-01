@@ -144504,3 +144504,74 @@ nonlinear/nested barrier scheduling and live-value preservation, remaining
 divergent-loop/reconvergence lowering, a tested watchdog/device-loss policy,
 and missing mandatory features. Certification cannot be manufactured by
 changing version strings; retain truthful advertisements.
+
+# CTS nonlinear multi-wave barrier continuations
+
+Commit `f463d6643419` adds a general continuation fallback for nonlinear
+multi-wave bodies that the specialized entry-wrapper splitters decline.
+Each wave stores its resume point, cross-block registers, PHIs, and fixed
+private allocations in a per-wave context, then yields at a barrier.
+The wrapper runs every wave to its next barrier or return before starting
+another round. Completed waves remain complete. This preserves nested
+loops and resource-dependent control flow without cloning their decisions
+into the scalar wrapper.
+
+The continuation context preserves private-storage over-alignment, including
+the stride between waves. LLVM reg2mem utilities and critical-edge splitting
+preserve simultaneous PHI recurrences. Lifetime markers do not end private
+storage at a yield. Each barrier keeps its acquire-release memory scope;
+the round boundary uses the strongest required scope. Continuations drop
+noreturn/nosync assumptions and include argument-memory reads/writes.
+Dynamic, non-entry, and nonzero-address-space private allocations are
+diagnosed before continuation mutation. Existing specialized splitting and
+the single-wave in-place fallback are unchanged.
+
+Four more original CTS failures now pass:
+`dEQP-VK.graphicsfuzz.barrier-in-loop-with-break`,
+`dEQP-VK.graphicsfuzz.two-for-loops-with-barrier-function`,
+`dEQP-VK.rasterization.line_continuity.line-strip`, and
+`dEQP-VK.rasterization.line_continuity.polygon-mode-lines`.
+The line-continuity failures were in their compute helper, not line coverage.
+Both retained actual multi-wave shader captures now wrap and verify.
+
+The new compiled-stage regression fails before the repair with the actual
+nonlinear-barrier diagnostic. With the repair, seven invocations in a
+four-wide partial wave repeatedly read and update neighbors across waves
+inside nested loops, retain 32-byte-aligned private values, and preserve
+all output guards. Two new transform tests cover non-returning kernels,
+Group/Device/All fences, function attributes, and diagnosed dynamic private
+allocation. Five former negative unit fixtures and three renamed lit
+fixtures now verify the supported continuation shapes.
+
+Final validation uses cached, assertion-enabled, PCH-disabled builds:
+full check-feme is 4,482 Pass / 29 Unsupported. The 231 bounded original
+problem cases improve from 156 Pass / 75 Fail to 160 Pass / 71 Fail, with
+zero InternalError or Unrun and exactly four Fail-to-Pass changes.
+The final broader run includes all 757 original GraphicsFuzz cases:
+704 Pass / 53 Fail, exactly two improvements and no regressions from the
+preceding 702/55 result. Twelve original mesh/task group-memory-barrier
+controls retain 10 Pass / 2 NotSupported. All 302 original-problem and
+822 broader-run QPA headers, including recovery attempts, confirm FeMe
+vendor 0x10000 and FeMe CPU Vulkan Device.
+
+Artifacts remain under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/`:
+`multi-wave-original-final/report.txt`,
+`multi-wave-broader-final/report.txt`,
+`check-feme-multi-wave-final.log`, `multi-wave-old-regression.log`, and
+`multi-wave-barriers-after/`. Commit `e34e40b5c92c` records the measured
+outcomes and roadmap. No auxiliary CTS source changes, capability or
+certification advertisement changes, agents, or detached services were needed.
+
+The full request is still partial: 52 original GraphicsFuzz control-flow
+failures, one genuine multiphase hull barrier, 16 experimental shader-timeout
+failures, and two feature/conformance failures remain. The intentional
+device-loss timeout stays separately bounded and was not relaunched;
+the broader pre-existing GraphicsFuzz timeout also remains. The experimental
+timeout shaders currently fail linearization because no recognized uniform
+loop exit exists, not because the new continuation scheduler rejects them.
+Next steps are the remaining divergent-loop/reconvergence repairs, genuine
+multiphase tessellation-control scheduling, safe infinite-loop lowering
+together with a tested watchdog/device-loss policy, and missing mandatory
+features. Specialized branch-arm spilling and dynamic continuation storage
+remain independent implementation limits. Certification must remain truthful.
