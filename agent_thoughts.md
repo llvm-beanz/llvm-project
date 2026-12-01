@@ -142186,3 +142186,18 @@ creating the reduction samplers, without entering its sampler
 validation diagnostic. The runtime still negotiates an 11_0 floor;
 do not raise it just to make this probe pass without evidence for the
 rest of the higher feature level.
+
+## W2 unbounded 1D array SRVs
+
+`cfd911d74684` adds package v140 controls for original DXIL
+`Texture1DArray` sampled and loaded through nonuniform indices. Physical
+slices zero, one and two have distinguishable data. Both public routes
+verify that the two singleton views use the correct first slice, that
+out-of-view loads return zero even when the adjacent physical slice
+exists, and that null views stay zero. All 200 packaged promise cases
+passed, including 12 new gates. No production runtime code changed;
+the preceding assertions-enabled `check-feme` run passed 4,472 tests.
+
+The remaining image dimensional gates still need separate evidence;
+these cases do not certify every sampled shape or min/max filtering.
+The ARM64 Direct3D conformance suite remains a separate W2 requirement.
