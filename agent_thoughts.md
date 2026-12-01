@@ -144451,3 +144451,56 @@ reproduced extra timeout without repeatedly running unbounded shaders,
 implement real nonlinear/multiphase barrier lowering, and validate actual
 watchdog/device-loss behavior. Feature and certification claims must remain
 truthful.
+
+# CTS nonlinear single-wave barrier follow-up
+
+Commit `9399220c650a` repairs unsupported nonlinear compute-barrier shapes
+when the entire workgroup fits in one SIMD wave. The wrapper retains the
+wave body's CFG and SSA values and replaces group-sync calls in place with
+acquire-release fences. Group memory retains singlethread scope; device/all
+memory retains system scope. Existing supported splitting paths and
+multi-wave rejection behavior are unchanged. The gate requires exactly one
+wave, not a zero-sized group.
+
+The original-problem rerun improves from 154 Pass / 77 Fail to 156 Pass /
+75 Fail across 231 bounded cases, with zero InternalError or Unrun.
+The two newly passing original failures are
+`dEQP-VK.graphicsfuzz.dead-barriers-in-loops` and
+`dEQP-VK.graphicsfuzz.early-return-and-barrier`.
+The separately bounded intentional device-loss case was not relaunched.
+
+The new compiled-stage regression fails on the preceding compiler with
+the actual nonlinear-barrier wrapper diagnostic. It passes with the fix
+and checks nested barriers, cross-lane groupshared neighbor reads, three
+invocations in a four-wide partial wave, and output guard words. A new
+transform regression checks branch placement and Group/Device/All fence
+scopes. Five unit and three lit negative fixtures now use two waves so
+their unsupported multi-wave coverage remains meaningful. All 36 wrapper
+unit tests and all 32 wrapper lit tests pass.
+
+The cached, assertion-enabled, PCH-disabled full FeMe suite passes 4,479
+checks with 29 unsupported. All 757 original GraphicsFuzz cases were rerun:
+702 Pass / 55 Fail versus 700 Pass / 57 Fail previously. Per-case comparison
+of both CTS reruns finds exactly the two expected Fail-to-Pass changes and
+no regressions. All 306 original-problem and 812 GraphicsFuzz QPA headers
+(including recovery attempts) confirm vendor 0x10000 and FeMe CPU Vulkan
+Device. The previously reproduced extra GraphicsFuzz timeout still fails.
+
+Evidence remains under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/`:
+`single-wave-after/report.txt`, `graphicsfuzz-single-wave/report.txt`,
+`check-feme-single-wave.log`, `single-wave-old-regression.log`, and
+`barrier-capture/`. Commit `2001955e52fe` records measured outcomes and
+remaining roadmap work. No new auxiliary CTS source changes, capability
+advertisement changes, agents or detached services were needed.
+
+The complete user request remains only partially resolved: 54 original
+GraphicsFuzz failures, two rasterization helper barrier failures, one
+genuine multiphase tessellation-control barrier, 16 experimental shader
+timeouts, and two feature/conformance cases remain, plus the separately
+bounded intentional device-loss timeout. The broader pre-existing
+GraphicsFuzz timeout is additional. Next steps are real multi-wave
+nonlinear/nested barrier scheduling and live-value preservation, remaining
+divergent-loop/reconvergence lowering, a tested watchdog/device-loss policy,
+and missing mandatory features. Certification cannot be manufactured by
+changing version strings; retain truthful advertisements.
