@@ -547,6 +547,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reject-reserved-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-texture
     COMMAND warp-compiler-harness --reject-reserved-texture)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-buffer-export
+    COMMAND warp-compiler-harness --shared-buffer-export)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-shared-buffer
+    COMMAND warp-compiler-harness --reference-shared-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-msaa-texture
     COMMAND warp-compiler-harness --reject-msaa-texture)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-planar-nv12

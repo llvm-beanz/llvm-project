@@ -998,6 +998,20 @@ allocator/list and ends the transition in a second submission. Other
 layers and planes use ordinary transitions. All three formats pass
 the exact copy and guarded shader oracles on the applicable routes.
 
+The packaged shared-buffer controls verify that FeMe exports a committed
+shared buffer, refuses export of an ordinary buffer without removing the
+device, and preserves exact copy bytes and guards after handle closure.
+Stock WARP also reopens the shared buffer and reads the bytes after both
+the handle and the original resource are released.
+
+An experimental FeMe open callback saw one allocation with 96 bytes of
+allocation-private data, no resource-private data, and a different KMD
+allocation handle from the original. The allocation record does not
+identify the originating UMD or recover all original resource flags.
+Returning `DXGI_ERROR_UNSUPPORTED` from the callback surfaced as public
+device removal with `DXGI_ERROR_DRIVER_INTERNAL_ERROR`. The callbacks
+were not retained; neither import nor clean public refusal is verified.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

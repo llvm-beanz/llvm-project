@@ -322,6 +322,9 @@ P010 and P016 pass the same committed and placed-array controls with
 Placed arrays of all three formats also preserve neighbouring texels
 and padding on boxed chroma uploads and complete a selected-plane split
 transition across separate submissions.
+Shared committed buffer export and rejection of ordinary buffer export
+pass on FeMe. Stock WARP also passes the import-and-lifetime control;
+FeMe import or clean public refusal remains open.
 The generated v138 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
