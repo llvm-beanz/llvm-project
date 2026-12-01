@@ -142565,3 +142565,13 @@ device. Add direct budget/priority admission evidence or a public
 constraint, then extend the matrix for planar whole copies, state
 pairing and removal. Do not claim product feature-level support from
 these headless tests.
+
+A separate bounded fence gate now passes on owned and stock routes:
+releasing an unsignaled fence wakes its armed CPU event and lets a
+following compute-queue signal complete. No large allocation or long
+copy is needed. The independent multithreaded waits, duplicate event
+handle wait, multi-fence wait and concurrent signal stress also pass.
+The independent fence-robustness method is still a failure on FeMe:
+its reverse copy lacks a confirmed producer handoff, so its result
+does not isolate fence lifetime behavior. Keep the explicit state
+checks and use the bounded public case for the release contract.
