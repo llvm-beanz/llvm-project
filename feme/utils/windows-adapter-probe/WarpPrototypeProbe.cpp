@@ -993,7 +993,8 @@ HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
 }
 
 HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
-                              bool PlacedArray, bool Reference) {
+                              bool PlacedArray, bool Reference,
+                              bool CopyHandoff) {
   const UINT16 Layers = PlacedArray ? 3 : 1;
   const UINT Subresources = 2 * Layers;
   const bool Wide = PlanarFormat != DXGI_FORMAT_NV12;
@@ -1037,7 +1038,9 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     if (SUCCEEDED(Result))
       Result = Device->CreatePlacedResource(
           Backing.Get(), Info.SizeInBytes, &Desc,
-          D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Texture));
+          CopyHandoff ? D3D12_RESOURCE_STATE_COMMON
+                      : D3D12_RESOURCE_STATE_COPY_DEST,
+          nullptr, IID_PPV_ARGS(&Texture));
   } else
     Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                              D3D12_RESOURCE_STATE_COPY_DEST,
@@ -1247,11 +1250,27 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
   if (FAILED(Result))
     return report("Create planar command objects", Result);
+  ComPtr<ID3D12CommandQueue> CopyQueue;
+  ComPtr<ID3D12CommandAllocator> CopyAllocator;
+  ComPtr<ID3D12GraphicsCommandList> CopyList;
+  if (CopyHandoff) {
+    QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&CopyQueue));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                              IID_PPV_ARGS(&CopyAllocator));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandList(0, QueueDesc.Type, CopyAllocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&CopyList));
+    if (FAILED(Result))
+      return report("Create planar copy-queue producer", Result);
+  }
+  auto *ProducerList = CopyHandoff ? CopyList.Get() : List.Get();
   if (PlacedArray) {
     D3D12_RESOURCE_BARRIER Alias{};
     Alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
     Alias.Aliasing.pResourceAfter = Texture.Get();
-    List->ResourceBarrier(1, &Alias);
+    ProducerList->ResourceBarrier(1, &Alias);
   }
   D3D12_TEXTURE_COPY_LOCATION Tex{}, Staging{};
   Tex.pResource = Texture.Get();
@@ -1261,13 +1280,15 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   for (UINT I = 0; I < Subresources; ++I) {
     Tex.SubresourceIndex = I;
     Staging.PlacedFootprint = Footprints[I];
-    List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, nullptr);
+    ProducerList->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, nullptr);
   }
   if (PlacedArray) {
     D3D12_BOX ChromaTexel{2, 1, 0, 3, 2, 1};
     Staging.PlacedFootprint = Footprints[Layers];
     Tex.SubresourceIndex = Subresources - 1;
-    List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, &ChromaTexel);
+    ProducerList->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, &ChromaTexel);
+  }
+  if (PlacedArray && !CopyHandoff) {
     D3D12_RESOURCE_BARRIER Split{};
     Split.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
@@ -1300,7 +1321,8 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Barrier.Transition = {Texture.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
                           D3D12_RESOURCE_STATE_COPY_SOURCE};
-    if (!PlacedArray || I != Subresources - 1)
+    // The copy queue decays both planes to COMMON, so the read can promote.
+    if (!CopyHandoff && (!PlacedArray || I != Subresources - 1))
       List->ResourceBarrier(1, &Barrier);
     List->CopyTextureRegion(&Staging, 0, 0, 0, &Tex, nullptr);
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -1328,6 +1350,23 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   Result = List->Close();
   if (FAILED(Result))
     return report("Close planar copy list", Result);
+  if (CopyHandoff) {
+    Result = CopyList->Close();
+    if (FAILED(Result))
+      return report("Close planar copy-queue producer", Result);
+    ID3D12CommandList *Producer[] = {CopyList.Get()};
+    CopyQueue->ExecuteCommandLists(1, Producer);
+    Result = report("Signal planar copy producer",
+                    CopyQueue->Signal(Fence.Get(), 1));
+    if (FAILED(Result))
+      return Result;
+    Result =
+        report("Wait for planar copy producer", Queue->Wait(Fence.Get(), 1));
+    if (FAILED(Result)) {
+      HRESULT Cleanup = waitFence(Fence.Get(), 1);
+      return FAILED(Cleanup) ? Cleanup : Result;
+    }
+  }
   ID3D12CommandList *Commands[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Commands);
   Result = waitQueue(Queue.Get(), Fence.Get(), PlacedArray ? 2 : 1);
@@ -8499,12 +8538,17 @@ int wmain(int Argc, wchar_t **Argv) {
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
   DXGI_FORMAT PlanarFormat = DXGI_FORMAT_UNKNOWN;
-  bool ReferencePlanar = false, PlacedPlanar = false;
+  bool ReferencePlanar = false, PlacedPlanar = false, PlanarCopyHandoff = false;
   if (Argc == 2) {
     std::wstring Mode = Argv[1];
     bool Ref = Mode.compare(0, 12, L"--reference-") == 0;
     if (Ref)
       Mode.erase(2, 10);
+    constexpr wchar_t HandoffPrefix[] = L"--copy-handoff-";
+    constexpr size_t PrefixSize = std::size(HandoffPrefix) - 1;
+    bool Handoff = Mode.compare(0, PrefixSize, HandoffPrefix) == 0;
+    if (Handoff)
+      Mode.erase(2, PrefixSize - 2);
     constexpr wchar_t ArraySuffix[] = L"-array";
     constexpr size_t SuffixSize = std::size(ArraySuffix) - 1;
     bool Array =
@@ -8518,8 +8562,11 @@ int wmain(int Argc, wchar_t **Argv) {
       PlanarFormat = DXGI_FORMAT_P010;
     else if (Mode == L"--planar-p016")
       PlanarFormat = DXGI_FORMAT_P016;
+    if (Handoff && !Array)
+      PlanarFormat = DXGI_FORMAT_UNKNOWN;
     ReferencePlanar = Ref && PlanarFormat != DXGI_FORMAT_UNKNOWN;
     PlacedPlanar = Array && PlanarFormat != DXGI_FORMAT_UNKNOWN;
+    PlanarCopyHandoff = Handoff && PlacedPlanar;
   }
   bool Planar = PlanarFormat != DXGI_FORMAT_UNKNOWN;
   bool ReferenceResidency =
@@ -9360,6 +9407,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
         "--[reference-]planar-{nv12,p010,p016}[-array]|"
+        "--[reference-]copy-handoff-planar-{nv12,p010,p016}-array|"
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--reference-shared-buffer|"
         "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
@@ -9571,7 +9619,7 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseMultisampleTextureRejection(Device.Get());
   if (SUCCEEDED(Result) && Planar)
     Result = exercisePlanarTexture(Device.Get(), PlanarFormat, PlacedPlanar,
-                                   ReferencePlanar);
+                                   ReferencePlanar, PlanarCopyHandoff);
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,

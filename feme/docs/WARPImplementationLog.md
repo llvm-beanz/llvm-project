@@ -1050,6 +1050,14 @@ out-of-bounds loads must return zero even if a neighboring physical
 slice exists. Both routes cover null views, heap rebinding, replay and
 held execution, with owned descriptor fault and wakeup controls.
 
+Inventory v141 adds copy-to-direct queue handoffs for placed NV12, P010
+and P016 arrays. The producer starts in COMMON and implicitly promotes
+all six subresources to COPY_DEST, including the boxed chroma copy.
+The consumer waits on the GPU fence and relies on copy-queue decay
+and implicit COPY_SOURCE promotion before transitioning for shader reads.
+Both routes verify every plane, layer and padding byte plus array luma;
+the owned route also verifies array chroma against the scalar oracle.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

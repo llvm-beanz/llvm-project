@@ -333,7 +333,9 @@ Linear wrap and mirror now pass on both routes through unbounded
 Root Signature 1.0/1.1 and finite Root Signature 1.1 static tables.
 Unbounded Texture1DArray SRVs now pass selected-slice sample/load,
 view-relative bounds, nulls and heap rebinding on both routes.
-The generated v140 inventory
+Placed NV12, P010 and P016 arrays also pass copy-queue promotion and
+decay with a GPU fence handoff to direct-queue readback and sampling.
+The generated v141 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

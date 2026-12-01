@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 140)
+  set(FEME_WARP_PROFILE_VERSION 141)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -557,15 +557,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reference-shared-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-msaa-texture
     COMMAND warp-compiler-harness --reject-msaa-texture)
-  feme_add_probe_test(NAME os-routed-warp-compiler-owned-planar-nv12
-    COMMAND warp-compiler-harness --planar-nv12)
-  feme_add_probe_test(NAME os-routed-warp-compiler-reference-planar-nv12
-    COMMAND warp-compiler-harness --reference-planar-nv12)
-  feme_add_probe_test(NAME os-routed-warp-compiler-owned-planar-nv12-array
-    COMMAND warp-compiler-harness --planar-nv12-array)
-  feme_add_probe_test(NAME os-routed-warp-compiler-reference-planar-nv12-array
-    COMMAND warp-compiler-harness --reference-planar-nv12-array)
-  foreach(FORMAT IN ITEMS p010 p016)
+  foreach(FORMAT IN ITEMS nv12 p010 p016)
     feme_add_probe_test(NAME os-routed-warp-compiler-owned-planar-${FORMAT}
       COMMAND warp-compiler-harness --planar-${FORMAT})
     feme_add_probe_test(NAME os-routed-warp-compiler-reference-planar-${FORMAT}
@@ -574,6 +566,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       COMMAND warp-compiler-harness --planar-${FORMAT}-array)
     feme_add_probe_test(NAME os-routed-warp-compiler-reference-planar-${FORMAT}-array
       COMMAND warp-compiler-harness --reference-planar-${FORMAT}-array)
+    feme_add_probe_test(NAME os-routed-warp-compiler-owned-copy-handoff-planar-${FORMAT}-array
+      COMMAND warp-compiler-harness --copy-handoff-planar-${FORMAT}-array)
+    feme_add_probe_test(NAME os-routed-warp-compiler-reference-copy-handoff-planar-${FORMAT}-array
+      COMMAND warp-compiler-harness --reference-copy-handoff-planar-${FORMAT}-array)
   endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-budgeted-residency
     COMMAND warp-compiler-harness --budgeted-residency)
