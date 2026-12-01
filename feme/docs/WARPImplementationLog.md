@@ -708,6 +708,33 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public unbounded binding admission
+
+The compiler-backed adapter now reports **resource binding tier3** instead of
+leaving its implemented runtime descriptor addressing behind tier1 limits.
+The observer-only bootstrap remains tier1. Existing one-million-resource
+and 2048-shader-visible-sampler heap limits are unchanged; product feature
+level remains null, and no graphics execution is inferred.
+
+Eight new owned/reference ordinary/ordered controls execute original DXIL
+with actual Root Signature 1.0/1.1 unbounded CBV, raw SRV/UAV, image SRV and
+sampler declarations. Four 300-slot resource classes share a 2400-entry
+physical heap including null sections. Five non-uniform lanes access
+indices 0/67/134/201/299, exceeding the former tier1 CBV/SRV/UAV limits.
+Independent 2048-entry sampler heaps execute indices 0/521/1042/1563/2047
+against real R32_FLOAT input and distinguish border samplers. Dormant mixed
+classes in overlapping unbounded physical extents remain legal.
+
+Post-record replacement changes both descriptor classes independently.
+The workload checks resource/sampler heap rebinding, null tables, guaranteed
+raw-buffer bounds, partial waves, every upload/output guard, three fresh-data
+replays, and queue-held owned list/allocator/root/pipeline/both CPU-heap
+teardown. Real resources and shader-visible heaps stay live until completion.
+All **76 finite/unbounded public promise controls pass**. Inventory v112
+requires all 76 exactly once and records the actual tier and heap limits.
+Complete static-sampler/root validation, other volatility/operation/format
+matrices, public invalid-access hardening and broader W2 gates remain open.
+
 #### Live heap residency admission
 
 Native make-resident/evict callbacks now resolve heap handles against the

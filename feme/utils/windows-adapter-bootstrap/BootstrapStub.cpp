@@ -1347,8 +1347,8 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
     return RecordResult(S_OK);
   }
 
-  // Keep the observed pre-device capability queries to baseline values so the
-  // probe can determine whether the runtime proceeds to the next DDI stage.
+  // The observer keeps baseline values; compiler-backed overrides describe
+  // the versioned executable profile rather than a complete product level.
   if (Args->Type == D3D12DDICAPS_TYPE_D3D12_OPTIONS && Args->pData &&
       Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0003)) {
     std::memset(Args->pData, 0, Args->DataSize);
@@ -1362,6 +1362,7 @@ HRESULT APIENTRY getCaps(D3D12DDI_HADAPTER, CONST D3D12DDIARG_GETCAPS *Args) {
         D3D12DDI_CROSS_NODE_SHARING_TIER_NOT_SUPPORTED;
     Options->ResourceHeapTier = D3D12DDI_RESOURCE_HEAP_TIER_1;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    Options->ResourceBindingTier = D3D12DDI_RESOURCE_BINDING_TIER_3;
     if (Args->DataSize >= sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0031))
       static_cast<D3D12DDI_D3D12_OPTIONS_DATA_0031 *>(Args->pData)
           ->CopyQueueTimestampQueriesSupported = TRUE;

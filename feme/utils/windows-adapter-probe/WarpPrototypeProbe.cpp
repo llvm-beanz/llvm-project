@@ -2433,7 +2433,24 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
-                             UINT Flags, bool Legacy) {
+                             UINT Flags, bool Legacy, bool Unbounded) {
+  const UINT Classes = Unbounded ? 4 : 2;
+  const UINT Count = Unbounded ? 300 : 1;
+  const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
+  const UINT DispatchCount = Unbounded ? 4 : 3;
+  constexpr UINT SamplerCount = 2048;
+  if (Unbounded) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+    HRESULT Status =
+        report("Query unbounded binding tier",
+               Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                           &Options, sizeof(Options)));
+    if (FAILED(Status))
+      return Status;
+    if (Options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_3)
+      return report("Unbounded all-class controls require binding tier 3",
+                    E_FAIL);
+  }
   D3D12_FEATURE_DATA_ROOT_SIGNATURE Support{D3D_ROOT_SIGNATURE_VERSION_1_1};
   HRESULT Result =
       report("Query root-signature version",
@@ -2444,18 +2461,19 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (Support.HighestVersion < (Legacy ? D3D_ROOT_SIGNATURE_VERSION_1_0
                                        : D3D_ROOT_SIGNATURE_VERSION_1_1))
     return report("Missing root-signature version", E_FAIL);
-  D3D12_DESCRIPTOR_RANGE1 Ranges[2]{};
-  D3D12_ROOT_PARAMETER1 Parameters[4]{};
+  D3D12_DESCRIPTOR_RANGE1 Ranges[5]{};
+  D3D12_ROOT_PARAMETER1 Parameters[7]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
   Parameters[0].Descriptor = {3, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
-  for (UINT I = 0; I < 2; ++I) {
+  for (UINT I = 0; I < Classes; ++I) {
     auto &Parameter = Parameters[I + 1];
     if (Tables) {
-      Ranges[I] = {I ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
-                     : D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                   1,
+      Ranges[I] = {I == 2   ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV
+                   : I == 1 ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
+                            : D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                   Unbounded ? UINT_MAX : 1,
                    3,
-                   7,
+                   I == 3 ? 8u : 7u,
                    static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Flags),
                    0};
       Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -2467,13 +2485,25 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                               static_cast<D3D12_ROOT_DESCRIPTOR_FLAGS>(Flags)};
     }
   }
-  Parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-  Parameters[3].Constants = {0, 0, 2};
+  if (Unbounded) {
+    Ranges[Classes] = {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
+                       UINT_MAX,
+                       3,
+                       8,
+                       D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,
+                       0};
+    Parameters[Classes + 1].ParameterType =
+        D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[Classes + 1].DescriptorTable = {1, &Ranges[Classes]};
+  }
+  Parameters[ConstantsIndex].ParameterType =
+      D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[ConstantsIndex].Constants = {0, 0, 2};
   ComPtr<ID3DBlob> Blob, Errors;
   if (Legacy) {
-    D3D12_ROOT_PARAMETER LegacyParameters[4]{};
-    D3D12_DESCRIPTOR_RANGE LegacyRanges[2]{};
-    for (UINT I = 0; I < ARRAYSIZE(Parameters); ++I) {
+    D3D12_ROOT_PARAMETER LegacyParameters[7]{};
+    D3D12_DESCRIPTOR_RANGE LegacyRanges[5]{};
+    for (UINT I = 0; I <= ConstantsIndex; ++I) {
       const auto &Input = Parameters[I];
       auto &Output = LegacyParameters[I];
       Output.ParameterType = Input.ParameterType;
@@ -2491,7 +2521,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              Input.Descriptor.RegisterSpace};
     }
     D3D12_ROOT_SIGNATURE_DESC Desc{};
-    Desc.NumParameters = ARRAYSIZE(LegacyParameters);
+    Desc.NumParameters = ConstantsIndex + 1;
     Desc.pParameters = LegacyParameters;
     Result = report("Serialize 1.0 root promises",
                     D3D12SerializeRootSignature(
@@ -2499,7 +2529,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   } else {
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
     Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-    Desc.Desc_1_1.NumParameters = ARRAYSIZE(Parameters);
+    Desc.Desc_1_1.NumParameters = ConstantsIndex + 1;
     Desc.Desc_1_1.pParameters = Parameters;
     Result =
         report("Serialize 1.1 root promises",
@@ -2523,7 +2553,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                                                      IID_PPV_ARGS(&Pipeline)));
   if (FAILED(Result))
     return Result;
-  constexpr UINT Bytes = 256, UploadBytes = 1536, SeedOffset = 1024;
+  constexpr UINT Bytes = 256, UploadBytes = 2048, SeedOffset = 1024;
+  constexpr UINT ImageOffset = 1536;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   D3D12_RESOURCE_DESC Desc{};
@@ -2570,6 +2601,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     }
     Source[64] = 17 + Iteration * 100;
     Source[192] = 29 + Iteration * 100;
+    if (Unbounded) {
+      Source[SeedOffset / sizeof(UINT) + 56] = 401 + Iteration * 700;
+      Source[SeedOffset / sizeof(UINT) + 60] = 503 + Iteration * 700;
+      float Texel = static_cast<float>(11 + Iteration * 10);
+      std::memcpy(&Source[ImageOffset / sizeof(UINT)], &Texel, sizeof(Texel));
+    }
     void *Memory = nullptr;
     HRESULT Status =
         report("Map root-promise input", Upload->Map(0, &NoRead, &Memory));
@@ -2583,12 +2620,70 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   Result = WriteSource(0);
   if (FAILED(Result))
     return Result;
+  ComPtr<ID3D12Resource> Image;
   ComPtr<ID3D12DescriptorHeap> CPUHeap, GPUHeaps[2];
-  UINT Stride = 0;
+  ComPtr<ID3D12DescriptorHeap> CPUSamplers, GPUSamplers[2];
+  UINT Stride = 0, SamplerStride = 0;
+  if (Unbounded) {
+    D3D12_RESOURCE_DESC ImageDesc{};
+    ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    ImageDesc.Width = ImageDesc.Height = 1;
+    ImageDesc.DepthOrArraySize = ImageDesc.MipLevels = 1;
+    ImageDesc.Format = DXGI_FORMAT_R32_FLOAT;
+    ImageDesc.SampleDesc.Count = 1;
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    Result = report(
+        "Create unbounded image",
+        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &ImageDesc,
+                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                        IID_PPV_ARGS(&Image)));
+    if (FAILED(Result))
+      return Result;
+    D3D12_DESCRIPTOR_HEAP_DESC SamplerHeapDesc{};
+    SamplerHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+    SamplerHeapDesc.NumDescriptors = 2;
+    Result = report("Create unbounded CPU samplers",
+                    Device->CreateDescriptorHeap(&SamplerHeapDesc,
+                                                 IID_PPV_ARGS(&CPUSamplers)));
+    if (FAILED(Result))
+      return Result;
+    SamplerStride =
+        Device->GetDescriptorHandleIncrementSize(SamplerHeapDesc.Type);
+    if (!SamplerStride)
+      return report("Missing unbounded sampler stride", E_FAIL);
+    auto CPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
+    for (UINT I = 0; I < 2; ++I) {
+      D3D12_SAMPLER_DESC Sampler{};
+      Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+      Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+          D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+      Sampler.MaxAnisotropy = 1;
+      Sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+      Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+      Sampler.BorderColor[0] = I ? 47.0f : 31.0f;
+      Sampler.BorderColor[3] = 1.0f;
+      Device->CreateSampler(&Sampler, {CPU.ptr + I * SamplerStride});
+    }
+    SamplerHeapDesc.NumDescriptors = SamplerCount;
+    SamplerHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    for (UINT I = 0; I < 2; ++I) {
+      Result = report("Create unbounded GPU samplers",
+                      Device->CreateDescriptorHeap(
+                          &SamplerHeapDesc, IID_PPV_ARGS(&GPUSamplers[I])));
+      if (FAILED(Result))
+        return Result;
+      auto GPU = GPUSamplers[I]->GetCPUDescriptorHandleForHeapStart();
+      for (UINT Index = 0; Index < SamplerCount; ++Index)
+        Device->CopyDescriptorsSimple(
+            1, {GPU.ptr + Index * SamplerStride},
+            {CPU.ptr + (I ^ (Index & 1)) * SamplerStride},
+            SamplerHeapDesc.Type);
+    }
+  }
   if (Tables) {
     D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
     HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    HeapDesc.NumDescriptors = 6;
+    HeapDesc.NumDescriptors = 3 * Classes;
     Result =
         report("Create root-promise CPU descriptors",
                Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&CPUHeap)));
@@ -2607,7 +2702,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       SRV.Buffer.NumElements = 5;
       SRV.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
       Device->CreateShaderResourceView(I == 2 ? nullptr : Upload.Get(), &SRV,
-                                       {CPU.ptr + I * 2 * Stride});
+                                       {CPU.ptr + I * Classes * Stride});
       Result = report("Create root-promise SRV status",
                       Device->GetDeviceRemovedReason());
       if (FAILED(Result))
@@ -2618,14 +2713,39 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       CBV.BufferLocation =
           I == 2 ? 0 : Upload->GetGPUVirtualAddress() + (I ? 768 : 256);
       CBV.SizeInBytes = 256;
-      Device->CreateConstantBufferView(&CBV, {CPU.ptr + (I * 2 + 1) * Stride});
+      Device->CreateConstantBufferView(&CBV,
+                                       {CPU.ptr + (I * Classes + 1) * Stride});
       Result = report("Create root-promise CBV status",
                       Device->GetDeviceRemovedReason());
       if (FAILED(Result))
         return Result;
+      if (Unbounded) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+        UAV.Format = DXGI_FORMAT_R32_TYPELESS;
+        UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        UAV.Buffer.FirstElement = I == 1 ? 60 : 56;
+        UAV.Buffer.NumElements = 1;
+        UAV.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        Device->CreateUnorderedAccessView(
+            I == 2 ? nullptr : Output.Get(), nullptr, &UAV,
+            {CPU.ptr + (I * Classes + 2) * Stride});
+        Result = report("Create unbounded UAV status",
+                        Device->GetDeviceRemovedReason());
+        if (FAILED(Result))
+          return Result;
+        D3D12_SHADER_RESOURCE_VIEW_DESC ImageView{};
+        ImageView.Format = DXGI_FORMAT_R32_FLOAT;
+        ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        ImageView.Shader4ComponentMapping =
+            D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        ImageView.Texture2D.MipLevels = 1;
+        Device->CreateShaderResourceView(
+            I == 2 ? nullptr : Image.Get(), &ImageView,
+            {CPU.ptr + (I * Classes + 3) * Stride});
+      }
     }
     HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-    HeapDesc.NumDescriptors = 4;
+    HeapDesc.NumDescriptors = 2 * Classes * Count;
     for (UINT I = 0; I < 2; ++I) {
       Result = report(
           "Create root-promise GPU descriptors",
@@ -2633,10 +2753,16 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       if (FAILED(Result))
         return Result;
       auto GPU = GPUHeaps[I]->GetCPUDescriptorHandleForHeapStart();
-      Device->CopyDescriptorsSimple(2, GPU, {CPU.ptr + I * 2 * Stride},
-                                    HeapDesc.Type);
-      Device->CopyDescriptorsSimple(2, {GPU.ptr + 2 * Stride},
-                                    {CPU.ptr + 4 * Stride}, HeapDesc.Type);
+      for (UINT Index = 0; Index < Count; ++Index)
+        for (UINT Class = 0; Class < Classes; ++Class) {
+          Device->CopyDescriptorsSimple(
+              1, {GPU.ptr + (Class * Count + Index) * Stride},
+              {CPU.ptr + ((I ^ (Index & 1)) * Classes + Class) * Stride},
+              HeapDesc.Type);
+          Device->CopyDescriptorsSimple(
+              1, {GPU.ptr + ((Classes + Class) * Count + Index) * Stride},
+              {CPU.ptr + (2 * Classes + Class) * Stride}, HeapDesc.Type);
+        }
     }
   }
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
@@ -2666,16 +2792,28 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
   if (FAILED(Result))
     return Result;
-  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+  auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
                         D3D12_RESOURCE_STATES After) {
     D3D12_RESOURCE_BARRIER Barrier{};
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    Barrier.Transition = {Output.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                           Before, After};
     List->ResourceBarrier(1, &Barrier);
   };
+  if (Unbounded) {
+    D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
+    Destination.pResource = Image.Get();
+    Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    Input.pResource = Upload.Get();
+    Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    Input.PlacedFootprint = {ImageOffset,
+                             {DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 256}};
+    List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
+    Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  }
   List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
-  Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+  Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
              D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   List->SetComputeRootSignature(Root.Get());
   List->SetComputeRootUnorderedAccessView(0, Output->GetGPUVirtualAddress());
@@ -2685,29 +2823,39 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
        (Flags &
         (D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE |
          D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS)));
-  List->SetComputeRoot32BitConstant(3, Bounds, 1);
-  for (UINT I = 0; I < 3; ++I) {
+  List->SetComputeRoot32BitConstant(ConstantsIndex, Bounds, 1);
+  for (UINT I = 0; I < DispatchCount; ++I) {
     if (Tables) {
-      auto *DescriptorHeap = GPUHeaps[I == 1 ? 1 : 0].Get();
-      List->SetDescriptorHeaps(1, &DescriptorHeap);
-      auto GPU = DescriptorHeap->GetGPUDescriptorHandleForHeapStart();
-      if (I == 2)
-        GPU.ptr += 2 * Stride;
-      List->SetComputeRootDescriptorTable(1, GPU);
-      List->SetComputeRootDescriptorTable(2, {GPU.ptr + Stride});
+      const UINT HeapIndex = I == 1 ? 1 : 0;
+      ID3D12DescriptorHeap *Heaps[] = {GPUHeaps[HeapIndex].Get(),
+                                       GPUSamplers[I >= 2 ? 1 : 0].Get()};
+      List->SetDescriptorHeaps(Unbounded ? 2 : 1, Heaps);
+      auto GPU = Heaps[0]->GetGPUDescriptorHandleForHeapStart();
+      if (I + 1 == DispatchCount)
+        GPU.ptr += Classes * Count * Stride;
+      for (UINT Class = 0; Class < Classes; ++Class)
+        List->SetComputeRootDescriptorTable(Class + 1,
+                                            {GPU.ptr + Class * Count * Stride});
+      if (Unbounded)
+        List->SetComputeRootDescriptorTable(
+            Classes + 1, Heaps[1]->GetGPUDescriptorHandleForHeapStart());
     } else {
       List->SetComputeRootShaderResourceView(1, Upload->GetGPUVirtualAddress() +
                                                     (I == 1 ? 528 : 16));
       List->SetComputeRootConstantBufferView(2, Upload->GetGPUVirtualAddress() +
                                                     (I == 1 ? 768 : 256));
     }
-    List->SetComputeRoot32BitConstant(3, 4 + I * 12, 0);
+    List->SetComputeRoot32BitConstant(ConstantsIndex, 4 + I * 12, 0);
     List->Dispatch(1, 1, 1);
   }
-  Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+  Transition(Output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
              D3D12_RESOURCE_STATE_COPY_SOURCE);
   List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, Bytes);
-  Transition(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+  Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+             D3D12_RESOURCE_STATE_COPY_DEST);
+  if (Unbounded)
+    Transition(Image.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
   Result = report("Close root-promise list", List->Close());
   if (FAILED(Result))
     return Result;
@@ -2730,11 +2878,28 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           (Legacy ||
            (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE))) {
         auto CPU = CPUHeap->GetCPUDescriptorHandleForHeapStart();
-        for (UINT I = 0; I < 2; ++I)
-          Device->CopyDescriptorsSimple(
-              2, GPUHeaps[I]->GetCPUDescriptorHandleForHeapStart(),
-              {CPU.ptr + (Swap ? 1 - I : I) * 2 * Stride},
-              D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        for (UINT I = 0; I < 2; ++I) {
+          auto GPU = GPUHeaps[I]->GetCPUDescriptorHandleForHeapStart();
+          for (UINT Index = 0; Index < Count; ++Index)
+            for (UINT Class = 0; Class < Classes; ++Class)
+              Device->CopyDescriptorsSimple(
+                  1, {GPU.ptr + (Class * Count + Index) * Stride},
+                  {CPU.ptr +
+                   (((Swap ? 1 - I : I) ^ (Index & 1)) * Classes + Class) *
+                       Stride},
+                  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+          if (Unbounded) {
+            auto SamplerCPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
+            auto SamplerGPU =
+                GPUSamplers[I]->GetCPUDescriptorHandleForHeapStart();
+            for (UINT Index = 0; Index < SamplerCount; ++Index)
+              Device->CopyDescriptorsSimple(
+                  1, {SamplerGPU.ptr + Index * SamplerStride},
+                  {SamplerCPU.ptr +
+                   ((Swap ? 1 - I : I) ^ (Index & 1)) * SamplerStride},
+                  D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+          }
+        }
       }
       void *Memory = nullptr;
       HRESULT Status = report("Seed root-promise readback",
@@ -2777,6 +2942,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           Pipeline.Reset();
           Root.Reset();
           CPUHeap.Reset();
+          CPUSamplers.Reset();
         }
         Status = report("Release root-promise gate", Gate->Signal(1));
         if (FAILED(Status))
@@ -2787,15 +2953,31 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       if (FAILED(Status))
         return Status;
       Pending = 0;
-      Expected.fill(0xabababab);
-      for (UINT Dispatch = 0; Dispatch < 3; ++Dispatch)
+      std::copy_n(Source.data() + SeedOffset / sizeof(UINT), Expected.size(),
+                  Expected.data());
+      for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
         for (UINT I = 0; I < 5; ++I) {
-          bool Second = (Dispatch == 1) != Swap;
+          UINT Index = Unbounded ? (I == 4 ? 299 : I * 67) : 0;
+          bool Second = ((Dispatch == 1) != Swap) != ((Index & 1) != 0);
+          UINT Sample = 0;
+          if (Unbounded) {
+            float Texel;
+            std::memcpy(&Texel, &Source[ImageOffset / sizeof(UINT)],
+                        sizeof(Texel));
+            bool SamplerSecond =
+                ((Dispatch >= 2) != Swap) != ((Index & 1) != 0);
+            Sample =
+                I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
+          }
           Expected[4 + Dispatch * 12 + I] =
-              (Tables && Dispatch == 2
+              (Tables && Dispatch + 1 == DispatchCount
                    ? 0
                    : (Bounds && I == 4 ? 0 : Source[(Second ? 132 : 4) + I]) +
-                         Source[Second ? 192 : 64]) +
+                         Source[Second ? 192 : 64] +
+                         (Unbounded ? Source[SeedOffset / sizeof(UINT) +
+                                             (Second ? 60 : 56)] +
+                                          Sample
+                                    : 0)) +
               I;
         }
       Status =
@@ -2838,10 +3020,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       return Cleanup;
   }
   if (SUCCEEDED(Result))
-    std::printf(
-        "Root-signature promises, heap rebinding, nulls, guards, "
-        "replay and held lifetime PASS (tables=%u flags=%u legacy=%u)\n",
-        Tables, Flags, Legacy);
+    std::printf("Root-signature promises, heap rebinding, nulls, guards, "
+                "replay and held lifetime PASS (tables=%u flags=%u legacy=%u "
+                "unbounded=%u)\n",
+                Tables, Flags, Legacy, Unbounded);
   return Result;
 }
 
@@ -6171,6 +6353,7 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
+  bool UnboundedPromises = false;
   UINT PromiseFlags = 0;
   if (Argc == 5 &&
       (std::wcscmp(Argv[1], L"--root-promises") == 0 ||
@@ -6178,8 +6361,10 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-root-promises") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-root-promises") == 0) &&
       (std::wcscmp(Argv[3], L"root") == 0 ||
-       std::wcscmp(Argv[3], L"table") == 0)) {
-    TablePromises = std::wcscmp(Argv[3], L"table") == 0;
+       std::wcscmp(Argv[3], L"table") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded") == 0)) {
+    UnboundedPromises = std::wcscmp(Argv[3], L"unbounded") == 0;
+    TablePromises = UnboundedPromises || std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
       const wchar_t *Name;
       UINT Flags;
@@ -6198,7 +6383,9 @@ int wmain(int Argc, wchar_t **Argv) {
                                      {L"bounds-static", 0x10008}};
     for (const auto &Option : Options)
       if (std::wcscmp(Argv[4], Option.Name) == 0 &&
-          (TablePromises || !(Option.Flags & ~14u))) {
+          (TablePromises || !(Option.Flags & ~14u)) &&
+          (!UnboundedPromises || Option.Flags == 3 ||
+           std::wcscmp(Option.Name, L"legacy") == 0)) {
         RootPromises = true;
         PromiseFlags = Option.Flags;
         LegacyPromises = std::wcscmp(Option.Name, L"legacy") == 0;
@@ -7493,9 +7680,9 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
-    Result =
-        exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises, Reference,
-                             TablePromises, PromiseFlags, LegacyPromises);
+    Result = exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises,
+                                  Reference, TablePromises, PromiseFlags,
+                                  LegacyPromises, UnboundedPromises);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
@@ -7680,7 +7867,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = IndirectBuffers                     ? 6
+      UINT ExpectedHeaps = UnboundedPromises                   ? 5
+                           : IndirectBuffers                   ? 6
                            : AtomicCopies || IndirectConstants ? 5
                            : RecordCounters                    ? 6
                            : PredicateSnapshots || ImmediateWrites ||
@@ -7698,7 +7886,8 @@ int wmain(int Argc, wchar_t **Argv) {
                     Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
                     Data.Maps == Data.Unmaps &&
                     Data.MakeResidentCallbacks ==
-                        (IndirectBuffers                     ? 7u
+                        (UnboundedPromises                   ? 6u
+                         : IndirectBuffers                   ? 7u
                          : AtomicCopies || IndirectConstants ? 6u
                          : RecordCounters                    ? 7u
                          : PredicateSnapshots || ImmediateWrites ||
@@ -7767,7 +7956,8 @@ int wmain(int Argc, wchar_t **Argv) {
       ValidOwned &=
           Audit &&
           Dispatches ==
-              (RootPromises         ? (OrderedRootPromises ? 3u : 9u)
+              (RootPromises         ? (UnboundedPromises ? 4u : 3u) *
+                                          (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
@@ -7778,7 +7968,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (RootPromises ? (OrderedRootPromises ? 2u : 6u)
+          Copies == (RootPromises ? (UnboundedPromises ? 3u : 2u) *
+                                        (OrderedRootPromises ? 1u : 3u)
                      : IndirectConstants
                          ? (IndirectBuffers ? 5u : 3u) *
                                (OrderedIndirectConstants ? 1u : 3u)

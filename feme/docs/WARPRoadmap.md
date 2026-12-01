@@ -228,7 +228,18 @@ caller outputs and avoid KMD paging callbacks; failed deallocation retains
 registration until cleanup retry. Other handle-taking callbacks, public
 residency priorities/budgets and the remaining W2 resource contracts are not
 closed by this correction.
-The generated v111 inventory
+The compiler-backed adapter now admits unbounded binding publicly with
+resource binding tier3. Eight owned/reference Root Signature 1.0/1.1 controls
+execute 300-slot CBV/raw-SRV/raw-UAV/image-SRV classes through mixed
+2400-entry physical heaps and full 2048-entry sampler heaps, including non-uniform
+access to the last sampler. Real images, border samplers, live post-record
+replacement, independent heaps, nulls, partial waves, complete guards, replay
+and held recording/code/CPU-heap lifetime pass. Together with the finite
+promise matrix, all 76 controls pass. Observer-only tier1, one-million-resource
+and 2048-shader-visible-sampler heap limits and product feature level null
+remain; full root/static-sampler validation and the remaining W2 gates do not
+close by promoting this verified binding capability.
+The generated v112 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -697,7 +708,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders. Admit unbounded bindings publicly only with truthful tier/limit reporting, including live heap replacement, non-uniform lanes, dormant descriptors and invalid accesses. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
+| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders, including normative static-sampler limits. Extend passing public tier3 unbounded all-class controls to remaining view kinds and explicit invalid-access hardening. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/priority/budget behavior or explicitly constrain public admission. Extend live-registry handle validation beyond residency callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
