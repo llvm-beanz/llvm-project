@@ -132,6 +132,67 @@ TEST(LinearizeTest, GuardsIntegerDivisorsInSerializedArms) {
   }
 }
 
+TEST(LinearizeTest, RemasksLoopMemoryDiamondAfterItsConditionBecomesDivergent) {
+  for (bool HasOpaqueCall : {false, true}) {
+    SCOPED_TRACE(HasOpaqueCall);
+    LLVMContext Ctx;
+    std::string IR = R"(
+      define void @main(ptr %state, i1 %mode) #0 {
+      Flow8:
+        %input = call float @feme.stage.input.load.f32(
+            i32 0, i32 0, i32 0, i32 0)
+        br label %loop
+      loop:
+        %value = load i32, ptr %state
+        %choose = icmp eq i32 %value, 0
+        br i1 %choose, label %Flow5, label %skip
+      skip:
+        br label %Flow6
+      merge:
+        %limit = fptosi float %input to i32
+        %stop = icmp ne i32 %limit, 0
+        br i1 %stop, label %loop.exit.guard, label %Flow7.latch
+      Flow5:
+        store i32 0, ptr %state
+        br i1 %mode, label %Flow4, label %inner.merge
+      fallback:
+        %old = load i32, ptr %state
+        %updated = add i32 %old, 3
+        store i32 %updated, ptr %state
+        br label %merge
+      Flow6:
+        %take = phi i1 [false, %inner.merge], [true, %skip]
+        br i1 %take, label %fallback, label %merge
+      Flow4:
+        br label %inner.merge
+      inner.merge:
+        br label %Flow6
+      Flow7.latch:
+        br label %loop
+      loop.exit.guard:
+        ret void
+      }
+      declare float @feme.stage.input.load.f32(i32, i32, i32, i32)
+      declare void @opaque()
+      attributes #0 = { "hlsl.shader"="pixel" "feme.shader.stage"="fragment" }
+    )";
+    if (HasOpaqueCall)
+      IR.insert(IR.find("        br label %merge\n"),
+                "        call void @opaque()\n");
+    auto M = parseIR(Ctx, IR);
+    ASSERT_TRUE(M);
+    EXPECT_TRUE(run(*M));
+    ASSERT_FALSE(verifyModule(*M, &errs()));
+    Function *F = M->getFunction("main");
+    BasicBlock *Relay = nullptr;
+    for (BasicBlock &BB : *F)
+      if (BB.getName() == "Flow6")
+        Relay = &BB;
+    ASSERT_TRUE(Relay);
+    EXPECT_EQ(isa<CondBrInst>(Relay->getTerminator()), HasOpaqueCall);
+  }
+}
+
 TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {
   for (unsigned Case = 0; Case != 3; ++Case) {
     bool HasBodyExit = Case == 1;

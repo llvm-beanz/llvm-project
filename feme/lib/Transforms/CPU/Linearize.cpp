@@ -65,6 +65,7 @@
 #include "llvm/Analysis/CycleAnalysis.h"
 #include "llvm/Analysis/InstructionSimplify.h"
 #include "llvm/Analysis/PostDominators.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -2274,8 +2275,34 @@ public:
   /// exit block, or the shape is otherwise unsupported) -- the caller is
   /// expected to fall back to its own, more specific diagnostic in that
   /// case. On success, returns the diamond's own (now-flattened)
-  /// reconvergence block.
-  std::optional<BasicBlock *> flattenLoopBodyDiamond(BasicBlock *Start);
+  /// reconvergence block. With \p RequireMaskedMemory, only operations
+  /// that can safely receive another predicate are allowed.
+  std::optional<BasicBlock *>
+  flattenLoopBodyDiamond(BasicBlock *Start, bool RequireMaskedMemory = false);
+
+  /// A late loop-body cleanup has no entry-mask state to thread. Only
+  /// ordinary masked memory, predicated integer division/remainder, and
+  /// safely speculatable instructions can receive another branch mask.
+  bool regionCanBeRemasked(BasicBlock *Start, BasicBlock *End) {
+    SmallPtrSet<BasicBlock *, 8> Visited;
+    SmallVector<BasicBlock *, 8> Worklist{Start};
+    while (!Worklist.empty()) {
+      BasicBlock *BB = Worklist.pop_back_val();
+      if (BB == End || !Visited.insert(BB).second)
+        continue;
+      for (Instruction &I : *BB) {
+        if (isa<PHINode, CondBrInst, UncondBrInst>(I) || I.isIntDivRem())
+          continue;
+        if (auto *Call = dyn_cast<CallInst>(&I))
+          if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
+            continue;
+        if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
+          return false;
+      }
+      append_range(Worklist, successors(BB));
+    }
+    return true;
+  }
 
   /// Roadmap L292: whether any block strictly between \p Start (inclusive)
   /// and \p End (exclusive) contains a `feme.stage.*` mask-affecting op
@@ -3390,7 +3417,8 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
 }
 
 std::optional<BasicBlock *>
-DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start) {
+DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start,
+                                         bool RequireMaskedMemory) {
   if (!isa<CondBrInst>(Start->getTerminator()))
     return std::nullopt;
   BasicBlock *R = immediatePostDom(Start);
@@ -3442,7 +3470,8 @@ DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start) {
   // the loop's real mask, silently baked in a wrong, always-"demote never
   // happened before this iteration" guess, corrupting every later
   // iteration's masked output.
-  if (regionHasStageMaskOps(Start, R)) {
+  if (regionHasStageMaskOps(Start, R) ||
+      (RequireMaskedMemory && !regionCanBeRemasked(Start, R))) {
     // Roadmap L425(a) (3rd bug): the `validate` call just above has
     // already inserted every block its walk visited into the *shared*
     // `MergeVisited` set (tracked in `LastRegionVisited`), on the
@@ -10261,14 +10290,19 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
       while (FlattenedAny) {
         FlattenedAny = false;
         for (BasicBlock &BB : F) {
-          if (CI3.getCycle(&BB).isValid())
-            continue;
           auto *CondBr = dyn_cast<CondBrInst>(BB.getTerminator());
           if (!CondBr || !UI3.isDivergentTerminator(CondBr))
             continue;
-          if (DF2.flattenLoopBodyDiamond(&BB)) {
+          // Loop masking can make a formerly uniform body diamond divergent.
+          // Revisit only regions whose existing memory masks will be narrowed,
+          // never replaced, and which cannot change invocation-mask state.
+          bool InCycle = CI3.getCycle(&BB).isValid();
+          if (DF2.flattenLoopBodyDiamond(&BB,
+                                         /*RequireMaskedMemory=*/InCycle)) {
             Changed = true;
             FlattenedAny = true;
+            DT3.recalculate(F);
+            PDT3.recalculate(F);
             break; // The scan below is stale the moment any block's
                    // terminator changes; restart it.
           }

@@ -518,6 +518,14 @@ where it's discussed, and summarized here:
   insufficient: division by zero and signed division overflow introduce
   undefined behavior before the merge. Active lanes keep their original
   operands.
+- **Loop masking can expose another body diamond.** A fresh post-loop
+  uniformity analysis revisits acyclic, reconverging body regions containing
+  only ordinary masked memory, predicatable integer division/remainder and
+  safely speculatable instructions. Existing load/store predicates retain
+  the enclosing loop masks and are intersected with the new branch masks.
+  Loop-control edges, invocation-mask state changes, other memory accesses
+  and opaque side effects remain deferred; this is not general remasking of
+  stage/resource calls.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::
