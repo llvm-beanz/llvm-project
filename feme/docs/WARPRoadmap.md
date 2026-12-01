@@ -875,7 +875,10 @@ those failures separate from the passing headless cases.
 
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and
-unblocks a waiting compute queue without device removal. The independent
+unblocks a waiting compute queue without device removal. Same-device
+shared-fence imports also retain the fence after closing the exported
+handle and dropping the exporter; CPU and queue signals through one
+import are visible to the other. The independent
 multi-fence and multithreaded wait/signal cases pass; this does not close
 the remaining removal and state-history matrices.
 

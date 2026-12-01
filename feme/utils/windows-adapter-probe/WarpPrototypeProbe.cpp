@@ -709,6 +709,50 @@ HRESULT exerciseMultipleFenceEvents(ID3D12Device *Device,
   return Result;
 }
 
+HRESULT exerciseSharedFence(ID3D12Device *Device, ID3D12CommandQueue *Queue,
+                            HANDLE Event) {
+  ComPtr<ID3D12Fence> Exported, Imported, Sibling;
+  HRESULT Result =
+      Device->CreateFence(7, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&Exported));
+  if (FAILED(Result))
+    return report("Create shared fence", Result);
+  HANDLE Shared = nullptr;
+  Result = Device->CreateSharedHandle(Exported.Get(), nullptr, GENERIC_ALL,
+                                      nullptr, &Shared);
+  if (FAILED(Result))
+    return report("Export shared fence", Result);
+  Result = Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported));
+  if (SUCCEEDED(Result))
+    Result = Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Sibling));
+  if (!CloseHandle(Shared))
+    return report("Close shared fence handle",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  if (FAILED(Result))
+    return report("Import shared fence", Result);
+  Exported.Reset();
+  if (Imported->GetCompletedValue() != 7 || Sibling->GetCompletedValue() != 7)
+    return report("Shared fence did not retain its initial value", E_FAIL);
+  Result = Sibling->SetEventOnCompletion(9, Event);
+  if (FAILED(Result))
+    return report("Arm shared fence completion", Result);
+  Result = Queue->Wait(Imported.Get(), 8);
+  if (FAILED(Result))
+    return report("Queue wait on imported fence", Result);
+  Result = Queue->Signal(Imported.Get(), 9);
+  bool Held = WaitForSingleObject(Event, 100) == WAIT_TIMEOUT &&
+              Sibling->GetCompletedValue() == 7;
+  HRESULT Released = Sibling->Signal(8);
+  if (FAILED(Result))
+    return report("Signal imported fence from queue", Result);
+  if (FAILED(Released))
+    return report("Signal sibling import", Released);
+  if (!Held || WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0)
+    return report("Shared fence queue wait or completion mismatch", E_FAIL);
+  return Imported->GetCompletedValue() == 9 && Sibling->GetCompletedValue() == 9
+             ? S_OK
+             : report("Shared fence imports diverged", E_FAIL);
+}
+
 HRESULT exerciseFences(ID3D12Device *Device) {
   ComPtr<ID3D12Fence> Fence;
   ComPtr<ID3D12CommandQueue> Queue;
@@ -805,8 +849,12 @@ HRESULT exerciseFences(ID3D12Device *Device) {
       return Status;
     if (Fence->GetCompletedValue() != 5)
       return report("Release did not unblock the queue fence signal", E_FAIL);
-    std::printf("Monitored fence lifecycle, future kernel wait and multiple "
-                "completion events, release with pending wait PASS\n");
+    Status = exerciseSharedFence(Device, Queue.Get(), Event);
+    if (FAILED(Status))
+      return Status;
+    std::printf(
+        "Monitored fence lifecycle, future kernel wait and multiple "
+        "completion events, release with pending wait and sharing PASS\n");
     return report("Fence removal status", Device->GetDeviceRemovedReason());
   }();
   if (PendingWait) {

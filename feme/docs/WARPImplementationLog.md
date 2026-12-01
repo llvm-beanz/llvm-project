@@ -1442,6 +1442,14 @@ without waiting for the producer batch to finish. Do not treat this
 method as a standalone failure of final fence release, or relax resource
 state checking to make it pass.
 
+The same packaged fence gates now exercise two imports of one shared
+fence. After the NT handle is closed and the exporter is released,
+the imported objects retain the initial value. A compute-queue wait
+holds its subsequent signal until a CPU signal through the sibling
+import reaches the required value. The queued signal then wakes the
+sibling event and both imports report the same value. Both routes
+pass; cross-device and cross-process fence sharing are not inferred.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
