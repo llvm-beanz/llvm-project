@@ -142333,3 +142333,15 @@ fence selection passed 238.
 The inventory remains an internal headless subset. Shared import and
 pressure residency still need acceptance evidence, and the required
 ARM64 Direct3D corpus has not been staged.
+
+## W2 committed heap lifecycle validation
+
+The committed heap/resource path rejects duplicate live private storage before
+constructing state or asking the runtime for backing memory. Four standalone
+native heap scenarios and 35 packaged WARP cases passed. The assertions-enabled
+`check-feme` run reported 4,472 passed, 15 skipped, and 10 unsupported.
+
+The offline ARM64 Direct3D configure stopped because the pinned
+`Microsoft.Build.Vcpkg.2026.10.19.351-664933b8d3` toolchain package was absent.
+Stage the pinned dependencies or obtain the deployed native corpus before
+attempting conformance. The packaged cases do not replace that run.

@@ -1144,6 +1144,20 @@ physical layers one and two, check typed nulls and zero for out-of-view
 loads, and exercise replay and held execution. The owned invalid-access
 controls also check descriptor fault wakeup with a second queue held.
 
+Committed heap/resource creation now checks for live private storage before
+constructing state or allocating backing memory. The native heap lifecycle
+test rejects duplicate heap and resource storage independently and verifies
+that neither reaches the allocation callback. All four native heap scenarios
+and 35 packaged resource, fence, and residency cases passed. The
+assertions-enabled `check-feme` run reported 4,472 passed, 15 skipped, and
+10 unsupported.
+
+An offline ARM64 configure of the Direct3D corpus, with package refresh
+disabled, stopped before generating tests. The pinned
+`Microsoft.Build.Vcpkg.2026.10.19.351-664933b8d3` package and its toolchain
+file were not staged. Existing packaged WARP probes are separate from that
+corpus.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
