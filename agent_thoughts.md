@@ -142360,3 +142360,15 @@ the adjacent Direct3D staging area. Native ARM64 conformance still requires
 that package and the remaining corpus dependencies, or deployed binaries.
 Shared import, pressure residency and the remaining public acceptance cases
 are still open.
+
+## W2 finite array UAVs and fence lifecycle
+
+The v151 profile adds 16 finite Root Signature 1.1 array UAV gates using
+static descriptors and volatile UAV data. The fence DDI now rejects duplicate
+creation and cross-device or repeated destruction through the live registry,
+without changing runtime ownership of monitored fences. Both compiler DDI
+tests and all 280 packaged descriptor, profile, fence and removal cases passed.
+
+W2 remains open. Run the native ARM64 conformance selections when the
+dependencies or deployed corpus are available, and continue public shared
+resources, residency and synchronization coverage.
