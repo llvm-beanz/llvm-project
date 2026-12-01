@@ -18,10 +18,10 @@ Buffer<uint> inputs[] : register(t3, space7);
 RWBuffer<uint> extraInputs[] : register(u3, space7);
 #else
 ByteAddressBuffer inputs[RESOURCE_COUNT] : register(t3, space7);
-#if defined(IMAGE_BUFFERS) || defined(FINITE_IMAGE_BUFFERS)
+#if defined(IMAGE1D_BUFFERS)
+RWTexture1D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
+#elif defined(IMAGE_BUFFERS) || defined(FINITE_IMAGE_BUFFERS)
 RWTexture2D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
-#elif defined(IMAGE1D_BUFFERS)
-RWTexture1D<uint> extraInputs[] : register(u3, space7);
 #elif defined(IMAGE3D_BUFFERS)
 RWTexture3D<uint> extraInputs[] : register(u3, space7);
 #else

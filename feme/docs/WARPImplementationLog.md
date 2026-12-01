@@ -1105,6 +1105,12 @@ Submission and unsupported-operation reporting no longer dereference
 unregistered queue handles. Direct DDI controls cover duplicate queue
 creation and callbacks after list and queue destruction.
 
+Inventory v145 adds finite Root Signature 1.1 static-descriptor
+R32_UINT Texture1D UAV controls. Both routes use original DXIL and the
+same checks for writable UAV data, nulls, heap rebinding, replay and held
+execution as the existing Texture2D fixture. The static and
+static-while-set-at-execute promises apply to the read-only ranges.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

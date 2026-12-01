@@ -342,8 +342,9 @@ without device removal.
 Both root versions now also reject ordinary and comparison static
 samplers with incompatible registers, spaces or visibility at public
 compute PSO creation. Clean refusal of a static filter-mode mismatch
-remains open.
-The generated v144 inventory
+remains open. Finite Root Signature 1.1 static descriptor tables now
+also cover writable R32_UINT Texture1D.
+The generated v145 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

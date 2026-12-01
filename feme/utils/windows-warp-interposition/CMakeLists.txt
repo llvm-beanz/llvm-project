@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 144)
+  set(FEME_WARP_PROFILE_VERSION 145)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -1087,7 +1087,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       DEPENDS "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
     add_dependencies(warp-compiler-harness warp-runtime-promise-fixture)
     foreach(view_kind IN ITEMS typed structured image image1d image3d comparison
-                               address-sampling finite-image finite-address-sampling
+                               address-sampling finite-image finite-image1d finite-address-sampling
                                array1d-srv)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
@@ -1099,6 +1099,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         set(view_defines -DADDRESS_SAMPLERS=1)
       elseif(view_kind STREQUAL "finite-image")
         set(view_defines -DFINITE_IMAGE_BUFFERS=1)
+      elseif(view_kind STREQUAL "finite-image1d")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DIMAGE1D_BUFFERS=1)
       elseif(view_kind STREQUAL "finite-address-sampling")
         set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DADDRESS_SAMPLERS=1)
       elseif(view_kind STREQUAL "array1d-srv")
@@ -1117,7 +1119,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       add_dependencies(warp-compiler-harness
         warp-${view_kind}-runtime-promise-fixture)
     endforeach()
-    foreach(binding IN ITEMS root table table-alias finite-image finite-address-sampling unbounded unbounded-typed
+    foreach(binding IN ITEMS root table table-alias finite-image finite-image1d finite-address-sampling unbounded unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
                              unbounded-comparison unbounded-address-sampling unbounded-array1d-srv)
       set(policies legacy default volatile static-execute static)

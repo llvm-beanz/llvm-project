@@ -3643,12 +3643,19 @@ enum class RootPromiseViewKind {
   ImageUAV1D,
   ImageUAV3D,
   FiniteImageUAV,
+  FiniteImageUAV1D,
   Comparison,
   AddressSampling,
   FiniteAddressSampling,
   Array1DSRV,
   TableAlias,
 };
+
+bool isFiniteImagePromise(RootPromiseViewKind Kind) {
+  return Kind == RootPromiseViewKind::FiniteImageUAV ||
+         Kind == RootPromiseViewKind::FiniteImageUAV1D ||
+         Kind == RootPromiseViewKind::FiniteAddressSampling;
+}
 
 HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
   auto CheckPipeline = [&](const D3D12_VERSIONED_ROOT_SIGNATURE_DESC &Desc,
@@ -3941,11 +3948,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              RootPromiseViewKind ViewKind) {
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
-  const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D;
+  const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D ||
+                          ViewKind == RootPromiseViewKind::FiniteImageUAV1D;
   const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D;
-  const bool FiniteImage =
-      ViewKind == RootPromiseViewKind::FiniteImageUAV ||
-      ViewKind == RootPromiseViewKind::FiniteAddressSampling;
+  const bool FiniteImage = isFiniteImagePromise(ViewKind);
   const bool ImageUAV = ImageUAV1D || ImageUAV3D || FiniteImage ||
                         ViewKind == RootPromiseViewKind::ImageUAV;
   const bool AllClasses = Unbounded || FiniteImage;
@@ -8306,6 +8312,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"table") == 0 ||
        std::wcscmp(Argv[3], L"table-alias") == 0 ||
        std::wcscmp(Argv[3], L"finite-image") == 0 ||
+       std::wcscmp(Argv[3], L"finite-image1d") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
@@ -8329,6 +8336,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::ImageUAV3D
                       : std::wcscmp(Argv[3], L"finite-image") == 0
                           ? RootPromiseViewKind::FiniteImageUAV
+                      : std::wcscmp(Argv[3], L"finite-image1d") == 0
+                          ? RootPromiseViewKind::FiniteImageUAV1D
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
                       : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0
@@ -8340,9 +8349,7 @@ int wmain(int Argc, wchar_t **Argv) {
                       : std::wcscmp(Argv[3], L"table-alias") == 0
                           ? RootPromiseViewKind::TableAlias
                           : RootPromiseViewKind::Raw;
-    bool FiniteImage =
-        PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
-        PromiseViewKind == RootPromiseViewKind::FiniteAddressSampling;
+    const bool FiniteImage = isFiniteImagePromise(PromiseViewKind);
     TablePromises = UnboundedPromises || FiniteImage ||
                     PromiseViewKind == RootPromiseViewKind::TableAlias ||
                     std::wcscmp(Argv[3], L"table") == 0;
@@ -8387,9 +8394,7 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
-  bool FiniteImagePromises =
-      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
-      PromiseViewKind == RootPromiseViewKind::FiniteAddressSampling;
+  bool FiniteImagePromises = isFiniteImagePromise(PromiseViewKind);
   bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV ||
                           PromiseViewKind == RootPromiseViewKind::ImageUAV1D ||
                           PromiseViewKind == RootPromiseViewKind::ImageUAV3D ||
