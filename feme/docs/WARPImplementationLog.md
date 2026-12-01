@@ -708,6 +708,24 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Public descriptor-failure propagation to a held queue
+
+Two additional ordinary/ordered owned controls submit the retained root-promise
+workload to a second compute queue behind its own never-opened fence gate,
+then trigger the accessed wrong-class descriptor on the primary queue.
+Both completion events must wake at `UINT64_MAX`; source and skipped-copy
+readback guards and the one-dispatch/two-copy audit must still match.
+The successful path never CPU-signals the secondary gate, so clean native
+queue/device teardown under the test timeout proves failure propagation,
+not cleanup-assisted execution.
+
+The two new controls pass with a 30-second per-test bound, and all **80**
+finite/unbounded/failure promise controls pass together. Inventory v115
+requires the two additional gates. No native driver change was needed:
+the existing stock-runtime/KMD removal path retires the held queue.
+Other removal sources, shader timeouts and the remaining W2 state/query/
+resource/binding acceptance stay open.
+
 #### Public invalid unbounded descriptor execution
 
 Two owned-only ordinary/ordered controls replace the actively selected CBV

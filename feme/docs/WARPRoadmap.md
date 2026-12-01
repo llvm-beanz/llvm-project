@@ -257,7 +257,11 @@ The complete v113 public compiler matrix passes 5295 controls; the subsequent
 v114 promise matrix passes all 78 controls, including these two failure cases.
 The assertions-enabled, cached, PCH-disabled `check-feme` passes 4471 tests
 with 15 skipped and 10 unsupported, using the verified FeMe Vulkan device.
-The generated v114 inventory
+Two further controls retain a submission behind a never-opened gate on a
+second compute queue. The primary descriptor failure signals both completion
+events to `UINT64_MAX`, skips all secondary commands and tears down both queues
+without CPU-signaling the secondary gate. All 80 public promise controls pass.
+The generated v115 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

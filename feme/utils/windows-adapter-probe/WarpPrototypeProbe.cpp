@@ -2431,10 +2431,14 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   return S_OK;
 }
 
+enum class RootPromiseFault { None, DescriptorClass, HeldQueue };
+
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
                              UINT Flags, bool Legacy, bool Unbounded,
-                             bool InvalidAccess) {
+                             RootPromiseFault Fault) {
+  const bool InvalidAccess = Fault != RootPromiseFault::None;
+  const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const UINT Classes = Unbounded ? 4 : 2;
   const UINT Count = Unbounded ? 300 : 1;
   const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
@@ -2769,9 +2773,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
   QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
   ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandQueue> OtherQueue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
   ComPtr<ID3D12Fence> Completion, Gate;
+  ComPtr<ID3D12Fence> OtherCompletion, OtherGate;
   Result = report("Create root-promise queue",
                   Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
   if (SUCCEEDED(Result))
@@ -2791,6 +2797,18 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     Result = report(
         "Create root-promise gate",
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
+  if (SUCCEEDED(Result) && HeldFailureQueue)
+    Result = report(
+        "Create held failure queue",
+        Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&OtherQueue)));
+  if (SUCCEEDED(Result) && HeldFailureQueue)
+    Result = report("Create held failure completion",
+                    Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                        IID_PPV_ARGS(&OtherCompletion)));
+  if (SUCCEEDED(Result) && HeldFailureQueue)
+    Result = report("Create held failure gate",
+                    Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                        IID_PPV_ARGS(&OtherGate)));
   if (FAILED(Result))
     return Result;
   auto Transition = [&](ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
@@ -2861,6 +2879,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (FAILED(Result))
     return Result;
   bool Held = false;
+  bool OtherHeld = false;
   UINT Pending = 0;
   void *FaultReadback = nullptr, *FaultSource = nullptr;
   bool FaultReadbackMapped = false, FaultSourceMapped = false;
@@ -2933,6 +2952,21 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         if (!FaultReadback || !FaultSource)
           return report("Missing invalid-access guard mappings", E_FAIL);
       }
+      if (HeldFailureQueue) {
+        Status = report("Hold secondary failure queue",
+                        OtherQueue->Wait(OtherGate.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        OtherHeld = true;
+        ID3D12CommandList *Lists[] = {List.Get()};
+        OtherQueue->ExecuteCommandLists(1, Lists);
+        Status = report("Signal secondary failure completion",
+                        OtherQueue->Signal(OtherCompletion.Get(), 1));
+        if (FAILED(Status))
+          return Status;
+        if (OtherCompletion->GetCompletedValue() != 0)
+          return report("Secondary failure work bypassed its gate", E_FAIL);
+      }
       if (Ordered) {
         Status = report("Hold root-promise queue", Queue->Wait(Gate.Get(), 1));
         if (FAILED(Status))
@@ -2985,6 +3019,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         if (Reason != DXGI_ERROR_DRIVER_INTERNAL_ERROR ||
             Completion->GetCompletedValue() != UINT64_MAX)
           return report("Invalid access did not remove the device", E_FAIL);
+        if (HeldFailureQueue) {
+          Status = waitFence(OtherCompletion.Get(), 1);
+          if (FAILED(Status) && Status != DXGI_ERROR_DEVICE_REMOVED)
+            return Status;
+          if (OtherCompletion->GetCompletedValue() != UINT64_MAX)
+            return report("Held queue did not observe device removal", E_FAIL);
+        }
         bool Valid = std::memcmp(FaultSource, Source.data(), UploadBytes) == 0;
         for (UINT I = 0; I < Bytes; ++I)
           Valid &= static_cast<const unsigned char *>(FaultReadback)[I] == 0xcd;
@@ -3050,6 +3091,14 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     Readback->Unmap(0, &NoRead);
   if (FaultSourceMapped)
     Upload->Unmap(0, &NoRead);
+  // Successful removal controls must retire the other queue without opening
+  // its gate from the CPU.
+  if (OtherHeld && FAILED(Result)) {
+    HRESULT Cleanup =
+        report("Release secondary failure gate", OtherGate->Signal(1));
+    if (FAILED(Cleanup) && Cleanup != DXGI_ERROR_DEVICE_REMOVED)
+      return Cleanup;
+  }
   if (Held) {
     HRESULT Cleanup =
         report("Release failed root-promise gate", Gate->Signal(1));
@@ -3064,8 +3113,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (SUCCEEDED(Result)) {
     if (InvalidAccess)
       std::printf("Accessed wrong-class descriptor, removal event and "
-                  "source/readback guards PASS (ordered=%u)\n",
-                  Ordered);
+                  "source/readback guards PASS (ordered=%u held-queue=%u)\n",
+                  Ordered, HeldFailureQueue);
     else
       std::printf("Root-signature promises, heap rebinding, nulls, guards, "
                   "replay and held lifetime PASS (tables=%u flags=%u legacy=%u "
@@ -6408,7 +6457,8 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
-  bool UnboundedPromises = false, InvalidAccessPromises = false;
+  bool UnboundedPromises = false;
+  RootPromiseFault PromiseFault = RootPromiseFault::None;
   UINT PromiseFlags = 0;
   if (Argc == 5 &&
       (std::wcscmp(Argv[1], L"--root-promises") == 0 ||
@@ -6423,23 +6473,26 @@ int wmain(int Argc, wchar_t **Argv) {
     struct PromiseOption {
       const wchar_t *Name;
       UINT Flags;
+      RootPromiseFault Fault = RootPromiseFault::None;
     };
-    const PromiseOption Options[] = {{L"legacy", 2},
-                                     {L"default", 0},
-                                     {L"volatile", 2},
-                                     {L"static-execute", 4},
-                                     {L"static", 8},
-                                     {L"descriptors-volatile", 1},
-                                     {L"all-volatile", 3},
-                                     {L"invalid-access", 3},
-                                     {L"volatile-static-execute", 5},
-                                     {L"bounds", 0x10000},
-                                     {L"bounds-volatile", 0x10002},
-                                     {L"bounds-static-execute", 0x10004},
-                                     {L"bounds-static", 0x10008}};
+    const PromiseOption Options[] = {
+        {L"legacy", 2},
+        {L"default", 0},
+        {L"volatile", 2},
+        {L"static-execute", 4},
+        {L"static", 8},
+        {L"descriptors-volatile", 1},
+        {L"all-volatile", 3},
+        {L"invalid-access", 3, RootPromiseFault::DescriptorClass},
+        {L"invalid-access-held-queue", 3, RootPromiseFault::HeldQueue},
+        {L"volatile-static-execute", 5},
+        {L"bounds", 0x10000},
+        {L"bounds-volatile", 0x10002},
+        {L"bounds-static-execute", 0x10004},
+        {L"bounds-static", 0x10008}};
     for (const auto &Option : Options)
       if (std::wcscmp(Argv[4], Option.Name) == 0 &&
-          (std::wcscmp(Option.Name, L"invalid-access") != 0 ||
+          (Option.Fault == RootPromiseFault::None ||
            (UnboundedPromises &&
             std::wcsstr(Argv[1], L"reference") == nullptr)) &&
           (TablePromises || !(Option.Flags & ~14u)) &&
@@ -6448,12 +6501,12 @@ int wmain(int Argc, wchar_t **Argv) {
         RootPromises = true;
         PromiseFlags = Option.Flags;
         LegacyPromises = std::wcscmp(Option.Name, L"legacy") == 0;
-        InvalidAccessPromises =
-            std::wcscmp(Option.Name, L"invalid-access") == 0;
+        PromiseFault = Option.Fault;
       }
   }
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
+  bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
 #ifdef FEME_WARP_COEXIST
@@ -7755,7 +7808,7 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && RootPromises)
     Result = exerciseRootPromises(
         Device.Get(), DXIL, OrderedRootPromises, Reference, TablePromises,
-        PromiseFlags, LegacyPromises, UnboundedPromises, InvalidAccessPromises);
+        PromiseFlags, LegacyPromises, UnboundedPromises, PromiseFault);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,

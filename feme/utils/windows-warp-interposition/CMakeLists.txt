@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 114)
+  set(FEME_WARP_PROFILE_VERSION 115)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_OCCLUSION_GATES "")
@@ -991,12 +991,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         endforeach()
       endforeach()
     endforeach()
-    foreach(mode IN ITEMS "" "ordered-")
-      set(gate "os-routed-warp-compiler-owned-${mode}unbounded-promises-invalid-access")
-      feme_add_probe_test(NAME "${gate}"
-        COMMAND warp-compiler-harness "--${mode}root-promises"
-          "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}" unbounded invalid-access)
-      string(APPEND FEME_WARP_ROOT_PROMISE_GATES "    \"${gate}\",\n")
+    foreach(failure IN ITEMS invalid-access invalid-access-held-queue)
+      foreach(mode IN ITEMS "" "ordered-")
+        set(gate "os-routed-warp-compiler-owned-${mode}unbounded-promises-${failure}")
+        feme_add_probe_test(NAME "${gate}"
+          COMMAND warp-compiler-harness "--${mode}root-promises"
+            "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}" unbounded "${failure}")
+        string(APPEND FEME_WARP_ROOT_PROMISE_GATES "    \"${gate}\",\n")
+      endforeach()
     endforeach()
     add_custom_command(OUTPUT "${WARP_DXIL_INDIRECT_CONSTANT_FIXTURE}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${WARP_COMPILER_OUTPUT_DIR}"
