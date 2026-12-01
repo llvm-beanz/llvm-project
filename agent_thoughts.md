@@ -142424,3 +142424,17 @@ readback batch. There is no intervening CPU wait for residency. The fence
 and exact alias readback are verified on both routes. The ten targeted
 residency, placement and fence cases passed. Pressure and priority ordering
 remain unproven; do not generate unbounded pressure on a shared host.
+
+## W2 root SRV admission and native typed-UAV provenance
+
+The v154 public root gates verify that typed buffers and Texture2D SRVs
+require descriptor tables under both root signature versions. Both routes
+passed, including all 16 owned shader and pipeline lifetimes. `check-feme`
+passed with 4,472 passes, 15 skips, and 10 unsupported tests.
+
+The native typed-UAV subset check uses the VM display UMD, not FeMe.
+The ARM64 debugger verified this at the fixture's D3D11On12 creation
+call. `/p:UseWarp=true` does not supply the fixture's `UseWarp` data row.
+Use a corpus selection with actual WARP test data and trace the device
+used by the test rather than counting a successful adapter cache probe.
+Shared-resource import and residency pressure remain open.
