@@ -1860,6 +1860,11 @@ bool FunctionWidener::checkAggregateValueSupported(Instruction &I) {
         continue;
     if (isa<PHINode>(U))
       continue;
+    if (auto *SI = dyn_cast<StoreInst>(U))
+      if (SI->getValueOperand() == &I && !SI->isAtomic() &&
+          !isGroupSharedPointerType(SI->getPointerOperandType()) &&
+          getUnderlyingAlloca(SI->getPointerOperand()))
+        continue;
     Ctx.emitError(
         "feme-cpu-simdize: function '" + OldF->getName() +
         "' has a divergent aggregate value '" + I.getName() +
@@ -4238,28 +4243,20 @@ void FunctionWidener::widenMaskedAllocaStore(StoreInst &SI,
 
   Value *Val = SI.getValueOperand();
   Type *ValTy = Val->getType();
-  bool ValueDivergent = isDivergent(&SI);
+  bool ValueDivergent =
+      isDivergent(&SI) || WidenedAggregateComponents.contains(Val);
 
   Value *WideScalar = nullptr;
   SmallVector<Value *, 4> WideVectorComponents;
+  SmallVector<Value *, 8> WideAggregateComponents;
+  SmallVector<SmallVector<unsigned, 4>, 8> AggregatePaths;
   if (ValueDivergent) {
     if (isa<FixedVectorType>(ValTy))
       WideVectorComponents = getVectorComponents(Val, Builder);
     else if (ValTy->isAggregateType()) {
-      // A genuinely divergent *aggregate*-typed store into a
-      // `MaskedAllocas` base has no per-lane reconstruction here yet
-      // (unlike the vector/scalar cases just above/below, `WidenedAggregate
-      // Components` is only ever populated for a divergent `insertvalue`
-      // chain producing that exact aggregate value, not for an arbitrary
-      // constant/instruction of aggregate type this store might see) --
-      // roadmap milestone left for a future session if a real CTS case
-      // ever needs it.
-      Ctx.emitError(&SI,
-                    "feme-cpu-simdize: unsupported divergent store of "
-                    "aggregate type through a per-lane-private local "
-                    "variable (roadmap H111(b) does not cover this shape)");
-      HadError = true;
-      return;
+      WideAggregateComponents = getAggregateComponents(Val, Builder);
+      SmallVector<unsigned, 4> Prefix;
+      collectAggregateLeafIndexPaths(ValTy, Prefix, AggregatePaths);
     } else {
       WideScalar = getWidened(Val, Builder);
     }
@@ -4281,11 +4278,35 @@ void FunctionWidener::widenMaskedAllocaStore(StoreInst &SI,
                                                    Builder.getInt32(Component));
         }
         LaneVal = LaneVector;
+      } else if (ValTy->isAggregateType()) {
+        LaneVal = PoisonValue::get(ValTy);
+        unsigned Component = 0;
+        for (ArrayRef<unsigned> Path : AggregatePaths) {
+          Type *LeafTy = ExtractValueInst::getIndexedType(ValTy, Path);
+          Value *Leaf;
+          if (auto *VecTy = dyn_cast<FixedVectorType>(LeafTy)) {
+            Leaf = PoisonValue::get(VecTy);
+            for (unsigned I = 0; I != VecTy->getNumElements(); ++I) {
+              Value *Scalar = Builder.CreateExtractElement(
+                  WideAggregateComponents[Component++], Builder.getInt32(Lane));
+              Leaf = Builder.CreateInsertElement(Leaf, Scalar,
+                                                 Builder.getInt32(I));
+            }
+          } else {
+            Leaf = Builder.CreateExtractElement(
+                WideAggregateComponents[Component++], Builder.getInt32(Lane));
+          }
+          LaneVal = Builder.CreateInsertValue(LaneVal, Leaf, Path);
+        }
       } else {
         LaneVal = Builder.CreateExtractElement(WideScalar, Builder.getInt32(Lane));
       }
     }
-    Builder.CreateAlignedStore(LaneVal, LanePtr, SI.getAlign(), SI.isVolatile());
+    // Keep one whole store per lane, including volatility and memory metadata.
+    auto *LaneStore = cast<StoreInst>(SI.clone());
+    LaneStore->setOperand(0, LaneVal);
+    LaneStore->setOperand(1, LanePtr);
+    Builder.Insert(LaneStore);
   }
   ToErase.push_back(&SI);
 }
