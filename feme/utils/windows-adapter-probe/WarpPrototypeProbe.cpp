@@ -435,6 +435,61 @@ HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
   return Result;
 }
 
+HRESULT exerciseMultipleFenceEvents(ID3D12Device *Device,
+                                    ID3D12CommandQueue *Queue, HANDLE Any) {
+  ComPtr<ID3D12Device1> Device1;
+  HRESULT Result = Device->QueryInterface(IID_PPV_ARGS(&Device1));
+  if (FAILED(Result))
+    return report("Query device for multiple fence completion", Result);
+  ComPtr<ID3D12Fence> CPU, GPU;
+  Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&CPU));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&GPU));
+  if (FAILED(Result))
+    return report("Create multiple completion fences", Result);
+  HANDLE All = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!All)
+    return report("Create all-fence completion event",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  const UINT64 Values[] = {3, 5};
+  Result = [&]() -> HRESULT {
+    ID3D12Fence *Fences[] = {CPU.Get(), GPU.Get()};
+    HRESULT Status = Device1->SetEventOnMultipleFenceCompletion(
+        Fences, Values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, All);
+    if (SUCCEEDED(Status))
+      Status = Device1->SetEventOnMultipleFenceCompletion(
+          Fences, Values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY, Any);
+    if (FAILED(Status))
+      return report("Arm multiple fence completion events", Status);
+    if (WaitForSingleObject(Any, 0) != WAIT_TIMEOUT ||
+        WaitForSingleObject(All, 0) != WAIT_TIMEOUT)
+      return report("Unsignaled multiple fence wait completed", E_FAIL);
+    Status = Queue->Signal(GPU.Get(), Values[1]);
+    if (FAILED(Status))
+      return report("Signal GPU member fence", Status);
+    if (WaitForSingleObject(Any, 5000) != WAIT_OBJECT_0 ||
+        WaitForSingleObject(All, 0) != WAIT_TIMEOUT ||
+        CPU->GetCompletedValue() != 0 || GPU->GetCompletedValue() != Values[1])
+      return report("ANY fence completion did not distinguish ALL", E_FAIL);
+    Status = CPU->Signal(Values[0]);
+    if (FAILED(Status))
+      return report("Signal CPU member fence", Status);
+    if (WaitForSingleObject(All, 5000) != WAIT_OBJECT_0 ||
+        CPU->GetCompletedValue() != Values[0])
+      return report("ALL fence completion did not observe both signals",
+                    E_FAIL);
+    return S_OK;
+  }();
+  if (FAILED(Result)) {
+    report("Release CPU member fence", CPU->Signal(Values[0]));
+    report("Release GPU member fence", GPU->Signal(Values[1]));
+  }
+  if (!CloseHandle(All))
+    Result = report("Close all-fence completion event",
+                    HRESULT_FROM_WIN32(GetLastError()));
+  return Result;
+}
+
 HRESULT exerciseFences(ID3D12Device *Device) {
   ComPtr<ID3D12Fence> Fence;
   ComPtr<ID3D12CommandQueue> Queue;
@@ -501,8 +556,11 @@ HRESULT exerciseFences(ID3D12Device *Device) {
     if (WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0 ||
         Fence->GetCompletedValue() != 4)
       return report("Kernel-ordered fence completion mismatch", E_FAIL);
-    std::printf(
-        "Owned monitored fence lifecycle and future kernel wait PASS\n");
+    Status = exerciseMultipleFenceEvents(Device, Queue.Get(), Event);
+    if (FAILED(Status))
+      return Status;
+    std::printf("Monitored fence lifecycle, future kernel wait and multiple "
+                "completion events PASS\n");
     return report("Fence removal status", Device->GetDeviceRemovedReason());
   }();
   if (PendingWait) {
@@ -2637,6 +2695,96 @@ enum class RootPromiseViewKind {
   Comparison,
   TableAlias,
 };
+
+HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
+  constexpr char Source[] = R"(
+    ByteAddressBuffer Inputs[2] : register(t5, space7);
+    RWByteAddressBuffer Output : register(u1, space3);
+    [numthreads(1,1,1)]
+    void main() { Output.Store(0, Inputs[0].Load(0) + Inputs[1].Load(4)); }
+  )";
+  ComPtr<ID3DBlob> Shader, Errors;
+  HRESULT Result =
+      D3DCompile(Source, sizeof(Source) - 1, "compute root checks", nullptr,
+                 nullptr, "main", "cs_5_1", 0, 0, &Shader, &Errors);
+  if (FAILED(Result)) {
+    if (Errors)
+      std::fprintf(stderr, "%s\n",
+                   static_cast<const char *>(Errors->GetBufferPointer()));
+    return report("Compile compute root validation shader", Result);
+  }
+  constexpr D3D12_SHADER_VISIBILITY All = D3D12_SHADER_VISIBILITY_ALL;
+  struct Case {
+    const char *Label;
+    D3D12_DESCRIPTOR_RANGE_TYPE Type;
+    UINT Count, Register, Space;
+    D3D12_SHADER_VISIBILITY Visibility;
+    bool Valid = false;
+  };
+  constexpr D3D12_DESCRIPTOR_RANGE_TYPE SRV = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+  const Case Cases[] = {
+      {"Wrong register range", SRV, 2, 6, 7, All},
+      {"Short descriptor range", SRV, 1, 5, 7, All},
+      {"Wrong register space", SRV, 2, 5, 8, All},
+      {"Wrong descriptor class", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 5, 7, All},
+      {"Graphics-only visibility", SRV, 2, 5, 7, D3D12_SHADER_VISIBILITY_PIXEL},
+      {"Compatible compute root", SRV, 2, 5, 7, All, true},
+  };
+  for (auto Version :
+       {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
+    for (const Case &Test : Cases) {
+      D3D12_DESCRIPTOR_RANGE Range{Test.Type, Test.Count, Test.Register,
+                                   Test.Space, 0};
+      D3D12_DESCRIPTOR_RANGE1 Range1{Test.Type,
+                                     Test.Count,
+                                     Test.Register,
+                                     Test.Space,
+                                     D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
+                                     0};
+      D3D12_ROOT_PARAMETER Params[2]{};
+      Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      Params[0].DescriptorTable = {1, &Range};
+      Params[0].ShaderVisibility = Test.Visibility;
+      Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+      Params[1].Descriptor = {1, 3};
+      D3D12_ROOT_PARAMETER1 Params1[2]{};
+      Params1[0].ParameterType = Params[0].ParameterType;
+      Params1[0].DescriptorTable = {1, &Range1};
+      Params1[0].ShaderVisibility = Test.Visibility;
+      Params1[1].ParameterType = Params[1].ParameterType;
+      Params1[1].Descriptor = {1, 3, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+      D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+      Desc.Version = Version;
+      if (Version == D3D_ROOT_SIGNATURE_VERSION_1_0)
+        Desc.Desc_1_0 = {2, Params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+      else
+        Desc.Desc_1_1 = {2, Params1, 0, nullptr,
+                         D3D12_ROOT_SIGNATURE_FLAG_NONE};
+      ComPtr<ID3DBlob> Blob;
+      Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
+      if (FAILED(Result))
+        return report("Serialize compute root validation case", Result);
+      ComPtr<ID3D12RootSignature> Root;
+      Result = Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                           Blob->GetBufferSize(),
+                                           IID_PPV_ARGS(&Root));
+      if (FAILED(Result))
+        return report("Create compute root validation case", Result);
+      D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+      PipelineDesc.pRootSignature = Root.Get();
+      PipelineDesc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
+      ComPtr<ID3D12PipelineState> Pipeline;
+      Result = Device->CreateComputePipelineState(&PipelineDesc,
+                                                  IID_PPV_ARGS(&Pipeline));
+      report(Test.Label, Result);
+      if (Result != (Test.Valid ? S_OK : E_INVALIDARG) ||
+          static_cast<bool>(Pipeline) != Test.Valid ||
+          Device->GetDeviceRemovedReason() != S_OK)
+        return report("Unexpected compute root validation result", E_FAIL);
+    }
+  }
+  return S_OK;
+}
 
 HRESULT exerciseStaticSamplerBudget(ID3D12Device *Device, bool Legacy,
                                     bool Reference) {
@@ -8096,6 +8244,14 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[2], L"1.0") == 0 || std::wcscmp(Argv[2], L"1.1") == 0);
   bool ReferenceStaticSamplerBudget =
       StaticSamplerBudget && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool ReferenceFences =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-fences") == 0;
+  bool ReferenceComputeRootValidation =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-compute-root-validation") == 0;
+  bool ComputeRootValidation =
+      ReferenceComputeRootValidation ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
   bool Reference =
       ReferenceRootPromises || ReferenceStaticSamplerBudget ||
       ReferenceResidency || ReferenceRecordCounters || ReferenceStatistics ||
@@ -8104,12 +8260,14 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
       ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
       ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
+      ReferenceFences || ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--ordered-buffer-commands") == 0);
-  bool Fences = Argc == 2 && std::wcscmp(Argv[1], L"--fences") == 0;
+  bool Fences =
+      ReferenceFences || (Argc == 2 && std::wcscmp(Argv[1], L"--fences") == 0);
   bool DXILBufferCommands =
       DXILViews || DXILTables || DXILConstants || DXILCBV || DXILIndirect ||
       DXILPredication ||
@@ -8128,19 +8286,20 @@ int wmain(int Argc, wchar_t **Argv) {
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
-      !RootPromises && !StaticSamplerBudget && !ReservedResource &&
-      !RejectMSAA && !BudgetedResidency) {
+      !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
+      !ReservedResource && !RejectMSAA && !BudgetedResidency) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--buffer-commands|--dxil-commands FILE|"
-        "--dxil-buffer-commands FILE|--fences|"
+        "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-buffer|"
         "--reject-msaa-texture|"
         "--[reference-]budgeted-residency|"
         "--[reference-][cross-queue-]placed-buffers|"
+        "--[reference-]compute-root-validation|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -8349,6 +8508,8 @@ int wmain(int Argc, wchar_t **Argv) {
         BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
+  if (SUCCEEDED(Result) && ComputeRootValidation)
+    Result = exerciseComputeRootValidation(Device.Get());
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(
         Device.Get(),
@@ -8506,11 +8667,12 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = BufferCommands || RecordCounters ? 4
-                             : Commands || TextureViews || PipelineStatistics ||
-                                     IndirectConstants || RootPromises
-                                 ? 3
-                                 : 2;
+      UINT ExpectedShaders =
+          BufferCommands || RecordCounters || ComputeRootValidation ? 4
+          : Commands || TextureViews || PipelineStatistics ||
+                  IndirectConstants || RootPromises
+              ? 3
+              : 2;
       ValidOwned &=
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&

@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 123)
+  set(FEME_WARP_PROFILE_VERSION 125)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -599,6 +599,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --buffer-commands)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-fences
     COMMAND warp-compiler-harness --fences)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-fences
+    COMMAND warp-compiler-harness --reference-fences)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-compute-root-validation
+    COMMAND warp-compiler-harness --compute-root-validation)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-compute-root-validation
+    COMMAND warp-compiler-harness --reference-compute-root-validation)
   foreach(ownership IN ITEMS owned reference)
     foreach(ordering IN ITEMS normal ordered)
       set(record_flag "--")

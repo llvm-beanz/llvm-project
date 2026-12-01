@@ -292,7 +292,13 @@ and preserved contents and GPU address. They do not force budget exhaustion.
 Copy-to-direct handoff of overlapping DEFAULT-heap buffers verifies
 aliasing barriers, copy-queue state decay and exact readback on both
 FeMe and stock WARP.
-The generated v123 inventory
+The public fence fixture also checks that a queue signal wakes a
+two-fence ANY wait without waking ALL, which requires the second CPU
+signal. Both owned and stock WARP pass.
+Public compute PSO creation matches stock WARP for root signatures 1.0
+and 1.1: incorrect SRV register coverage, descriptor class, space and
+visibility reject cleanly, and the compatible root still succeeds.
+The generated v125 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -761,7 +767,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Finish root-signature 1.0/1.1 register/range/visibility validation against retained shaders. Extend the tier 3 controls to other image shapes and remaining sampler modes. Exercise finite static/static-while-set policies for UAV/image/sampler operations and GPU-side changes. |
+| W2(a) | Both root-signature versions now reject incompatible compute SRV register/range/space/class/visibility cleanly at public PSO creation. Extend retained-shader checks beyond this raw SRV matrix. Extend the tier 3 controls to other image shapes and remaining sampler modes. Exercise finite static/static-while-set policies for UAV/image/sampler operations and GPU-side changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Support shared resources and NV12 or reject them without device removal. Reserved buffers and 4x MSAA RGBA8 textures already reject cleanly. Exercise residency pressure, priority ordering and reservations beyond the passing budgeted upload-buffer path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |

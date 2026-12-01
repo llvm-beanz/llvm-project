@@ -888,6 +888,20 @@ wait, switches the overlapping alias, and reads both patterns. Both
 owned and stock WARP pass, with four native copies and balanced owned
 allocations. The same-queue mapped-upload controls also remain passing.
 
+Inventory v124 adds the stock WARP control for the public fence fixture
+and extends both routes with two independent fences and simultaneous ANY
+and ALL event registrations. A queue signal completes ANY only; a CPU
+signal on the other fence completes ALL. The existing future-wait and
+decreasing-value checks also pass on both routes.
+
+Inventory v125 verifies public compute PSO validation on root signature
+1.0 and 1.1 with the same SM 5.1 shader. Both routes reject a shifted or
+short raw SRV range, wrong space, wrong descriptor class, and pixel-only
+visibility with `E_INVALIDARG` and no removal. Each version then
+creates a compatible PSO. The owned audit sees only the successful
+cases reach native shader and pipeline creation; these are public
+runtime checks, not replacements for the retained-shader DDI tests.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
