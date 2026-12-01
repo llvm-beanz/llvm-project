@@ -10069,6 +10069,32 @@ void LoopLinearizer::precomputeExitBlocks() {
   }
 }
 
+bool canPreserveNonReconvergingUniformCFG(Function &F, StableUniformityInfo &UI,
+                                          PostDominatorTree &PDT) {
+  bool HasNonReconvergingBranch = false;
+  for (BasicBlock &BB : F) {
+    Instruction *Term = BB.getTerminator();
+    if (auto *Br = dyn_cast<CondBrInst>(Term)) {
+      if (UI.isDivergentTerminator(Br))
+        return false;
+      auto *Node = PDT.getNode(&BB);
+      if (!Node || !Node->getIDom() || !Node->getIDom()->getBlock())
+        HasNonReconvergingBranch = true;
+    } else if (!isa<UncondBrInst, ReturnInst>(Term)) {
+      return false;
+    }
+    for (Instruction &I : BB) {
+      auto *Call = dyn_cast<CallInst>(&I);
+      feme::StageOpKind Kind;
+      if (Call && feme::isStageOpCall(*Call, &Kind) &&
+          Kind != feme::StageOpKind::InputLoad &&
+          Kind != feme::StageOpKind::OutputStore)
+        return false;
+    }
+  }
+  return HasNonReconvergingBranch;
+}
+
 } // namespace
 
 PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
@@ -10099,6 +10125,17 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
     SmallPtrSet<BasicBlock *, 16> ResolvedBlocks;
     {
       PostDominatorTree PDT(F);
+      // Uniform decisions need no reconvergence, even when an arm never
+      // returns. With no lane-mask state changes, every executed block keeps
+      // the entry masks; lower stage stores without rewriting its CFG.
+      if (canPreserveNonReconvergingUniformCFG(F, UI, PDT)) {
+        MaskPair AllActive{ConstantInt::getTrue(F.getContext()),
+                           ConstantInt::getTrue(F.getContext())};
+        for (BasicBlock &BB : F)
+          applyStageMasks(BB, AllActive);
+        Changed = true;
+        continue;
+      }
       // Roadmap L447: `IsWholeFunctionPass=true` here, and only here --
       // see `DiamondFlattener::IsWholeFunctionPass`'s own comment.
       DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,

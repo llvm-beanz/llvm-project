@@ -1580,6 +1580,82 @@ TEST(CompiledStageTest, LoopWithBarrierSurvivesCompiledStageCreation) {
   EXPECT_EQ(Buffer[0], 3);
 }
 
+TEST(CompiledStageTest, UniformBranchPreservesNonReturningResourceWrites) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+    entry:
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %loaded = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 0, i32 poison)
+      %flag = extractvalue {i32, i1} %loaded, 0
+      %again = icmp ne i32 %flag, 0
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %byte = mul i32 %id, 4
+      %offset = add i32 %byte, 4
+      br i1 %again, label %spin, label %done
+    spin:
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison, i32 -1)
+      br label %spin
+    done:
+      %value = add i32 %id, 10
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison, i32 %value)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )";
+  for (bool Cooperative : {false, true}) {
+    Context Ctx;
+    auto Stage = compile(Ctx, 4, Cooperative, IR);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    for (int32_t Flag = 0; Flag <= int32_t(Cooperative); ++Flag) {
+      std::array<int32_t, 10> Buffer;
+      Buffer.fill(-9);
+      Buffer[1] = Flag;
+      FemeDescriptor Desc{};
+      Desc.Data = Buffer.data() + 1;
+      Desc.SizeInBytes = 8 * sizeof(int32_t);
+      Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
+      Desc.Flags = FEME_DESCRIPTOR_UAV;
+      CooperativePolicy Policy;
+      FemeExecutionGuard Guard{CooperativePolicy::validate,
+                               CooperativePolicy::record, &Policy};
+      DispatchResources Resources;
+      Resources.ResourceHeap = {&Desc, 1};
+      if (Cooperative)
+        Resources.ExecutionGuard = &Guard;
+      auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                               Resources, {1, 1, 1});
+      ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                        Succeeded());
+      EXPECT_EQ(Buffer.front(), -9);
+      EXPECT_EQ(Buffer.back(), -9);
+      EXPECT_EQ(Buffer[1], Flag);
+      if (!Flag) {
+        for (unsigned I = 0; I != 7; ++I)
+          EXPECT_EQ(Buffer[I + 2], int32_t(I + 10));
+        EXPECT_EQ(Policy.Failure, 0);
+      } else {
+        EXPECT_EQ(Policy.Calls, Policy.CancelAt);
+        EXPECT_EQ(Policy.Failure, -7);
+        EXPECT_EQ(Policy.Recorded, 1u);
+        EXPECT_EQ(Buffer[2], -1);
+        for (unsigned I = 0; I != 7; ++I)
+          EXPECT_TRUE(Buffer[I + 2] == -1 || Buffer[I + 2] == -9);
+      }
+    }
+  }
+}
+
 TEST(CompiledStageTest, CooperativeExecutionStopsUniformBarrierLoop) {
   Context Ctx;
   SMDiagnostic Err;

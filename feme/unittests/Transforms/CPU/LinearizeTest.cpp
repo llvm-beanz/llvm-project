@@ -85,6 +85,67 @@ TEST(LinearizeTest, PreservesOnlyOptInPureUnconditionalSelfLoops) {
   }
 }
 
+TEST(LinearizeTest, PreservesUniformNonReconvergingOutputLoops) {
+  for (unsigned Case = 0; Case != 3; ++Case) {
+    LLVMContext Ctx;
+    bool Diagnosed = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *Info, void *Context) {
+          if (Info->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &Diagnosed);
+    std::string IR = R"(
+      define void @main(i1 %condition) #0 {
+      entry:
+        %id = call i32 @llvm.dx.thread.id(i32 0)
+        %varying = icmp eq i32 %id, 0
+        br i1 %condition, label %spin, label %done
+      spin:
+        call void @feme.stage.output.store.f32(i32 0, i32 0, i32 0, float 0.0, i32 0)
+        br label %spin
+      done:
+        call void @feme.stage.output.store.f32(i32 0, i32 0, i32 0, float 1.0, i32 0)
+        ret void
+      }
+      declare i32 @llvm.dx.thread.id(i32)
+      declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+      attributes #0 = { "hlsl.shader"="pixel" }
+    )";
+    if (Case == 1)
+      IR.replace(IR.find("br i1 %condition"), strlen("br i1 %condition"),
+                 "br i1 %varying");
+    if (Case == 2) {
+      IR.insert(IR.find("        br i1"),
+                "        call void @feme.stage.demote(i1 %varying)\n");
+      IR += "\ndeclare void @feme.stage.demote(i1)\n";
+    }
+    auto M = parseIR(Ctx, IR);
+    ASSERT_TRUE(M);
+    EXPECT_EQ(run(*M), Case == 0);
+    EXPECT_EQ(Diagnosed, Case != 0);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+    if (Case)
+      continue;
+
+    Function &F = *M->getFunction("main");
+    EXPECT_EQ(F.size(), 3u);
+    auto *EntryBranch = cast<CondBrInst>(F.getEntryBlock().getTerminator());
+    EXPECT_EQ(EntryBranch->getCondition(), F.getArg(0));
+    BasicBlock *Spin = EntryBranch->getSuccessor(0);
+    EXPECT_EQ(cast<UncondBrInst>(Spin->getTerminator())->getSuccessor(0), Spin);
+    unsigned Stores = 0;
+    for (Instruction &I : instructions(F))
+      if (auto *Call = dyn_cast<CallInst>(&I))
+        if (Call->getCalledFunction()->getName().starts_with(
+                "feme.cpu.masked.stage.output.store.")) {
+          EXPECT_EQ(Call->getArgOperand(5), ConstantInt::getTrue(Ctx));
+          ++Stores;
+        }
+    EXPECT_EQ(Stores, 2u);
+  }
+}
+
 TEST(LinearizeTest, FlattensDivergentDiamondAndReplacesPhiWithSelect) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
