@@ -1473,6 +1473,15 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Core.pfnDestroyShader(OtherDevice, Shader);
   Good &= LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 1;
   LastError = S_OK;
+  D3D12DDIARG_CREATE_SHADER_0026 NullShaderArgs{};
+  Create(Device, &NullShaderArgs, Shader);
+  Good &= LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 1 &&
+          !Owner.LiveNullShaders;
+  LastError = S_OK;
+  Create(OtherDevice, &NullShaderArgs, Shader);
+  Good &= LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 1 &&
+          !Other.LiveNullShaders;
+  LastError = S_OK;
 
   D3D12DDI_BLEND_DESC_0010 Blend{};
   D3D12DDI_DEPTH_STENCIL_DESC_0025 Depth{};
@@ -1525,7 +1534,56 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
               S_OK &&
           Owner.LivePipelines == 1;
+  Storage RejectedStorage(PipelineSize);
+  D3D12DDI_HPIPELINESTATE Rejected{RejectedStorage.data()};
+  auto RejectShader = [&](const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 &Args) {
+    LastError = S_OK;
+    std::memset(RejectedStorage.data(), 0x5a, PipelineSize);
+    bool Valid = !Core.pfnCalcPrivatePipelineStateSize(Device, &Args) &&
+                 LastError == E_INVALIDARG;
+    Valid &= Core.pfnCreatePipelineState(Device, &Args, Rejected, {}) ==
+             E_INVALIDARG;
+    for (SIZE_T I = 0; I < PipelineSize; ++I)
+      Valid &= static_cast<unsigned char *>(RejectedStorage.data())[I] == 0x5a;
+    return Valid && Owner.LivePipelines == 1;
+  };
+  Storage ForeignShaderStorage(Size);
+  D3D12DDI_HSHADER ForeignShader{ForeignShaderStorage.data()};
+  Create(OtherDevice, &NullShaderArgs, ForeignShader);
+  Good &= LastError == S_OK && Other.LiveNullShaders == 1;
+  auto InvalidArgs = PipelineArgs;
+  InvalidArgs.hPixelShader = ForeignShader;
+  Good &= RejectShader(InvalidArgs);
+  LastError = S_OK;
+  Core.pfnDestroyShader(OtherDevice, ForeignShader);
+  Good &= LastError == S_OK && !Other.LiveNullShaders;
+  Create(Device, &NullShaderArgs, ForeignShader);
+  Good &=
+      LastError == S_OK && Owner.LiveNullShaders == 1 &&
+      Core.pfnCalcPrivatePipelineStateSize(Device, &InvalidArgs) ==
+          PipelineSize &&
+      Core.pfnCreatePipelineState(Device, &InvalidArgs, Rejected, {}) == S_OK;
+  Core.pfnDestroyPipelineState(Device, Rejected);
+  Core.pfnDestroyShader(Device, ForeignShader);
+  Good &= LastError == S_OK && !Owner.LiveNullShaders;
+  D3D12DDI_HSHADER InvalidShader{reinterpret_cast<void *>(1)};
+  InvalidArgs.hPixelShader = InvalidShader;
+  Good &= RejectShader(InvalidArgs);
+  LastError = S_OK;
+  Core.pfnDestroyShader(Device, InvalidShader);
+  Good &= LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 1;
+  LastError = S_OK;
   Core.pfnDestroyShader(Device, Shader);
+  Good &= LastError == S_OK && !Owner.LiveCompiledShaders &&
+          RejectShader(PipelineArgs);
+  LastError = S_OK;
+  Core.pfnDestroyShader(Device, Shader);
+  Good &= LastError == E_INVALIDARG && !Owner.LiveCompiledShaders;
+  LastError = S_OK;
+  Create(Device, &NullShaderArgs, Shader);
+  Good &= LastError == S_OK && Owner.LiveNullShaders == 1;
+  Core.pfnDestroyShader(Device, Shader);
+  Good &= LastError == S_OK && !Owner.LiveNullShaders;
   Core.pfnDestroyPipelineState(OtherDevice, Pipeline);
   Good &= LastError == E_INVALIDARG && Owner.LivePipelines == 1;
   D3D12DDI_HPIPELINESTATE InvalidPipeline{reinterpret_cast<void *>(1)};

@@ -842,10 +842,13 @@ or DDI-only tests do not close a public gate:
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
-and compute root binding check the live root registry. Pipeline destruction
-and binding check live pipeline ownership; recording retains compiled
-compute state independently. Fence, command pool, recorder, command-list and
-queue callbacks also look up live handles before accessing runtime-supplied
+and compute root binding check the live root registry. Shader creation and
+destruction check live registration and device ownership. Pipeline sizing
+and creation check each non-null shader handle, and creation pins the
+shader through compiled pipeline acquisition. Pipeline destruction and
+binding check live pipeline ownership; recording retains compiled compute
+state independently. Fence, command pool, recorder, command-list and queue
+callbacks also look up live handles before accessing runtime-supplied
 private storage. The runtime still owns that storage and must keep it alive
 across valid callbacks.
 

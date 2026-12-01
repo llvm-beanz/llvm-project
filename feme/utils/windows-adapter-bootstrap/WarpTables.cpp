@@ -391,17 +391,16 @@ const RootSignature *findRoot(const feme::probe::WarpDeviceState &Owner,
 }
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-class RootAccess {
+class RegistryReadAccess {
   SRWLOCK &Lock;
 
 public:
-  explicit RootAccess(feme::probe::WarpDeviceState &Owner)
-      : Lock(Owner.RootSignatureLock) {
+  explicit RegistryReadAccess(SRWLOCK &Lock) : Lock(Lock) {
     AcquireSRWLockShared(&Lock);
   }
-  ~RootAccess() { ReleaseSRWLockShared(&Lock); }
-  RootAccess(const RootAccess &) = delete;
-  RootAccess &operator=(const RootAccess &) = delete;
+  ~RegistryReadAccess() { ReleaseSRWLockShared(&Lock); }
+  RegistryReadAccess(const RegistryReadAccess &) = delete;
+  RegistryReadAccess &operator=(const RegistryReadAccess &) = delete;
 };
 #endif
 
@@ -876,11 +875,30 @@ void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
 
 struct ShaderObject {
   feme::probe::WarpDeviceState *Owner;
+  ShaderObject *Next = nullptr;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   void *Compiled = nullptr;
   FeMeWarpCompiledShaderInfo Info{};
 #endif
 };
+
+SRWLOCK ShaderLock = SRWLOCK_INIT;
+ShaderObject *Shaders = nullptr;
+
+ShaderObject **findShader(D3D12DDI_HSHADER Handle) {
+  auto **Entry = &Shaders;
+  while (*Entry && *Entry != Handle.pDrvPrivate)
+    Entry = &(*Entry)->Next;
+  return Entry;
+}
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+const ShaderObject *findOwnedShader(const feme::probe::WarpDeviceState &Owner,
+                                    D3D12DDI_HSHADER Handle) {
+  const auto *State = Handle.pDrvPrivate ? *findShader(Handle) : nullptr;
+  return State && State->Owner == &Owner ? State : nullptr;
+}
+#endif
 
 HRESULT validateShader(const D3D12DDIARG_CREATE_SHADER_0026 *Args) {
   if (!Args)
@@ -939,45 +957,72 @@ void APIENTRY createShader(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
+  ShaderObject Input{Owner};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Args->pShaderCode) {
-    void *Compiled = nullptr;
-    FeMeWarpCompiledShaderInfo Info;
     auto Compile = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
                        ? FeMeWarpCompileDXILProgram
                        : FeMeWarpCompileRawDXBC;
-    Result = Compile(Args->pShaderCode, Args->pShaderCode[1], &Compiled, &Info);
+    Result = Compile(Args->pShaderCode, Args->pShaderCode[1], &Input.Compiled,
+                     &Input.Info);
     if (FAILED(Result)) {
       LastUnsupported.store("pfnCreateShader: FeMe compilation failed");
       reportError(Device, Result);
       return;
     }
-    new (Shader.pDrvPrivate) ShaderObject{Owner, Compiled, Info};
-    ++Owner->LiveCompiledShaders;
-    ++CompiledShadersCreated;
-    return;
   }
 #endif
-  new (Shader.pDrvPrivate) ShaderObject{Owner};
-  ++Owner->LiveNullShaders;
+  AcquireSRWLockExclusive(&ShaderLock);
+  if (*findShader(Shader)) {
+    ReleaseSRWLockExclusive(&ShaderLock);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Input.Compiled)
+      FeMeWarpDestroyCompiledShader(Input.Compiled);
+#endif
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  Input.Next = Shaders;
+  Shaders = new (Shader.pDrvPrivate) ShaderObject{Input};
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Input.Compiled) {
+    ++Owner->LiveCompiledShaders;
+    ++CompiledShadersCreated;
+  } else
+#endif
+    ++Owner->LiveNullShaders;
+  ReleaseSRWLockExclusive(&ShaderLock);
 }
 
 void APIENTRY destroyShader(D3D12DDI_HDEVICE Device, D3D12DDI_HSHADER Shader) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<ShaderObject *>(Shader.pDrvPrivate);
-  if (!Owner || !State || State->Owner != Owner) {
+  if (!Owner || !Shader.pDrvPrivate) {
     reportError(Device, E_INVALIDARG);
     return;
   }
+  AcquireSRWLockExclusive(&ShaderLock);
+  auto **Entry = findShader(Shader);
+  auto *State = *Entry;
+  if (!State || State->Owner != Owner) {
+    ReleaseSRWLockExclusive(&ShaderLock);
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Entry = State->Next;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (State->Compiled) {
-    FeMeWarpDestroyCompiledShader(State->Compiled);
+  void *Compiled = State->Compiled;
+  if (Compiled) {
     --Owner->LiveCompiledShaders;
     ++CompiledShadersDestroyed;
   } else
 #endif
     --Owner->LiveNullShaders;
   State->~ShaderObject();
+  ReleaseSRWLockExclusive(&ShaderLock);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Compiled)
+    FeMeWarpDestroyCompiledShader(Compiled);
+#endif
 }
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -1745,12 +1790,12 @@ void releaseCompiledPipeline(void *Compiled, bool Compute) {
     FeMeWarpDestroyVertexPipeline(Compiled);
 }
 
-HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
+// The caller holds ShaderLock through validation and pipeline acquisition.
+HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                      const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
-                     FeMeWarpVertexPipelineDesc &Desc, ShaderObject *&Vertex,
-                     bool &Compute) {
-  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  if (!Owner || !Args || Args->NodeMask != 1)
+                     FeMeWarpVertexPipelineDesc &Desc,
+                     const ShaderObject *&Stage, bool &Compute) {
+  if (!Args || Args->NodeMask != 1)
     return E_INVALIDARG;
   std::fprintf(stderr,
                "FeMe WARP pipeline: targets=%u depth=%u samples=%u quality=%u "
@@ -1764,45 +1809,42 @@ HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
       Args->SampleDesc.Quality || Args->ViewInstancingDesc.ViewInstanceCount ||
       Args->hElementLayout.pDrvPrivate)
     return E_NOTIMPL;
-  RootAccess Access(*Owner);
-  auto *Root = findRoot(*Owner, Args->hRootSignature);
+  RegistryReadAccess Access(Owner.RootSignatureLock);
+  auto *Root = findRoot(Owner, Args->hRootSignature);
   if (!Root)
     return E_INVALIDARG;
-  auto *ComputeShader =
-      static_cast<ShaderObject *>(Args->hComputeShader.pDrvPrivate);
-  if (ComputeShader && ComputeShader->Compiled) {
-    if (ComputeShader->Owner != Owner || ComputeShader->Info.Stage != 5)
+  const auto *ComputeShader = findOwnedShader(Owner, Args->hComputeShader);
+  const auto *Vertex = findOwnedShader(Owner, Args->hVertexShader);
+  if ((Args->hComputeShader.pDrvPrivate && !ComputeShader) ||
+      (Args->hVertexShader.pDrvPrivate && !Vertex))
+    return E_INVALIDARG;
+  bool OtherGraphics = false;
+  for (auto Shader : {Args->hPixelShader, Args->hDomainShader,
+                      Args->hHullShader, Args->hGeometryShader}) {
+    if (!Shader.pDrvPrivate)
+      continue;
+    const auto *State = findOwnedShader(Owner, Shader);
+    if (!State)
       return E_INVALIDARG;
-    for (auto Shader :
-         {Args->hVertexShader, Args->hPixelShader, Args->hDomainShader,
-          Args->hHullShader, Args->hGeometryShader}) {
-      auto *State = static_cast<ShaderObject *>(Shader.pDrvPrivate);
-      if (State && State->Owner != Owner)
-        return E_INVALIDARG;
-      if (State && State->Compiled)
-        return E_INVALIDARG;
-    }
-    Vertex = ComputeShader;
+    OtherGraphics |= State->Compiled != nullptr;
+  }
+  if (ComputeShader && ComputeShader->Compiled) {
+    if (ComputeShader->Info.Stage != 5 || OtherGraphics ||
+        (Vertex && Vertex->Compiled))
+      return E_INVALIDARG;
+    Stage = ComputeShader;
     Compute = true;
     return FeMeWarpValidateComputeRootSignature(
         ComputeShader->Compiled, Root->Serialized.get(), Root->SerializedSize);
   }
-  for (auto Shader :
-       {Args->hComputeShader, Args->hPixelShader, Args->hDomainShader,
-        Args->hHullShader, Args->hGeometryShader}) {
-    auto *State = static_cast<ShaderObject *>(Shader.pDrvPrivate);
-    if (State && State->Owner != Owner)
-      return E_INVALIDARG;
-    if (State && State->Compiled)
-      return E_NOTIMPL;
-  }
-  Vertex = static_cast<ShaderObject *>(Args->hVertexShader.pDrvPrivate);
+  if (OtherGraphics)
+    return E_NOTIMPL;
   auto *Raster = static_cast<RasterState *>(Args->hRasterizerState.pDrvPrivate);
   auto *Depth = static_cast<DepthState *>(Args->hDepthStencilState.pDrvPrivate);
   auto *Blend = static_cast<BlendState *>(Args->hBlendState.pDrvPrivate);
-  if (!Vertex || Vertex->Owner != Owner || !Vertex->Compiled ||
-      Vertex->Info.Stage != 0 || !Raster || Raster->Owner != Owner || !Depth ||
-      Depth->Owner != Owner || !Blend || Blend->Owner != Owner)
+  if (!Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0 || !Raster ||
+      Raster->Owner != &Owner || !Depth || Depth->Owner != &Owner || !Blend ||
+      Blend->Owner != &Owner)
     return E_INVALIDARG;
   if (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
       Depth->Desc.DepthBoundsTestEnable || Blend->Desc.AlphaToCoverageEnable ||
@@ -1846,16 +1888,22 @@ HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
   Desc.FrontCounterClockwise = Raster->Desc.FrontCounterClockwise != FALSE;
   Desc.DepthClamp = Raster->Desc.DepthClipEnable == FALSE;
   Desc.SampleMask = Args->SampleMask;
+  Stage = Vertex;
   return S_OK;
 }
 
 SIZE_T APIENTRY
 pipelineSize(D3D12DDI_HDEVICE Device,
              const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args) {
-  FeMeWarpVertexPipelineDesc Desc;
-  ShaderObject *Vertex = nullptr;
-  bool Compute = false;
-  HRESULT Result = pipelineDesc(Device, Args, Desc, Vertex, Compute);
+  HRESULT Result = E_INVALIDARG;
+  if (auto *Owner =
+          static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate)) {
+    RegistryReadAccess Access(ShaderLock);
+    FeMeWarpVertexPipelineDesc Desc;
+    const ShaderObject *Stage = nullptr;
+    bool Compute = false;
+    Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute);
+  }
   if (FAILED(Result)) {
     LastUnsupported.store("pfnCalcPrivatePipelineStateSize");
     reportError(Device, Result);
@@ -1867,25 +1915,28 @@ pipelineSize(D3D12DDI_HDEVICE Device,
 HRESULT APIENTRY createPipeline(
     D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 *Args,
     D3D12DDI_HPIPELINESTATE Pipeline, D3D12DDI_HRTPIPELINESTATE) {
-  if (!Pipeline.pDrvPrivate)
-    return E_INVALIDARG;
-  FeMeWarpVertexPipelineDesc Desc;
-  ShaderObject *Vertex = nullptr;
-  bool Compute = false;
-  HRESULT Result = pipelineDesc(Device, Args, Desc, Vertex, Compute);
-  if (FAILED(Result))
-    return Result;
-  void *Compiled = nullptr;
-  Result = Compute ? FeMeWarpCreateComputePipeline(Vertex->Compiled, &Compiled)
-                   : FeMeWarpCreateVertexPipeline(Vertex->Compiled, &Desc,
-                                                  &Compiled);
-  if (FAILED(Result))
-    return Result;
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !Pipeline.pDrvPrivate)
+    return E_INVALIDARG;
+  bool Compute = false;
+  void *Compiled = nullptr;
   UINT64 ThreadsPerGroup = 0;
-  if (Compute)
-    ThreadsPerGroup = UINT64(Vertex->Info.GroupSize[0]) *
-                      Vertex->Info.GroupSize[1] * Vertex->Info.GroupSize[2];
+  {
+    RegistryReadAccess Access(ShaderLock);
+    FeMeWarpVertexPipelineDesc Desc;
+    const ShaderObject *Stage = nullptr;
+    HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute);
+    if (FAILED(Result))
+      return Result;
+    Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
+                     : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
+                                                    &Compiled);
+    if (FAILED(Result))
+      return Result;
+    if (Compute)
+      ThreadsPerGroup = UINT64(Stage->Info.GroupSize[0]) *
+                        Stage->Info.GroupSize[1] * Stage->Info.GroupSize[2];
+  }
   CommandObjectAccess Access;
   if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate)) {
     Access.unlock();
@@ -2370,7 +2421,7 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
     return Args->hRootSignature.pDrvPrivate ? E_INVALIDARG : S_OK;
   if (!Owner)
     return E_INVALIDARG;
-  RootAccess Access(*Owner);
+  RegistryReadAccess Access(Owner->RootSignatureLock);
   auto *Root = findRoot(*Owner, Args->hRootSignature);
   if (!Root)
     return E_INVALIDARG;
@@ -2989,7 +3040,7 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
 }
 
 HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
-  RootAccess Access(*State.Owner);
+  RegistryReadAccess Access(State.Owner->RootSignatureLock);
   auto *Signature = findRoot(*State.Owner, Root);
   if (!Signature && Root.pDrvPrivate)
     return E_INVALIDARG;
