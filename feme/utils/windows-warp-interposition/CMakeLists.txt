@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 121)
+  set(FEME_WARP_PROFILE_VERSION 122)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -543,6 +543,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reject-reserved-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-reject-msaa-texture
     COMMAND warp-compiler-harness --reject-msaa-texture)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-budgeted-residency
+    COMMAND warp-compiler-harness --budgeted-residency)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-budgeted-residency
+    COMMAND warp-compiler-harness --reference-budgeted-residency)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-footprint-copies
     COMMAND warp-compiler-harness --footprint-copies)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-ordered-footprint-copies

@@ -268,7 +268,54 @@ HRESULT queryWavePolicy(ID3D12Device *Device) {
              : report("Owned wave policy mismatch", E_FAIL);
 }
 
-HRESULT exerciseBuffer(ID3D12Device *Device) {
+HRESULT waitFence(ID3D12Fence *Fence, UINT64 Value);
+
+HRESULT exerciseBudgetedResidency(ID3D12Device *Device, IDXGIAdapter1 *Adapter,
+                                  ID3D12Pageable **Objects) {
+  ComPtr<ID3D12Device3> ResidentDevice;
+  HRESULT Result =
+      report("Query device residency interface",
+             Device->QueryInterface(IID_PPV_ARGS(&ResidentDevice)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_RESIDENCY_PRIORITY Priority = D3D12_RESIDENCY_PRIORITY_HIGH;
+  Result = report("Set buffer residency priority",
+                  ResidentDevice->SetResidencyPriority(1, Objects, &Priority));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Fence;
+  Result = report(
+      "Create residency fence",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)));
+  if (FAILED(Result))
+    return Result;
+  Result = report(
+      "Enqueue budgeted residency",
+      ResidentDevice->EnqueueMakeResident(D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET,
+                                          1, Objects, Fence.Get(), 1));
+  if (FAILED(Result))
+    return Result;
+  Result = waitFence(Fence.Get(), 1);
+  if (FAILED(Result))
+    return Result;
+  ComPtr<IDXGIAdapter3> BudgetAdapter;
+  Result = report("Query adapter budget interface",
+                  Adapter->QueryInterface(IID_PPV_ARGS(&BudgetAdapter)));
+  if (FAILED(Result))
+    return Result;
+  DXGI_QUERY_VIDEO_MEMORY_INFO Budget{};
+  Result = report("Query adapter local memory budget",
+                  BudgetAdapter->QueryVideoMemoryInfo(
+                      0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &Budget));
+  if (FAILED(Result))
+    return Result;
+  std::printf("Local memory usage=%llu budget=%llu reservation=%llu\n",
+              Budget.CurrentUsage, Budget.Budget, Budget.CurrentReservation);
+  return Budget.Budget ? S_OK : report("Missing local memory budget", E_FAIL);
+}
+
+HRESULT exerciseBuffer(ID3D12Device *Device,
+                       IDXGIAdapter1 *ResidencyAdapter = nullptr) {
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   Heap.CreationNodeMask = 1;
@@ -301,24 +348,41 @@ HRESULT exerciseBuffer(ID3D12Device *Device) {
   std::memset(Memory, 0x5a, static_cast<SIZE_T>(Desc.Width));
   D3D12_RANGE Written{0, static_cast<SIZE_T>(Desc.Width)};
   Buffer->Unmap(0, &Written);
-  Memory = nullptr;
-  Result = report("Remap(upload)", Buffer->Map(0, &Written, &Memory));
-  if (FAILED(Result))
-    return Result;
-  bool Retained = Memory != nullptr;
-  if (Memory)
-    for (SIZE_T I = 0; I < Desc.Width; ++I)
-      Retained &= static_cast<const unsigned char *>(Memory)[I] == 0x5a;
-  Buffer->Unmap(0, &NoRead);
-  if (!Retained || !Buffer->GetGPUVirtualAddress())
-    return report("Buffer data/VA mismatch", E_FAIL);
+  const auto Address = Buffer->GetGPUVirtualAddress();
+  auto CheckContents = [&]() -> HRESULT {
+    void *Mapped = nullptr;
+    HRESULT Status = report("Remap(upload)", Buffer->Map(0, &Written, &Mapped));
+    if (FAILED(Status))
+      return Status;
+    bool Retained = Mapped != nullptr;
+    if (Mapped)
+      for (SIZE_T I = 0; I < Desc.Width; ++I)
+        Retained &= static_cast<const unsigned char *>(Mapped)[I] == 0x5a;
+    Buffer->Unmap(0, &NoRead);
+    if (!Retained || !Address || Buffer->GetGPUVirtualAddress() != Address)
+      return report("Buffer data/VA mismatch", E_FAIL);
+    return S_OK;
+  };
+  if (!ResidencyAdapter) {
+    Result = CheckContents();
+    if (FAILED(Result))
+      return Result;
+  }
   ID3D12Pageable *Objects[] = {Buffer.Get()};
   Result = report("Evict(buffer)", Device->Evict(1, Objects));
   if (FAILED(Result))
     return Result;
-  Result = report("MakeResident(buffer)", Device->MakeResident(1, Objects));
+  Result =
+      ResidencyAdapter
+          ? exerciseBudgetedResidency(Device, ResidencyAdapter, Objects)
+          : report("MakeResident(buffer)", Device->MakeResident(1, Objects));
   if (FAILED(Result))
     return Result;
+  if (ResidencyAdapter) {
+    Result = CheckContents();
+    if (FAILED(Result))
+      return Result;
+  }
   return report("GetDeviceRemovedReason", Device->GetDeviceRemovedReason());
 }
 
@@ -7192,6 +7256,11 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
+  bool ReferenceResidency =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-budgeted-residency") == 0;
+  bool BudgetedResidency =
+      ReferenceResidency ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--budgeted-residency") == 0);
   bool BCCopies = false;
   DXGI_FORMAT BCFormat = DXGI_FORMAT_UNKNOWN, BCStorage = DXGI_FORMAT_UNKNOWN;
   if (Argc == 3 || Argc == 4)
@@ -7949,15 +8018,15 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[2], L"1.0") == 0 || std::wcscmp(Argv[2], L"1.1") == 0);
   bool ReferenceStaticSamplerBudget =
       StaticSamplerBudget && std::wcsstr(Argv[1], L"reference") != nullptr;
-  bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
-                   ReferenceRecordCounters || ReferenceStatistics ||
-                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
-                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
-                   ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
-                   ReferenceBufferCommands || ReferencePlacedBuffers ||
-                   ReferenceFootprints || ReferenceTextureViews ||
-                   (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
+  bool Reference =
+      ReferenceRootPromises || ReferenceStaticSamplerBudget ||
+      ReferenceResidency || ReferenceRecordCounters || ReferenceStatistics ||
+      ReferenceImmediateWrites || ReferenceAtomicCopies ||
+      ReferenceIndirectConstants || ReferenceTimestampQueries ||
+      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
+      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
+      ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
@@ -7982,7 +8051,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !StaticSamplerBudget && !ReservedResource &&
-      !RejectMSAA) {
+      !RejectMSAA && !BudgetedResidency) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -7992,6 +8061,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-buffer|"
         "--reject-msaa-texture|"
+        "--[reference-]budgeted-residency|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -8186,7 +8256,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Result = report("Missing owned compiler exports", E_FAIL);
   }
   if (SUCCEEDED(Result))
-    Result = exerciseBuffer(Device.Get());
+    Result = exerciseBuffer(Device.Get(),
+                            BudgetedResidency ? Adapter.Get() : nullptr);
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get());
   if (SUCCEEDED(Result) && ReservedResource)

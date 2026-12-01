@@ -875,6 +875,12 @@ clean `E_INVALIDARG` on creation. It adds 1D R32_UINT UAVs to the unbounded
 image matrix using the same two mip levels, slot 299, UAV ordering
 and exact readback checks as 2D. All 24 image controls and the 4x MSAA
 rejection control passed.
+Inventory v122 adds owned and reference public residency controls. They
+evict a committed upload buffer, request high priority and enqueue it with
+`DENY_OVERBUDGET`. After the completion fence, the DXGI local budget is
+nonzero and every logical buffer byte and its GPU address match the original.
+This tests the in-budget path, not over-budget refusal, eviction ordering
+under pressure or reservations.
 
 #### Public unbounded binding admission
 
