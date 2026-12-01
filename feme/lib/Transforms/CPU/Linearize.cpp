@@ -2495,8 +2495,14 @@ public:
   /// `peelWouldDestroyAncestorReconvergencePoint`'s own dry run to check
   /// whether speculatively peeling a predecessor would destroy some
   /// ancestor `CondBrInst`'s own clean two-predecessor reconvergence point.
-  bool probeValidate(BasicBlock *Start, BasicBlock *End) {
-    return validate(Start, End, /*Quiet=*/true);
+  /// Loop-body callers must instead reject boundary stops, matching
+  /// `flattenLoopBodyDiamond`: validation alone can succeed without visiting
+  /// the complete diamond.
+  bool probeValidate(BasicBlock *Start, BasicBlock *End,
+                     bool AllowCycleBoundaries = true) {
+    CycleBoundaryBlocks.clear();
+    return validate(Start, End, /*Quiet=*/true) &&
+           (AllowCycleBoundaries || CycleBoundaryBlocks.empty());
   }
 
   /// Roadmap L286: every nested cycle's own header this pass's `flatten`
@@ -5554,6 +5560,10 @@ bool isSyntheticRelayBlockName(StringRef Name) {
 /// -- a block that already does not validate before the peel is not this
 /// guard's concern; peeling clearly cannot be blamed for a limitation
 /// that already existed.
+///
+/// Require a complete loop-body diamond on both sides of the comparison:
+/// peeling can expose a loop exit where validation merely stops successfully,
+/// although the later loop-body flattener must reject that boundary.
 static bool peelWouldExposeSiblingDiamondToSharedMerge(
     BasicBlock *BB, BasicBlock *Header, BasicBlock *Latch, CycleInfo &CI,
     CycleRef C, ArrayRef<std::pair<BasicBlock *, BasicBlock *>> PredTargets,
@@ -5606,7 +5616,8 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
     SmallPtrSet<BasicBlock *, 16> MV;
     SmallPtrSet<BasicBlock *, 16> RB;
     DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB);
-    if (Precheck.probeValidate(Cand, IDom->getBlock()))
+    if (Precheck.probeValidate(Cand, IDom->getBlock(),
+                               /*AllowCycleBoundaries=*/false))
       ValidBeforePeel.insert(Cand);
   }
   if (ValidBeforePeel.empty())
@@ -5630,7 +5641,8 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
       SmallPtrSet<BasicBlock *, 16> MV;
       SmallPtrSet<BasicBlock *, 16> RB;
       DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB);
-      StillValid = Precheck.probeValidate(Cand, IDom->getBlock());
+      StillValid = Precheck.probeValidate(Cand, IDom->getBlock(),
+                                          /*AllowCycleBoundaries=*/false);
     }
     if (!StillValid) {
       WouldDestroy = true;

@@ -486,6 +486,65 @@ TEST(CompiledStageTest, PreservesUniformLoopExitAfterDivergentDiamond) {
   EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 30, 31, 32, 3, 4, -99}));
 }
 
+TEST(CompiledStageTest, PreservesLoopBodyDiamondWhilePeelingExitRelays) {
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %last = icmp eq i32 %tid, 4
+      %limit = select i1 %last, i32 12, i32 %tid
+      br label %header
+    header:
+      %i = phi i32 [0, %entry], [%next, %increment]
+      %bounded = icmp slt i32 %i, 10
+      br i1 %bounded, label %body, label %exit
+    body:
+      %selected = icmp ne i32 %tid, 3
+      br i1 %selected, label %second, label %exit
+    second:
+      %continue = icmp slt i32 %i, %limit
+      br i1 %continue, label %increment, label %exit
+    increment:
+      %next = add i32 %i, 1
+      br label %header
+    exit:
+      %reason = phi i32 [300, %header], [100, %body], [200, %second]
+      %result = add i32 %reason, %i
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %result, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeDescriptor Out{};
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 20;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef(&Out, 1);
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<int32_t>({-99, 200, 201, 202, 100, 310, -99}));
+}
+
 TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,
