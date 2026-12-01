@@ -73,6 +73,8 @@ struct WarpDeviceState {
   std::atomic<UINT64> ResourceExecutionSerial{0};
   SRWLOCK CpuPageableLock = SRWLOCK_INIT;
   WarpCpuPageableRegistration *CpuPageableList = nullptr;
+  SRWLOCK RootSignatureLock = SRWLOCK_INIT;
+  void *RootSignatureList = nullptr;
   std::atomic<SIZE_T> LiveRootSignatures{0};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   SRWLOCK StaticSamplerBudgetLock = SRWLOCK_INIT;

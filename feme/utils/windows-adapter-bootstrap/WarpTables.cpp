@@ -365,8 +365,8 @@ std::atomic<UINT64> RootSignatureGeneration{0};
 #endif
 
 struct RootSignature {
-  feme::probe::WarpDeviceState *Owner;
   D3D12DDI_ROOT_SIGNATURE_FLAGS Flags;
+  RootSignature *Next = nullptr;
   UINT Count = 0;
   std::array<BufferRootParameter, MaxRootParameters> Parameters{};
   UINT RangeCount = 0;
@@ -379,6 +379,31 @@ struct RootSignature {
   FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
 #endif
 };
+
+// The caller holds RootSignatureLock through lookup and use.
+const RootSignature *findRoot(const feme::probe::WarpDeviceState &Owner,
+                              D3D12DDI_HROOTSIGNATURE Root) {
+  for (auto *State = static_cast<RootSignature *>(Owner.RootSignatureList);
+       State; State = State->Next)
+    if (State == Root.pDrvPrivate)
+      return State;
+  return nullptr;
+}
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+class RootAccess {
+  SRWLOCK &Lock;
+
+public:
+  explicit RootAccess(feme::probe::WarpDeviceState &Owner)
+      : Lock(Owner.RootSignatureLock) {
+    AcquireSRWLockShared(&Lock);
+  }
+  ~RootAccess() { ReleaseSRWLockShared(&Lock); }
+  RootAccess(const RootAccess &) = delete;
+  RootAccess &operator=(const RootAccess &) = delete;
+};
+#endif
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 /// Count table rows separately from the normative root parameter/DWORD budget.
@@ -751,15 +776,23 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
     }
   } while (!RootSignatureGeneration.compare_exchange_weak(
       Generation, Generation + 1, std::memory_order_relaxed));
+#endif
+  AcquireSRWLockExclusive(&Owner->RootSignatureLock);
+  if (findRoot(*Owner, Root)) {
+    ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
+    return E_INVALIDARG;
+  }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
   Result = retainStaticSamplers(*Owner, Samplers);
   if (FAILED(Result)) {
+    ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
     std::fprintf(stderr, "FeMe WARP root static sampler budget: 0x%08lx\n",
                  Result);
     return Result;
   }
 #endif
-  auto *State = new (Root.pDrvPrivate)
-      RootSignature{Owner, Args->pRootSignature_1_1->Flags};
+  auto *State =
+      new (Root.pDrvPrivate) RootSignature{Args->pRootSignature_1_1->Flags};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
   State->Ranges = std::move(Ranges);
@@ -797,18 +830,33 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   State->SerializedSize = SerializedSize;
   State->StaticSamplerCount = Args->pRootSignature_1_1->NumStaticSamplers;
 #endif
+  State->Next = static_cast<RootSignature *>(Owner->RootSignatureList);
+  Owner->RootSignatureList = State;
   ++Owner->LiveRootSignatures;
+  ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
   return S_OK;
 }
 
 void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
                           D3D12DDI_HROOTSIGNATURE Root) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<RootSignature *>(Root.pDrvPrivate);
-  if (!Owner || !State || State->Owner != Owner) {
+  if (!Owner || !Root.pDrvPrivate) {
     reportError(Device, E_INVALIDARG);
     return;
   }
+  AcquireSRWLockExclusive(&Owner->RootSignatureLock);
+  auto *First = static_cast<RootSignature *>(Owner->RootSignatureList);
+  auto **Entry = &First;
+  while (*Entry && *Entry != Root.pDrvPrivate)
+    Entry = &(*Entry)->Next;
+  auto *State = *Entry;
+  if (!State) {
+    ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Entry = State->Next;
+  Owner->RootSignatureList = First;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (State->StaticSamplerCount) {
     AcquireSRWLockExclusive(&Owner->StaticSamplerBudgetLock);
@@ -823,6 +871,7 @@ void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
 #endif
   State->~RootSignature();
   --Owner->LiveRootSignatures;
+  ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
 }
 
 struct ShaderObject {
@@ -1705,8 +1754,9 @@ HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
       Args->SampleDesc.Quality || Args->ViewInstancingDesc.ViewInstanceCount ||
       Args->hElementLayout.pDrvPrivate)
     return E_NOTIMPL;
-  auto *Root = static_cast<RootSignature *>(Args->hRootSignature.pDrvPrivate);
-  if (!Root || Root->Owner != Owner)
+  RootAccess Access(*Owner);
+  auto *Root = findRoot(*Owner, Args->hRootSignature);
+  if (!Root)
     return E_INVALIDARG;
   auto *ComputeShader =
       static_cast<ShaderObject *>(Args->hComputeShader.pDrvPrivate);
@@ -1741,9 +1791,8 @@ HRESULT pipelineDesc(D3D12DDI_HDEVICE Device,
   auto *Depth = static_cast<DepthState *>(Args->hDepthStencilState.pDrvPrivate);
   auto *Blend = static_cast<BlendState *>(Args->hBlendState.pDrvPrivate);
   if (!Vertex || Vertex->Owner != Owner || !Vertex->Compiled ||
-      Vertex->Info.Stage != 0 || !Root || Root->Owner != Owner || !Raster ||
-      Raster->Owner != Owner || !Depth || Depth->Owner != Owner || !Blend ||
-      Blend->Owner != Owner)
+      Vertex->Info.Stage != 0 || !Raster || Raster->Owner != Owner || !Depth ||
+      Depth->Owner != Owner || !Blend || Blend->Owner != Owner)
     return E_INVALIDARG;
   if (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
       Depth->Desc.DepthBoundsTestEnable || Blend->Desc.AlphaToCoverageEnable ||
@@ -2297,10 +2346,13 @@ validateCommandSignature(feme::probe::WarpDeviceState *Owner,
       D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH)
     return E_NOTIMPL;
   Layout = {};
-  auto *Root = static_cast<RootSignature *>(Args->hRootSignature.pDrvPrivate);
   if (Args->NumArgumentDescs == 1)
-    return Root ? E_INVALIDARG : S_OK;
-  if (!Root || !Owner || Root->Owner != Owner)
+    return Args->hRootSignature.pDrvPrivate ? E_INVALIDARG : S_OK;
+  if (!Owner)
+    return E_INVALIDARG;
+  RootAccess Access(*Owner);
+  auto *Root = findRoot(*Owner, Args->hRootSignature);
+  if (!Root)
     return E_INVALIDARG;
   Layout.RootIdentity = Root->Identity;
   constexpr UINT WordBytes = sizeof(UINT);
@@ -2910,44 +2962,45 @@ void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
   State->ThreadsPerGroup = Object->ThreadsPerGroup;
 }
 
-void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
-                             D3D12DDI_HROOTSIGNATURE Root) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  auto *Signature = static_cast<RootSignature *>(Root.pDrvPrivate);
-  if (Signature && Signature->Owner != State->Owner) {
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
+HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
+  RootAccess Access(*State.Owner);
+  auto *Signature = findRoot(*State.Owner, Root);
+  if (!Signature && Root.pDrvPrivate)
+    return E_INVALIDARG;
   UINT64 Identity = Signature ? Signature->Identity : 0;
-  if (State->RootIdentity == Identity)
-    return;
+  if (State.RootIdentity == Identity)
+    return S_OK;
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
-  if (!Ranges.allocate(Signature ? Signature->RangeCount : 0)) {
-    reportObjectError(List, E_OUTOFMEMORY);
-    return;
-  }
+  if (!Ranges.allocate(Signature ? Signature->RangeCount : 0))
+    return E_OUTOFMEMORY;
   if (Signature && Signature->RangeCount)
     std::copy_n(Signature->Ranges.data(), Signature->RangeCount, Ranges.data());
   FeMeWarpBindingStorage<StaticSamplerState> Samplers;
-  if (!Samplers.allocate(Signature ? Signature->StaticSamplerCount : 0)) {
-    reportObjectError(List, E_OUTOFMEMORY);
-    return;
-  }
+  if (!Samplers.allocate(Signature ? Signature->StaticSamplerCount : 0))
+    return E_OUTOFMEMORY;
   if (Signature && Signature->StaticSamplerCount)
     std::copy_n(Signature->StaticSamplers.data(), Signature->StaticSamplerCount,
                 Samplers.data());
-  State->RootRanges = std::move(Ranges);
-  State->StaticSamplers = std::move(Samplers);
-  State->RootIdentity = Identity;
-  State->RootCount = Signature ? Signature->Count : 0;
-  State->StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
+  State.RootRanges = std::move(Ranges);
+  State.StaticSamplers = std::move(Samplers);
+  State.RootIdentity = Identity;
+  State.RootCount = Signature ? Signature->Count : 0;
+  State.StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
   if (Signature)
-    State->RootParameters = Signature->Parameters;
-  State->RootAddresses.fill(0);
-  State->RootConstants.fill(0);
-  State->RootTables.fill(0);
+    State.RootParameters = Signature->Parameters;
+  State.RootAddresses.fill(0);
+  State.RootConstants.fill(0);
+  State.RootTables.fill(0);
+  return S_OK;
+}
+
+void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
+                             D3D12DDI_HROOTSIGNATURE Root) {
+  if (auto *State = recordingList(List)) {
+    HRESULT Result = bindComputeRoot(*State, Root);
+    if (FAILED(Result))
+      reportObjectError(List, Result);
+  }
 }
 
 void setRootBuffer(D3D12DDI_HCOMMANDLIST List, UINT Index, UINT64 Address,

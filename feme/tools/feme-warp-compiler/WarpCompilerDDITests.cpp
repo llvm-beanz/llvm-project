@@ -1291,6 +1291,12 @@ static bool testWarpCompilerRootDDIs(
     Good &=
         static_cast<const unsigned char *>(PipelineStorage.data())[I] == 0x5a;
   Core.pfnDestroyRootSignature(Device, Root);
+  PipelineArgs.hRootSignature = {reinterpret_cast<void *>(1)};
+  LastError = S_OK;
+  Good &= !Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs) &&
+          LastError == E_INVALIDARG &&
+          Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
+              E_INVALIDARG;
   if (ManyRanges) {
     auto RejectRoot = [&] {
       LastError = S_OK;
@@ -2164,7 +2170,19 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                                                      &ConstantSignatureArgs) &&
             LastError == E_INVALIDARG;
     LastError = S_OK;
+    OrderedArguments[1].Constant.DestOffsetIn32BitValues = 2;
     Core.pfnDestroyRootSignature(Device, ConstantRoot);
+    for (auto InvalidRoot :
+         {ConstantRoot, D3D12DDI_HROOTSIGNATURE{reinterpret_cast<void *>(1)}}) {
+      ConstantSignatureArgs.hRootSignature = InvalidRoot;
+      Good &= !Core.pfnCalcPrivateCommandSignatureSize(
+                  Device, &ConstantSignatureArgs) &&
+              LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnSetComputeRootSignature(List, InvalidRoot);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+    }
     Storage BufferRootStorage(
         Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
     for (auto Type : {D3D12DDI_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW,
@@ -2413,10 +2431,19 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs));
   D3D12DDI_HROOTSIGNATURE BufferRoot{BufferRootStorage.data()};
   Good &= Core.pfnCreateRootSignature(Device, &RootArgs, BufferRoot) == S_OK;
+  Good &= Core.pfnCreateRootSignature(Device, &RootArgs, BufferRoot) ==
+              E_INVALIDARG &&
+          Owner.LiveRootSignatures == 1;
   Core.pfnDestroyRootSignature(OtherDevice, BufferRoot);
   Good &= LastError == E_INVALIDARG && Owner.LiveRootSignatures == 1;
   Core.pfnDestroyRootSignature(Device, BufferRoot);
   Good &= Owner.LiveRootSignatures == 0;
+  for (auto InvalidRoot :
+       {BufferRoot, D3D12DDI_HROOTSIGNATURE{reinterpret_cast<void *>(1)}}) {
+    LastError = S_OK;
+    Core.pfnDestroyRootSignature(Device, InvalidRoot);
+    Good &= LastError == E_INVALIDARG && Owner.LiveRootSignatures == 0;
+  }
   Parameters[1].ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
   for (auto Visibility :
        {D3D12DDI_SHADER_VISIBILITY_VERTEX, D3D12DDI_SHADER_VISIBILITY_HULL,

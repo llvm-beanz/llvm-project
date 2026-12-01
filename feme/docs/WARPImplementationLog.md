@@ -1252,6 +1252,14 @@ accept the same shaders. Both routes passed; the owned audit also verified
 The assertions-enabled `check-feme` run reported 4,472 passed, 15 skipped,
 and 10 unsupported.
 
+Inventory v155 tracks live root-signature storage per device. Duplicate
+creation is rejected before retaining static sampler state. Destruction,
+pipeline validation, indirect signature validation, and compute root binding
+resolve the handle through the registry before reading private storage.
+Recorded lists still copy the root metadata they need for execution. Two
+compiler DDI tests and 36 packaged binding, counter, and synchronization
+regressions passed.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
