@@ -142415,3 +142415,12 @@ The typed-UAV subset check passed in both runner locations but uses
 D3D11On12, and the underlying device provenance was not verified. These
 results are not owned conformance. Use a matched native corpus/runtime and
 keep graphics-dependent methods distinct from headless acceptance.
+
+## W2 queued residency handoff
+
+The v153 placed-resource gate submits a consumer queue wait on a dedicated
+residency fence after evicting and enqueuing a mixed placed heap/committed
+readback batch. There is no intervening CPU wait for residency. The fence
+and exact alias readback are verified on both routes. The ten targeted
+residency, placement and fence cases passed. Pressure and priority ordering
+remain unproven; do not generate unbounded pressure on a shared host.
