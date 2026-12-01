@@ -142617,3 +142617,19 @@ classes, which the D3D12 root-signature documentation disallows.
 Do not treat stock acceptance as a reason to relax that invariant;
 FeMe's clean public admission for this case is not demonstrated.
 Shared textures and static sampler mismatches remain open.
+
+# W2 fatal submission errors
+
+v163 publishes asynchronous submission failures to the shared removal
+event even when the underlying error is an ordinary HRESULT such as
+`E_INVALIDARG`. It preserves explicit DXGI device-loss codes, logs the
+original error and keeps the first device-wide reason. Recoverable
+HRESULT-returning callers are unchanged. Both ARM64 packages and the
+standalone residency/removal fixture built; all 60 focused packaged
+cases passed. The native held-queue descriptor case showed the original
+`E_INVALIDARG`, a driver-internal removal reason and intact guards.
+The full run is in `build-rel\w2-v163-check-feme.log`.
+
+Remaining public gaps include clean rejection for incompatible static
+samplers and shared textures, and pressure/priority evidence or an
+explicit residency admission constraint. The v163 fixes do not close W2.
