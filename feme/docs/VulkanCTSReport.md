@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **190 cases pass**:
-118 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **192 cases pass**:
+120 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -144,6 +144,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Finite nested-barrier postmortem compute loops | 11 |
 | Pure conditional child-loop entries, bypass captures and enclosing resource/image masks | 2 |
 | Child-aware relay-peel preservation of parent diamonds | 1 |
+| Resource-dependent body exits beside uniform diamonds | 2 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -344,6 +345,24 @@ with uniform/divergent child loops at SIMD widths four/eight, checking
 72 output/guard values across both dispatch flags and seven invocation IDs,
 including zero-trip and partial-wave lanes.
 
+`graphicsfuzz.cov-loop-condition-divide-by-uniform-always-false` and
+`graphicsfuzz.cov-large-loop-break-early-condition-iterator-divided` pass
+after predicting a sole resource-dependent body exit even when other
+initially uniform internal diamonds coexist with it. Previously masking
+their resource reads could make the unconverted exit branch divergent
+before the enclosing cycle was visited. The prediction is restricted to
+regions without already-divergent internal candidates or ordinary-load-derived
+control, and retains the existing exit matching and pre/post-region checks.
+A reduced tree-control regression verifies that a memory-derived header
+stays on its existing whole-body lowering path; omitting that guard rejects
+two previously passing GraphicsFuzz cases. A native regression
+fails with the old classification and passes at SIMD widths four/eight
+across 24 threshold/limit settings, including skipped checks, normal
+completion, immediate/later early returns, partial waves and guard words
+(864 output/guard checks). Two historical regressions containing the same
+captured shader now require successful linearization rather than the
+former clean unsupported-shape diagnostic.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -353,12 +372,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 37 Fail, four runner timeouts and the
+**Remaining original problem cases: 35 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 33 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 31 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -367,7 +386,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-190 Pass, 37 Fail, zero InternalError and zero Unrun. It excludes exactly four
+192 Pass, 35 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -389,11 +408,13 @@ The bypass-capture extension adds one more without regressing any of those
 188 passing cases.
 The child-aware peel probe adds another without regressing any of those
 189 passing cases.
+Resource-dependent exits beside uniform diamonds add two without
+regressing any of those 190 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,498 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,500 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -575,6 +596,25 @@ final full run without source changes. The session artifact
 `child-peel-runtime-before.log` retains the new regression's failure with
 the old safety probes; actual shader pre/post IR is also retained.
 Neither known timeout group was relaunched or claimed repaired.
+
+The uniform-diamond/resource-exit follow-up records 192 Pass / 35 Fail in
+`resource-exit-original-final/report.txt` and 735 Pass / 32 Fail /
+2 NotSupported in `resource-exit-broader-final/report.txt`, including all
+757 GraphicsFuzz cases (725 Pass / 32 Fail). Exact comparisons against
+the child-aware peel baseline find only the two new cases changing Fail
+to Pass, with no passing regressions. All 72 loop controls pass unchanged
+in `resource-exit-loop-controls-final/report.txt`. The final four-case probe
+also verifies both newly passing shaders and both broader controls restored
+by the ordinary-memory guard. All 1,139 QPA headers verify FeMe: 262 original,
+801 broader, 72 loop-control and four focused headers.
+`resource-exit-comparison-verification.log` records these checks and the
+unchanged timeout exclusions. `resource-exit-guarded-check-feme.log`
+records 4,500 Pass / 29 Unsupported. Session artifacts retain actual
+shader IR, `divide-uniform-runtime-before.log`,
+`resource-exit-memory-unguarded.log` and the differential tree reduction.
+The intermediate `divide-uniform-broader-final/report.txt` predates the
+ordinary-memory guard and contains two regressions; it is not the final
+validation result.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
