@@ -8941,8 +8941,16 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           NeedsEnclosingMask = true;
           break;
         }
+    // Even a pure child loop needs a uniform backedge if an ancestor's
+    // later masking will make its resource-derived exit condition divergent.
+    bool NeedsResourceExitMask = false;
+    if (HeaderExit && OtherCondBrBlocks.empty()) {
+      SmallPtrSet<Value *, 8> Visited;
+      NeedsResourceExitMask = dependsOnResourceOrImageLoadInCycle(
+          HeaderExit->Cond, C, CI, Visited, /*AlsoCheckAncestorCycles=*/true);
+    }
     if (!CycleHasMaskOps && !HasDeferredDivergentCandidates &&
-        !NeedsEnclosingMask)
+        !NeedsEnclosingMask && !NeedsResourceExitMask)
       return false; // No divergence, no mask ops: a real uniform loop,
                      // left alone.
 
@@ -8999,12 +9007,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // internal `switch`-case dispatch, unlike `DiamondFlattener`, which
     // already handles it today. See `.instructions.md`'s own write-up of
     // that regression for the full trace.
-    bool FoldHeaderExitIntoMask = NeedsEnclosingMask;
-    if (!FoldHeaderExitIntoMask && OtherCondBrBlocks.empty()) {
-      SmallPtrSet<Value *, 8> Visited;
-      FoldHeaderExitIntoMask = dependsOnResourceOrImageLoadInCycle(
-          HeaderExit->Cond, C, CI, Visited, /*AlsoCheckAncestorCycles=*/true);
-    }
+    bool FoldHeaderExitIntoMask = NeedsEnclosingMask || NeedsResourceExitMask;
 
     // Roadmap L292: confirmed via a real, reproduced `verifyModule`
     // failure -- check the region *before* mutating anything at `Header`

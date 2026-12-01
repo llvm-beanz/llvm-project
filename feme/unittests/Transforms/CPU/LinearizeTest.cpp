@@ -85,6 +85,58 @@ TEST(LinearizeTest, PreservesOnlyOptInPureUnconditionalSelfLoops) {
   }
 }
 
+TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main(ptr %heap, i32 %heap_count) #0 {
+    entry:
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %limit = add i32 %id, 1
+      br label %outer
+    outer:
+      %i = phi i32 [0, %entry], [%next.i, %inner.done]
+      %sum = phi i32 [0, %entry], [%inner.sum, %inner.done]
+      %more = icmp ult i32 %i, %limit
+      br i1 %more, label %outer.body, label %done
+    outer.body:
+      %bound = call i32 @feme.cpu.resource.load.raw.i32(
+          ptr %heap, i32 %heap_count, i32 0, i64 0, i1 true)
+      br label %inner
+    inner:
+      %j = phi i32 [0, %outer.body], [%next.j, %inner.body]
+      %inner.sum = phi i32 [%sum, %outer.body], [%next.sum, %inner.body]
+      %inner.more = icmp ult i32 %j, %bound
+      br i1 %inner.more, label %inner.body, label %inner.done
+    inner.body:
+      %next.sum = add i32 %inner.sum, 1
+      %next.j = add i32 %j, 1
+      br label %inner
+    inner.done:
+      %next.i = add i32 %i, 1
+      br label %outer
+    done:
+      %byte = mul i32 %id, 4
+      %offset = zext i32 %byte to i64
+      call void @feme.cpu.resource.store.raw.i32(
+          ptr %heap, i32 %heap_count, i32 1, i64 %offset, i32 %sum, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+    declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  BasicBlock *Inner = nullptr;
+  for (BasicBlock &BB : *M->getFunction("main"))
+    if (BB.getName() == "inner")
+      Inner = &BB;
+  ASSERT_NE(Inner, nullptr);
+  EXPECT_TRUE(isa<UncondBrInst>(Inner->getTerminator()));
+}
+
 TEST(LinearizeTest, PreservesUniformNonReconvergingOutputLoops) {
   for (unsigned Case = 0; Case != 3; ++Case) {
     LLVMContext Ctx;

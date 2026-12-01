@@ -1580,6 +1580,81 @@ TEST(CompiledStageTest, LoopWithBarrierSurvivesCompiledStageCreation) {
   EXPECT_EQ(Buffer[0], 3);
 }
 
+TEST(CompiledStageTest, PureChildLoopKeepsMaskedResourceBoundAndAccumulator) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+    entry:
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %limit = add i32 %id, 1
+      br label %outer
+    outer:
+      %i = phi i32 [0, %entry], [%next.i, %inner.done]
+      %sum = phi i32 [0, %entry], [%inner.sum, %inner.done]
+      %more = icmp ult i32 %i, %limit
+      br i1 %more, label %outer.body, label %done
+    outer.body:
+      %loaded = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 0, i32 poison)
+      %bound = extractvalue {i32, i1} %loaded, 0
+      %weight = add i32 %i, 1
+      br label %inner
+    inner:
+      %j = phi i32 [0, %outer.body], [%next.j, %inner.body]
+      %inner.sum = phi i32 [%sum, %outer.body], [%next.sum, %inner.body]
+      %inner.more = icmp ult i32 %j, %bound
+      br i1 %inner.more, label %inner.body, label %inner.done
+    inner.body:
+      %next.j = add i32 %j, 1
+      %term = mul i32 %weight, %next.j
+      %next.sum = add i32 %inner.sum, %term
+      br label %inner
+    inner.done:
+      %next.i = add i32 %i, 1
+      br label %outer
+    done:
+      %byte = mul i32 %id, 4
+      %offset = add i32 %byte, 4
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison, i32 %sum)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  for (int32_t Bound : {0, 1, 3}) {
+    std::array<int32_t, 10> Buffer;
+    Buffer.fill(-9);
+    Buffer[1] = Bound;
+    FemeDescriptor Desc{};
+    Desc.Data = Buffer.data() + 1;
+    Desc.SizeInBytes = 8 * sizeof(int32_t);
+    Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
+    Desc.Flags = FEME_DESCRIPTOR_UAV;
+    DispatchResources Resources;
+    Resources.ResourceHeap = {&Desc, 1};
+    auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                             Resources, {1, 1, 1});
+    ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                      Succeeded());
+    EXPECT_EQ(Buffer.front(), -9);
+    EXPECT_EQ(Buffer.back(), -9);
+    EXPECT_EQ(Buffer[1], Bound);
+    for (int32_t I = 0; I != 7; ++I)
+      EXPECT_EQ(Buffer[I + 2], Bound * (Bound + 1) * (I + 1) * (I + 2) / 4);
+  }
+}
+
 TEST(CompiledStageTest, UniformBranchPreservesNonReturningResourceWrites) {
   constexpr char IR[] = R"(
     define void @main() #0 {
