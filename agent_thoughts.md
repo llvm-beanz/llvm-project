@@ -144666,3 +144666,87 @@ remaining divergent-loop/reconvergence representation, shared hull output
 reads and multiphase scheduling, tested infinite-shader watchdog/device-loss
 behavior, and actual mandatory-feature implementation. Do not mask failures
 by changing advertised conformance or by silently terminating spinning lanes.
+
+# CTS maze relay predication and inactive integer division
+
+Continued the original run-aoxjq2lj repair from the verified 167 Pass /
+64 Fail baseline. Six further original maze cases now pass, with no
+regressions in either the original problem subset or all GraphicsFuzz
+controls. The request remains partial; the remaining failures are recorded
+below rather than hidden by feature or conformance advertisements.
+
+The actual spv-access-chains post-linearization IR had one divergent
+conditional, Flow6. Fresh postdominators and cycles showed that its two arms
+really reconverged inside the same outer cycle. Temporary diagnostics
+confirmed that ordinary diamond validation succeeded with no cycle boundary.
+The earlier read-only cleanup experiments failed because the large fallback
+scan ends with a masked store, not merely masked loads. No temporary
+diagnostics or unrestricted in-cycle cleanup were retained.
+
+The final cleanup now permits an in-cycle ordinary diamond only when its
+region contains ordinary masked loads/stores, predicatable integer
+division/remainder, and safely speculatable instructions. Existing memory
+masks retain the enclosing loop predicates and are intersected again.
+Validation still owns merges and rejects cycle-control edges; opaque effects,
+other memory operations and invocation-mask changes remain excluded.
+Dominators and postdominators are refreshed after each committed rewrite.
+A branch-specific reduction produced a compact transform regression, with
+an opaque fallback call as the negative case. Its fail-before log is
+late-loop-memory-old-regression.log. This cleanup is 5c81a5c8ff2d.
+
+Removing the surviving branch alone exposed real execution timeouts, not
+passes. An owned-process sample placed execution in generated fragment code
+while device destruction waited for the worker. A native harness compared
+the exact original and linearized scalar shader IR using identical stage
+inputs. They first differed at maze iteration eight when the free-neighbor
+count became zero: the scalar shader entered its fallback scan, but the
+linearized shader kept the previous position indefinitely.
+
+The serialized ordinary arm still evaluated srem with a zero divisor.
+Selecting its result away did not prevent LLVM undefined behavior. Integer
+division and remainder now select divisor one for inactive live lanes before
+execution; active operands are unchanged. This also avoids inactive signed
+minimum/-1 overflow. Scalar/vector transform regressions cover all four
+integer operations; executable tests cover zero/overflow inactive operands,
+seven invocations in widths four/eight, and guarded inputs and outputs.
+inactive-divisor-old-regression.log proves the old transform fails. This
+independent repair is 88bea3f3af24. The in-tree Clang native harness needed
+the explicit macOS SDK sysroot, already covered by feme/.instructions.md.
+
+Final cached, assertions-enabled, PCH-disabled check-feme is 4,489 Pass /
+29 Unsupported. All 231 bounded original problems complete with 173 Pass /
+58 Fail and zero InternalError or Unrun. All 757 GraphicsFuzz cases are
+717 Pass / 40 Fail; the 12 mesh/task controls retain 10 Pass /
+2 NotSupported. Each per-case comparison against the preceding guarded
+baseline has exactly six Fail-to-Pass changes and no regressions. All 289
+original and 809 broader QPA headers, including verification attempts,
+confirm vendor 0x10000 and FeMe CPU Vulkan Device. Vulkan runs were serial,
+separate from builds and heavy tests, with device selection checked each time.
+
+Final artifacts under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ are
+maze-original-final/report.txt, maze-broader-final/report.txt,
+maze-divguard-after/report.txt, check-feme-maze-masked-memory.log,
+inactive-divisor-old-regression.log and late-loop-memory-old-regression.log.
+The earlier maze-masked-memory-after experiment was stopped after repeated
+execution timeouts and is not a successful or complete result. Session files
+retain the actual IR, branch-specific reductions and native comparison
+sources/logs; temporary copied/probe executables were removed.
+
+Remaining original problems are 39 GraphicsFuzz failures, one genuine
+multiphase tessellation-control barrier, 16 experimental shader-timeout
+failures, two feature/conformance failures, and the separately bounded
+intentional device-loss timeout. That intentional timeout was not relaunched.
+The additional pre-existing broader GraphicsFuzz timeout also remains.
+
+Next concrete CFG trace: nested-for-loops-switch-fallthrough still has exactly
+one divergent branch after these fixes. In nested-switch-current-post.ll,
+block 170 loads a resource using active.check.live348, compares it with 1.0,
+and branches either through 284/Flow69._crit_edge back to header 161 or through
+.Flow70_crit_edge to .loopexit1. This is a real loop-exit decision with nested
+child loops, not an ordinary diamond for the new cleanup to flatten. Trace
+the body-exit prediction and candidate ownership at that specific branch;
+do not relax cycle-boundary validation or broadly reroute uniform complex
+bodies through the narrower CheckBlock path. Hull shared-output scheduling,
+infinite-shader/watchdog behavior and actual mandatory features still require
+their own correctness-preserving implementations.
