@@ -209,6 +209,54 @@ TEST(EntryWrapperTest, MemoryOnlyBarrierBecomesFenceWithoutSplitting) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
+TEST(EntryWrapperTest, SingleWaveBranchBarriersKeepFenceScopes) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    define void @main() #0 {
+    entry:
+      %gid = call i32 @llvm.dx.group.id(i32 0)
+      %cond = icmp eq i32 %gid, 0
+      br i1 %cond, label %a, label %b
+    a:
+      call void @llvm.dx.group.memory.barrier.with.group.sync()
+      call void @llvm.dx.device.memory.barrier.with.group.sync()
+      call void @llvm.dx.all.memory.barrier.with.group.sync()
+      %value = add i32 %gid, 10
+      br label %exit
+    b:
+      br label %exit
+    exit:
+      %result = phi i32 [%value, %a], [0, %b]
+      ret void
+    }
+    declare i32 @llvm.dx.group.id(i32)
+    declare void @llvm.dx.group.memory.barrier.with.group.sync()
+    declare void @llvm.dx.device.memory.barrier.with.group.sync()
+    declare void @llvm.dx.all.memory.barrier.with.group.sync()
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="3,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  ModuleAnalysisManager MAM;
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  EntryWrapperPass().run(*M, MAM);
+  ASSERT_TRUE(M->getFunction("feme_cpu_entry_main"));
+  EXPECT_FALSE(M->getFunction("main.region0"));
+  Function *Body = M->getFunction("main");
+  ASSERT_TRUE(Body);
+  SmallVector<SyncScope::ID, 3> Scopes;
+  for (Instruction &I : instructions(Body))
+    if (auto *Fence = dyn_cast<FenceInst>(&I)) {
+      EXPECT_EQ(Fence->getOrdering(), AtomicOrdering::AcquireRelease);
+      EXPECT_EQ(Fence->getParent()->getName(), "a");
+      Scopes.push_back(Fence->getSyncScopeID());
+    }
+  EXPECT_EQ(ArrayRef(Scopes),
+            ArrayRef<SyncScope::ID>({SyncScope::SingleThread, SyncScope::System,
+                                     SyncScope::System}));
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+}
+
 // Roadmap step R24 (feme/docs/Roadmap.md): a `..._with_group_sync` barrier
 // inside a uniform (group-id-derived) surviving branch is split rather
 // than diagnosed -- see "Barrier inside a surviving branch" in
@@ -264,9 +312,9 @@ TEST(EntryWrapperTest, SplitsBarrierInsideUniformBranch) {
 
 // Roadmap step R24's remaining narrowing: a merge block with a phi (a
 // value one arm of the branch computes differently from the other) is
-// still diagnosed -- threading it would mean spilling across the
-// wrapper's own scalar branch choice, which this milestone's spilling
-// does not support.
+// still diagnosed for multi-wave groups -- threading it would mean spilling
+// across the wrapper's own scalar branch choice, which this milestone's
+// spilling does not support.
 TEST(EntryWrapperTest, BranchMergePhiIsDiagnosed) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
@@ -287,7 +335,7 @@ TEST(EntryWrapperTest, BranchMergePhiIsDiagnosed) {
     }
     declare i32 @llvm.dx.group.id(i32)
     declare void @llvm.dx.group.memory.barrier.with.group.sync()
-    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
   )");
   ASSERT_TRUE(M);
 
@@ -537,9 +585,9 @@ TEST(EntryWrapperTest, SplitsSafeDiamondWithOutOfOrderTrueArmBeforeBarrier) {
 
 // Roadmap L45: a genuinely unsafe diamond -- one whose arm itself
 // contains a `..._with_group_sync` barrier, *and* whose merge block has a
-// phi -- is still diagnosed: `matchBranchShape` declines it (a merge phi
-// needs threading a value across the wrapper's own scalar branch choice,
-// see `BranchMergePhiIsDiagnosed` above), and `isLinearChain`'s own new
+// phi -- is still diagnosed for multi-wave groups: `matchBranchShape`
+// declines it (a merge phi needs threading a value across the scalar branch
+// choice, see `BranchMergePhiIsDiagnosed` above), and `isLinearChain`'s own new
 // "safe diamond" case declines it too, since the arm containing the
 // barrier is not itself barrier-free (`walkBarrierFreeArm`) -- so this
 // case correctly falls through to the pre-existing diagnostic rather
@@ -565,7 +613,7 @@ TEST(EntryWrapperTest, BarrierInsideDiamondArmWithMergePhiStillDiagnosed) {
     }
     declare i32 @llvm.dx.group.id(i32)
     declare void @llvm.dx.group.memory.barrier.with.group.sync()
-    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
   )");
   ASSERT_TRUE(M);
 
@@ -1158,7 +1206,7 @@ TEST(EntryWrapperTest, SplitsLoopWithBarrierFreeBranchNestBeforeIt) {
 // group-sync barrier inside one of its arms. The region would then have
 // to be split across two region functions along a path that does not
 // exist in every execution, which is not a shape this milestone
-// supports, so the loop match must decline rather than mis-outline it.
+// supports for multi-wave groups, so the loop match must decline.
 TEST(EntryWrapperTest, LoopWithBarrierInBranchNestBeforeItIsDiagnosed) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
@@ -1185,7 +1233,7 @@ TEST(EntryWrapperTest, LoopWithBarrierInBranchNestBeforeItIsDiagnosed) {
     }
     declare i32 @llvm.dx.group.id(i32)
     declare void @llvm.dx.group.memory.barrier.with.group.sync()
-    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
   )");
   ASSERT_TRUE(M);
 
@@ -1366,8 +1414,8 @@ TEST(EntryWrapperTest, SplitsFlowMergeLoopWithLateWavePersistentUse) {
 }
 
 // Roadmap H163 (feme/docs/Roadmap.md): the same late use, but with a
-// group-sync barrier between the recurrence and the use. The two now
-// land in *different* region functions, so the later one's own region-top
+// group-sync barrier between the recurrence and the use. In multi-wave groups,
+// the two land in *different* region functions, so the later one's region-top
 // reload would observe the value already stored back -- the next
 // iteration's. That shape must still be declined rather than
 // miscompiled.
@@ -1396,7 +1444,7 @@ TEST(EntryWrapperTest,
     }
     declare i32 @llvm.dx.thread.id.in.group(i32)
     declare void @llvm.dx.group.memory.barrier.with.group.sync()
-    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
   )");
   ASSERT_TRUE(M);
 
@@ -1932,7 +1980,7 @@ TEST(EntryWrapperTest, SplitsShortCircuitChainWithMergePhiBeforeBarrier) {
 // just at the shared merge block) is not this shape's barrier-free
 // region at all -- `matchShortCircuitChain` must decline it (the same as
 // `matchSafeDiamond` already declines a barrier inside one of its own
-// arms), leaving the pre-existing diagnostic in place rather than
+// arms), leaving the multi-wave diagnostic in place rather than
 // mis-outlining a region split that does not exist on every execution
 // path.
 TEST(EntryWrapperTest, BarrierInsideShortCircuitChainLinkStillDiagnosed) {
@@ -1957,7 +2005,7 @@ TEST(EntryWrapperTest, BarrierInsideShortCircuitChainLinkStillDiagnosed) {
     }
     declare i32 @llvm.dx.group.id(i32)
     declare void @llvm.dx.group.memory.barrier.with.group.sync()
-    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
   )");
   ASSERT_TRUE(M);
 

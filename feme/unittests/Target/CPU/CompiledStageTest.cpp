@@ -615,6 +615,75 @@ TEST(CompiledStageTest, MasksResourceExitBeforeNestedLoop) {
   EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 1, 2, 2, 2, 2, -99}));
 }
 
+TEST(CompiledStageTest, SingleWaveNestedBarriersPreserveSharedReads) {
+  constexpr char IR[] = R"(
+    @shared = internal addrspace(3) global [3 x i32] undef
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %value = add i32 %tid, 10
+      %slot = getelementptr [3 x i32], ptr addrspace(3) @shared, i32 0, i32 %tid
+      store i32 %value, ptr addrspace(3) %slot
+      %next.tid = add i32 %tid, 1
+      %neighbor = urem i32 %next.tid, 3
+      %neighbor.slot = getelementptr [3 x i32],
+        ptr addrspace(3) @shared, i32 0, i32 %neighbor
+      br label %outer
+    outer:
+      %i = phi i32 [0, %entry], [%next.i, %outer.latch]
+      %sum = phi i32 [0, %entry], [%inner.sum, %outer.latch]
+      %outer.continue = icmp ult i32 %i, 2
+      br i1 %outer.continue, label %inner, label %exit
+    inner:
+      %j = phi i32 [0, %outer], [%next.j, %body]
+      %inner.sum = phi i32 [%sum, %outer], [%added, %body]
+      %inner.continue = icmp ult i32 %j, 3
+      br i1 %inner.continue, label %body, label %outer.latch
+    body:
+      call void @llvm.dx.group.memory.barrier.with.group.sync()
+      %read = load i32, ptr addrspace(3) %neighbor.slot
+      %added = add i32 %inner.sum, %read
+      %next.j = add i32 %j, 1
+      br label %inner
+    outer.latch:
+      %next.i = add i32 %i, 1
+      br label %outer
+    exit:
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %sum, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare void @llvm.dx.group.memory.barrier.with.group.sync()
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="3,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, -1, -1, -1, -99};
+  FemeDescriptor Out{};
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 12;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef(&Out, 1);
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 66, 72, 60, -99}));
+}
+
 TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,

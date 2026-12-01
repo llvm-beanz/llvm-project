@@ -1,8 +1,8 @@
 ; RUN: not feme-opt --llvm -passes=feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=4 -S %s 2>&1 | FileCheck %s
 
 ; Roadmap H72 (feme/docs/Roadmap.md): a self-loop whose own header block
-; contains a `..._with_group_sync` barrier is NOT the shape
-; `matchBarrierFreeLoop` recognizes -- unlike
+; contains a `..._with_group_sync` barrier in a multi-wave group is NOT
+; the shape `matchBarrierFreeLoop` recognizes -- unlike
 ; entry-wrapper-barrier-free-loop-self.ll's spin-wait, splitting this
 ; barrier would need a region split *per loop iteration*, which this
 ; milestone's flat, whole-region `outlineChain` has no way to represent
@@ -29,4 +29,4 @@ after:
   ret void
 }
 declare void @llvm.dx.group.memory.barrier.with.group.sync()
-attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }

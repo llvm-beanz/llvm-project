@@ -742,17 +742,16 @@ SyncScope::ID syncScopeFor(BarrierMemoryScope Scope) {
                                             : SyncScope::System;
 }
 
-/// Replaces every barrier call in \p F that does not require group-sync
-/// convergence (`feme::cpu::MatchedBarrier::GroupSync == false`) with an
-/// in-place `fence`: it needs no region split, only a memory-ordering
-/// point (see the file comment above).
-void replaceMemoryOnlyBarriers(Function &F) {
+/// Replaces barriers needing no inter-wave convergence with in-place fences.
+/// A single-wave group already executes all active lanes in lockstep, so its
+/// group-sync barriers also need only their memory-ordering effects.
+void replaceInPlaceBarriers(Function &F, bool SingleWave = false) {
   for (Instruction &I : make_early_inc_range(instructions(F))) {
     auto *CI = dyn_cast<CallInst>(&I);
     if (!CI)
       continue;
     std::optional<MatchedBarrier> Matched = matchBarrierCall(*CI);
-    if (!Matched || Matched->GroupSync)
+    if (!Matched || (Matched->GroupSync && !SingleWave))
       continue;
     IRBuilder<> Builder(CI);
     Builder.CreateFence(AtomicOrdering::AcquireRelease,
@@ -1475,7 +1474,7 @@ bool spillValuesLiveAcrossBarriers(
 std::optional<SmallVector<Function *, 4>>
 splitAtGroupSyncBarriers(Function *&WaveBody,
                          SmallVectorImpl<RegionBoundary> &Boundaries,
-                         StructType *&SpillTyOut) {
+                         StructType *&SpillTyOut, bool SingleWave) {
   // Roadmap L229: SIMDizePass's own if-conversion (predicating an
   // `if`-statement into straight-line masked code rather than a real
   // branch) can leave genuinely unreachable blocks behind (e.g. a stale
@@ -1488,6 +1487,11 @@ splitAtGroupSyncBarriers(Function *&WaveBody,
   EliminateUnreachableBlocks(*WaveBody);
   SmallVector<BasicBlock *, 8> Order;
   if (!isLinearChain(*WaveBody, Order)) {
+    if (SingleWave) {
+      replaceInPlaceBarriers(*WaveBody, /*SingleWave=*/true);
+      SpillTyOut = nullptr;
+      return SmallVector<Function *, 4>{WaveBody};
+    }
     WaveBody->getContext().emitError(
         "feme-cpu-wrap-entry: function '" + WaveBody->getName() +
         "' has a barrier inside non-linear control flow (a surviving "
@@ -3366,7 +3370,7 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
   uint32_t WavesPerGroup =
       GroupSizeTotal == 0 ? 0 : (GroupSizeTotal + WaveSize - 1) / WaveSize;
 
-  replaceMemoryOnlyBarriers(*WaveBody);
+  replaceInPlaceBarriers(*WaveBody);
 
   SmallVector<RegionBoundary, 4> Boundaries;
   SmallVector<Function *, 4> Regions;
@@ -3389,7 +3393,8 @@ Function *buildWrapper(Function &WaveBodyIn, Function *ExecutionContinue) {
                                    WavesPerGroup, ExecutionContinue);
     }
     std::optional<SmallVector<Function *, 4>> Split =
-        splitAtGroupSyncBarriers(WaveBody, Boundaries, SpillTy);
+        splitAtGroupSyncBarriers(WaveBody, Boundaries, SpillTy,
+                                 /*SingleWave=*/WavesPerGroup == 1);
     if (!Split)
       return nullptr;
     Regions = std::move(*Split);

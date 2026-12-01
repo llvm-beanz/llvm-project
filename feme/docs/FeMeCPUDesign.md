@@ -919,7 +919,12 @@ feme/docs/Roadmap.md, closed the first two; step R24 closed the rest of
 the first two's own remaining narrowings):
 
 - **Region splitting supports a straight-line wave body, a single uniform
-  loop, or a single uniform branch.** A `..._with_group_sync` barrier
+  loop, or a single uniform branch.** When a non-linear shape cannot be
+  split but the entire workgroup fits in one wave, the wrapper keeps its CFG
+  and lowers group-sync calls to in-place acquire-release fences with the
+  original memory scope. Lockstep active lanes need no inter-wave rendezvous.
+  The restrictions below still apply to multi-wave groups.
+  A `..._with_group_sync` barrier
   inside the design's own worked example -- a uniform loop, keeping the
   iteration outside the region/wave loops -- is recognized by
   `feme::cpu::matchLoopShape` and split by
@@ -1988,6 +1993,14 @@ for (iteration = ...) {
 
 Fissioning the whole loop into one all-iterations "before" loop and one
 all-iterations "after" loop is not equivalent.
+
+When a workgroup fits entirely in one SIMD wave, there is no second wave
+to synchronize. For otherwise unsupported non-linear barrier shapes, the
+wrapper retains the wave body's CFG and SSA values and emits in-place
+acquire-release fences instead of splitting it. Group memory retains
+`singlethread` scope; device/all memory retains system scope. This includes
+partial waves: inactive SIMD lanes are not workgroup invocations. Existing
+supported splitting paths and all multi-wave restrictions remain unchanged.
 
 Barrier raising preserves execution scope, memory scope, affected memory
 classes and ordering rather than collapsing every source operation into one

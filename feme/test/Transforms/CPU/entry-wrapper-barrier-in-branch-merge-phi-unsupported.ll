@@ -3,7 +3,8 @@
 ; Roadmap step R24's remaining narrowing (see the Status section's
 ; Deviation note in feme/docs/FeMeCPUDesign.md): a branch merge block with
 ; a phi -- a value one arm computes differently from the other, needed
-; after the branch -- is diagnosed rather than mis-compiled.
+; after the branch -- is diagnosed for multi-wave groups rather than
+; mis-compiled.
 ; `feme::cpu::matchBranchShape` declines this shape (a merge phi means
 ; threading a value across the wrapper's own scalar branch choice, not
 ; just across a barrier within one region), so region splitting falls
@@ -27,4 +28,4 @@ exit:
 }
 declare i32 @llvm.dx.group.id(i32)
 declare void @llvm.dx.group.memory.barrier.with.group.sync()
-attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="8,1,1" }
