@@ -142599,3 +142599,21 @@ outlive the closed handle and released exporter; a CPU signal on one
 unblocks a compute-queue wait on the other, and the next queue signal
 wakes the sibling's event. This uses the inbox runtime's fence-sharing
 path and does not establish cross-device or cross-process behavior.
+
+# W2 batched split after a placed-buffer handoff
+
+The v162 full `check-feme` run passed 4,472 cases, with 15 skipped and
+10 unsupported. The public placed-buffer tests now switch aliases and
+pair a split across two direct lists in one submission after copy-queue
+and, where applicable, residency waits. Both ARM64 harnesses built and
+29 focused cases passed. The manifest still claims no product FL.
+
+The independent corpus also passed zero-work and multi-dispatch,
+incrementing/decrementing structured counters, and typed UAV buffers
+on both routes. Missing-counter execution removes FeMe as permitted
+by the documented invalid-access contract. The large typed-array
+methods depend on physical overlap between different descriptor
+classes, which the D3D12 root-signature documentation disallows.
+Do not treat stock acceptance as a reason to relax that invariant;
+FeMe's clean public admission for this case is not demonstrated.
+Shared textures and static sampler mismatches remain open.
