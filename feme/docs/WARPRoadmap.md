@@ -347,7 +347,9 @@ also cover writable R32_UINT Texture1D and Texture3D, and point
 comparison sampling through slot 2047.
 The fence progress gate now checks copied payloads and untouched guards
 while one queue is held and another completes.
-The generated v148 inventory
+The unbounded table tests now cover singleton Texture2DArray SRVs
+with physical-layer rebinding and out-of-view loads.
+The generated v149 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

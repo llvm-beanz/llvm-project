@@ -1137,6 +1137,13 @@ queue reaches the wait value does the compute copy complete. Both
 runtime routes check every destination byte, and the FeMe route audits
 two native copies and balanced WARP allocation and mapping lifetimes.
 
+Inventory v149 adds twelve unbounded Texture2DArray SRV gates under
+Root Signature 1.0/1.1. Original DXIL uses nonuniform descriptor index
+299 and sampler index 2047. The owned and reference probes distinguish
+physical layers one and two, check typed nulls and zero for out-of-view
+loads, and exercise replay and held execution. The owned invalid-access
+controls also check descriptor fault wakeup with a second queue held.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

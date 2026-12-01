@@ -3741,8 +3741,14 @@ enum class RootPromiseViewKind {
   AddressSampling,
   FiniteAddressSampling,
   Array1DSRV,
+  Array2DSRV,
   TableAlias,
 };
+
+bool isArraySRVPromise(RootPromiseViewKind Kind) {
+  return Kind == RootPromiseViewKind::Array1DSRV ||
+         Kind == RootPromiseViewKind::Array2DSRV;
+}
 
 bool isFiniteImagePromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::FiniteImageUAV ||
@@ -4060,7 +4066,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       ViewKind == RootPromiseViewKind::FiniteAddressSampling;
   const UINT SampledWidth = AddressSampling ? 2 : 1;
   const bool Array1DSRV = ViewKind == RootPromiseViewKind::Array1DSRV;
-  const UINT SampledLayers = Array1DSRV ? 3 : 1;
+  const bool ArraySRV = isArraySRVPromise(ViewKind);
+  const UINT SampledLayers = ArraySRV ? 3 : 1;
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured;
   const bool Raw = ViewKind != RootPromiseViewKind::Typed && !Structured;
@@ -4495,6 +4502,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           ImageView.Texture1DArray.MipLevels = 1;
           ImageView.Texture1DArray.FirstArraySlice = I == 1 ? 2 : 1;
           ImageView.Texture1DArray.ArraySize = 1;
+        } else if (ArraySRV) {
+          ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+          ImageView.Texture2DArray.MipLevels = 1;
+          ImageView.Texture2DArray.FirstArraySlice = I == 1 ? 2 : 1;
+          ImageView.Texture2DArray.ArraySize = 1;
         } else {
           ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
           ImageView.Texture2D.MipLevels = 1;
@@ -4884,7 +4896,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           UINT Sample = 0;
           if (AllClasses) {
             float Texel;
-            UINT Layer = Array1DSRV ? (Second ? 2 : 1) : 0;
+            UINT Layer = ArraySRV ? (Second ? 2 : 1) : 0;
             std::memcpy(&Texel,
                         &Source[SampledLayerOffset(Layer) / sizeof(UINT)],
                         sizeof(Texel));
@@ -4903,7 +4915,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
               Sample =
                   I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
             }
-            if (Array1DSRV)
+            if (ArraySRV)
               Sample += 2 * static_cast<UINT>(Texel);
           }
           UINT BufferValue = 0, ExtraValue = 0;
@@ -8421,6 +8433,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
@@ -8449,6 +8462,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::FiniteAddressSampling
                       : std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0
                           ? RootPromiseViewKind::Array1DSRV
+                      : std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0
+                          ? RootPromiseViewKind::Array2DSRV
                       : std::wcscmp(Argv[3], L"table-alias") == 0
                           ? RootPromiseViewKind::TableAlias
                           : RootPromiseViewKind::Raw;
@@ -8506,7 +8521,7 @@ int wmain(int Argc, wchar_t **Argv) {
       FiniteImagePromises &&
       (PromiseFlags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
   bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
-  bool Array1DSRVPromises = PromiseViewKind == RootPromiseViewKind::Array1DSRV;
+  bool ArraySRVPromises = isArraySRVPromise(PromiseViewKind);
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
 #ifdef FEME_WARP_COEXIST
@@ -10254,11 +10269,11 @@ int wmain(int Argc, wchar_t **Argv) {
           Copies ==
               (StaticImagePromises ? (OrderedRootPromises ? 7u : 19u)
                : InvalidAccessPromises
-                   ? (ImageUAVPromises || Array1DSRVPromises ? 4u : 2u)
-               : RootPromises      ? (ImageUAVPromises     ? 7u
-                                      : Array1DSRVPromises ? 5u
-                                      : UnboundedPromises  ? 3u
-                                                           : 2u) *
+                   ? (ImageUAVPromises || ArraySRVPromises ? 4u : 2u)
+               : RootPromises      ? (ImageUAVPromises    ? 7u
+                                      : ArraySRVPromises  ? 5u
+                                      : UnboundedPromises ? 3u
+                                                          : 2u) *
                                          (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
                                          (OrderedIndirectConstants ? 1u : 3u)

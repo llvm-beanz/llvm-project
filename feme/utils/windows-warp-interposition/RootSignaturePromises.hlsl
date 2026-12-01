@@ -34,6 +34,8 @@ struct BiasData {
 ConstantBuffer<BiasData> biases[RESOURCE_COUNT] : register(b3, space7);
 #ifdef ARRAY1D_SRV
 Texture1DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
+#elif defined(ARRAY2D_SRV)
+Texture2DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
 #else
 Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #endif
@@ -95,12 +97,19 @@ RWByteAddressBuffer output : register(u3);
 #ifdef COMPARISON_SAMPLERS
   uint sample =
       (uint)images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5);
+#elif defined(ARRAY2D_SRV)
+  uint sample =
+      (uint)images[index].SampleLevel(samplers[samplerIndex], float3(uv, 0), 0);
 #else
   uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex], uv, 0);
 #endif
 #ifdef ARRAY1D_SRV
   uint live = (uint)images[index].Load(int3(0, 0, 0));
   uint outsideView = (uint)images[index].Load(int3(0, 1, 0));
+  sample += 2 * live + 4 * outsideView;
+#elif defined(ARRAY2D_SRV)
+  uint live = (uint)images[index].Load(int4(0, 0, 0, 0));
+  uint outsideView = (uint)images[index].Load(int4(0, 0, 1, 0));
   sample += 2 * live + 4 * outsideView;
 #endif
   uint value = bufferValue + biases[index].bias + extraValue + sample;
