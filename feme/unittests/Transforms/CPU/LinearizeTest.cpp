@@ -86,8 +86,11 @@ TEST(LinearizeTest, PreservesOnlyOptInPureUnconditionalSelfLoops) {
 }
 
 TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {
-  LLVMContext Ctx;
-  auto M = parseIR(Ctx, R"(
+  for (unsigned Case = 0; Case != 3; ++Case) {
+    bool HasBodyExit = Case == 1;
+    SCOPED_TRACE(Case);
+    LLVMContext Ctx;
+    std::string IR = R"(
     define void @main(ptr %heap, i32 %heap_count) #0 {
     entry:
       %id = call i32 @llvm.dx.thread.id(i32 0)
@@ -125,16 +128,42 @@ TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {
     declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
     declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
     attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
-  )");
-  ASSERT_TRUE(M);
-  EXPECT_TRUE(run(*M));
-  EXPECT_FALSE(verifyModule(*M, &errs()));
-  BasicBlock *Inner = nullptr;
-  for (BasicBlock &BB : *M->getFunction("main"))
-    if (BB.getName() == "inner")
-      Inner = &BB;
-  ASSERT_NE(Inner, nullptr);
-  EXPECT_TRUE(isa<UncondBrInst>(Inner->getTerminator()));
+  )";
+    if (HasBodyExit || Case == 2) {
+      auto Replace = [&](StringRef Before, StringRef After) {
+        auto Pos = IR.find(Before.str());
+        ASSERT_NE(Pos, std::string::npos);
+        IR.replace(Pos, Before.size(), After.str());
+      };
+      if (HasBodyExit) {
+        Replace("%next.j, %inner.body", "%next.j, %inner.work");
+        Replace("%next.sum, %inner.body", "%next.sum, %inner.work");
+        Replace("    inner.body:\n",
+                "    inner.body:\n"
+                "      %stop = icmp uge i32 %j, %id\n"
+                "      br i1 %stop, label %inner.done, label %inner.work\n"
+                "    inner.work:\n");
+      } else {
+        Replace("      %inner.more =", "      br label %inner.check\n"
+                                       "    inner.check:\n"
+                                       "      %inner.more =");
+        Replace("      %next.sum =",
+                "      %extra = call i32 @feme.cpu.resource.load.raw.i32("
+                "ptr %heap, i32 %heap_count, i32 0, i64 0, i1 true)\n"
+                "      %next.sum =");
+      }
+    }
+    auto M = parseIR(Ctx, IR);
+    ASSERT_TRUE(M);
+    EXPECT_TRUE(run(*M));
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+    BasicBlock *Inner = nullptr;
+    for (BasicBlock &BB : *M->getFunction("main"))
+      if (BB.getName() == (Case == 2 ? "inner.check" : "inner"))
+        Inner = &BB;
+    ASSERT_NE(Inner, nullptr);
+    EXPECT_TRUE(isa<UncondBrInst>(Inner->getTerminator()));
+  }
 }
 
 TEST(LinearizeTest, PreservesUniformNonReconvergingOutputLoops) {

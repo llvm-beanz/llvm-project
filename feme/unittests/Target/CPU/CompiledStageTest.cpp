@@ -1629,29 +1629,49 @@ TEST(CompiledStageTest, PureChildLoopKeepsMaskedResourceBoundAndAccumulator) {
     declare i32 @llvm.dx.thread.id(i32)
     attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
   )";
-  Context Ctx;
-  auto Stage = compile(Ctx, 4, false, IR);
-  ASSERT_THAT_EXPECTED(Stage, Succeeded());
-  for (int32_t Bound : {0, 1, 3}) {
-    std::array<int32_t, 10> Buffer;
-    Buffer.fill(-9);
-    Buffer[1] = Bound;
-    FemeDescriptor Desc{};
-    Desc.Data = Buffer.data() + 1;
-    Desc.SizeInBytes = 8 * sizeof(int32_t);
-    Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
-    Desc.Flags = FEME_DESCRIPTOR_UAV;
-    DispatchResources Resources;
-    Resources.ResourceHeap = {&Desc, 1};
-    auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
-                                             Resources, {1, 1, 1});
-    ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
-                      Succeeded());
-    EXPECT_EQ(Buffer.front(), -9);
-    EXPECT_EQ(Buffer.back(), -9);
-    EXPECT_EQ(Buffer[1], Bound);
-    for (int32_t I = 0; I != 7; ++I)
-      EXPECT_EQ(Buffer[I + 2], Bound * (Bound + 1) * (I + 1) * (I + 2) / 4);
+  for (bool HasBodyExit : {false, true}) {
+    SCOPED_TRACE(HasBodyExit);
+    Context Ctx;
+    std::string LoopIR = IR;
+    if (HasBodyExit) {
+      auto Replace = [&](StringRef Before, StringRef After) {
+        auto Pos = LoopIR.find(Before.str());
+        ASSERT_NE(Pos, std::string::npos);
+        LoopIR.replace(Pos, Before.size(), After.str());
+      };
+      Replace("%next.j, %inner.body", "%next.j, %inner.work");
+      Replace("%next.sum, %inner.body", "%next.sum, %inner.work");
+      Replace("    inner.body:\n",
+              "    inner.body:\n"
+              "      %stop = icmp uge i32 %j, %id\n"
+              "      br i1 %stop, label %inner.done, label %inner.work\n"
+              "    inner.work:\n");
+    }
+    auto Stage = compile(Ctx, 4, false, LoopIR);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    for (int32_t Bound : {0, 1, 3}) {
+      std::array<int32_t, 10> Buffer;
+      Buffer.fill(-9);
+      Buffer[1] = Bound;
+      FemeDescriptor Desc{};
+      Desc.Data = Buffer.data() + 1;
+      Desc.SizeInBytes = 8 * sizeof(int32_t);
+      Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
+      Desc.Flags = FEME_DESCRIPTOR_UAV;
+      DispatchResources Resources;
+      Resources.ResourceHeap = {&Desc, 1};
+      auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                               Resources, {1, 1, 1});
+      ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                        Succeeded());
+      EXPECT_EQ(Buffer.front(), -9);
+      EXPECT_EQ(Buffer.back(), -9);
+      EXPECT_EQ(Buffer[1], Bound);
+      for (int32_t I = 0; I != 7; ++I) {
+        int32_t Count = HasBodyExit ? std::min(Bound, I) : Bound;
+        EXPECT_EQ(Buffer[I + 2], Count * (Count + 1) * (I + 1) * (I + 2) / 4);
+      }
+    }
   }
 }
 

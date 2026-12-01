@@ -7820,6 +7820,16 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // own `!HeaderDivergent && !LatchDivergent`/`CycleHasMaskOps` check.
       HasDeferredDivergentCandidates = !DivergentCandidates.empty();
     } else {
+      // This cycle already uses combined exit lowering. Its header must also
+      // participate if a resource load in an ancestor will become masked.
+      // A forward-relayed header must not claim the body check a second time.
+      if (!HeaderDivergent && HeaderExit &&
+          HeaderExit->Br != RealExitCandidates.front()->getTerminator()) {
+        SmallPtrSet<Value *, 8> Visited;
+        HeaderDivergent = dependsOnResourceOrImageLoadInCycle(
+            HeaderExit->Br->getCondition(), C, CI, Visited,
+            /*AlsoCheckAncestorCycles=*/true);
+      }
     BasicBlock *CheckBlock = RealExitCandidates.front();
     // Roadmap L419(h): pass `Latch` as `StopBlock` here too, exactly as
     // the widening scan above already does when it is the one that
