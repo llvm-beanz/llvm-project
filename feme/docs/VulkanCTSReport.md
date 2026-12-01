@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **148 cases pass**:
-76 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **154 cases pass**:
+82 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -133,6 +133,8 @@ This is a rerun of the reported problems, not another full CTS run.
 | Matching selection barriers and finite memory-free tessellation-control barrier loops | 3 |
 | Nested-loop memory masking and mixed-lane early-return captures | 3 |
 | Uniform resource-dependent loop exits after divergent diamonds | 2 |
+| Loop-body diamond preservation while peeling exit relays | 4 |
+| Resource-dependent body-entry exits in divergent outer loops | 2 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -175,6 +177,24 @@ independently, retaining real discard/demote narrowing. This repairs
 The executable regression fails without this fix and checks selective writes,
 uniform termination, partial waves and guard words with it.
 
+Exit-relay peeling now checks complete loop-body flattenability instead of
+accepting a validation walk that merely stops at a cycle boundary. This repairs
+`graphicsfuzz.cov-loops-same-code-outside-loop`,
+`graphicsfuzz.cov-optimize-phis-for-for-do-while-if-if`,
+`graphicsfuzz.cov-peephole-optimizer-target-instr-info-for-if-if-if`, and
+`graphicsfuzz.discard-in-loop`. The runtime regression checks different
+per-lane exit reasons and trip counts, including the uniform header limit.
+
+A resource-dependent exit at the first body block of a divergent outer loop
+now enters mask-based exit lowering before its resource read becomes masked.
+Already-processed child cycles are excluded from candidate discovery, and
+multi-check or non-entry regions retain their existing whole-body lowering.
+This repairs `graphicsfuzz.cov-loop-start-fragcoord-while-iterates-once` and
+`graphicsfuzz.cov-nested-loops-copy-array-elements-skip-first`. Its runtime
+regression combines per-lane outer bounds, a resource trip limit and a nested
+loop. Both new runtime regressions fail on their preceding compiler and pass
+with their respective fix, including partial waves and guard words.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -184,11 +204,11 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining: 83 Fail and one bounded timeout.**
+**Remaining original problem cases: 77 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 62 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 56 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Rasterization line continuity | 2 | Compute barrier helper has nonlinear control flow, not a line-coverage mismatch |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
@@ -198,15 +218,15 @@ and `475a9e91e` (postmortem sources).
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-148 Pass, 83 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all nine new passes were originally failing cases,
-and none of that baseline's passing cases regressed. The latest mask-merge
-repair adds two passes without regressing any of the preceding 146 passes.
+154 Pass, 77 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all 15 new passes were originally failing cases,
+and none of that baseline's passing cases regressed. The latest two repairs
+add six passes without regressing any of the preceding 148 passes.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,475 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,477 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -228,6 +248,22 @@ The rebased follow-up is under
 result. `uniform-mask-old-regression.log` demonstrates that the new executable
 test fails on the previous compiler with a surviving divergent branch.
 `diagnostic/` retains captured IR and native scalar/SIMD reproducers.
+The next follow-up is under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/`:
+`peel-boundary-after/report.txt` records 152 Pass / 79 Fail,
+`final-verification/report.txt` records the final original-problem rerun, and
+`check-feme-final.log` records the full regression suite.
+`peel-boundary-old-regression.log` and `resource-exit-old-regression.log`
+record the executable regressions failing before their respective repairs.
+`graphicsfuzz-all-final/report.txt` records the broader 757-case check:
+700 Pass / 57 Fail. Of the original report's 689 passing GraphicsFuzz cases,
+688 still pass. The other,
+`cov-nested-loops-global-loop-counter-fragcoord-negative-always-false`,
+also fails with both new fixes disabled
+(`graphicsfuzz-new-failures-before-both/report.txt`); it is an additional
+pre-existing timeout outside the original problem list. The broader run also
+caught an introduced non-entry resource-exit regression during development;
+the final scoped recovery restores that case to Pass.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
