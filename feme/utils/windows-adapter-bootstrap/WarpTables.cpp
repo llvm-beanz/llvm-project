@@ -4718,14 +4718,14 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
 }
 
 void failQueue(CommandQueue *State, HRESULT Result) {
-  HRESULT Wake = feme::probe::retainWarpDeviceRemoval(State->Owner, Result);
+  HRESULT Wake = feme::probe::retainWarpQueueFailure(State->Owner, Result);
   if (FAILED(Wake))
     reportError({State->Owner}, Wake);
   HRESULT Expected = S_OK;
   if (State->Failure.compare_exchange_strong(Expected, Result)) {
     std::fprintf(stderr, "FeMe queue execution failed: 0x%08lx\n",
                  static_cast<unsigned long>(Result));
-    reportError({State->Owner}, Result);
+    reportError({State->Owner}, State->Owner->QueueRemovalResult.load());
   }
 }
 

@@ -1056,6 +1056,26 @@ bool removalCallbacks() {
           FailedWake.Errors.Result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE),
       "wake failure is reported without replacing removal");
   FailedWake.State.QueueRemovalEvent = nullptr;
+  for (HRESULT Cause : {E_INVALIDARG, DXGI_ERROR_DEVICE_HUNG}) {
+    Fixture Async;
+    Async.State.QueueRemovalEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!check(Async.State.QueueRemovalEvent != nullptr,
+               "create asynchronous queue removal event"))
+      return false;
+    HRESULT Expected =
+        Cause == E_INVALIDARG ? DXGI_ERROR_DRIVER_INTERNAL_ERROR : Cause;
+    Valid &= check(
+        feme::probe::retainWarpQueueFailure(&Async.State, Cause) == S_OK &&
+            WaitForSingleObject(Async.State.QueueRemovalEvent, 0) ==
+                WAIT_OBJECT_0 &&
+            feme::probe::retainWarpQueueFailure(
+                &Async.State, DXGI_ERROR_DEVICE_RESET) == S_OK &&
+            Async.State.QueueRemovalResult == Expected,
+        "asynchronous failure wakes queues and retains the first fatal cause");
+    Valid &= check(CloseHandle(Async.State.QueueRemovalEvent) != FALSE,
+                   "close asynchronous queue removal event");
+    Async.State.QueueRemovalEvent = nullptr;
+  }
   return Valid && F.Errors.ValidCallbacks && FailedWake.Errors.ValidCallbacks;
 }
 

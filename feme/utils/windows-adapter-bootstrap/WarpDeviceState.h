@@ -119,6 +119,22 @@ inline HRESULT retainWarpDeviceRemoval(WarpDeviceState *State, HRESULT Result) {
   return Wake;
 }
 
+/// An asynchronous submission cannot return an error to its caller.
+/// Preserve explicit device loss codes and classify other failures as fatal.
+inline HRESULT retainWarpQueueFailure(WarpDeviceState *State, HRESULT Result) {
+  switch (Result) {
+  case DXGI_ERROR_DEVICE_REMOVED:
+  case DXGI_ERROR_DEVICE_HUNG:
+  case DXGI_ERROR_DEVICE_RESET:
+  case DXGI_ERROR_DRIVER_INTERNAL_ERROR:
+    break;
+  default:
+    Result = DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+    break;
+  }
+  return retainWarpDeviceRemoval(State, Result);
+}
+
 } // namespace probe
 } // namespace feme
 

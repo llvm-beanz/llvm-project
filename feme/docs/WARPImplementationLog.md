@@ -1472,6 +1472,17 @@ clean failure without removal on the FeMe route is not yet demonstrated.
 The tested stream-output query and RTV-dependent query methods are outside
 the current headless path.
 
+#### Fatal submission errors wake all queues
+
+Inventory v163 records the first fatal submission error before waking other
+queue workers. Explicit DXGI device-loss codes retain their original meaning;
+other submission errors log the underlying HRESULT and publish
+`DXGI_ERROR_DRIVER_INTERNAL_ERROR`. Recoverable HRESULT-returning operations,
+including residency budget refusal, are unaffected. The standalone
+residency/removal fixture and all 60 selected packaged cases pass. The native
+held-queue descriptor test confirms an execution-time `E_INVALIDARG`, a
+driver-internal removal reason, and untouched skipped-copy guards.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

@@ -375,7 +375,7 @@ Owned and stock controls copy all mips of uncompressed volume and array
 textures and typed/typeless BC arrays before checking readback and guards.
 The same-format planar controls copy both planes of committed and placed
 NV12, P010 and P016 textures before guarded readback and shader loads.
-The generated v162 inventory
+The generated v163 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
