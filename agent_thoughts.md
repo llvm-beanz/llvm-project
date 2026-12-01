@@ -144393,3 +144393,61 @@ Next steps: extend the parent's mask-propagating exit/reconvergence handling
 using that captured input; treat genuinely uniform body-level exit checks
 separately from ordinary diamonds; implement barrier phase splitting and
 validate actual watchdog/device-loss behavior independently.
+
+# CTS loop-body reconvergence and resource-exit follow-up
+
+The original run-aoxjq2lj report still contains the historical 199 Fail,
+16 InternalError and 17 Unrun results. This continuation starts from the
+verified 148-pass repair corpus and adds six more original-case passes.
+Final original-problem verification is 154 Pass / 77 Fail, zero InternalError
+and zero Unrun across the 231 bounded cases. The intentionally infinite
+device-loss case remains separately bounded and was not relaunched.
+
+Commit `2198a24d64d0` makes the exit-relay peeling safety probe require a
+complete loop-body diamond, not a validation walk that merely stops at a
+cycle boundary. Ancestor probes keep their existing boundary tolerance.
+This fixes `cov-loops-same-code-outside-loop` (the retained Flow12 input),
+`cov-optimize-phis-for-for-do-while-if-if`,
+`cov-peephole-optimizer-target-instr-info-for-if-if-if`, and `discard-in-loop`.
+The earlier proposed parent-exit extension is therefore not needed for this
+particular Flow12 failure: preserving its original reconvergence suffices.
+
+Commit `e1be98a7462d` predicts a sole resource-dependent exit at the first
+body block of a divergent outer loop before masking changes its reads.
+Child cycles, multiple candidate checks and non-entry exits retain their
+existing lowering. This fixes `cov-loop-start-fragcoord-while-iterates-once`
+and `cov-nested-loops-copy-array-elements-skip-first`.
+Each executable regression fails without its fix and passes with it,
+checking per-lane results, distinct early/natural exits, partial waves and
+guard words. The cached, assertions-enabled, PCH-disabled full FeMe suite
+passes 4,477 checks with 29 unsupported.
+
+Broader verification includes every one of the original report's 757
+GraphicsFuzz cases: 700 Pass / 57 Fail. A development version of the second
+fix regressed `cov-nested-loops-global-loop-counter-index-array-vec2`;
+capturing its real pre-linearize IR and preserving the non-entry/multi-check
+fallback restored it. Original-problem-only reruns did not catch this;
+the broader-validation requirement is now in `feme/.instructions.md`.
+Of 689 originally passing GraphicsFuzz cases, 688 pass now. The remaining
+`cov-nested-loops-global-loop-counter-fragcoord-negative-always-false`
+times out even with both new fixes disabled, so it is an additional
+pre-existing failure outside the original repair list, not a new regression.
+
+Evidence is retained under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/`:
+`final-verification/report.txt`, `graphicsfuzz-all-final/report.txt`,
+`check-feme-final.log`, both `*-old-regression.log` files, and
+`graphicsfuzz-new-failures-before-both/report.txt`.
+The session files directory retains the broader regression's exact
+`resource-exit-regression-pre.ll` and traces. No new auxiliary CTS source
+changes, advertisement changes, agents or detached services were needed.
+
+Work remains incomplete: 56 original GraphicsFuzz failures, three core
+barrier cases, 16 experimental shader-timeout cases, two feature/conformance
+cases and the separate intentional device-loss timeout remain; the broader
+pre-existing GraphicsFuzz timeout is additional. Next steps: triage fresh
+captures from these remaining loops, investigate the independently
+reproduced extra timeout without repeatedly running unbounded shaders,
+implement real nonlinear/multiphase barrier lowering, and validate actual
+watchdog/device-loss behavior. Feature and certification claims must remain
+truthful.
