@@ -1241,6 +1241,12 @@ must report the removal sentinel; FeMe additionally checks all three guarded
 readbacks after queue teardown. The owned/reference removal, fence, and
 held-queue selection passed 28 cases.
 
+Inventory v154 extends both public compute-root gates to typed buffer and
+Texture2D SRVs. Root Signature 1.0 and 1.1 root descriptors return
+`E_INVALIDARG` with no PSO and a healthy device. Matching SRV tables
+accept the same shaders. Both routes passed; the owned audit also verified
+16 balanced shader and pipeline lifetimes and no unsupported callbacks.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

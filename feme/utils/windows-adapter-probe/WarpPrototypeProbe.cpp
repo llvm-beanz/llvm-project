@@ -3815,35 +3815,52 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     return S_OK;
   };
   constexpr char Source[] = R"(
-    ByteAddressBuffer Inputs[2] : register(t5, space7);
+    INPUT_DECL;
     OUTPUT_TYPE Output : register(u1, space3);
     [numthreads(1,1,1)]
     void main() {
-      uint value = Inputs[0].Load(0) + Inputs[1].Load(4);
+      uint value = READ_INPUT;
       WRITE_OUTPUT;
     }
   )";
-  enum OutputKind { Raw, Typed, Image };
+  enum ViewKind { Raw, Typed, Image };
   constexpr const char *Types[] = {"RWByteAddressBuffer", "RWBuffer<uint>",
                                    "RWTexture2D<uint>"};
   constexpr const char *Writes[] = {"Output.Store(0, value)",
                                     "Output[0] = value",
                                     "Output[uint2(0, 0)] = value"};
-  ComPtr<ID3DBlob> Shaders[3];
-  for (auto Kind : {Raw, Typed, Image}) {
-    D3D_SHADER_MACRO Macros[] = {{"OUTPUT_TYPE", Types[Kind]},
-                                 {"WRITE_OUTPUT", Writes[Kind]},
+  constexpr const char *InputDecls[] = {
+      "ByteAddressBuffer Inputs[2] : register(t5, space7)",
+      "Buffer<uint> Input : register(t5, space7)",
+      "Texture2D<uint> Input : register(t5, space7)"};
+  constexpr const char *Reads[] = {"Inputs[0].Load(0) + Inputs[1].Load(4)",
+                                   "Input.Load(0)", "Input.Load(int3(0,0,0))"};
+  ComPtr<ID3DBlob> OutputShaders[3], InputShaders[3];
+  auto Compile = [&](ViewKind Input, ViewKind Output,
+                     ComPtr<ID3DBlob> &Shader) {
+    D3D_SHADER_MACRO Macros[] = {{"INPUT_DECL", InputDecls[Input]},
+                                 {"READ_INPUT", Reads[Input]},
+                                 {"OUTPUT_TYPE", Types[Output]},
+                                 {"WRITE_OUTPUT", Writes[Output]},
                                  {nullptr, nullptr}};
     ComPtr<ID3DBlob> Errors;
     HRESULT Result =
         D3DCompile(Source, sizeof(Source) - 1, "compute root checks", Macros,
-                   nullptr, "main", "cs_5_1", 0, 0, &Shaders[Kind], &Errors);
+                   nullptr, "main", "cs_5_1", 0, 0, &Shader, &Errors);
     if (FAILED(Result)) {
       if (Errors)
         std::fprintf(stderr, "%s\n",
                      static_cast<const char *>(Errors->GetBufferPointer()));
       return report("Compile compute root validation shader", Result);
     }
+    return S_OK;
+  };
+  for (auto Kind : {Raw, Typed, Image}) {
+    HRESULT Result = Compile(Raw, Kind, OutputShaders[Kind]);
+    if (SUCCEEDED(Result) && Kind != Raw)
+      Result = Compile(Kind, Raw, InputShaders[Kind]);
+    if (FAILED(Result))
+      return Result;
   }
   constexpr D3D12_SHADER_VISIBILITY All = D3D12_SHADER_VISIBILITY_ALL;
   struct Case {
@@ -3852,8 +3869,10 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     UINT Count, Register, Space;
     D3D12_SHADER_VISIBILITY Visibility;
     bool Valid = false;
-    OutputKind Output = Raw;
+    ViewKind Output = Raw;
     bool OutputTable = false;
+    ViewKind Input = Raw;
+    bool InputTable = true;
   };
   constexpr D3D12_DESCRIPTOR_RANGE_TYPE SRV = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
   const Case Cases[] = {
@@ -3867,6 +3886,13 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       {"Typed buffer in a UAV table", SRV, 2, 5, 7, All, true, Typed, true},
       {"Texture as a root UAV", SRV, 2, 5, 7, All, false, Image},
       {"Texture in a UAV table", SRV, 2, 5, 7, All, true, Image, true},
+      {"Typed buffer as a root SRV", SRV, 1, 5, 7, All, false, Raw, false,
+       Typed, false},
+      {"Typed buffer in an SRV table", SRV, 1, 5, 7, All, true, Raw, false,
+       Typed},
+      {"Texture as a root SRV", SRV, 1, 5, 7, All, false, Raw, false, Image,
+       false},
+      {"Texture in an SRV table", SRV, 1, 5, 7, All, true, Raw, false, Image},
   };
   for (auto Version :
        {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
@@ -3885,13 +3911,21 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
           D3D12_DESCRIPTOR_RANGE_TYPE_UAV,           1, 1, 3,
           D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, 0};
       D3D12_ROOT_PARAMETER Params[2]{};
-      Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-      Params[0].DescriptorTable = {1, &Range};
       Params[0].ShaderVisibility = Test.Visibility;
       D3D12_ROOT_PARAMETER1 Params1[2]{};
-      Params1[0].ParameterType = Params[0].ParameterType;
-      Params1[0].DescriptorTable = {1, &Range1};
       Params1[0].ShaderVisibility = Test.Visibility;
+      if (Test.InputTable) {
+        Params[0].ParameterType = Params1[0].ParameterType =
+            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        Params[0].DescriptorTable = {1, &Range};
+        Params1[0].DescriptorTable = {1, &Range1};
+      } else {
+        Params[0].ParameterType = Params1[0].ParameterType =
+            D3D12_ROOT_PARAMETER_TYPE_SRV;
+        Params[0].Descriptor = {Test.Register, Test.Space};
+        Params1[0].Descriptor = {Test.Register, Test.Space,
+                                 D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+      }
       if (Test.OutputTable) {
         Params[1].ParameterType = Params1[1].ParameterType =
             D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -3911,8 +3945,9 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       else
         Desc.Desc_1_1 = {2, Params1, 0, nullptr,
                          D3D12_ROOT_SIGNATURE_FLAG_NONE};
-      HRESULT Result = CheckPipeline(Desc, Shaders[Test.Output].Get(),
-                                     Test.Label, Test.Valid);
+      ID3DBlob *Shader = Test.Input == Raw ? OutputShaders[Test.Output].Get()
+                                           : InputShaders[Test.Input].Get();
+      HRESULT Result = CheckPipeline(Desc, Shader, Test.Label, Test.Valid);
       if (FAILED(Result))
         return Result;
     }
@@ -10182,7 +10217,7 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = ComputeRootValidation              ? 12
+      UINT ExpectedShaders = ComputeRootValidation              ? 16
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises || Planar
