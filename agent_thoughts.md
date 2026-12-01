@@ -142529,3 +142529,39 @@ its kernel resource callback. This is not a FeMe eviction algorithm and
 the bounded gate does not establish priority ordering or over-budget
 refusal. Those require controlled pressure with observable eviction, or
 a documented admission constraint.
+
+# W2 native coverage and whole-resource copies
+
+The pinned unmodified ARM64 vkd3d-proton runner provides usable independent
+coverage through inbox D3D12. It exercises both FeMe and stock WARP on
+`1414:008c`; debugger captures show the owned root, fence, timestamp,
+indirect and whole-buffer-copy callbacks. Root creation and limits,
+fence signaling, timestamps, indirect dispatch with constants and root
+descriptors, queue creation, and invalid command-signature validation
+pass on both routes. A general descriptor-heap test and a placed-map
+test run into unsupported RTV heap creation on FeMe. The custom UNKNOWN
+layout texture map test reports the same two mismatches on both routes.
+The general footprint method has nine FeMe-only failures on one 4x MSAA
+row; the depth/stencil plane-footprint method passes without allocating
+a depth/stencil texture. Native logs are in `build-rel\w2-vkd3d-build`.
+
+Inventory v160 adds `CopyResource` for equal-width buffers; v161 extends
+it to subresources of same-geometry, same-family pitched textures. The
+recorder validates the full list of texture subresources before appending
+the commands and leaves row padding alone. The tests upload to a source
+texture, copy the resource, and read the destination with the original
+pitched regions and guards. Both ARM64 harnesses built, 155 packaged
+cases passed, and the final module passed seven independent buffer and
+texture-region methods. The handoff methods in the independent corpus
+only verify the first readback direction. The public 4x MSAA resource
+rejection gate still passes.
+
+The assertions-enabled `check-feme` run for v161 is queued behind the
+existing v159 run; check `build-rel\w2-v161-check-feme.log` for its result
+before treating full validation as passed. W2 remains open. Next, close
+the shared-texture import or clean rejection boundary and the sampler
+filter-mode mismatch boundary without making the runtime remove the
+device. Add direct budget/priority admission evidence or a public
+constraint, then extend the matrix for planar whole copies, state
+pairing and removal. Do not claim product feature-level support from
+these headless tests.
