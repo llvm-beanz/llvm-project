@@ -902,6 +902,16 @@ creates a compatible PSO. The owned audit sees only the successful
 cases reach native shader and pipeline creation; these are public
 runtime checks, not replacements for the retained-shader DDI tests.
 
+Inventory v126 adds eight public finite image table controls. They use
+static descriptors for raw SRVs, CBVs, sampled images, writable
+`R32_UINT Texture2D` views and regular samplers. `DATA_STATIC` inputs
+remain unchanged from recording onward; the sampled image is uploaded
+and completed before recording. `DATA_STATIC_WHILE_SET_AT_EXECUTE`
+inputs vary between replays, with the GPU upload recorded before the
+binding. The UAV range uses volatile data for ordered GPU writes. Both
+routes verify heap rebinding, null slots, exact image/output/source
+readbacks, replay and held execution.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

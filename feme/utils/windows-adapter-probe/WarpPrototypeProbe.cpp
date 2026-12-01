@@ -2692,6 +2692,7 @@ enum class RootPromiseViewKind {
   Structured,
   ImageUAV,
   ImageUAV1D,
+  FiniteImageUAV,
   Comparison,
   TableAlias,
 };
@@ -2867,7 +2868,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D;
-  const bool ImageUAV = ImageUAV1D || ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool FiniteImage = ViewKind == RootPromiseViewKind::FiniteImageUAV;
+  const bool ImageUAV =
+      ImageUAV1D || FiniteImage || ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool AllClasses = Unbounded || FiniteImage;
+  const bool StaticImage =
+      FiniteImage && (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
   const bool Comparison = ViewKind == RootPromiseViewKind::Comparison;
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured;
@@ -2875,12 +2881,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const UINT Components = Structured ? 3 : 1;
   const UINT InputFirstWord = Structured ? 6 : 4;
   const UINT ExtraFirstWord = Structured ? 54 : 56;
-  const UINT Classes = Unbounded ? 4 : 2;
-  const UINT Count = Unbounded ? 300 : 1;
-  const UINT ConstantsIndex = Classes + (Unbounded ? 2 : 1);
+  const UINT Classes = AllClasses ? 4 : 2;
+  const UINT Count = AllClasses ? 300 : 1;
+  const UINT ConstantsIndex = Classes + (AllClasses ? 2 : 1);
   const UINT DispatchCount = ImageUAV ? 5 : Unbounded ? 4 : 3;
   constexpr UINT SamplerCount = 2048;
-  if (Unbounded) {
+  if (AllClasses) {
     D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
     HRESULT Status =
         report("Query unbounded binding tier",
@@ -2889,7 +2895,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     if (FAILED(Status))
       return Status;
     if (Options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_3)
-      return report("Unbounded all-class controls require binding tier 3",
+      return report("All-class promise controls require binding tier 3",
                     E_FAIL);
   }
   D3D12_FEATURE_DATA_ROOT_SIGNATURE Support{D3D_ROOT_SIGNATURE_VERSION_1_1};
@@ -2913,10 +2919,12 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Ranges[I] = {I == 2   ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV
                    : I == 1 ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
                             : D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                   Unbounded ? UINT_MAX : 1,
+                   Unbounded ? UINT_MAX : Count,
                    3,
                    I == 3 ? 8u : 7u,
-                   static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Flags),
+                   FiniteImage && I == 2
+                       ? D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE
+                       : static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Flags),
                    0};
       Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
       Parameter.DescriptorTable = {1, &Ranges[I]};
@@ -2927,12 +2935,14 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                               static_cast<D3D12_ROOT_DESCRIPTOR_FLAGS>(Flags)};
     }
   }
-  if (Unbounded) {
+  if (AllClasses) {
     Ranges[Classes] = {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                       UINT_MAX,
+                       Unbounded ? UINT_MAX : SamplerCount,
                        3,
                        8,
-                       D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,
+                       FiniteImage
+                           ? D3D12_DESCRIPTOR_RANGE_FLAG_NONE
+                           : D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,
                        0};
     Parameters[Classes + 1].ParameterType =
         D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -3062,7 +3072,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     }
     Source[64] = 17 + Iteration * 100;
     Source[192] = 29 + Iteration * 100;
-    if (Unbounded) {
+    if (AllClasses) {
       for (UINT C = 0; C < Components; ++C) {
         Source[SeedOffset / sizeof(UINT) + ExtraFirstWord + C] =
             401 + Iteration * 700 + C * 103;
@@ -3115,7 +3125,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     if (FAILED(Result))
       return Result;
   }
-  if (Unbounded) {
+  if (AllClasses) {
     D3D12_RESOURCE_DESC ImageDesc{};
     ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     ImageDesc.Width = ImageDesc.Height = 1;
@@ -3224,7 +3234,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                       Device->GetDeviceRemovedReason());
       if (FAILED(Result))
         return Result;
-      if (Unbounded) {
+      if (AllClasses) {
         D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
         UAV.Format = SRV.Format;
         UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
@@ -3334,6 +3344,38 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                           Before, After};
     List->ResourceBarrier(1, &Barrier);
   };
+  auto InitializeSampledImage = [&]() {
+    D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
+    Destination.pResource = Image.Get();
+    Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    Input.pResource = Upload.Get();
+    Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    Input.PlacedFootprint = {ImageOffset,
+                             {DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 256}};
+    List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
+    Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  };
+  if (StaticImage) {
+    ComPtr<ID3D12Fence> Initialized;
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                 IID_PPV_ARGS(&Initialized));
+    if (FAILED(Result))
+      return report("Create static image initialization fence", Result);
+    InitializeSampledImage();
+    Result = List->Close();
+    if (FAILED(Result))
+      return report("Close static image initialization list", Result);
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Lists);
+    Result = waitQueue(Queue.Get(), Initialized.Get(), 1);
+    if (SUCCEEDED(Result))
+      Result = Allocator->Reset();
+    if (SUCCEEDED(Result))
+      Result = List->Reset(Allocator.Get(), Pipeline.Get());
+    if (FAILED(Result))
+      return report("Prepare static image dispatch list", Result);
+  }
   if (ImageUAV) {
     for (UINT Mip = 0; Mip < 2; ++Mip) {
       D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
@@ -3349,18 +3391,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     Transition(WritableImage.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   }
-  if (Unbounded) {
-    D3D12_TEXTURE_COPY_LOCATION Destination{}, Input{};
-    Destination.pResource = Image.Get();
-    Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    Input.pResource = Upload.Get();
-    Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    Input.PlacedFootprint = {ImageOffset,
-                             {DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 256}};
-    List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
-    Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  }
+  if (AllClasses && !StaticImage)
+    InitializeSampledImage();
   List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), SeedOffset, Bytes);
   Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
              D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -3378,14 +3410,14 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       const UINT HeapIndex = I & 1;
       ID3D12DescriptorHeap *Heaps[] = {GPUHeaps[HeapIndex].Get(),
                                        GPUSamplers[I >= 2 ? 1 : 0].Get()};
-      List->SetDescriptorHeaps(Unbounded ? 2 : 1, Heaps);
+      List->SetDescriptorHeaps(AllClasses ? 2 : 1, Heaps);
       auto GPU = Heaps[0]->GetGPUDescriptorHandleForHeapStart();
       if (I + 1 == DispatchCount)
         GPU.ptr += Classes * Count * Stride;
       for (UINT Class = 0; Class < Classes; ++Class)
         List->SetComputeRootDescriptorTable(Class + 1,
                                             {GPU.ptr + Class * Count * Stride});
-      if (Unbounded)
+      if (AllClasses)
         List->SetComputeRootDescriptorTable(
             Classes + 1, Heaps[1]->GetGPUDescriptorHandleForHeapStart());
     } else {
@@ -3408,7 +3440,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, Bytes);
   Transition(Output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
              D3D12_RESOURCE_STATE_COPY_DEST);
-  if (Unbounded)
+  if (AllClasses && !StaticImage)
     Transition(Image.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                D3D12_RESOURCE_STATE_COPY_DEST);
   if (ImageUAV) {
@@ -3609,10 +3641,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                       ImageValues[Mip]);
       for (UINT Dispatch = 0; Dispatch < DispatchCount; ++Dispatch)
         for (UINT I = 0; I < 5; ++I) {
-          UINT Index = Unbounded ? (I == 4 ? 299 : I * 67) : 0;
+          UINT Index = AllClasses ? (I == 4 ? 299 : I * 67) : 0;
           bool Second = (((Dispatch & 1) != 0) != Swap) != ((Index & 1) != 0);
           UINT Sample = 0;
-          if (Unbounded) {
+          if (AllClasses) {
             float Texel;
             std::memcpy(&Texel, &Source[ImageOffset / sizeof(UINT)],
                         sizeof(Texel));
@@ -3636,7 +3668,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             if (Structured)
               BufferValue += Input[1] * 3 + Input[2] * 7;
           }
-          if (Unbounded) {
+          if (AllClasses) {
             const UINT *Extra = Source.data() + SeedOffset / sizeof(UINT) +
                                 (Second ? 60 : ExtraFirstWord);
             ExtraValue = Extra[0];
@@ -7126,6 +7158,7 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[3], L"root") == 0 ||
        std::wcscmp(Argv[3], L"table") == 0 ||
        std::wcscmp(Argv[3], L"table-alias") == 0 ||
+       std::wcscmp(Argv[3], L"finite-image") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
@@ -7141,12 +7174,15 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::ImageUAV
                       : std::wcscmp(Argv[3], L"unbounded-image1d") == 0
                           ? RootPromiseViewKind::ImageUAV1D
+                      : std::wcscmp(Argv[3], L"finite-image") == 0
+                          ? RootPromiseViewKind::FiniteImageUAV
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
                       : std::wcscmp(Argv[3], L"table-alias") == 0
                           ? RootPromiseViewKind::TableAlias
                           : RootPromiseViewKind::Raw;
     TablePromises = UnboundedPromises ||
+                    PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
                     PromiseViewKind == RootPromiseViewKind::TableAlias ||
                     std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
@@ -7175,6 +7211,10 @@ int wmain(int Argc, wchar_t **Argv) {
            (UnboundedPromises &&
             std::wcsstr(Argv[1], L"reference") == nullptr)) &&
           (TablePromises || !(Option.Flags & ~14u)) &&
+          (PromiseViewKind != RootPromiseViewKind::FiniteImageUAV ||
+           Option.Flags ==
+               D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE ||
+           Option.Flags == D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC) &&
           (!UnboundedPromises || Option.Flags == 3 ||
            std::wcscmp(Option.Name, L"legacy") == 0)) {
         RootPromises = true;
@@ -7186,8 +7226,13 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
-  bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV ||
-                          PromiseViewKind == RootPromiseViewKind::ImageUAV1D;
+  bool ImageUAVPromises =
+      PromiseViewKind == RootPromiseViewKind::ImageUAV ||
+      PromiseViewKind == RootPromiseViewKind::ImageUAV1D ||
+      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV;
+  bool StaticImagePromises =
+      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV &&
+      (PromiseFlags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
   bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
@@ -8331,7 +8376,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
         "--[reference-][ordered-]root-promises FILE "
-        "root|table|unbounded[-typed|-structured|-image] "
+        "root|table|finite-image|unbounded[-typed|-structured|-image] "
         "POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"
@@ -8842,11 +8887,12 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands              ? 9u
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
-          Copies == (InvalidAccessPromises ? (ImageUAVPromises ? 4u : 2u)
-                     : RootPromises        ? (ImageUAVPromises    ? 7u
-                                              : UnboundedPromises ? 3u
-                                                                  : 2u) *
-                                                 (OrderedRootPromises ? 1u : 3u)
+          Copies == (StaticImagePromises     ? (OrderedRootPromises ? 7u : 19u)
+                     : InvalidAccessPromises ? (ImageUAVPromises ? 4u : 2u)
+                     : RootPromises ? (ImageUAVPromises    ? 7u
+                                       : UnboundedPromises ? 3u
+                                                           : 2u) *
+                                          (OrderedRootPromises ? 1u : 3u)
                      : IndirectConstants
                          ? (IndirectBuffers ? 5u : 3u) *
                                (OrderedIndirectConstants ? 1u : 3u)

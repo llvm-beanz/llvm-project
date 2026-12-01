@@ -3,6 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #ifdef RUNTIME_ARRAYS
+#ifdef FINITE_IMAGE_BUFFERS
+#define RESOURCE_COUNT 300
+#define SAMPLER_COUNT 2048
+#else
+#define RESOURCE_COUNT
+#define SAMPLER_COUNT
+#endif
 #ifdef STRUCTURED_BUFFERS
 StructuredBuffer<uint3> inputs[] : register(t3, space7);
 RWStructuredBuffer<uint3> extraInputs[] : register(u3, space7);
@@ -10,9 +17,9 @@ RWStructuredBuffer<uint3> extraInputs[] : register(u3, space7);
 Buffer<uint> inputs[] : register(t3, space7);
 RWBuffer<uint> extraInputs[] : register(u3, space7);
 #else
-ByteAddressBuffer inputs[] : register(t3, space7);
-#ifdef IMAGE_BUFFERS
-RWTexture2D<uint> extraInputs[] : register(u3, space7);
+ByteAddressBuffer inputs[RESOURCE_COUNT] : register(t3, space7);
+#if defined(IMAGE_BUFFERS) || defined(FINITE_IMAGE_BUFFERS)
+RWTexture2D<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #elif defined(IMAGE1D_BUFFERS)
 RWTexture1D<uint> extraInputs[] : register(u3, space7);
 #else
@@ -22,12 +29,12 @@ RWByteAddressBuffer extraInputs[] : register(u3, space7);
 struct BiasData {
   uint bias;
 };
-ConstantBuffer<BiasData> biases[] : register(b3, space7);
-Texture2D<float> images[] : register(t3, space8);
+ConstantBuffer<BiasData> biases[RESOURCE_COUNT] : register(b3, space7);
+Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #ifdef COMPARISON_SAMPLERS
 SamplerComparisonState samplers[] : register(s3, space8);
 #else
-SamplerState samplers[] : register(s3, space8);
+SamplerState samplers[SAMPLER_COUNT] : register(s3, space8);
 #endif
 #else
 #ifdef TABLE_ALIAS
@@ -57,7 +64,8 @@ RWByteAddressBuffer output : register(u3);
 #elif defined(TYPED_BUFFERS)
   uint bufferValue = inputs[index].Load(element);
   uint extraValue = extraInputs[index][0];
-#elif defined(IMAGE_BUFFERS) || defined(IMAGE1D_BUFFERS)
+#elif defined(IMAGE_BUFFERS) || defined(IMAGE1D_BUFFERS) || \
+    defined(FINITE_IMAGE_BUFFERS)
   uint bufferValue = inputs[index].Load(element * 4);
 #ifdef IMAGE1D_BUFFERS
   uint coordinate = id.x;
