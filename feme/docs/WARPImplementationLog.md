@@ -1189,6 +1189,12 @@ valid storage can be reused after destruction. The stock runtime still owns
 the monitored synchronization objects. Both focused compiler DDI tests and
 the 280-case packaged descriptor, profile, fence and removal selection passed.
 
+Inventory v152 extends explicit removal to held direct, compute and copy
+queues on the same device. The public ALL event must wake and every fence
+must report the removal sentinel; FeMe additionally checks all three guarded
+readbacks after queue teardown. The owned/reference removal, fence, and
+held-queue selection passed 28 cases.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

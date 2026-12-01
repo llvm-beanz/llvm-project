@@ -924,16 +924,21 @@ HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
   return Result;
 }
 
+constexpr D3D12_COMMAND_LIST_TYPE RemovalQueueTypes[] = {
+    D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY,
+    D3D12_COMMAND_LIST_TYPE_DIRECT};
+constexpr UINT RemovalQueueCount = std::size(RemovalQueueTypes);
+
 HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   ComPtr<ID3D12Device5> Removable;
   HRESULT Result = Device->QueryInterface(IID_PPV_ARGS(&Removable));
   if (FAILED(Result))
     return report("Query explicit device removal interface", Result);
-  ComPtr<ID3D12Fence> Gate, Completion[2];
-  ComPtr<ID3D12CommandQueue> Queues[2];
-  ComPtr<ID3D12CommandAllocator> Allocators[2];
-  ComPtr<ID3D12GraphicsCommandList> Lists[2];
-  ComPtr<ID3D12Resource> Upload, Readback[2];
+  ComPtr<ID3D12Fence> Gate, Completion[RemovalQueueCount];
+  ComPtr<ID3D12CommandQueue> Queues[RemovalQueueCount];
+  ComPtr<ID3D12CommandAllocator> Allocators[RemovalQueueCount];
+  ComPtr<ID3D12GraphicsCommandList> Lists[RemovalQueueCount];
+  ComPtr<ID3D12Resource> Upload, Readback[RemovalQueueCount];
   constexpr UINT Bytes = 256;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -961,10 +966,9 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
     return report("Missing explicit removal upload mapping", E_FAIL);
   Heap.Type = D3D12_HEAP_TYPE_READBACK;
   Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
-  for (UINT I = 0; I < 2 && SUCCEEDED(Result); ++I) {
+  for (UINT I = 0; I < RemovalQueueCount && SUCCEEDED(Result); ++I) {
     D3D12_COMMAND_QUEUE_DESC Desc{};
-    Desc.Type =
-        I ? D3D12_COMMAND_LIST_TYPE_COPY : D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    Desc.Type = RemovalQueueTypes[I];
     Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Queues[I]));
     if (SUCCEEDED(Result))
       Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
@@ -990,10 +994,10 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   if (!Event)
     return report("Create removal event", HRESULT_FROM_WIN32(GetLastError()));
   bool Removed = false;
-  void *Guards[2]{};
-  bool Mapped[2]{};
+  void *Guards[RemovalQueueCount]{};
+  bool Mapped[RemovalQueueCount]{};
   Result = [&]() -> HRESULT {
-    for (UINT I = 0; I < 2 && !Reference; ++I) {
+    for (UINT I = 0; I < RemovalQueueCount && !Reference; ++I) {
       HRESULT Status = Readback[I]->Map(0, &Full, &Guards[I]);
       Mapped[I] = SUCCEEDED(Status);
       if (FAILED(Status) || !Guards[I])
@@ -1001,7 +1005,7 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
                       FAILED(Status) ? Status : E_FAIL);
       std::memset(Guards[I], 0xcd, Bytes);
     }
-    for (UINT I = 0; I < 2; ++I) {
+    for (UINT I = 0; I < RemovalQueueCount; ++I) {
       HRESULT Status = Queues[I]->Wait(Gate.Get(), 1);
       if (FAILED(Status))
         return report("Hold explicit removal queue", Status);
@@ -1011,22 +1015,30 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
       if (FAILED(Status))
         return report("Hold explicit removal queue", Status);
     }
-    ID3D12Fence *Fences[] = {Completion[0].Get(), Completion[1].Get()};
-    const UINT64 Values[] = {UINT64_MAX, UINT64_MAX};
+    ID3D12Fence *Fences[RemovalQueueCount];
+    UINT64 Values[RemovalQueueCount];
+    for (UINT I = 0; I < RemovalQueueCount; ++I) {
+      Fences[I] = Completion[I].Get();
+      Values[I] = UINT64_MAX;
+    }
     HRESULT Status = Removable->SetEventOnMultipleFenceCompletion(
-        Fences, Values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, Event);
+        Fences, Values, RemovalQueueCount, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL,
+        Event);
     if (FAILED(Status))
       return report("Arm explicit removal event", Status);
     if (WaitForSingleObject(Event, 0) != WAIT_TIMEOUT ||
-        Completion[0]->GetCompletedValue() != 0 ||
-        Completion[1]->GetCompletedValue() != 0)
+        std::any_of(
+            std::begin(Fences), std::end(Fences),
+            [](ID3D12Fence *Fence) { return Fence->GetCompletedValue() != 0; }))
       return report("Explicit removal queues did not remain held", E_FAIL);
     Removable->RemoveDevice();
     Removed = true;
     if (WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0 ||
-        Completion[0]->GetCompletedValue() != UINT64_MAX ||
-        Completion[1]->GetCompletedValue() != UINT64_MAX)
-      return report("Explicit removal did not wake both held queues", E_FAIL);
+        std::any_of(std::begin(Fences), std::end(Fences),
+                    [](ID3D12Fence *Fence) {
+                      return Fence->GetCompletedValue() != UINT64_MAX;
+                    }))
+      return report("Explicit removal did not wake all held queues", E_FAIL);
     Status = Device->GetDeviceRemovedReason();
     report("Explicit removal reason", Status);
     return Status == DXGI_ERROR_DEVICE_REMOVED
@@ -1037,7 +1049,7 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
     report("Release held removal queues", Gate->Signal(1));
   for (auto &Queue : Queues)
     Queue.Reset();
-  for (UINT I = 0; I < 2; ++I)
+  for (UINT I = 0; I < RemovalQueueCount; ++I)
     if (Mapped[I]) {
       if (SUCCEEDED(Result))
         for (UINT J = 0; J < Bytes; ++J)
@@ -10234,50 +10246,51 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps =
-          ImageUAVPromises                    ? 6
-          : UnboundedPromises                 ? 5
-          : IndirectBuffers                   ? 6
-          : AtomicCopies || IndirectConstants ? 5
-          : RecordCounters                    ? 6
-          : PredicateSnapshots || ImmediateWrites || PipelineStatistics ||
-                  RootPromises
-              ? 4
-          : TimestampQueries                                     ? 3
-          : TextureViews                                         ? 6
-          : TextureCopies                                        ? 4
-          : CounterDelta                                         ? 9
-          : CBV || Indirect || Predication                       ? 6
-          : BufferCommands                                       ? 4
-          : Planar || SharedBuffer                               ? 5
-          : CrossQueuePlacedBuffers || ExplicitRemoval || Fences ? 4
-          : PlacedBuffers || Footprints                          ? 3
-                                                                 : 1;
-      ValidOwned &=
-          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
-          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
-          Data.MakeResidentCallbacks ==
-              (ImageUAVPromises                    ? 7u
-               : UnboundedPromises                 ? 6u
-               : IndirectBuffers                   ? 7u
-               : AtomicCopies || IndirectConstants ? 6u
-               : RecordCounters                    ? 7u
-               : PredicateSnapshots || ImmediateWrites || PipelineStatistics ||
-                       RootPromises
-                   ? 5u
-               : TimestampQueries                                     ? 4u
-               : TextureViews                                         ? 7u
-               : TextureCopies                                        ? 5u
-               : CounterDelta                                         ? 10u
-               : CBV || Indirect || Predication                       ? 7u
-               : BufferCommands                                       ? 5u
-               : Planar || SharedBuffer                               ? 6u
-               : PlacedResidency                                      ? 7u
-               : CrossQueuePlacedBuffers || ExplicitRemoval || Fences ? 5u
-               : PlacedBuffers || Footprints                          ? 4u
-                                                                      : 2u) &&
-          Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
-          Data.HasRuntimePagingQueue;
+      UINT ExpectedHeaps = ImageUAVPromises                    ? 6
+                           : UnboundedPromises                 ? 5
+                           : IndirectBuffers                   ? 6
+                           : AtomicCopies || IndirectConstants ? 5
+                           : RecordCounters                    ? 6
+                           : PredicateSnapshots || ImmediateWrites ||
+                                   PipelineStatistics || RootPromises
+                               ? 4
+                           : TimestampQueries               ? 3
+                           : TextureViews                   ? 6
+                           : TextureCopies                  ? 4
+                           : CounterDelta                   ? 9
+                           : CBV || Indirect || Predication ? 6
+                           : BufferCommands                 ? 4
+                           : Planar || SharedBuffer         ? 5
+                           : ExplicitRemoval ? 2 + RemovalQueueCount
+                           : CrossQueuePlacedBuffers || Fences ? 4
+                           : PlacedBuffers || Footprints       ? 3
+                                                               : 1;
+      ValidOwned &= Data.Created == ExpectedHeaps &&
+                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
+                    Data.Maps == Data.Unmaps &&
+                    Data.MakeResidentCallbacks ==
+                        (ImageUAVPromises                    ? 7u
+                         : UnboundedPromises                 ? 6u
+                         : IndirectBuffers                   ? 7u
+                         : AtomicCopies || IndirectConstants ? 6u
+                         : RecordCounters                    ? 7u
+                         : PredicateSnapshots || ImmediateWrites ||
+                                 PipelineStatistics || RootPromises
+                             ? 5u
+                         : TimestampQueries               ? 4u
+                         : TextureViews                   ? 7u
+                         : TextureCopies                  ? 5u
+                         : CounterDelta                   ? 10u
+                         : CBV || Indirect || Predication ? 7u
+                         : BufferCommands                 ? 5u
+                         : Planar || SharedBuffer         ? 6u
+                         : PlacedResidency                ? 7u
+                         : ExplicitRemoval ? 3 + RemovalQueueCount
+                         : CrossQueuePlacedBuffers || Fences ? 5u
+                         : PlacedBuffers || Footprints       ? 4u
+                                                             : 2u) &&
+                    Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
+                    Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
