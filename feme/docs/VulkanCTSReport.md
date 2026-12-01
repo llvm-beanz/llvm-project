@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **189 cases pass**:
-117 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **190 cases pass**:
+118 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -143,6 +143,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Parent-cycle resource exits and enclosing masks on predicated outputs | 3 |
 | Finite nested-barrier postmortem compute loops | 11 |
 | Pure conditional child-loop entries, bypass captures and enclosing resource/image masks | 2 |
+| Child-aware relay-peel preservation of parent diamonds | 1 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -332,6 +333,17 @@ guard values plus gate/body resource-read counts. Old gate/header restrictions
 reject both the actual captured shader and the native regression; omitting
 bypass selects produces 28 gate reads instead of seven on skipped lanes.
 
+`graphicsfuzz.cov-inst-combine-select-findlsb-uaddcarry` passes after making
+the relay-peel safety probe traverse nested cycles through their unique live
+exit, matching the later loop-body flattener. Previously the probe rejected
+a valid parent diamond before the peel merely because it contained a child
+cycle. That hid the peel's destruction of the parent's reconvergence.
+The repair preserves the existing shared-region and multiple-exit restrictions.
+A reduced native regression fails without child-aware probes and passes
+with uniform/divergent child loops at SIMD widths four/eight, checking
+72 output/guard values across both dispatch flags and seven invocation IDs,
+including zero-trip and partial-wave lanes.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -341,12 +353,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 38 Fail, four runner timeouts and the
+**Remaining original problem cases: 37 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 34 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 33 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -355,7 +367,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-189 Pass, 38 Fail, zero InternalError and zero Unrun. It excludes exactly four
+190 Pass, 37 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -375,11 +387,13 @@ The conditional child-entry repair adds one pass without regressing any
 previously passing case in the 227-case follow-up.
 The bypass-capture extension adds one more without regressing any of those
 188 passing cases.
+The child-aware peel probe adds another without regressing any of those
+189 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,497 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,498 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -541,6 +555,26 @@ the unchanged timeout exclusions.
 Session artifacts retain `float-comparison-old-restrictions.log`,
 `float-comparison-no-bypass-selects.log` and the actual captured shader IR.
 The intentional device-loss case was not relaunched.
+
+The child-aware relay-peel follow-up records 190 Pass / 37 Fail in
+`child-peel-original-final/report.txt` and 733 Pass / 34 Fail /
+2 NotSupported in `child-peel-broader-final/report.txt`, including all
+757 GraphicsFuzz cases (723 Pass / 34 Fail). Exact comparisons against
+the bypass-capture baseline find only
+`cov-inst-combine-select-findlsb-uaddcarry` changing Fail to Pass.
+All 72 loop controls pass unchanged in `child-peel-loop-controls/report.txt`.
+All 1,206 validation QPA headers verify FeMe: 264 original, 803 broader,
+72 loop-control and 67 focused remaining-GraphicsFuzz probe headers.
+`child-peel-comparison-verification.log` records those comparisons and
+the unchanged timeout exclusions. `child-peel-check-feme.log` records
+4,498 Pass / 29 Unsupported with the final uniform/divergent native variants.
+An earlier full run had a transient `differential-harness.test` reference
+mismatch for acyclic seed 2454; that test passes in isolation and in the
+final full run without source changes. The session artifact
+`child-peel-transient-check-feme.log` retains the failure.
+`child-peel-runtime-before.log` retains the new regression's failure with
+the old safety probes; actual shader pre/post IR is also retained.
+Neither known timeout group was relaunched or claimed repaired.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
