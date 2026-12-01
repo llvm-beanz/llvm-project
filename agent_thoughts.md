@@ -144775,3 +144775,111 @@ No new CTS run or additional CTS repair is claimed by this rebase.
 The rebase metadata and unmerged paths are gone, and the branch is restored.
 Existing untracked user files were left untouched. Nothing was pushed.
 Remaining CTS capability work is separate from this completed rebase.
+
+# CTS parent-cycle resource exits and enclosing output predicates
+
+Continued the supplied run-aoxjq2lj repair from the verified 173-pass
+baseline. Commit 71cdbf5b1bd9 repairs two coupled nested-loop issues;
+01804aca005f records the complete validation and remaining limitations.
+
+A parent loop's sole resource-dependent body exit was excluded from the
+uniform-exit widening because its shared conditional list also included
+nested child checks. The new local candidate view uses CycleInfo ownership,
+requires resource/image dependence when ignoring child checks, and leaves
+the shared inventory untouched. Multiple same-cycle checks retain the
+existing whole-body fallback. This avoids the earlier unsafe global
+child-list filtering and broad uniform-switch rerouting.
+
+The original nested-for-loops-switch-fallthrough shader then compiled but
+rendered yellow instead of red. Native scalar execution of the actual
+pre/post-linearization IR reproduced the mismatch. Previously serialized
+stage output calls kept their branch predicates but omitted enclosing
+iteration predicates. applyStageMasks now intersects their existing masks
+with the current side-effect mask. The native scalar outputs agree after
+this change, and the actual CTS rendering passes.
+
+Three new unit regressions fail with both repairs disabled: a serialized
+output's mask must depend on both its original predicate and loop check,
+a resource body exit must be lowered beside a child-cycle check, and
+fragment execution must preserve outputs across zero/nonzero loop trips,
+helper masks, partial waves, widths four/eight and allocation guards.
+The reduced canonical-output tests intentionally start with the masked
+form that earlier diamond serialization produces.
+
+Full check-feme passed 4,493 tests with 29 unsupported. Builds use sccache,
+assertions and disabled PCH. After a later baseline-only feme-opt probe,
+the exact committed source was restored, the ICD/opt/unit binaries rebuilt,
+and the focused regressions and actual compute IR checked again.
+
+The final original-problem rerun reports 187 Pass, 40 Fail, four TimedOut
+and zero InternalError/Unrun among the 231 bounded cases. All 173 previous
+passes remain passing. The fourteen additional passes are three
+GraphicsFuzz cases:
+
+- cov-nested-loops-identical-iterators-compare-same-array-elements
+- nested-for-loops-switch-fallthrough
+- write-before-break
+
+and all eleven power-of-two experimental postmortem compute sizes from
+1x1 through 1024x1024. Their shader contains finite nested resource-bound
+loops with buffer updates and barriers. Reverting only the depth-local
+exit gate reproduces the original no-recognized-uniform-exit diagnostic
+on the actual captured compute IR, confirming that these additional
+passes belong to this repair rather than the intervening upstream rebase.
+The 2048x2048 case reaches a Vulkan fence timeout; 4096x4096 through
+32768x32768 reach execution but exceed the runner's 60-second limit.
+These four Fail-to-TimedOut transitions are not counted as repairs.
+
+All 757 GraphicsFuzz cases now report 720 Pass / 37 Fail. The broader
+769-case run, including unchanged mesh/task barrier controls, reports
+730 Pass / 37 Fail / 2 NotSupported, with exactly three Fail-to-Pass
+changes and no previously passing regressions. All 72 additional
+mixed-break/continue, nested, nested-sequence and do/while-trap controls
+pass across loop forms, count sources and vertex/fragment stages.
+The four-case actual-shader capture rerun also passes.
+
+All 277 original-run, 806 broader-run, 72 loop-control and four capture
+QPA headers confirm vendor 0x10000 and FeMe CPU Vulkan Device. Each Vulkan
+run checked the selected device in its own shell; Vulkan execution was
+serial and separate from builds/heavy testing. The separately tracked
+intentional device-loss timeout was not relaunched.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/
+include nested-original-final/report.txt, nested-broader-final/report.txt,
+nested-loop-controls/report.txt, nested-root-capture/report.txt,
+nested-comparison-verification.log, nested-exit-check-feme.log,
+nested-exit-old-transform-regressions.log,
+nested-output-old-runtime-regression.log and
+nested-postmortem-old-regression.log. Session files retain exact IR and
+native comparison sources; the temporary native executable and objects
+were removed. User untracked files and adjacent unrelated CTS changes
+were left untouched. Nothing was pushed.
+
+Process lesson: --batch-size 1 does not change run_vulkan_cts.py's default
+200,20,1 recovery sizes. Those rounds recombined and repeated large
+timed-out workloads. feme/.instructions.md now requires
+--recovery-batch-sizes 1 for bounded single-case follow-ups; the capture
+and loop-control runs used it.
+
+Remaining original problems are 36 GraphicsFuzz failures, one genuine
+multiphase tessellation-control barrier, two feature/conformance failures,
+one experimental fence-timeout failure, four larger finite-compute runner
+timeouts and the separately bounded intentional device-loss timeout.
+No feature/conformance advertisement was changed to suppress failures.
+
+An additional reduced probe exposed a pre-existing, separate mask-lifetime
+gap: a uniform child with an internal divergent raw output diamond can
+lose its entry-mask phi before its parent is processed. The enclosing
+walk then skips the child and cannot add the missing predicate. Its exact
+source/post IR remain in nested-output-regression-pre.ll and
+nested-output-regression-post.ll; it is not the final canonical-output
+unit fixture and is not included in the original problem counts.
+Roadmap CTS-CFG-EntryMasks records this unfinished case rather than claiming
+the new output-call handling fixes every uniform-child scheduling shape.
+
+Next concrete CFG work can start with the remaining
+array-idx-multiplied-by-for-loop-idx case or the saved uniform-child
+entry-mask probe. Preserve existing fallback ownership and prove runtime
+equivalence before broadening loop handling. Hull sibling-output storage
+and multiphase scheduling, finite-workload/infinite-shader watchdog behavior,
+mandatory features and conformance certification remain separate work.
