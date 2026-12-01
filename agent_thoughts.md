@@ -144750,3 +144750,28 @@ do not relax cycle-boundary validation or broadly reroute uniform complex
 bodies through the narrower CheckBlock path. Hull shared-output scheduling,
 infinite-shader/watchdog behavior and actual mandatory features still require
 their own correctness-preserving implementations.
+
+# Completing the next upstream rebase
+
+Completed the existing cbieneman/feme rebase from original tip df2903a7f09e
+onto 6eb5d9e4b17f. All 32 branch commits replayed, ending at a032089a5e93
+before this separate outcome note. The only stopped conflict was the
+append-only investigation log: retain the complete upstream WARP entries,
+then append the original CTS entries. No source resolution was needed.
+
+Range-diff verifies 31 identical patches; the remaining patch differs only
+in the surrounding context for the appended notes. File-level verification
+confirms all 29 branch-only paths and 16 upstream-only paths preserve exact
+source-tree entries, including deletions. The log exactly concatenates both
+complete append-only histories, and feme/.instructions.md exactly matches
+the clean three-way merge of its independent upstream and local additions.
+
+The cached, assertions-enabled, PCH-disabled build of feme_vulkan and
+feme-opt succeeded. After confirming FeMe CPU Vulkan Device in the same
+shell, full check-feme passed 4,490 tests with 29 unsupported. Logs and
+the preservation check are retained as rebase-dec1-* session artifacts.
+No new CTS run or additional CTS repair is claimed by this rebase.
+
+The rebase metadata and unmerged paths are gone, and the branch is restored.
+Existing untracked user files were left untouched. Nothing was pushed.
+Remaining CTS capability work is separate from this completed rebase.
