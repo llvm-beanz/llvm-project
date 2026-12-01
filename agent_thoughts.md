@@ -142345,3 +142345,18 @@ The offline ARM64 Direct3D configure stopped because the pinned
 `Microsoft.Build.Vcpkg.2026.10.19.351-664933b8d3` toolchain package was absent.
 Stage the pinned dependencies or obtain the deployed native corpus before
 attempting conformance. The packaged cases do not replace that run.
+
+## W2 array UAVs and linear sampler addressing
+
+The v150 shipped test matrix adds 24 unbounded R32_UINT Texture1DArray and
+Texture2DArray UAV cases. Two singleton mip/layer views share a resource;
+dependent dispatches, typed nulls, out-of-view loads and stores, and guards
+check each subresource. The finite and unbounded linear sampler controls
+also distinguish clamp from mirror-once at slot 2047. The packaged
+descriptor-promise and profile selection passed 260 cases.
+
+The pinned toolchain package is absent both from the default NuGet cache and
+the adjacent Direct3D staging area. Native ARM64 conformance still requires
+that package and the remaining corpus dependencies, or deployed binaries.
+Shared import, pressure residency and the remaining public acceptance cases
+are still open.
