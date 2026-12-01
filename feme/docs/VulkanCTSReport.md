@@ -519,6 +519,10 @@ timeouts. Its only transition is the same array-index Fail-to-Pass change.
 All 266 QPA headers confirm FeMe. `array-entry-loop-controls/report.txt`
 records 72 Pass with all headers verified. Exact comparisons and device
 checks are in `array-entry-comparison-verification.log`.
+The earlier nested resource/output repair adds three unit tests covering
+depth-local exit ownership and preservation of both output predicates, with
+executable fragment checks at widths four/eight, zero/nonzero loop trips,
+helper masks, partial waves and guard words.
 
 The bypass-capture follow-up records 189 Pass / 38 Fail in
 `float-comparison-original-final/report.txt` and
@@ -536,9 +540,6 @@ the unchanged timeout exclusions.
 `float-comparison-check-feme.log` records 4,497 Pass / 29 Unsupported.
 Session artifacts retain `float-comparison-old-restrictions.log`,
 `float-comparison-no-bypass-selects.log` and the actual captured shader IR.
-Three new unit tests cover depth-local exit ownership and preservation of
-both output predicates, with executable fragment checks at widths four/eight,
-zero/nonzero loop trips, helper masks, partial waves and guard words.
 The intentional device-loss case was not relaunched.
 
 ## Executed-descriptor validation prerequisite, not CTS
