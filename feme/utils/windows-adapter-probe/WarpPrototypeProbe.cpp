@@ -3646,6 +3646,7 @@ enum class RootPromiseViewKind {
   FiniteImageUAV1D,
   FiniteImageUAV3D,
   Comparison,
+  FiniteComparison,
   AddressSampling,
   FiniteAddressSampling,
   Array1DSRV,
@@ -3656,6 +3657,7 @@ bool isFiniteImagePromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::FiniteImageUAV ||
          Kind == RootPromiseViewKind::FiniteImageUAV1D ||
          Kind == RootPromiseViewKind::FiniteImageUAV3D ||
+         Kind == RootPromiseViewKind::FiniteComparison ||
          Kind == RootPromiseViewKind::FiniteAddressSampling;
 }
 
@@ -3960,7 +3962,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool AllClasses = Unbounded || FiniteImage;
   const bool StaticImage =
       FiniteImage && (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
-  const bool Comparison = ViewKind == RootPromiseViewKind::Comparison;
+  const bool Comparison = ViewKind == RootPromiseViewKind::Comparison ||
+                          ViewKind == RootPromiseViewKind::FiniteComparison;
   const bool AddressSampling =
       ViewKind == RootPromiseViewKind::AddressSampling ||
       ViewKind == RootPromiseViewKind::FiniteAddressSampling;
@@ -4263,7 +4266,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       return Result;
     D3D12_DESCRIPTOR_HEAP_DESC SamplerHeapDesc{};
     SamplerHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-    SamplerHeapDesc.NumDescriptors = Comparison ? 3 : 2;
+    SamplerHeapDesc.NumDescriptors = Comparison && Unbounded ? 3 : 2;
     Result = report("Create unbounded CPU samplers",
                     Device->CreateDescriptorHeap(&SamplerHeapDesc,
                                                  IID_PPV_ARGS(&CPUSamplers)));
@@ -4651,7 +4654,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
           }
         }
       }
-      if (Comparison && !Reference) {
+      if (Comparison && Unbounded && !Reference) {
         auto CPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
         auto GPU = GPUSamplers[InvalidAccess ? 1 : 0]
                        ->GetCPUDescriptorHandleForHeapStart();
@@ -8317,6 +8320,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"finite-image") == 0 ||
        std::wcscmp(Argv[3], L"finite-image1d") == 0 ||
        std::wcscmp(Argv[3], L"finite-image3d") == 0 ||
+       std::wcscmp(Argv[3], L"finite-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
@@ -8346,6 +8350,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::FiniteImageUAV3D
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
+                      : std::wcscmp(Argv[3], L"finite-comparison") == 0
+                          ? RootPromiseViewKind::FiniteComparison
                       : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0
                           ? RootPromiseViewKind::AddressSampling
                       : std::wcscmp(Argv[3], L"finite-address-sampling") == 0

@@ -1115,6 +1115,12 @@ Inventory v146 extends the finite controls to R32_UINT Texture3D
 UAVs, including nonzero W-slice origins in both selected mips and
 byte checks of writes and untouched slices on both runtime routes.
 
+Inventory v147 adds point comparison samplers to finite Root Signature
+1.1 static descriptor tables. The eight owned/reference cases use
+original DXIL `SampleCmpLevelZero` through slot 2047, two comparison
+functions, and texel and border inputs. They preserve descriptors after
+recording, including through heap rebinding, replay, and held execution.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

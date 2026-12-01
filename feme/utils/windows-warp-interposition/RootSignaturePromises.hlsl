@@ -38,7 +38,7 @@ Texture1DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
 Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #endif
 #ifdef COMPARISON_SAMPLERS
-SamplerComparisonState samplers[] : register(s3, space8);
+SamplerComparisonState samplers[SAMPLER_COUNT] : register(s3, space8);
 #else
 SamplerState samplers[SAMPLER_COUNT] : register(s3, space8);
 #endif
