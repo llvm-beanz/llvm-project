@@ -256,7 +256,7 @@ struct HeapState {
   WarpCpuPageableRegistration Registration{};
 };
 
-/// Pin registered handles through validation and their KMD paging callbacks.
+/// Pin registered handles through validation and use.
 class PageableAccess {
   WarpDeviceState *Owner;
 
@@ -267,6 +267,13 @@ public:
   ~PageableAccess() { ReleaseSRWLockShared(&Owner->CpuPageableLock); }
   PageableAccess(const PageableAccess &) = delete;
   PageableAccess &operator=(const PageableAccess &) = delete;
+
+  bool contains(const void *Handle, D3D12DDI_HANDLETYPE Type) const {
+    for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+      if (Entry->Handle == Handle && Entry->Type == Type)
+        return true;
+    return false;
+  }
 };
 
 struct ResourceGeometry {
@@ -1046,8 +1053,14 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
 
 HRESULT APIENTRY mapHeap(D3D12DDI_HDEVICE Device, D3D12DDI_HHEAP Heap,
                          void **Data) {
+  auto *Owner = deviceState(Device);
+  if (!Owner || !Data)
+    return E_INVALIDARG;
+  PageableAccess Access(Owner);
+  if (!Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
+    return E_INVALIDARG;
   auto *State = static_cast<HeapState *>(Heap.pDrvPrivate);
-  if (!State || !Data || State->Owner != deviceState(Device) ||
+  if (!State->Locked || !State->Memory ||
       State->CPUPageProperty == D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE)
     return E_INVALIDARG;
   AcquireSRWLockExclusive(&State->MapLock);
@@ -1064,21 +1077,23 @@ HRESULT APIENTRY mapHeap(D3D12DDI_HDEVICE Device, D3D12DDI_HHEAP Heap,
 }
 
 void APIENTRY unmapHeap(D3D12DDI_HDEVICE Device, D3D12DDI_HHEAP Heap) {
-  auto *State = static_cast<HeapState *>(Heap.pDrvPrivate);
-  if (!State || State->Owner != deviceState(Device)) {
-    reportError(deviceState(Device), E_INVALIDARG);
-    return;
+  auto *Owner = deviceState(Device);
+  if (Owner) {
+    PageableAccess Access(Owner);
+    if (Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP)) {
+      auto *State = static_cast<HeapState *>(Heap.pDrvPrivate);
+      AcquireSRWLockExclusive(&State->MapLock);
+      if (State->MapCount) {
+        --State->MapCount;
+        if (State->RTResource)
+          ++AppUnmaps;
+        ReleaseSRWLockExclusive(&State->MapLock);
+        return;
+      }
+      ReleaseSRWLockExclusive(&State->MapLock);
+    }
   }
-  AcquireSRWLockExclusive(&State->MapLock);
-  if (!State->MapCount) {
-    ReleaseSRWLockExclusive(&State->MapLock);
-    reportError(deviceState(Device), E_INVALIDARG);
-    return;
-  }
-  --State->MapCount;
-  if (State->RTResource)
-    ++AppUnmaps;
-  ReleaseSRWLockExclusive(&State->MapLock);
+  reportError(Owner, E_INVALIDARG);
 }
 
 void APIENTRY checkAllocationInfo(
@@ -1171,9 +1186,9 @@ void APIENTRY checkSubresourceInfo(D3D12DDI_HDEVICE Device,
     reportError(deviceState(Device), Result);
 }
 
-HRESULT validateObjects(WarpDeviceState *Owner, UINT Count,
+HRESULT validateObjects(const PageableAccess &Access, UINT Count,
                         const D3D12DDI_HANDLE_AND_TYPE *Objects) {
-  if (!Owner || (Count && !Objects))
+  if (Count && !Objects)
     return E_INVALIDARG;
   for (UINT I = 0; I < Count; ++I) {
     if (Objects[I].Type != D3D12DDI_HT_HEAP &&
@@ -1183,11 +1198,7 @@ HRESULT validateObjects(WarpDeviceState *Owner, UINT Count,
                    Objects[I].Type);
       return E_NOTIMPL;
     }
-    bool Found = false;
-    for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
-      Found |=
-          Entry->Handle == Objects[I].Handle && Entry->Type == Objects[I].Type;
-    if (!Found)
+    if (!Access.contains(Objects[I].Handle, Objects[I].Type))
       return E_INVALIDARG;
   }
   return S_OK;
@@ -1205,7 +1216,7 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
   if (FAILED(Result))
     return Result;
   PageableAccess Access(Owner);
-  Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
+  Result = validateObjects(Access, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;
   UINT HeapCount = 0;
@@ -1265,7 +1276,7 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
   if (FAILED(Result))
     return Result;
   PageableAccess Access(Owner);
-  Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
+  Result = validateObjects(Access, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;
   UINT HeapCount = 0;

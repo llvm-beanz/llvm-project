@@ -15,6 +15,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
@@ -534,6 +535,19 @@ bool validation() {
                      Info.ResourceDataSize == 123,
                  "void metadata failure reports error without fabricated size");
   F.destroy();
+  for (auto Invalid : {D3D12DDI_HHEAP{}, F.Heap,
+                       D3D12DDI_HHEAP{reinterpret_cast<void *>(1)}}) {
+    Data = &F;
+    Valid &=
+        check(F.Table.pfnMapHeap(F.Device, Invalid, &Data) == E_INVALIDARG &&
+                  Data == &F,
+              "unregistered map preserves output");
+    UINT Before = F.Errors.Calls;
+    F.Table.pfnUnmapHeap(F.Device, Invalid);
+    Valid &=
+        check(F.Errors.Calls == Before + 1 && F.Errors.Result == E_INVALIDARG,
+              "unregistered unmap reports a runtime error");
+  }
   F.ResourceArgs.Width = 4097;
   F.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_WRITE_COMBINE;
   F.RuntimeResource.handle = &F;
@@ -549,7 +563,17 @@ bool validation() {
   Valid &= check(VirtualQuery(Data, &Memory, sizeof(Memory)) &&
                      (Memory.Protect & PAGE_WRITECOMBINE),
                  "upload allocation has requested write-combined protection");
+  F.Table.pfnUnmapHeap(F.Device, F.Heap);
+  F.Errors.DeallocateResult = E_FAIL;
   F.destroy();
+  Data = &F;
+  Valid &=
+      check(F.State.LiveHeaps == 1 && F.State.CpuPageableList &&
+                F.Table.pfnMapHeap(F.Device, F.Heap, &Data) == E_INVALIDARG &&
+                Data == &F,
+            "retained but unlocked heap cannot be mapped");
+  F.Errors.DeallocateResult = S_OK;
+  F.Table.pfnDestroyHeapAndResource(F.Device, F.Heap, {});
   HRESULT HeapOnly = F.Table.pfnCreateHeapAndResource(
       F.Device, &F.HeapArgs, F.Heap, {}, nullptr, nullptr, {}, {});
   Valid &= check(HeapOnly == S_OK && F.State.LiveHeaps == 1 &&
