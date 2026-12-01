@@ -946,6 +946,15 @@ load. Secondary-plane views still reject unsupported formats and UAVs,
 including null descriptors. This does not claim NV12 UAVs, video
 processing or shared import.
 
+Inventory v131 exercises a three-layer NV12 texture placed at a nonzero
+heap offset. Each route uploads all six plane/layer subresources before
+reading them back in reverse order, with distinct bytes, per-subresource
+transitions and padding guards. Array SRVs start at layer one and expose
+two layers. Both routes verify the luma view; FeMe verifies the chroma view
+against exact dimensions, normalized bytes and an out-of-bounds zero.
+On the tested stock WARP, the array chroma view reported luma extents and
+returned different in-bounds bytes, so it is not the array chroma oracle.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
