@@ -366,6 +366,8 @@ on the residency fence before copying, without a CPU residency wait.
 An independent first-use gate creates a nonresident default buffer-only heap
 and verifies that a copy queue can use it after waiting directly on the
 budgeted residency fence. A direct queue then verifies the aliased payload.
+The direct consumer switches aliases and pairs a split transition across
+two lists in a single submission before reading the copied data.
 Both root signature versions reject typed buffer and texture root SRVs
 at compute PSO creation while accepting the same shaders with SRV tables.
 Whole-resource copies reuse checked buffer and pitched texture execution.

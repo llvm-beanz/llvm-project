@@ -1450,6 +1450,28 @@ import reaches the required value. The queued signal then wakes the
 sibling event and both imports report the same value. Both routes
 pass; cross-device and cross-process fence sharing are not inferred.
 
+#### Split transition after a queue handoff
+
+The owned and stock placed-buffer controls now submit the alias switch and
+split begin on one direct list, then the split end and both readbacks on a
+second list in the same submission. The source copy queue has already
+signaled the handoff; the initial-residency and eviction/retry variants
+retain their original residency waits. Both ARM64 harnesses built and 29
+selected placed-buffer, residency, planar and fence cases passed.
+
+The independent native methods for zero-work dispatch, plain multi-dispatch,
+incrementing and decrementing UAV counters, and typed UAV buffers also
+passed on both routes (23, 28, 107, 203 and 20 assertions respectively).
+Both structured OOB methods skipped one assertion on both routes. The two
+null-counter methods exercise access to a missing counter, which D3D12
+documents as a device-removal case; FeMe removes the device, and the test
+then faults after trying to map the readback. The large typed-array
+methods hit cross-class physical root-table overlap, which D3D12 marks
+invalid even though the DXBC case ran on stock. Keep rejecting that layout;
+clean failure without removal on the FeMe route is not yet demonstrated.
+The tested stream-output query and RTV-dependent query methods are outside
+the current headless path.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

@@ -1877,11 +1877,31 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
   AliasBarrier.Aliasing.pResourceBefore = Buffers[2].Get();
   AliasBarrier.Aliasing.pResourceAfter = Buffers[0].Get();
   List->ResourceBarrier(1, &AliasBarrier);
-  List->CopyBufferRegion(Readback.Get(), 0, Buffers[0].Get(), 0, Bytes);
+  ComPtr<ID3D12GraphicsCommandList> CopyList;
+  auto *Consumer = List.Get();
+  if (CrossQueue) {
+    D3D12_RESOURCE_BARRIER Split{};
+    Split.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+    Split.Transition = {
+        Buffers[0].Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(1, &Split);
+    Result = List->Close();
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&CopyList));
+    if (FAILED(Result))
+      return report("Create split-transition consumer list", Result);
+    Consumer = CopyList.Get();
+    Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    Consumer->ResourceBarrier(1, &Split);
+  }
+  Consumer->CopyBufferRegion(Readback.Get(), 0, Buffers[0].Get(), 0, Bytes);
   AliasBarrier.Aliasing = {};
-  List->ResourceBarrier(1, &AliasBarrier);
-  List->CopyBufferRegion(Readback.Get(), Bytes, Buffers[1].Get(), 0, Bytes);
-  Result = List->Close();
+  Consumer->ResourceBarrier(1, &AliasBarrier);
+  Consumer->CopyBufferRegion(Readback.Get(), Bytes, Buffers[1].Get(), 0, Bytes);
+  Result = Consumer->Close();
   if (FAILED(Result))
     return report("Close placed-buffer copy list", Result);
   ComPtr<ID3D12Resource> Upload;
@@ -2007,9 +2027,11 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
       return Result;
     }
   }
-  ID3D12CommandList *Lists[] = {List.Get()};
-  Queue->ExecuteCommandLists(1, Lists);
+  ID3D12CommandList *Lists[] = {List.Get(), CopyList.Get()};
+  Queue->ExecuteCommandLists(CrossQueue ? 2 : 1, Lists);
   Result = waitQueue(Queue.Get(), Fence.Get(), CrossQueue ? 2 : 1);
+  if (SUCCEEDED(Result))
+    Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
     return Result;
   if (ResidentFence && ResidentFence->GetCompletedValue() != 1)
