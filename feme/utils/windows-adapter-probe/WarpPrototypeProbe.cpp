@@ -2093,7 +2093,7 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
                                              nullptr, IID_PPV_ARGS(&Readback)));
   if (FAILED(Result))
     return Result;
-  ComPtr<ID3D12Resource> Texture;
+  ComPtr<ID3D12Resource> Texture, TextureCopy;
   if (TextureStorage) {
     Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     Desc.Dimension = ArrayTexture ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
@@ -2109,6 +2109,12 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
         Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                         IID_PPV_ARGS(&Texture)));
+    if (SUCCEEDED(Result))
+      Result = report(
+          "Create whole texture copy destination",
+          Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                          D3D12_RESOURCE_STATE_COPY_DEST,
+                                          nullptr, IID_PPV_ARGS(&TextureCopy)));
     if (FAILED(Result))
       return Result;
     if (Compressed) {
@@ -2215,8 +2221,11 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     List->ResourceBarrier(1, &Barrier);
+    List->CopyResource(TextureCopy.Get(), Texture.Get());
+    Barrier.Transition.pResource = TextureCopy.Get();
+    List->ResourceBarrier(1, &Barrier);
     Source = {};
-    Source.pResource = Texture.Get();
+    Source.pResource = TextureCopy.Get();
     Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
   }
   auto UpdateExpected = [&](UINT X, UINT Y, UINT Z, const D3D12_BOX &Box) {
@@ -10372,7 +10381,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                ? 4
                            : TimestampQueries               ? 3
                            : TextureViews                   ? 6
-                           : TextureCopies                  ? 4
+                           : TextureCopies                  ? 5
                            : CounterDelta                   ? 9
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
@@ -10396,7 +10405,7 @@ int wmain(int Argc, wchar_t **Argv) {
                              ? 5u
                          : TimestampQueries               ? 4u
                          : TextureViews                   ? 7u
-                         : TextureCopies                  ? 5u
+                         : TextureCopies                  ? 6u
                          : CounterDelta                   ? 10u
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
@@ -10506,9 +10515,9 @@ int wmain(int Argc, wchar_t **Argv) {
                : ImmediateWrites         ? ImmediateCopiesExpected
                : TimestampQueries        ? TimestampCopiesExpected
                : TextureViews            ? TextureCopiesExpected
-               : BCCopies                ? 21u
-               : ArrayTexture            ? 13u
-               : TextureCopies           ? 7u
+               : BCCopies                ? 31u
+               : ArrayTexture            ? 19u
+               : TextureCopies           ? 10u
                : CounterDelta            ? 10u
                : Indirect || Predication ? 7u
                : BufferCommands          ? 4u

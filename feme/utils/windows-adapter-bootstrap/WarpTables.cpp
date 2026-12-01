@@ -3487,35 +3487,6 @@ void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
     recordBufferCopy(List, *State, Destination, Source, Bytes, false);
 }
 
-void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
-                           D3D12DDI_HRESOURCE Destination,
-                           D3D12DDI_HRESOURCE Source) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  if (Destination.pDrvPrivate == Source.pDrvPrivate) {
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
-  UINT64 DestinationSize = 0, SourceSize = 0;
-  HRESULT Result;
-  {
-    feme::probe::WarpBufferAccess Access(State->Owner);
-    Result = Access.bufferSize(Destination, DestinationSize);
-    if (SUCCEEDED(Result))
-      Result = Access.bufferSize(Source, SourceSize);
-  }
-  if (FAILED(Result) || DestinationSize != SourceSize) {
-    reportObjectError(List, FAILED(Result) ? Result : E_INVALIDARG);
-    return;
-  }
-  D3D12DDIARG_BUFFER_PLACEMENT DestinationPlacement{}, SourcePlacement{};
-  DestinationPlacement.BaseAddress.UMD.hResource = Destination;
-  SourcePlacement.BaseAddress.UMD.hResource = Source;
-  recordBufferCopy(List, *State, DestinationPlacement, SourcePlacement,
-                   SourceSize, false);
-}
-
 void APIENTRY atomicCopyBuffer(D3D12DDI_HCOMMANDLIST List,
                                D3D12DDIARG_BUFFER_PLACEMENT Destination,
                                D3D12DDIARG_BUFFER_PLACEMENT Source,
@@ -3838,36 +3809,21 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
   return S_OK;
 }
 
-void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
-                                const D3D12DDIARG_BUFFER_PLACEMENT *Destination,
-                                D3D12DDIARG_PLACED_RESOURCE DestinationLayout,
-                                UINT X, UINT Y, UINT Z,
-                                const D3D12DDIARG_BUFFER_PLACEMENT *Source,
-                                D3D12DDIARG_PLACED_RESOURCE SourceLayout,
-                                const D3D12DDI_BOX *Box) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
-  feme::probe::WarpBufferAccess Access(State->Owner);
-  D3D12DDIARG_BUFFER_PLACEMENT SrcPlacement =
-      Source ? *Source : D3D12DDIARG_BUFFER_PLACEMENT{};
-  D3D12DDIARG_BUFFER_PLACEMENT DstPlacement =
-      Destination ? *Destination : D3D12DDIARG_BUFFER_PLACEMENT{};
+HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
+                           D3D12DDIARG_BUFFER_PLACEMENT DstPlacement,
+                           D3D12DDIARG_PLACED_RESOURCE DestinationLayout,
+                           UINT X, UINT Y, UINT Z,
+                           D3D12DDIARG_BUFFER_PLACEMENT SrcPlacement,
+                           D3D12DDIARG_PLACED_RESOURCE SourceLayout,
+                           const D3D12DDI_BOX *Box, RecordedCommand *&Copy) {
   PitchedCopyLayout Src{}, Dst{};
-  HRESULT Result =
-      Destination && Source
-          ? normalizeCopyLayout(SourceLayout, Src, Access, SrcPlacement)
-          : E_INVALIDARG;
+  HRESULT Result = normalizeCopyLayout(SourceLayout, Src, Access, SrcPlacement);
   if (SUCCEEDED(Result))
     Result = normalizeCopyLayout(DestinationLayout, Dst, Access, DstPlacement);
-  if (FAILED(Result)) {
-    reportObjectError(List, Result);
-    return;
-  }
-  if (!feme::probe::warpTextureCopyFormatsCompatible(Src.Format, Dst.Format)) {
-    reportObjectError(List, E_NOTIMPL);
-    return;
-  }
+  if (FAILED(Result))
+    return Result;
+  if (!feme::probe::warpTextureCopyFormatsCompatible(Src.Format, Dst.Format))
+    return E_NOTIMPL;
   D3D12DDI_BOX Region = Box ? *Box
                             : D3D12DDI_BOX{0,
                                            0,
@@ -3884,10 +3840,8 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
       Y > Dst.Height || Z > Dst.Depth ||
       static_cast<UINT>(Region.Right - Region.Left) > Dst.Width - X ||
       static_cast<UINT>(Region.Bottom - Region.Top) > Dst.Height - Y ||
-      static_cast<UINT>(Region.Back - Region.Front) > Dst.Depth - Z) {
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
+      static_cast<UINT>(Region.Back - Region.Front) > Dst.Depth - Z)
+    return E_INVALIDARG;
   UINT Block = warpTextureBlockExtent(Src.Format);
   UINT Width = static_cast<UINT>(Region.Right - Region.Left);
   UINT Height = static_cast<UINT>(Region.Bottom - Region.Top);
@@ -3896,10 +3850,8 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
       (Width % Block && (static_cast<UINT>(Region.Right) != Src.Width ||
                          X + Width != Dst.Width)) ||
       (Height % Block && (static_cast<UINT>(Region.Bottom) != Src.Height ||
-                          Y + Height != Dst.Height))) {
-    reportObjectError(List, E_INVALIDARG);
-    return;
-  }
+                          Y + Height != Dst.Height)))
+    return E_INVALIDARG;
   auto Walk = feme::image::computeImageCopyRegionWalk(
       Block, Block, Block, Block, warpTextureElementSize(Src.Format), 1, true,
       true, static_cast<UINT>(Region.Right - Region.Left),
@@ -3924,12 +3876,10 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
             UINT64((Dst.Width + Block - 1) / Block) *
                 warpTextureElementSize(Dst.Format),
         Data);
-  if (FAILED(Result)) {
-    reportObjectError(List, Result);
-    return;
-  }
+  if (FAILED(Result))
+    return Result;
   if (!Walk.WidthUnits || !Walk.HeightUnits || !Walk.SliceCount)
-    return;
+    return S_OK;
   UINT64 SrcOffset =
       UINT64(Region.Front) * Src.SlicePitch +
       UINT64(Walk.SrcOffsetYUnits) * Src.RowPitch +
@@ -3955,15 +3905,11 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
       Result = Access.resourceRange(DstPlacement.BaseAddress.UMD.hResource,
                                     DstOffset, DstBytes, Data);
   }
-  if (FAILED(Result)) {
-    reportObjectError(List, Result);
-    return;
-  }
+  if (FAILED(Result))
+    return Result;
   auto *Command = new (std::nothrow) RecordedCommand;
-  if (!Command) {
-    reportObjectError(List, E_OUTOFMEMORY);
-    return;
-  }
+  if (!Command)
+    return E_OUTOFMEMORY;
   Command->Type = RecordedCommand::Kind::Copy;
   Command->Source = SrcPlacement;
   Command->Destination = DstPlacement;
@@ -3976,7 +3922,70 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
   Command->DestinationRowPitch = Dst.RowPitch;
   Command->SourceSlicePitch = Src.SlicePitch;
   Command->DestinationSlicePitch = Dst.SlicePitch;
-  State->append(Command);
+  Copy = Command;
+  return S_OK;
+}
+
+void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
+                                const D3D12DDIARG_BUFFER_PLACEMENT *Destination,
+                                D3D12DDIARG_PLACED_RESOURCE DestinationLayout,
+                                UINT X, UINT Y, UINT Z,
+                                const D3D12DDIARG_BUFFER_PLACEMENT *Source,
+                                D3D12DDIARG_PLACED_RESOURCE SourceLayout,
+                                const D3D12DDI_BOX *Box) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  RecordedCommand *Copy = nullptr;
+  HRESULT Result = E_INVALIDARG;
+  if (Destination && Source) {
+    feme::probe::WarpBufferAccess Access(State->Owner);
+    Result = prepareTextureCopy(Access, *Destination, DestinationLayout, X, Y,
+                                Z, *Source, SourceLayout, Box, Copy);
+  }
+  if (FAILED(Result))
+    reportObjectError(List, Result);
+  else if (Copy)
+    State->append(Copy);
+}
+
+void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
+                           D3D12DDI_HRESOURCE Destination,
+                           D3D12DDI_HRESOURCE Source) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  UINT64 BufferBytes = 0;
+  UINT Subresources = 0;
+  D3D12DDIARG_BUFFER_PLACEMENT Dst{}, Src{};
+  Dst.BaseAddress.UMD.hResource = Destination;
+  Src.BaseAddress.UMD.hResource = Source;
+  PendingSubmission Prepared;
+  HRESULT Result;
+  {
+    feme::probe::WarpBufferAccess Access(State->Owner);
+    Result = Access.wholeCopyGeometry(Destination, Source, BufferBytes,
+                                      Subresources);
+    const D3D12DDIARG_PLACED_RESOURCE Layout{D3D12DDI_RL_SELECT_SUBRESOURCE,
+                                             nullptr};
+    for (UINT I = 0; SUCCEEDED(Result) && I < Subresources; ++I) {
+      Dst.BaseAddress.UMD.Offset = Src.BaseAddress.UMD.Offset = I;
+      RecordedCommand *Copy = nullptr;
+      Result = prepareTextureCopy(Access, Dst, Layout, 0, 0, 0, Src, Layout,
+                                  nullptr, Copy);
+      if (Copy)
+        appendCommand(Prepared.First, Prepared.Last, Copy);
+    }
+  }
+  if (FAILED(Result))
+    reportObjectError(List, Result);
+  else if (BufferBytes)
+    recordBufferCopy(List, *State, Dst, Src, BufferBytes, false);
+  else if (Prepared.First) {
+    State->append(Prepared.First);
+    State->Last = Prepared.Last;
+    Prepared.First = Prepared.Last = nullptr;
+  }
 }
 
 void APIENTRY

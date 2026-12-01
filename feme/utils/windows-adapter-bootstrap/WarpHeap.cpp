@@ -1629,16 +1629,38 @@ HRESULT WarpBufferAccess::resourceRange(D3D12DDI_HRESOURCE Resource,
                       Usage);
 }
 
-HRESULT WarpBufferAccess::bufferSize(D3D12DDI_HRESOURCE Resource,
-                                     UINT64 &Size) {
-  if (!Owner || !Resource.pDrvPrivate)
+HRESULT WarpBufferAccess::wholeCopyGeometry(D3D12DDI_HRESOURCE Destination,
+                                            D3D12DDI_HRESOURCE Source,
+                                            UINT64 &BufferBytes,
+                                            UINT &Subresources) {
+  if (!Owner || !Source.pDrvPrivate || !Destination.pDrvPrivate ||
+      Source.pDrvPrivate == Destination.pDrvPrivate)
     return E_INVALIDARG;
-  const auto *Entry = findResource(*Owner, Resource.pDrvPrivate);
-  if (!Entry)
+  const auto *Src = findResource(*Owner, Source.pDrvPrivate);
+  const auto *Dst = findResource(*Owner, Destination.pDrvPrivate);
+  if (!Src || !Dst)
     return E_INVALIDARG;
-  if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER)
+  const auto &S = Src->Desc;
+  const auto &D = Dst->Desc;
+  if (S.ResourceType != D.ResourceType || S.Width != D.Width ||
+      S.Height != D.Height || S.DepthOrArraySize != D.DepthOrArraySize ||
+      S.MipLevels != D.MipLevels)
+    return E_INVALIDARG;
+  BufferBytes = 0;
+  Subresources = 0;
+  if (S.ResourceType == D3D12DDI_RT_BUFFER) {
+    BufferBytes = Src->Geometry.ByteSize;
+    return S_OK;
+  }
+  if (!warpTextureCopyFormatsCompatible(S.Format, D.Format))
     return E_NOTIMPL;
-  Size = Entry->Geometry.ByteSize;
+  if (Src->Heap == Dst->Heap) {
+    const auto *First = Src->Offset <= Dst->Offset ? Src : Dst;
+    const auto *Second = First == Src ? Dst : Src;
+    if (Second->Offset - First->Offset < First->Geometry.ByteSize)
+      return E_INVALIDARG;
+  }
+  Subresources = subresourceCount(*Src);
   return S_OK;
 }
 

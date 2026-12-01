@@ -1388,6 +1388,32 @@ no 4x sample support. Keep the public MSAA rejection gate and do not count
 the whole footprint method as a pass. These results establish independent
 native headless coverage, not Microsoft certification or W2 closure.
 
+#### Whole-texture copies
+
+Inventory v161 extends `CopyResource` to live, nonoverlapping textures
+with matching dimensions, array size and mip count in one supported
+format family. Prepare all subresource commands before appending them to
+the list, and use the same validated pitched-copy path as
+`CopyTextureRegion` so internal row/slice padding is not copied. This
+does not add whole-resource support for planar, depth/stencil, MSAA or
+cross-format-family copies.
+
+The existing ARM64 pitched-copy gates now upload into one texture, copy
+it as a whole, and read back mipmapped volume and array data from the
+second texture. The typed and typeless BC cases cover all fourteen BC
+formats. The controls retain the original region/stride/padding checks,
+unlock delayed submissions only after checking untouched output, and
+audit recorded copy counts on the FeMe route. Both harnesses build; all
+155 selected copy, atomic, immediate-write, initial-residency and MSAA
+rejection cases pass.
+
+In the independent vkd3d-proton scope, the direct, compute and copy
+buffer/image handoff methods each pass 24 assertions on both routes.
+Their shared test reuses the outer loop index for its readback scan, so
+they demonstrate the first readback direction only. The separate
+texture-to-buffer method passes 64 assertions on both routes. Neither
+method constitutes independent whole-texture `CopyResource` coverage.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
