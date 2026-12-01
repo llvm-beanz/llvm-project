@@ -1946,7 +1946,7 @@ root versions remain unsupported. Static execution fixtures use separate scalar
 sampler declarations: the stock runtime rejects a dynamically indexed array
 covered only by scalar static samplers before issuing shader DDIs.
 Original-DXIL owned/reference controls execute point/linear filtering,
-clamp/custom-border/opaque-black addressing and sRGB and BC1/BC1-sRGB 2D-array
+clamp/custom-border/opaque-black addressing and sRGB and all fourteen BC 2D-array
 mirrored-repeat/mirror-once addressing through dynamic heaps and scalar static
 root samplers,
 copied live dynamic sampler updates, null images, replay and held
@@ -1958,7 +1958,7 @@ waves, including non-uniform image/sampler/cube selection. Selected native
 face ranges keep physical face counts distinct from reported logical cubes;
 live copies, nulls, replay, held teardown and unchanged uploads are checked.
 Seam/edge/filter and remaining sampling/format coverage stay open. See the
-implementation log and v109
+implementation log and v110
 inventory.
 
 The current private compiler boundary is bridge 21/artifact ABI 20. Shader-info

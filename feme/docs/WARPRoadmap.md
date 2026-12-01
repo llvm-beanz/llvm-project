@@ -78,7 +78,7 @@ bridge 7 now prepares checked borrowed image views and finite sampler arrays,
 with copied mip layouts, SRV load mappings and explicit native-heap rejection.
 Owned finite texture SRV/UAV and sampler-table preparation reuse this bridge;
 static sampler state is copied through root, recording and submission ownership.
-Owned/reference sRGB and BC1/BC1-sRGB 2D-array sampler controls also
+Owned/reference sRGB and all fourteen BC-format 2D-array sampler controls also
 distinguish mirrored-repeat and mirror-once through dynamic sampler heaps and
 scalar static root samplers,
 with live image descriptors, nulls, guarded replay and held teardown. Other
@@ -215,7 +215,7 @@ large execution-time offset or element index that previously wrapped
 64-bit arithmetic and spuriously passed, instead of only checking already
 well-formed ranges; this is overflow-safety for already-claimed format
 coverage, not new format/view coverage.
-The generated v109 inventory
+The generated v110 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

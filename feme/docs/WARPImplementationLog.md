@@ -762,6 +762,20 @@ feature level null; bridge 21/artifact 20, WARP KMD and advertised binding
 tier 1 are unchanged. Other BC formats, dimensions and sampling combinations
 remain W2(c) work.
 
+#### Complete BC-format mirrored sampler controls
+
+The same original-DXIL 2D-array mirror fixture and independent compressed
+texel oracle now cover all fourteen BC1-BC7 formats, including sRGB and
+signed variants. The additional 96 owned/reference gates pass for BC2-BC7;
+all 112 BC mirrored gates pass across dynamic and scalar static samplers,
+ordinary execution and ordered/held execution. The mirrored-repeat point
+and mirror-once linear samples retain distinct out-of-range oracles, selected
+live views, null replacement, complete source/output guards and replay.
+Inventory v110 requires the full BC mirror matrix and keeps product feature
+level null. Compiler bridge 21/artifact 20, WARP KMD and advertised binding
+tier 1 remain unchanged. Other dimensions and filter/address combinations
+remain W2(c) work; W2 is not complete.
+
 #### Shared descriptor-backed CBV prerequisite
 
 The shared CPU compiler now lowers finite byte-array-backed CBVs independently
