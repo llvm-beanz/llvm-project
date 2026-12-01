@@ -1121,6 +1121,15 @@ original DXIL `SampleCmpLevelZero` through slot 2047, two comparison
 functions, and texel and border inputs. They preserve descriptors after
 recording, including through heap rebinding, replay, and held execution.
 
+The shared-open refusal test also tried returning `E_INVALIDARG` from
+the 0043 open DDI. The public call still returned device removed with
+driver-internal-error status. The runtime classifies open as a creation
+DDI that permits out-of-memory and device-removal errors, not an
+unsupported-operation or invalid-argument result. Unsupported imports
+must be declined before this DDI, or the backing allocation must be
+opened correctly. The experiment was removed; the owned export and
+reference import controls pass unchanged.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
