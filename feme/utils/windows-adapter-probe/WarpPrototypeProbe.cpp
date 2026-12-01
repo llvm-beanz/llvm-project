@@ -289,29 +289,62 @@ HRESULT exerciseBudgetedResidency(ID3D12Device *Device, IDXGIAdapter1 *Adapter,
       Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)));
   if (FAILED(Result))
     return Result;
-  Result = report(
-      "Enqueue budgeted residency",
-      ResidentDevice->EnqueueMakeResident(D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET,
-                                          1, Objects, Fence.Get(), 1));
-  if (FAILED(Result))
-    return Result;
-  Result = waitFence(Fence.Get(), 1);
-  if (FAILED(Result))
-    return Result;
   ComPtr<IDXGIAdapter3> BudgetAdapter;
   Result = report("Query adapter budget interface",
                   Adapter->QueryInterface(IID_PPV_ARGS(&BudgetAdapter)));
   if (FAILED(Result))
     return Result;
-  DXGI_QUERY_VIDEO_MEMORY_INFO Budget{};
-  Result = report("Query adapter local memory budget",
+  auto QueryBudget = [&](DXGI_QUERY_VIDEO_MEMORY_INFO &Info) {
+    return report("Query adapter local memory budget",
                   BudgetAdapter->QueryVideoMemoryInfo(
-                      0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &Budget));
+                      0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &Info));
+  };
+  DXGI_QUERY_VIDEO_MEMORY_INFO Budget{};
+  Result = QueryBudget(Budget);
   if (FAILED(Result))
     return Result;
-  std::printf("Local memory usage=%llu budget=%llu reservation=%llu\n",
-              Budget.CurrentUsage, Budget.Budget, Budget.CurrentReservation);
-  return Budget.Budget ? S_OK : report("Missing local memory budget", E_FAIL);
+  const UINT64 Original = Budget.CurrentReservation;
+  constexpr UINT64 Step = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  std::printf(
+      "Local memory usage=%llu budget=%llu reservation=%llu available=%llu\n",
+      Budget.CurrentUsage, Budget.Budget, Original,
+      Budget.AvailableForReservation);
+  if (!Budget.Budget || Budget.AvailableForReservation < Original ||
+      Budget.AvailableForReservation - Original < Step)
+    return report("Insufficient local budget for bounded reservation", E_FAIL);
+  auto SetReservation = [&](UINT64 Bytes) {
+    return report("Set local memory reservation",
+                  BudgetAdapter->SetVideoMemoryReservation(
+                      0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, Bytes));
+  };
+  Result = SetReservation(Original + Step);
+  if (FAILED(Result))
+    return Result;
+  Result = [&]() -> HRESULT {
+    HRESULT Status = QueryBudget(Budget);
+    if (FAILED(Status))
+      return Status;
+    if (Budget.CurrentReservation != Original + Step)
+      return report("Local memory reservation did not take effect", E_FAIL);
+    Status = report(
+        "Enqueue budgeted residency",
+        ResidentDevice->EnqueueMakeResident(
+            D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, 1, Objects, Fence.Get(), 1));
+    if (FAILED(Status))
+      return Status;
+    Status = waitFence(Fence.Get(), 1);
+    if (FAILED(Status))
+      return Status;
+    return Fence->GetCompletedValue() == 1
+               ? S_OK
+               : report("Budgeted residency fence value mismatch", E_FAIL);
+  }();
+  HRESULT Restored = SetReservation(Original);
+  if (SUCCEEDED(Restored))
+    Restored = QueryBudget(Budget);
+  if (SUCCEEDED(Restored) && Budget.CurrentReservation != Original)
+    Restored = report("Local memory reservation was not restored", E_FAIL);
+  return FAILED(Result) ? Result : Restored;
 }
 
 HRESULT exerciseBuffer(ID3D12Device *Device,

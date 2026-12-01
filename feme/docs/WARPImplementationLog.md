@@ -912,6 +912,13 @@ binding. The UAV range uses volatile data for ordered GPU writes. Both
 routes verify heap rebinding, null slots, exact image/output/source
 readbacks, replay and held execution.
 
+Inventory v127 extends the owned/reference budgeted residency controls.
+Both verify a bounded 64 KiB increase in DXGI local reservation, exact
+completion of `EnqueueMakeResident` under `DENY_OVERBUDGET`, restoration
+of the initial reservation, and preservation of the evicted upload
+buffer's data and address. The probe does not allocate to exhaustion
+or claim eviction-priority behavior.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

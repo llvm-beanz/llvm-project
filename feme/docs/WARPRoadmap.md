@@ -288,7 +288,9 @@ device removal, as does a 4x MSAA RGBA8 texture with no advertised quality
 levels. Native resource metadata queries use live per-device handles.
 Owned and stock WARP controls exercise high-priority budgeted residency for
 an evicted upload buffer, with an explicit fence, a nonzero DXGI budget,
-and preserved contents and GPU address. They do not force budget exhaustion.
+and preserved contents and GPU address. Both routes observe and restore
+a temporary 64 KiB increase in local DXGI reservation. They do not force
+budget exhaustion.
 Copy-to-direct handoff of overlapping DEFAULT-heap buffers verifies
 aliasing barriers, copy-queue state decay and exact readback on both
 FeMe and stock WARP.
@@ -302,7 +304,7 @@ Finite Root Signature 1.1 tables now cover static descriptors for
 buffer/image SRVs, CBVs, `Texture2D` UAVs and point/border samplers.
 Both routes verify static and static-while-set read-only data alongside
 volatile UAV data and dependent GPU writes.
-The generated v126 inventory
+The generated v127 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
