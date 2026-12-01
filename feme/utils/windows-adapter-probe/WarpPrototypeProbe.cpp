@@ -1195,7 +1195,9 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   ComPtr<ID3D12Heap> Backing;
-  ComPtr<ID3D12Resource> Texture, Upload, Readback, Output;
+  ComPtr<ID3D12Resource> Texture, CopySource, Upload, Readback, Output;
+  const auto SourceState = CopyHandoff ? D3D12_RESOURCE_STATE_COMMON
+                                       : D3D12_RESOURCE_STATE_COPY_DEST;
   if (PlacedArray) {
     Desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
@@ -1208,13 +1210,20 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     if (SUCCEEDED(Result))
       Result = Device->CreatePlacedResource(
           Backing.Get(), Info.SizeInBytes, &Desc,
-          CopyHandoff ? D3D12_RESOURCE_STATE_COMMON
-                      : D3D12_RESOURCE_STATE_COPY_DEST,
-          nullptr, IID_PPV_ARGS(&Texture));
-  } else
+          D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Texture));
+    if (SUCCEEDED(Result))
+      Result =
+          Device->CreatePlacedResource(Backing.Get(), 0, &Desc, SourceState,
+                                       nullptr, IID_PPV_ARGS(&CopySource));
+  } else {
     Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                              D3D12_RESOURCE_STATE_COPY_DEST,
                                              nullptr, IID_PPV_ARGS(&Texture));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                               &Desc, SourceState, nullptr,
+                                               IID_PPV_ARGS(&CopySource));
+  }
   if (FAILED(Result))
     return report("Create planar texture", Result);
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[6]{};
@@ -1464,11 +1473,13 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   if (PlacedArray) {
     D3D12_RESOURCE_BARRIER Alias{};
     Alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
-    Alias.Aliasing.pResourceAfter = Texture.Get();
+    Alias.Aliasing.pResourceAfter = CopySource.Get();
     ProducerList->ResourceBarrier(1, &Alias);
+    Alias.Aliasing.pResourceAfter = Texture.Get();
+    List->ResourceBarrier(1, &Alias);
   }
   D3D12_TEXTURE_COPY_LOCATION Tex{}, Staging{};
-  Tex.pResource = Texture.Get();
+  Tex.pResource = CopySource.Get();
   Tex.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
   Staging.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
   Staging.pResource = Upload.Get();
@@ -1487,7 +1498,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     D3D12_RESOURCE_BARRIER Split{};
     Split.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
-    Split.Transition = {Texture.Get(), Subresources - 1,
+    Split.Transition = {CopySource.Get(), Subresources - 1,
                         D3D12_RESOURCE_STATE_COPY_DEST,
                         D3D12_RESOURCE_STATE_COPY_SOURCE};
     List->ResourceBarrier(1, &Split);
@@ -1508,6 +1519,17 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
     List->ResourceBarrier(1, &Split);
   }
+  // The copy queue decays both source planes to COMMON, so reads can promote.
+  if (!CopyHandoff)
+    for (UINT I = 0; I < Subresources - (PlacedArray ? 1u : 0u); ++I) {
+      D3D12_RESOURCE_BARRIER Barrier{};
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Barrier.Transition = {CopySource.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE};
+      List->ResourceBarrier(1, &Barrier);
+    }
+  List->CopyResource(Texture.Get(), CopySource.Get());
+  Tex.pResource = Texture.Get();
   Staging.pResource = Readback.Get();
   for (UINT I = Subresources; I-- != 0;) {
     Tex.SubresourceIndex = I;
@@ -1516,9 +1538,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Barrier.Transition = {Texture.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
                           D3D12_RESOURCE_STATE_COPY_SOURCE};
-    // The copy queue decays both planes to COMMON, so the read can promote.
-    if (!CopyHandoff && (!PlacedArray || I != Subresources - 1))
-      List->ResourceBarrier(1, &Barrier);
+    List->ResourceBarrier(1, &Barrier);
     List->CopyTextureRegion(&Staging, 0, 0, 0, &Tex, nullptr);
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     Barrier.Transition.StateAfter =
@@ -10413,7 +10433,8 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
                            : OwnedSharedBufferImport        ? 6
-                           : Planar || SharedBuffer         ? 5
+                           : Planar          ? (PlacedPlanar ? 5 : 6)
+                           : SharedBuffer    ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
                            : PlacedBuffers || Footprints       ? 3
@@ -10437,8 +10458,9 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
                          : OwnedSharedBufferImport        ? 7u
-                         : Planar || SharedBuffer         ? 6u
-                         : PlacedResidency                ? 7u
+                         : Planar          ? (PlacedPlanar ? 6u : 7u)
+                         : SharedBuffer    ? 6u
+                         : PlacedResidency ? 7u
                          : ExplicitRemoval ? 3 + RemovalQueueCount
                          : CrossQueuePlacedBuffers || Fences ? 5u
                          : PlacedBuffers || Footprints       ? 4u
@@ -10548,7 +10570,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : CounterDelta            ? 10u
                : Indirect || Predication ? 7u
                : BufferCommands          ? 4u
-               : Planar                  ? (PlacedPlanar ? 15u : 6u)
+               : Planar                  ? (PlacedPlanar ? 21u : 8u)
                : CrossQueuePlacedBuffers ? 4u
                : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
                                                                        : 0u);

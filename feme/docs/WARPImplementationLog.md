@@ -1414,6 +1414,15 @@ they demonstrate the first readback direction only. The separate
 texture-to-buffer method passes 64 assertions on both routes. Neither
 method constitutes independent whole-texture `CopyResource` coverage.
 
+Inventory v162 also admits same-format NV12, P010 and P016 whole-texture
+copies. Plane selection still resolves the individual pitched formats
+and geometry. The existing owned and stock planar gates copy from a
+committed texture or between nonoverlapping placements in one heap,
+then verify payloads, padding and downstream shader views. Placed cases
+retain the boxed chroma replacement and cover a selected-plane split
+barrier or a copy-to-direct fence handoff. Both ARM64 harnesses built and
+all 139 selected planar and texture-copy cases passed.
+
 #### Pending fence release
 
 The owned and stock packaged fence controls now wait on an unsignaled

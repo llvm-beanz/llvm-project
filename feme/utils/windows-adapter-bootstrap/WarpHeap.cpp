@@ -1652,7 +1652,11 @@ HRESULT WarpBufferAccess::wholeCopyGeometry(D3D12DDI_HRESOURCE Destination,
     BufferBytes = Src->Geometry.ByteSize;
     return S_OK;
   }
-  if (!warpTextureCopyFormatsCompatible(S.Format, D.Format))
+  const bool SamePlanarFormat =
+      S.Format == D.Format &&
+      planeStorageFormat(S.Format, 0) != DXGI_FORMAT_UNKNOWN;
+  if (!SamePlanarFormat &&
+      !warpTextureCopyFormatsCompatible(S.Format, D.Format))
     return E_NOTIMPL;
   if (Src->Heap == Dst->Heap) {
     const auto *First = Src->Offset <= Dst->Offset ? Src : Dst;
