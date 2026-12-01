@@ -142105,3 +142105,30 @@ descriptor coverage, residency pressure and priority ordering, and the
 remaining synchronization matrices are not inferred from these probes.
 The installed runner has no runnable ARM64 Direct3D conformance corpus
 for this profile; `check-feme` is not a substitute.
+
+## W2 16-bit planar resources and boxed copies
+
+- v135 (`56d046e026e5`) adds committed P010 and P016 plane storage,
+  copy geometry and UNORM SRVs. Tests round-trip complete stored words,
+  including low-byte bits, with distinct luma/chroma layout and padding.
+- v136 (`4c718f12335e`) verifies six plane/layer subresources for each
+  16-bit format at a nonzero heap offset. Stock WARP reports luma extents
+  for both array chroma SRVs, so the reference route verifies array
+  luma and all plane copies, and FeMe chroma uses the exact scalar oracle.
+- v137 (`aa05b92793dd`) adds boxed chroma staging copies for NV12, P010
+  and P016 arrays. Both routes preserve every neighboring texel and
+  padding; FeMe also verifies the replacement through the array SRV.
+  The final 21-case packaged selection and all four standalone heap
+  tests passed; the generated inventory has no product feature level.
+- v138 (`da81139b35eb`) pairs a split transition on the patched chroma
+  layer across separately submitted lists, an intervening fence and
+  allocator reset. The final package passed all 25 selected resource
+  and synchronization tests. Assertions-enabled `check-feme` passed
+  4,472 tests (15 skipped, 10 unsupported) against the FeMe ICD.
+
+The local ARM64 TAEF runner is installed, but the adjacent Direct3D
+checkout supplies source, not a deployed BindingTests corpus. Its
+documented build needs the Direct3D dependency packages. Keep W2 open
+until the applicable conformance binaries can be run on the FeMe route,
+and until shared import/refusal and the remaining residency, binding
+and synchronization coverage have their own evidence.
