@@ -539,6 +539,14 @@ where it's discussed, and summarized here:
   predicated by an earlier diamond is intersected with the current live or
   side-effect mask. Preserving its old predicate alone would still allow
   accesses by lanes whose enclosing loop has stopped.
+- **Uniform body diamonds may coexist with a resource-dependent exit.** If the
+  cycle has no already-divergent internal branch or control derived from
+  ordinary memory loads, exit prediction can distinguish its sole body
+  exit from ordinary internal diamonds before masking their resource reads
+  changes the exit predicate's uniformity. The selected exit must be
+  resource-derived and pass the existing exit and pre/post-region checks.
+  Already-divergent and ordinary-memory-dependent regions retain their
+  whole-body lowering path.
 - **Serialized integer division and remainder use safe inactive divisors.**
   Predication selects divisor one for inactive live lanes, including
   vector-valued operations. Selecting away an unused result alone is

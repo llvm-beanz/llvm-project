@@ -4026,11 +4026,8 @@ TEST(LinearizeTest, DoesNotUseFreedChildCycleExitBlockAfterOuterLoopFold) {
   )");
   ASSERT_TRUE(M);
 
-  // The bug was an assertion failure (an aborted process) reached from
-  // inside the inner loop's own clean, intentional "unsupported"
-  // diagnostic path, so the regression coverage here is simply that
-  // `run` returns without crashing, having emitted that one diagnostic
-  // (not zero, not a crash) and otherwise valid IR.
+  // This captured shape formerly exercised an abandoned child's erased
+  // exit cache entry. Its resource-dependent exit is now supported.
   bool SawError = false;
   M->getContext().setDiagnosticHandlerCallBack(
       [](const DiagnosticInfo *DI, void *Handle) {
@@ -4040,8 +4037,7 @@ TEST(LinearizeTest, DoesNotUseFreedChildCycleExitBlockAfterOuterLoopFold) {
       &SawError);
 
   run(*M);
-  EXPECT_TRUE(SawError) << "the inner loop's divergent-if body shape "
-                            "should still be diagnosed as unsupported";
+  EXPECT_FALSE(SawError);
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 

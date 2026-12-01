@@ -7898,6 +7898,30 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // regions or changing the shared conditional-block inventory.
       llvm::erase_if(UniformExitCandidates,
                      [&](BasicBlock *BB) { return CI.getCycle(BB) != C; });
+      // Uniform diamonds can coexist with a resource-dependent exit. Account
+      // for that exit before masking their reads makes its predicate divergent.
+      // Ordinary memory can also taint control flow after masking; keep such
+      // regions and already-divergent ones on their existing whole-body path.
+      if (UniformExitCandidates.size() > 1 && DivergentCandidates.empty()) {
+        SmallPtrSet<Value *, 16> MemoryLoads;
+        for (BasicBlock &BB : F)
+          if (CI.contains(C, &BB))
+            for (Instruction &I : BB)
+              if (isa<LoadInst>(I))
+                MemoryLoads.insert(&I);
+        bool MemoryDependentControl = llvm::any_of(F, [&](BasicBlock &BB) {
+          auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
+          if (!Br || !CI.contains(C, &BB))
+            return false;
+          SmallPtrSet<Value *, 8> Visited;
+          return dependsOnTaintedValue(Br->getCondition(), MemoryLoads,
+                                       Visited);
+        });
+        if (!MemoryDependentControl)
+          llvm::erase_if(UniformExitCandidates, [&](BasicBlock *BB) {
+            return !matchExitCheckWithRelay(*BB, ExitBlock, Latch);
+          });
+      }
       if (UniformExitCandidates.size() == 1) {
         SmallPtrSet<Value *, 8> Visited;
         auto *Br =

@@ -1,13 +1,12 @@
-; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %s 2>&1 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize -S %s | FileCheck %s
 
 ; Roadmap L463: a real, captured pre-`feme-cpu-linearize` IR reduction of
 ; `dEQP-VK.graphicsfuzz.cov-loop-condition-divide-by-uniform-always-false`'s
 ; fragment shader (two nested `for` loops: the outer counts to 9, the
 ; inner counts to 10 and `continue`s once a resource-loaded bound is
-; exceeded; the inner loop's own body also has a genuinely divergent
-; `if` guarding a uniform-looking-but-not `fdiv` comparison that makes
-; this milestone's `DiamondFlattener::validate` diagnose the inner loop's
-; own body shape as unsupported and leave it alone). Captured via
+; exceeded; the inner loop's own body also has a resource-dependent
+; `if` guarding an `fdiv` comparison that becomes divergent when its
+; reads are masked). Captured via
 ; `FEME_DUMP_IR_PRELINEARIZE=1` against the real ICD and reproduced
 ; standalone with a plain `feme-opt -passes=feme-cpu-linearize` run,
 ; independent of the full Vulkan CTS/ICD pipeline.
@@ -41,9 +40,12 @@
 ; graceful "not yet supported here" path instead of reading freed memory.
 ; Confirmed to abort (`SIGABRT`, `getTerminator`'s "Block does not have a
 ; terminator set!" assertion) without the fix, and to produce this clean
-; diagnostic instead with it.
+; diagnostic instead with it. Resource-exit prediction now supports the
+; inner loop, so the complete captured shader must linearize successfully.
 
-; CHECK: feme-cpu-linearize: function 'main': loop at '{{.*}}' has an internal branch in {{.*}}
+; CHECK-LABEL: define void @main(
+; CHECK: call i1 @feme.cpu.mask.any(
+; CHECK: call i1 @feme.cpu.mask.any(
 
 declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
 declare float @llvm.copysign.f32(float, float)
