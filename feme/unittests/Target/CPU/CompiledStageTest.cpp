@@ -545,6 +545,76 @@ TEST(CompiledStageTest, PreservesLoopBodyDiamondWhilePeelingExitRelays) {
             ArrayRef<int32_t>({-99, 200, 201, 202, 100, 310, -99}));
 }
 
+TEST(CompiledStageTest, MasksResourceExitBeforeNestedLoop) {
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %iterations = add i32 %tid, 1
+      br label %header
+    header:
+      %i = phi i32 [0, %entry], [%next.i, %latch]
+      %count = phi i32 [0, %entry], [%inner.count, %latch]
+      %continue = icmp slt i32 %i, %iterations
+      br i1 %continue, label %body, label %exit
+    body:
+      %limit = call i32 @feme.cpu.resource.load.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 1, i64 0, i1 true)
+      %below.limit = icmp slt i32 %count, %limit
+      br i1 %below.limit, label %inner, label %exit
+    inner:
+      %j = phi i32 [0, %body], [%next.j, %inner.body]
+      %inner.count = phi i32 [%count, %body], [%incremented, %inner.body]
+      %inner.continue = icmp slt i32 %j, 1
+      br i1 %inner.continue, label %inner.body, label %latch
+    inner.body:
+      %incremented = add i32 %inner.count, 1
+      %next.j = add i32 %j, 1
+      br label %inner
+    latch:
+      %next.i = add i32 %i, 1
+      br label %header
+    exit:
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %count, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  int32_t Limit = 2;
+  FemeDescriptor Heap[2]{};
+  Heap[0].Data = Output + 1;
+  Heap[0].SizeInBytes = 20;
+  Heap[0].Kind = uint32_t(ResourceKind::Raw);
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  Heap[1].Data = &Limit;
+  Heap[1].SizeInBytes = sizeof(Limit);
+  Heap[1].Kind = uint32_t(ResourceKind::Raw);
+  DispatchResources Resources;
+  Resources.ResourceHeap = Heap;
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 1, 2, 2, 2, 2, -99}));
+}
+
 TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,

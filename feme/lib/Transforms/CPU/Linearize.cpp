@@ -7696,6 +7696,28 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       if (matchExitCheckWithRelay(*BB, ExitBlock))
         RealExitCandidates.push_back(BB);
 
+    // A divergent header also masks its first body block's resource reads. Exit
+    // checks can look uniform until that masking runs, just like the
+    // header/latch resource checks above. Resolve them before masking rather
+    // than leaving a newly divergent exit in the uniform pass-through region.
+    // Keep multi-check regions on their existing whole-body lowering path.
+    if (RealExitCandidates.empty() && HeaderDivergent && !LatchDivergent) {
+      SmallVector<BasicBlock *, 2> MaskedExitCandidates;
+      for (BasicBlock *BB : OtherCondBrBlocks) {
+        if (CI.getCycle(BB) != C)
+          continue;
+        auto *Br = cast<CondBrInst>(BB->getTerminator());
+        SmallPtrSet<Value *, 8> Visited;
+        if (dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
+                                                Visited) &&
+            matchExitCheckWithRelay(*BB, ExitBlock, Latch))
+          MaskedExitCandidates.push_back(BB);
+      }
+      if (MaskedExitCandidates.size() == 1 &&
+          MaskedExitCandidates.front() == HeaderExit->StayInLoop)
+        RealExitCandidates.push_back(MaskedExitCandidates.front());
+    }
+
     if (RealExitCandidates.size() > 1) {
       diagnose(F, "loop at '" + Header->getName() +
                       "' has more than one divergent exit check ('" +
