@@ -8857,7 +8857,21 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       if (CycleHasMaskOps)
         break;
     }
-    if (!CycleHasMaskOps && !HasDeferredDivergentCandidates)
+    // An enclosing cycle can execute this child after its own header mask
+    // becomes false. Give even ordinary memory operations an entry mask that
+    // the parent's later post-order visit can narrow.
+    bool NeedsEnclosingMask = false;
+    if (HeaderExit && OtherCondBrBlocks.empty() &&
+        CI.getParentCycle(C).isValid())
+      for (BasicBlock &BB : F)
+        if (CI.contains(C, &BB) && llvm::any_of(BB, [](const Instruction &I) {
+              return I.mayReadOrWriteMemory();
+            })) {
+          NeedsEnclosingMask = true;
+          break;
+        }
+    if (!CycleHasMaskOps && !HasDeferredDivergentCandidates &&
+        !NeedsEnclosingMask)
       return false; // No divergence, no mask ops: a real uniform loop,
                      // left alone.
 
@@ -8914,8 +8928,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // internal `switch`-case dispatch, unlike `DiamondFlattener`, which
     // already handles it today. See `.instructions.md`'s own write-up of
     // that regression for the full trace.
-    bool FoldHeaderExitIntoMask = false;
-    if (OtherCondBrBlocks.empty()) {
+    bool FoldHeaderExitIntoMask = NeedsEnclosingMask;
+    if (!FoldHeaderExitIntoMask && OtherCondBrBlocks.empty()) {
       SmallPtrSet<Value *, 8> Visited;
       FoldHeaderExitIntoMask = dependsOnResourceOrImageLoadInCycle(
           HeaderExit->Cond, C, CI, Visited, /*AlsoCheckAncestorCycles=*/true);
