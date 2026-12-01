@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 138)
+  set(FEME_WARP_PROFILE_VERSION 139)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -1088,21 +1088,26 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_custom_target(warp-runtime-promise-fixture
       DEPENDS "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
     add_dependencies(warp-compiler-harness warp-runtime-promise-fixture)
-    foreach(view_kind IN ITEMS typed structured image image1d image3d comparison finite-image)
+    foreach(view_kind IN ITEMS typed structured image image1d image3d comparison
+                               address-sampling finite-image finite-address-sampling)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
       set(WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE "${runtime_fixture}")
       string(TOUPPER "${view_kind}" view_define)
       if(view_kind STREQUAL "comparison")
-        set(view_define COMPARISON_SAMPLERS)
+        set(view_defines -DCOMPARISON_SAMPLERS=1)
+      elseif(view_kind STREQUAL "address-sampling")
+        set(view_defines -DADDRESS_SAMPLERS=1)
       elseif(view_kind STREQUAL "finite-image")
-        set(view_define FINITE_IMAGE_BUFFERS)
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1)
+      elseif(view_kind STREQUAL "finite-address-sampling")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DADDRESS_SAMPLERS=1)
       else()
-        string(APPEND view_define "_BUFFERS")
+        set(view_defines "-D${view_define}_BUFFERS=1")
       endif()
       add_custom_command(OUTPUT "${runtime_fixture}"
         COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main -DRUNTIME_ARRAYS=1
-          "-D${view_define}=1" -Fo "${runtime_fixture}"
+          ${view_defines} -Fo "${runtime_fixture}"
           "${CMAKE_CURRENT_SOURCE_DIR}/RootSignaturePromises.hlsl"
         DEPENDS RootSignaturePromises.hlsl
         VERBATIM)
@@ -1111,9 +1116,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       add_dependencies(warp-compiler-harness
         warp-${view_kind}-runtime-promise-fixture)
     endforeach()
-    foreach(binding IN ITEMS root table table-alias finite-image unbounded unbounded-typed
+    foreach(binding IN ITEMS root table table-alias finite-image finite-address-sampling unbounded unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
-                             unbounded-comparison)
+                             unbounded-comparison unbounded-address-sampling)
       set(policies legacy default volatile static-execute static)
       set(promise_fixture "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")
       if(binding STREQUAL "table")
@@ -1123,9 +1128,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       elseif(binding STREQUAL "table-alias")
         set(policies legacy all-volatile)
         set(promise_fixture "${WARP_DXIL_TABLE_ALIAS_FIXTURE}")
-      elseif(binding STREQUAL "finite-image")
+      elseif(binding MATCHES "^finite-")
         set(policies static-execute static)
-        set(promise_fixture "${WARP_DXIL_RUNTIME_finite-image_PROMISE_FIXTURE}")
+        set(promise_fixture "${WARP_DXIL_RUNTIME_${binding}_PROMISE_FIXTURE}")
       elseif(binding MATCHES "^unbounded")
         set(policies legacy all-volatile)
         set(promise_fixture "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")

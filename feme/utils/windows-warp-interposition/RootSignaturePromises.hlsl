@@ -57,7 +57,11 @@ RWByteAddressBuffer output : register(u3);
 #ifdef RUNTIME_ARRAYS
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 67);
   uint samplerIndex = NonUniformResourceIndex(id.x == 4 ? 2047 : id.x * 521);
+#ifdef ADDRESS_SAMPLERS
+  float2 uv = float2(id.x & 1 ? 1.375 : -0.375, 0.5);
+#else
   float2 uv = float2(id.x & 1 ? 2.0 : 0.5, 0.5);
+#endif
 #ifdef STRUCTURED_BUFFERS
   uint3 input = inputs[index].Load(element);
   uint3 extra = extraInputs[index][0];

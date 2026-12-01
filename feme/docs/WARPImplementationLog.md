@@ -1030,6 +1030,17 @@ Guarded readback verifies both decisions in replay and held-queue modes;
 the held FeMe case also releases the submitted lists and query heap
 before unblocking the producer.
 
+Inventory v139 adds exact linear wrap/mirror oracles for the original
+DXIL texture and sampler arrays through slot 2047. Negative and
+greater-than-one coordinates give opposite quarter/three-quarter
+weights over a two-texel FP32 image. FeMe and stock WARP pass both
+unbounded root versions and finite static/static-while-set policies
+with heap rebinding, replay and held execution. The public min/max
+filter experiment passed on stock WARP but returned
+`DXGI_ERROR_INVALID_CALL` when creating samplers on FeMe, before its
+sampler DDI validation diagnostic. No reduction admission or broader
+sampling support is claimed.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

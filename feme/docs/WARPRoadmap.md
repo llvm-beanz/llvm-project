@@ -329,7 +329,9 @@ A bounded mixed placed-heap/committed-resource residency cycle passes
 on both routes; pressure and priority-based eviction ordering are unverified.
 Cross-queue pipeline-statistics resolves drive zero and nonzero copy
 predicates on both routes, including guarded replay and held submissions.
-The generated v138 inventory
+Linear wrap and mirror now pass on both routes through unbounded
+Root Signature 1.0/1.1 and finite Root Signature 1.1 static tables.
+The generated v139 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

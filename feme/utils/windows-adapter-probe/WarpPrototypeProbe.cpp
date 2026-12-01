@@ -3526,6 +3526,8 @@ enum class RootPromiseViewKind {
   ImageUAV3D,
   FiniteImageUAV,
   Comparison,
+  AddressSampling,
+  FiniteAddressSampling,
   TableAlias,
 };
 
@@ -3737,13 +3739,19 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
   const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D;
   const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D;
-  const bool FiniteImage = ViewKind == RootPromiseViewKind::FiniteImageUAV;
+  const bool FiniteImage =
+      ViewKind == RootPromiseViewKind::FiniteImageUAV ||
+      ViewKind == RootPromiseViewKind::FiniteAddressSampling;
   const bool ImageUAV = ImageUAV1D || ImageUAV3D || FiniteImage ||
                         ViewKind == RootPromiseViewKind::ImageUAV;
   const bool AllClasses = Unbounded || FiniteImage;
   const bool StaticImage =
       FiniteImage && (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
   const bool Comparison = ViewKind == RootPromiseViewKind::Comparison;
+  const bool AddressSampling =
+      ViewKind == RootPromiseViewKind::AddressSampling ||
+      ViewKind == RootPromiseViewKind::FiniteAddressSampling;
+  const UINT SampledWidth = AddressSampling ? 2 : 1;
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured;
   const bool Raw = ViewKind != RootPromiseViewKind::Typed && !Structured;
@@ -3961,6 +3969,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       float Texel = Comparison ? (Iteration & 1 ? 0.75f : 0.25f)
                                : static_cast<float>(11 + Iteration * 10);
       std::memcpy(&Source[ImageOffset / sizeof(UINT)], &Texel, sizeof(Texel));
+      if (SampledWidth == 2) {
+        float SecondTexel = Texel + 16;
+        std::memcpy(&Source[ImageOffset / sizeof(UINT) + 1], &SecondTexel,
+                    sizeof(SecondTexel));
+      }
     }
     if (ImageUAV)
       for (UINT Mip = 0; Mip < 2; ++Mip)
@@ -4011,7 +4024,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   if (AllClasses) {
     D3D12_RESOURCE_DESC ImageDesc{};
     ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    ImageDesc.Width = ImageDesc.Height = 1;
+    ImageDesc.Width = SampledWidth;
+    ImageDesc.Height = 1;
     ImageDesc.DepthOrArraySize = ImageDesc.MipLevels = 1;
     ImageDesc.Format = DXGI_FORMAT_R32_FLOAT;
     ImageDesc.SampleDesc.Count = 1;
@@ -4041,9 +4055,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       bool ComparisonFilter = Comparison && I < 2;
       Sampler.Filter = ComparisonFilter
                            ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
-                           : D3D12_FILTER_MIN_MAG_MIP_POINT;
+                       : AddressSampling ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
+                                         : D3D12_FILTER_MIN_MAG_MIP_POINT;
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
           D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+      if (AddressSampling)
+        Sampler.AddressU = I ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR
+                             : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
       Sampler.MaxAnisotropy = 1;
       Sampler.ComparisonFunc = !ComparisonFilter ? D3D12_COMPARISON_FUNC_NEVER
                                : I               ? D3D12_COMPARISON_FUNC_GREATER
@@ -4238,7 +4256,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     Input.pResource = Upload.Get();
     Input.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     Input.PlacedFootprint = {ImageOffset,
-                             {DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 256}};
+                             {DXGI_FORMAT_R32_FLOAT, SampledWidth, 1, 1, 256}};
     List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
     Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -4541,6 +4559,11 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             if (Comparison) {
               float Value = I & 1 ? (SamplerSecond ? 0.625f : 0.875f) : Texel;
               Sample = SamplerSecond ? 0.5f > Value : 0.5f < Value;
+            } else if (AddressSampling) {
+              // The addressed coordinate is 3/8 or 5/8; the second texel
+              // contributes one or three quarters of its 16-unit delta.
+              Sample = static_cast<UINT>(Texel) +
+                       (SamplerSecond == bool(I & 1) ? 12 : 4);
             } else {
               Sample =
                   I & 1 ? (SamplerSecond ? 47 : 31) : static_cast<UINT>(Texel);
@@ -8055,7 +8078,9 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-image") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image1d") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image3d") == 0 ||
-       std::wcscmp(Argv[3], L"unbounded-comparison") == 0)) {
+       std::wcscmp(Argv[3], L"unbounded-comparison") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0 ||
+       std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
                           ? RootPromiseViewKind::Typed
@@ -8071,11 +8096,17 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::FiniteImageUAV
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
+                      : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0
+                          ? RootPromiseViewKind::AddressSampling
+                      : std::wcscmp(Argv[3], L"finite-address-sampling") == 0
+                          ? RootPromiseViewKind::FiniteAddressSampling
                       : std::wcscmp(Argv[3], L"table-alias") == 0
                           ? RootPromiseViewKind::TableAlias
                           : RootPromiseViewKind::Raw;
-    TablePromises = UnboundedPromises ||
-                    PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
+    bool FiniteImage =
+        PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
+        PromiseViewKind == RootPromiseViewKind::FiniteAddressSampling;
+    TablePromises = UnboundedPromises || FiniteImage ||
                     PromiseViewKind == RootPromiseViewKind::TableAlias ||
                     std::wcscmp(Argv[3], L"table") == 0;
     struct PromiseOption {
@@ -8104,7 +8135,7 @@ int wmain(int Argc, wchar_t **Argv) {
            (UnboundedPromises &&
             std::wcsstr(Argv[1], L"reference") == nullptr)) &&
           (TablePromises || !(Option.Flags & ~14u)) &&
-          (PromiseViewKind != RootPromiseViewKind::FiniteImageUAV ||
+          (!FiniteImage ||
            Option.Flags ==
                D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE ||
            Option.Flags == D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC) &&
@@ -8119,13 +8150,15 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
-  bool ImageUAVPromises =
-      PromiseViewKind == RootPromiseViewKind::ImageUAV ||
-      PromiseViewKind == RootPromiseViewKind::ImageUAV1D ||
-      PromiseViewKind == RootPromiseViewKind::ImageUAV3D ||
-      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV;
+  bool FiniteImagePromises =
+      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV ||
+      PromiseViewKind == RootPromiseViewKind::FiniteAddressSampling;
+  bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV ||
+                          PromiseViewKind == RootPromiseViewKind::ImageUAV1D ||
+                          PromiseViewKind == RootPromiseViewKind::ImageUAV3D ||
+                          FiniteImagePromises;
   bool StaticImagePromises =
-      PromiseViewKind == RootPromiseViewKind::FiniteImageUAV &&
+      FiniteImagePromises &&
       (PromiseFlags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
   bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
   bool ReferenceRootPromises =
