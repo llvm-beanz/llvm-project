@@ -881,6 +881,12 @@ evict a committed upload buffer, request high priority and enqueue it with
 nonzero and every logical buffer byte and its GPU address match the original.
 This tests the in-budget path, not over-budget refusal, eviction ordering
 under pressure or reservations.
+Inventory v123 adds the copy-to-direct placed-buffer handoff. A copy queue
+activates and fills two DEFAULT-heap placements from distinct upload
+patterns. The direct queue waits on the producer fence without a CPU
+wait, switches the overlapping alias, and reads both patterns. Both
+owned and stock WARP pass, with four native copies and balanced owned
+allocations. The same-queue mapped-upload controls also remain passing.
 
 #### Public unbounded binding admission
 

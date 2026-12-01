@@ -603,8 +603,12 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
                 Device->GetDeviceRemovedReason());
 }
 
-HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
+HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue) {
   constexpr UINT64 Bytes = 4097;
+  constexpr unsigned char AliasByte = 0x42;
+  auto Pattern = [](UINT Bank, UINT64 Index) -> unsigned char {
+    return static_cast<unsigned char>(Index * (Bank ? 5 : 3) + (Bank ? 11 : 7));
+  };
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
   Desc.Width = Bytes;
@@ -619,7 +623,8 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
   D3D12_HEAP_DESC HeapDesc{};
   HeapDesc.SizeInBytes = 3 * Info.SizeInBytes;
   HeapDesc.Alignment = Info.Alignment;
-  HeapDesc.Properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+  HeapDesc.Properties.Type =
+      CrossQueue ? D3D12_HEAP_TYPE_DEFAULT : D3D12_HEAP_TYPE_UPLOAD;
   HeapDesc.Properties.CreationNodeMask = 1;
   HeapDesc.Properties.VisibleNodeMask = 1;
   HeapDesc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
@@ -630,11 +635,12 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
     return Result;
   ComPtr<ID3D12Resource> Buffers[3];
   for (UINT I = 0; I < 3; ++I) {
-    Result = report(
-        "CreatePlacedResource",
-        Device->CreatePlacedResource(Heap.Get(), I == 1 ? Info.SizeInBytes : 0,
-                                     &Desc, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                     nullptr, IID_PPV_ARGS(&Buffers[I])));
+    Result = report("CreatePlacedResource",
+                    Device->CreatePlacedResource(
+                        Heap.Get(), I == 1 ? Info.SizeInBytes : 0, &Desc,
+                        CrossQueue ? D3D12_RESOURCE_STATE_COMMON
+                                   : D3D12_RESOURCE_STATE_GENERIC_READ,
+                        nullptr, IID_PPV_ARGS(&Buffers[I])));
     if (FAILED(Result))
       return Result;
   }
@@ -644,31 +650,32 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
       Buffers[2]->GetGPUVirtualAddress() != Buffers[0]->GetGPUVirtualAddress())
     return report("Placed buffer GPUVA mismatch", E_FAIL);
   D3D12_RANGE NoRead{0, 0}, Written{0, static_cast<SIZE_T>(Bytes)};
-  for (UINT I = 0; I < 2; ++I) {
-    void *Data = nullptr;
-    Result = report("Map placed buffer", Buffers[I]->Map(0, &NoRead, &Data));
+  if (!CrossQueue) {
+    for (UINT I = 0; I < 2; ++I) {
+      void *Data = nullptr;
+      Result = report("Map placed buffer", Buffers[I]->Map(0, &NoRead, &Data));
+      if (FAILED(Result))
+        return Result;
+      if (!Data) {
+        Buffers[I]->Unmap(0, &NoRead);
+        return report("Missing placed buffer mapping", E_FAIL);
+      }
+      for (UINT64 J = 0; J < Bytes; ++J)
+        static_cast<unsigned char *>(Data)[J] = Pattern(I, J);
+      Buffers[I]->Unmap(0, &Written);
+    }
+    void *Alias = nullptr;
+    Result = report("Map overlapping placement",
+                    Buffers[2]->Map(0, &NoRead, &Alias));
     if (FAILED(Result))
       return Result;
-    if (!Data) {
-      Buffers[I]->Unmap(0, &NoRead);
-      return report("Missing placed buffer mapping", E_FAIL);
+    if (!Alias) {
+      Buffers[2]->Unmap(0, &NoRead);
+      return report("Missing alias mapping", E_FAIL);
     }
-    for (UINT64 J = 0; J < Bytes; ++J)
-      static_cast<unsigned char *>(Data)[J] =
-          static_cast<unsigned char>(J * (I ? 5 : 3) + (I ? 11 : 7));
-    Buffers[I]->Unmap(0, &Written);
+    static_cast<unsigned char *>(Alias)[0] = AliasByte;
+    Buffers[2]->Unmap(0, &Written);
   }
-  void *Alias = nullptr;
-  Result =
-      report("Map overlapping placement", Buffers[2]->Map(0, &NoRead, &Alias));
-  if (FAILED(Result))
-    return Result;
-  if (!Alias) {
-    Buffers[2]->Unmap(0, &NoRead);
-    return report("Missing alias mapping", E_FAIL);
-  }
-  static_cast<unsigned char *>(Alias)[0] = 0x42;
-  Buffers[2]->Unmap(0, &Written);
   D3D12_HEAP_PROPERTIES ReadbackHeap{};
   ReadbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
   ReadbackHeap.CreationNodeMask = 1;
@@ -712,9 +719,74 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
   Result = List->Close();
   if (FAILED(Result))
     return report("Close placed-buffer copy list", Result);
+  ComPtr<ID3D12Resource> Upload;
+  ComPtr<ID3D12CommandQueue> Producer;
+  ComPtr<ID3D12CommandAllocator> ProducerAllocator;
+  ComPtr<ID3D12GraphicsCommandList> ProducerList;
+  if (CrossQueue) {
+    D3D12_HEAP_PROPERTIES UploadHeap = ReadbackHeap;
+    UploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    Result = report("Create cross-queue alias source",
+                    Device->CreateCommittedResource(
+                        &UploadHeap, D3D12_HEAP_FLAG_NONE, &Desc,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                        IID_PPV_ARGS(&Upload)));
+    if (FAILED(Result))
+      return Result;
+    void *Source = nullptr;
+    Result = report("Map cross-queue alias source",
+                    Upload->Map(0, &NoRead, &Source));
+    if (FAILED(Result))
+      return Result;
+    if (!Source) {
+      Upload->Unmap(0, &NoRead);
+      return report("Missing cross-queue alias source", E_FAIL);
+    }
+    auto *Data = static_cast<unsigned char *>(Source);
+    for (UINT I = 0; I < 2; ++I)
+      for (UINT64 J = 0; J < Bytes; ++J)
+        Data[I * Bytes + J] = Pattern(I, J);
+    Data[0] = AliasByte;
+    D3D12_RANGE AllBytes{0, 2 * Bytes};
+    Upload->Unmap(0, &AllBytes);
+    QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Producer));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                              IID_PPV_ARGS(&ProducerAllocator));
+    if (SUCCEEDED(Result))
+      Result =
+          Device->CreateCommandList(0, QueueDesc.Type, ProducerAllocator.Get(),
+                                    nullptr, IID_PPV_ARGS(&ProducerList));
+    if (FAILED(Result))
+      return report("Create cross-queue producer objects", Result);
+    D3D12_RESOURCE_BARRIER Activate[2]{};
+    for (UINT I = 0; I < 2; ++I) {
+      Activate[I].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+      Activate[I].Aliasing.pResourceAfter = Buffers[I + 1].Get();
+    }
+    ProducerList->ResourceBarrier(2, Activate);
+    ProducerList->CopyBufferRegion(Buffers[2].Get(), 0, Upload.Get(), 0, Bytes);
+    ProducerList->CopyBufferRegion(Buffers[1].Get(), 0, Upload.Get(), Bytes,
+                                   Bytes);
+    Result = report("Close cross-queue producer list", ProducerList->Close());
+    if (FAILED(Result))
+      return Result;
+    ID3D12CommandList *Commands[] = {ProducerList.Get()};
+    Producer->ExecuteCommandLists(1, Commands);
+    Result =
+        report("Signal producer handoff", Producer->Signal(Fence.Get(), 1));
+    if (FAILED(Result))
+      return Result;
+    Result = report("Wait for producer handoff", Queue->Wait(Fence.Get(), 1));
+    if (FAILED(Result)) {
+      waitFence(Fence.Get(), 1);
+      return Result;
+    }
+  }
   ID3D12CommandList *Lists[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Lists);
-  Result = waitQueue(Queue.Get(), Fence.Get(), 1);
+  Result = waitQueue(Queue.Get(), Fence.Get(), CrossQueue ? 2 : 1);
   if (FAILED(Result))
     return Result;
   Buffers[2].Reset();
@@ -727,9 +799,8 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
   if (Data)
     for (UINT64 J = 0; J < Bytes; ++J) {
       auto *Values = static_cast<const unsigned char *>(Data);
-      Valid &=
-          Values[J] == (J ? static_cast<unsigned char>(J * 3 + 7) : 0x42) &&
-          Values[Bytes + J] == static_cast<unsigned char>(J * 5 + 11);
+      Valid &= Values[J] == (J ? Pattern(0, J) : AliasByte) &&
+               Values[Bytes + J] == Pattern(1, J);
     }
   Readback->Unmap(0, &NoRead);
   if (!Valid)
@@ -7247,10 +7318,17 @@ int wmain(int Argc, wchar_t **Argv) {
   ReferencePredication |= ReferenceIndirectPredication;
   OrderedPredication |= OrderedIndirectPredication;
   DXILPredication |= DXILIndirectPredication;
+  bool ReferenceCrossQueuePlacedBuffers =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-cross-queue-placed-buffers") == 0;
+  bool CrossQueuePlacedBuffers =
+      ReferenceCrossQueuePlacedBuffers ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--cross-queue-placed-buffers") == 0);
   bool ReferencePlacedBuffers =
-      Argc == 2 && std::wcscmp(Argv[1], L"--reference-placed-buffers") == 0;
+      ReferenceCrossQueuePlacedBuffers ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reference-placed-buffers") == 0);
   bool PlacedBuffers =
-      ReferencePlacedBuffers ||
+      ReferencePlacedBuffers || CrossQueuePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-buffers") == 0);
   bool ReservedResource =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
@@ -8062,6 +8140,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--reject-reserved-buffer|"
         "--reject-msaa-texture|"
         "--[reference-]budgeted-residency|"
+        "--[reference-][cross-queue-]placed-buffers|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -8259,7 +8338,7 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseBuffer(Device.Get(),
                             BudgetedResidency ? Adapter.Get() : nullptr);
   if (SUCCEEDED(Result) && PlacedBuffers)
-    Result = exercisePlacedBuffers(Device.Get());
+    Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers);
   if (SUCCEEDED(Result) && ReservedResource)
     Result = exerciseReservedBufferRejection(Device.Get());
   if (SUCCEEDED(Result) && RejectMSAA)
@@ -8507,6 +8586,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CounterDelta                   ? 9
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
+                           : CrossQueuePlacedBuffers        ? 4
                            : PlacedBuffers || Footprints    ? 3
                                                             : 1;
       ValidOwned &= Data.Created == ExpectedHeaps &&
@@ -8527,6 +8607,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CounterDelta                   ? 10u
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
+                         : CrossQueuePlacedBuffers        ? 5u
                          : PlacedBuffers || Footprints    ? 4u
                                                           : 2u) &&
                     Data.EvictCallbacks == 1 && Data.HasRuntimePagingQueue;
@@ -8619,6 +8700,7 @@ int wmain(int Argc, wchar_t **Argv) {
                      : CounterDelta       ? 10u
                      : Indirect || Predication     ? 7u
                      : BufferCommands              ? 4u
+                     : CrossQueuePlacedBuffers     ? 4u
                      : PlacedBuffers || Footprints ? 2u
                                                    : 0u);
     }

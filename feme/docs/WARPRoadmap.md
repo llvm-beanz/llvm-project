@@ -289,7 +289,10 @@ levels. Native resource metadata queries use live per-device handles.
 Owned and stock WARP controls exercise high-priority budgeted residency for
 an evicted upload buffer, with an explicit fence, a nonzero DXGI budget,
 and preserved contents and GPU address. They do not force budget exhaustion.
-The generated v122 inventory
+Copy-to-direct handoff of overlapping DEFAULT-heap buffers verifies
+aliasing barriers, copy-queue state decay and exact readback on both
+FeMe and stock WARP.
+The generated v123 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
