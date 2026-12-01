@@ -144959,3 +144959,98 @@ shader capture or the retained uniform-child entry-mask lifetime probe, not
 broaden the collector or suppress feature/conformance failures. General CFG
 handling, genuine multiphase scheduling and watchdog/device-loss support remain
 open.
+
+# CTS gated child bypass values and return dispatch
+
+Continued from the verified 188-pass original-problem baseline.
+graphicsfuzz.function-with-float-comparison now passes on FeMe. Its actual
+fragment IR has a resource-derived entry gate in the parent header, an
+already-divergent child header, and parent-merge values and return flags
+that cannot be reconstructed by merely forcing the original normal exit.
+The old gated-child recognition rejected this shape; relaxing the parent's
+region collector would not preserve bypass semantics.
+
+Commit 9b873d92725f extends the bounded normalization rather than the general
+collector. It accepts divergent child headers and parent-header/resource
+gates, retains the existing purity and ownership checks, and explicitly
+selects original bypass values at the child exit. Gate and bypass-value
+dominance are checked before mutation.
+
+Parent live-outs require additional care. A completed lane's newly selected
+value must not be overwritten during later inactive parent iterations.
+Recognition requires an in-loop-only parent-header carry, with the merge
+feeding every parent backedge and the child's normal zero-trip path
+reproducing that carry. Unrelated parent live-outs remain unsupported.
+An intermediate native fixture exposed this requirement; the final guard
+rejects that unsupported shape instead of silently accepting it. The
+supported carry pattern is exercised by native post-loop output checks.
+General parent body-value live-out capture is recorded as CTS-CFG-LiveOuts,
+not claimed implemented.
+
+The transform regression now covers nine variants: gate/header polarities,
+unequal bypass flags, an effectful header, a divergent child bound, a
+resource-derived parent-header gate, and an unsafe parent live-out.
+Diagnostic text is retained in failed assertions. The native split-file
+regression runs the direct linearization/SIMD/wave/wrapper pipeline at
+widths four and eight, with seven real lanes, all-enter/all-skip/mixed gates,
+normal and early exits, parent iteration outputs, post-loop live-outs,
+complete output guards, and gate/body resource-read counts. It passes
+216 output/guard checks plus 24 read-count checks.
+
+Restoring the old header/gate restrictions rejects the actual captured
+shader and the native regression, and fails the divergent-header unit
+variant. Independently removing bypass selection is detected at runtime:
+skipped lanes perform 28 gate reads rather than the required seven.
+Both fault injections were removed before final validation.
+
+Two hand-authored full-Prepare fragment alternatives were not retained.
+One re-structurized fixture timed out; another retained an unsupported
+divergent branch at SIMDization. Their behavior is not claimed fixed by
+this change. The final executable regression deliberately starts at the
+normalized IR phase, while real CTS validates the complete shader pipeline.
+The intermediate post-optimization trace remains in
+float-comparison-runtime-trace.log.
+
+Final cached, assertions-enabled, PCH-free check-feme passes 4497 tests
+with 29 Unsupported. The final rebuilt ICD independently passes both
+function-with-float-comparison and array-idx-multiplied-by-for-loop-idx.
+The scoped 227 original problems complete with 189 Pass and 38 Fail.
+Exact comparison against array-entry-original-final finds only the new
+float-comparison Fail-to-Pass transition: no previous pass regresses.
+
+The complete 769-case broader selection reports 732 Pass, 35 Fail and
+two NotSupported. All 757 GraphicsFuzz cases account for 722 Pass and
+35 Fail; the same single transition is its only difference from the
+previous broader baseline. All 72 additional loop controls pass unchanged.
+Every Vulkan run verified FeMe in its own launching shell and used
+single-case initial/recovery batches. All 1144 validation QPA headers
+verify vendor 0x10000 and FeMe CPU Vulkan Device: 265 original, 804 broader,
+72 loop controls, one initial focused and two final focused headers.
+Builds and heavy unit testing were kept separate from Vulkan execution.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/
+include float-comparison-original-final/report.txt,
+float-comparison-broader-final/report.txt,
+float-comparison-loop-controls/report.txt,
+float-comparison-final-probe/report.txt,
+float-comparison-comparison-verification.log and
+float-comparison-check-feme.log. Session files retain actual shader
+pre/post IR, float-comparison-old-restrictions.log and
+float-comparison-no-bypass-selects.log. Design, report and roadmap describe
+the bounded support and its remaining restrictions. Unrelated user files
+and adjacent CTS changes were preserved. Nothing pushed.
+
+The original accounting is 189 Pass, 38 Fail, four previously measured
+large-compute runner timeouts and one separately tracked intentional
+device-loss timeout, totaling 232. Neither timeout group was relaunched
+or claimed repaired. The 38 failures comprise 34 GraphicsFuzz cases,
+one multiphase tessellation-control barrier, two mandatory-feature/
+conformance checks and one experimental fence-timeout case.
+No feature or conformance advertisement was changed to suppress failures.
+
+Next work should capture an actual remaining GraphicsFuzz diagnostic or
+use the retained uniform-child entry-mask probe, preserving existing
+normal-exit/early-return ownership and proving mixed-lane runtime behavior.
+General CFG/discard support, broader live-out capture, genuine multiphase
+tessellation scheduling, missing mandatory features, external conformance
+certification and a real watchdog/device-loss policy remain open.
