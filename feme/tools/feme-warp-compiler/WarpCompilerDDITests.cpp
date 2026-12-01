@@ -1405,8 +1405,21 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   if (Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK ||
       Owner.LiveFences != 1)
     return false;
+  if (Core.pfnCreateFence(Device, Fence, &FenceArgs) != E_INVALIDARG ||
+      Core.pfnCreateFence(OtherDevice, Fence, &FenceArgs) != E_INVALIDARG ||
+      Owner.LiveFences != 1 || Other.LiveFences)
+    return false;
+  LastError = S_OK;
   Core.pfnDestroyFence(OtherDevice, Fence);
   if (LastError != E_INVALIDARG || Owner.LiveFences != 1)
+    return false;
+  LastError = S_OK;
+  Core.pfnDestroyFence(Device, Fence);
+  if (FAILED(LastError) || Owner.LiveFences)
+    return false;
+  Core.pfnDestroyFence(Device, Fence);
+  if (LastError != E_INVALIDARG || Owner.LiveFences ||
+      Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK)
     return false;
   Core.pfnDestroyFence(Device, Fence);
   FenceDesc.FenceValue.BaseAddress = 1;

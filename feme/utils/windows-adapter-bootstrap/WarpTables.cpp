@@ -1854,7 +1854,10 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
 struct FenceObject {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_FENCE Placement;
+  FenceObject *Next;
 };
+
+FenceObject *Fences = nullptr;
 
 HRESULT validateFence(const D3D12DDIARG_CREATE_FENCE *Args) {
   if (!Args || Args->FenceCount != 1 || !Args->Fences)
@@ -1886,20 +1889,27 @@ HRESULT APIENTRY createFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Fence,
   HRESULT Result = validateFence(Args);
   if (FAILED(Result))
     return Result;
+  CommandObjectAccess Access;
+  if (*findCommandObject(Fences, Fence.pDrvPrivate))
+    return E_INVALIDARG;
   // The runtime owns the monitored synchronization object and its kernel
   // Signal/Wait operations; this object retains only the UMD placements.
-  new (Fence.pDrvPrivate) FenceObject{Owner, Args->Fences[0]};
+  Fences = new (Fence.pDrvPrivate) FenceObject{Owner, Args->Fences[0], Fences};
   ++Owner->LiveFences;
   return S_OK;
 }
 
 void APIENTRY destroyFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Fence) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  auto *State = static_cast<FenceObject *>(Fence.pDrvPrivate);
+  CommandObjectAccess Access;
+  auto **Entry = findCommandObject(Fences, Fence.pDrvPrivate);
+  auto *State = *Entry;
   if (!Owner || !State || State->Owner != Owner) {
+    Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
+  *Entry = State->Next;
   State->~FenceObject();
   --Owner->LiveFences;
 }
