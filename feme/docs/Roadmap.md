@@ -2,14 +2,14 @@
 
 ## Remaining work from the run-aoxjq2lj CTS repair
 
-The targeted repair makes 167 of the 232 reported problem cases pass, including
+The targeted repair makes 173 of the 232 reported problem cases pass, including
 all 17 previously unrun crashes. See [VulkanCTSReport.md](VulkanCTSReport.md)
 for verified results, auxiliary CTS corrections and artifacts. The following
 work remains; the general control-flow/barrier milestones are not complete.
 
 | Item | Required work | Priority |
 | --- | --- | --- |
-| CTS-CFG | Extend and verify nested/divergent loop, reconvergence and discard handling (45 original GraphicsFuzz failures plus one pre-existing timeout outside the repair list remain; uniform non-reconverging CFGs, resource-bound pure/dual-exit child loops and original nonlinear compute barriers are supported) | P1 |
+| CTS-CFG | Extend and verify nested/divergent loop, reconvergence and discard handling (39 original GraphicsFuzz failures plus one pre-existing timeout outside the repair list remain; uniform non-reconverging CFGs, resource-bound pure/dual-exit child loops, masked-memory maze diamonds, safe inactive integer division and original nonlinear compute barriers are supported) | P1 |
 | CTS-Barriers | Implement genuine multiphase tessellation-control barriers (one core failure remains); specialized branch-arm spilling and dynamic continuation storage also remain open, while original multi-wave compute barrier and line-continuity helper failures now pass | P1 |
 | CTS-DeviceLoss | Support intentional infinite shaders in linearization and implement a tested device-loss/watchdog policy without leaving execution or destruction hung (16 experimental shader-timeout failures and one bounded device-loss timeout remain) | P1 |
 | CTS-Features | Implement the missing mandatory features before advertising completeness; retain the truthful nonconformance version until certification | P1 |

@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **167 cases pass**:
-95 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **173 cases pass**:
+101 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -139,6 +139,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Nonlinear multi-wave compute barrier continuations | 4 |
 | Uniform non-reconverging branches and non-returning loops | 5 |
 | Resource-derived exits in pure and dual-exit child loops | 2 |
+| Mask-dependent maze relay diamonds and safe inactive integer division | 6 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -256,6 +257,29 @@ alias has separate transform coverage: predicting the same exit twice
 introduced a `cov-nested-loops-sample-opposite-corners` regression during
 development; preserving its single owner restores that case to Pass.
 
+The maze shaders exposed two coupled issues. Loop masking makes a formerly
+uniform memory-derived relay condition divergent. The final cleanup now
+revisits bounded, reconverging in-cycle diamonds containing only ordinary
+masked memory, predicatable integer division/remainder and safely
+speculatable instructions. Existing memory predicates are intersected,
+not replaced; loop-control edges, invocation-mask changes, opaque effects
+and other memory accesses remain excluded. A branch-specific reduction
+provides a fail-before transform regression and a negative opaque-call case.
+
+Removing the surviving branch alone exposed execution timeouts. A native
+scalar comparison of the actual pre/post-linearization IR first diverged
+when the neighbor count became zero: an untaken arm's serialized signed
+remainder introduced undefined behavior. Integer division/remainder now
+select divisor one for inactive live lanes before execution, preserving
+active operands. Regressions cover all four integer operations, scalar
+and vector types, zero divisors and signed-overflow pairs in inactive
+lanes, seven invocations in widths four/eight, and guarded inputs/outputs.
+The six newly passing original cases are `graphicsfuzz.spv-access-chains`,
+`graphicsfuzz.spv-copy-object`, `graphicsfuzz.spv-dead-break-and-unroll`,
+`graphicsfuzz.spv-stable-maze-O-dead-code`,
+`graphicsfuzz.spv-stable-maze-O-memory-accesses`, and
+`graphicsfuzz.spv-stable-maze-flatten-copy-composite`.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -265,11 +289,11 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 64 Fail and one bounded timeout.**
+**Remaining original problem cases: 58 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 45 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 39 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 16 | GLSL now compiles; linearization rejects loops without a recognized uniform exit; a real watchdog/device-loss policy is still needed |
@@ -278,8 +302,8 @@ and `475a9e91e` (postmortem sources).
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-167 Pass, 64 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all 28 new passes were originally failing cases,
+173 Pass, 58 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all 34 new passes were originally failing cases,
 and none of that baseline's passing cases regressed. The preceding two loop repairs
 add six passes without regressing any of the preceding 148 passes. The
 single-wave barrier repair adds two without regressing the preceding 154.
@@ -287,11 +311,12 @@ The continuation fallback adds four without regressing the preceding 156.
 Uniform non-reconverging CFG support adds five without regressing the
 preceding 160.
 The child-loop exit repairs add two without regressing the preceding 165.
+The maze repairs add six without regressing the preceding 167.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,486 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,489 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -381,6 +406,21 @@ pre-linearization and pre-SIMD inputs; `child-exit-regression-capture/`
 records all three affected controls passing after the header/body alias
 guard. The intermediate unguarded broader report includes the introduced
 texture-loop regression and is not the final result.
+
+The maze follow-up records 173 Pass / 58 Fail in
+`maze-original-final/report.txt`, and 727 Pass / 40 Fail /
+2 NotSupported in `maze-broader-final/report.txt`. The latter includes all
+757 GraphicsFuzz cases (717 Pass / 40 Fail) and the unchanged mesh/task
+controls (10 Pass / 2 NotSupported). Both comparisons against the guarded
+child-loop baseline contain exactly six Fail-to-Pass changes and no
+regressions. All 289 original-problem and 809 broader-run QPA headers,
+including verification attempts, confirm FeMe.
+`check-feme-maze-masked-memory.log` records 4,489 Pass / 29 Unsupported.
+`inactive-divisor-old-regression.log` and
+`late-loop-memory-old-regression.log` retain the fail-before tests;
+`maze-divguard-after/report.txt` retains the focused actual-shader rerun.
+The earlier `maze-masked-memory-after/` experiment was stopped after
+execution timeouts and is not a successful or complete result.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
