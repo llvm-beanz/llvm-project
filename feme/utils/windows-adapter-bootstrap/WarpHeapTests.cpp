@@ -822,11 +822,20 @@ bool residency() {
                     reinterpret_cast<ULONG_PTR>(Data),
             "synchronous residency retains contents and VA");
   F.Errors.ResidentResult = E_PENDING;
-  Resident.Flags.Value = 1;
+  Resident.Flags.CantTrimFurther = 1;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == E_PENDING &&
                      Resident.WaitMask == 1 && Fence == 77 &&
                      F.Errors.ResidentFlags == 1,
                  "pending KMD residency preserves flags and paging fence");
+  Resident.Flags.CantTrimFurther = 0;
+  F.Errors.ResidentResult = E_OUTOFMEMORY;
+  Fence = 99;
+  Resident.WaitMask = 8;
+  Valid &= check(
+      F.Table.pfnMakeResident(F.Device, &Resident) == E_OUTOFMEMORY &&
+          F.Errors.ResidentFlags == 0 && Fence == 99 &&
+          Resident.WaitMask == 8 && F.State.QueueRemovalResult.load() == S_OK,
+      "KMD budget denial publishes no fence and does not remove the device");
   F.Errors.ResidentResult = E_ACCESSDENIED;
   Fence = 99;
   Resident.WaitMask = 8;
@@ -838,7 +847,7 @@ bool residency() {
   Valid &= check(F.Table.pfnEvict(F.Device, &Evict) == E_NOTIMPL &&
                      F.Table.pfnMakeResident(F.Device, &Resident) == E_NOTIMPL,
                  "reject nonheap residency objects");
-  Valid &= check(F.Errors.ValidCallbacks && F.Errors.ResidentCalls == 3 &&
+  Valid &= check(F.Errors.ValidCallbacks && F.Errors.ResidentCalls == 4 &&
                      F.Errors.EvictCalls == 1,
                  "only validated heap handles reach KMD paging callbacks");
   Fixture Foreign;
@@ -851,7 +860,7 @@ bool residency() {
     Valid &= check(
         F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
             F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG && Fence == 99 &&
-            Resident.WaitMask == 8 && F.Errors.ResidentCalls == 3 &&
+            Resident.WaitMask == 8 && F.Errors.ResidentCalls == 4 &&
             F.Errors.EvictCalls == 1 && F.Errors.ValidCallbacks,
         "unregistered and foreign heaps reject without dereference or paging");
   }
@@ -869,16 +878,17 @@ bool residency() {
   F.Errors.ResidentResult = S_OK;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == S_OK &&
                      F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
-                     F.Errors.ValidCallbacks && F.Errors.ResidentCalls == 4 &&
-                     F.Errors.EvictCalls == 2,
-                 "mixed residency submits only the real KMD allocation");
+                     F.Errors.ValidCallbacks && F.Errors.ResidentCalls == 5 &&
+                     F.Errors.EvictCalls == 2 && Fence == 0 &&
+                     Resident.WaitMask == 0 && Bytes[4096] == 0xa5,
+                 "mixed residency retries only the real KMD allocation");
   Resident.NumObjects = Evict.NumObjects = 1;
   Resident.pObjects = Evict.pObjects = Mixed + 1;
   Fence = 99;
   Resident.WaitMask = 8;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == S_OK &&
                      F.Table.pfnEvict(F.Device, &Evict) == S_OK && Fence == 0 &&
-                     Resident.WaitMask == 0 && F.Errors.ResidentCalls == 4 &&
+                     Resident.WaitMask == 0 && F.Errors.ResidentCalls == 5 &&
                      F.Errors.EvictCalls == 2,
                  "live CPU descriptors need no KMD paging operation");
   Descriptor.Type = D3D12DDI_HT_QUERY_HEAP;
@@ -888,7 +898,7 @@ bool residency() {
   Mixed[1].Type = D3D12DDI_HT_QUERY_HEAP;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == S_OK &&
                      F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
-                     F.Errors.ResidentCalls == 4 && F.Errors.EvictCalls == 2,
+                     F.Errors.ResidentCalls == 5 && F.Errors.EvictCalls == 2,
                  "live CPU query heaps need no KMD paging operation");
   F.State.CpuPageableList = Descriptor.Next;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
@@ -904,7 +914,7 @@ bool residency() {
       !F.State.CpuPageableList &&
           F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
           F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG && Fence == 99 &&
-          Resident.WaitMask == 8 && F.Errors.ResidentCalls == 4 &&
+          Resident.WaitMask == 8 && F.Errors.ResidentCalls == 5 &&
           F.Errors.EvictCalls == 2 && F.Errors.ValidCallbacks,
       "destroyed heaps leave no pageable registration or stale KMD operation");
   return Valid;

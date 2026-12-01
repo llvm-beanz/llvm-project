@@ -1343,6 +1343,12 @@ readback from both placements. No CPU residency wait, forced budget pressure,
 or priority ordering is assumed. The owned and independent stock WARP cases
 pass alongside both existing cross-queue and mixed-residency pairs.
 
+The standalone heap DDI residency test also injects a KMD budget refusal
+with `CantTrimFurther` clear. It verifies `E_OUTOFMEMORY`, unchanged
+paging-fence outputs, no retained device removal, and a successful mixed
+pageable retry with the buffer contents intact. This is a deterministic
+callback check, not public over-budget admission evidence.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
