@@ -63,11 +63,12 @@
 ; Freezing the check captures keeps their values live across later rounds.
 ; The enclosing cycle must recognize their dispatch as divergent rather
 ; than reuse its pre-mutation uniformity verdict.
+; Restoring those captures on uniform header exits also removes the bypass
+; that previously required a separate .o.merge block.
 
-; CHECK: .o.merge:
-; CHECK-NEXT: %.ph = phi i1 [ %exit.relay.shadow.frozen{{[0-9]+}}, %loop.exit.guard120 ], [ poison, %.Flow227_crit_edge ]
-; CHECK: %chaingate.merge.live = phi i1 [ %{{[A-Za-z0-9.]+}}, %loop.exit.guard120 ], [ %{{[A-Za-z0-9.]+}}, %.Flow227_crit_edge ]
-; CHECK: %exit.relay.shadow.frozen{{[0-9]*}} = select i1 %exited.via.check.this.iter, i1 %.linearized{{[0-9]+}}, i1 %exit.relay.shadow{{[0-9]*}}
+; CHECK: %[[HEADER:[^ ]+]] = select i1 %exited.via.check, i1 %[[SHADOW:exit.relay.shadow]], i1 poison
+; CHECK: %[[LATCH:exit.relay.shadow.frozen]] = select i1 %exited.via.check.this.iter, i1 %.linearized{{[0-9]+}}, i1 %[[SHADOW]]
+; CHECK: phi i1 [ %[[HEADER]], %.Flow227_crit_edge ], [ %[[LATCH]], %Flow227._crit_edge ]
 
 ; ModuleID = '<in-memory object>'
 source_filename = "LLVMDialectModule"

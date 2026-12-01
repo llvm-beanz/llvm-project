@@ -8676,16 +8676,31 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     SmallVector<WeakTrackingVH, 4> ChangedCaptures;
     for (auto &[PN, HeaderAndCheck] : MergedRelayValues) {
       auto &[HeaderValue, CheckValue] = HeaderAndCheck;
+      PHINode *CheckShadow = nullptr;
       // Constants cannot advance on later rounds. Shadowing an exit tag
       // instead introduces poison and can make an enclosing dispatch
       // spuriously divergent.
       if (CheckValue && !isa<Constant>(CheckValue)) {
         CheckValue = freezeExitRelayValue(
             Header, Latch, CheckValue,
-            [&] { return EffectiveDivergedViaCheckThisIter; },
-            /*OutShadow=*/nullptr, /*ForceShadow=*/true);
+            [&] { return EffectiveDivergedViaCheckThisIter; }, &CheckShadow,
+            /*ForceShadow=*/true);
         ChangedCaptures.push_back(PN);
       }
+      // Some lanes may have exited through the check before the remaining
+      // lanes reach a uniform header exit. That edge bypasses Latch, so reuse
+      // the recorded header shadow rather than this round's latch value.
+      if (HeaderExit && !HeaderDivergent && CheckShadow &&
+          HeaderExit->RelayBlock != Latch)
+        if (int HeaderIdx = PN->getBasicBlockIndex(HeaderExit->RelayBlock);
+            HeaderIdx != -1) {
+          IRBuilder<> HeaderRestore(HeaderExit->RelayBlock->getTerminator());
+          PN->setIncomingValue(
+              HeaderIdx,
+              HeaderRestore.CreateSelect(ExitedViaCheck, CheckShadow,
+                                         PN->getIncomingValue(HeaderIdx),
+                                         PN->getName() + ".header.exit.merge"));
+        }
       if (int LatchIdx = PN->getBasicBlockIndex(Latch); LatchIdx != -1) {
         // Roadmap ENV6(c)(2)(q): `PN`'s pre-existing `Latch`-incoming
         // value (`NaturalValue`) is this loop's own natural, un-captured
