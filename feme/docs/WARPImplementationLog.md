@@ -1185,6 +1185,25 @@ creation and fails later at graphics PSO creation on the unimplemented
 input element layout DDI. `AllocationInfo` remains failing on FeMe, and
 other native W2 selections are not yet qualified.
 
+The next native smoke run selected specific methods with TAEF
+`/name:<testname>` rather than running the full module. `Binding::StressBind`,
+`ResourceBinding::RootConstantComputeTest`, `IndirectDraw::IndirectDispatchTest`,
+and `CountersAndQueries::QueryHeapSizeTest` fail during setup on the inbox
+reference route. The common feature-query helper requires `ID3D12Device16`;
+the inbox device returns `E_NOINTERFACE`. The FeMe-local route hits the same
+query failure for `QueryHeapSizeTest`. For the other three methods its setup
+fails earlier while creating a render target. In particular, selecting a
+compute method does not bypass the suite's graphics setup.
+
+`TypedUAVLoad::AllOrNothingSubsetConformance` reports success with both
+runner locations, but that test checks support through D3D11On12 and the
+FeMe-local run did not establish the underlying device's provenance. It
+does not count as owned conformance. The per-method logs are in
+`build-rel\w2arm64\D3D12Conf\LinkDll\Debug`. A compatible corpus/runtime pair
+and verified device selection are needed before qualifying these methods;
+do not replace the versioned feature query with a fallback and count it as
+an unmodified corpus result.
+
 #### Public unbounded binding admission
 
 Inventory v150 extends the finite static-descriptor and unbounded linear
