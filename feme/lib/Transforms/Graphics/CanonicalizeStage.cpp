@@ -3742,6 +3742,14 @@ bool splitBarrierlessTessellationControlEntry(Function &F,
   return true;
 }
 
+bool isSynchronizationTransparent(const Instruction &I) {
+  if (I.mayReadOrWriteMemory() || I.mayHaveSideEffects())
+    return false;
+  auto *Call = dyn_cast<CallBase>(&I);
+  return !Call || (isa<IntrinsicInst>(Call) && !Call->isConvergent() &&
+                   isSafeToSpeculativelyExecute(&I));
+}
+
 /// A finite loop with no memory operations between identical barriers needs
 /// only one synchronization, before the loop's pure computation.
 void hoistPureTessellationControlLoopBarriers(Function &F) {
@@ -3761,7 +3769,7 @@ void hoistPureTessellationControlLoopBarriers(Function &F) {
     bool CanHoist = true;
     for (BasicBlock *BB : L->blocks()) {
       for (Instruction &I : *BB) {
-        if (I.isTerminator())
+        if (isa<CondBrInst>(I) || isa<UncondBrInst>(I))
           continue;
         auto *CI = dyn_cast<CallInst>(&I);
         if (CI && isSPIRVGroupSyncBarrier(*CI)) {
@@ -3773,8 +3781,7 @@ void hoistPureTessellationControlLoopBarriers(Function &F) {
             break;
           }
           Barriers.push_back(CI);
-        } else if (I.mayReadOrWriteMemory() || I.mayHaveSideEffects() ||
-                   isa<CallBase>(I)) {
+        } else if (!isSynchronizationTransparent(I)) {
           CanHoist = false;
           break;
         }
@@ -3832,9 +3839,7 @@ void hoistCommonTessellationControlBarriers(Function &F) {
                 break;
               }
               Barrier = CI;
-            } else if (!Barrier &&
-                       (I.mayReadOrWriteMemory() || I.mayHaveSideEffects() ||
-                        isa<CallBase>(I))) {
+            } else if (!Barrier && !isSynchronizationTransparent(I)) {
               CanHoist = false;
               break;
             }

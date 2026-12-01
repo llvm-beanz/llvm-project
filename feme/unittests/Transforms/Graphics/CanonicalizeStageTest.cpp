@@ -4456,7 +4456,10 @@ TEST(CanonicalizeStageTest, HoistsBarrierFromFiniteMemoryFreeHullLoop) {
         %sum = phi float [0.0, %entry], [%added, %loop]
         call void @_Z22__spirv_ControlBarrieriii(i32 2, i32 2, i32 264)
     )" + MemoryAccess + R"(
-        %added = fadd float %sum, 1.0
+        %subnormal = call i1 @llvm.is.fpclass.f32(float %sum, i32 144)
+        %zero = call float @llvm.copysign.f32(float 0.0, float %sum)
+        %clean = select i1 %subnormal, float %zero, float %sum
+        %added = fadd float %clean, 1.0
         %next = sub i32 %i, 1
         %more = icmp sgt i32 %next, 0
         br i1 %more, label %loop, label %exit
@@ -4465,6 +4468,8 @@ TEST(CanonicalizeStageTest, HoistsBarrierFromFiniteMemoryFreeHullLoop) {
         ret void
       }
       declare void @_Z22__spirv_ControlBarrieriii(i32, i32, i32)
+      declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
+      declare float @llvm.copysign.f32(float, float)
       attributes #0 = { "feme.shader.stage"="hull" }
       !0 = !{!1}
       !1 = !{i32 11, i32 0}
