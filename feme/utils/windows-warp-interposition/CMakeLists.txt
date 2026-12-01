@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 150)
+  set(FEME_WARP_PROFILE_VERSION 151)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -1089,7 +1089,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     foreach(view_kind IN ITEMS typed structured image image1d image3d comparison
                                address-sampling finite-image finite-image1d
                                finite-image3d finite-address-sampling finite-comparison
-                               array1d-srv array2d-srv array1d-uav array2d-uav)
+                               array1d-srv array2d-srv array1d-uav array2d-uav
+                               finite-array1d-uav finite-array2d-uav)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
       set(WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE "${runtime_fixture}")
@@ -1116,6 +1117,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         set(view_defines -DARRAY1D_UAV=1)
       elseif(view_kind STREQUAL "array2d-uav")
         set(view_defines -DARRAY2D_UAV=1)
+      elseif(view_kind STREQUAL "finite-array1d-uav")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DARRAY1D_UAV=1)
+      elseif(view_kind STREQUAL "finite-array2d-uav")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DARRAY2D_UAV=1)
       else()
         set(view_defines "-D${view_define}_BUFFERS=1")
       endif()
@@ -1132,6 +1137,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     endforeach()
     foreach(binding IN ITEMS root table table-alias finite-image finite-image1d
                              finite-image3d finite-address-sampling finite-comparison
+                             finite-array1d-uav finite-array2d-uav
                              unbounded unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
                              unbounded-comparison unbounded-address-sampling

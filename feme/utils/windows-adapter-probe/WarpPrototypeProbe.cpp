@@ -3738,6 +3738,8 @@ enum class RootPromiseViewKind {
   FiniteImageUAV,
   FiniteImageUAV1D,
   FiniteImageUAV3D,
+  FiniteArray1DUAV,
+  FiniteArray2DUAV,
   Comparison,
   FiniteComparison,
   AddressSampling,
@@ -3756,13 +3758,17 @@ bool isFiniteImagePromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::FiniteImageUAV ||
          Kind == RootPromiseViewKind::FiniteImageUAV1D ||
          Kind == RootPromiseViewKind::FiniteImageUAV3D ||
+         Kind == RootPromiseViewKind::FiniteArray1DUAV ||
+         Kind == RootPromiseViewKind::FiniteArray2DUAV ||
          Kind == RootPromiseViewKind::FiniteComparison ||
          Kind == RootPromiseViewKind::FiniteAddressSampling;
 }
 
 bool isArrayUAVPromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::Array1DUAV ||
-         Kind == RootPromiseViewKind::Array2DUAV;
+         Kind == RootPromiseViewKind::Array2DUAV ||
+         Kind == RootPromiseViewKind::FiniteArray1DUAV ||
+         Kind == RootPromiseViewKind::FiniteArray2DUAV;
 }
 
 HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
@@ -4060,7 +4066,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                           ViewKind == RootPromiseViewKind::FiniteImageUAV1D;
   const bool ImageUAV3D = ViewKind == RootPromiseViewKind::ImageUAV3D ||
                           ViewKind == RootPromiseViewKind::FiniteImageUAV3D;
-  const bool Array1DUAV = ViewKind == RootPromiseViewKind::Array1DUAV;
+  const bool Array1DUAV = ViewKind == RootPromiseViewKind::Array1DUAV ||
+                          ViewKind == RootPromiseViewKind::FiniteArray1DUAV;
   const bool ArrayUAV = isArrayUAVPromise(ViewKind);
   const bool FiniteImage = isFiniteImagePromise(ViewKind);
   const bool ImageUAV = ImageUAV1D || ImageUAV3D || ArrayUAV || FiniteImage ||
@@ -8487,6 +8494,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"finite-image") == 0 ||
        std::wcscmp(Argv[3], L"finite-image1d") == 0 ||
        std::wcscmp(Argv[3], L"finite-image3d") == 0 ||
+       std::wcscmp(Argv[3], L"finite-array1d-uav") == 0 ||
+       std::wcscmp(Argv[3], L"finite-array2d-uav") == 0 ||
        std::wcscmp(Argv[3], L"finite-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
@@ -8522,6 +8531,10 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::FiniteImageUAV1D
                       : std::wcscmp(Argv[3], L"finite-image3d") == 0
                           ? RootPromiseViewKind::FiniteImageUAV3D
+                      : std::wcscmp(Argv[3], L"finite-array1d-uav") == 0
+                          ? RootPromiseViewKind::FiniteArray1DUAV
+                      : std::wcscmp(Argv[3], L"finite-array2d-uav") == 0
+                          ? RootPromiseViewKind::FiniteArray2DUAV
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
                       : std::wcscmp(Argv[3], L"finite-comparison") == 0
@@ -10316,6 +10329,20 @@ int wmain(int Argc, wchar_t **Argv) {
       UINT ImmediateCopiesExpected =
           (ImmediateType == D3D12_COMMAND_LIST_TYPE_BUNDLE ? 3u : 2u) *
           (OrderedImmediateWrites ? 1u : 3u);
+      UINT PromiseCopiesPerExecution = ArrayUAVPromises    ? 15u
+                                       : ImageUAVPromises  ? 7u
+                                       : ArraySRVPromises  ? 5u
+                                       : UnboundedPromises ? 3u
+                                                           : 2u;
+      UINT PromiseExecutions = OrderedRootPromises ? 1u : 3u;
+      UINT PromiseCopiesExpected =
+          StaticImagePromises
+              ? (PromiseCopiesPerExecution - 1) * PromiseExecutions + 1
+          : InvalidAccessPromises
+              ? (ArrayUAVPromises                       ? 8u
+                 : ImageUAVPromises || ArraySRVPromises ? 4u
+                                                        : 2u)
+              : PromiseCopiesPerExecution * PromiseExecutions;
       ValidOwned &=
           Audit &&
           Dispatches ==
@@ -10338,17 +10365,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
           Copies ==
-              (StaticImagePromises ? (OrderedRootPromises ? 7u : 19u)
-               : InvalidAccessPromises
-                   ? (ArrayUAVPromises                       ? 8u
-                      : ImageUAVPromises || ArraySRVPromises ? 4u
-                                                             : 2u)
-               : RootPromises      ? (ArrayUAVPromises    ? 15u
-                                      : ImageUAVPromises  ? 7u
-                                      : ArraySRVPromises  ? 5u
-                                      : UnboundedPromises ? 3u
-                                                          : 2u) *
-                                         (OrderedRootPromises ? 1u : 3u)
+              (RootPromises        ? PromiseCopiesExpected
                : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
                                          (OrderedIndirectConstants ? 1u : 3u)
                : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)

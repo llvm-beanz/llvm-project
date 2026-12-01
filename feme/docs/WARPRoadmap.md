@@ -349,12 +349,12 @@ The fence progress gate now checks copied payloads and untouched guards
 while one queue is held and another completes.
 The unbounded table tests now cover singleton Texture2DArray SRVs
 with physical-layer rebinding and out-of-view loads.
-Unbounded R32_UINT Texture1DArray and Texture2DArray UAV controls now
-verify dependent writes to different mip/layer pairs and out-of-view
-loads and stores without modifying adjacent subresources.
+Unbounded and finite static R32_UINT Texture1DArray and Texture2DArray
+UAV controls now verify dependent writes to different mip/layer pairs
+and out-of-view loads and stores without modifying adjacent subresources.
 The linear sampler tables also distinguish clamp and mirror-once at
 slot 2047 under finite and unbounded descriptor policies.
-The generated v150 inventory
+The generated v151 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -828,8 +828,8 @@ or DDI-only tests do not close a public gate:
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Support shared resources or reject them without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
-Command pool and recorder lifecycle, command-list recording and lifecycle,
-and queue submission and destruction now look up live handles before
+Fence, command pool and recorder lifecycle, command-list recording and
+lifecycle, and queue submission and destruction look up live handles before
 accessing runtime-supplied private storage. The runtime still owns that
 storage and must keep it alive across valid callbacks.
 

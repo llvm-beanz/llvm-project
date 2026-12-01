@@ -1177,6 +1177,18 @@ and held execution. The owned wrong-class cases also verify removal
 wakeups. The complete packaged descriptor-promise and profile
 selection passed 260 cases.
 
+Inventory v151 adds 16 finite Root Signature 1.1 array UAV gates using
+static descriptors. Both read-only data policies retain their promises
+while GPU writes change UAV data and out-of-view stores leave adjacent
+layers untouched. The finite and unbounded array selection and neighboring
+finite descriptor cases passed 80 tests.
+
+The fence DDI now tracks live private storage before accessing it.
+Duplicate creation and cross-device or repeated destruction are rejected;
+valid storage can be reused after destruction. The stock runtime still owns
+the monitored synchronization objects. Both focused compiler DDI tests and
+the 280-case packaged descriptor, profile, fence and removal selection passed.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
