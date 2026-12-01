@@ -1034,7 +1034,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                                      D3D12_ROOT_SIGNATURE_FLAG_NONE};
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12PipelineState> Pipeline;
-  // Stock WARP does not read the selected chroma plane for this array SRV.
+  // Stock WARP reports luma extents for these array chroma SRVs.
   const bool LumaOnly = PlacedArray && Reference;
   std::string Source = PlacedArray ? "#define PLANAR_ARRAY\n" : "";
   if (LumaOnly)
@@ -1169,7 +1169,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                           0,
                           2,
                           2};
-  const UINT Luma[] = {8, 6, 2, 79};
+  const UINT Luma[] = {8, 6, 2, Sample(79)};
   std::memcpy(Expected.data() + OutputOffset, LumaOnly ? Luma : Sampled,
               OutputBytes);
   Result = Readback->Map(0, &Full, &Memory);
@@ -8161,14 +8161,21 @@ int wmain(int Argc, wchar_t **Argv) {
     bool Ref = Mode.compare(0, 12, L"--reference-") == 0;
     if (Ref)
       Mode.erase(2, 10);
-    if (Mode == L"--planar-nv12" || Mode == L"--planar-nv12-array")
+    constexpr wchar_t ArraySuffix[] = L"-array";
+    constexpr size_t SuffixSize = std::size(ArraySuffix) - 1;
+    bool Array =
+        Mode.size() > SuffixSize &&
+        Mode.compare(Mode.size() - SuffixSize, SuffixSize, ArraySuffix) == 0;
+    if (Array)
+      Mode.resize(Mode.size() - SuffixSize);
+    if (Mode == L"--planar-nv12")
       PlanarFormat = DXGI_FORMAT_NV12;
     else if (Mode == L"--planar-p010")
       PlanarFormat = DXGI_FORMAT_P010;
     else if (Mode == L"--planar-p016")
       PlanarFormat = DXGI_FORMAT_P016;
     ReferencePlanar = Ref && PlanarFormat != DXGI_FORMAT_UNKNOWN;
-    PlacedPlanar = Mode == L"--planar-nv12-array";
+    PlacedPlanar = Array && PlanarFormat != DXGI_FORMAT_UNKNOWN;
   }
   bool Planar = PlanarFormat != DXGI_FORMAT_UNKNOWN;
   bool ReferenceResidency =
@@ -8994,7 +9001,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
-        "--[reference-]planar-{nv12,nv12-array,p010,p016}|"
+        "--[reference-]planar-{nv12,p010,p016}[-array]|"
         "--[reference-]budgeted-residency|"
         "--[reference-][cross-queue-]placed-buffers|"
         "--[reference-]compute-root-validation|"

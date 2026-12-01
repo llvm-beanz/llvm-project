@@ -980,6 +980,12 @@ The shader reconstructs full stored words, including bits below the
 high byte; P010 data leaves its low six bits clear. No planar UAVs,
 video processing or shared import are claimed.
 
+Inventory v136 extends the placed-array controls to P010 and P016.
+Both routes check all six plane/layer copies, padding and the luma SRV.
+Stock WARP reports luma extents for both array chroma formats, as it
+does with NV12. FeMe must match the independent scalar chroma oracle,
+including exact extents, complete stored words and an OOB zero.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
