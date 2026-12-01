@@ -664,6 +664,39 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
   LastError = S_OK;
   Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &Args) &&
           LastError == E_INVALIDARG;
+  std::vector<D3D12DDI_STATIC_SAMPLER> Full(2033);
+  for (UINT I = 0; I < Full.size(); ++I) {
+    Full[I] = Samplers[1];
+    Full[I].ShaderRegister = I;
+    Full[I].ShaderVisibility = D3D12DDI_SHADER_VISIBILITY_ALL;
+  }
+  Desc.NumParameters = 0;
+  Desc.NumStaticSamplers = 2032;
+  Desc.pStaticSamplers = Full.data();
+  LastError = S_OK;
+  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &Args) == Size &&
+          LastError == S_OK;
+  HRESULT Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+  Good &= Created == S_OK;
+  if (Created == S_OK)
+    Core.pfnDestroyRootSignature(Device, Root);
+  std::vector<unsigned char> Guard(Size, 0x5a);
+  std::memcpy(Data.data(), Guard.data(), Size);
+  ++Desc.NumStaticSamplers;
+  LastError = S_OK;
+  Good &= Core.pfnCalcPrivateRootSignatureSize(Device, &Args) == Size &&
+          LastError == S_OK;
+  Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+  Good &= Created == S_OK;
+  if (Created == S_OK)
+    Core.pfnDestroyRootSignature(Device, Root);
+  std::memcpy(Data.data(), Guard.data(), Size);
+  Full.back().ShaderRegister = Full[0].ShaderRegister;
+  LastError = S_OK;
+  Good &= !Core.pfnCalcPrivateRootSignatureSize(Device, &Args) &&
+          LastError == E_INVALIDARG &&
+          Core.pfnCreateRootSignature(Device, &Args, Root) == E_INVALIDARG &&
+          std::memcmp(Data.data(), Guard.data(), Size) == 0;
   return Good;
 }
 

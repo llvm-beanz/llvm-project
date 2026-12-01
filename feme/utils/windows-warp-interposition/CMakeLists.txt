@@ -503,8 +503,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 112)
+  set(FEME_WARP_PROFILE_VERSION 113)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
+  set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -1597,6 +1598,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}static-sampler-views
         COMMAND warp-compiler-harness "--${mode}static-sampler-views"
           "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}")
+      set(gate "os-routed-warp-compiler-${gate_mode}large-static-sampler-views")
+      feme_add_probe_test(NAME "${gate}"
+        COMMAND warp-compiler-harness "--${mode}large-static-sampler-views"
+          "${WARP_DXIL_STATIC_SAMPLER_VIEW_FIXTURE}")
+      string(APPEND FEME_WARP_LARGE_STATIC_SAMPLER_GATES "    \"${gate}\",\n")
       foreach(sampling IN ITEMS comparison static-comparison)
         set(gate "os-routed-warp-compiler-${gate_mode}${sampling}-sampler-views")
         feme_add_probe_test(NAME "${gate}"

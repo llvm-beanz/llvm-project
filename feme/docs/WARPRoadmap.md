@@ -239,7 +239,15 @@ promise matrix, all 76 controls pass. Observer-only tier1, one-million-resource
 and 2048-shader-visible-sampler heap limits and product feature level null
 remain; full root/static-sampler validation and the remaining W2 gates do not
 close by promoting this verified binding capability.
-The generated v112 inventory
+Count-sized static sampler storage additionally admits 2033 declarations with
+the two used scalar samplers in the final rows, independently of the 64-DWORD
+root argument budget. Four owned/reference controls pass guards, nulls, live
+views, replay and held recording lifetime. Native serialization and retained
+root validation accept the valid greater-than-64-KiB layout; a late duplicate
+still rejects without modifying private storage. The documented 2032 limit
+counts unique live states, not per-root declarations; general budget exhaustion
+is not inferred from this two-state workload.
+The generated v113 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -708,7 +716,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders, including normative static-sampler limits. Extend passing public tier3 unbounded all-class controls to remaining view kinds and explicit invalid-access hardening. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
+| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders, including cross-root unique static-sampler budgets rather than declaration-count caps. Extend passing public tier3 unbounded all-class controls to remaining view kinds and explicit invalid-access hardening. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/priority/budget behavior or explicitly constrain public admission. Extend live-registry handle validation beyond residency callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |

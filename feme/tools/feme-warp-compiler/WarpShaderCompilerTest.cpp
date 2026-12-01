@@ -645,6 +645,14 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
   Desc.Desc_1_1.NumStaticSamplers = 1;
   Desc.Desc_1_1.pStaticSamplers = &Sampler;
   Good &= Check(true);
+  std::vector<D3D12_STATIC_SAMPLER_DESC> FullSamplers(2033, Sampler);
+  for (UINT I = 0; I < FullSamplers.size(); ++I)
+    FullSamplers[I].ShaderRegister = I;
+  Desc.Desc_1_1.NumStaticSamplers = static_cast<UINT>(FullSamplers.size());
+  Desc.Desc_1_1.pStaticSamplers = FullSamplers.data();
+  Good &= Check(true);
+  Desc.Desc_1_1.NumStaticSamplers = 1;
+  Desc.Desc_1_1.pStaticSamplers = &Sampler;
   Sampler.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
   Good &= Check(false);
   Desc.Desc_1_1.NumParameters = 5;
@@ -658,8 +666,10 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
           E_INVALIDARG;
   Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 0) ==
           E_INVALIDARG;
-  Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 65537) ==
-          E_INVALIDARG;
+  std::vector<std::uint8_t> LargeInvalid(65537);
+  Good &= FeMeWarpValidateComputeRootSignature(
+              Retained, LargeInvalid.data(),
+              static_cast<std::uint32_t>(LargeInvalid.size())) == E_INVALIDARG;
   FeMeWarpBindingRequirement Requirement;
   Good &= FeMeWarpGetComputeBindingRequirement(nullptr, 0, &Requirement) ==
           E_INVALIDARG;

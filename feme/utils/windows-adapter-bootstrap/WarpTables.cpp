@@ -295,7 +295,7 @@ struct RootSignature {
   std::unique_ptr<UINT8[]> Serialized{};
   UINT SerializedSize = 0;
   UINT StaticSamplerCount = 0;
-  std::array<StaticSamplerState, MaxRootParameters> StaticSamplers{};
+  FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
 #endif
 };
 
@@ -327,7 +327,9 @@ HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
   FeMeWarpBindingStorage<D3D12_DESCRIPTOR_RANGE1> Ranges;
   if (!Ranges.allocate(RangeCount))
     return E_OUTOFMEMORY;
-  std::array<D3D12_STATIC_SAMPLER_DESC, MaxRootParameters> Samplers{};
+  FeMeWarpBindingStorage<D3D12_STATIC_SAMPLER_DESC> Samplers;
+  if (!Samplers.allocate(Root.NumStaticSamplers))
+    return E_OUTOFMEMORY;
   UINT RangeCursor = 0;
   for (UINT I = 0; I < Root.NumParameters; ++I) {
     const auto &Input = Root.pRootParameters[I];
@@ -392,7 +394,7 @@ HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
       Blob->Release();
     return Result;
   }
-  if (!Blob || Blob->GetBufferSize() > 64 * 1024) {
+  if (!Blob || Blob->GetBufferSize() > std::numeric_limits<UINT>::max()) {
     if (Blob)
       Blob->Release();
     return E_UNEXPECTED;
@@ -478,7 +480,6 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
 #else
   if (Root.NumParameters > MaxRootParameters ||
       (Root.NumParameters && !Root.pRootParameters) ||
-      Root.NumStaticSamplers > MaxRootParameters ||
       (Root.NumStaticSamplers && !Root.pStaticSamplers))
     return E_INVALIDARG;
   UINT RangeCount = 0;
@@ -652,6 +653,9 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
   if (!Ranges.allocate(RangeCount))
     return E_OUTOFMEMORY;
+  FeMeWarpBindingStorage<StaticSamplerState> Samplers;
+  if (!Samplers.allocate(Args->pRootSignature_1_1->NumStaticSamplers))
+    return E_OUTOFMEMORY;
   UINT64 Generation = RootSignatureGeneration.load(std::memory_order_relaxed);
   do {
     if (Generation == std::numeric_limits<UINT64>::max()) {
@@ -666,6 +670,7 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
   State->Ranges = std::move(Ranges);
+  State->StaticSamplers = std::move(Samplers);
 #endif
   State->Count = Args->pRootSignature_1_1->NumParameters;
   UINT ConstantOffset = 0;
@@ -1973,7 +1978,6 @@ struct RecordedCommandData {
   UINT BindingCount = 0;
   UINT RuntimeExtentCount = 0;
   UINT StaticSamplerCount = 0;
-  std::array<FeMeWarpSamplerBinding, MaxRootParameters> StaticSamplers{};
   std::array<UINT, MaxRootDwords> RootConstants{};
   D3D12DDI_HDESCRIPTORHEAP DescriptorHeap{};
   D3D12DDI_HDESCRIPTORHEAP SamplerHeap{};
@@ -2007,6 +2011,7 @@ struct RecordedCommandData {
 struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
+  FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -2060,7 +2065,7 @@ struct CommandList {
   std::array<UINT, MaxRootDwords> RootConstants{};
   FeMeWarpBindingStorage<BufferTableRange> RootRanges{};
   UINT StaticSamplerCount = 0;
-  std::array<StaticSamplerState, MaxRootParameters> StaticSamplers{};
+  FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
   std::array<UINT64, MaxRootParameters> RootTables{};
   D3D12DDI_HDESCRIPTORHEAP DescriptorHeap{};
   D3D12DDI_HDESCRIPTORHEAP SamplerHeap{};
@@ -2725,14 +2730,21 @@ void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
   }
   if (Signature && Signature->RangeCount)
     std::copy_n(Signature->Ranges.data(), Signature->RangeCount, Ranges.data());
+  FeMeWarpBindingStorage<StaticSamplerState> Samplers;
+  if (!Samplers.allocate(Signature ? Signature->StaticSamplerCount : 0)) {
+    reportObjectError(List, E_OUTOFMEMORY);
+    return;
+  }
+  if (Signature && Signature->StaticSamplerCount)
+    std::copy_n(Signature->StaticSamplers.data(), Signature->StaticSamplerCount,
+                Samplers.data());
   State->RootRanges = std::move(Ranges);
+  State->StaticSamplers = std::move(Samplers);
   State->RootIdentity = Identity;
   State->RootCount = Signature ? Signature->Count : 0;
   State->StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
-  if (Signature) {
+  if (Signature)
     State->RootParameters = Signature->Parameters;
-    State->StaticSamplers = Signature->StaticSamplers;
-  }
   State->RootAddresses.fill(0);
   State->RootConstants.fill(0);
   State->RootTables.fill(0);
@@ -2978,12 +2990,12 @@ HRESULT prepareDispatch(CommandList *State,
     Binding.Space = Parameter.Space;
     Binding.Register = Parameter.Register;
   }
+  if (!Command->StaticSamplers.allocate(State->StaticSamplerCount))
+    return E_OUTOFMEMORY;
   for (UINT I = 0; I < State->StaticSamplerCount; ++I) {
     const auto &Sampler = State->StaticSamplers[I];
     if (Sampler.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
       continue;
-    if (Command->StaticSamplerCount == Command->StaticSamplers.size())
-      return E_INVALIDARG;
     Command->StaticSamplers[Command->StaticSamplerCount++] = Sampler.Sampler;
   }
   if (Command->BindingCount) {
@@ -3224,6 +3236,11 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   if (Command->RuntimeExtentCount)
     std::copy_n(Command->RuntimeExtents.data(), Command->RuntimeExtentCount,
                 Copy->RuntimeExtents.data());
+  if (!Copy->StaticSamplers.allocate(Command->StaticSamplerCount))
+    return E_OUTOFMEMORY;
+  if (Command->StaticSamplerCount)
+    std::copy_n(Command->StaticSamplers.data(), Command->StaticSamplerCount,
+                Copy->StaticSamplers.data());
   Copy->Queries = Command->Queries;
   if (Copy->Queries)
     ++Copy->Queries->References;

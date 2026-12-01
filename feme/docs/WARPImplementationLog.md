@@ -708,6 +708,33 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Count-sized static samplers and serialized root layouts
+
+Static sampler storage now follows declared counts through native root
+serialization/ownership, list state, recorded dispatches and deep submission
+snapshots instead of incorrectly sharing the 64-root-parameter budget.
+Native serialization and retained compiler root validation also remove
+their unrelated 64 KiB root-blob caps while preserving the checked 32-bit
+byte-size ABI and actual 64-DWORD root-argument limit.
+
+The public regression declares **2033 static samplers** and deliberately
+places the two used scalar samplers in the last storage rows. It retains
+the existing texture workload's complete source/output/footprint guards,
+live copied views, null images, fresh replay and queue-held recording/code
+lifetime. All four owned/reference ordinary/ordered controls pass.
+Native controls admit 2032 and 2033 declarations, reject a late duplicate
+without changing private storage, and validate the greater-than-64-KiB
+serialized layout against a retained shader. A malformed large-span test
+now provides the actual declared input storage rather than passing a
+three-byte allocation with a fictitious 65537-byte length.
+
+The documented 2032 limit concerns **unique live sampler states**, not
+declaration count. An isolated stock-WARP experiment additionally accepts
+2033/2048/2049 declarations. The persistent public fixture uses only two
+distinct states; it does not claim general sampler-budget exhaustion
+coverage. Inventory v113 requires the four controls. Broader root validation,
+other binding/resource/synchronization gates and W2 remain open.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

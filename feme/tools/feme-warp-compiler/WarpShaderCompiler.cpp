@@ -969,7 +969,7 @@ std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
 std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
                                                   const std::uint8_t *Root,
                                                   std::uint32_t RootSize) {
-  if (!Shader || !Root || !RootSize || RootSize > 64 * 1024) {
+  if (!Shader || !Root || !RootSize) {
     llvm::errs() << "FeMe WARP root signature: invalid input\n";
     return InvalidArgument;
   }

@@ -3782,7 +3782,7 @@ HRESULT exerciseTextureViews(
     D3D12_COMPARISON_FUNC ComparisonFunc =
         static_cast<D3D12_COMPARISON_FUNC>(0),
     bool Typeless = false, bool CrossListSplit = false,
-    bool MirrorSampling = false) {
+    bool MirrorSampling = false, bool LargeStaticSampling = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -4268,29 +4268,36 @@ HRESULT exerciseTextureViews(
   D3D12_ROOT_SIGNATURE_DESC RootDesc{};
   RootDesc.NumParameters = Sampling && !StaticSampling ? 3 : 2;
   RootDesc.pParameters = Parameters.data();
-  std::array<D3D12_STATIC_SAMPLER_DESC, 2> StaticSamplers{};
+  // The 2032 limit counts unique states, not per-root declarations.
+  const UINT StaticSamplerCount = LargeStaticSampling ? 2033 : 2;
+  std::vector<D3D12_STATIC_SAMPLER_DESC> StaticSamplers(
+      StaticSampling ? StaticSamplerCount : 0);
   if (StaticSampling) {
-    for (UINT I = 0; I < StaticSamplers.size(); ++I) {
+    for (UINT I = 0; I < StaticSamplerCount; ++I) {
+      bool Used = I + 2 >= StaticSamplerCount;
+      UINT Kind =
+          LargeStaticSampling ? (Used ? I + 2 - StaticSamplerCount : 0) : I;
       auto &Sampler = StaticSamplers[I];
-      Sampler.Filter =
-          I ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_MIN_MAG_MIP_POINT;
+      Sampler.Filter = Kind ? D3D12_FILTER_MIN_MAG_MIP_LINEAR
+                            : D3D12_FILTER_MIN_MAG_MIP_POINT;
       if (Comparison)
-        Sampler.Filter = I ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR
-                           : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+        Sampler.Filter = Kind ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR
+                              : D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
-          MirrorSampling ? (I ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
-                              : D3D12_TEXTURE_ADDRESS_MODE_MIRROR)
-          : I            ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP
+          MirrorSampling ? (Kind ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
+                                 : D3D12_TEXTURE_ADDRESS_MODE_MIRROR)
+          : Kind         ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP
                          : D3D12_TEXTURE_ADDRESS_MODE_BORDER;
       Sampler.MaxAnisotropy = 1;
       Sampler.ComparisonFunc = !Comparison ? D3D12_COMPARISON_FUNC_NEVER
-                               : I         ? D3D12_COMPARISON_FUNC_GREATER
+                               : Kind      ? D3D12_COMPARISON_FUNC_GREATER
                                            : D3D12_COMPARISON_FUNC_LESS_EQUAL;
       if (ComparisonFunc)
         Sampler.ComparisonFunc = ComparisonFunc;
       Sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
       Sampler.MaxLOD = D3D12_FLOAT32_MAX;
-      Sampler.ShaderRegister = 3 + I;
+      Sampler.ShaderRegister =
+          LargeStaticSampling && !Used ? (I < 3 ? I : I + 2) : 3 + Kind;
       Sampler.RegisterSpace = 7;
     }
     RootDesc.NumStaticSamplers = static_cast<UINT>(StaticSamplers.size());
@@ -6854,9 +6861,16 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-srgb-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-srgb-sampler-views") ==
                0);
+  bool LargeStaticSamplerViews =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--large-static-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-large-static-sampler-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-large-static-sampler-views") == 0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-large-static-sampler-views") == 0);
   bool StaticSamplerViews =
-      StaticNarrowSamplerViews || StaticSRGBSamplerViews ||
-      StaticComparisonSamplerViews ||
+      LargeStaticSamplerViews || StaticNarrowSamplerViews ||
+      StaticSRGBSamplerViews || StaticComparisonSamplerViews ||
       Argc == 3 &&
           (std::wcscmp(Argv[1], L"--static-sampler-views") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-static-sampler-views") == 0 ||
@@ -6873,6 +6887,8 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-sampler-views") == 0);
   bool ReferenceSamplerViews =
       ReferenceNarrowSamplerViews ||
+      (LargeStaticSamplerViews &&
+       std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (SRGBSamplerViews && std::wcsstr(Argv[1], L"reference") != nullptr) ||
       (ComparisonSamplerViews &&
        std::wcsstr(Argv[1], L"reference") != nullptr) ||
@@ -6884,6 +6900,8 @@ int wmain(int Argc, wchar_t **Argv) {
                0);
   bool OrderedSamplerViews =
       OrderedNarrowSamplerViews ||
+      (LargeStaticSamplerViews &&
+       std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (SRGBSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       (ComparisonSamplerViews && std::wcsstr(Argv[1], L"ordered") != nullptr) ||
       SamplerViews &&
@@ -7693,7 +7711,8 @@ int wmain(int Argc, wchar_t **Argv) {
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
         TypelessTextureSRVViews || TypelessTextureUAVViews,
         CrossListSplitTextureViews,
-        MirrorSamplerViews || MirrorNarrowSamplerViews);
+        MirrorSamplerViews || MirrorNarrowSamplerViews,
+        LargeStaticSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);
