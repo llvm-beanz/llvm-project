@@ -1020,6 +1020,16 @@ resource, evicts both, and enqueues both in reverse order with
 exact bytes from both placements, including the alias handoff. This
 does not show eviction ordering or budget failure under pressure.
 
+FeMe and stock WARP pass query-driven copy predication after a fenced
+handoff between two direct queues. The producer seeds two predicate
+fields with opposite decisions before each execution. The consumer
+resolves pipeline statistics to the default buffer, transitions it to
+copy-source/predication, and uses the zero IA vertex count and nonzero
+compute invocation count to suppress one copy and allow the other.
+Guarded readback verifies both decisions in replay and held-queue modes;
+the held FeMe case also releases the submitted lists and query heap
+before unblocking the producer.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

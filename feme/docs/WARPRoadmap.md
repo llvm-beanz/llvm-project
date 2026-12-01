@@ -327,6 +327,8 @@ pass on FeMe. Stock WARP also passes the import-and-lifetime control;
 FeMe import or clean public refusal remains open.
 A bounded mixed placed-heap/committed-resource residency cycle passes
 on both routes; pressure and priority-based eviction ordering are unverified.
+Cross-queue pipeline-statistics resolves drive zero and nonzero copy
+predicates on both routes, including guarded replay and held submissions.
 The generated v138 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.

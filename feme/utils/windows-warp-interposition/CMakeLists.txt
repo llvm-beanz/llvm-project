@@ -674,6 +674,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(
         NAME os-routed-warp-compiler-${ownership}-direct-${ordering}-cross-queue-pipeline-statistics
         COMMAND warp-compiler-harness "${cross_statistics_flag}")
+      string(REPLACE "pipeline-statistics" "query-predicate"
+        predicate_flag "${cross_statistics_flag}")
+      feme_add_probe_test(
+        NAME os-routed-warp-compiler-${ownership}-direct-${ordering}-cross-queue-query-predicate
+        COMMAND warp-compiler-harness "${predicate_flag}")
       foreach(query_kind IN ITEMS occlusion binary-occlusion)
         foreach(cross_queue IN ITEMS "" "cross-queue-")
           string(REPLACE "pipeline-statistics"

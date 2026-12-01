@@ -2470,7 +2470,7 @@ HRESULT exerciseTimestampQueries(ID3D12Device *Device,
 
 HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
                                    bool Reference, bool CrossQueue,
-                                   D3D12_QUERY_TYPE Type) {
+                                   D3D12_QUERY_TYPE Type, bool QueryPredicate) {
   bool Occlusion = Type == D3D12_QUERY_TYPE_OCCLUSION ||
                    Type == D3D12_QUERY_TYPE_BINARY_OCCLUSION;
   static const char Shader[] =
@@ -2564,6 +2564,14 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   if (FAILED(Result))
     return Result;
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  constexpr UINT PredicateOffset = 8;
+  using StatisticsData = D3D12_QUERY_DATA_PIPELINE_STATISTICS;
+  constexpr UINT IAPredicate =
+      PredicateOffset + offsetof(StatisticsData, IAVertices);
+  constexpr UINT CSPredicate =
+      PredicateOffset + offsetof(StatisticsData, CSInvocations);
+  if (QueryPredicate)
+    BufferDesc.Width = PredicateOffset + sizeof(StatisticsData);
   BufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
   Result = report(
       "Create statistics invocation counter",
@@ -2577,6 +2585,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   D3D12_DISPATCH_ARGUMENTS Dispatches[] = {{1, 2, 1}, {0, 2, 1}, {2, 1, 3}};
   std::memcpy(Source.data() + 8, &Count, sizeof(Count));
   std::memcpy(Source.data() + 16, Dispatches, sizeof(Dispatches));
+  constexpr UINT NonzeroOffset = 56;
+  Source[NonzeroOffset] = 1;
   D3D12_RANGE NoRead{0, 0}, Full{0, Bytes};
   void *Memory = nullptr;
   Result = report("Map statistics arguments", Upload->Map(0, &NoRead, &Memory));
@@ -2598,6 +2608,13 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
   List->ResourceBarrier(1, &CounterBarrier);
   List->CopyBufferRegion(Counter.Get(), 0, Upload.Get(), 0, sizeof(UINT));
+  if (QueryPredicate) {
+    // Overwrite the last replay's predicates with the opposite decisions.
+    List->CopyBufferRegion(Counter.Get(), IAPredicate, Upload.Get(),
+                           NonzeroOffset, sizeof(UINT64));
+    List->CopyBufferRegion(Counter.Get(), CSPredicate, Upload.Get(), 0,
+                           sizeof(UINT64));
+  }
   CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
   CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
   List->ResourceBarrier(1, &CounterBarrier);
@@ -2637,6 +2654,30 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     Followup->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   Followup->ResolveQueryData(Queries.Get(), Type, 1, 2, Readback.Get(), 8);
   Followup->ResolveQueryData(Queries.Get(), Type, 3, 1, Readback.Get(), 192);
+  if (QueryPredicate) {
+    constexpr auto CopyAndPredicate =
+        D3D12_RESOURCE_STATE_COPY_SOURCE | D3D12_RESOURCE_STATE_PREDICATION;
+    CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+    Followup->ResourceBarrier(1, &CounterBarrier);
+    Followup->ResolveQueryData(Queries.Get(), Type, 1, 1, Counter.Get(),
+                               PredicateOffset);
+    CounterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    CounterBarrier.Transition.StateAfter = CopyAndPredicate;
+    Followup->ResourceBarrier(1, &CounterBarrier);
+    Followup->SetPredication(Counter.Get(), IAPredicate,
+                             D3D12_PREDICATION_OP_EQUAL_ZERO);
+    Followup->CopyBufferRegion(Readback.Get(), 288, Counter.Get(), 0,
+                               sizeof(UINT));
+    Followup->SetPredication(Counter.Get(), CSPredicate,
+                             D3D12_PREDICATION_OP_EQUAL_ZERO);
+    Followup->CopyBufferRegion(Readback.Get(), 296, Counter.Get(), 0,
+                               sizeof(UINT));
+    Followup->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+    CounterBarrier.Transition.StateBefore = CopyAndPredicate;
+    CounterBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Followup->ResourceBarrier(1, &CounterBarrier);
+  }
   Result = report("Close statistics end list", Followup->Close());
   if (FAILED(Result))
     return Result;
@@ -2676,6 +2717,9 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   UINT ExpectedInvocations = 420;
   std::memcpy(Expected.data() + 304, &ExpectedInvocations,
               sizeof(ExpectedInvocations));
+  if (QueryPredicate)
+    std::memcpy(Expected.data() + 296, &ExpectedInvocations,
+                sizeof(ExpectedInvocations));
   bool Held = false;
   UINT PendingCompletion = 0;
   UINT PendingProducer = 0;
@@ -9113,20 +9157,28 @@ int wmain(int Argc, wchar_t **Argv) {
       (SameTypeCrossQueueTimestampQueries &&
        std::wcscmp(Argv[2], L"copy") == 0) ||
       (TimestampQueries && std::wcsstr(Argv[1], L"copy") != nullptr);
-  bool PipelineStatistics =
+  bool QueryPredicate =
       Argc == 2 &&
-      (std::wcscmp(Argv[1], L"--pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-ordered-pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--cross-queue-pipeline-statistics") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-cross-queue-pipeline-statistics") ==
-           0 ||
-       std::wcscmp(Argv[1], L"--reference-cross-queue-pipeline-statistics") ==
-           0 ||
+      (std::wcscmp(Argv[1], L"--cross-queue-query-predicate") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-cross-queue-query-predicate") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-cross-queue-query-predicate") == 0 ||
        std::wcscmp(Argv[1],
-                   L"--reference-ordered-cross-queue-pipeline-statistics") ==
-           0);
+                   L"--reference-ordered-cross-queue-query-predicate") == 0);
+  bool PipelineStatistics =
+      QueryPredicate ||
+      (Argc == 2 &&
+       (std::wcscmp(Argv[1], L"--pipeline-statistics") == 0 ||
+        std::wcscmp(Argv[1], L"--ordered-pipeline-statistics") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-pipeline-statistics") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-ordered-pipeline-statistics") == 0 ||
+        std::wcscmp(Argv[1], L"--cross-queue-pipeline-statistics") == 0 ||
+        std::wcscmp(Argv[1], L"--ordered-cross-queue-pipeline-statistics") ==
+            0 ||
+        std::wcscmp(Argv[1], L"--reference-cross-queue-pipeline-statistics") ==
+            0 ||
+        std::wcscmp(Argv[1],
+                    L"--reference-ordered-cross-queue-pipeline-statistics") ==
+            0));
   D3D12_QUERY_TYPE IntervalType = D3D12_QUERY_TYPE_PIPELINE_STATISTICS;
   if (Argc == 2) {
     for (const wchar_t *Prefix :
@@ -9251,6 +9303,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "direct|compute|copy|"
         "--[reference-][ordered-]pipeline-statistics|"
         "--[reference-][ordered-]cross-queue-pipeline-statistics|"
+        "--[reference-][ordered-]cross-queue-query-predicate|"
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
@@ -9475,9 +9528,9 @@ int wmain(int Argc, wchar_t **Argv) {
         NotEqualSnapshot, CrossQueueTimestampQueries,
         SameTypeCrossQueueTimestampQueries);
   if (SUCCEEDED(Result) && PipelineStatistics)
-    Result =
-        exercisePipelineStatistics(Device.Get(), OrderedStatistics, Reference,
-                                   CrossQueueStatistics, IntervalType);
+    Result = exercisePipelineStatistics(Device.Get(), OrderedStatistics,
+                                        Reference, CrossQueueStatistics,
+                                        IntervalType, QueryPredicate);
   if (SUCCEEDED(Result) && RecordCounters)
     Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
                                     Reference, RecordStride);
@@ -9804,31 +9857,32 @@ int wmain(int Argc, wchar_t **Argv) {
                          : BufferCommands ? 9u
                          : PlacedBuffers || Footprints ? 0u
                                                        : 6u) &&
-          Copies == (StaticImagePromises     ? (OrderedRootPromises ? 7u : 19u)
-                     : InvalidAccessPromises ? (ImageUAVPromises ? 4u : 2u)
-                     : RootPromises ? (ImageUAVPromises    ? 7u
-                                       : UnboundedPromises ? 3u
-                                                           : 2u) *
-                                          (OrderedRootPromises ? 1u : 3u)
-                     : IndirectConstants
-                         ? (IndirectBuffers ? 5u : 3u) *
-                               (OrderedIndirectConstants ? 1u : 3u)
-                     : AtomicCopies       ? (OrderedAtomicCopies ? 11u : 33u)
-                     : RecordCounters     ? (OrderedRecordCounters ? 6u : 18u)
-                     : PipelineStatistics ? (OrderedStatistics ? 2u : 6u)
-                     : ImmediateWrites    ? ImmediateCopiesExpected
-                     : TimestampQueries   ? TimestampCopiesExpected
-                     : TextureViews       ? TextureCopiesExpected
-                     : BCCopies           ? 21u
-                     : ArrayTexture       ? 13u
-                     : TextureCopies      ? 7u
-                     : CounterDelta       ? 10u
-                     : Indirect || Predication ? 7u
-                     : BufferCommands          ? 4u
-                     : Planar                  ? (PlacedPlanar ? 14u : 5u)
-                     : CrossQueuePlacedBuffers ? 4u
-                     : PlacedBuffers || Footprints || SharedBuffer ? 2u
-                                                                   : 0u);
+          Copies ==
+              (StaticImagePromises     ? (OrderedRootPromises ? 7u : 19u)
+               : InvalidAccessPromises ? (ImageUAVPromises ? 4u : 2u)
+               : RootPromises          ? (ImageUAVPromises    ? 7u
+                                          : UnboundedPromises ? 3u
+                                                              : 2u) *
+                                             (OrderedRootPromises ? 1u : 3u)
+               : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
+                                         (OrderedIndirectConstants ? 1u : 3u)
+               : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
+               : RecordCounters    ? (OrderedRecordCounters ? 6u : 18u)
+               : PipelineStatistics
+                   ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)
+               : ImmediateWrites         ? ImmediateCopiesExpected
+               : TimestampQueries        ? TimestampCopiesExpected
+               : TextureViews            ? TextureCopiesExpected
+               : BCCopies                ? 21u
+               : ArrayTexture            ? 13u
+               : TextureCopies           ? 7u
+               : CounterDelta            ? 10u
+               : Indirect || Predication ? 7u
+               : BufferCommands          ? 4u
+               : Planar                  ? (PlacedPlanar ? 14u : 5u)
+               : CrossQueuePlacedBuffers ? 4u
+               : PlacedBuffers || Footprints || SharedBuffer ? 2u
+                                                             : 0u);
     }
   }
 #ifdef FEME_WARP_COEXIST
