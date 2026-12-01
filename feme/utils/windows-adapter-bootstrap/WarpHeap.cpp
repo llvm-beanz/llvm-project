@@ -253,6 +253,20 @@ struct HeapState {
   SRWLOCK MapLock = SRWLOCK_INIT;
   SIZE_T MapCount = 0;
   SIZE_T ResourceCount = 0;
+  WarpCpuPageableRegistration Registration{};
+};
+
+/// Pin registered handles through validation and their KMD paging callbacks.
+class PageableAccess {
+  WarpDeviceState *Owner;
+
+public:
+  explicit PageableAccess(WarpDeviceState *Owner) : Owner(Owner) {
+    AcquireSRWLockShared(&Owner->CpuPageableLock);
+  }
+  ~PageableAccess() { ReleaseSRWLockShared(&Owner->CpuPageableLock); }
+  PageableAccess(const PageableAccess &) = delete;
+  PageableAccess &operator=(const PageableAccess &) = delete;
 };
 
 struct ResourceGeometry {
@@ -966,6 +980,11 @@ HRESULT APIENTRY createHeapAndResource(
     ++State->ResourceCount;
     ++Owner->LiveResources;
   }
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate,
+                         D3D12DDI_HT_HEAP};
+  Owner->CpuPageableList = &State->Registration;
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
   return S_OK;
 }
 
@@ -1003,7 +1022,16 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
     Buffer->~ResourceState();
   }
   if (State) {
+    AcquireSRWLockExclusive(&Owner->CpuPageableLock);
     HRESULT Result = releaseAllocation(State);
+    if (!State->Allocation) {
+      auto **Entry = &Owner->CpuPageableList;
+      while (*Entry && *Entry != &State->Registration)
+        Entry = &(*Entry)->Next;
+      if (*Entry)
+        *Entry = State->Registration.Next;
+    }
+    ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
     Owner->HeapCleanupResult = Result;
     if (FAILED(Result))
       reportError(Owner, Result);
@@ -1148,25 +1176,18 @@ HRESULT validateObjects(WarpDeviceState *Owner, UINT Count,
   if (!Owner || (Count && !Objects))
     return E_INVALIDARG;
   for (UINT I = 0; I < Count; ++I) {
-    if (Objects[I].Type == D3D12DDI_HT_DESCRIPTOR_HEAP ||
-        Objects[I].Type == D3D12DDI_HT_QUERY_HEAP) {
-      bool Found = false;
-      AcquireSRWLockShared(&Owner->CpuPageableLock);
-      for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
-        Found |= Entry->Handle == Objects[I].Handle &&
-                 Entry->Type == Objects[I].Type;
-      ReleaseSRWLockShared(&Owner->CpuPageableLock);
-      if (!Found)
-        return E_INVALIDARG;
-      continue;
-    }
-    if (Objects[I].Type != D3D12DDI_HT_HEAP) {
+    if (Objects[I].Type != D3D12DDI_HT_HEAP &&
+        Objects[I].Type != D3D12DDI_HT_DESCRIPTOR_HEAP &&
+        Objects[I].Type != D3D12DDI_HT_QUERY_HEAP) {
       std::fprintf(stderr, "FeMe residency unsupported object type=%u\n",
                    Objects[I].Type);
       return E_NOTIMPL;
     }
-    auto *Heap = static_cast<HeapState *>(Objects[I].Handle);
-    if (!Heap || Heap->Owner != Owner)
+    bool Found = false;
+    for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
+      Found |=
+          Entry->Handle == Objects[I].Handle && Entry->Type == Objects[I].Type;
+    if (!Found)
       return E_INVALIDARG;
   }
   return S_OK;
@@ -1183,6 +1204,7 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
   HRESULT Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
+  PageableAccess Access(Owner);
   Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;
@@ -1242,6 +1264,7 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
   HRESULT Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
     return Result;
+  PageableAccess Access(Owner);
   Result = validateObjects(Owner, Args->NumObjects, Args->pObjects);
   if (FAILED(Result))
     return Result;

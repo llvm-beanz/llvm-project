@@ -222,6 +222,12 @@ null table views, required buffer bounds, partial waves, guards, replay and
 held recording/code lifetime. Native admission rejects volatile descriptors
 combined with static data. CBV creation ignores unspecified public descriptor
 tail padding forwarded by the stock runtime instead of removing valid devices.
+Heap residency additionally validates live per-owner registrations before
+dereferencing handles. Native null/inaccessible/foreign/stale requests preserve
+caller outputs and avoid KMD paging callbacks; failed deallocation retains
+registration until cleanup retry. Other handle-taking callbacks, public
+residency priorities/budgets and the remaining W2 resource contracts are not
+closed by this correction.
 The generated v111 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
@@ -691,9 +697,9 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders. Admit unbounded bindings publicly only with truthful tier/limit reporting, including live heap replacement, non-uniform lanes, dormant descriptors and invalid accesses. Check static/volatile promises across recording and execution. |
+| W2(a) | Exercise complete root-signature 1.0/1.1 validation and every admitted register/range/visibility combination against retained shaders. Admit unbounded bindings publicly only with truthful tier/limit reporting, including live heap replacement, non-uniform lanes, dormant descriptors and invalid accesses. Extend the passing CBV/raw-SRV promise controls to admitted UAV/image/sampler operations and GPU-side data changes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/budget behavior or explicitly constrain public admission. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources; add reserved/shared-resource and residency/priority/budget behavior or explicitly constrain public admission. Extend live-registry handle validation beyond residency callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 ```text

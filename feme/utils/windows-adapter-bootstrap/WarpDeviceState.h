@@ -33,7 +33,7 @@ struct WarpUserModeContext {
   UINT32 CommandBufferSize = 0;
 };
 
-/// Live CPU metadata admitted by the pageable-object callbacks.
+/// Live user-mode objects admitted by the pageable-object callbacks.
 struct WarpCpuPageableRegistration {
   WarpCpuPageableRegistration *Next = nullptr;
   void *Handle = nullptr;

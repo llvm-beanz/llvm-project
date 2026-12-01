@@ -634,8 +634,22 @@ bool residency() {
   Valid &= check(F.Errors.ValidCallbacks && F.Errors.ResidentCalls == 3 &&
                      F.Errors.EvictCalls == 1,
                  "only validated heap handles reach KMD paging callbacks");
+  Fixture Foreign;
+  if (!check(Foreign.create() == S_OK, "create foreign residency heap"))
+    return false;
+  Object.Type = D3D12DDI_HT_HEAP;
+  for (void *Handle : std::array<void *, 3>{
+           nullptr, reinterpret_cast<void *>(1), Foreign.Heap.pDrvPrivate}) {
+    Object.Handle = Handle;
+    Valid &= check(
+        F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
+            F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG && Fence == 99 &&
+            Resident.WaitMask == 8 && F.Errors.ResidentCalls == 3 &&
+            F.Errors.EvictCalls == 1 && F.Errors.ValidCallbacks,
+        "unregistered and foreign heaps reject without dereference or paging");
+  }
   int DescriptorHandle = 0;
-  feme::probe::WarpCpuPageableRegistration Descriptor{nullptr,
+  feme::probe::WarpCpuPageableRegistration Descriptor{F.State.CpuPageableList,
                                                       &DescriptorHandle};
   F.State.CpuPageableList = &Descriptor;
   D3D12DDI_HANDLE_AND_TYPE Mixed[2]{};
@@ -669,10 +683,23 @@ bool residency() {
                      F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
                      F.Errors.ResidentCalls == 4 && F.Errors.EvictCalls == 2,
                  "live CPU query heaps need no KMD paging operation");
-  F.State.CpuPageableList = nullptr;
+  F.State.CpuPageableList = Descriptor.Next;
   Valid &= check(F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
                      F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG,
                  "stale descriptor residency is rejected without dereference");
+  Object.Handle = F.Heap.pDrvPrivate;
+  Resident.pObjects = Evict.pObjects = &Object;
+  F.Table.pfnUnmapHeap(F.Device, F.Heap);
+  F.destroy();
+  Fence = 99;
+  Resident.WaitMask = 8;
+  Valid &= check(
+      !F.State.CpuPageableList &&
+          F.Table.pfnMakeResident(F.Device, &Resident) == E_INVALIDARG &&
+          F.Table.pfnEvict(F.Device, &Evict) == E_INVALIDARG && Fence == 99 &&
+          Resident.WaitMask == 8 && F.Errors.ResidentCalls == 4 &&
+          F.Errors.EvictCalls == 2 && F.Errors.ValidCallbacks,
+      "destroyed heaps leave no pageable registration or stale KMD operation");
   return Valid;
 }
 
@@ -748,18 +775,24 @@ bool removalCallbacks() {
     Deallocate.Errors.UnlockResult = E_ACCESSDENIED;
     Deallocate.Errors.DeallocateResult = Cause;
     Deallocate.destroy();
-    Valid &= check(Deallocate.State.QueueRemovalResult == Cause &&
-                       Deallocate.State.HeapCleanupResult == E_ACCESSDENIED &&
-                       Deallocate.Errors.Result == E_ACCESSDENIED &&
-                       Deallocate.State.LiveHeaps == 1 &&
-                       !Deallocate.State.LiveResources,
-                   "later cleanup removal survives earlier ordinary failure");
+    Valid &=
+        check(Deallocate.State.QueueRemovalResult == Cause &&
+                  Deallocate.State.HeapCleanupResult == E_ACCESSDENIED &&
+                  Deallocate.Errors.Result == E_ACCESSDENIED &&
+                  Deallocate.State.LiveHeaps == 1 &&
+                  !Deallocate.State.LiveResources &&
+                  Deallocate.State.CpuPageableList &&
+                  Deallocate.State.CpuPageableList->Handle ==
+                      Deallocate.Heap.pDrvPrivate &&
+                  Deallocate.State.CpuPageableList->Type == D3D12DDI_HT_HEAP,
+              "later cleanup removal survives earlier ordinary failure");
     Deallocate.Errors.UnlockResult = S_OK;
     Deallocate.Errors.DeallocateResult = S_OK;
     Deallocate.Table.pfnDestroyHeapAndResource(Deallocate.Device,
                                                Deallocate.Heap, {});
     Valid &=
         check(!Deallocate.State.LiveHeaps && !Deallocate.Errors.Memory &&
+                  !Deallocate.State.CpuPageableList &&
                   Deallocate.Errors.ValidCallbacks &&
                   Deallocate.State.QueueRemovalResult == Cause,
               "cleanup retry balances retained heap without losing removal");
@@ -882,7 +915,8 @@ bool removedResourceOperations() {
       F.Table.pfnDestroyHeapAndResource(F.Device, {}, Output.Resource);
 
     int Descriptor = 0;
-    feme::probe::WarpCpuPageableRegistration Registration{nullptr, &Descriptor};
+    feme::probe::WarpCpuPageableRegistration Registration{
+        F.State.CpuPageableList, &Descriptor};
     F.State.CpuPageableList = &Registration;
     Object.Handle = &Descriptor;
     Object.Type = D3D12DDI_HT_DESCRIPTOR_HEAP;
@@ -891,7 +925,7 @@ bool removedResourceOperations() {
                        Fence == 99 && Resident.WaitMask == 8 &&
                        F.Errors.ResidentCalls == 1 && !F.Errors.EvictCalls,
                    "CPU-only residency cannot report success after removal");
-    F.State.CpuPageableList = nullptr;
+    F.State.CpuPageableList = Registration.Next;
     Valid &= check(std::all_of(static_cast<unsigned char *>(F.Errors.Memory),
                                static_cast<unsigned char *>(F.Errors.Memory) +
                                    F.Errors.ExpectedSize,

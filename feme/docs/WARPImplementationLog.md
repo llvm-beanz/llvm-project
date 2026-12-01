@@ -708,6 +708,23 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Live heap residency admission
+
+Native make-resident/evict callbacks now resolve heap handles against the
+same per-device live pageable registry used for descriptor/query heaps.
+They no longer dereference an arbitrary caller handle to inspect its owner.
+A shared registration guard pins every validated object through the KMD
+paging callback and audit updates; successful heap destruction unregisters
+under the exclusive guard before private storage is released. Failed
+deallocation retains the registration for the existing cleanup retry.
+
+The native residency fixture passes null, inaccessible-address, foreign-owner
+and destroyed-heap rejection with unchanged fence/wait outputs and no KMD
+paging calls. Existing mixed real-heap/CPU-metadata, synchronous/pending/error,
+retained-removal and cleanup-retry controls still pass. This fixes live-owner
+residency admission, not general stale-handle validation in other callbacks,
+public residency priorities/budgets, reserved/shared resources or W2 closure.
+
 #### Public root-signature promises and CBV padding
 
 The original-DXIL `RootSignaturePromises.hlsl` public workload now executes
