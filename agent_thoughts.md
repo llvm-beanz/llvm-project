@@ -141896,3 +141896,28 @@ other W2 acceptance gates and the complete feature-level product remain open.
 Next steps: broaden owned/reference mirror coverage to other BC formats and
 dimensions; continue binding, resource, residency and queue acceptance gates.
 Run `check-feme` only after confirming FeMe Vulkan device selection.
+
+# WARP W2 complete BC-format mirrored sampler controls
+
+I extended the existing original-DXIL BC1 2D-array mirror gates to the other
+twelve BC2-BC7 formats, including sRGB and signed variants. The same fixture
+and independent compressed-block oracle check mirrored-repeat point sampling
+against mirror-once linear sampling. Dynamic heaps and scalar static root
+samplers, owned and stock-WARP reference execution, and ordinary and
+ordered/held execution make 112 required BC mirror gates in inventory v110.
+Product feature level remains null; the work does not close W2(c) or W2.
+
+The cached, PCH-disabled ARM64 standalone probe built and all 112 BC mirror
+gates passed, as did four existing sRGB/BC controls. After committing the
+matrix, I refreshed the assertions-enabled compiler DLL and relinked the
+standalone package, then reran all 116 gates successfully. The generated JSON
+has exactly one occurrence of each expected gate, both original-DXIL
+fixtures and product feature level null. `vulkaninfo --summary` did not show
+the FeMe CPU Vulkan device, so I did not run `check-feme` on a wrong ICD.
+Passing 112 absolute `.test` paths to Windows `llvm-lit.cmd` in one call hit
+the command-line limit; 16-path batches worked, and I recorded that process
+detail in the repository instructions.
+
+Next steps: test mirrored addressing in other image dimensions and remaining
+sampling combinations. Continue W2(a)-W2(d) binding, resources, residency and
+queue acceptance; run `check-feme` after confirming FeMe Vulkan selection.
