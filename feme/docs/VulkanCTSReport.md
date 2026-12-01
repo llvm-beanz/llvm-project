@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **146 cases pass**:
-74 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **148 cases pass**:
+76 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -132,6 +132,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Divergent private aggregate stores, including volatile/nontemporal stores | 1 |
 | Matching selection barriers and finite memory-free tessellation-control barrier loops | 3 |
 | Nested-loop memory masking and mixed-lane early-return captures | 3 |
+| Uniform resource-dependent loop exits after divergent diamonds | 2 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -164,6 +165,16 @@ lanes survive when other lanes later take a uniform header exit. Executable
 regressions cover mixed early/natural exits and masked private arrays across
 a partial wave, not just successful IR verification.
 
+When neither diamond arm changes a mask, its merge now preserves the incoming
+mask rather than manufacturing `select(cond, mask & cond, mask & !cond)`.
+Uniformity analysis otherwise treats this identity as divergent and rejects
+later resource-dependent loop exits. Live and side-effect masks are handled
+independently, retaining real discard/demote narrowing. This repairs
+`graphicsfuzz.cov-loop-replace-output-color-restore-original` and
+`graphicsfuzz.cov-nested-functions-loop-assign-global-array-element`.
+The executable regression fails without this fix and checks selective writes,
+uniform termination, partial waves and guard words with it.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -173,11 +184,11 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining: 85 Fail and one bounded timeout.**
+**Remaining: 83 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 64 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 62 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Rasterization line continuity | 2 | Compute barrier helper has nonlinear control flow, not a line-coverage mismatch |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
@@ -187,14 +198,15 @@ and `475a9e91e` (postmortem sources).
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-146 Pass, 85 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all seven new passes were originally failing cases,
-and none of that baseline's passing cases regressed.
+148 Pass, 83 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all nine new passes were originally failing cases,
+and none of that baseline's passing cases regressed. The latest mask-merge
+repair adds two passes without regressing any of the preceding 146 passes.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,474 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,475 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -210,9 +222,11 @@ rerun, and `after/logs/initial-00215.log` the bounded device-loss timeout.
 The rebased follow-up is under
 `/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261130/`:
 `baseline/report.txt` records 139 Pass / 92 Fail,
-`final-verification/report.txt` records 146 Pass / 85 Fail, and
-`check-feme-final.log` records the complete regression run.
-All 231 final outcomes match the preceding `premasked-memory-final/report.txt`.
+`mask-merge-after/report.txt` records 148 Pass / 83 Fail, and
+`check-feme-mask-merge-final.log` records the complete regression run.
+`final-verification/report.txt` records the preceding 146 Pass / 85 Fail
+result. `uniform-mask-old-regression.log` demonstrates that the new executable
+test fails on the previous compiler with a surviving divergent branch.
 `diagnostic/` retains captured IR and native scalar/SIMD reproducers.
 
 ## Executed-descriptor validation prerequisite, not CTS
