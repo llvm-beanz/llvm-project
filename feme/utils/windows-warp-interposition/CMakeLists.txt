@@ -503,9 +503,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 118)
+  set(FEME_WARP_PROFILE_VERSION 119)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
+  set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
   set(FEME_WARP_FLOAT_SAMPLER_GATES "")
@@ -526,8 +527,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   target_compile_options(warp-compiler-harness PRIVATE /W4 /WX /wd4201 /UNDEBUG)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-buffer
     COMMAND warp-compiler-harness)
+  foreach(version IN ITEMS 1.0 1.1)
+    set(gate "os-routed-warp-compiler-owned-static-sampler-budget-${version}")
+    feme_add_probe_test(NAME "${gate}"
+      COMMAND warp-compiler-harness --static-sampler-budget "${version}")
+    string(APPEND FEME_WARP_LARGE_STATIC_SAMPLER_GATES "    \"${gate}\",\n")
+    set(gate "os-routed-warp-compiler-reference-static-sampler-budget-${version}")
+    feme_add_probe_test(NAME "${gate}"
+      COMMAND warp-compiler-harness --reference-static-sampler-budget "${version}")
+    string(APPEND FEME_WARP_LARGE_STATIC_SAMPLER_GATES "    \"${gate}\",\n")
+  endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-placed-buffers
     COMMAND warp-compiler-harness --placed-buffers)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reject-reserved-buffer
+    COMMAND warp-compiler-harness --reject-reserved-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-footprint-copies
     COMMAND warp-compiler-harness --footprint-copies)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-ordered-footprint-copies
@@ -796,6 +809,16 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       COMMAND warp-compiler-harness --reference-counter-${operation}-commands)
     feme_add_probe_test(NAME os-routed-warp-compiler-owned-ordered-counter-${operation}-commands
       COMMAND warp-compiler-harness --ordered-counter-${operation}-commands)
+    foreach(mode IN ITEMS "" "ordered-" "reference-")
+      set(owner "owned-${mode}")
+      if(mode STREQUAL "reference-")
+        set(owner "${mode}")
+      endif()
+      set(gate "os-routed-warp-compiler-${owner}unbounded-counter-${operation}-commands")
+      feme_add_probe_test(NAME "${gate}"
+        COMMAND warp-compiler-harness "--${mode}counter-${operation}-commands" unbounded)
+      string(APPEND FEME_WARP_UNBOUNDED_COUNTER_GATES "    \"${gate}\",\n")
+    endforeach()
   endforeach()
   set(WARP_TYPED_FORMATS uint sint float uint2 sint2 float2 uint4 sint4 float4
     uint16 sint16 float16 uint8 sint8 unorm8

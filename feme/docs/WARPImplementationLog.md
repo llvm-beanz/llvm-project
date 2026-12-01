@@ -835,6 +835,36 @@ distinct states; it does not claim general sampler-budget exhaustion
 coverage. Inventory v113 requires the four controls. Broader root validation,
 other binding/resource/synchronization gates and W2 remain open.
 
+Inventory v119 adds owned and reference 1.0/1.1 cross-root budget controls.
+FeMe accounts for unique sampler states across all live roots on a device,
+independent of register, space and visibility. At 2032 distinct live states
+a new state fails with `E_OUTOFMEMORY`; the public device remains usable.
+Duplicate roots retain the shared state until the last reference is released.
+A creation that requests two new states with one slot left rolls back its
+partial reservation; native controls also check untouched private output.
+Stock WARP passed the within-limit controls and admitted a 2033rd distinct
+state in a separate experiment, so its exhaustion behavior is not used as
+an oracle. Returning `E_INVALIDARG` from the create DDI instead caused public
+device removal on the tested runtime.
+
+The v119 unbounded-counter probes exercise SM 5.1 increment, decrement,
+append and consume at slots 0 and 299, including exact counter and payload
+guards, post-record descriptor copies, null replacement, replay and held
+recordings. Stock WARP did not consistently select the right counter with
+the single non-uniformly indexed operation, so reference probes select
+between two operations in a branch and retain the same scalar readback
+checks. DXIL runtime-indexed counter coverage remains open.
+
+The public reserved-buffer probe verifies the unsupported tiled-resource
+tier, `E_INVALIDARG`, null output and an unremoved device. Allocation info,
+GPU virtual address and KMD allocation handle queries also reject stale
+or foreign private resource handles via the per-device registry. Shared
+committed buffers still create and export handles through the stock runtime;
+reopening one caused `DXGI_ERROR_DEVICE_REMOVED` with a
+`DXGI_ERROR_DRIVER_INTERNAL_ERROR` reason. Neither removing the WARP
+allocation sharing bit nor returning `DXGI_ERROR_UNSUPPORTED` from an
+explicit import DDI avoided this. Shared resources remain open under W2(c).
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

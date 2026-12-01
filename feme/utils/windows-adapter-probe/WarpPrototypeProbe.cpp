@@ -329,14 +329,15 @@ HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
                               ComPtr<ID3D12PipelineState> &Pipeline,
                               const D3D12_SHADER_BYTECODE *DXIL = nullptr,
                               const char *LegacyProfile = "cs_5_0",
-                              const D3D_SHADER_MACRO *Defines = nullptr) {
+                              const D3D_SHADER_MACRO *Defines = nullptr,
+                              UINT CompileFlags = 0) {
   ComPtr<ID3DBlob> Shader, Errors, RootBlob;
   HRESULT Result = S_OK;
   if (!DXIL) {
     Result = report("Compile application compute shader",
                     D3DCompile(Source, SourceSize, "FeMe command test", Defines,
-                               nullptr, "main", LegacyProfile, 0, 0, &Shader,
-                               &Errors));
+                               nullptr, "main", LegacyProfile, CompileFlags, 0,
+                               &Shader, &Errors));
     if (FAILED(Result)) {
       if (Errors)
         std::fprintf(stderr, "%.*s\n",
@@ -476,6 +477,33 @@ HRESULT waitQueue(ID3D12CommandQueue *Queue, ID3D12Fence *Fence, UINT64 Value) {
   HRESULT Result =
       report("Signal command completion", Queue->Signal(Fence, Value));
   return FAILED(Result) ? Result : waitFence(Fence, Value);
+}
+
+HRESULT exerciseReservedBufferRejection(ID3D12Device *Device) {
+  D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+  HRESULT Result =
+      report("Query tiled resource tier",
+             Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options,
+                                         sizeof(Options)));
+  if (FAILED(Result))
+    return Result;
+  if (Options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED)
+    return report("Unexpected tiled resource support", E_FAIL);
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> Resource;
+  Result =
+      report("Reject reserved buffer",
+             Device->CreateReservedResource(&Desc, D3D12_RESOURCE_STATE_COMMON,
+                                            nullptr, IID_PPV_ARGS(&Resource)));
+  if (Result != E_INVALIDARG || Resource)
+    return report("Unexpected reserved buffer result", E_FAIL);
+  return report("Device status after unsupported resource creation",
+                Device->GetDeviceRemovedReason());
 }
 
 HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
@@ -2440,6 +2468,79 @@ enum class RootPromiseViewKind {
   Comparison,
   TableAlias,
 };
+
+HRESULT exerciseStaticSamplerBudget(ID3D12Device *Device, bool Legacy,
+                                    bool Reference) {
+  constexpr UINT Limit = D3D12_MAX_LIVE_STATIC_SAMPLERS;
+  constexpr UINT Half = Limit / 2;
+  auto Create = [&](UINT First, UINT Count, UINT Space,
+                    ComPtr<ID3D12RootSignature> &Root, bool Fits,
+                    const char *Label) -> HRESULT {
+    std::vector<D3D12_STATIC_SAMPLER_DESC> Samplers(Count);
+    for (UINT I = 0; I < Count; ++I) {
+      auto &Sampler = Samplers[I];
+      Sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+      Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+          D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      Sampler.MaxAnisotropy = 1;
+      Sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+      Sampler.MipLODBias = static_cast<float>(First + I) / 128.0f;
+      Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+      Sampler.ShaderRegister = I;
+      Sampler.RegisterSpace = Space;
+    }
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+    if (Legacy) {
+      Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
+      Desc.Desc_1_0.NumStaticSamplers = Count;
+      Desc.Desc_1_0.pStaticSamplers = Samplers.data();
+    } else {
+      Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+      Desc.Desc_1_1.NumStaticSamplers = Count;
+      Desc.Desc_1_1.pStaticSamplers = Samplers.data();
+    }
+    ComPtr<ID3DBlob> Blob;
+    HRESULT Result =
+        report("Serialize static sampler budget root",
+               D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr));
+    if (FAILED(Result))
+      return Result;
+    Result =
+        report(Label, Device->CreateRootSignature(
+                          0, Blob->GetBufferPointer(), Blob->GetBufferSize(),
+                          IID_PPV_ARGS(Root.ReleaseAndGetAddressOf())));
+    if ((Fits ? Result != S_OK || !Root : Result != E_OUTOFMEMORY || Root) ||
+        Device->GetDeviceRemovedReason() != S_OK)
+      return report("Unexpected static sampler budget result", E_FAIL);
+    return S_OK;
+  };
+  ComPtr<ID3D12RootSignature> A, B, Duplicate, Refill, Excess;
+  HRESULT Result = Create(0, Half, 0, A, true, "Create first sampler set");
+  if (SUCCEEDED(Result))
+    Result = Create(Half, Limit - Half, 0, B, true, "Fill sampler budget");
+  if (SUCCEEDED(Result))
+    Result = Create(0, 1, 1, Duplicate, true, "Share sampler at budget");
+  if (SUCCEEDED(Result) && !Reference)
+    Result = Create(Limit - 1, 2, 0, Excess, false, "Reject excess sampler");
+  if (FAILED(Result))
+    return Result;
+  A.Reset();
+  Result =
+      Create(1, Half - 1, 0, Refill, true, "Refill released sampler slots");
+  if (SUCCEEDED(Result) && !Reference)
+    Result =
+        Create(Limit, 1, 0, Excess, false, "Reject while duplicate is live");
+  if (FAILED(Result))
+    return Result;
+  Duplicate.Reset();
+  if (!Reference)
+    Result =
+        Create(Limit, 2, 0, Excess, false, "Roll back partial reservation");
+  if (FAILED(Result))
+    return Result;
+  return Create(Limit + 1, 1, 0, Excess, true,
+                "Reuse last released sampler slot");
+}
 
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
@@ -5336,6 +5437,8 @@ HRESULT exerciseTextureViews(
   return S_OK;
 }
 
+constexpr UINT FarCounterIndex = 299;
+
 HRESULT exerciseBufferCommands(
     ID3D12Device *Device, const D3D12_SHADER_BYTECODE *DXIL = nullptr,
     bool Ordered = false, bool Indirect = false, bool CBV = false,
@@ -5343,7 +5446,8 @@ HRESULT exerciseBufferCommands(
     bool Structured = false, bool Arrays = false,
     DXGI_FORMAT Typed = DXGI_FORMAT_UNKNOWN, bool Predication = false,
     BufferCounterOperation CounterOperation = BufferCounterOperation::None,
-    bool MappedTyped = false, bool TypedUAV = false, bool Visibility = false) {
+    bool MappedTyped = false, bool TypedUAV = false, bool Visibility = false,
+    bool UnboundedCounters = false, bool Reference = false) {
   bool Append = CounterOperation == BufferCounterOperation::Append;
   bool Consume = CounterOperation == BufferCounterOperation::Consume;
   int CounterDelta =
@@ -5436,13 +5540,30 @@ HRESULT exerciseBufferCommands(
       "#endif\n"
       "#elif defined(STRUCTURED_VIEWS)\n"
       "#ifdef DESCRIPTOR_ARRAYS\n"
+      "#ifdef FAR_COUNTER_INDEX\n"
+      "#define COUNTER_INDEX NonUniformResourceIndex(index % 2 ? "
+      "FAR_COUNTER_INDEX : 0)\n"
+      "#define SECOND_COUNTER FAR_COUNTER_INDEX\n"
+      "#else\n"
+      "#define SECOND_COUNTER 1\n"
+      "#endif\n"
       "#ifdef APPEND_VIEWS\n"
+      "#ifdef FAR_COUNTER_INDEX\n"
+      "AppendStructuredBuffer<uint> output[] : register(u3);\n"
+      "#else\n"
       "AppendStructuredBuffer<uint> output[2] : register(u3);\n"
+      "#endif\n"
+      "#elif defined(FAR_COUNTER_INDEX) && !defined(CONSUME_VIEWS)\n"
+      "RWStructuredBuffer<uint> output[] : register(u3);\n"
       "#else\n"
       "RWStructuredBuffer<uint> output[2] : register(u3);\n"
       "#endif\n"
       "#ifdef CONSUME_VIEWS\n"
+      "#ifdef FAR_COUNTER_INDEX\n"
+      "ConsumeStructuredBuffer<uint> counterInput[] : register(u7);\n"
+      "#else\n"
       "ConsumeStructuredBuffer<uint> counterInput[2] : register(u7);\n"
+      "#endif\n"
       "#endif\n"
       "#else\n"
       "RWStructuredBuffer<uint> output : register(u3);\n"
@@ -5470,7 +5591,11 @@ HRESULT exerciseBufferCommands(
       "struct ConstantsType { uint values[2]; };\n"
       "ConstantBuffer<ConstantsType> A[2] : register(b3);\n"
       "ConstantBuffer<ConstantsType> B[2] : register(b3, space7);\n"
+      "#if defined(FAR_COUNTER_INDEX) && !defined(CONSUME_VIEWS)\n"
+      "#define OUTPUT output[COUNTER_INDEX]\n"
+      "#else\n"
       "#define OUTPUT output[NonUniformResourceIndex(index % 2)]\n"
+      "#endif\n"
       "#else\n"
       "#define OUTPUT output\n"
       "#ifdef INLINE_CONSTANTS\n"
@@ -5508,17 +5633,28 @@ HRESULT exerciseBufferCommands(
       "}\n"
       "#endif\n"
       "#ifdef COUNTER_VIEWS\n"
+      "#if defined(FAR_COUNTER_INDEX) && !defined(REFERENCE_COUNTER)\n"
       "#ifdef APPEND_VIEWS\n"
-      "if (index % 2) output[1].Append(index);\n"
+      "output[COUNTER_INDEX].Append(index);\n"
+      "#elif defined(CONSUME_VIEWS)\n"
+      "OUTPUT[index] = counterInput[COUNTER_INDEX].Consume();\n"
+      "#else\n"
+      "output[COUNTER_INDEX][index] = "
+      "output[COUNTER_INDEX].COUNTER_OPERATION();\n"
+      "#endif\n"
+      "#else\n"
+      "#ifdef APPEND_VIEWS\n"
+      "if (index % 2) output[SECOND_COUNTER].Append(index);\n"
       "else output[0].Append(index);\n"
       "#elif defined(CONSUME_VIEWS)\n"
-      "if (index % 2) OUTPUT[index] = counterInput[1].Consume();\n"
+      "if (index % 2) OUTPUT[index] = counterInput[SECOND_COUNTER].Consume();\n"
       "else OUTPUT[index] = counterInput[0].Consume();\n"
       "#else\n"
       "if (index % 2)\n"
-      "  OUTPUT[index] = output[1].COUNTER_OPERATION();\n"
+      "  OUTPUT[index] = output[SECOND_COUNTER].COUNTER_OPERATION();\n"
       "else\n"
       "  OUTPUT[index] = output[0].COUNTER_OPERATION();\n"
+      "#endif\n"
       "#endif\n"
       "#elif defined(TYPED_UAV_VIEWS)\n"
       "OUTPUT[index] = OUTPUT[index] + "
@@ -5596,6 +5732,8 @@ HRESULT exerciseBufferCommands(
       for (auto &Range : ViewRanges)
         Range.NumDescriptors = 2;
     ViewRanges[2].BaseShaderRegister = 7;
+    if (UnboundedCounters)
+      ViewRanges[Consume ? 2 : 1].NumDescriptors = UINT_MAX;
     Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     Parameters[0].DescriptorTable.NumDescriptorRanges = Consume ? 3 : 2;
     Parameters[0].DescriptorTable.pDescriptorRanges = ViewRanges;
@@ -5619,6 +5757,12 @@ HRESULT exerciseBufferCommands(
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12PipelineState> Pipeline;
   std::vector<D3D_SHADER_MACRO> Defines;
+  std::string FarCounter = std::to_string(FarCounterIndex);
+  if (UnboundedCounters) {
+    Defines.push_back({"FAR_COUNTER_INDEX", FarCounter.c_str()});
+    if (Reference)
+      Defines.push_back({"REFERENCE_COUNTER", "1"});
+  }
   if (Inline)
     Defines.push_back({"INLINE_CONSTANTS", "1"});
   if (Views)
@@ -5683,7 +5827,8 @@ HRESULT exerciseBufferCommands(
       Device, ConstantBindings ? CBVSource : Source,
       ConstantBindings ? sizeof(CBVSource) - 1 : sizeof(Source) - 1, RootDesc,
       Root, Pipeline, DXIL, ConstantBindings ? "cs_5_1" : "cs_5_0",
-      Inline || Views ? Defines.data() : nullptr);
+      Inline || Views ? Defines.data() : nullptr,
+      UnboundedCounters ? D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES : 0);
   if (FAILED(Result))
     return Result;
   constexpr UINT Threads = 180, Words = Threads + 16;
@@ -5786,6 +5931,7 @@ HRESULT exerciseBufferCommands(
   UINT DescriptorStride = 0;
   D3D12_CPU_DESCRIPTOR_HANDLE CPUStart{}, GPUCPUStart{};
   D3D12_GPU_DESCRIPTOR_HANDLE GPUStart{};
+  const UINT CounterHeapBase = Consume ? 10 : 8;
   if (Tables) {
     D3D12_DESCRIPTOR_HEAP_DESC DescriptorDesc{};
     DescriptorDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -5798,6 +5944,8 @@ HRESULT exerciseBufferCommands(
     DescriptorDesc.NumDescriptors = Consume ? 12
                                     : Views ? (Arrays ? 10 : 8)
                                             : 6;
+    if (UnboundedCounters)
+      DescriptorDesc.NumDescriptors = CounterHeapBase + FarCounterIndex + 1;
     DescriptorDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     Result = report("Create shader-visible descriptor heap",
                     Device->CreateDescriptorHeap(
@@ -6235,11 +6383,19 @@ HRESULT exerciseBufferCommands(
                 Null ? nullptr : Counters.Get(), &SourceView,
                 {CPUStart.ptr + (8 + I) * DescriptorStride});
           }
+        UINT ViewCount = InputCount + OutputCount + (Consume ? 2 : 0);
         Device->CopyDescriptorsSimple(
-            InputCount + OutputCount + (Consume ? 2 : 0),
+            ViewCount - UnboundedCounters,
             {GPUCPUStart.ptr + (Arrays ? 6 : 5) * DescriptorStride},
             {CPUStart.ptr + (Arrays ? 4 : 2) * DescriptorStride},
             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        if (UnboundedCounters)
+          Device->CopyDescriptorsSimple(
+              1,
+              {GPUCPUStart.ptr +
+               (CounterHeapBase + FarCounterIndex) * DescriptorStride},
+              {CPUStart.ptr + (CounterHeapBase - 1) * DescriptorStride},
+              D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
       }
       D3D12_CPU_DESCRIPTOR_HANDLE Destinations[] = {
           {GPUCPUStart.ptr + 2 * DescriptorStride},
@@ -6902,6 +7058,7 @@ int wmain(int Argc, wchar_t **Argv) {
       }
     }
   int CounterDelta = 0;
+  bool UnboundedCounters = false;
   BufferCounterOperation CounterOperation = BufferCounterOperation::None;
   const BufferCounterOperation CounterOperations[] = {
       BufferCounterOperation::Increment, BufferCounterOperation::Decrement,
@@ -6922,10 +7079,12 @@ int wmain(int Argc, wchar_t **Argv) {
        L"--dxil-counter-consume-commands"}};
   for (UINT I = 0; I < ARRAYSIZE(CounterModes); ++I)
     for (UINT J = 0; J < 4; ++J)
-      if (Argc == (J == 3 ? 3 : 2) &&
-          std::wcscmp(Argv[1], CounterModes[I][J]) == 0) {
+      if (Argc >= 2 && std::wcscmp(Argv[1], CounterModes[I][J]) == 0 &&
+          (Argc == (J == 3 ? 3 : 2) ||
+           (Argc == 3 && J != 3 && std::wcscmp(Argv[2], L"unbounded") == 0))) {
         CounterDelta = I == 1 || I == 3 ? -1 : 1;
         CounterOperation = CounterOperations[I];
+        UnboundedCounters = Argc == 3 && J != 3;
         ReferenceArrays |= J == 1;
         OrderedArrays |= J == 2;
         DXILArrays |= J == 3;
@@ -6983,6 +7142,8 @@ int wmain(int Argc, wchar_t **Argv) {
   bool PlacedBuffers =
       ReferencePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-buffers") == 0);
+  bool ReservedResource =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
   bool BCCopies = false;
   DXGI_FORMAT BCFormat = DXGI_FORMAT_UNKNOWN, BCStorage = DXGI_FORMAT_UNKNOWN;
   if (Argc == 3 || Argc == 4)
@@ -7733,14 +7894,22 @@ int wmain(int Argc, wchar_t **Argv) {
       RecordCounters && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceRecordCounters =
       RecordCounters && std::wcsstr(Argv[1], L"reference") != nullptr;
-  bool Reference =
-      ReferenceRootPromises || ReferenceRecordCounters || ReferenceStatistics ||
-      ReferenceImmediateWrites || ReferenceAtomicCopies ||
-      ReferenceIndirectConstants || ReferenceTimestampQueries ||
-      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
-      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
-      ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
-      (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
+  bool StaticSamplerBudget =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--static-sampler-budget") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-static-sampler-budget") == 0) &&
+      (std::wcscmp(Argv[2], L"1.0") == 0 || std::wcscmp(Argv[2], L"1.1") == 0);
+  bool ReferenceStaticSamplerBudget =
+      StaticSamplerBudget && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
+                   ReferenceRecordCounters || ReferenceStatistics ||
+                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
+                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
+                   ReferenceViews || ReferenceTables || ReferenceConstants ||
+                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
+                   ReferenceBufferCommands || ReferencePlacedBuffers ||
+                   ReferenceFootprints || ReferenceTextureViews ||
+                   (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
@@ -7764,13 +7933,15 @@ int wmain(int Argc, wchar_t **Argv) {
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
-      !RootPromises) {
+      !RootPromises && !StaticSamplerBudget && !ReservedResource) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--fences|"
+        "--[reference-]static-sampler-budget 1.0|1.1|"
+        "--reject-reserved-buffer|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -7968,6 +8139,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseBuffer(Device.Get());
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get());
+  if (SUCCEEDED(Result) && ReservedResource)
+    Result = exerciseReservedBufferRejection(Device.Get());
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
@@ -8009,6 +8182,9 @@ int wmain(int Argc, wchar_t **Argv) {
         exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises, Reference,
                              TablePromises, PromiseFlags, LegacyPromises,
                              UnboundedPromises, PromiseFault, PromiseViewKind);
+  if (SUCCEEDED(Result) && StaticSamplerBudget)
+    Result = exerciseStaticSamplerBudget(
+        Device.Get(), std::wcscmp(Argv[2], L"1.0") == 0, Reference);
   if (SUCCEEDED(Result) && TextureViews)
     Result = exerciseTextureViews(
         Device.Get(), DXIL, OrderedTextureViews, SingleLayerTextureViews,
@@ -8029,7 +8205,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Device.Get(), DXILBufferCommands ? &DXIL : nullptr,
         OrderedBufferCommands, Indirect, CBV, Inline, Tables, Views,
         StructuredViews, Arrays, Typed, Predication, CounterOperation,
-        MappedTyped, TypedUAV, Visibility);
+        MappedTyped, TypedUAV, Visibility, UnboundedCounters, Reference);
 #ifdef FEME_WARP_COEXIST
   if (SUCCEEDED(Result) && Coexist)
     Result = Coexistence.compile();
