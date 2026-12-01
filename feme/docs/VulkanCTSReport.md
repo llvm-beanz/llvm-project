@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **156 cases pass**:
-84 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **160 cases pass**:
+88 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -136,6 +136,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Loop-body diamond preservation while peeling exit relays | 4 |
 | Resource-dependent body-entry exits in divergent outer loops | 2 |
 | Nonlinear compute barriers within a single SIMD wave | 2 |
+| Nonlinear multi-wave compute barrier continuations | 4 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -208,6 +209,22 @@ memory scopes and barrier placement. Existing unsupported-shape tests now
 use two waves to retain their negative coverage. Existing supported splitting
 paths and multi-wave restrictions are unchanged.
 
+Nonlinear multi-wave bodies now have a general continuation fallback when
+the specialized splitting paths do not recognize their CFG. Each wave yields
+at a barrier and resumes from a per-wave context on the next group-wide
+round. Loop state, PHIs, and fixed private allocations survive re-entry;
+over-alignment and memory scopes are preserved. This repairs
+`graphicsfuzz.barrier-in-loop-with-break`,
+`graphicsfuzz.two-for-loops-with-barrier-function`, and both
+`rasterization.line_continuity` cases (`line-strip` and `polygon-mode-lines`).
+These rasterization failures were in their compute helper, not line coverage.
+The executable regression fails on the preceding compiler and checks nested
+loops, repeated cross-wave shared-memory updates, a partial last wave,
+32-byte-aligned private storage, and guarded outputs. Transform tests cover
+Group/Device/All fences, non-returning kernels that must yield, updated
+memory/synchronization attributes, and diagnosed dynamic private allocation.
+Existing specialized paths remain unchanged.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -217,30 +234,30 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 75 Fail and one bounded timeout.**
+**Remaining original problem cases: 71 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 54 | Unsupported divergent/nested loop, reconvergence, discard and multi-wave barrier shapes |
-| Rasterization line continuity | 2 | Compute barrier helper has nonlinear control flow, not a line-coverage mismatch |
+| GraphicsFuzz | 52 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
-| Experimental shader timeout | 16 | GLSL now compiles; nested barrier loops are rejected by CPU entry wrapping |
+| Experimental shader timeout | 16 | GLSL now compiles; linearization rejects loops without a recognized uniform exit; a real watchdog/device-loss policy is still needed |
 | Experimental device loss | 1 timeout | An intentional infinite shader needs device-loss/watchdog support; killed at the 60-second runner limit |
 
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-156 Pass, 75 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
-was 139 Pass and 92 Fail; all 17 new passes were originally failing cases,
+160 Pass, 71 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all 21 new passes were originally failing cases,
 and none of that baseline's passing cases regressed. The preceding two loop repairs
 add six passes without regressing any of the preceding 148 passes. The
 single-wave barrier repair adds two without regressing the preceding 154.
+The continuation fallback adds four without regressing the preceding 156.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,479 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,482 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -289,6 +306,19 @@ reruns confirm vendor `0x10000` and `FeMe CPU Vulkan Device`.
 `single-wave-old-regression.log` retains the executable regression's
 failure on the preceding compiler. `barrier-capture/` retains actual CTS
 shader diagnostics, including the still-unsupported multi-wave cases.
+
+The continuation follow-up's `multi-wave-original-final/report.txt` records
+160 Pass / 71 Fail. `multi-wave-broader-final/report.txt` covers every original
+GraphicsFuzz case (704 Pass / 53 Fail) plus 12 mesh/task group-memory-barrier
+controls (10 Pass / 2 NotSupported, unchanged from the original report).
+Per-case comparison finds exactly the four expected original-problem
+improvements and two GraphicsFuzz improvements, without regressions.
+All 302 original-problem and 822 broader-run QPA headers, including recovery
+attempts, confirm the FeMe device. `check-feme-multi-wave-final.log` records
+4,482 Pass / 29 Unsupported. `multi-wave-old-regression.log` proves the
+executable regression fails before continuation lowering, and
+`multi-wave-barriers-after/` retains the focused actual-shader rerun.
+The previously unsupported multi-wave captures now wrap and verify.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
