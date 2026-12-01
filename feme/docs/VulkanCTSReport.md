@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **139 cases pass**:
-67 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **146 cases pass**:
+74 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -129,6 +129,9 @@ This is a rerun of the reported problems, not another full CTS run.
 | SPIR-V null constants, struct pointer arithmetic, typed memory copies and workgroup pointer comparisons | 53 |
 | Dynamic varying-array writes (previously SIGSEGV) | 12 |
 | Fractional-odd inner-triangle invariance | 2 |
+| Divergent private aggregate stores, including volatile/nontemporal stores | 1 |
+| Matching selection barriers and finite memory-free tessellation-control barrier loops | 3 |
+| Nested-loop memory masking and mixed-lane early-return captures | 3 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -147,6 +150,20 @@ factor-three interior positions. This resolves the apparent conflict described
 in the historical L346 entry without changing the unsubdivided all-ones case:
 all 192 tessellation invariance and all 18 tesscoord cases pass.
 
+Private aggregate stores reconstruct each lane's nested struct/array value
+while preserving the original store's volatility, alignment and metadata.
+Matching barriers in every selection arm, and repeated identical barriers in
+finite memory-free loops, normalize to the existing single-barrier hull path.
+Pure denormal-handling intrinsics do not prevent that normalization; loops
+with real memory communication are deliberately not collapsed.
+
+Nested uniform memory loops now inherit the enclosing loop's active mask.
+Memory already masked by an earlier diamond walk also intersects that mask
+with current loop liveness. Nonconstant values captured by early-returning
+lanes survive when other lanes later take a uniform header exit. Executable
+regressions cover mixed early/natural exits and masked private arrays across
+a partial wave, not just successful IR verification.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -156,12 +173,11 @@ experimental cases pass.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining: 92 Fail and one bounded timeout.**
+**Remaining: 85 Fail and one bounded timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 68 | Unsupported divergent/nested loop, reconvergence, discard or aggregate-store shapes |
-| SPIR-V graphics barriers | 3 | Tessellation-control barrier count/region restrictions |
+| GraphicsFuzz | 64 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Rasterization line continuity | 2 | Compute barrier helper has nonlinear control flow, not a line-coverage mismatch |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
@@ -171,12 +187,16 @@ and `475a9e91e` (postmortem sources).
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The final rerun of the other 231 cases reports
-139 Pass, 92 Fail, zero InternalError and zero Unrun.
+146 Pass, 85 Fail, zero InternalError and zero Unrun. A fresh rebased baseline
+was 139 Pass and 92 Fail; all seven new passes were originally failing cases,
+and none of that baseline's passing cases regressed.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
-confirmed the FeMe CPU Vulkan ICD. Final `ninja -C build-rel -j 6 check-feme`
-passes 4,462 checks with 28 unsupported. The isolated upstream MLIR regression
-passes. Broader CTS checks pass all 160 supported mesh in/out cases
+confirmed the FeMe CPU Vulkan ICD. Final
+`cmake --build build-rel --target check-feme --parallel 6`
+passes 4,474 checks with 29 unsupported. The earlier isolated upstream MLIR
+regression passes. Earlier broader CTS checks pass all 160 supported mesh
+in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
 cases, 18 tesscoord cases and 90 supported 2D image-store formats
 (65 NotSupported). One intervening full-suite run hit a
@@ -187,6 +207,13 @@ Artifacts, baseline, final reports and compiler/debugger diagnostics are under
 `/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/`.
 `before/report.txt` records the baseline, `final/report.txt` the final 231-case
 rerun, and `after/logs/initial-00215.log` the bounded device-loss timeout.
+The rebased follow-up is under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261130/`:
+`baseline/report.txt` records 139 Pass / 92 Fail,
+`final-verification/report.txt` records 146 Pass / 85 Fail, and
+`check-feme-final.log` records the complete regression run.
+All 231 final outcomes match the preceding `premasked-memory-final/report.txt`.
+`diagnostic/` retains captured IR and native scalar/SIMD reproducers.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
