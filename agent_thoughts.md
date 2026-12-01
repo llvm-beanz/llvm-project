@@ -142575,3 +142575,21 @@ The independent fence-robustness method is still a failure on FeMe:
 its reverse copy lacks a confirmed producer handoff, so its result
 does not isolate fence lifetime behavior. Keep the explicit state
 checks and use the bounded public case for the release contract.
+
+# W2 whole planar texture copies
+
+The v161 assertions-enabled `check-feme` run passed 4,472 tests with
+15 skipped and 10 unsupported. v162 now admits whole copies of
+same-format NV12, P010 and P016 via the existing checked per-plane
+layout. The owned and stock gates verify both planes through guarded
+readback and SRVs, for committed textures and disjoint placements in
+one heap, including split barriers and copy-to-direct handoffs. Both
+ARM64 harnesses built and 139 focused cases passed. The v162 full suite
+was started separately in `build-rel\w2-v162-check-feme.log`.
+
+The bounded public residency checks already exercise priority assignment
+to different objects but do not distinguish eviction priority order.
+The kernel owns that ordering. Do not equate `SetResidencyPriority`
+success or injected KMD failure with an observed public eviction.
+Shared textures and static sampler mismatches still lack a proven
+admission boundary that avoids unexpected device removal.
