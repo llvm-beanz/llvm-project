@@ -972,6 +972,14 @@ rejects a reserved RGBA8 Texture2D with 64 KiB undefined swizzle.
 Like the reserved buffer control, it returns `E_INVALIDARG` and no
 resource without removing the owned device.
 
+Inventory v135 extends the two-plane layout to committed P010 and P016.
+Both routes check `R16_TYPELESS` and `R16G16_TYPELESS` copy footprints,
+independent plane barriers, exact copy bytes and padding, and
+`R16_UNORM`/`R16G16_UNORM` shader loads including an out-of-bounds zero.
+The shader reconstructs full stored words, including bits below the
+high byte; P010 data leaves its low six bits clear. No planar UAVs,
+video processing or shared import are claimed.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

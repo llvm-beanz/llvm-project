@@ -105,6 +105,7 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R8G8_SINT:
     return DXGI_FORMAT_R8G8_TYPELESS;
   case DXGI_FORMAT_R16_TYPELESS:
+  case DXGI_FORMAT_R16_UNORM:
   case DXGI_FORMAT_R16_FLOAT:
   case DXGI_FORMAT_R16_UINT:
   case DXGI_FORMAT_R16_SINT:
@@ -116,6 +117,7 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R8G8B8A8_SINT:
     return DXGI_FORMAT_R8G8B8A8_TYPELESS;
   case DXGI_FORMAT_R16G16_TYPELESS:
+  case DXGI_FORMAT_R16G16_UNORM:
   case DXGI_FORMAT_R16G16_UINT:
   case DXGI_FORMAT_R16G16_SINT:
   case DXGI_FORMAT_R16G16_FLOAT:
@@ -190,16 +192,21 @@ UINT warpTextureBlockExtent(DXGI_FORMAT Format) {
   }
 }
 
+static bool isSampledOnlyFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_R8G8_UNORM || Format == DXGI_FORMAT_R16_UNORM ||
+         Format == DXGI_FORMAT_R16G16_UNORM ||
+         Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+}
+
 bool warpTextureViewFormatCompatible(DXGI_FORMAT Resource, DXGI_FORMAT View) {
-  if (!warpFormatElementSize(View) && View != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
-      View != DXGI_FORMAT_R8G8_UNORM && View != DXGI_FORMAT_BC1_UNORM &&
-      View != DXGI_FORMAT_BC1_UNORM_SRGB && View != DXGI_FORMAT_BC2_UNORM &&
-      View != DXGI_FORMAT_BC2_UNORM_SRGB && View != DXGI_FORMAT_BC3_UNORM &&
-      View != DXGI_FORMAT_BC3_UNORM_SRGB && View != DXGI_FORMAT_BC4_UNORM &&
-      View != DXGI_FORMAT_BC4_SNORM && View != DXGI_FORMAT_BC5_UNORM &&
-      View != DXGI_FORMAT_BC5_SNORM && View != DXGI_FORMAT_BC6H_UF16 &&
-      View != DXGI_FORMAT_BC6H_SF16 && View != DXGI_FORMAT_BC7_UNORM &&
-      View != DXGI_FORMAT_BC7_UNORM_SRGB)
+  if (!warpFormatElementSize(View) && !isSampledOnlyFormat(View) &&
+      View != DXGI_FORMAT_BC1_UNORM && View != DXGI_FORMAT_BC1_UNORM_SRGB &&
+      View != DXGI_FORMAT_BC2_UNORM && View != DXGI_FORMAT_BC2_UNORM_SRGB &&
+      View != DXGI_FORMAT_BC3_UNORM && View != DXGI_FORMAT_BC3_UNORM_SRGB &&
+      View != DXGI_FORMAT_BC4_UNORM && View != DXGI_FORMAT_BC4_SNORM &&
+      View != DXGI_FORMAT_BC5_UNORM && View != DXGI_FORMAT_BC5_SNORM &&
+      View != DXGI_FORMAT_BC6H_UF16 && View != DXGI_FORMAT_BC6H_SF16 &&
+      View != DXGI_FORMAT_BC7_UNORM && View != DXGI_FORMAT_BC7_UNORM_SRGB)
     return false;
   return Resource == View || (Resource == warpTextureFormatFamily(View));
 }
@@ -314,10 +321,22 @@ UINT layerCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
   return Desc.ResourceType == D3D12DDI_RT_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
 }
 
+DXGI_FORMAT planeStorageFormat(DXGI_FORMAT Format, UINT Plane) {
+  switch (Format) {
+  case DXGI_FORMAT_NV12:
+    return Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
+  case DXGI_FORMAT_P010:
+  case DXGI_FORMAT_P016:
+    return Plane ? DXGI_FORMAT_R16G16_TYPELESS : DXGI_FORMAT_R16_TYPELESS;
+  default:
+    return DXGI_FORMAT_UNKNOWN;
+  }
+}
+
 UINT subresourceCount(const ResourceState &Resource) {
   const auto &Desc = Resource.Desc;
   return Desc.MipLevels * layerCount(Desc) *
-         (Desc.Format == DXGI_FORMAT_NV12 ? 2 : 1);
+         (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
 }
 
 WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
@@ -609,8 +628,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     if (Args->Layout != D3D12DDI_TL_UNDEFINED &&
         Args->Layout != D3D12DDI_TL_ROW_MAJOR)
       return E_NOTIMPL;
-    bool NV12 = Args->Format == DXGI_FORMAT_NV12;
-    UINT ElementSize = NV12 ? 1 : warpTextureElementSize(Args->Format);
+    auto LumaFormat = planeStorageFormat(Args->Format, 0);
+    bool Planar = LumaFormat != DXGI_FORMAT_UNKNOWN;
+    UINT ElementSize =
+        warpTextureElementSize(Planar ? LumaFormat : Args->Format);
     UINT Block = warpTextureBlockExtent(Args->Format);
     if (!ElementSize)
       return E_NOTIMPL;
@@ -619,8 +640,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          Args->Height % Block ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
-    if ((Args->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
-         Args->Format == DXGI_FORMAT_R8G8_UNORM) &&
+    if (isSampledOnlyFormat(Args->Format) &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
       return E_INVALIDARG;
     UINT DimensionLimit = Is3D ? 2048 : 16384;
@@ -637,7 +657,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       ++MaxMips;
     if (Args->MipLevels > MaxMips)
       return E_INVALIDARG;
-    if (NV12 &&
+    if (Planar &&
         (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2 ||
          Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
@@ -647,10 +667,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
         Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize, 256,
         512);
-    if (NV12) {
+    if (Planar) {
       auto Chroma = feme::image::computeSubresourceLayouts(
           false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2, 1, 1,
-          Args->DepthOrArraySize, 1, 1, 1, 2, 256, 512);
+          Args->DepthOrArraySize, 1, 1, 1, 2 * ElementSize, 256, 512);
       Chroma.first[0].Offset += Layout.second;
       Layout.first.push_back(Chroma.first[0]);
       Layout.second += Chroma.second;
@@ -1589,9 +1609,9 @@ HRESULT WarpBufferAccess::subresource(
     Info.RowStride = MipLayout.RowPitch;
     Info.DepthStride = MipLayout.SlicePitch;
     if (Pitched) {
-      DXGI_FORMAT Format = Desc.Format;
-      if (Format == DXGI_FORMAT_NV12)
-        Format = Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
+      DXGI_FORMAT Format = planeStorageFormat(Desc.Format, Plane);
+      if (Format == DXGI_FORMAT_UNKNOWN)
+        Format = Desc.Format;
       UINT Block = warpTextureBlockExtent(Format);
       UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> (Mip + Plane));
       UINT Height = std::max(1u, Desc.Height >> (Mip + Plane));
@@ -1619,8 +1639,7 @@ HRESULT WarpBufferAccess::imageView(
   Image = {};
   Image.Namespace = UnorderedAccess ? 2 : 1;
   if (!Owner || !warpTextureViewFormatCompatible(View.Format, View.Format) ||
-      (UnorderedAccess && (View.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
-                           View.Format == DXGI_FORMAT_R8G8_UNORM)) ||
+      (UnorderedAccess && isSampledOnlyFormat(View.Format)) ||
       (warpTextureBlockExtent(View.Format) > 1 &&
        (UnorderedAccess ||
         (View.ResourceDimension != D3D12DDI_RD_TEXTURE2D &&
@@ -1651,7 +1670,9 @@ HRESULT WarpBufferAccess::imageView(
     Plane = View.Tex2D.PlaneSlice;
     if (Plane && (Plane != 1 || UnorderedAccess ||
                   (View.Format != DXGI_FORMAT_R8G8_UNORM &&
-                   View.Format != DXGI_FORMAT_R8G8_UINT)))
+                   View.Format != DXGI_FORMAT_R8G8_UINT &&
+                   View.Format != DXGI_FORMAT_R16G16_UNORM &&
+                   View.Format != DXGI_FORMAT_R16G16_UINT)))
       return E_NOTIMPL;
     Image.Dimension = LayerCount > 1 ? FeMeWarpImageDimension::Texture2DArray
                                      : FeMeWarpImageDimension::Texture2D;
@@ -1700,20 +1721,23 @@ HRESULT WarpBufferAccess::imageView(
     const auto &Desc = Entry->Desc;
     bool Volume = Type == D3D12DDI_RT_TEXTURE3D;
     UINT Layers = Volume ? 1 : Desc.DepthOrArraySize;
-    bool NV12 = Desc.Format == DXGI_FORMAT_NV12;
+    auto PlaneFormat = planeStorageFormat(Desc.Format, Plane);
+    bool Planar = PlaneFormat != DXGI_FORMAT_UNKNOWN;
     bool Compatible =
-        NV12 ? !UnorderedAccess &&
-                   View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
-                   warpTextureViewFormatCompatible(
-                       Plane ? DXGI_FORMAT_R8G8_TYPELESS
-                             : DXGI_FORMAT_R8_TYPELESS,
-                       View.Format) &&
-                   (View.Format == DXGI_FORMAT_R8_UNORM ||
-                    View.Format == DXGI_FORMAT_R8_UINT ||
-                    View.Format == DXGI_FORMAT_R8G8_UNORM ||
-                    View.Format == DXGI_FORMAT_R8G8_UINT)
-             : !Plane &&
-                   warpTextureViewFormatCompatible(Desc.Format, View.Format);
+        Planar
+            ? !UnorderedAccess &&
+                  View.ResourceDimension == D3D12DDI_RD_TEXTURE2D &&
+                  warpTextureViewFormatCompatible(PlaneFormat, View.Format) &&
+                  (View.Format == DXGI_FORMAT_R8_UNORM ||
+                   View.Format == DXGI_FORMAT_R8_UINT ||
+                   View.Format == DXGI_FORMAT_R8G8_UNORM ||
+                   View.Format == DXGI_FORMAT_R8G8_UINT ||
+                   View.Format == DXGI_FORMAT_R16_UNORM ||
+                   View.Format == DXGI_FORMAT_R16_UINT ||
+                   View.Format == DXGI_FORMAT_R16G16_UNORM ||
+                   View.Format == DXGI_FORMAT_R16G16_UINT)
+            : !Plane &&
+                  warpTextureViewFormatCompatible(Desc.Format, View.Format);
     if (Desc.ResourceType != Type || !Compatible ||
         !(Desc.Flags &
           (UnorderedAccess ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
@@ -1721,7 +1745,7 @@ HRESULT WarpBufferAccess::imageView(
         !Entry->Heap->Locked || !Entry->Heap->Memory ||
         FirstMip >= Desc.MipLevels || FirstLayer >= Layers ||
         LayerCount > Layers - FirstLayer ||
-        Entry->Geometry.Mips.size() != Desc.MipLevels * (NV12 ? 2u : 1u) ||
+        Entry->Geometry.Mips.size() != Desc.MipLevels * (Planar ? 2u : 1u) ||
         (View.ResourceDimension == D3D12DDI_RD_TEXTURECUBE &&
          Desc.Width != Desc.Height))
       return E_INVALIDARG;

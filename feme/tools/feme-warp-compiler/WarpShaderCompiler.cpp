@@ -277,6 +277,10 @@ feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   switch (Format) {
   case DXGI_FORMAT_R8G8_UNORM:
     return F::R8G8_UNORM;
+  case DXGI_FORMAT_R16_UNORM:
+    return F::R16_UNORM;
+  case DXGI_FORMAT_R16G16_UNORM:
+    return F::R16G16_UNORM;
   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
     return F::R8G8B8A8_UNORM_SRGB;
   case DXGI_FORMAT_BC1_UNORM:
@@ -346,6 +350,8 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   auto Format = sampledImageFormat(Image.Format);
   bool Compressed = feme::cpu::isBCFormat(Format);
   bool SampledOnly = Compressed || Image.Format == DXGI_FORMAT_R8G8_UNORM ||
+                     Image.Format == DXGI_FORMAT_R16_UNORM ||
+                     Image.Format == DXGI_FORMAT_R16G16_UNORM ||
                      Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
   auto ElementSize = SampledOnly ? feme::image::bytesPerBlock(Format)
                                  : typedBufferElementSize(Format);

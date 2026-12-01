@@ -843,23 +843,34 @@ HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
                 Device->GetDeviceRemovedReason());
 }
 
-HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
-                              bool Reference) {
+HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
+                              bool PlacedArray, bool Reference) {
   const UINT16 Layers = PlacedArray ? 3 : 1;
   const UINT Subresources = 2 * Layers;
+  const bool Wide = PlanarFormat != DXGI_FORMAT_NV12;
+  const UINT LowByte = PlanarFormat == DXGI_FORMAT_P010   ? 64u
+                       : PlanarFormat == DXGI_FORMAT_P016 ? 109u
+                                                          : 0u;
+  const DXGI_FORMAT PlaneStorage[] = {
+      Wide ? DXGI_FORMAT_R16_TYPELESS : DXGI_FORMAT_R8_TYPELESS,
+      Wide ? DXGI_FORMAT_R16G16_TYPELESS : DXGI_FORMAT_R8G8_TYPELESS};
+  const DXGI_FORMAT PlaneView[] = {
+      Wide ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM,
+      Wide ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM};
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   Desc.Width = 8;
   Desc.Height = 6;
   Desc.DepthOrArraySize = Layers;
   Desc.MipLevels = 1;
-  Desc.Format = DXGI_FORMAT_NV12;
+  Desc.Format = PlanarFormat;
   Desc.SampleDesc.Count = 1;
   D3D12_FEATURE_DATA_FORMAT_INFO Format{Desc.Format};
   HRESULT Result = Device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO,
                                                &Format, sizeof(Format));
   if (FAILED(Result) || Format.PlaneCount != 2)
-    return report("Query NV12 plane count", FAILED(Result) ? Result : E_FAIL);
+    return report("Query planar texture plane count",
+                  FAILED(Result) ? Result : E_FAIL);
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
@@ -870,7 +881,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
     auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
     if (Info.Alignment != Desc.Alignment || !Info.SizeInBytes ||
         Info.SizeInBytes > 1024 * 1024 || Info.SizeInBytes % Info.Alignment)
-      return report("NV12 placed allocation footprint mismatch", E_FAIL);
+      return report("Planar placed allocation footprint mismatch", E_FAIL);
     D3D12_HEAP_DESC HeapDesc{2 * Info.SizeInBytes, Heap, Info.Alignment,
                              D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
     Result = Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Backing));
@@ -883,7 +894,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
                                              D3D12_RESOURCE_STATE_COPY_DEST,
                                              nullptr, IID_PPV_ARGS(&Texture));
   if (FAILED(Result))
-    return report("Create NV12 texture", Result);
+    return report("Create planar texture", Result);
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[6]{};
   UINT Rows[6]{};
   UINT64 RowBytes[6]{}, TotalBytes = 0;
@@ -896,21 +907,20 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
     UINT Plane = I / Layers;
     const auto &F = Footprints[I].Footprint;
     std::printf(
-        "NV12 subresource %u: fmt=%u width=%u height=%u depth=%u stride=%u "
+        "Planar subresource %u: fmt=%u width=%u height=%u depth=%u stride=%u "
         "rows=%u rowBytes=%llu offset=%llu total=%llu\n",
         I, F.Format, F.Width, F.Height, F.Depth, F.RowPitch, Rows[I],
         RowBytes[I], Footprints[I].Offset, TotalBytes);
-    if (F.Format !=
-            (Plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS) ||
-        Rows[I] != (6u >> Plane) || RowBytes[I] != 8 ||
-        F.Width != (8u >> Plane) || F.Height != Rows[I] || F.Depth != 1 ||
-        F.RowPitch < 8 || F.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
+    if (F.Format != PlaneStorage[Plane] || Rows[I] != (6u >> Plane) ||
+        RowBytes[I] != (Wide ? 16u : 8u) || F.Width != (8u >> Plane) ||
+        F.Height != Rows[I] || F.Depth != 1 || F.RowPitch < RowBytes[I] ||
+        F.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
         Footprints[I].Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT ||
         Footprints[I].Offset < PreviousEnd ||
         Footprints[I].Offset > OutputOffset ||
         UINT64(F.RowPitch) * Rows[I] > OutputOffset - Footprints[I].Offset ||
         TotalBytes > OutputOffset)
-      return report("NV12 plane footprint mismatch", E_FAIL);
+      return report("Planar copy footprint mismatch", E_FAIL);
     PreviousEnd = Footprints[I].Offset + UINT64(F.RowPitch) * Rows[I];
   }
   D3D12_RESOURCE_DESC Buffer{};
@@ -929,7 +939,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
         &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
         nullptr, IID_PPV_ARGS(&Readback));
   if (FAILED(Result))
-    return report("Create NV12 staging buffers", Result);
+    return report("Create planar staging buffers", Result);
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Buffer.Width = 256;
   Buffer.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -937,7 +947,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
       &Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
       D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Output));
   if (FAILED(Result))
-    return report("Create NV12 shader output", Result);
+    return report("Create planar shader output", Result);
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
   void *Memory = nullptr;
   auto WriteTexels = [&](unsigned char *Data) {
@@ -945,7 +955,10 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
       for (UINT Row = 0; Row < Rows[I]; ++Row)
         for (UINT X = 0; X < RowBytes[I]; ++X)
           Data[Footprints[I].Offset + Row * Footprints[I].Footprint.RowPitch +
-               X] = static_cast<unsigned char>(I * 41 + Row * 11 + X);
+               X] = Wide && !(X % 2)
+                        ? static_cast<unsigned char>(LowByte)
+                        : static_cast<unsigned char>(I * 41 + Row * 11 +
+                                                     (Wide ? X / 2 : X));
   };
   auto Seed = [&](ID3D12Resource *Resource, unsigned char Value,
                   bool Pattern) -> HRESULT {
@@ -966,8 +979,13 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
   if (SUCCEEDED(Result))
     Result = Seed(Readback.Get(), 0xcd, false);
   if (FAILED(Result))
-    return report("Seed NV12 staging buffers", Result);
+    return report("Seed planar staging buffers", Result);
   constexpr char Shader[] = R"(
+#ifdef WIDE_PLANES
+#define UNPACK(T, V) T(round((V) * 65535))
+#else
+#define UNPACK(T, V) T(round((V) * 255))
+#endif
 #ifdef PLANAR_ARRAY
     Texture2DArray<float> Luma : register(t0);
 #ifndef LUMA_ONLY
@@ -983,7 +1001,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
 #ifdef LUMA_ONLY
       uint yw, yh, yl;
       Luma.GetDimensions(yw, yh, yl);
-      uint y = (uint)round(Luma.Load(int4(5, 3, 0, 0)) * 255);
+      uint y = UNPACK(uint, Luma.Load(int4(5, 3, 0, 0)));
       Output.Store4(0, uint4(yw, yh, yl, y));
 #else
       uint yw, yh, cw, ch;
@@ -991,16 +1009,16 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
       uint yl, cl;
       Luma.GetDimensions(yw, yh, yl);
       Chroma.GetDimensions(cw, ch, cl);
-      uint y = (uint)round(Luma.Load(int4(5, 3, 0, 0)) * 255);
-      uint2 uv = (uint2)round(Chroma.Load(int4(2, 1, 1, 0)) * 255);
-      uint outside = (uint)round(Chroma.Load(int4(4, 1, 1, 0)).x * 255);
+      uint y = UNPACK(uint, Luma.Load(int4(5, 3, 0, 0)));
+      uint2 uv = UNPACK(uint2, Chroma.Load(int4(2, 1, 1, 0)));
+      uint outside = UNPACK(uint, Chroma.Load(int4(4, 1, 1, 0)).x);
       Output.Store2(32, uint2(yl, cl));
 #else
       Luma.GetDimensions(yw, yh);
       Chroma.GetDimensions(cw, ch);
-      uint y = (uint)round(Luma.Load(int3(5, 3, 0)) * 255);
-      uint2 uv = (uint2)round(Chroma.Load(int3(2, 1, 0)) * 255);
-      uint outside = (uint)round(Chroma.Load(int3(4, 1, 0)).x * 255);
+      uint y = UNPACK(uint, Luma.Load(int3(5, 3, 0)));
+      uint2 uv = UNPACK(uint2, Chroma.Load(int3(2, 1, 0)));
+      uint outside = UNPACK(uint, Chroma.Load(int3(4, 1, 0)).x);
 #endif
       Output.Store4(0, uint4(yw, yh, cw, ch));
       Output.Store4(16, uint4(y, uv, outside));
@@ -1021,6 +1039,8 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
   std::string Source = PlacedArray ? "#define PLANAR_ARRAY\n" : "";
   if (LumaOnly)
     Source += "#define LUMA_ONLY\n";
+  if (Wide)
+    Source += "#define WIDE_PLANES\n";
   Source += Shader;
   Result = createComputePipeline(Device, Source.data(), Source.size(), RootDesc,
                                  Root, Pipeline);
@@ -1033,14 +1053,14 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
   ViewHeap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   Result = Device->CreateDescriptorHeap(&ViewHeap, IID_PPV_ARGS(&Views));
   if (FAILED(Result))
-    return report("Create NV12 plane descriptors", Result);
+    return report("Create planar descriptors", Result);
   auto CPU = Views->GetCPUDescriptorHandleForHeapStart();
   UINT Stride = Device->GetDescriptorHandleIncrementSize(ViewHeap.Type);
   if (!Stride)
-    return report("Missing NV12 descriptor stride", E_FAIL);
+    return report("Missing planar descriptor stride", E_FAIL);
   for (UINT Plane = 0; Plane < 2; ++Plane) {
     D3D12_SHADER_RESOURCE_VIEW_DESC View{};
-    View.Format = Plane ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8_UNORM;
+    View.Format = PlaneView[Plane];
     View.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     if (PlacedArray) {
       View.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -1058,7 +1078,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
   }
   Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
-    return report("Create NV12 plane views", Result);
+    return report("Create planar views", Result);
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
@@ -1076,7 +1096,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
     Result =
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
   if (FAILED(Result))
-    return report("Create NV12 command objects", Result);
+    return report("Create planar command objects", Result);
   if (PlacedArray) {
     D3D12_RESOURCE_BARRIER Alias{};
     Alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
@@ -1127,24 +1147,25 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
                          OutputBytes);
   Result = List->Close();
   if (FAILED(Result))
-    return report("Close NV12 copy list", Result);
+    return report("Close planar copy list", Result);
   ID3D12CommandList *Commands[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Commands);
   Result = waitQueue(Queue.Get(), Fence.Get(), 1);
   if (SUCCEEDED(Result))
     Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
-    return report("Execute NV12 plane commands", Result);
+    return report("Execute planar commands", Result);
   std::array<unsigned char, Bytes> Expected;
   Expected.fill(0xcd);
   WriteTexels(Expected.data());
+  auto Sample = [&](UINT Byte) { return Wide ? (Byte << 8) | LowByte : Byte; };
   const UINT Sampled[] = {8,
                           6,
                           4,
                           3,
-                          PlacedArray ? 79u : 38u,
-                          PlacedArray ? 220u : 56u,
-                          PlacedArray ? 221u : 57u,
+                          Sample(PlacedArray ? 79u : 38u),
+                          Sample(PlacedArray ? 220u : 56u),
+                          Sample(PlacedArray ? 221u : 57u),
                           0,
                           2,
                           2};
@@ -1153,20 +1174,19 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, bool PlacedArray,
               OutputBytes);
   Result = Readback->Map(0, &Full, &Memory);
   if (FAILED(Result))
-    return report("Map NV12 plane readback", Result);
+    return report("Map planar readback", Result);
   bool Valid = false;
   if (Memory) {
     auto Mismatch = std::mismatch(Expected.begin(), Expected.end(),
                                   static_cast<const unsigned char *>(Memory));
     Valid = Mismatch.first == Expected.end();
     if (!Valid)
-      std::fprintf(stderr, "NV12 byte %zu: expected %u, got %u\n",
+      std::fprintf(stderr, "Planar byte %zu: expected %u, got %u\n",
                    static_cast<size_t>(Mismatch.first - Expected.begin()),
                    unsigned(*Mismatch.first), unsigned(*Mismatch.second));
   }
   Readback->Unmap(0, &None);
-  return Valid ? S_OK
-               : report("NV12 plane storage or padding mismatch", E_FAIL);
+  return Valid ? S_OK : report("Planar storage or padding mismatch", E_FAIL);
 }
 
 HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
@@ -8134,16 +8154,23 @@ int wmain(int Argc, wchar_t **Argv) {
       (Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0);
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
-  bool ReferencePlanar =
-      Argc == 2 &&
-      (std::wcscmp(Argv[1], L"--reference-planar-nv12") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-planar-nv12-array") == 0);
-  bool PlacedPlanar =
-      Argc == 2 &&
-      (std::wcscmp(Argv[1], L"--planar-nv12-array") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-planar-nv12-array") == 0);
-  bool Planar = ReferencePlanar || PlacedPlanar ||
-                (Argc == 2 && std::wcscmp(Argv[1], L"--planar-nv12") == 0);
+  DXGI_FORMAT PlanarFormat = DXGI_FORMAT_UNKNOWN;
+  bool ReferencePlanar = false, PlacedPlanar = false;
+  if (Argc == 2) {
+    std::wstring Mode = Argv[1];
+    bool Ref = Mode.compare(0, 12, L"--reference-") == 0;
+    if (Ref)
+      Mode.erase(2, 10);
+    if (Mode == L"--planar-nv12" || Mode == L"--planar-nv12-array")
+      PlanarFormat = DXGI_FORMAT_NV12;
+    else if (Mode == L"--planar-p010")
+      PlanarFormat = DXGI_FORMAT_P010;
+    else if (Mode == L"--planar-p016")
+      PlanarFormat = DXGI_FORMAT_P016;
+    ReferencePlanar = Ref && PlanarFormat != DXGI_FORMAT_UNKNOWN;
+    PlacedPlanar = Mode == L"--planar-nv12-array";
+  }
+  bool Planar = PlanarFormat != DXGI_FORMAT_UNKNOWN;
   bool ReferenceResidency =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-budgeted-residency") == 0;
   bool BudgetedResidency =
@@ -8967,7 +8994,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
-        "--[reference-]planar-nv12[-array]|"
+        "--[reference-]planar-{nv12,nv12-array,p010,p016}|"
         "--[reference-]budgeted-residency|"
         "--[reference-][cross-queue-]placed-buffers|"
         "--[reference-]compute-root-validation|"
@@ -9174,7 +9201,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && RejectMSAA)
     Result = exerciseMultisampleTextureRejection(Device.Get());
   if (SUCCEEDED(Result) && Planar)
-    Result = exercisePlanarTexture(Device.Get(), PlacedPlanar, ReferencePlanar);
+    Result = exercisePlanarTexture(Device.Get(), PlanarFormat, PlacedPlanar,
+                                   ReferencePlanar);
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
