@@ -142372,3 +142372,13 @@ tests and all 280 packaged descriptor, profile, fence and removal cases passed.
 W2 remains open. Run the native ARM64 conformance selections when the
 dependencies or deployed corpus are available, and continue public shared
 resources, residency and synchronization coverage.
+
+## W2 direct, compute and copy removal
+
+The v152 explicit removal probe queues one guarded copy on each of the
+direct, compute and copy queues behind a gate that never opens. Both public
+routes wake the ALL fence event and return the removal sentinel from each
+fence. FeMe preserves every readback byte through queue teardown. All 28
+targeted removal, fence and held-queue tests passed. The assertions-enabled
+`check-feme` suite for the preceding v151 driver change passed 4,472 tests,
+with 15 skipped and 10 unsupported.
