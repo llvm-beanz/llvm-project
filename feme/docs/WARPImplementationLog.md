@@ -919,6 +919,14 @@ of the initial reservation, and preservation of the evicted upload
 buffer's data and address. The probe does not allocate to exhaustion
 or claim eviction-priority behavior.
 
+Inventory v128 exercises `ID3D12Device5::RemoveDevice` while a compute
+queue and copy queue both hold recorded buffer copies behind a common
+unsignaled fence. Both public routes report `DXGI_ERROR_DEVICE_REMOVED`
+and wake an ALL registration at `UINT64_MAX`. FeMe executes no native
+copies, leaves both mapped readback guards unchanged and tears down
+cleanly. Stock WARP changed a readback guard in the same experiment,
+so its control does not assert resource contents after removal.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
