@@ -2517,7 +2517,10 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   UINT Stride = Core.pfnGetDescriptorSizeInBytes(Device, HeapArgs.Type);
   D3D12DDI_CONSTANT_BUFFER_VIEW_DESC NullView{};
   NullView.SizeInBytes = 256;
+  NullView.Padding = 0xcccccccc;
+  LastError = S_OK;
   Core.pfnCreateConstantBufferView(Device, &NullView, CPUBase);
+  Good &= LastError == S_OK;
   NullView.SizeInBytes = 512;
   D3D12DDI_CPU_DESCRIPTOR_HANDLE Second{CPUBase.ptr + Stride};
   Core.pfnCreateConstantBufferView(Device, &NullView, Second);

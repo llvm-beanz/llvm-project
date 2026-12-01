@@ -1258,8 +1258,7 @@ void APIENTRY createCBV(D3D12DDI_HDEVICE Device,
   Value.Namespace = 3;
   if (Desc) {
     if (!Desc->SizeInBytes || Desc->SizeInBytes > 65536 ||
-        Desc->SizeInBytes % 256 || Desc->BufferLocation % 256 ||
-        Desc->Padding) {
+        Desc->SizeInBytes % 256 || Desc->BufferLocation % 256) {
       reportError(Device, E_INVALIDARG);
       return;
     }
