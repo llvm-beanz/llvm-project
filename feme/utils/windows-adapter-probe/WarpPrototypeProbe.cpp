@@ -506,6 +506,39 @@ HRESULT exerciseReservedBufferRejection(ID3D12Device *Device) {
                 Device->GetDeviceRemovedReason());
 }
 
+HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Desc.Height = 16;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Desc.SampleDesc.Count = 4;
+  D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS Quality{
+      Desc.Format, Desc.SampleDesc.Count,
+      D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0};
+  HRESULT Result = report(
+      "Query 4x MSAA support",
+      Device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
+                                  &Quality, sizeof(Quality)));
+  if (FAILED(Result))
+    return Result;
+  if (Quality.NumQualityLevels)
+    return report("Unexpected 4x MSAA capability", E_FAIL);
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  ComPtr<ID3D12Resource> Resource;
+  Result =
+      report("Reject 4x MSAA texture",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Resource)));
+  if (Result != E_INVALIDARG || Resource)
+    return report("Unexpected 4x MSAA texture result", E_FAIL);
+  return report("Device status after unsupported texture creation",
+                Device->GetDeviceRemovedReason());
+}
+
 HRESULT exercisePlacedBuffers(ID3D12Device *Device) {
   constexpr UINT64 Bytes = 4097;
   D3D12_RESOURCE_DESC Desc{};
@@ -2465,6 +2498,7 @@ enum class RootPromiseViewKind {
   Typed,
   Structured,
   ImageUAV,
+  ImageUAV1D,
   Comparison,
   TableAlias,
 };
@@ -2549,7 +2583,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              RootPromiseViewKind ViewKind) {
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
-  const bool ImageUAV = ViewKind == RootPromiseViewKind::ImageUAV;
+  const bool ImageUAV1D = ViewKind == RootPromiseViewKind::ImageUAV1D;
+  const bool ImageUAV = ImageUAV1D || ViewKind == RootPromiseViewKind::ImageUAV;
   const bool Comparison = ViewKind == RootPromiseViewKind::Comparison;
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured;
@@ -2780,7 +2815,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   UINT Stride = 0, SamplerStride = 0;
   if (ImageUAV) {
     D3D12_RESOURCE_DESC ImageDesc{};
-    ImageDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    ImageDesc.Dimension = ImageUAV1D ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
+                                     : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     ImageDesc.Width = 10;
     ImageDesc.Height = ImageDesc.DepthOrArraySize = 1;
     ImageDesc.MipLevels = 2;
@@ -2917,8 +2953,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         if (ImageUAV) {
           UAV = {};
           UAV.Format = DXGI_FORMAT_R32_UINT;
-          UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-          UAV.Texture2D.MipSlice = I == 1 ? 1 : 0;
+          if (ImageUAV1D) {
+            UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE1D;
+            UAV.Texture1D.MipSlice = I == 1 ? 1 : 0;
+          } else {
+            UAV.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            UAV.Texture2D.MipSlice = I == 1 ? 1 : 0;
+          }
         }
         Device->CreateUnorderedAccessView(
             I == 2     ? nullptr
@@ -6806,6 +6847,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-image1d") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-comparison") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
@@ -6814,6 +6856,8 @@ int wmain(int Argc, wchar_t **Argv) {
                           ? RootPromiseViewKind::Structured
                       : std::wcscmp(Argv[3], L"unbounded-image") == 0
                           ? RootPromiseViewKind::ImageUAV
+                      : std::wcscmp(Argv[3], L"unbounded-image1d") == 0
+                          ? RootPromiseViewKind::ImageUAV1D
                       : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
                           ? RootPromiseViewKind::Comparison
                       : std::wcscmp(Argv[3], L"table-alias") == 0
@@ -6859,7 +6903,8 @@ int wmain(int Argc, wchar_t **Argv) {
   bool OrderedRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool InvalidAccessPromises = PromiseFault != RootPromiseFault::None;
-  bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV;
+  bool ImageUAVPromises = PromiseViewKind == RootPromiseViewKind::ImageUAV ||
+                          PromiseViewKind == RootPromiseViewKind::ImageUAV1D;
   bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
@@ -7145,6 +7190,8 @@ int wmain(int Argc, wchar_t **Argv) {
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-buffers") == 0);
   bool ReservedResource =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0;
+  bool RejectMSAA =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
   bool BCCopies = false;
   DXGI_FORMAT BCFormat = DXGI_FORMAT_UNKNOWN, BCStorage = DXGI_FORMAT_UNKNOWN;
   if (Argc == 3 || Argc == 4)
@@ -7934,7 +7981,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !Fences && !PlacedBuffers && !Footprints && !TextureViews &&
       !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
-      !RootPromises && !StaticSamplerBudget && !ReservedResource) {
+      !RootPromises && !StaticSamplerBudget && !ReservedResource &&
+      !RejectMSAA) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -7943,6 +7991,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--dxil-buffer-commands FILE|--fences|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-buffer|"
+        "--reject-msaa-texture|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -8142,6 +8191,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exercisePlacedBuffers(Device.Get());
   if (SUCCEEDED(Result) && ReservedResource)
     Result = exerciseReservedBufferRejection(Device.Get());
+  if (SUCCEEDED(Result) && RejectMSAA)
+    Result = exerciseMultisampleTextureRejection(Device.Get());
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,

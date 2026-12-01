@@ -866,6 +866,15 @@ reopening one caused `DXGI_ERROR_DEVICE_REMOVED` with a
 `DXGI_ERROR_DRIVER_INTERNAL_ERROR` reason. Neither removing the WARP
 allocation sharing bit nor returning `DXGI_ERROR_UNSUPPORTED` from an
 explicit import DDI avoided this. Shared resources remain open under W2(c).
+The public runtime reports `TEXTURE2D` for NV12, but a committed NV12
+texture reaches the unsupported allocation-info DDI and removes the device.
+This is not a clean planar-resource admission constraint; W2(c) still
+requires planar support or a supported way to reject it.
+Inventory v121 records zero advertised 4x quality levels for RGBA8 and
+clean `E_INVALIDARG` on creation. It adds 1D R32_UINT UAVs to the unbounded
+image matrix using the same two mip levels, slot 299, UAV ordering
+and exact readback checks as 2D. All 24 image controls and the 4x MSAA
+rejection control passed.
 
 #### Public unbounded binding admission
 

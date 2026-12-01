@@ -13,6 +13,8 @@ RWBuffer<uint> extraInputs[] : register(u3, space7);
 ByteAddressBuffer inputs[] : register(t3, space7);
 #ifdef IMAGE_BUFFERS
 RWTexture2D<uint> extraInputs[] : register(u3, space7);
+#elif defined(IMAGE1D_BUFFERS)
+RWTexture1D<uint> extraInputs[] : register(u3, space7);
 #else
 RWByteAddressBuffer extraInputs[] : register(u3, space7);
 #endif
@@ -55,10 +57,15 @@ RWByteAddressBuffer output : register(u3);
 #elif defined(TYPED_BUFFERS)
   uint bufferValue = inputs[index].Load(element);
   uint extraValue = extraInputs[index][0];
-#elif defined(IMAGE_BUFFERS)
+#elif defined(IMAGE_BUFFERS) || defined(IMAGE1D_BUFFERS)
   uint bufferValue = inputs[index].Load(element * 4);
-  uint extraValue = extraInputs[index][uint2(id.x, 0)];
-  extraInputs[index][uint2(id.x, 0)] = extraValue + 100 + id.x;
+#ifdef IMAGE1D_BUFFERS
+  uint coordinate = id.x;
+#else
+  uint2 coordinate = uint2(id.x, 0);
+#endif
+  uint extraValue = extraInputs[index][coordinate];
+  extraInputs[index][coordinate] = extraValue + 100 + id.x;
 #else
   uint bufferValue = inputs[index].Load(element * 4);
   uint extraValue = extraInputs[index].Load(0);
