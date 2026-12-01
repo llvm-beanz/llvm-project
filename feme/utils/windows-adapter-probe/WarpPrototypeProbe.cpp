@@ -3624,7 +3624,7 @@ HRESULT exerciseImmediateWrites(ID3D12Device *Device,
   };
   UINT64 Address = Buffer->GetGPUVirtualAddress();
   auto *Writer = Bundled ? Bundle.Get() : List.Get();
-  List->CopyBufferRegion(Buffer.Get(), 0, Upload.Get(), 0, Bytes);
+  List->CopyResource(Buffer.Get(), Upload.Get());
   bool Snapshot = Type != D3D12_COMMAND_LIST_TYPE_COPY;
   if (Snapshot)
     Transition(D3D12_RESOURCE_STATE_COPY_DEST,

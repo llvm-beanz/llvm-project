@@ -83,6 +83,7 @@ public:
       D3D12DDI_HRESOURCE Resource, UINT64 Offset, UINT64 Size, void *&Data,
       bool DataAccess = false,
       D3D12DDI_RESOURCE_STATES Usage = D3D12DDI_RESOURCE_STATE_COMMON);
+  HRESULT bufferSize(D3D12DDI_HRESOURCE Resource, UINT64 &Size);
   /// Translate D3D mip/array indexing into owned physical subresource metadata.
   HRESULT subresource(
       D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,

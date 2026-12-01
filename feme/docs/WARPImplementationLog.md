@@ -1349,6 +1349,45 @@ paging-fence outputs, no retained device removal, and a successful mixed
 pageable retry with the buffer contents intact. This is a deterministic
 callback check, not public over-budget admission evidence.
 
+#### Independent native D3D12 checks and whole-buffer copies
+
+The unmodified vkd3d-proton D3D12 test runner at
+`55a2e43b6048304aa3f4ef0f8b71c46762a926b6` builds as ARM64 and runs against
+inbox D3D12 with `--warp --feature-level 11_0`. Use `VKD3D_TEST_MATCH` to
+select one method and `VKD3D_TEST_PLATFORM=windows`. Separate runner
+directories use stock WARP or the app-local FeMe package. Both report the
+Microsoft Basic Render Driver (`1414:008c`); native debugger breakpoints in
+the app-local FeMe fence, query, indirect, and copy callbacks confirm the
+owned route actually executes the test work.
+
+Fence creation, large and decreasing fence values, CPU/GPU signaling,
+timestamp/resolve ordering, root-signature creation and cost limits, and
+indirect dispatch with root constants or descriptors pass without failures
+or skips on both routes. Root creation, root limits and indirect root
+descriptors execute 26, 7 and 36 assertions respectively. The general
+descriptor-heap test reaches CPU-only RTV heap creation, which is not yet
+supported on FeMe; it reports removal and then the test faults when releasing
+the failed heap. This is not a pass for the general descriptor-heap method.
+
+The compute-queue buffer copy
+test initially hit the unsupported `pfnResourceCopy`, removed the device
+and then faulted in the test after unchecked API failures. Inventory
+v160 adds equal-width whole-buffer copies using the existing checked
+recording, execution, and state path. Unchanged direct, compute and copy
+queue methods each pass all 23 assertions, including a 4 MiB readback.
+The packaged immediate-write controls also use `CopyResource` for the
+initial buffer copy on all three supported queue types. All 31 packaged
+immediate-write, atomic-copy, initial-residency and MSAA rejection
+controls pass. Whole textures are still outside this callback's admitted
+scope.
+
+The independent depth/stencil planar footprint query passes, but does not
+allocate or use those textures. The general footprint test has nine FeMe
+failures, all on the same 4x MSAA color row; FeMe intentionally reports
+no 4x sample support. Keep the public MSAA rejection gate and do not count
+the whole footprint method as a pass. These results establish independent
+native headless coverage, not Microsoft certification or W2 closure.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

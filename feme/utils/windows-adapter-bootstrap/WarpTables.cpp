@@ -3443,13 +3443,10 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
     State->RootAddresses[Layout.Buffers[I].RootParameterIndex] = 0;
 }
 
-void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
+void recordBufferCopy(D3D12DDI_HCOMMANDLIST List, CommandList &State,
                       D3D12DDIARG_BUFFER_PLACEMENT Destination,
                       D3D12DDIARG_BUFFER_PLACEMENT Source, UINT64 Bytes,
                       bool Atomic) {
-  auto *State = recordingList(List);
-  if (!State)
-    return;
   if (Atomic && Bytes != sizeof(UINT32) && Bytes != sizeof(UINT64)) {
     reportObjectError(List, E_INVALIDARG);
     return;
@@ -3457,7 +3454,7 @@ void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
   auto Validate = [&](D3D12DDIARG_BUFFER_PLACEMENT Placement) {
     void *Data = nullptr;
     HRESULT Result = feme::probe::getWarpBufferRange(
-        State->Owner, Placement.BaseAddress.UMD.hResource,
+        State.Owner, Placement.BaseAddress.UMD.hResource,
         Placement.BaseAddress.UMD.Offset, Bytes, Data);
     if (SUCCEEDED(Result) && Atomic && reinterpret_cast<UINT_PTR>(Data) % Bytes)
       Result = E_INVALIDARG;
@@ -3480,20 +3477,51 @@ void recordBufferCopy(D3D12DDI_HCOMMANDLIST List,
   Command->Destination = Destination;
   Command->Source = Source;
   Command->Bytes = Bytes;
-  State->append(Command);
+  State.append(Command);
 }
 
 void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
                          D3D12DDIARG_BUFFER_PLACEMENT Destination,
                          D3D12DDIARG_BUFFER_PLACEMENT Source, UINT64 Bytes) {
-  recordBufferCopy(List, Destination, Source, Bytes, false);
+  if (auto *State = recordingList(List))
+    recordBufferCopy(List, *State, Destination, Source, Bytes, false);
+}
+
+void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
+                           D3D12DDI_HRESOURCE Destination,
+                           D3D12DDI_HRESOURCE Source) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (Destination.pDrvPrivate == Source.pDrvPrivate) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  UINT64 DestinationSize = 0, SourceSize = 0;
+  HRESULT Result;
+  {
+    feme::probe::WarpBufferAccess Access(State->Owner);
+    Result = Access.bufferSize(Destination, DestinationSize);
+    if (SUCCEEDED(Result))
+      Result = Access.bufferSize(Source, SourceSize);
+  }
+  if (FAILED(Result) || DestinationSize != SourceSize) {
+    reportObjectError(List, FAILED(Result) ? Result : E_INVALIDARG);
+    return;
+  }
+  D3D12DDIARG_BUFFER_PLACEMENT DestinationPlacement{}, SourcePlacement{};
+  DestinationPlacement.BaseAddress.UMD.hResource = Destination;
+  SourcePlacement.BaseAddress.UMD.hResource = Source;
+  recordBufferCopy(List, *State, DestinationPlacement, SourcePlacement,
+                   SourceSize, false);
 }
 
 void APIENTRY atomicCopyBuffer(D3D12DDI_HCOMMANDLIST List,
                                D3D12DDIARG_BUFFER_PLACEMENT Destination,
                                D3D12DDIARG_BUFFER_PLACEMENT Source,
                                UINT64 Bytes) {
-  recordBufferCopy(List, Destination, Source, Bytes, true);
+  if (auto *State = recordingList(List))
+    recordBufferCopy(List, *State, Destination, Source, Bytes, true);
 }
 
 void APIENTRY writeBufferImmediate(
@@ -5023,6 +5051,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnDispatch = dispatch;
     Table.pfnExecuteIndirect = executeIndirect;
     Table.pfnCopyBufferRegion = copyBuffer;
+    Table.pfnResourceCopy = copyResource;
     Table.pfnAtomicCopyBufferRegion = atomicCopyBuffer;
     Table.pfnCopyTextureRegion = copyTextureRegion;
     Table.pfnResourceBarrier = resourceBarrier;

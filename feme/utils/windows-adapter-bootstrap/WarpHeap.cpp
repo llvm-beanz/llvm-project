@@ -1629,6 +1629,19 @@ HRESULT WarpBufferAccess::resourceRange(D3D12DDI_HRESOURCE Resource,
                       Usage);
 }
 
+HRESULT WarpBufferAccess::bufferSize(D3D12DDI_HRESOURCE Resource,
+                                     UINT64 &Size) {
+  if (!Owner || !Resource.pDrvPrivate)
+    return E_INVALIDARG;
+  const auto *Entry = findResource(*Owner, Resource.pDrvPrivate);
+  if (!Entry)
+    return E_INVALIDARG;
+  if (Entry->Desc.ResourceType != D3D12DDI_RT_BUFFER)
+    return E_NOTIMPL;
+  Size = Entry->Geometry.ByteSize;
+  return S_OK;
+}
+
 HRESULT WarpBufferAccess::storageRange(D3D12DDI_HRESOURCE Resource,
                                        UINT64 Offset, UINT64 Size, void *&Data,
                                        bool UnorderedAccess, bool BufferOnly,

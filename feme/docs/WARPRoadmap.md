@@ -368,7 +368,7 @@ and verifies that a copy queue can use it after waiting directly on the
 budgeted residency fence. A direct queue then verifies the aliased payload.
 Both root signature versions reject typed buffer and texture root SRVs
 at compute PSO creation while accepting the same shaders with SRV tables.
-The generated v159 inventory
+The generated v160 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -855,12 +855,17 @@ callbacks also look up live handles before accessing runtime-supplied
 private storage. The runtime still owns that storage and must keep it alive
 across valid callbacks.
 
-Native W2 conformance still needs a corpus compatible with inbox D3D12
-and verified FeMe device selection. The current binding/indirect/query
-fixtures require a newer device interface; a historical pin instead fails
-at command-list interface selection on both routes. `AllocationInfo`
-passes on stock WARP but requires input layouts and graphics PSO support
-on FeMe. Keep those graphics prerequisites separate from headless gates.
+The Microsoft D3D12 conformance corpus remains blocked: current
+binding/indirect/query fixtures require a newer device interface; a
+historical pin fails at command-list interface selection on both routes.
+`AllocationInfo` passes on stock WARP but requires input layouts and
+graphics PSO support on FeMe. The independent vkd3d-proton native D3D12
+suite runs on inbox WARP and verifies FeMe fence values, timestamps,
+root-signature creation and limits, indirect root constants and
+descriptors, and whole-buffer cross-queue copies. Its general footprint
+method still fails the unsupported 4x MSAA row, and its general
+descriptor-heap method hits the unsupported CPU-only RTV heap. Keep
+those failures separate from the passing headless cases.
 
 ```text
 WS0 -> WS1 --------------------------> W2
