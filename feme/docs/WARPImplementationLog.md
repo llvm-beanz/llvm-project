@@ -955,6 +955,12 @@ against exact dimensions, normalized bytes and an out-of-bounds zero.
 On the tested stock WARP, the array chroma view reported luma extents and
 returned different in-bounds bytes, so it is not the array chroma oracle.
 
+Inventory v132 extends public compute PSO validation to typed buffer and
+texture UAV root descriptors. Root signatures 1.0 and 1.1 reject each
+root descriptor with `E_INVALIDARG` on both routes without removing the
+device. Binding the same shader UAV in a descriptor table succeeds;
+the FeMe audit counts only compatible shaders and pipelines.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
