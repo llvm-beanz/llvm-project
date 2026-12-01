@@ -720,6 +720,14 @@ HRESULT validateCreation(const D3D12DDIARG_CREATEHEAP_0001 *Heap,
 }
 
 // The caller holds the resource registry lock throughout lookup and use.
+ResourceState *findResource(WarpDeviceState &Owner, const void *Handle) {
+  for (auto *Resource = static_cast<ResourceState *>(Owner.ResourceList);
+       Resource; Resource = Resource->Next)
+    if (Resource == Handle)
+      return Resource;
+  return nullptr;
+}
+
 HRESULT validatePlacement(WarpDeviceState *Owner,
                           const D3D12DDIARG_CREATERESOURCE_0003 *Args,
                           ResourceState *&Backing, UINT64 &Offset) {
@@ -727,12 +735,7 @@ HRESULT validatePlacement(WarpDeviceState *Owner,
   if (!Owner || !Args)
     return E_INVALIDARG;
   const auto &Placement = Args->ReuseBufferGPUVA.BaseAddress.UMD;
-  for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList); Buffer;
-       Buffer = Buffer->Next)
-    if (Buffer == Placement.hResource.pDrvPrivate) {
-      Backing = Buffer;
-      break;
-    }
+  Backing = findResource(*Owner, Placement.hResource.pDrvPrivate);
   UINT64 Size = 0;
   HRESULT Result = validateResource(Args, Size);
   if (FAILED(Result))
@@ -1133,43 +1136,59 @@ void APIENTRY checkAllocationInfo(
   Info->Layout = D3D12DDI_TL_ROW_MAJOR;
 }
 
+template <typename Callback>
+bool queryResource(WarpDeviceState *Owner, const void *Handle, Callback Use) {
+  if (!Owner || !Handle)
+    return false;
+  AcquireSRWLockShared(&Owner->ResourceLock);
+  const auto *Resource = findResource(*Owner, Handle);
+  bool Found = Resource != nullptr;
+  if (Found)
+    Use(*Resource);
+  ReleaseSRWLockShared(&Owner->ResourceLock);
+  return Found;
+}
+
 void APIENTRY checkExistingAllocationInfo(
     D3D12DDI_HDEVICE Device, D3D12DDI_HRESOURCE Resource,
     D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
-  auto *Buffer = static_cast<ResourceState *>(Resource.pDrvPrivate);
-  if (!Buffer || Buffer->Owner != deviceState(Device) || !Info) {
-    reportError(deviceState(Device), E_INVALIDARG);
-    return;
-  }
-  *Info = {};
-  Info->ResourceDataSize = (Buffer->Geometry.ByteSize + BufferAlignment - 1) &
-                           ~UINT64(BufferAlignment - 1);
-  Info->ResourceDataAlignment = BufferAlignment;
-  Info->AdditionalDataHeaderAlignment = 1;
-  Info->AdditionalDataAlignment = 1;
-  Info->Layout = D3D12DDI_TL_ROW_MAJOR;
+  auto *Owner = deviceState(Device);
+  auto Fill = [&](const ResourceState &State) {
+    *Info = {};
+    Info->ResourceDataSize = (State.Geometry.ByteSize + BufferAlignment - 1) &
+                             ~UINT64(BufferAlignment - 1);
+    Info->ResourceDataAlignment = BufferAlignment;
+    Info->AdditionalDataHeaderAlignment = 1;
+    Info->AdditionalDataAlignment = 1;
+    Info->Layout = D3D12DDI_TL_ROW_MAJOR;
+  };
+  if (!Info || !queryResource(Owner, Resource.pDrvPrivate, Fill))
+    reportError(Owner, E_INVALIDARG);
 }
 
 D3D12DDI_GPU_VIRTUAL_ADDRESS APIENTRY
 checkVirtualAddress(D3D12DDI_HDEVICE Device, D3D12DDI_HRESOURCE Resource) {
-  auto *Buffer = static_cast<ResourceState *>(Resource.pDrvPrivate);
-  if (!Buffer || Buffer->Owner != deviceState(Device)) {
-    reportError(deviceState(Device), E_INVALIDARG);
-    return 0;
-  }
-  if (Buffer->Desc.ResourceType != D3D12DDI_RT_BUFFER)
-    return 0;
-  return reinterpret_cast<ULONG_PTR>(Buffer->Heap->Memory) + Buffer->Offset;
+  auto *Owner = deviceState(Device);
+  D3D12DDI_GPU_VIRTUAL_ADDRESS Address = 0;
+  if (!queryResource(
+          Owner, Resource.pDrvPrivate, [&](const ResourceState &State) {
+            if (State.Desc.ResourceType == D3D12DDI_RT_BUFFER)
+              Address = reinterpret_cast<ULONG_PTR>(State.Heap->Memory) +
+                        State.Offset;
+          }))
+    reportError(Owner, E_INVALIDARG);
+  return Address;
 }
 
 D3DKMT_HANDLE APIENTRY checkAllocationHandle(D3D12DDI_HDEVICE Device,
                                              D3D10DDI_HRESOURCE Resource) {
-  auto *Buffer = static_cast<ResourceState *>(Resource.pDrvPrivate);
-  if (!Buffer || Buffer->Owner != deviceState(Device)) {
-    reportError(deviceState(Device), E_INVALIDARG);
-    return 0;
-  }
-  return Buffer->Heap->Allocation;
+  auto *Owner = deviceState(Device);
+  D3DKMT_HANDLE Handle = 0;
+  if (!queryResource(
+          Owner, Resource.pDrvPrivate,
+          [&](const ResourceState &State) { Handle = State.Heap->Allocation; }))
+    reportError(Owner, E_INVALIDARG);
+  return Handle;
 }
 
 void APIENTRY checkSubresourceInfo(D3D12DDI_HDEVICE Device,

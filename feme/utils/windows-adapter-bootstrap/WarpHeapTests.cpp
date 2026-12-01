@@ -444,6 +444,11 @@ bool lifecycle() {
       check(ThreadValid[0] && ThreadValid[1] && Bytes[8] == 1 && Bytes[9] == 2,
             "parallel maps retain balanced ownership");
   UINT64 Address = F.Table.pfnCheckResourceVirtualAddress(F.Device, F.Resource);
+  Valid &= check(
+      Address == reinterpret_cast<UINT64>(Data) &&
+          F.Table.pfnCheckResourceAllocationHandle(
+              F.Device, {F.Resource.pDrvPrivate}) == F.Errors.AllocationHandle,
+      "live resource queries return the mapped address and KMD allocation");
   UINT64 Extent = 0;
   void *Borrowed = nullptr;
   Valid &= check(feme::probe::getWarpBufferAddress(&F.State, Address + 4096,
@@ -534,6 +539,11 @@ bool validation() {
   Valid &= check(F.Errors.Calls == 2 && F.Errors.Result == E_INVALIDARG &&
                      Info.ResourceDataSize == 123,
                  "void metadata failure reports error without fabricated size");
+  Valid &=
+      check(F.Table.pfnCheckResourceVirtualAddress(Other, F.Resource) == 0 &&
+                F.Table.pfnCheckResourceAllocationHandle(
+                    Other, {F.Resource.pDrvPrivate}) == 0,
+            "reject cross-device resource metadata access");
   F.destroy();
   for (auto Invalid : {D3D12DDI_HHEAP{}, F.Heap,
                        D3D12DDI_HHEAP{reinterpret_cast<void *>(1)}}) {
@@ -547,6 +557,22 @@ bool validation() {
     Valid &=
         check(F.Errors.Calls == Before + 1 && F.Errors.Result == E_INVALIDARG,
               "unregistered unmap reports a runtime error");
+  }
+  for (auto Invalid : {D3D12DDI_HRESOURCE{}, F.Resource,
+                       D3D12DDI_HRESOURCE{reinterpret_cast<void *>(1)}}) {
+    D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Guard;
+    std::memset(&Guard, 0x5a, sizeof(Guard));
+    std::memcpy(&Info, &Guard, sizeof(Info));
+    UINT Before = F.Errors.Calls;
+    F.Table.pfnCheckExistingResourceAllocationInfo(F.Device, Invalid, &Info);
+    Valid &= check(std::memcmp(&Info, &Guard, sizeof(Info)) == 0,
+                   "unregistered allocation query preserves output");
+    Valid &= check(
+        F.Table.pfnCheckResourceVirtualAddress(F.Device, Invalid) == 0 &&
+            F.Table.pfnCheckResourceAllocationHandle(
+                F.Device, {Invalid.pDrvPrivate}) == 0 &&
+            F.Errors.Calls == Before + 3 && F.Errors.Result == E_INVALIDARG,
+        "unregistered resource queries report runtime errors");
   }
   F.ResourceArgs.Width = 4097;
   F.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_WRITE_COMBINE;
