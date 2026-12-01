@@ -141872,3 +141872,27 @@ changed; W2 remains open.
 Next steps: exercise mirror modes with more dimensions and formats, including
 non-sRGB numeric paths and independent reference checks. Continue the
 remaining W2(a)-W2(d) acceptance gates before marking the milestone complete.
+
+# WARP W2 compressed mirrored sampler controls
+
+I extended the existing original-DXIL 2D-array mirror fixture to BC1 and
+BC1-sRGB views without changing the shader or independent compressed-texel
+oracle. The probe now selects mirrored addressing for narrow sampled views.
+The inventory requires sixteen gates: both compressed formats, dynamic and
+scalar static samplers, owned and stock-WARP reference execution, each ordinary
+and ordered/held. The non-tie negative U coordinate distinguishes reflected
+point texels from the mirror-once linear edge, including sRGB conversion.
+
+The cached, PCH-disabled ARM64 standalone harness built successfully. All
+sixteen new gates passed, and four existing mirrored-sRGB and BC1 controls
+passed after rebuilding the assertions-enabled compiler DLL for the feature
+commit and relinking the package. Diff-scoped clang-format validation and
+whitespace checks passed. Generated inventory v109 contains exactly the
+sixteen new required gates and both original-DXIL fixtures, with product
+feature level null. `vulkaninfo --summary` did not show the FeMe CPU Vulkan
+device, so I did not run `check-feme` against an unknown ICD. W2(c), the
+other W2 acceptance gates and the complete feature-level product remain open.
+
+Next steps: broaden owned/reference mirror coverage to other BC formats and
+dimensions; continue binding, resource, residency and queue acceptance gates.
+Run `check-feme` only after confirming FeMe Vulkan device selection.
