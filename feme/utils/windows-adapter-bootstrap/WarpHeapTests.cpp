@@ -380,6 +380,21 @@ bool lifecycle() {
   bool Valid = check(F.create() == S_OK, "create committed buffer");
   if (!F.Created)
     return false;
+  {
+    Fixture Unused;
+    Fixture::CallbackScope Scope(F);
+    auto Duplicate = [&](D3D12DDI_HHEAP Heap, D3D12DDI_HRESOURCE Resource) {
+      return F.Table.pfnCreateHeapAndResource(
+          F.Device, &F.HeapArgs, Heap, F.RuntimeResource, &F.ResourceArgs,
+          nullptr, {}, Resource);
+    };
+    Valid &=
+        check(Duplicate(Unused.Heap, F.Resource) == E_INVALIDARG &&
+                  Duplicate(F.Heap, Unused.Resource) == E_INVALIDARG &&
+                  F.Errors.Allocations == 1 && F.State.LiveHeaps == 1 &&
+                  F.State.LiveResources == 1,
+              "duplicate private storage leaves the live allocation untouched");
+  }
   D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Allocation{};
   F.Table.pfnCheckResourceAllocationInfo(
       F.Device, &F.ResourceArgs, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1,

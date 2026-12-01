@@ -981,13 +981,8 @@ HRESULT APIENTRY createHeapAndResource(
                                      .hResource.pDrvPrivate ||
          (Heap.pDrvPrivate && Heap.pDrvPrivate != Backing->Heap)))
       Result = E_INVALIDARG;
-    if (SUCCEEDED(Result))
-      for (auto *Buffer = static_cast<ResourceState *>(Owner->ResourceList);
-           Buffer; Buffer = Buffer->Next)
-        if (Buffer == Resource.pDrvPrivate) {
-          Result = E_INVALIDARG;
-          break;
-        }
+    if (SUCCEEDED(Result) && findResource(*Owner, Resource.pDrvPrivate))
+      Result = E_INVALIDARG;
     if (SUCCEEDED(Result)) {
       auto *Buffer = ::new (Resource.pDrvPrivate) ResourceState{
           Owner, Backing->Heap, *ResourceArgs, std::move(Geometry)};
@@ -1001,6 +996,17 @@ HRESULT APIENTRY createHeapAndResource(
     }
     ReleaseSRWLockExclusive(&Owner->ResourceLock);
     return Result;
+  }
+  {
+    PageableAccess Access(Owner);
+    if (Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
+      return E_INVALIDARG;
+    AcquireSRWLockShared(&Owner->ResourceLock);
+    bool ResourceExists =
+        Resource.pDrvPrivate && findResource(*Owner, Resource.pDrvPrivate);
+    ReleaseSRWLockShared(&Owner->ResourceLock);
+    if (ResourceExists)
+      return E_INVALIDARG;
   }
   if (!Owner->RTDevice || !Owner->KTCallbacks ||
       !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb ||
