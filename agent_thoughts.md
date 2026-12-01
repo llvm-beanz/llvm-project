@@ -142404,3 +142404,14 @@ let it reach graphics PSO creation, where the element layout DDI remains
 unimplemented. Four heap fixtures and 37 packaged cases passed. Continue
 native selection and device provenance, and do not count `AllocationInfo`
 as a FeMe pass.
+
+## W2 native method smoke results
+
+The Binding, ResourceBinding, IndirectDispatch and QueryHeapSize selections
+fail in setup on stock inbox WARP because the common helper requires
+`ID3D12Device16`. FeMe-local QueryHeapSize also hits that prerequisite;
+the other three hit unsupported render-target creation first.
+The typed-UAV subset check passed in both runner locations but uses
+D3D11On12, and the underlying device provenance was not verified. These
+results are not owned conformance. Use a matched native corpus/runtime and
+keep graphics-dependent methods distinct from headless acceptance.
