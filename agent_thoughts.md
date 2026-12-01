@@ -141849,3 +141849,26 @@ Next steps: broaden mirrored-mode owned/reference coverage to other
 filterable formats and dimensions, including static sampler state, then
 continue W2(c)'s outstanding resource and sampling matrix. Run the full
 assertions-enabled `check-feme` gate after restoring FeMe Vulkan selection.
+
+# WARP W2 static mirrored samplers
+
+I extended the previous owned/reference mirrored sRGB 2D-array controls from
+live sampler heaps to two scalar static samplers in the root signature.
+The same original-DXIL sample coordinates, selected view, independent
+decoded-texel oracle, null replacement, complete guards, replay and held
+submission paths remain in force. The point MIRROR and linear MIRROR_ONCE
+state is immutable root-owned data here, not a shader-visible sampler heap.
+This keeps the public static-sampler path distinct from the dynamic path.
+
+All four new owned/reference ordered/unordered OS gates passed. The full
+focused twelve-gate set also passed, covering prior dynamic mirror and
+ordinary static-sRGB controls. Standalone cached/PCH-disabled compilation
+passed, and generated inventory v108 has eight mirrored gates with product
+feature level null. `vulkaninfo --summary` still did not select the FeMe CPU
+Vulkan device, so the main `check-feme` suite was not run on the wrong ICD.
+No compiler bridge, artifact, public capability tier or WARP kernel ABI
+changed; W2 remains open.
+
+Next steps: exercise mirror modes with more dimensions and formats, including
+non-sRGB numeric paths and independent reference checks. Continue the
+remaining W2(a)-W2(d) acceptance gates before marking the milestone complete.
