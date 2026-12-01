@@ -1196,9 +1196,12 @@ fails earlier while creating a render target. In particular, selecting a
 compute method does not bypass the suite's graphics setup.
 
 `TypedUAVLoad::AllOrNothingSubsetConformance` reports success with both
-runner locations, but that test checks support through D3D11On12 and the
-FeMe-local run did not establish the underlying device's provenance. It
-does not count as owned conformance. The per-method logs are in
+runner locations, but does not count as owned conformance. ARM64 CDB
+showed the VM display UMD loaded and no `d3d10warp.dll` loaded when the
+fixture passed its D3D12 device to `D3D11On12CreateDevice`. Earlier FeMe
+loads came from adapter probing. The fixture takes `UseWarp` from TAEF
+test data, not `/p:UseWarp=true`, and this method has no WARP data row.
+The per-method logs are in
 `build-rel\w2arm64\D3D12Conf\LinkDll\Debug`. A compatible corpus/runtime pair
 and verified device selection are needed before qualifying these methods;
 do not replace the versioned feature query with a fallback and count it as
@@ -1246,6 +1249,8 @@ Texture2D SRVs. Root Signature 1.0 and 1.1 root descriptors return
 `E_INVALIDARG` with no PSO and a healthy device. Matching SRV tables
 accept the same shaders. Both routes passed; the owned audit also verified
 16 balanced shader and pipeline lifetimes and no unsupported callbacks.
+The assertions-enabled `check-feme` run reported 4,472 passed, 15 skipped,
+and 10 unsupported.
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
