@@ -197,7 +197,8 @@ Expected<RootBindingPlan> RootBindingPlan::parse(ArrayRef<uint8_t> Bytes) {
             uint64_t OtherEnd = Other.Count == Unbounded
                                     ? Unbounded
                                     : uint64_t(Other.TableOffset) + Other.Count;
-            if (overlaps(Offset, NextOffset, Other.TableOffset, OtherEnd))
+            if (Other.Class != Binding.Class &&
+                overlaps(Offset, NextOffset, Other.TableOffset, OtherEnd))
               return invalid("descriptor table offsets overlap");
           }
           Parameter.Bindings.push_back(Binding);

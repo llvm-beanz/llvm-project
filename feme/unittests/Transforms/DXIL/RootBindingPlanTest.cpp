@@ -195,6 +195,24 @@ TEST(RootBindingPlanTest, RejectsDescriptorRangeConflictsAndOverflow) {
   expectError(root(2, {table(2, {})}), "nonempty");
 }
 
+TEST(RootBindingPlanTest, SameClassRangesCanAliasTableSlots) {
+  for (uint32_t Version : {1u, 2u}) {
+    auto Layout = Version == 1 ? table(1, {0, 3, 0, 0, 4, 0, 2, 0, 1, 5})
+                               : table(2, {0, 3, 0, 0, 1, 4, 0, 2, 0, 1, 1, 5});
+    auto Plan = RootBindingPlan::parse(root(Version, {Layout}));
+    ASSERT_TRUE(bool(Plan));
+    auto *First = Plan->findBinding(dxil::ResourceClass::SRV, 0, 1,
+                                    dxbc::ShaderVisibility::All);
+    auto *Second = Plan->findBinding(dxil::ResourceClass::SRV, 1, 0,
+                                     dxbc::ShaderVisibility::All);
+    ASSERT_TRUE(First);
+    ASSERT_TRUE(Second);
+    EXPECT_EQ(First->TableOffset + 1, Second->TableOffset);
+  }
+  expectError(root(2, {table(2, {0, 3, 0, 0, 1, 4, 0, 2, 1, 0, 1, 5})}),
+              "bindings overlap");
+}
+
 TEST(RootBindingPlanTest, RootCostAndFlagValidation) {
   auto Plan = RootBindingPlan::parse(root(2, {{1, 0, {0, 0, 64}}}));
   ASSERT_TRUE(bool(Plan));
