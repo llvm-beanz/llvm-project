@@ -544,7 +544,30 @@ bool validation() {
                 F.Table.pfnCheckResourceAllocationHandle(
                     Other, {F.Resource.pDrvPrivate}) == 0,
             "reject cross-device resource metadata access");
+  auto RejectDestroy = [&](Fixture &Target, D3D12DDI_HHEAP Heap,
+                           D3D12DDI_HRESOURCE Resource) {
+    UINT Before = Target.Errors.Calls;
+    UINT Deallocations = Target.Errors.Deallocations;
+    Target.Table.pfnDestroyHeapAndResource(Target.Device, Heap, Resource);
+    return Target.Errors.Calls == Before + 1 &&
+           Target.Errors.Result == E_INVALIDARG &&
+           Target.Errors.Deallocations == Deallocations;
+  };
+  D3D12DDI_HHEAP InvalidHeap{reinterpret_cast<void *>(1)};
+  D3D12DDI_HRESOURCE InvalidResource{reinterpret_cast<void *>(1)};
+  Fixture Foreign;
+  Valid &= check(RejectDestroy(Foreign, F.Heap, F.Resource) &&
+                     RejectDestroy(Foreign, {}, F.Resource),
+                 "destruction rejects foreign handles");
+  Valid &= check(RejectDestroy(F, InvalidHeap, F.Resource) &&
+                     RejectDestroy(F, F.Heap, InvalidResource) &&
+                     RejectDestroy(F, F.Heap, {}) && F.State.LiveHeaps == 1 &&
+                     F.State.LiveResources == 1,
+                 "failed destruction preserves the live pair");
   F.destroy();
+  Valid &= check(RejectDestroy(F, F.Heap, F.Resource) &&
+                     RejectDestroy(F, {}, F.Resource),
+                 "destruction rejects stale handles");
   for (auto Invalid : {D3D12DDI_HHEAP{}, F.Heap,
                        D3D12DDI_HHEAP{reinterpret_cast<void *>(1)}}) {
     Data = &F;

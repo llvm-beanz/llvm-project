@@ -1002,50 +1002,62 @@ void APIENTRY destroyHeapAndResource(D3D12DDI_HDEVICE Device,
                                      D3D12DDI_HHEAP Heap,
                                      D3D12DDI_HRESOURCE Resource) {
   auto *Owner = deviceState(Device);
-  auto *State = static_cast<HeapState *>(Heap.pDrvPrivate);
-  auto *Buffer = static_cast<ResourceState *>(Resource.pDrvPrivate);
-  if (!Owner || (!State && !Buffer) || (State && State->Owner != Owner) ||
-      (Buffer &&
-       (Buffer->Owner != Owner || (State && Buffer->Heap != State))) ||
-      (State && State->ResourceCount != (Buffer ? 1u : 0u))) {
+  if (!Owner || (!Heap.pDrvPrivate && !Resource.pDrvPrivate)) {
+    reportError(Owner, E_INVALIDARG);
+    return;
+  }
+
+  HeapState *State = nullptr;
+  WarpCpuPageableRegistration **HeapEntry = nullptr;
+  if (Heap.pDrvPrivate) {
+    AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+    HeapEntry = &Owner->CpuPageableList;
+    while (*HeapEntry && ((*HeapEntry)->Handle != Heap.pDrvPrivate ||
+                          (*HeapEntry)->Type != D3D12DDI_HT_HEAP))
+      HeapEntry = &(*HeapEntry)->Next;
+    if (!*HeapEntry) {
+      ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+      reportError(Owner, E_INVALIDARG);
+      return;
+    }
+    State = static_cast<HeapState *>(Heap.pDrvPrivate);
+  }
+
+  AcquireSRWLockExclusive(&Owner->ResourceLock);
+  auto *First = static_cast<ResourceState *>(Owner->ResourceList);
+  auto **ResourceEntry = &First;
+  if (Resource.pDrvPrivate)
+    while (*ResourceEntry && *ResourceEntry != Resource.pDrvPrivate)
+      ResourceEntry = &(*ResourceEntry)->Next;
+  auto *Buffer = Resource.pDrvPrivate ? *ResourceEntry : nullptr;
+  if ((Resource.pDrvPrivate && !Buffer) ||
+      (State && ((Buffer && Buffer->Heap != State) ||
+                 State->ResourceCount != (Buffer ? 1u : 0u)))) {
+    ReleaseSRWLockExclusive(&Owner->ResourceLock);
+    if (State)
+      ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
     reportError(Owner, E_INVALIDARG);
     return;
   }
   if (Buffer) {
-    AcquireSRWLockExclusive(&Owner->ResourceLock);
-    auto *First = static_cast<ResourceState *>(Owner->ResourceList);
-    if (First == Buffer)
-      Owner->ResourceList = Buffer->Next;
-    else {
-      while (First && First->Next != Buffer)
-        First = First->Next;
-      if (!First) {
-        ReleaseSRWLockExclusive(&Owner->ResourceLock);
-        reportError(Owner, E_INVALIDARG);
-        return;
-      }
-      First->Next = Buffer->Next;
-    }
-    ReleaseSRWLockExclusive(&Owner->ResourceLock);
+    *ResourceEntry = Buffer->Next;
+    Owner->ResourceList = First;
     --Buffer->Heap->ResourceCount;
     --Owner->LiveResources;
     Buffer->~ResourceState();
   }
+  ReleaseSRWLockExclusive(&Owner->ResourceLock);
+
   if (State) {
-    AcquireSRWLockExclusive(&Owner->CpuPageableLock);
     HRESULT Result = releaseAllocation(State);
-    if (!State->Allocation) {
-      auto **Entry = &Owner->CpuPageableList;
-      while (*Entry && *Entry != &State->Registration)
-        Entry = &(*Entry)->Next;
-      if (*Entry)
-        *Entry = State->Registration.Next;
-    }
+    bool Released = !State->Allocation;
+    if (Released)
+      *HeapEntry = State->Registration.Next;
     ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
     Owner->HeapCleanupResult = Result;
     if (FAILED(Result))
       reportError(Owner, Result);
-    if (State->Allocation)
+    if (!Released)
       return;
     --Owner->LiveHeaps;
     if (State->RTResource)
