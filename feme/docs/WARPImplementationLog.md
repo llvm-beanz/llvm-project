@@ -992,6 +992,12 @@ verify that only the destination texel changed and continue to check
 all six subresources and padding. FeMe's shader reads the replaced
 texel and a separate untouched texel.
 
+Inventory v138 begins the copy-source transition on the patched chroma
+layer in the producer submission, waits for its fence, resets the
+allocator/list and ends the transition in a second submission. Other
+layers and planes use ordinary transitions. All three formats pass
+the exact copy and guarded shader oracles on the applicable routes.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

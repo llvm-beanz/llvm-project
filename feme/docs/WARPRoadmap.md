@@ -320,8 +320,9 @@ loads use an exact scalar oracle because stock WARP deviates.
 P010 and P016 pass the same committed and placed-array controls with
 16-bit plane views, including the scalar array chroma checks.
 Placed arrays of all three formats also preserve neighbouring texels
-and padding on boxed chroma uploads.
-The generated v137 inventory
+and padding on boxed chroma uploads and complete a selected-plane split
+transition across separate submissions.
+The generated v138 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

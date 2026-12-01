@@ -1119,6 +1119,29 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Staging.PlacedFootprint = Footprints[Layers];
     Tex.SubresourceIndex = Subresources - 1;
     List->CopyTextureRegion(&Tex, 0, 0, 0, &Staging, &ChromaTexel);
+    D3D12_RESOURCE_BARRIER Split{};
+    Split.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+    Split.Transition = {Texture.Get(), Subresources - 1,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(1, &Split);
+    Result = List->Close();
+    if (FAILED(Result))
+      return report("Close planar producer list", Result);
+    ID3D12CommandList *Producer[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Producer);
+    Result = waitQueue(Queue.Get(), Fence.Get(), 1);
+    if (SUCCEEDED(Result))
+      Result = Device->GetDeviceRemovedReason();
+    if (SUCCEEDED(Result))
+      Result = Allocator->Reset();
+    if (SUCCEEDED(Result))
+      Result = List->Reset(Allocator.Get(), nullptr);
+    if (FAILED(Result))
+      return report("Submit and reset planar producer list", Result);
+    Split.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    List->ResourceBarrier(1, &Split);
   }
   Staging.pResource = Readback.Get();
   for (UINT I = Subresources; I-- != 0;) {
@@ -1128,7 +1151,8 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Barrier.Transition = {Texture.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
                           D3D12_RESOURCE_STATE_COPY_SOURCE};
-    List->ResourceBarrier(1, &Barrier);
+    if (!PlacedArray || I != Subresources - 1)
+      List->ResourceBarrier(1, &Barrier);
     List->CopyTextureRegion(&Staging, 0, 0, 0, &Tex, nullptr);
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     Barrier.Transition.StateAfter =
@@ -1157,7 +1181,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     return report("Close planar copy list", Result);
   ID3D12CommandList *Commands[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Commands);
-  Result = waitQueue(Queue.Get(), Fence.Get(), 1);
+  Result = waitQueue(Queue.Get(), Fence.Get(), PlacedArray ? 2 : 1);
   if (SUCCEEDED(Result))
     Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
