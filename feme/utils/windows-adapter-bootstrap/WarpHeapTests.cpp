@@ -276,6 +276,101 @@ bool check(bool Condition, const char *Message) {
   return Condition;
 }
 
+bool sharedBufferImport() {
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  feme::probe::WarpKmdAllocationInfo Info{};
+  Info.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+  Info.Width = Info.Pitch = 4097;
+  Info.TotalSize = Errors.ExpectedSize;
+  Info.Height = Info.Depth = Info.ArraySize = Info.MipLevels = 1;
+  Info.BindFlags = D3D10_DDI_BIND_SHADER_RESOURCE;
+  Info.SampleDesc.Count = 1;
+  Info.Flags = feme::probe::WarpAllocationFlagInAperture |
+               feme::probe::WarpAllocationFlagShared;
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Open = [&] {
+    HRESULT Result = F.Table.pfnOpenHeapAndResource(
+        F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+    F.Created |= Result == S_OK;
+    return Result;
+  };
+  auto Sizes = [&] {
+    return F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args,
+                                                            {});
+  };
+
+  Info.Pitch = Info.TotalSize + 1;
+  auto Required = Sizes();
+  bool Valid =
+      check(!Required.Heap && !Required.Resource && Open() == E_INVALIDARG &&
+                !Errors.Locks && !Errors.Deallocations,
+            "invalid imported bounds are rejected before locking");
+  Info.Pitch = Info.Width;
+  Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+  Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                 "import validates state against original bind permissions");
+  Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
+  Required = Sizes();
+  Valid &= check(Required.Heap && Required.Resource, "size an imported buffer");
+
+  Errors.Memory =
+      VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide original shared allocation"))
+    return false;
+  Errors.LockResult = E_ACCESSDENIED;
+  Valid &= check(Open() == E_ACCESSDENIED && Errors.Locks == 1 &&
+                     !Errors.Unlocks && !Errors.Deallocations &&
+                     !F.State.LiveResources && !F.State.LiveHeaps,
+                 "a failed open leaves allocation ownership with the runtime");
+  Errors.LockResult = S_OK;
+  Valid &= check(Open() == E_INVALIDARG && Errors.Locks == 2 &&
+                     Errors.Unlocks == 1 && !Errors.Deallocations,
+                 "an undersized mapping is unlocked but not deallocated");
+  if (F.Created)
+    return false;
+  if (!check(VirtualFree(Errors.Memory, 0, MEM_RELEASE),
+             "close undersized runtime allocation"))
+    return false;
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide full shared allocation"))
+    return false;
+  std::memset(Errors.Memory, 0x5a, Info.TotalSize);
+  if (!check(Open() == S_OK, "open existing allocation")) {
+    VirtualFree(Errors.Memory, 0, MEM_RELEASE);
+    return false;
+  }
+  Valid &= check(Open() == E_INVALIDARG && Errors.Locks == 3,
+                 "duplicate import does not lock again");
+  void *Data = nullptr;
+  Valid &=
+      check(feme::probe::getWarpBufferRange(&F.State, F.Resource, 0, Info.Width,
+                                            Data, false) == S_OK &&
+                Data == Errors.Memory &&
+                static_cast<unsigned char *>(Data)[Info.Width - 1] == 0x5a,
+            "import uses original storage without clearing it");
+  Valid &= check(feme::probe::getWarpBufferRange(&F.State, F.Resource, 0, 1,
+                                                 Data, true) == E_INVALIDARG &&
+                     feme::probe::getWarpBufferRange(&F.State, F.Resource,
+                                                     Info.Width, 1, Data,
+                                                     false) == E_INVALIDARG,
+                 "imported views honor bind access and logical width");
+  F.destroy();
+  return Valid && check(Errors.ValidCallbacks && !Errors.Allocations &&
+                            Errors.Unlocks == 2 && Errors.Deallocations == 1 &&
+                            !F.State.LiveResources && !F.State.LiveHeaps,
+                        "successful import releases its kernel resource once");
+}
+
 bool splitTransitions(Fixture &F, UINT Count) {
   feme::probe::WarpBufferAccess Access(&F.State);
   D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
@@ -1371,6 +1466,8 @@ bool runHeapScenario(const wchar_t *Name) {
     Passed = residency() && removalCallbacks() && removedResourceOperations();
   else if (std::wcscmp(Name, L"placement") == 0)
     Passed = placement();
+  else if (std::wcscmp(Name, L"shared-buffer-import") == 0)
+    Passed = sharedBufferImport();
   else {
     std::fprintf(stderr, "Unknown WARP heap fixture scenario.\n");
     return false;
@@ -2205,7 +2302,8 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
 }
 
 bool testWarpHeapRangeBounds() {
-  return runHeapScenario(L"placement") && textureBarrierRanges() &&
+  return runHeapScenario(L"placement") &&
+         runHeapScenario(L"shared-buffer-import") && textureBarrierRanges() &&
          atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
          removedResourceOperations();

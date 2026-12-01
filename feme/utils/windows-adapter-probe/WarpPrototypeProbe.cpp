@@ -9766,8 +9766,10 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-fences") == 0;
   bool ReferenceSharedBuffer =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-shared-buffer") == 0;
+  bool OwnedSharedBufferImport =
+      Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-import") == 0;
   bool SharedBuffer =
-      ReferenceSharedBuffer ||
+      ReferenceSharedBuffer || OwnedSharedBufferImport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-export") == 0);
   bool ReferenceExplicitRemoval =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-explicit-removal") == 0;
@@ -9833,7 +9835,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--reject-planar-formats|"
         "--[reference-]copy-handoff-planar-{nv12,p010,p016}-array|"
         "--[reference-]budgeted-residency|"
-        "--shared-buffer-export|--reference-shared-buffer|"
+        "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
+        "buffer|"
         "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
         "residency|"
         "--[reference-]compute-root-validation|"
@@ -10055,7 +10058,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseCrossQueueFenceProgress(Device.Get());
   if (SUCCEEDED(Result) && SharedBuffer)
-    Result = exerciseSharedBuffer(Device.Get(), ReferenceSharedBuffer);
+    Result = exerciseSharedBuffer(Device.Get(), ReferenceSharedBuffer ||
+                                                    OwnedSharedBufferImport);
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
@@ -10298,6 +10302,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CounterDelta                   ? 9
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
+                           : OwnedSharedBufferImport        ? 6
                            : Planar || SharedBuffer         ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
@@ -10321,6 +10326,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CounterDelta                   ? 10u
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
+                         : OwnedSharedBufferImport        ? 7u
                          : Planar || SharedBuffer         ? 6u
                          : PlacedResidency                ? 7u
                          : ExplicitRemoval ? 3 + RemovalQueueCount

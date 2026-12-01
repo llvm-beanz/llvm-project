@@ -1286,6 +1286,25 @@ tests and 41 packaged binding, indirect, removal, residency and
 observer-only tests passed. The assertions-enabled `check-feme` run reported
 4,472 passed, 15 skipped, and 10 unsupported.
 
+Inventory v157 admits the single-allocation, writable default-heap WARP
+committed buffer shape through `OpenSharedHandle`. FeMe checks the
+allocation-private metadata, logical width, mapped byte extent and
+original SRV/UAV permissions. It locks the opened KMD allocation without
+allocating replacement storage or clearing contents. Ownership remains
+with the runtime on a failed open; success transfers the lock and
+deallocation obligations to the existing heap lifecycle.
+
+The owned and stock same-device public controls close the shared handle
+and release the exporter resource before checking the imported buffer's
+exact copied payload and destination guards. Five standalone heap tests and
+29 packaged regressions passed. A separate ARM64 probe loads the selected
+UMD by absolute path in each process, checks the device LUID, then uses a
+named share and a two-event handshake. The consumer closes its handle and
+waits for the producer to close its handle and release the exporting
+resource and device before starting guarded readback. All four FeMe and
+stock WARP producer/consumer combinations passed. Shared heaps, textures,
+other allocation shapes and clean public refusal remain open.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

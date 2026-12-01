@@ -824,20 +824,25 @@ D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY calcPrivateSizes(
   return {Heap ? sizeof(HeapState) : 0, Resource ? sizeof(ResourceState) : 0};
 }
 
+HRESULT unlockAllocation(HeapState *State) {
+  if (!State->Locked)
+    return S_OK;
+  auto *Owner = State->Owner;
+  D3DDDICB_UNLOCK Unlock{};
+  Unlock.NumAllocations = 1;
+  Unlock.phAllocations = &State->Allocation;
+  HRESULT Result = retainCallbackResult(
+      Owner, Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock));
+  if (Result == S_OK) {
+    State->Locked = false;
+    return S_OK;
+  }
+  return FAILED(Result) ? Result : E_UNEXPECTED;
+}
+
 HRESULT releaseAllocation(HeapState *State) {
   auto *Owner = State->Owner;
-  HRESULT Result = S_OK;
-  if (State->Locked) {
-    D3DDDICB_UNLOCK Unlock{};
-    Unlock.NumAllocations = 1;
-    Unlock.phAllocations = &State->Allocation;
-    Result = retainCallbackResult(
-        Owner, Owner->KTCallbacks->pfnUnlockCb(Owner->RTDevice, &Unlock));
-    if (Result == S_OK)
-      State->Locked = false;
-    else if (SUCCEEDED(Result))
-      Result = E_UNEXPECTED;
-  }
+  HRESULT Result = unlockAllocation(State);
   if (State->Allocation) {
     D3D12DDICB_DEALLOCATE_0022 Deallocate{};
     if (State->RTResource)
@@ -860,6 +865,23 @@ HRESULT releaseAllocation(HeapState *State) {
       Result = FAILED(Released) ? Released : E_UNEXPECTED;
   }
   return Result;
+}
+
+HRESULT lockAllocation(HeapState *State) {
+  if (!State->Allocation)
+    return E_UNEXPECTED;
+  auto *Owner = State->Owner;
+  D3DDDICB_LOCK Lock{};
+  Lock.hAllocation = State->Allocation;
+  Lock.Flags.IgnoreSync = 1;
+  Lock.Flags.DonotWait = 1;
+  HRESULT Result = retainCallbackResult(
+      Owner, Owner->KTCallbacks->pfnLockCb(Owner->RTDevice, &Lock));
+  if (Result != S_OK)
+    return FAILED(Result) ? Result : E_UNEXPECTED;
+  State->Locked = true;
+  State->Memory = Lock.pData;
+  return State->Memory ? S_OK : E_UNEXPECTED;
 }
 
 HRESULT allocateHeap(HeapState *State,
@@ -896,14 +918,13 @@ HRESULT allocateHeap(HeapState *State,
 #endif
   if (Resource)
     PrivateInfo.BindFlags =
-        D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (Resource && Resource->ResourceType != D3D12DDI_RT_BUFFER)
-    PrivateInfo.BindFlags =
-        Resource->Flags & D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE
-            ? D3D10_DDI_BIND_SHADER_RESOURCE
-            : 0;
-#endif
+        ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE)
+             ? D3D10_DDI_BIND_SHADER_RESOURCE
+             : 0) |
+        ((Resource->ResourceType == D3D12DDI_RT_BUFFER &&
+          (Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+             ? D3D11_DDI_BIND_UNORDERED_ACCESS
+             : 0);
   // This DDI does not expose the application's sharing choice.
   PrivateInfo.Flags = WarpAllocationFlagInAperture | WarpAllocationFlagShared;
   if (!Resource)
@@ -927,23 +948,35 @@ HRESULT allocateHeap(HeapState *State,
   if (Result != S_OK)
     return FAILED(Result) ? Result : E_UNEXPECTED;
   State->Allocation = Info.hAllocation;
-  if (!State->Allocation)
-    return E_UNEXPECTED;
-  D3DDDICB_LOCK Lock{};
-  Lock.hAllocation = State->Allocation;
-  Lock.Flags.IgnoreSync = 1;
-  Lock.Flags.DonotWait = 1;
-  Result = retainCallbackResult(
-      State->Owner,
-      State->Owner->KTCallbacks->pfnLockCb(State->Owner->RTDevice, &Lock));
-  if (Result != S_OK)
-    return FAILED(Result) ? Result : E_UNEXPECTED;
-  State->Locked = true;
-  State->Memory = Lock.pData;
-  if (!State->Memory)
-    return E_UNEXPECTED;
-  std::memset(State->Memory, 0, State->ByteSize);
-  return S_OK;
+  Result = lockAllocation(State);
+  if (SUCCEEDED(Result))
+    std::memset(State->Memory, 0, State->ByteSize);
+  return Result;
+}
+
+void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
+                 const D3D12DDIARG_CREATERESOURCE_0003 *ResourceArgs,
+                 ResourceGeometry Geometry, D3D12DDI_HRESOURCE Resource) {
+  auto *Owner = State.Owner;
+  ++Owner->LiveHeaps;
+  if (State.RTResource)
+    ++AppCreated;
+  if (ResourceArgs) {
+    auto *Buffer = ::new (Resource.pDrvPrivate)
+        ResourceState{Owner, &State, *ResourceArgs, std::move(Geometry)};
+    Buffer->Desc.pRowMajorLayout = nullptr;
+    AcquireSRWLockExclusive(&Owner->ResourceLock);
+    Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
+    Owner->ResourceList = Buffer;
+    ReleaseSRWLockExclusive(&Owner->ResourceLock);
+    ++State.ResourceCount;
+    ++Owner->LiveResources;
+  }
+  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
+  State.Registration = {Owner->CpuPageableList, Heap.pDrvPrivate,
+                        D3D12DDI_HT_HEAP};
+  Owner->CpuPageableList = &State.Registration;
+  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
 }
 
 HRESULT APIENTRY createHeapAndResource(
@@ -1025,25 +1058,127 @@ HRESULT APIENTRY createHeapAndResource(
     State->~HeapState();
     return Result;
   }
-  ++Owner->LiveHeaps;
-  if (State->RTResource)
-    ++AppCreated;
-  if (ResourceArgs) {
-    auto *Buffer = ::new (Resource.pDrvPrivate)
-        ResourceState{Owner, State, *ResourceArgs, std::move(Geometry)};
-    Buffer->Desc.pRowMajorLayout = nullptr;
-    AcquireSRWLockExclusive(&Owner->ResourceLock);
-    Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
-    Owner->ResourceList = Buffer;
-    ReleaseSRWLockExclusive(&Owner->ResourceLock);
-    ++State->ResourceCount;
-    ++Owner->LiveResources;
+  publishHeap(*State, Heap, ResourceArgs, std::move(Geometry), Resource);
+  return S_OK;
+}
+
+HRESULT describeOpenedBuffer(const D3D12DDIARG_OPENHEAP_0003 *Args,
+                             D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
+                             D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                             WarpKmdAllocationInfo &Info) {
+  if (!Args || Protected.pDrvPrivate || Args->NumAllocations != 1 ||
+      !Args->pOpenAllocationInfo || Args->PrivateDriverDataSize)
+    return E_INVALIDARG;
+  const auto &Allocation = Args->pOpenAllocationInfo[0];
+  if (!Allocation.hAllocation || !Allocation.pPrivateDriverData ||
+      Allocation.PrivateDriverDataSize != sizeof(Info))
+    return E_INVALIDARG;
+  std::memcpy(&Info, Allocation.pPrivateDriverData, sizeof(Info));
+  constexpr UINT32 RequiredFlags =
+      WarpAllocationFlagInAperture | WarpAllocationFlagShared;
+  constexpr UINT32 AllowedBindings =
+      D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
+  if (Info.Flags != RequiredFlags ||
+      Info.ResourceDimension != D3D10DDIRESOURCE_BUFFER || !Info.Width ||
+      Info.Width > Info.Pitch || Info.Pitch > Info.TotalSize ||
+      Info.TotalSize % BufferAlignment || Info.Height != 1 || Info.Depth != 1 ||
+      Info.ArraySize != 1 || Info.MipLevels != 1 ||
+      Info.Format != DXGI_FORMAT_UNKNOWN || Info.Usage ||
+      Info.SampleDesc.Count != 1 || Info.SampleDesc.Quality ||
+      (Info.BindFlags & ~AllowedBindings))
+    return E_INVALIDARG;
+  Desc.ResourceType = D3D12DDI_RT_BUFFER;
+  Desc.Width = Info.Width;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
+  Desc.InitialResourceState = Args->InitialResourceState;
+  Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
+      ((Info.BindFlags & D3D10_DDI_BIND_SHADER_RESOURCE)
+           ? D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE
+           : 0) |
+      ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
+           ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
+           : 0));
+  return validateResourceState(Desc, Desc.InitialResourceState);
+}
+
+D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY
+calcPrivateOpenedSizes(D3D12DDI_HDEVICE, const D3D12DDIARG_OPENHEAP_0003 *Args,
+                       D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
+  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  WarpKmdAllocationInfo Info{};
+  if (FAILED(describeOpenedBuffer(Args, Protected, Desc, Info)))
+    return {};
+  return {sizeof(HeapState), sizeof(ResourceState)};
+}
+
+HRESULT APIENTRY openHeapAndResource(
+    D3D12DDI_HDEVICE Device, const D3D12DDIARG_OPENHEAP_0003 *Args,
+    D3D12DDI_HHEAP Heap, D3D12DDI_HRTRESOURCE RTResource,
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
+    D3D12DDI_HRESOURCE Resource) {
+  auto *Owner = deviceState(Device);
+  if (!Owner || !Heap.pDrvPrivate || !Resource.pDrvPrivate ||
+      Heap.pDrvPrivate == Resource.pDrvPrivate || !RTResource.handle)
+    return E_INVALIDARG;
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
+  D3D12DDIARG_CREATERESOURCE_0003 Desc{};
+  WarpKmdAllocationInfo Info{};
+  Result = describeOpenedBuffer(Args, Protected, Desc, Info);
+  if (FAILED(Result))
+    return Result;
+  ResourceGeometry Geometry;
+  UINT64 Size = 0;
+  Result = validateResource(&Desc, Size, &Geometry);
+  if (FAILED(Result))
+    return Result;
+  {
+    PageableAccess Access(Owner);
+    if (Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
+      return E_INVALIDARG;
+    AcquireSRWLockShared(&Owner->ResourceLock);
+    bool ResourceExists = findResource(*Owner, Resource.pDrvPrivate);
+    ReleaseSRWLockShared(&Owner->ResourceLock);
+    if (ResourceExists)
+      return E_INVALIDARG;
   }
-  AcquireSRWLockExclusive(&Owner->CpuPageableLock);
-  State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate,
-                         D3D12DDI_HT_HEAP};
-  Owner->CpuPageableList = &State->Registration;
-  ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
+  if (!Owner->RTDevice || !Owner->KTCallbacks ||
+      !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb ||
+      !Owner->UMCallbacks || !Owner->UMCallbacks->pfnDeallocateCb)
+    return E_NOINTERFACE;
+  auto *State = ::new (Heap.pDrvPrivate)
+      HeapState{Owner, RTResource.handle, Info.TotalSize,
+                D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE};
+  State->Allocation = Args->pOpenAllocationInfo[0].hAllocation;
+  Result = lockAllocation(State);
+  if (SUCCEEDED(Result)) {
+    MEMORY_BASIC_INFORMATION Mapping{};
+    if (!VirtualQuery(State->Memory, &Mapping, sizeof(Mapping))) {
+      DWORD Error = GetLastError();
+      Result = Error ? HRESULT_FROM_WIN32(Error) : E_UNEXPECTED;
+    } else {
+      SIZE_T Offset = reinterpret_cast<UINT_PTR>(State->Memory) -
+                      reinterpret_cast<UINT_PTR>(Mapping.BaseAddress);
+      if (Mapping.State != MEM_COMMIT ||
+          (Mapping.Protect & (0xff | PAGE_GUARD)) != PAGE_READWRITE ||
+          Offset > Mapping.RegionSize ||
+          State->ByteSize > Mapping.RegionSize - Offset)
+        Result = E_INVALIDARG;
+    }
+  }
+  if (FAILED(Result)) {
+    // The runtime still owns the open allocation until this DDI succeeds.
+    HRESULT Cleanup = unlockAllocation(State);
+    Owner->HeapCleanupResult = Cleanup;
+    if (FAILED(Cleanup))
+      reportError(Owner, Cleanup);
+    State->~HeapState();
+    return Result;
+  }
+  publishHeap(*State, Heap, &Desc, std::move(Geometry), Resource);
   return S_OK;
 }
 
@@ -1929,6 +2064,8 @@ void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table) {
   Table.pfnCalcPrivateHeapAndResourceSizes = calcPrivateSizes;
   Table.pfnCreateHeapAndResource = createHeapAndResource;
   Table.pfnDestroyHeapAndResource = destroyHeapAndResource;
+  Table.pfnCalcPrivateOpenedHeapAndResourceSizes = calcPrivateOpenedSizes;
+  Table.pfnOpenHeapAndResource = openHeapAndResource;
   Table.pfnMapHeap = mapHeap;
   Table.pfnUnmapHeap = unmapHeap;
   Table.pfnCheckResourceAllocationInfo = checkAllocationInfo;
