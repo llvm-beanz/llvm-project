@@ -6147,6 +6147,7 @@ int wmain(int Argc, wchar_t **Argv) {
     }
   }
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
+  bool MirrorNarrowSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
   bool TypelessTextureSRVViews =
       Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
@@ -6162,18 +6163,21 @@ int wmain(int Argc, wchar_t **Argv) {
         }
   if (Argc == 4 || Argc == 5 || TypelessTextureSRVViews)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
-      for (bool Static : {false, true}) {
-        std::wstring Mode = std::wstring(L"--") + Prefix +
-                            (Static ? L"static-" : L"") +
-                            L"narrow-sampler-views";
-        if (Mode != Argv[1])
-          continue;
-        NarrowSamplerViews = true;
-        StaticNarrowSamplerViews = Static;
-        ReferenceNarrowSamplerViews =
-            std::wcsstr(Prefix, L"reference") != nullptr;
-        OrderedNarrowSamplerViews = std::wcsstr(Prefix, L"ordered") != nullptr;
-      }
+      for (bool Static : {false, true})
+        for (bool Mirror : {false, true}) {
+          std::wstring Mode =
+              std::wstring(L"--") + Prefix + (Static ? L"static-" : L"") +
+              (Mirror ? L"mirror-" : L"") + L"narrow-sampler-views";
+          if (Mode != Argv[1])
+            continue;
+          NarrowSamplerViews = true;
+          StaticNarrowSamplerViews = Static;
+          MirrorNarrowSamplerViews = Mirror;
+          ReferenceNarrowSamplerViews =
+              std::wcsstr(Prefix, L"reference") != nullptr;
+          OrderedNarrowSamplerViews =
+              std::wcsstr(Prefix, L"ordered") != nullptr;
+        }
   TypelessTextureSRVViews &= NarrowSamplerViews || TextureLoadViews;
   bool StaticMirrorSamplerViews =
       Argc == 3 &&
@@ -7041,7 +7045,8 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat, WideTextureViews, TextureAtomics, SplitTextureViews,
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
         TypelessTextureSRVViews || TypelessTextureUAVViews,
-        CrossListSplitTextureViews, MirrorSamplerViews);
+        CrossListSplitTextureViews,
+        MirrorSamplerViews || MirrorNarrowSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

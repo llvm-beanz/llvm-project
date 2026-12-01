@@ -748,6 +748,20 @@ gates without changing bridge 21/artifact 20, WARP KMD, advertised binding
 tier 1 or product feature level null. Other dimensions, formats and sampling
 combinations remain W2(c) work.
 
+#### Owned compressed mirrored sampler addressing
+
+The original-DXIL 2D-array mirrored controls now also sample BC1 and
+BC1-sRGB views. The existing independent compressed-block texel oracle
+distinguishes reflected point samples from mirror-once linear edge samples,
+including sRGB decoding. All sixteen owned/reference gates pass for both
+formats, dynamic and scalar static samplers, and ordinary and ordered/held
+execution. Selected live views, null replacement, source/output guards and
+replay remain checked. The pre-existing mirrored sRGB and ordinary BC1
+regressions also pass. Inventory v109 requires the new gates with product
+feature level null; bridge 21/artifact 20, WARP KMD and advertised binding
+tier 1 are unchanged. Other BC formats, dimensions and sampling combinations
+remain W2(c) work.
+
 #### Shared descriptor-backed CBV prerequisite
 
 The shared CPU compiler now lowers finite byte-array-backed CBVs independently
