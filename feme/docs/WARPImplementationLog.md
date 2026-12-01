@@ -1067,6 +1067,12 @@ standalone typed null SRVs and checks zero dimensions and loads at a
 separate guarded offset. Both runtimes reject a nonzero plane slice
 for a resource-less descriptor; the null control uses plane zero.
 
+Inventory v143 adds an explicit public rejection gate for committed
+single-sample 2D textures in 420_OPAQUE, NV11, P208, V208 and V408.
+For each format the allocation-info query returns the invalid size
+sentinel, creation returns an expected unsupported/invalid status with
+no resource, and FeMe reports no removal after either operation.
+
 #### Public unbounded binding admission
 
 The compiler-backed adapter now reports **resource binding tier3** instead of

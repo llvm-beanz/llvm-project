@@ -337,7 +337,9 @@ Placed NV12, P010 and P016 arrays also pass copy-queue promotion and
 decay with a GPU fence handoff to direct-queue readback and sampling.
 The same planar cases now verify exact UINT reads alongside UNORM
 and rebind to typed null views.
-The generated v142 inventory
+The public resource path rejects 420_OPAQUE, NV11, P208, V208 and V408
+without device removal.
+The generated v143 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

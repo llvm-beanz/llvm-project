@@ -1494,6 +1494,42 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
                 Device->GetDeviceRemovedReason());
 }
 
+HRESULT exerciseUnsupportedPlanarFormats(ID3D12Device *Device) {
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Desc.Height = 16;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  for (auto Format : {DXGI_FORMAT_420_OPAQUE, DXGI_FORMAT_NV11,
+                      DXGI_FORMAT_P208, DXGI_FORMAT_V208, DXGI_FORMAT_V408}) {
+    Desc.Format = Format;
+    std::printf("Check unsupported planar format %u\n", unsigned(Format));
+    auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
+    if (Info.SizeInBytes != UINT64_MAX)
+      return report("Unsupported planar allocation footprint", E_FAIL);
+    HRESULT Result = Device->GetDeviceRemovedReason();
+    if (FAILED(Result))
+      return report("Device status after unsupported planar footprint", Result);
+    ComPtr<ID3D12Resource> Resource;
+    Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Resource));
+    if ((Result != E_INVALIDARG && Result != E_NOTIMPL &&
+         Result != DXGI_ERROR_UNSUPPORTED) ||
+        Resource)
+      return report("Unexpected unsupported planar creation result",
+                    SUCCEEDED(Result) ? E_FAIL : Result);
+    Result = Device->GetDeviceRemovedReason();
+    if (FAILED(Result))
+      return report("Device status after unsupported planar creation", Result);
+  }
+  return S_OK;
+}
+
 HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
                               bool CycleResidency) {
   constexpr UINT64 Bytes = 4097;
@@ -8580,6 +8616,8 @@ int wmain(int Argc, wchar_t **Argv) {
       (Argc == 2 && std::wcscmp(Argv[1], L"--reject-reserved-buffer") == 0);
   bool RejectMSAA =
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-msaa-texture") == 0;
+  bool RejectPlanar =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reject-planar-formats") == 0;
   DXGI_FORMAT PlanarFormat = DXGI_FORMAT_UNKNOWN;
   bool ReferencePlanar = false, PlacedPlanar = false, PlanarCopyHandoff = false;
   if (Argc == 2) {
@@ -9437,8 +9475,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !TextureViews && !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
-      !ReservedResource && !RejectMSAA && !Planar && !BudgetedResidency &&
-      !SharedBuffer) {
+      !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
+      !BudgetedResidency && !SharedBuffer) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -9450,6 +9488,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
         "--[reference-]planar-{nv12,p010,p016}[-array]|"
+        "--reject-planar-formats|"
         "--[reference-]copy-handoff-planar-{nv12,p010,p016}-array|"
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--reference-shared-buffer|"
@@ -9660,6 +9699,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseReservedResourceRejection(Device.Get(), ReservedTexture);
   if (SUCCEEDED(Result) && RejectMSAA)
     Result = exerciseMultisampleTextureRejection(Device.Get());
+  if (SUCCEEDED(Result) && RejectPlanar)
+    Result = exerciseUnsupportedPlanarFormats(Device.Get());
   if (SUCCEEDED(Result) && Planar)
     Result = exercisePlanarTexture(Device.Get(), PlanarFormat, PlacedPlanar,
                                    ReferencePlanar, PlanarCopyHandoff);
