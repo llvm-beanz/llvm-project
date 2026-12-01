@@ -199,12 +199,10 @@ attributes #0 = { "feme.cpu.wavesize"="4" "feme.shader.stage"="compute" "hlsl.nu
 ; downstream consumers (a `ballot.pred.masked` `and`'s operand, a RAUW
 ; type mismatch, or a bitcode-writer `Type *` read) all eventually
 ; observed when this fold's own `Result`-chasing loop read freed memory
-; instead. Nothing earlier than the inner loop's own, genuine phis
-; (confirmed by the `CHECK` lines below) may ever mention `active.live`.
+; instead. Preserving unchanged diamond masks now also eliminates the
+; inner loop's redundant mask phis, without dropping its per-arm predicates.
 ; CHECK-NOT: active.live
 ;
-; The inner loop's own masks, by contrast, must remain genuinely
-; non-constant (narrowed by its own divergent `if`), proving this is a
-; real masking decision, not a case where masking never appears at all.
-; CHECK: %active.live = phi i1
-; CHECK: %active.sideeffect = phi i1
+; CHECK: %ballot.pred.masked = and i1 true, %live.t
+; CHECK: call void @feme.cpu.resource.store.raw.f16({{.*}}i1 %sideeffect.t)
+; CHECK-NOT: active.live

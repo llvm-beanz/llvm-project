@@ -6,7 +6,7 @@
 ; shape `Basic/Matrix`'s own `matrix_groupthread_swizzle_{one,zero}_based
 ; .test` reaches (dxc/LLVM's own mem2reg/SROA cannot promote an alloca
 ; indexed this way, so it survives to this pass as real memory). Both the
-; masked store (under a divergent `if`/`else`) and the later masked load
+; masked store (under a divergent `if`/`else`) and the later all-active load
 ; go through a `getelementptr` off `%v` with a *uniform* index (`%idx`),
 ; not `%v` directly -- so this exercises
 ; `FunctionWidener::widenMaskedAllocaGEP` (the GEP dual of
@@ -28,7 +28,10 @@
 ; CHECK: merge:
 ; CHECK: %[[RINDEX:.*]] = sext i32 %idx to i64
 ; CHECK-NEXT: %raddr.wide = getelementptr [4 x i8], <4 x ptr> %v.perlane.ptrs{{[0-9]*}}, i64 %[[RINDEX]]
-; CHECK: call <4 x i32> @llvm.masked.gather.v4i32.v4p0(<4 x ptr> {{.*}}%raddr.wide
+; CHECK: %r.lane0 = extractelement <4 x ptr> %raddr.wide, i32 0
+; CHECK-NEXT: %{{.*}} = load i32, ptr %r.lane0
+; CHECK: %r.lane3 = extractelement <4 x ptr> %raddr.wide, i32 3
+; CHECK-NEXT: %{{.*}} = load i32, ptr %r.lane3
 define void @main(ptr %out) #0 {
 entry:
   %v = alloca <4 x i32>

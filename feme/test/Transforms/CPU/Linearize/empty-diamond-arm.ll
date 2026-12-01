@@ -4,14 +4,15 @@
 ; reconvergence block itself, i.e. an `if` with no `else`-equivalent body on
 ; that side) is a correct no-op arm for `DiamondFlattener::flatten()`'s own
 ; `Cur == End` early return: that arm simply contributes its own unexecuted
-; mask pair unchanged via the merge `select`s below, the same as any other
+; mask pair unchanged, the same as any other
 ; diamond arm. Previously misdiagnosed as unsupported (roadmap ENV6(a) found
 ; and fixed this triaging the shared root cause of the 210-case
 ; dEQP-VK.api.copy_and_blit.* CTS cluster).
 
 ; CHECK: define void @main
 ; CHECK-NOT: feme-cpu-linearize
-; CHECK: %live.merge = select i1 %c, i1 %live.t, i1 %live.f
+; CHECK-NOT: br i1 %c
+; CHECK: ret void
 define void @main() #0 {
 entry:
   %tid = call i32 @llvm.dx.thread.id(i32 0)

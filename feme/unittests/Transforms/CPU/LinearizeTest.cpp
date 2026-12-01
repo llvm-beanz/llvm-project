@@ -299,11 +299,7 @@ TEST(LinearizeTest, ReusesRealOperandInsteadOfSelectWhenOtherArmIsPoison) {
   // `%v` is stored to `%out` (rather than left dead, as a bare `ret void`
   // after the `phi` would let earlier dead-code cleanup erase it before
   // `DiamondFlattener` even runs, defeating the point of this test) so its
-  // final replacement value survives to be inspected below. Note that
-  // `Masks.Live`/`Masks.SideEffect`'s own `select`s at the merge block are
-  // an unrelated, always-present part of ordinary diamond flattening (see
-  // `flatten`'s divergent-branch case) -- this test only asserts about the
-  // `%v` phi's own replacement, not about `select`s in general.
+  // final replacement value survives to be inspected below.
   std::unique_ptr<Module> M = parseIR(Ctx, R"(
     define void @main(ptr %out) #0 {
     entry:
@@ -328,22 +324,16 @@ TEST(LinearizeTest, ReusesRealOperandInsteadOfSelectWhenOtherArmIsPoison) {
 
   Function *F = M->getFunction("main");
   ASSERT_TRUE(F);
-  // The original `store i32 %v, ptr %out` is itself under the (uniform,
-  // in this test) diamond's own masks, so `LinearizePass`'s masking step
-  // rewrites it into a `feme.cpu.masked.store.*` call whose first operand
-  // is the value actually stored -- find that call to inspect what `%v`
-  // was replaced with.
-  CallInst *MaskedStore = nullptr;
+  // Both arms retain their incoming masks, so the reconverged store is
+  // unmasked. Inspect its value to see what replaced the phi.
+  StoreInst *Store = nullptr;
   for (Instruction &I : instructions(F)) {
     EXPECT_FALSE(isa<PHINode>(I)) << "phi should have been resolved";
-    if (auto *CI = dyn_cast<CallInst>(&I))
-      if (CI->getCalledFunction() &&
-          CI->getCalledFunction()->getName().starts_with(
-              "feme.cpu.masked.store"))
-        MaskedStore = CI;
+    if (auto *SI = dyn_cast<StoreInst>(&I))
+      Store = SI;
   }
-  ASSERT_TRUE(MaskedStore);
-  EXPECT_TRUE(isa<CallInst>(MaskedStore->getArgOperand(0)))
+  ASSERT_TRUE(Store);
+  EXPECT_TRUE(isa<CallInst>(Store->getValueOperand()))
       << "the poison arm should have been skipped, reusing %tid directly, "
          "instead of building select(Cond, %tid, poison)";
 }

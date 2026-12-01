@@ -3995,17 +3995,17 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
     MaskPair TExit = flatten(T, R, TMasks, /*RedirectTo=*/Fsucc);
     MaskPair FExit = flatten(Fsucc, R, FMasks, /*RedirectTo=*/R);
 
-    // Fold the two arms' (possibly `feme.stage.discard`/`.demote`-narrowed)
-    // exit masks back together by the same condition that split them:
-    // `select(Cond, Masks.Live & Cond, Masks.Live & !Cond)` is exactly
-    // `Masks.Live` when neither arm narrowed anything, so this is a strict
-    // generalization of simply reusing the pre-branch masks (what this
-    // pass did before roadmap R27 added `feme.stage.discard`/`.demote`).
+    // Keep an unchanged incoming mask: uniformity analysis need not prove
+    // that select(Cond, Mask & Cond, Mask & !Cond) equals Mask. Discard
+    // and demote still require merging the masks they actually narrowed.
     IRBuilder<> MergeBuilder(&*R->getFirstInsertionPt());
-    Masks.Live =
-        MergeBuilder.CreateSelect(Cond, TExit.Live, FExit.Live, "live.merge");
-    Masks.SideEffect = MergeBuilder.CreateSelect(
-        Cond, TExit.SideEffect, FExit.SideEffect, "sideeffect.merge");
+    if (TExit.Live != TMasks.Live || FExit.Live != FMasks.Live)
+      Masks.Live =
+          MergeBuilder.CreateSelect(Cond, TExit.Live, FExit.Live, "live.merge");
+    if (TExit.SideEffect != TMasks.SideEffect ||
+        FExit.SideEffect != FMasks.SideEffect)
+      Masks.SideEffect = MergeBuilder.CreateSelect(
+          Cond, TExit.SideEffect, FExit.SideEffect, "sideeffect.merge");
 
     Cur = R;
   }

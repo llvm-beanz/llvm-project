@@ -23,9 +23,7 @@
 
 ; CHECK-LABEL: define void @main(
 ; CHECK: merge:
-; CHECK-NEXT: %live.merge = select i1 %c1, i1 %live.t, i1 %live.f
-; CHECK-NEXT: %sideeffect.merge = select i1 %c1, i1 %sideeffect.t, i1 %sideeffect.f
-; CHECK-NEXT: call void @feme.cpu.resource.store.raw.i32(ptr %heap, i32 %heap_count, i32 0, i64 0, i32 1, i1 %sideeffect.merge)
+; CHECK-NEXT: call void @feme.cpu.resource.store.raw.i32(ptr %heap, i32 %heap_count, i32 0, i64 0, i32 1, i1 true)
 define void @main(ptr %heap, i32 %heap_count) #0 {
 entry:
   %tid = call i32 @llvm.dx.thread.id(i32 0)

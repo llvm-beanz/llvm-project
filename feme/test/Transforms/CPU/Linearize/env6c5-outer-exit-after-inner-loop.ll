@@ -18,18 +18,19 @@
 ; milestone, the reason a plain `validate()`-only relaxation alone was never
 ; sufficient -- see `isRelayBypassMergeBlock`'s own comment in
 ; `Linearize.cpp`).
+; With unchanged-mask preservation, this capture no longer needs synthetic
+; carried or relay masks. Its original data phis and exit decision remain.
 
 ; CHECK: bb8:
 ; CHECK-NEXT: %.03 = phi i32 [ %i14, %Flow2._crit_edge ], [ %i7, %bb6 ]
-; CHECK-NEXT: %active.live = phi i1 [ true, %bb6 ], [ %live.relay.merge, %Flow2._crit_edge ]
-; CHECK-NEXT: %active.sideeffect = phi i1 [ true, %bb6 ], [ %sideeffect.relay.merge, %Flow2._crit_edge ]
+; CHECK-NEXT: %i9 = icmp sgt i32 %.03, 0
 
 ; CHECK: Flow2:
 ; CHECK-NEXT: %i14 = phi i32 [ %i18, %Flow3 ], [ poison, %.Flow2_crit_edge ]
 ; CHECK-NEXT: %i15 = phi i1 [ false, %Flow3 ], [ true, %.Flow2_crit_edge ]
 ; CHECK-NEXT: %i16 = phi i1 [ %i46.linearized, %Flow3 ], [ true, %.Flow2_crit_edge ]
-; CHECK-NEXT: %live.relay.merge = phi i1 [ %live.merge51, %Flow3 ], [ %active.live, %.Flow2_crit_edge ]
-; CHECK-NEXT: %sideeffect.relay.merge = phi i1 [ %sideeffect.merge52, %Flow3 ], [ %active.sideeffect, %.Flow2_crit_edge ]
+; CHECK-NEXT: %.inv = xor i1 %i15, true
+; CHECK-NEXT: br i1 %i16, label %loop.exit.guard, label %Flow2._crit_edge
 
 
 @spirv_var_21.str = private constant [13 x i8] c"spirv_var_21\00"

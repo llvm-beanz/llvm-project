@@ -59,11 +59,13 @@
 ; identity, provably always `true`), but no longer hard-coded to that
 ; constant the way a genuinely divergent enclosing loop's own real,
 ; non-constant active mask requires.
+; Preserving unchanged diamond masks now lets this identity recurrence fold
+; back to true; the store must still retain its per-arm predicate.
 
 ; CHECK-LABEL: define void @main(
 ; CHECK: body:
 ; CHECK: %eq = icmp eq i32 %gtid, %i
-; CHECK: %sideeffect.t = and i1 %active.sideeffect, %eq
+; CHECK: %sideeffect.t = and i1 true, %eq
 ; CHECK: then:
 ; CHECK: call void @feme.cpu.resource.store.raw.i32(ptr %heap, i32 %heap_count, i32 0, i64 0, i32 1, i1 %sideeffect.t)
 ; CHECK: body.merge:

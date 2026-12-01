@@ -14,7 +14,8 @@
 
 ; CHECK: define void @main
 ; CHECK-NOT: feme-cpu-linearize
-; CHECK: %live.merge = select i1 %continue.cond, i1 %live.t, i1 %live.f
+; CHECK-NOT: br i1 %continue.cond
+; CHECK: %inc = add i32 %i, 1
 define void @main(i32 %n) #0 {
 entry:
   br label %loop

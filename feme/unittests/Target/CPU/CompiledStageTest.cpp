@@ -414,6 +414,78 @@ TEST(CompiledStageTest, NarrowsPremaskedMemoryInsideDivergentLoop) {
   EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 1, 2, 3, 0, 0, -99}));
 }
 
+TEST(CompiledStageTest, PreservesUniformLoopExitAfterDivergentDiamond) {
+  // Keep the resource read before the exit-check block so the diamond walk
+  // visits it rather than stopping at the loop-control boundary.
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      %selected = icmp slt i32 %tid, 3
+      br label %header
+    header:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %next = add i32 %i, 1
+      %continue = icmp slt i32 %i, 6
+      br i1 %continue, label %body, label %exit
+    body:
+      br i1 %selected, label %increment, label %merge
+    increment:
+      %old = call i32 @feme.cpu.resource.load.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i1 true)
+      %value = add i32 %old, 10
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %value, i1 true)
+      br label %merge
+    merge:
+      %limit = call i32 @feme.cpu.resource.load.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 1, i64 0, i1 true)
+      br label %exit.check
+    exit.check:
+      %done = icmp sge i32 %next, %limit
+      br i1 %done, label %exit, label %latch
+    latch:
+      br label %header
+    exit:
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, 0, 1, 2, 3, 4, -99};
+  int32_t Limit = 3;
+  FemeDescriptor Heap[2]{};
+  Heap[0].Data = Output + 1;
+  Heap[0].SizeInBytes = 20;
+  Heap[0].Kind = uint32_t(ResourceKind::Raw);
+  Heap[0].Flags = FEME_DESCRIPTOR_UAV;
+  Heap[1].Data = &Limit;
+  Heap[1].SizeInBytes = sizeof(Limit);
+  Heap[1].Kind = uint32_t(ResourceKind::Raw);
+  DispatchResources Resources;
+  Resources.ResourceHeap = Heap;
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 30, 31, 32, 3, 4, -99}));
+}
+
 TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,
