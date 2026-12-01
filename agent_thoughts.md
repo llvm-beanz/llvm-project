@@ -145054,3 +145054,71 @@ normal-exit/early-return ownership and proving mixed-lane runtime behavior.
 General CFG/discard support, broader live-out capture, genuine multiphase
 tessellation scheduling, missing mandatory features, external conformance
 certification and a real watchdog/device-loss policy remain open.
+
+# CTS child-aware relay-peel preservation
+
+The repeated run-aoxjq2lj follow-up fixes
+dEQP-VK.graphicsfuzz.cov-inst-combine-select-findlsb-uaddcarry.
+Captured actual shader IR identifies a parent reconvergence destroyed by
+constant-input relay peeling beside a nested cycle, not an arithmetic
+findLSB/uaddCarry error. The sibling-diamond before/after feasibility probes
+now traverse a child cycle through its unique live exit, matching the
+eventual body flattener. Membership is checked against live function blocks
+rather than potentially stale child block lists. Existing divergent-candidate,
+shared-region, ownership and multiple-exit restrictions remain unchanged.
+
+A branch-only unreachable-relay cleanup experiment alone left all 34 original
+remaining GraphicsFuzz cases failing and was removed. Disabling all non-leaf
+peeling confirmed the affected transformation but was not retained.
+Candidate-divergence relaxation, dead-relay cleanup and temporary diagnostics
+are absent from the final minimal repair.
+
+The native split-file regression derives from differential reduction of
+the actual shader. It fails with the old safety probes and passes the
+direct linearization/SIMD/wave/wrapper pipeline with uniform and divergent
+child loops at widths four/eight. Both dispatch flags, seven invocations,
+resource-derived zero-trip lanes, varying parent trip counts, partial waves
+and complete output guards cover 72 output/guard checks.
+
+Final cached, assertions-enabled, PCH-free check-feme passes 4498 tests
+with 29 Unsupported. One earlier full run had a reference mismatch for
+acyclic generated seed 2454 in differential-harness.test; the isolated
+test and final full suite pass without source changes. The transient
+failure is preserved in session files/child-peel-transient-check-feme.log.
+The changed nested-cycle relay-peel path does not apply to that acyclic
+input; no unrelated harness/runtime fix is claimed.
+
+The original bounded selection reports 190 Pass / 37 Fail across 227 cases.
+The broader selection reports 733 Pass / 34 Fail / 2 NotSupported across
+769 cases, including all 757 GraphicsFuzz cases (723 Pass / 34 Fail).
+Exact key-set and per-case comparisons against the bypass-capture baseline
+find only cov-inst-combine-select-findlsb-uaddcarry changing Fail to Pass.
+All 72 loop controls pass unchanged. All 1206 validation QPA headers verify
+vendor 0x10000 and FeMe CPU Vulkan Device: 264 original, 803 broader,
+72 loop-control and 67 focused remaining-GraphicsFuzz probe headers.
+Each Vulkan launching shell independently verified the selected FeMe ICD.
+Builds and heavy unit testing were kept separate from Vulkan execution.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/
+include child-peel-original-final/report.txt,
+child-peel-broader-final/report.txt, child-peel-loop-controls/report.txt,
+child-peel-original-probe/report.txt, child-peel-check-feme.log and
+child-peel-comparison-verification.log. Session files retain captured
+pre/post IR, the reduced shader and child-peel-runtime-before.log.
+The large copied feme-opt-child-aware reduction executable was removed.
+Code/design and native tests are committed as b6f3dc3cfb7a; verified
+CTS results and roadmap accounting are committed as 35630e909171.
+Unrelated user files and adjacent CTS changes were preserved. Nothing pushed.
+
+The full original accounting is 190 Pass, 37 Fail, four previously measured
+large-compute runner timeouts and one intentional device-loss timeout.
+The 37 failures comprise 33 GraphicsFuzz cases, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks
+and one experimental fence-timeout case. Neither timeout group was
+relaunched or claimed repaired. No feature or conformance advertisements
+were changed.
+
+Next work remains actual failing-shader CFG/discard and entry-mask/live-out
+support, genuine multiphase tessellation scheduling, missing mandatory
+features, external conformance certification and a tested watchdog/device-loss
+policy. The original full report is not completely repaired.
