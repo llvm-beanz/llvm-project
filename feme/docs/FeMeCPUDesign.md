@@ -512,6 +512,12 @@ where it's discussed, and summarized here:
   lowering also include that predicted header condition in their masks.
   Forward-relayed headers that name the same branch as the body exit remain
   owned by that one exit handler, never rewritten twice.
+- **Serialized integer division and remainder use safe inactive divisors.**
+  Predication selects divisor one for inactive live lanes, including
+  vector-valued operations. Selecting away an unused result alone is
+  insufficient: division by zero and signed division overflow introduce
+  undefined behavior before the merge. Active lanes keep their original
+  operands.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::

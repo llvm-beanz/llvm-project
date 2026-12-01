@@ -85,6 +85,53 @@ TEST(LinearizeTest, PreservesOnlyOptInPureUnconditionalSelfLoops) {
   }
 }
 
+TEST(LinearizeTest, GuardsIntegerDivisorsInSerializedArms) {
+  for (StringRef Opcode : {"sdiv", "udiv", "srem", "urem"}) {
+    for (StringRef Ty : {"i64", "<2 x i64>"}) {
+      SCOPED_TRACE(Opcode.str() + " " + Ty.str());
+      LLVMContext Ctx;
+      std::string IR = R"(
+        define void @main(ptr %out, TYPE %numerator, TYPE %denominator) #0 {
+        entry:
+          %id = call i32 @llvm.dx.thread.id(i32 0)
+          %take = icmp eq i32 %id, 0
+          br i1 %take, label %work, label %skip
+        work:
+          %value = OPCODE TYPE %numerator, %denominator
+          store TYPE %value, ptr %out
+          br label %done
+        skip:
+          br label %done
+        done:
+          ret void
+        }
+        declare i32 @llvm.dx.thread.id(i32)
+        attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+      )";
+      IR.replace(IR.find("OPCODE"), strlen("OPCODE"), Opcode.str());
+      for (size_t Pos = IR.find("TYPE"); Pos != std::string::npos;
+           Pos = IR.find("TYPE", Pos + Ty.size()))
+        IR.replace(Pos, strlen("TYPE"), Ty.str());
+      auto M = parseIR(Ctx, IR);
+      ASSERT_TRUE(M);
+      EXPECT_TRUE(run(*M));
+      ASSERT_FALSE(verifyModule(*M, &errs()));
+      Function *F = M->getFunction("main");
+      for (Instruction &I : instructions(F)) {
+        if (!I.isIntDivRem())
+          continue;
+        auto *Divisor = dyn_cast<SelectInst>(I.getOperand(1));
+        ASSERT_TRUE(Divisor);
+        EXPECT_EQ(Divisor->getTrueValue(), F->getArg(2));
+        auto *Inactive = dyn_cast<Constant>(Divisor->getFalseValue());
+        ASSERT_TRUE(Inactive);
+        EXPECT_TRUE(Inactive->isOneValue());
+        EXPECT_FALSE(isa<Constant>(Divisor->getCondition()));
+      }
+    }
+  }
+}
+
 TEST(LinearizeTest, MasksPureChildLoopWithAncestorResourceBound) {
   for (unsigned Case = 0; Case != 3; ++Case) {
     bool HasBodyExit = Case == 1;

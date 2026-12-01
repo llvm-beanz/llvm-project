@@ -1580,6 +1580,99 @@ TEST(CompiledStageTest, LoopWithBarrierSurvivesCompiledStageCreation) {
   EXPECT_EQ(Buffer[0], 3);
 }
 
+TEST(CompiledStageTest, InactiveIntegerDivisionDoesNotPoisonOtherLanes) {
+  constexpr char IR[] = R"(
+    define void @main() #0 {
+    entry:
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %id = call i32 @llvm.dx.thread.id(i32 0)
+      %input = mul i32 %id, 8
+      %divisor.offset = add i32 %input, 4
+      %n = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %input, i32 poison)
+      %d = call {i32, i1} @llvm.dx.resource.load.rawbuffer(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %divisor.offset, i32 poison)
+      %numerator = extractvalue {i32, i1} %n, 0
+      %denominator = extractvalue {i32, i1} %d, 0
+      %odd = and i32 %id, 1
+      %take = icmp eq i32 %odd, 0
+      br i1 %take, label %work, label %skip
+    work:
+      %value = OPCODE i32 %numerator, %denominator
+      br label %done
+    skip:
+      br label %done
+    done:
+      %result = phi i32 [%value, %work], [-77, %skip]
+      %byte = mul i32 %id, 4
+      %output = add i32 %byte, 56
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %output,
+          i32 poison, i32 %result)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+  )";
+  constexpr std::array<int32_t, 7> Numerators = {21, 17, -23,      INT32_MIN,
+                                                 -1, 42, INT32_MIN};
+  constexpr std::array<int32_t, 7> Divisors = {3, 0, 4, -1, 5, 0, 1};
+  for (StringRef Opcode : {"sdiv", "udiv", "srem", "urem"}) {
+    for (unsigned Width : {4u, 8u}) {
+      SCOPED_TRACE(Opcode.str() + " width=" + std::to_string(Width));
+      Context Ctx;
+      std::string Shader = IR;
+      Shader.replace(Shader.find("OPCODE"), strlen("OPCODE"), Opcode.str());
+      auto Stage = compile(Ctx, Width, false, Shader);
+      ASSERT_THAT_EXPECTED(Stage, Succeeded());
+      std::array<int32_t, 23> Buffer;
+      Buffer.fill(-9);
+      for (unsigned I = 0; I != 7; ++I) {
+        Buffer[1 + 2 * I] = Numerators[I];
+        Buffer[2 + 2 * I] = Divisors[I];
+      }
+      FemeDescriptor Desc{};
+      Desc.Data = Buffer.data() + 1;
+      Desc.SizeInBytes = 21 * sizeof(int32_t);
+      Desc.Kind = static_cast<uint32_t>(ResourceKind::Raw);
+      Desc.Flags = FEME_DESCRIPTOR_UAV;
+      DispatchResources Resources;
+      Resources.ResourceHeap = {&Desc, 1};
+      auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                               Resources, {1, 1, 1});
+      ASSERT_THAT_ERROR((*Stage)->invokeGroup(Prepared, {0, 0, 0}, {}),
+                        Succeeded());
+      EXPECT_EQ(Buffer.front(), -9);
+      EXPECT_EQ(Buffer.back(), -9);
+      for (unsigned I = 0; I != 7; ++I) {
+        uint32_t Expected = static_cast<uint32_t>(-77);
+        if (I % 2 == 0) {
+          if (Opcode == "sdiv")
+            Expected = static_cast<uint32_t>(Numerators[I] / Divisors[I]);
+          else if (Opcode == "srem")
+            Expected = static_cast<uint32_t>(Numerators[I] % Divisors[I]);
+          else if (Opcode == "udiv")
+            Expected = static_cast<uint32_t>(Numerators[I]) /
+                       static_cast<uint32_t>(Divisors[I]);
+          else
+            Expected = static_cast<uint32_t>(Numerators[I]) %
+                       static_cast<uint32_t>(Divisors[I]);
+        }
+        EXPECT_EQ(static_cast<uint32_t>(Buffer[15 + I]), Expected);
+        EXPECT_EQ(Buffer[1 + 2 * I], Numerators[I]);
+        EXPECT_EQ(Buffer[2 + 2 * I], Divisors[I]);
+      }
+    }
+  }
+}
+
 TEST(CompiledStageTest, PureChildLoopKeepsMaskedResourceBoundAndAccumulator) {
   constexpr char IR[] = R"(
     define void @main() #0 {

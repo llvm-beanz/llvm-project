@@ -916,6 +916,16 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
                      MaskPair &Masks,
                      SmallPtrSetImpl<Value *> *MaskedLoads = nullptr) {
   for (Instruction &I : make_early_inc_range(make_range(Begin, End))) {
+    if (I.isIntDivRem()) {
+      // Serializing an untaken arm must not introduce division-by-zero or
+      // signed-overflow UB, even when its result is subsequently selected out.
+      IRBuilder<> B(&I);
+      Value *Divisor =
+          B.CreateSelect(Masks.Live, I.getOperand(1),
+                         ConstantInt::get(I.getType(), 1), "divisor.active");
+      I.setOperand(1, Divisor);
+      continue;
+    }
     if (auto *Call = dyn_cast<CallInst>(&I)) {
       // Earlier diamond flattening can mask memory before its enclosing
       // loop's per-iteration mask is known. Preserve both predicates.
