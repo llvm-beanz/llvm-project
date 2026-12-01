@@ -142513,3 +142513,19 @@ recover the API flags for the runtime, but aren't passed to the UMD.
 Keep texture import unadmitted until the open contract supplies enough
 information to reproduce the original layout and access semantics, or a
 valid public boundary can reject unsupported shapes without removal.
+
+# W2 first-use residency
+
+Inventory v159 requires owned and stock WARP checks that create a default
+buffer-only heap with `CREATE_NOT_RESIDENT`, enqueue residency with
+`DENY_OVERBUDGET`, and make the producer queue wait on that fence before
+its first GPU use. The direct consumer waits for the producer and checks
+the exact contents of two placements, including an alias. Both ARM64
+harnesses build and all 15 related packaged cases pass. The generated
+manifest contains both gates exactly once and still claims no product FL.
+
+The historical runtime handles `SetResidencyPriority` directly through
+its kernel resource callback. This is not a FeMe eviction algorithm and
+the bounded gate does not establish priority ordering or over-budget
+refusal. Those require controlled pressure with observable eviction, or
+a documented admission constraint.
