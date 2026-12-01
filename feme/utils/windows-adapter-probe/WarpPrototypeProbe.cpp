@@ -1671,7 +1671,7 @@ HRESULT exerciseUnsupportedPlanarFormats(ID3D12Device *Device) {
 }
 
 HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
-                              bool CycleResidency) {
+                              bool CycleResidency, bool InitiallyNonresident) {
   constexpr UINT64 Bytes = 4097;
   constexpr unsigned char AliasByte = 0x42;
   auto Pattern = [](UINT Bank, UINT64 Index) -> unsigned char {
@@ -1696,6 +1696,8 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
   HeapDesc.Properties.CreationNodeMask = 1;
   HeapDesc.Properties.VisibleNodeMask = 1;
   HeapDesc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+  if (InitiallyNonresident)
+    HeapDesc.Flags |= D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT;
   ComPtr<ID3D12Heap> Heap;
   HRESULT Result = report("Create placed-buffer heap",
                           Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Heap)));
@@ -1841,6 +1843,28 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
     Result = report("Close cross-queue producer list", ProducerList->Close());
     if (FAILED(Result))
       return Result;
+    if (InitiallyNonresident) {
+      ComPtr<ID3D12Device3> ResidentDevice;
+      Result = Device->QueryInterface(IID_PPV_ARGS(&ResidentDevice));
+      if (FAILED(Result))
+        return report("Query initial residency interface", Result);
+      Result = report("Create initial residency fence",
+                      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                          IID_PPV_ARGS(&ResidentFence)));
+      if (FAILED(Result))
+        return Result;
+      ID3D12Pageable *Object = Heap.Get();
+      Result = report("Enqueue initial heap residency",
+                      ResidentDevice->EnqueueMakeResident(
+                          D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, 1, &Object,
+                          ResidentFence.Get(), 1));
+      if (FAILED(Result))
+        return Result;
+      Result = report("Producer wait for initial residency",
+                      Producer->Wait(ResidentFence.Get(), 1));
+      if (FAILED(Result))
+        return Result;
+    }
     ID3D12CommandList *Commands[] = {ProducerList.Get()};
     Producer->ExecuteCommandLists(1, Commands);
     Result =
@@ -1893,8 +1917,8 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
   Result = waitQueue(Queue.Get(), Fence.Get(), CrossQueue ? 2 : 1);
   if (FAILED(Result))
     return Result;
-  if (CycleResidency && ResidentFence->GetCompletedValue() != 1)
-    return report("Mixed residency fence value mismatch", E_FAIL);
+  if (ResidentFence && ResidentFence->GetCompletedValue() != 1)
+    return report("Placed-buffer residency fence value mismatch", E_FAIL);
   Buffers[2].Reset();
   void *Data = nullptr;
   D3D12_RANGE Read{0, static_cast<SIZE_T>(Desc.Width)};
@@ -8975,12 +8999,18 @@ int wmain(int Argc, wchar_t **Argv) {
   bool PlacedResidency =
       ReferencePlacedResidency ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--placed-residency") == 0);
+  bool ReferenceInitiallyNonresident =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-initial-residency") == 0;
+  bool InitiallyNonresident =
+      ReferenceInitiallyNonresident ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--initial-residency") == 0);
   bool ReferenceCrossQueuePlacedBuffers =
-      ReferencePlacedResidency ||
+      ReferencePlacedResidency || ReferenceInitiallyNonresident ||
       (Argc == 2 &&
        std::wcscmp(Argv[1], L"--reference-cross-queue-placed-buffers") == 0);
   bool CrossQueuePlacedBuffers =
-      PlacedResidency || ReferenceCrossQueuePlacedBuffers ||
+      PlacedResidency || InitiallyNonresident ||
+      ReferenceCrossQueuePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--cross-queue-placed-buffers") == 0);
   bool ReferencePlacedBuffers =
       ReferenceCrossQueuePlacedBuffers ||
@@ -10082,7 +10112,7 @@ int wmain(int Argc, wchar_t **Argv) {
                             BudgetedResidency ? Adapter.Get() : nullptr);
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers,
-                                   PlacedResidency);
+                                   PlacedResidency, InitiallyNonresident);
   if (SUCCEEDED(Result) && ReservedResource)
     Result = exerciseReservedResourceRejection(Device.Get(), ReservedTexture);
   if (SUCCEEDED(Result) && RejectMSAA)

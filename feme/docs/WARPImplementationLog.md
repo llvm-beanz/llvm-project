@@ -1335,6 +1335,14 @@ resource descriptors from runtime-private chunks but does not pass those
 chunks to the UMD's open callback. The texture path cannot use that data
 to recover simultaneous-access semantics. Neither gate is closed.
 
+Inventory v159 covers first use of a default buffer-only heap created with
+`CREATE_NOT_RESIDENT`. The copy producer waits directly on the fence from
+`EnqueueMakeResident(DENY_OVERBUDGET)` before writing two placed buffers.
+A direct queue waits for the producer, activates an alias, and checks exact
+readback from both placements. No CPU residency wait, forced budget pressure,
+or priority ordering is assumed. The owned and independent stock WARP cases
+pass alongside both existing cross-queue and mixed-residency pairs.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

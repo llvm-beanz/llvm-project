@@ -363,9 +363,12 @@ Explicit device removal now wakes held direct, compute and copy queues
 together without executing their pending copies on FeMe.
 The placed-buffer residency gate now makes the consumer queue wait directly
 on the residency fence before copying, without a CPU residency wait.
+An independent first-use gate creates a nonresident default buffer-only heap
+and verifies that a copy queue can use it after waiting directly on the
+budgeted residency fence. A direct queue then verifies the aliased payload.
 Both root signature versions reject typed buffer and texture root SRVs
 at compute PSO creation while accepting the same shaders with SRV tables.
-The generated v158 inventory
+The generated v159 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
