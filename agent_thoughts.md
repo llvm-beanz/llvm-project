@@ -142026,3 +142026,82 @@ publicly but its allocation-info DDI reports `E_NOTIMPL`, resulting in
 includes clean planar/shared admission, residency priorities/budgets, additional
 image and sampler promise/view controls, and query/synchronization gates.
 Direct3D conformance evidence is still missing.
+
+# W2 v126-v129 runtime gates
+
+- v126 adds eight finite image table controls. Both routes cover static
+  descriptors with `DATA_STATIC` and `DATA_STATIC_WHILE_SET_AT_EXECUTE`
+  read-only data, volatile GPU-written UAV data, point/border samplers,
+  heap rebinding, nulls and full guards. All 156 promise tests passed at
+  that checkpoint.
+- v127 adds and restores a 64 KiB DXGI process reservation around the
+  existing `DENY_OVERBUDGET` control and checks the exact fence value.
+  Both routes passed; priority ordering and over-budget behavior remain
+  unverified.
+- v128 uses explicit device removal while compute and copy lists wait
+  behind an unsignaled fence. Both routes wake the public completion
+  event at the removal sentinel. FeMe preserves readbacks and executes
+  no native copies. Stock WARP changed a readback guard in the initial
+  comparison, so only FeMe asserts post-removal storage contents.
+- v129 adds twelve unbounded volume UAV cases with nonzero W origins,
+  two mips and full selected/unselected slice readback, padding and
+  descriptor lifetime checks. The combined public matrix passed 262
+  tests; the inventory has no product feature level.
+
+The negotiated SDK format support callback has no documented way to
+mark NV12 absent; `NOT_SUPPORTED` is documented only for the XR-bias
+format. Do not mask the admission bug with a fabricated allocation size
+or unrelated HRESULT. A planar implementation must include distinct
+luma/chroma subresource indexing, typed view and copy compatibility,
+barrier tracking, and guarded stock-runtime readbacks. Shared import
+still needs a supported allocation ownership and metadata path.
+
+v130 implements committed NV12 luma/chroma geometry, per-plane state
+and copy selection, and normalized SRV views. Both public paths pass
+creation, plane copy/readback and shader loads with storage and padding
+guards. The runtime exposes 512-byte staging row pitches for both
+planes on this OS; the UMD uses checked native backing pitches and
+does not assume staging and backing pitches match. Shared import,
+broader planar shapes, residency pressure and the conformance corpus
+remain open.
+
+The v130 public matrix passed 1,608 selected tests and all four native
+heap fixtures. The full run exposed an unsupported non-planar null
+plane view being accepted. Secondary-plane validation now requires a
+supported chroma SRV format and still rejects all secondary-plane UAVs.
+The three affected DDI ownership tests and both public NV12 controls
+passed after this correction.
+
+- v131 (`4184e05be430`) verifies three NV12 array layers at a nonzero
+  placement offset. Both routes pass six distinct plane/layer footprint
+  round trips, padding and an array luma SRV starting at layer one.
+  Stock WARP reported luma extents and different chroma bytes for the
+  array chroma SRV; FeMe requires the exact chroma dimensions, normalized
+  bytes and OOB zero. The 12-case resource selection passed.
+- v132 (`6bd141f36cd2`) checks typed buffer and texture UAV PSO admission
+  for both root-signature versions. Root descriptors reject cleanly
+  and tables with the same shaders succeed on both routes. The owned
+  audit counts only compatible shaders/pipelines. The 10-case root,
+  sampler-budget and planar selection passed.
+- v133 (`2245eabc7625`) checks that a copy queue can make progress
+  below a held compute fence target and then release it with another
+  GPU signal. All 12 packaged fence, removal, placement, root-validation
+  and planar controls passed with the v133 inventory and null product
+  feature level.
+- v134 (`93284fd3563b`) verifies clean reserved RGBA8 texture refusal,
+  alongside the original reserved buffer and 4x MSAA controls. The
+  combined v134 packaged selection passed all 15 cases.
+
+The assertions-enabled `check-feme` build passed 4,472 tests (15 skipped,
+10 unsupported) with the verified FeMe ICD and
+`$env:LIT_OPTS = '-j 2 --timeout=900'`. Earlier runs timed out in repeated
+wide-image shader JIT compilation or lost a lit worker at eight jobs.
+The isolated runtime-extents command passed; a native stack sample
+showed active LLVM register allocation rather than a fence deadlock.
+
+W2 stays open. Shared-handle import still requires a supported metadata
+and allocation ownership path or a clean refusal. Broader planar and
+descriptor coverage, residency pressure and priority ordering, and the
+remaining synchronization matrices are not inferred from these probes.
+The installed runner has no runnable ARM64 Direct3D conformance corpus
+for this profile; `check-feme` is not a substitute.
