@@ -1167,6 +1167,24 @@ and `-DPLATFORM_NAME=ARM64`; the latter selects the vcpkg target triplet.
 The generated `D3DConf_12_Core` target links all six W2 test selections.
 Successful configuration does not establish a deployed or passing corpus.
 
+The native `D3DConf_12_Core.dll` built and enumerated on ARM64. Its eager
+import of a D3D12 preview serializer prevents loading against the inbox
+runtime. A local test-DLL relink with `/DELAYLOAD:d3d12.dll delayimp.lib`
+and the generated `ThresholdRenderingFeaturesData.xml` lets applicable
+tests run against stock D3D12 without supplying the missing export.
+`AllocationInfo` uses `/p:Warp=true`, not `/p:UseWarp=true`; the latter
+does not select its WARP device. The reference WARP run passed.
+
+With FeMe next to an isolated native TAEF runner, the same test reached the
+owned UMD and first removed the device at root signature creation when ETW
+queried the unimplemented allocation diagnostics callback. FeMe now reports
+the actual live heap's KMD handle and byte extent without presenting CPU
+metadata or software addresses as kernel allocations. All four standalone
+heap fixtures and 37 packaged tests passed. The native case now passes root
+creation and fails later at graphics PSO creation on the unimplemented
+input element layout DDI. `AllocationInfo` remains failing on FeMe, and
+other native W2 selections are not yet qualified.
+
 #### Public unbounded binding admission
 
 Inventory v150 extends the finite static-descriptor and unbounded linear

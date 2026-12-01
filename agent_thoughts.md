@@ -142392,3 +142392,15 @@ and `-DPLATFORM_NAME=ARM64`. The bounded `D3DConf_12_Core` build logs to
 `build-rel\w2arm64\w2-corpus-build.log` and links all six W2 selections.
 After building and deploying, enumerate the actual TAEF tests and confirm
 that owned runs use FeMe's UMD and the created device's expected LUID.
+
+## W2 native AllocationInfo and ETW heap diagnostics
+
+The native ARM64 corpus DLL built and listed successfully. The module needs
+the generated TRF XML and a test-only delay link for its newer D3D12
+serializer import on this inbox runtime. `AllocationInfo` uses `/p:Warp=true`.
+Stock WARP passed; the application-local FeMe run originally lost the device
+during root signature ETW logging. Implementing real KMD heap diagnostics
+let it reach graphics PSO creation, where the element layout DDI remains
+unimplemented. Four heap fixtures and 37 packaged cases passed. Continue
+native selection and device provenance, and do not count `AllocationInfo`
+as a FeMe pass.
