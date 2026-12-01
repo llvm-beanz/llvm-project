@@ -142273,3 +142273,25 @@ Keep W2 open. Finish the recording and queue handle audit, and establish
 shared-resource import or clean public refusal. The ARM64 Direct3D
 conformance binaries and generated test data must be staged, then run
 against a device verified to be backed by FeMe.
+
+## W2 command callbacks and finite image promises
+
+`ffbc09678236` extends live-object checks to command-list recording and
+queue submission, teardown and unsupported callbacks. Three focused
+compiler/DDI fixtures and 99 packaged Windows regressions passed.
+
+`bb2bd7ad804e` and `293ace656ed4` add finite Root Signature 1.1 static
+descriptor coverage for writable R32_UINT Texture1D and Texture3D.
+All 16 additional owned/reference cases passed against package v146,
+which lists each gate exactly once and keeps the product feature level
+null. Baseline finite-address/2D and unbounded image cases also passed.
+
+The 900-second full-suite run timed out on the aggregate wide-image
+fixture. Its comparison command and then the whole fixture passed
+in isolation. A serial `check-feme` with a 1,800-second fixture limit
+passed: 4,472 passed, 15 skipped, and 10 unsupported.
+
+Remaining work includes shared import or a refusal that preserves the
+device, pressure residency admission and eviction ordering, and the
+remaining binding and synchronization rows. The local Direct3D source
+checkout does not provide deployed ARM64 conformance tests.
