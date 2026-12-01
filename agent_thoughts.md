@@ -144349,3 +144349,47 @@ Next steps: use the retained Flow12 reproducer to extend mask-aware parent
 reconvergence safely, implement barrier phase splitting for actual shared-memory
 communication, and independently validate watchdog/loss behavior. Conformance
 cannot truthfully be claimed without certification.
+
+# CTS uniform-loop exit mask preservation follow-up
+
+Commit `9a32bd4ed3b7` preserves the incoming live or side-effect mask when
+neither arm of a flattened divergent diamond changes that mask. The previous
+identity-shaped `select(cond, mask & cond, mask & !cond)` made uniform resource
+reads and their loop-exit checks appear divergent to subsequent analysis.
+Discard/demote still merge any masks they actually narrow, independently for
+live and side-effect execution.
+
+The original `graphicsfuzz.cov-loop-replace-output-color-restore-original` and
+`graphicsfuzz.cov-nested-functions-loop-assign-global-array-element` cases now
+pass. The serial original-problem rerun is 148 Pass / 83 Fail, with no
+InternalError or Unrun and no regressions from the preceding 146-pass corpus.
+The intentionally infinite device-loss test remains separately bounded, not
+repeatedly relaunched. No capability or conformance advertisements changed.
+
+The new executable regression, run with five invocations and four-wide SIMD,
+verifies selective per-lane updates, a uniform resource-dependent trip limit,
+a partial wave, and guard words. It fails on the previous compiler with the
+same surviving-divergent-branch diagnostic and passes with this repair.
+Keeping the resource read before a separate exit-check block is essential:
+putting both into one block bypassed the masking walk and failed to reproduce
+the bug. That reduction pitfall is recorded in `feme/.instructions.md`.
+Existing checks now accept eliminated identity masks while still checking
+per-arm resource predicates and distinct private load addresses for each lane.
+
+The cached, assertions-enabled, PCH-disabled complete `check-feme` run passes
+4,475 checks with 29 unsupported. Evidence under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261130/` includes
+`mask-merge-after/report.txt`, `check-feme-mask-merge-final.log`, and
+`uniform-mask-old-regression.log`. Captured shader inputs and loop traces are
+retained in `branch-before/`, `uniform-exit-before/`, and `diagnostic/`.
+
+The full repair remains incomplete: 62 GraphicsFuzz cases still require
+broader loop/reconvergence/discard lowering; nonlinear compute and genuinely
+communicating multiphase tessellation barriers, experimental timeout handling,
+mandatory features and external certification are also outstanding.
+The retained `Flow12` case is already classified divergent during the parent
+loop scan, so simply invalidating a cached uniform verdict is not its fix.
+Next steps: extend the parent's mask-propagating exit/reconvergence handling
+using that captured input; treat genuinely uniform body-level exit checks
+separately from ordinary diamonds; implement barrier phase splitting and
+validate actual watchdog/device-loss behavior independently.
