@@ -917,6 +917,28 @@ void applyStageMasks(BasicBlock::iterator Begin, BasicBlock::iterator End,
                      SmallPtrSetImpl<Value *> *MaskedLoads = nullptr) {
   for (Instruction &I : make_early_inc_range(make_range(Begin, End))) {
     if (auto *Call = dyn_cast<CallInst>(&I)) {
+      // Earlier diamond flattening can mask memory before its enclosing
+      // loop's per-iteration mask is known. Preserve both predicates.
+      if (auto Mem = matchMaskedLoad(*Call)) {
+        IRBuilder<> B(Call);
+        Value *Mask =
+            Masks.Live == Mem->Mask
+                ? Masks.Live
+                : B.CreateLogicalAnd(Masks.Live, Mem->Mask, "load.active");
+        Call->setArgOperand(2, Mask);
+        if (MaskedLoads && !isKnownConstantMask(Mask))
+          MaskedLoads->insert(Call);
+        continue;
+      }
+      if (auto Mem = matchMaskedStore(*Call)) {
+        IRBuilder<> B(Call);
+        Value *Mask = Masks.SideEffect == Mem->Mask
+                          ? Masks.SideEffect
+                          : B.CreateLogicalAnd(Masks.SideEffect, Mem->Mask,
+                                               "store.active");
+        Call->setArgOperand(3, Mask);
+        continue;
+      }
       feme::StageOpKind Kind;
       if (feme::isStageOpCall(*Call, &Kind)) {
         IRBuilder<> B(Call);

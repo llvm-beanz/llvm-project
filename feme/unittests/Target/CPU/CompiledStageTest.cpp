@@ -353,6 +353,67 @@ TEST(CompiledStageTest, PreservesEarlyExitValuesAcrossUniformHeaderExit) {
             ArrayRef<int32_t>({-99, 100, 101, 102, 777, 777, -99}));
 }
 
+TEST(CompiledStageTest, NarrowsPremaskedMemoryInsideDivergentLoop) {
+  constexpr char IR[] = R"(
+    define void @main(ptr %resource_heap, i32 %resource_heap_count,
+        ptr %sampler_heap, i32 %sampler_heap_count,
+        ptr %root_constants, i32 %root_constant_size,
+        ptr %image_heap, i32 %image_heap_count) #0 {
+    entry:
+      %counters = alloca [5 x i32]
+      store [5 x i32] zeroinitializer, ptr %counters
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %counter = getelementptr [5 x i32], ptr %counters, i32 0, i32 %tid
+      %limit = add i32 %tid, 1
+      %selected = icmp slt i32 %tid, 3
+      br label %header
+    header:
+      %i = phi i32 [0, %entry], [%next, %latch]
+      %continue = icmp slt i32 %i, %limit
+      br i1 %continue, label %body, label %exit
+    body:
+      br i1 %selected, label %increment, label %latch
+    increment:
+      %old = load i32, ptr %counter
+      %value = add i32 %old, 1
+      store i32 %value, ptr %counter
+      br label %latch
+    latch:
+      %next = add i32 %i, 1
+      br label %header
+    exit:
+      %result = load i32, ptr %counter
+      %offset32 = mul i32 %tid, 4
+      %offset = zext i32 %offset32 to i64
+      call void @feme.cpu.resource.store.raw.i32(
+        ptr %resource_heap, i32 %resource_heap_count,
+        i32 0, i64 %offset, i32 %result, i1 true)
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    declare void @feme.cpu.resource.store.raw.i32(
+      ptr, i32, i32, i64, i32, i1)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="5,1,1" }
+  )";
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, false, IR);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  int32_t Output[] = {-99, -1, -1, -1, -1, -1, -99};
+  FemeDescriptor Out{};
+  Out.Data = Output + 1;
+  Out.SizeInBytes = 20;
+  Out.Kind = uint32_t(ResourceKind::Raw);
+  Out.Flags = FEME_DESCRIPTOR_UAV;
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef(&Out, 1);
+  auto Prepared = PreparedDispatch::createChecked((*Stage)->getResourceInfo(),
+                                                  Resources, {1, 1, 1});
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  ASSERT_THAT_ERROR((*Stage)->invokeGroup(*Prepared, {0, 0, 0}, {}),
+                    Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<int32_t>({-99, 1, 2, 3, 0, 0, -99}));
+}
+
 TEST(CompiledStageTest, CooperativeExecutionValidatesUnmaskedImageMetadata) {
   constexpr char IR[] = R"(
     define void @main(ptr %resource_heap, i32 %resource_heap_count,
