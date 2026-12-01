@@ -142151,3 +142151,21 @@ W2 stays open. Shared import needs a provenance and ownership contract,
 or a public refusal that leaves the device usable. The residency test
 does not validate eviction ordering under memory pressure. The native
 ARM64 Direct3D conformance corpus for the FeMe route is still unavailable.
+
+## W2 cross-queue query predicates
+
+`530b45e11c4e` adds owned and reference tests that resolve pipeline
+statistics after a direct-to-direct queue handoff, then use zero IA
+vertices and nonzero compute invocations to suppress and allow guarded
+copies. Replay overwrites the fields with opposite values before each
+resolve; held submissions verify untouched guards before release and
+exercise FeMe query/list retention. All 76 selected public query,
+predication and indirect regressions passed. The assertions-enabled
+`check-feme` run at the preceding implementation checkpoint passed
+4,472 tests (15 skipped, 10 unsupported); the new tests are package-only.
+
+The locally cached public D3D12, DXC and WARP redistributables are not
+the Direct3D conformance dependencies or payload. `BindingTests` is an
+object library in that checkout and requires its test framework and
+generated shader targets. Obtain an authorized ARM64 conformance build
+or stage those dependencies before attempting the FeMe LUID-qualified run.
