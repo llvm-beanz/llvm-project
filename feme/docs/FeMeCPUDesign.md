@@ -553,6 +553,13 @@ where it's discussed, and summarized here:
   Loop-control edges, invocation-mask state changes, other memory accesses
   and opaque side effects remain deferred; this is not general remasking of
   stage/resource calls.
+- **Relay-peel safety probes look through child cycles.** Before redirecting
+  constant-valued merge inputs, the sibling-diamond feasibility check follows
+  a nested cycle's unique live exit, matching the later body flattener.
+  Otherwise a parent diamond appears unsupported before the peel and loses
+  its protection against newly shared tails. Multiple child exits and
+  overlapping live regions retain their existing restrictions; this does not
+  relax region ownership or remove unreachable relay blocks.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::

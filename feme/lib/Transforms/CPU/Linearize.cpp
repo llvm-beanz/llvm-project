@@ -5571,6 +5571,22 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
     return false; // Nothing would actually be retargeted; cannot collide.
 
   Function &F = *BB->getParent();
+  // Match the body flattener's traversal through previously visited child
+  // cycles. Otherwise a valid parent diamond looks obstructed before the
+  // peel, preventing the before/after comparison from protecting it.
+  auto GetChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
+    CycleRef Child = CI.getCycle(ChildHeader);
+    if (!Child.isValid() || Child == C || CI.getHeader(Child) != ChildHeader ||
+        !CI.contains(C, ChildHeader))
+      return nullptr;
+    SmallPtrSet<BasicBlock *, 4> Exits;
+    for (BasicBlock &Block : F)
+      if (CI.contains(Child, &Block))
+        for (BasicBlock *Succ : successors(&Block))
+          if (!CI.contains(Child, Succ))
+            Exits.insert(Succ);
+    return Exits.size() == 1 ? *Exits.begin() : nullptr;
+  };
 
   SmallVector<BasicBlock *, 4> Candidates;
   for (BasicBlock &Cand : F) {
@@ -5614,7 +5630,7 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
       continue;
     SmallPtrSet<BasicBlock *, 16> MV;
     SmallPtrSet<BasicBlock *, 16> RB;
-    DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB);
+    DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB, GetChildExit);
     if (Precheck.probeValidate(Cand, IDom->getBlock(),
                                /*AllowCycleBoundaries=*/false))
       ValidBeforePeel.insert(Cand);
@@ -5639,7 +5655,7 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
     if (IDom) {
       SmallPtrSet<BasicBlock *, 16> MV;
       SmallPtrSet<BasicBlock *, 16> RB;
-      DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB);
+      DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB, GetChildExit);
       StillValid = Precheck.probeValidate(Cand, IDom->getBlock(),
                                           /*AllowCycleBoundaries=*/false);
     }
