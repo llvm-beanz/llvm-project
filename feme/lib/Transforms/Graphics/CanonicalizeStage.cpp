@@ -20,7 +20,11 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Analysis/AssumptionCache.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/PostDominators.h"
+#include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -3738,6 +3742,55 @@ bool splitBarrierlessTessellationControlEntry(Function &F,
   return true;
 }
 
+/// A finite loop with no memory operations between identical barriers needs
+/// only one synchronization, before the loop's pure computation.
+void hoistPureTessellationControlLoopBarriers(Function &F) {
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
+  AssumptionCache AC(F);
+  TargetLibraryInfoImpl TLII(F.getParent()->getTargetTriple());
+  TargetLibraryInfo TLI(TLII);
+  ScalarEvolution SE(F, TLI, AC, DT, LI);
+  for (Loop *L : LI.getLoopsInPreorder()) {
+    BasicBlock *Preheader = L->getLoopPreheader();
+    BasicBlock *Exiting = L->getExitingBlock();
+    if (!L->isInnermost() || !Preheader || !Exiting ||
+        !SE.getSmallConstantTripCount(L))
+      continue;
+    SmallVector<CallInst *, 2> Barriers;
+    bool CanHoist = true;
+    for (BasicBlock *BB : L->blocks()) {
+      for (Instruction &I : *BB) {
+        if (I.isTerminator())
+          continue;
+        auto *CI = dyn_cast<CallInst>(&I);
+        if (CI && isSPIRVGroupSyncBarrier(*CI)) {
+          if (CI->hasOperandBundles() ||
+              !llvm::all_of(CI->args(),
+                            [&](Value *V) { return L->isLoopInvariant(V); }) ||
+              (!Barriers.empty() && !CI->isIdenticalTo(Barriers.front()))) {
+            CanHoist = false;
+            break;
+          }
+          Barriers.push_back(CI);
+        } else if (I.mayReadOrWriteMemory() || I.mayHaveSideEffects() ||
+                   isa<CallBase>(I)) {
+          CanHoist = false;
+          break;
+        }
+      }
+      if (!CanHoist)
+        break;
+    }
+    if (!CanHoist || Barriers.empty() ||
+        !DT.dominates(Barriers.front()->getParent(), Exiting))
+      continue;
+    Barriers.front()->moveBefore(Preheader->getTerminator()->getIterator());
+    for (CallInst *Barrier : drop_begin(Barriers))
+      Barrier->eraseFromParent();
+  }
+}
+
 /// Hoist identical barriers from every selection arm when no preceding
 /// instruction in an arm can observe or affect synchronization.
 void hoistCommonTessellationControlBarriers(Function &F) {
@@ -3812,6 +3865,7 @@ void hoistCommonTessellationControlBarriers(Function &F) {
 
 bool splitTessellationControlEntry(Function &F, Function *&PatchConstantPhase) {
   PatchConstantPhase = nullptr;
+  hoistPureTessellationControlLoopBarriers(F);
   hoistCommonTessellationControlBarriers(F);
   SmallVector<CallInst *, 2> Barriers;
   for (Instruction &I : instructions(F))

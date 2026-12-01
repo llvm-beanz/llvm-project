@@ -4426,6 +4426,61 @@ TEST(CanonicalizeStageTest, HoistsMatchingHullSelectionBarriers) {
   }
 }
 
+TEST(CanonicalizeStageTest, HoistsBarrierFromFiniteMemoryFreeHullLoop) {
+  for (unsigned Mode = 0; Mode != 3; ++Mode) {
+    SCOPED_TRACE(Mode);
+    LLVMContext Ctx;
+    bool SawError = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *DI, void *Context) {
+          if (DI->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &SawError);
+    StringRef InitialCount = Mode == 2 ? "%count" : "4";
+    StringRef MemoryAccess =
+        Mode == 1 ? "store float %sum, ptr addrspace(8) @gl_TessLevelOuter\n"
+                  : "";
+    std::string Assembly = (Twine(R"(
+      @gl_out_pos = external addrspace(8) global <4 x float>, !spirv.Decorations !0
+      @gl_in_pos = external addrspace(7) constant <4 x float>, !spirv.Decorations !0
+      @gl_TessLevelOuter = external addrspace(8) global [4 x float], !spirv.Decorations !2
+      define void @main(i32 %count) #0 {
+      entry:
+        %v = load <4 x float>, ptr addrspace(7) @gl_in_pos
+        store <4 x float> %v, ptr addrspace(8) @gl_out_pos
+        br label %loop
+      loop:
+        %i = phi i32 [)") + InitialCount +
+                            R"(, %entry], [%next, %loop]
+        %sum = phi float [0.0, %entry], [%added, %loop]
+        call void @_Z22__spirv_ControlBarrieriii(i32 2, i32 2, i32 264)
+    )" + MemoryAccess + R"(
+        %added = fadd float %sum, 1.0
+        %next = sub i32 %i, 1
+        %more = icmp sgt i32 %next, 0
+        br i1 %more, label %loop, label %exit
+      exit:
+        store float %added, ptr addrspace(8) @gl_TessLevelOuter
+        ret void
+      }
+      declare void @_Z22__spirv_ControlBarrieriii(i32, i32, i32)
+      attributes #0 = { "feme.shader.stage"="hull" }
+      !0 = !{!1}
+      !1 = !{i32 11, i32 0}
+      !2 = !{!3}
+      !3 = !{i32 11, i32 11}
+    )")
+                               .str();
+    std::unique_ptr<Module> M = parseIR(Ctx, Assembly);
+    ASSERT_TRUE(M);
+    run(*M);
+    EXPECT_EQ(SawError, Mode != 0);
+    EXPECT_EQ(M->getFunction("main.patchconstant") != nullptr, Mode == 0);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+  }
+}
+
 /// (Roadmap H4b) A genuine MLIR-imported SPIR-V module's own
 /// `spirv.ControlBarrier` does not lower to the
 /// `llvm.spv.group.memory.barrier.with.group.sync` intrinsic the test
