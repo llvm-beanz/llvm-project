@@ -1754,6 +1754,7 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
   ComPtr<ID3D12CommandQueue> Producer;
   ComPtr<ID3D12CommandAllocator> ProducerAllocator;
   ComPtr<ID3D12GraphicsCommandList> ProducerList;
+  ComPtr<ID3D12Fence> ResidentFence;
   if (CrossQueue) {
     D3D12_HEAP_PROPERTIES UploadHeap = ReadbackHeap;
     UploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -1817,6 +1818,11 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
       Result = Device->QueryInterface(IID_PPV_ARGS(&ResidentDevice));
       if (FAILED(Result))
         return report("Query placed-buffer residency interface", Result);
+      Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                   IID_PPV_ARGS(&ResidentFence));
+      if (FAILED(Result))
+        return report("Create placed-buffer residency completion fence",
+                      Result);
       ID3D12Pageable *Objects[] = {Heap.Get(), Readback.Get()};
       D3D12_RESIDENCY_PRIORITY Priorities[] = {D3D12_RESIDENCY_PRIORITY_HIGH,
                                                D3D12_RESIDENCY_PRIORITY_LOW};
@@ -1832,16 +1838,14 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
       Result = report("Enqueue mixed pageable objects",
                       ResidentDevice->EnqueueMakeResident(
                           D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, 2, Objects,
-                          Fence.Get(), 2));
+                          ResidentFence.Get(), 1));
       if (FAILED(Result))
         return Result;
-      Result = waitFence(Fence.Get(), 2);
-      if (FAILED(Result))
-        return Result;
-      if (Fence->GetCompletedValue() != 2)
-        return report("Mixed residency fence value mismatch", E_FAIL);
     }
-    Result = report("Wait for producer handoff", Queue->Wait(Fence.Get(), 1));
+    Result = CycleResidency ? report("Queue wait for mixed residency",
+                                     Queue->Wait(ResidentFence.Get(), 1))
+                            : report("Wait for producer handoff",
+                                     Queue->Wait(Fence.Get(), 1));
     if (FAILED(Result)) {
       waitFence(Fence.Get(), 1);
       return Result;
@@ -1849,12 +1853,11 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
   }
   ID3D12CommandList *Lists[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Lists);
-  Result = waitQueue(Queue.Get(), Fence.Get(),
-                     CycleResidency ? 3
-                     : CrossQueue   ? 2
-                                    : 1);
+  Result = waitQueue(Queue.Get(), Fence.Get(), CrossQueue ? 2 : 1);
   if (FAILED(Result))
     return Result;
+  if (CycleResidency && ResidentFence->GetCompletedValue() != 1)
+    return report("Mixed residency fence value mismatch", E_FAIL);
   Buffers[2].Reset();
   void *Data = nullptr;
   D3D12_RANGE Read{0, static_cast<SIZE_T>(Desc.Width)};

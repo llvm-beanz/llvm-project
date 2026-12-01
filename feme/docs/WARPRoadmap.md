@@ -356,7 +356,9 @@ The linear sampler tables also distinguish clamp and mirror-once at
 slot 2047 under finite and unbounded descriptor policies.
 Explicit device removal now wakes held direct, compute and copy queues
 together without executing their pending copies on FeMe.
-The generated v152 inventory
+The placed-buffer residency gate now makes the consumer queue wait directly
+on the residency fence before copying, without a CPU residency wait.
+The generated v153 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
