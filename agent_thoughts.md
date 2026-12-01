@@ -142593,3 +142593,9 @@ The kernel owns that ordering. Do not equate `SetResidencyPriority`
 success or injected KMD failure with an observed public eviction.
 Shared textures and static sampler mismatches still lack a proven
 admission boundary that avoids unexpected device removal.
+
+The same-device shared-fence tests pass on both WARP routes. Two imports
+outlive the closed handle and released exporter; a CPU signal on one
+unblocks a compute-queue wait on the other, and the next queue signal
+wakes the sibling's event. This uses the inbox runtime's fence-sharing
+path and does not establish cross-device or cross-process behavior.
