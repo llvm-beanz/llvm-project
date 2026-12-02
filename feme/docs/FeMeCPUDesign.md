@@ -547,6 +547,15 @@ where it's discussed, and summarized here:
   resource-derived and pass the existing exit and pre/post-region checks.
   Already-divergent and ordinary-memory-dependent regions retain their
   whole-body lowering path.
+- **Uniform gates can bypass an exit check and its checked diamond.**
+  The pass-through walk rejects a backedge even when it started at the
+  header. A separate uniform header exit may precede the gate. If the
+  checked and bypass paths share exactly one two-predecessor block that
+  branches directly to the latch, mask and exit-transition PHIs use the
+  actual checked predecessor. All other checked-region blocks must be
+  dominated by the check. Longer checked arms require an initially uniform
+  exit check; mixed-lane exit-reason restoration and multi-block shared
+  tails remain unsupported.
 - **Serialized integer division and remainder use safe inactive divisors.**
   Predication selects divisor one for inactive live lanes, including
   vector-valued operations. Selecting away an unused result alone is

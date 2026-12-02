@@ -4638,10 +4638,10 @@ private:
     /// so it keeps using `MasksAfterCheck`/`ExitedViaCheckNext` directly,
     /// completely unmodified by this fix).
     BasicBlock *MergeBlock;
-    /// `MergeBlock`'s own predecessor on `ChainGate`'s bypass arm (the
-    /// other incoming edge is always `CheckExit->StayInLoop` itself --
-    /// see the narrow shape this recognizer requires).
+    /// `MergeBlock`'s predecessor on `ChainGate`'s bypass arm.
     BasicBlock *BypassPred;
+    /// The other predecessor, reached only after executing the check.
+    BasicBlock *CheckPred;
   };
 
   /// Roadmap ENV6(c)(2)(g): recognizes one narrow, specific shape that
@@ -4669,7 +4669,7 @@ private:
   /// branch straight to \p Latch (so there is no further, not-yet-
   /// understood region downstream of the merge this fix would also need
   /// to repair) and requires the merge block's only two predecessors to
-  /// be exactly `CheckExit->StayInLoop` and the bypass arm's own tail --
+  /// be a check-dominated continuation and the bypass arm's own tail --
   /// anything else bails to `std::nullopt`, leaving the caller's existing
   /// generic diagnostic as the safe fallback. A wrong partition here
   /// would be a silent per-lane miscompile, not just a missed
@@ -6431,8 +6431,8 @@ LoopLinearizer::collectUniformPassThroughRegion(
       errs() << "PTRACE: pop " << PName(Cur) << "\n";
     if (Cur == To || Cur == ExitBlock)
       continue;
-    // Roadmap ENV6(c)(2)(e): reaching `C`'s own header again, other than
-    // as `From` itself, means this particular walk looped all the way
+    // Roadmap ENV6(c)(2)(e): reaching `C`'s own header, except for its
+    // first visit as `From`, means this walk looped all the way
     // back around `C`'s backedge without ever reaching `To`/`ExitBlock`
     // -- i.e. `To` is only *conditionally* reached on some iterations of
     // `C`, not on every pass through this region, which breaks the
@@ -6449,7 +6449,7 @@ LoopLinearizer::collectUniformPassThroughRegion(
     // diamond merge instead of a backedge that bypasses `To` entirely --
     // silently producing invalid IR once the caller trusted `To`'s own
     // mask-propagation values as unconditionally live at the merge.
-    if (Cur == CI.getHeader(C) && Cur != From) {
+    if (Cur == CI.getHeader(C) && (Cur != From || Visited.contains(Cur))) {
       if (Trace)
         errs() << "PTRACE: reject (header revisit) " << PName(Cur)
                << "\n";
@@ -6575,20 +6575,36 @@ LoopLinearizer::recognizeUniformChainGateMergeBypass(
     // Narrow, confirmed-shape requirements (see this function's own
     // comment): `MergeBlock` must branch straight to `Latch` (nothing
     // left unaccounted-for downstream of the merge), and its only two
-    // predecessors must be exactly `StayInLoop` and one block from
-    // `ChainBypassRegion`.
+    // predecessors must be a check-dominated continuation and one block
+    // from `ChainBypassRegion`.
     auto *MergeUBr = dyn_cast<UncondBrInst>(MergeBlock->getTerminator());
-    if (!MergeUBr || MergeUBr->getSuccessor(0) != Latch)
+    if (!MergeUBr || MergeUBr->getSuccessor(0) != Latch ||
+        !DT.dominates(MergeBlock, Latch))
       return std::nullopt;
     BasicBlock *BypassPred = nullptr;
+    BasicBlock *CheckPred = nullptr;
     for (BasicBlock *Pred : predecessors(MergeBlock)) {
-      if (Pred == StayInLoop)
-        continue;
-      if (BypassPred || !ChainBypassRegion->contains(Pred))
+      if (ChainBypassRegion->contains(Pred)) {
+        if (BypassPred)
+          return std::nullopt;
+        BypassPred = Pred;
+      } else if (PostRegion.contains(Pred) && DT.dominates(CheckBlock, Pred)) {
+        if (CheckPred)
+          return std::nullopt;
+        CheckPred = Pred;
+      } else {
         return std::nullopt;
-      BypassPred = Pred;
+      }
     }
-    if (!BypassPred)
+    if (!BypassPred || !CheckPred ||
+        llvm::any_of(PostRegion, [&](BasicBlock *BB) {
+          return BB != MergeBlock && !DT.dominates(CheckBlock, BB);
+        }))
+      return std::nullopt;
+    // A longer checked arm currently cannot restore distinct per-lane exit
+    // reasons when divergent exits reconverge at a uniform header exit.
+    if (CheckPred != StayInLoop &&
+        isDivergentBranch(cast<CondBrInst>(CheckBlock->getTerminator())))
       return std::nullopt;
 
     ChainGateMergeBypass Result;
@@ -6600,6 +6616,7 @@ LoopLinearizer::recognizeUniformChainGateMergeBypass(
         Result.PreRegionBlocks.insert(BB);
     Result.MergeBlock = MergeBlock;
     Result.BypassPred = BypassPred;
+    Result.CheckPred = CheckPred;
     return Result;
   }
   return std::nullopt;
@@ -8500,14 +8517,26 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // variables (see that case's own comment for why), not a fresh
     // declaration.
     if (!ChainGateMergeBlock && !PreRegion && PostRegion) {
+      BasicBlock *ChainStart = PreRegionStart;
+      std::optional<SmallPtrSet<BasicBlock *, 8>> HeaderRegion;
+      // The header's normal exit is not the optional check's uniform gate.
+      if (PreRegionStart == Header && HeaderExit &&
+          HeaderExit->Br->getParent() == Header) {
+        HeaderRegion = collectUniformPassThroughRegion(
+            Header, HeaderExit->StayInLoop, ExitBlock, C, PeeledFrom);
+        if (HeaderRegion)
+          ChainStart = HeaderExit->StayInLoop;
+      }
       if (std::optional<ChainGateMergeBypass> ChainGateFix =
               recognizeUniformChainGateMergeBypass(
-                  PreRegionStart, CheckBlock, Latch, ExitBlock,
+                  ChainStart, CheckBlock, Latch, ExitBlock,
                   CheckExit->StayInLoop, C, PeeledFrom, *PostRegion)) {
         PreRegion = std::move(ChainGateFix->PreRegionBlocks);
+        if (HeaderRegion)
+          PreRegion->insert(HeaderRegion->begin(), HeaderRegion->end());
         ChainGateMergeBlock = ChainGateFix->MergeBlock;
         ChainGateBypassPred = ChainGateFix->BypassPred;
-        ChainGateMergeCheckPred = CheckExit->StayInLoop;
+        ChainGateMergeCheckPred = ChainGateFix->CheckPred;
       }
     }
     if (!PreRegion || !PostRegion) {
@@ -8801,14 +8830,13 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // `ChainGate` bypassing `CheckBlock` entirely, `ChainGateMergeBlock`
     // also has a *second* incoming edge (`ChainGateBypassPred`) that
     // never ran this check at all -- insert ordinary merge phis there,
-    // fed by the real, check-narrowed values on `StayInLoop`'s edge and
+    // fed by the real, check-narrowed values on the checked arm's edge and
     // by the unmodified, pre-check `Masks`/`ExitedViaCheck` on the
     // bypass edge (a lane that skipped the check is, by definition,
     // unaffected by it), and use the merged results for everything at or
     // downstream of the merge -- `ChainGateMergeBlock` itself, `Latch`,
     // and every later consumer of `MasksAfterCheck`/`ExitedViaCheckNext`.
-    // Every `PostRegion` member *before* the merge (just `StayInLoop`
-    // itself, by this recognizer's own narrow requirements) keeps using
+    // Every `PostRegion` member before the merge keeps using
     // the raw, check-narrowed values exactly as before -- it is only ever
     // reached via the check having actually run.
     MaskPair EffectiveMasksAfterCheck = MasksAfterCheck;
@@ -8824,11 +8852,12 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // edge).
     Value *EffectiveDivergedViaCheckThisIter = DivergedViaCheckThisIter;
     if (ChainGateMergeBlock) {
-      // Roadmap ENV6(c)(2)(o): in the ordinary (`recognizeUniformChainGateMergeBypass`)
-      // case, `ChainGateMergeBlock` is some block strictly downstream of
-      // `CheckExit->StayInLoop`, which really is one of its two real
-      // predecessors (`ChainGateMergeCheckPred`). The `ENV6(c)(2)(o)`
-      // case above instead sets `ChainGateMergeBlock` to a brand-new
+      // Roadmap ENV6(c)(2)(o): in the ordinary
+      // (`recognizeUniformChainGateMergeBypass`) case, `ChainGateMergeBlock` is
+      // some block strictly downstream of `CheckExit->StayInLoop`, whose
+      // continuation supplies the checked predecessor
+      // (`ChainGateMergeCheckPred`). The `ENV6(c)(2)(o)` case above instead
+      // sets `ChainGateMergeBlock` to a brand-new
       // `SplitBlockPredecessors`-inserted block whose two real
       // predecessors are `CheckBlock` and `ChainGateBypassPred` --
       // `ChainGateMergeCheckPred` is `CheckBlock` for that case. Using
