@@ -5362,7 +5362,9 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                    ViewKind != RootPromiseViewKind::FiniteTyped && !Structured;
   const UINT Components = Structured ? 3 : 1;
   const UINT InputFirstWord = Structured ? 6 : 4;
-  const UINT ExtraFirstWord = Structured ? 54 : 56;
+  // The fifth dispatch writes through word 56; keep buffer inputs beyond it.
+  const UINT ExtraFirstWord =
+      FiniteBuffers ? (Structured ? 57 : 58) : (Structured ? 54 : 56);
   const UINT Classes = AllClasses ? 4 : 2;
   const UINT Count = AllClasses ? 300 : 1;
   const UINT ConstantsIndex = Classes + (AllClasses ? 2 : 1);

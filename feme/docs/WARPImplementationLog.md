@@ -746,6 +746,13 @@ binding; native heap, residency, dispatch and copy audits include the finite
 buffer variants. The shader reads these buffer views; this is not new UAV
 write/atomic coverage. Production behavior and advertisements are unchanged.
 
+The wider promise regression exposed an unordered-dispatch hazard in the new
+five-dispatch buffer fixture: the final output words overlapped the first
+extra-input record. Finite typed/structured input records now start beyond
+every output range, retaining 12-byte structured alignment and both records
+inside the guarded allocation. Five complete repetitions pass all eighty
+owned/reference processes without introducing an artificial ordering dependency.
+
 #### Finite array-SRV data promises
 
 Profile v184 adds sixteen owned/reference finite Root Signature 1.1 controls
