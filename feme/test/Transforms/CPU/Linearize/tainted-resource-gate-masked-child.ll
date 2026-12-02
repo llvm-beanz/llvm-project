@@ -20,6 +20,23 @@
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/opaque.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: sed 's/load i32,/load volatile i32,/' %t/shader.ll > %t/volatile.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/volatile.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=4 -S %t/pure.ll -o %t/p4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/p4.ll | clang -O0 -x ir - -c -o %t/p4.o
+; RUN: clang -O0 -DPURE_CHILD %t/p4.o %t/harness.c -o %t/prun4
+; RUN: %t/prun4 | FileCheck %s --check-prefix=PURE
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=8 -S %t/pure.ll -o %t/p8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/p8.ll | clang -O0 -x ir - -c -o %t/p8.o
+; RUN: clang -O0 -DPURE_CHILD %t/p8.o %t/harness.c -o %t/prun8
+; RUN: %t/prun8 | FileCheck %s --check-prefix=PURE
+; RUN: sed 's/br i1 %nonzero, label %child.entry, label %bypass/br i1 %zero, label %bypass, label %child.entry/' %t/pure.ll > %t/pure-reverse.ll
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=4 -S %t/pure-reverse.ll -o %t/pr4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/pr4.ll | clang -O0 -x ir - -c -o %t/pr4.o
+; RUN: clang -O0 -DPURE_CHILD %t/pr4.o %t/harness.c -o %t/prrun4
+; RUN: %t/prrun4 | FileCheck %s --check-prefix=PURE
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=8 -S %t/pure-reverse.ll -o %t/pr8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/pr8.ll | clang -O0 -x ir - -c -o %t/pr8.o
+; RUN: clang -O0 -DPURE_CHILD %t/pr8.o %t/harness.c -o %t/prrun8
+; RUN: %t/prrun8 | FileCheck %s --check-prefix=PURE
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -32,6 +49,10 @@
 ; guard bounds this failure independently of the test runner.
 ; CHECK: masked-child-gate-pass
 ; REJECT: loop has a divergent or mask-dependent branch in 'gate'
+; A pure child's uniform exit has no resource dependency: retain its masks
+; because its controlling parent gate does. A zero step is valid only when
+; every gate bypasses the child, and detects missing entry-mask narrowing.
+; PURE: pure-child-gate-pass
 
 ;--- shader.ll
 define void @main(ptr %resource_heap, i32 %resource_heap_count,
@@ -137,6 +158,100 @@ attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
 !llvm.module.flags = !{!0}
 !0 = !{i32 1, !"feme.cpu.cooperative_execution", i32 1}
 
+;--- pure.ll
+define void @main(ptr %resource_heap, i32 %resource_heap_count,
+    ptr %sampler_heap, i32 %sampler_heap_count,
+    ptr %root_constants, i32 %root_constant_size,
+    ptr %image_heap, i32 %image_heap_count) #0 {
+entry:
+  %scratch = alloca i32, align 4
+  store i32 -31, ptr %scratch, align 4
+  %id = call i32 @llvm.dx.thread.id(i32 0)
+  %offset32 = mul i32 %id, 4
+  %offset = zext i32 %offset32 to i64
+  %bound = and i32 %root_constant_size, 7
+  %stop.shift = lshr i32 %root_constant_size, 3
+  %stop = and i32 %stop.shift, 7
+  %extra = lshr i32 %root_constant_size, 6
+  %limit.sum = add i32 %id, %stop
+  %limit = urem i32 %limit.sum, 5
+  %parity = and i32 %id, 1
+  %eligible = icmp eq i32 %parity, 0
+  br i1 %eligible, label %start, label %end
+start:
+  br label %header
+header:
+  %i = phi i32 [0, %start], [%next.i, %back]
+  %carry = phi i32 [7, %start], [%next.carry, %back]
+  %more = icmp ult i32 %i, %bound
+  br i1 %more, label %check, label %exit
+check:
+  %keep = icmp ult i32 %i, %limit
+  br i1 %keep, label %gate, label %exit
+gate:
+  %gate.offset32 = mul i32 %i, 4
+  %gate.offset = zext i32 %gate.offset32 to i64
+  %choice = call i32 @feme.cpu.resource.load.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count,
+      i32 4, i64 %gate.offset, i1 true)
+  %nonzero = icmp ne i32 %choice, 0
+  %zero = xor i1 %nonzero, true
+  br i1 %nonzero, label %child.entry, label %bypass
+child.entry:
+  %seed = add i32 %carry, %i
+  store i32 %seed, ptr %scratch, align 4
+  br label %child.header
+child.header:
+  %j = phi i32 [0, %child.entry], [%next.j, %child.back]
+  %acc = phi i32 [%carry, %child.entry], [%next.acc, %child.back]
+  %child.more = icmp ult i32 %j, %stop
+  br i1 %child.more, label %child.body, label %child.done
+child.body:
+  %twice = mul i32 %acc, 2
+  %next.acc = add i32 %twice, 3
+  %next.j = add i32 %j, %extra
+  br label %child.back
+child.back:
+  br label %child.header
+child.done:
+  %round.stamp = mul i32 %i, 100
+  %stamp = add i32 %round.stamp, %extra
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count,
+      i32 0, i64 %offset, i32 %stamp, i1 true)
+  br label %merge
+bypass:
+  %neg.carry = sub i32 -100, %carry
+  %bypass.result = sub i32 %neg.carry, %i
+  br label %merge
+merge:
+  %result = phi i32 [%acc, %child.done], [%bypass.result, %bypass]
+  %scaled = mul i32 %carry, 3
+  %sum = add i32 %scaled, %result
+  %next.carry = add i32 %sum, %i
+  %next.i = add i32 %i, 1
+  br label %back
+back:
+  br label %header
+exit:
+  %last = load i32, ptr %scratch, align 4
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count,
+      i32 1, i64 %offset, i32 %carry, i1 true)
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count,
+      i32 2, i64 %offset, i32 %last, i1 true)
+  br label %end
+end:
+  ret void
+}
+declare i32 @llvm.dx.thread.id(i32)
+declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
+declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
+attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+!llvm.module.flags = !{!0}
+!0 = !{i32 1, !"feme.cpu.cooperative_execution", i32 1}
+
 ;--- harness.c
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
@@ -220,6 +335,10 @@ int main(void) {
     for (i32 stop = 0; stop != 4; ++stop)
       for (Gates = 0; Gates != 16; ++Gates)
         for (i32 extra = 0; extra != 3; ++extra) {
+#ifdef PURE_CHILD
+          if (!extra && Gates)
+            continue;
+#endif
           Polls = 0;
           args.resources.constant_size = bound | (stop << 3) | (extra << 6);
           for (u32 row = 0; row != 4; ++row)
@@ -237,12 +356,19 @@ int main(void) {
                 if ((Gates >> i) & 1) {
                   result = carry;
                   scratch = carry + i;
+#ifdef PURE_CHILD
+                  for (i32 j = 0; j < stop; j += extra)
+                    result = 2 * result + 3;
+                  stamp = 100 * i + extra;
+                  calls = calls == -99 ? 1 : calls + 1;
+#else
                   for (i32 j = 0; j < (id + extra) % 3; ++j) {
                     scratch += 3;
                     result += scratch;
                     stamp = 100 * i + j;
                     calls = calls == -99 ? 1 : calls + 1;
                   }
+#endif
                 }
                 carry = 3 * carry + result + i;
               }
@@ -258,6 +384,10 @@ int main(void) {
             }
           }
         }
+#ifdef PURE_CHILD
+  puts("pure-child-gate-pass");
+#else
   puts("masked-child-gate-pass");
+#endif
   return 0;
 }

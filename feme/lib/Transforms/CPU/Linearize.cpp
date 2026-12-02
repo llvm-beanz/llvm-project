@@ -9588,6 +9588,38 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           NeedsEnclosingMask = true;
           break;
         }
+    // A pure child can also need retained entry masks: predicating its
+    // parent's uniform resource gate can expose a diamond around it later.
+    if (!NeedsEnclosingMask && !CycleHasMaskOps && HeaderExit &&
+        HeaderExit->Br->getParent() == Header && OtherCondBrBlocks.empty() &&
+        CI.children(C).empty() && CI.getParentCycle(C).isValid()) {
+      CycleRef Parent = CI.getParentCycle(C);
+      bool Pure = llvm::all_of(F, [&](BasicBlock &BB) {
+        return !CI.contains(C, &BB) || llvm::all_of(BB, [](Instruction &I) {
+          return isa<PHINode, CondBrInst, UncondBrInst>(I) ||
+                 (!I.mayReadOrWriteMemory() &&
+                  isSafeToSpeculativelyExecute(&I));
+        });
+      });
+      auto *HeaderNode = DT.getNode(Header);
+      if (Pure && HeaderNode)
+        for (auto *Node = HeaderNode->getIDom(); Node; Node = Node->getIDom()) {
+          BasicBlock *Gate = Node->getBlock();
+          if (!CI.contains(Parent, Gate))
+            break;
+          auto *Br = dyn_cast<CondBrInst>(Gate->getTerminator());
+          if (!Br || CI.getCycle(Gate) != Parent || isDivergentBranch(Br) ||
+              DT.dominates(Br->getSuccessor(0), Header) ==
+                  DT.dominates(Br->getSuccessor(1), Header))
+            continue;
+          SmallPtrSet<Value *, 8> Visited;
+          if (dependsOnResourceOrImageLoadInCycle(Br->getCondition(), Parent,
+                                                  CI, Visited)) {
+            NeedsEnclosingMask = true;
+            break;
+          }
+        }
+    }
     // Even a pure child loop needs a uniform backedge if an ancestor's
     // later masking will make its resource-derived exit condition divergent.
     bool NeedsResourceExitMask = false;

@@ -654,6 +654,17 @@ where it's discussed, and summarized here:
   retain the child's captured values and distinct bypass values. This
   does not extend late out-of-cycle cleanup to memory-bearing children,
   nested children or erased entry-mask state.
+  An initially uniform, pure leaf can lack that retained state entirely.
+  Before its uniform-loop early bailout, retain entry-mask PHIs when its
+  exit check is in the header and a uniform resource/image-dependent gate
+  in its direct parent cycle controls its entry. Discover the gate on the
+  header's dominator chain and require exactly one gate successor to
+  dominate the header. Apart from PHIs and branches, the child must be
+  memory-free and safely speculatable. Fold the child's header exit into
+  its mask now, so the existing tainted-diamond cleanup can narrow the
+  entry later. This predicts a controlling gate dependency, not merely a
+  data dependency of the child's exit condition; it does not relax the
+  cleanup's child, merge or ownership validation.
 - **Relay-peel safety probes look through child cycles.** Before redirecting
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.
