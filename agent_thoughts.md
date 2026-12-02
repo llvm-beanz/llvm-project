@@ -145123,6 +145123,92 @@ support, genuine multiphase tessellation scheduling, missing mandatory
 features, external conformance certification and a tested watchdog/device-loss
 policy. The original full report is not completely repaired.
 
+# CTS optional uniform exit checks after checked diamonds
+
+The repeated report follow-up repaired
+dEQP-VK.graphicsfuzz.create-color-in-do-while-for-loop. Capturing its actual
+fragment IR reproduced invalid dominance for active.check.live,
+active.check.sideeffect and exited.via.check.next, rather than just an
+unsupported-shape diagnostic. A uniform induction-variable gate bypassed
+the resource-dependent check and its following output diamond, rejoining
+at the increment. collectUniformPassThroughRegion accepted the bypass
+backedge when its starting block was also the cycle header: the repeated
+header was incorrectly treated as an already-visited merge.
+
+The collector now distinguishes the header's first visit from its revisit.
+Existing optional-check mask merging is reused after stepping past the
+header's separate uniform normal exit. The recognizer records the actual
+checked predecessor, which can be the output diamond's merge rather than
+CheckExit->StayInLoop itself. It still requires exactly one shared block,
+exactly two merge predecessors, a direct edge to the latch and dominance
+of that latch. Every other checked-region block must be dominated by the
+check. Existing mask and exit-transition PHIs then provide valid values on
+both the checked and bypass paths. Multi-block shared tails were not enabled.
+
+An initially broader native probe exposed missing mixed-lane exit-reason
+restoration: a lane that exited through the optional check could incorrectly
+receive the later uniform header's normal-exit result. The new longer-arm
+recognition is therefore restricted to initially uniform checks, preserving
+the old directly adjacent checked-arm support. A generated divergent
+variant verifies a clean unsupported-region diagnostic. This remaining
+capability is explicitly tracked as CTS-CFG-GatedExitState; the passing
+uniform CTS case is not evidence that general optional divergent exits work.
+The separately captured cov-matching-conditions-break case remains an
+unsupported internal divergent branch and is not claimed repaired.
+
+The native split-file regression executes linearization, SIMD, wave lowering
+and wrapping at widths four/eight over 84 limit/gate/diamond settings.
+It checks 3024 output/guard values across skipped checks, immediate/later
+early returns, both diamond arms, seven invocations and partial waves.
+Temporarily reverting only the header-revisit guard reproduces the original
+invalid-mask-dominance error in that regression. The guard was restored
+before final validation. Actual captured fragment IR now verifies, and the
+actual CTS case renders Pass.
+
+Final cached, assertions-enabled, PCH-free check-feme passes 4501 tests with
+29 Unsupported. The final rebuilt-ICD original selection reports
+193 Pass / 34 Fail over 227 bounded original problems. The broader
+769-case selection reports 736 Pass / 31 Fail / 2 NotSupported, including
+all 757 GraphicsFuzz cases at 726 Pass / 31 Fail. All 72 loop controls pass
+unchanged. Exact key-set and per-case comparisons against the guarded
+resource-exit baseline find only create-color-in-do-while-for-loop changing
+Fail to Pass. All 1133 final QPA headers verify vendor 0x10000 and FeMe CPU
+Vulkan Device: 261 original, 800 broader and 72 loop-control headers.
+Every Vulkan launching shell independently verified the selected ICD.
+Heavy builds and unit tests were kept separate from Vulkan execution.
+
+Final artifacts under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ are
+create-color-original-guarded-final/report.txt,
+create-color-broader-final/report.txt,
+create-color-loop-controls-final/report.txt,
+create-color-check-feme-final.log and
+create-color-comparison-verification.log. The earlier
+create-color-original-final/ run predates the final merge-dominance guard;
+the guarded directory is the counted final original-case result.
+create-color-header-guard-reverted.log retains the fail-before evidence.
+Session files retain actual shader pre/post IR, the matching-break capture
+and the initial mixed-lane probe's linearized IR. No copied compiler or
+temporary production diagnostics remain.
+
+Code, regression and design contract are committed as 2a0ea313245b.
+Verified CTS accounting and remaining-work documentation are committed as
+870c7a1763ff. Unrelated repository and adjacent CTS changes were preserved.
+Nothing pushed.
+
+The original accounting is now 193 Pass, 34 Fail, four previously measured
+large-compute runner timeouts and one intentional device-loss timeout.
+The 34 failures comprise 30 GraphicsFuzz cases, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks and
+one experimental fence-timeout case. Neither timeout group was relaunched
+or claimed repaired, and no feature/conformance advertisement was changed.
+
+Next work is actual failing-shader CFG/discard support, mixed-lane gated
+exit-state restoration, entry-mask/live-out support, genuine multiphase
+tessellation scheduling, missing mandatory features, external conformance
+certification and a tested watchdog/device-loss policy. The full original
+CTS report is still not completely repaired.
+
 # CTS resource exits beside uniform body diamonds
 
 The latest run-aoxjq2lj follow-up fixes two more original GraphicsFuzz cases:
