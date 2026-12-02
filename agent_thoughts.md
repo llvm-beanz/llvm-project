@@ -145380,3 +145380,116 @@ support, optional gated mixed-lane exits and broader constant-tag/child-dispatch
 restoration, genuine multiphase tessellation scheduling, missing mandatory
 features, external conformance certification and a tested watchdog/device-loss
 policy. The full original report is still not completely repaired.
+
+# CTS closed non-returning branches
+
+The repeated report request started from the verified 194 Pass / 33 Fail
+original-case baseline. A checked-continuation prototype for
+cov-function-global-loop-counter-sample-texture crossed a read-only child
+whose header still contains a uniform bounds-check diamond. Broadly skipping
+that header disturbed existing parent peeling. A scoped version reached
+SIMDize, but the parent induction gate at .loopexit16 was another genuine
+exit, not a local reconverging diamond. All of that exploration was removed
+before the retained repair. Array-counter and discard-tainted gates also
+surround child loops and remain architectural work, not empty-arm fixes.
+A colorgrid capture initially selected a reference fragment; it was not used
+as evidence for a repair.
+
+Actual function-with-uniform-return IR instead exposed closed non-returning
+arms, including a later tree choosing between two distinct output self-loops.
+The retained recognizer accepts a depth-bounded, single-entry tree ending only
+in direct self-loops. Its interior admits stage inputs/outputs and pure
+memory-free instructions/LLVM intrinsics, not ordinary memory, opaque calls,
+shared entries or other stage operations. Exactly one outer arm may be
+non-returning; the other keeps the existing return/cycle-boundary validation.
+Ownership collisions now have an explicit diagnostic.
+
+A uniform live-lane mask.any enters the non-returning arm only when a live
+lane selects it. Logical masks suppress inactive poison, every output keeps
+its narrowed side-effect predicate, and the self-loops remain non-returning.
+Internal tree decisions similarly choose the first non-empty live subtree.
+This adds neither a synthetic exit nor a watchdog policy. Existing opt-in
+compute cancellation makes these paths observable in native regressions.
+The normal arm remains reachable when no live lane selects the infinite arm.
+
+The native fixture covers six pipelines: output trees at widths four/eight
+with both outer branch orientations, plus pure trees at widths four/eight.
+Each checks 27 cutoff/parity settings and 18 output/guard values, totaling
+2916 values, including mixed lanes, partial waves and stopped later waves.
+Pure loops use guard polls rather than an output callback to trigger existing
+cancellation. Discard and shared-self-loop controls retain the clean original
+rejection. The prior uniform-loop unit control remains structurally unchanged,
+its divergent variant is now supported, and its demote variant stays rejected.
+An initially overbroad hasStageMaskOps guard also excluded output stores;
+the retained guard permits inputs/outputs while excluding other stage ops.
+
+Fixture debugging found two ABI/process pitfalls rather than production
+runtime changes: initialize the optional fourth FemeExecutionGuard callback,
+and do not substitute Clang C _Bool-vector callbacks for LLVM vector-i1
+signatures. An exact LLVM output shim and scalar C callbacks preserve masks.
+LIT also substituted %t inside a sed expression containing %take; renaming
+the shader condition avoids that collision and both orientations execute.
+These findings, negative-probe pipeline handling and fragment-variant
+selection are codified in feme/.instructions.md.
+
+Disabling only the new validation fallback makes both the native fixture
+and actual uniform-return shader fail with no reconvergence point. Clean
+standalone Linearize logs preserve those failures; continuing an unsupported
+fixture through SIMDize and wrapping instead crashed on the missing SIMD
+entry, so that longer failed pipeline is not the authoritative probe.
+Restoring the fallback passes native execution and actual shader widening.
+
+Final cached, assertions-enabled, PCH-free builds of feme_vulkan, feme-opt
+and check-feme pass 4503 tests with 29 Unsupported. Preliminary full runs
+preserve reference-mode differential/repeat-dispatch snapshot mismatches.
+The repeat-dispatch shader is straight-line and never enters this new
+non-reconverging branch path. Its isolated run and the final serial full
+suite pass without source or oracle changes; no concurrency cause or
+reference-mode repair is claimed. No Vulkan selection overlapped builds
+or unit tests.
+
+Final original227 results are 197 Pass / 30 Fail. Broader769 results are
+740 Pass / 27 Fail / 2 NotSupported, including all757 GraphicsFuzz cases at
+730 Pass / 27 Fail. All72 loop controls and all six focused/capture cases
+pass. Exact key-set and per-case comparisons against the guarded checked-body
+baseline find only these three Fail-to-Pass changes:
+cov-loop-set-vector-components-pow-two, function-with-uniform-return and
+increment-value-in-nested-for-loop. The two extra fragment captures also
+independently pass Linearize/SIMDize and contain the new non-returning dispatch.
+The pow-vector shader has a pure self-loop, confirming the broader primitive
+is a closed non-returning arm, not necessarily a loop that writes output.
+
+Every launching shell verified the FeMe ICD. All1131 final QPA headers
+verify vendor 0x10000 and FeMe CPU Vulkan Device: 257 original, 796 broader,
+72 loop controls, four focused and two extra-capture headers. Artifacts
+under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ include
+nonreturn-tree-{original,broader,loop-controls,focused}-guarded-final/report.txt,
+nonreturn-tree-extra-capture-final/, nonreturn-tree-comparison-verification.log,
+nonreturn-tree-native-final.log and
+nonreturn-tree-check-feme-pure-confirmed.log. The clean native/shader
+linearize-before logs preserve the fail-before evidence; the pure-transient
+and repeat-dispatch-isolated logs preserve the separate reference-mode result.
+Session artifacts retain additional pre/linearized/widened fragment IR and
+the unsuccessful checked-child exploration.
+
+The code, native regression and process/design contract are committed as
+3367f162ec27; verified CTS results and remaining-work documentation are
+committed as dda4534d678b. Unrelated repository files and the adjacent CTS
+checkout's existing changes were preserved. Nothing pushed. No copied
+compiler binaries, temporary production diagnostics or validation switches
+remain.
+
+Full original accounting is 197 Pass, 30 Fail, four previously measured
+large-compute runner timeouts and one intentional device-loss timeout.
+The 30 failures comprise 26 GraphicsFuzz CFG/discard cases, one genuine
+multiphase tessellation-control barrier, two mandatory-feature/conformance
+checks and one experimental fence-timeout failure. The same five timeout
+exclusions were not relaunched or claimed repaired, and no advertisements
+were changed. This is a targeted repair, not another full CTS run or a
+claim that the original report is completely repaired.
+
+Next work is actual failing-shader CFG and invocation-mask/live-out support,
+checked child-header diamonds with proven parent exit/entry masks, broader
+gated-exit and child-dispatch state capture, genuine multiphase tessellation
+scheduling, missing mandatory features, external conformance certification
+and a tested watchdog/device-loss policy with non-hanging destruction.
