@@ -399,6 +399,13 @@ owned teardown; passing them does not satisfy clean rejection or close W2.
 The [implementation log](WARPImplementationLog.md#static-sampler-filter-mode-runtime-policy-blocker)
 records the alternative attempt and the unresolved acceptance decision.
 
+**W2(c) shared-layout boundary:** the completed single-mip 2D importer does
+not infer mip/array/volume storage from a base pitch and page-rounded size.
+An attempted versioned per-resource layout blob made shared texture creation
+fail with device removal before export on the current route; it was removed.
+Broader sharing needs a verified layout channel or clean public admission
+restriction, not an unchecked layout guess.
+
 | Milestone | Status | Summary |
 |---|---|---|
 | ~~W0 — Integration feasibility~~ | **Complete** | Supported 0072 boundary, genuine FeMe initialization shaders/pipelines, owned device/build provenance, application KMD buffer lifecycle, and corpus audit are proven. |
@@ -868,7 +875,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | Resolve static sampler filter-mode mismatch policy: stock WARP accepts the PSO, whereas FeMe rejection removes the device through either measured pipeline callback. The clean-rejection gate remains blocked, not complete. Extend retained-shader checks beyond the passing compute SRV register/range/space/class/visibility, CBV compatibility, and typed buffer/texture root descriptor cases. Extend the tier 3 controls to other image shapes and sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Extend sharing beyond committed default-heap buffers and buffer-only default heaps or reject the remaining shapes without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Sharing now covers committed default-heap buffers, buffer-only default heaps and single-mip nonarray 2D textures; support other shapes or reject them without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission

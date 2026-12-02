@@ -708,6 +708,24 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Profile v177 regression validation
+
+The final owned/reference selection passes 73/73 public tests: shared
+buffers/heaps/textures, dimensional image clears, raw clears/vector loads,
+compute-root validation and the eight isolated static-sampler diagnostics.
+Those diagnostics still establish a rejection-policy blocker, not clean
+refusal. Generated profile v177 parses, registers all 46 texture-sharing/
+image-clear gate names, and retains the in-progress profile and null product
+feature level.
+
+The full cached, assertions-enabled, PCH-disabled `check-feme` passes 4,472
+tests, with 15 skipped and 10 unsupported, using one worker and a 900-second
+per-test timeout. FeMe CPU Vulkan Device was verified in the launching shell.
+The run took 1,207.91 seconds; its local log is
+`build-rel\w2-v177-check-feme.log`. Diff-scoped checkout clang-format and Git
+whitespace checks pass. These results validate the incremental features, not
+the remaining W2(a)-(d) acceptance gates.
+
 #### Scalar UAV clears across admitted texture dimensions
 
 Profile v177 extends R32_FLOAT and R32_UINT UAV clears to 1D, 1D-array,
@@ -742,6 +760,16 @@ short, misaligned and overflowing imported row pitches, preserved padded
 storage and balanced allocation ownership; its existing compute test passes.
 Other shared texture dimensions, arrays, mip chains, planes and cross-process/
 cross-UMD interoperability remain W2(c) work. This does not close W2.
+
+An attempted extension used a 32-byte versioned UMD layout description in
+`D3D12DDICB_ALLOCATE_0022` per-resource private data, leaving the 96-byte KMD
+allocation ABI unchanged. All three owned texture controls instead failed
+`CreateCommittedResource` with `DXGI_ERROR_DEVICE_REMOVED`, before export.
+The experimental exporter/importer and metadata structure were removed.
+The DDI's optional private-data fields alone do not provide a usable layout
+channel on the measured route. Base pitch and page-rounded allocation size
+cannot safely identify general array/mip/volume storage; guessing a foreign
+layout or changing the existing KMD ABI is not an acceptable replacement.
 
 #### Static sampler filter-mode runtime-policy blocker
 
