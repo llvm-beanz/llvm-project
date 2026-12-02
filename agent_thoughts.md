@@ -142945,3 +142945,78 @@ record the decision consistently. Historical measurements remain identified as
 such. This is a documentation-only acceptance change, not a runtime fix or W2
 completion. Remaining binding, descriptor/counter/atomic, resource/sharing/
 residency and synchronization acceptance work must continue independently.
+
+# W2 typed and structured clears, root admission, and shared-layout boundary
+
+The accepted option 2 policy was retained without asking for the same decision
+again or extending it to other failures. W2 remains incomplete.
+
+Commit d4fa1f9b18a8 extends UINT UAV clears to all 26 admitted typed formats and
+FLOAT clears to the eight admitted FLOAT/UNORM formats, across typed buffers and
+all admitted image dimensions. Bridge22 adds checked POD packing while retaining
+artifact20. UINT packing preserves low channel bits instead of using saturating
+integer color conversion; FLOAT packing shares existing graphics conversion.
+Native tests cover narrow signed bits, UNORM clamping/rounding and NaNs, FP16
+representation, rejected inputs and output guards.
+
+The first public matrix exposed a real replay bug: submitted commands copied the
+packed clear bytes but omitted the element width. Every non-DWORD format then
+replayed with a four-byte stride. Copying ElementSize alongside Value fixed it;
+all 868 typed/image/raw/vector controls passed afterward. The exact compiler
+export audit also needed the new packing export in its expected list.
+
+Commit b3a928bb0320 admits structured UINT clears through the existing checked
+DWORD range path. A reference probe established that FirstElement/NumElements
+use the structure stride, but clear rectangles use DWORD coordinates. The first
+oracle incorrectly used structure-relative rectangles; it was corrected before
+committing. Forty owned/reference cases cover 4/12/16/32/2048-byte strides,
+ordinary and held execution, nonzero views, predication, replay, released CPU
+descriptors, an embedded seeded counter and complete allocation/readback guards.
+Owned held cases release list/allocator definitions before opening the gate.
+The full clear/raw-vector matrix passes 908/908.
+
+Commit 5811f8d40ff2 extends compute PSO admission to 90 positive/negative checks
+per route, including UAV arrays and ordinary/comparison sampler tables under
+both root versions. Wrong intervals, short UAV ranges, spaces, classes and
+visibility reject cleanly; matching declarations create pipelines. The owned
+gate balances 28 shader/pipeline objects including initialization. A speculative
+short-inline-constant rejection test was removed: both stock and owned runtimes
+admit that layout. Do not invent a stricter rejection requirement from it.
+The eight accepted static-filter diagnostics retain their original outcomes.
+
+The same commit preserves eight isolated shared-layout diagnostics. Stock WARP
+imports R32_UINT mipmapped 2D textures, arrays, 1D textures and volumes unchanged.
+Owned imports instead return DXGI_ERROR_DEVICE_REMOVED with
+DXGI_ERROR_DRIVER_INTERNAL_ERROR and no imported resource, while balancing all
+native allocations and mappings. These diagnostics do not execute data transfers
+and do not establish clean refusal or a new policy exception.
+
+A bounded public-DDI experiment returned normal private sizes for unsupported
+shared shapes and then DXGI_ERROR_UNSUPPORTED from OpenHeapAndResource. Temporary
+tracing confirmed 0x887a0004 reached that callback's return, but public import
+still reported 0x887a0005 with removal reason 0x887a0020. All WarpHeap.cpp changes
+and tracing were removed byte-for-byte; the local experiment log remains under
+build-rel. This is not a production fix. Creation descriptors do not explicitly
+carry the application's sharing choice, and a selective clean creation gate is
+not established. Shared-resource compatibility tiers describe cross-API support,
+not a blanket disable switch for same-adapter D3D12 imports. Do not infer general
+mip/array/volume storage from a base pitch and total allocation size.
+
+Full cached/assertions-enabled/PCH-disabled check-feme passed 4472 tests, with
+15 skipped and 10 unsupported, in 947.57 seconds using one worker and a
+900-second per-test timeout. FeMe CPU Vulkan Device was verified in that shell.
+The final v180 standalone selection passed 1041/1041: 908 clear/load controls,
+104 dependent narrow/wide image-view controls, two root-admission processes,
+eleven working sharing controls and sixteen diagnostic processes. The generated
+v180/bridge22 inventory parses, has no duplicate required gates and matches all
+908 clear/load names and eight new layout diagnostics to passing processes.
+Product feature level remains null and W2 remains in progress.
+
+Next steps are to establish a verified broader shared-layout contract or an
+actually clean public admission/refusal path without weakening the accepted
+policy. Remaining independent root/promise, descriptor/counter/atomic,
+resource/format/residency and state/queue acceptance matrices also remain open.
+Do not run intentional system-wide residency pressure on this shared developer
+host; use a separately authorized isolated environment for such evidence.
+Passing diagnostics or scoped feature matrices must not be reported as W2
+closure. No system drivers, signing, registry or reboot settings were changed.
