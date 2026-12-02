@@ -1307,16 +1307,24 @@ static bool testWarpCompilerRootDDIs(
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
     Core.pfnDestroyRootSignature(Device, Root);
+  if (RangeCount == UINT_MAX) {
+    // A one-element table still covers the base of an unbounded declaration.
+    auto &MissingRange = ManyRanges ? TableRanges[0] : Ranges[0];
+    ++MissingRange.BaseShaderRegister;
+  }
   Good &= Core.pfnCreateRootSignature(Device, &RootArgs, Root) == S_OK;
   LastError = S_OK;
   Good &= !Core.pfnCalcPrivatePipelineStateSize(Device, &PipelineArgs) &&
           LastError == E_INVALIDARG && Owner.LivePipelines == 0;
   std::memset(PipelineStorage.data(), 0x5a, Size);
-  Good &= Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
-          E_INVALIDARG;
+  HRESULT Rejected =
+      Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {});
+  Good &= Rejected == E_INVALIDARG;
   for (SIZE_T I = 0; I < Size; ++I)
     Good &=
         static_cast<const unsigned char *>(PipelineStorage.data())[I] == 0x5a;
+  if (SUCCEEDED(Rejected))
+    Core.pfnDestroyPipelineState(Device, Pipeline);
   Core.pfnDestroyRootSignature(Device, Root);
   PipelineArgs.hRootSignature = {reinterpret_cast<void *>(1)};
   LastError = S_OK;
