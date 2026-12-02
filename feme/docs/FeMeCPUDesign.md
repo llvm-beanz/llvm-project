@@ -639,6 +639,21 @@ where it's discussed, and summarized here:
   values. In-cycle cleanup is unchanged. Nested children, erased entry-mask
   PHIs, ordinary/resource/image memory, opaque calls and invocation-mask
   operations remain excluded from this extension.
+- **A checked loop's tainted diamond may enclose a masked leaf child.**
+  During parent exit lowering, predicating a resource read can make a
+  previously uniform body gate divergent. The existing pre/post-check
+  cleanup may skip a finalized direct child with a unique exit, one
+  external entry dominated by the gate and surviving live/side-effect
+  entry-mask PHIs. Its physical branches must remain uniform, with known
+  mask votes authoritative over their divergent operands. Only ordinary
+  masked loads/stores, predicated resource/image calls and safely
+  speculatable instructions are admitted; opaque or unmasked memory
+  operations and invocation-mask changes remain rejected.
+  Narrow the retained entry PHIs with the selected arm's masks instead
+  of remasking the finalized interior. Existing diamond merge selects
+  retain the child's captured values and distinct bypass values. This
+  does not extend late out-of-cycle cleanup to memory-bearing children,
+  nested children or erased entry-mask state.
 - **Relay-peel safety probes look through child cycles.** Before redirecting
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.

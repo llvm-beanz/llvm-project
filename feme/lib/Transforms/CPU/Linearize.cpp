@@ -7097,7 +7097,67 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
     // away as one of its own arms.
     if (!isa<CondBrInst>(BB->getTerminator()))
       continue;
-    DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+    // The parent's masking can expose a diamond around an already-finalized
+    // child. Preserve its interior and narrow only its surviving entry PHIs.
+    // Without outgoing invocation-mask changes, the diamond's merged masks
+    // remain the caller's original pair.
+    auto GetMaskedChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
+      CycleRef Child = CI.getCycle(ChildHeader);
+      auto It = HeaderActiveMasks.find(ChildHeader);
+      if (!Child.isValid() || CI.getParentCycle(Child) != C ||
+          CI.getHeader(Child) != ChildHeader || !CI.children(Child).empty() ||
+          It == HeaderActiveMasks.end() || !DT.dominates(BB, ChildHeader))
+        return nullptr;
+      MaskPair Entry = It->second.get();
+      auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
+      auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
+      if (!Live || !SideEffect || Live->getParent() != ChildHeader ||
+          SideEffect->getParent() != ChildHeader ||
+          llvm::count_if(predecessors(ChildHeader), [&](BasicBlock *Pred) {
+            return !CI.contains(Child, Pred);
+          }) != 1)
+        return nullptr;
+      for (BasicBlock &ChildBB : F) {
+        if (!CI.contains(Child, &ChildBB))
+          continue;
+        for (Instruction &I : ChildBB) {
+          if (auto *Br = dyn_cast<CondBrInst>(&I)) {
+            SmallPtrSet<Value *, 8> Visited;
+            if (!KnownUniformValues.contains(Br->getCondition()) &&
+                (isDivergentBranch(Br) ||
+                 dependsOnTaintedValue(Br->getCondition(), EmptyTainted,
+                                       Visited)))
+              return nullptr;
+            continue;
+          }
+          if (isa<PHINode, UncondBrInst>(I))
+            continue;
+          if (auto *Call = dyn_cast<CallInst>(&I)) {
+            if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
+              continue;
+            if (auto Resource = matchResourceCall(*Call);
+                Resource && Resource->Mask)
+              continue;
+            if (auto Image = matchImageCall(*Call); Image && Image->Mask)
+              continue;
+            if (Function *Callee = Call->getCalledFunction();
+                Callee && Callee->getName() == "feme.cpu.mask.any")
+              continue;
+          }
+          if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
+            return nullptr;
+        }
+      }
+      ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
+      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
+      return UniqueExits.size() == 1 ? *UniqueExits.begin() : nullptr;
+    };
+    auto NarrowChildEntry = [&](BasicBlock *ChildHeader,
+                                const MaskPair &Entry) {
+      rethreadNestedEntryMasks(ChildHeader, Entry);
+    };
+    DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
+                        GetMaskedChildExit, NarrowChildEntry);
     if (!DF.flattenKnownDivergentBranch(BB, Masks)) {
       diagnose(F, "loop has a divergent or mask-dependent branch in '" +
                       BB->getName() +
