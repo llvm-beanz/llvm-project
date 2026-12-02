@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -728,11 +729,58 @@ static bool testRootStride(const std::vector<std::uint32_t> &Tokens,
   return Good;
 }
 
+static bool testUAVClearPacking() {
+  std::array<std::uint8_t, 18> Output;
+  std::uint32_t Size = 0;
+  const std::uint32_t Uint[] = {0xf1234567, 0x7654abcd, 0x2345fedc, 0x89abcdef};
+  const float Float[] = {-0.5f, 0.25f, 1.5f, 0.5f};
+  Output.fill(0xad);
+  const std::uint8_t Integer[] = {0x67, 0xcd, 0xdc, 0xef};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_SINT, 0, Uint,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != sizeof(Integer) ||
+      std::memcmp(Output.data() + 1, Integer, sizeof(Integer)) ||
+      Output.front() != 0xad || Output.back() != 0xad)
+    return false;
+  const std::uint8_t Normalized[] = {0, 64, 255, 128};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_UNORM, 1, Float,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != sizeof(Normalized) ||
+      std::memcmp(Output.data() + 1, Normalized, sizeof(Normalized)))
+    return false;
+  const std::uint16_t Half[] = {0xb800, 0x3400, 0x3e00, 0x3800};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R16G16B16A16_FLOAT, 1, Float,
+                           Output.data() + 1, &Size) != S_OK ||
+      Size != sizeof(Half) ||
+      std::memcmp(Output.data() + 1, Half, sizeof(Half)))
+    return false;
+  const float NaN[] = {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0};
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8_UNORM, 1, NaN, Output.data() + 1,
+                           &Size) != S_OK ||
+      Size != 1 || Output[1])
+    return false;
+  const auto Unchanged = Output;
+  for (auto Format : {DXGI_FORMAT_R32_UINT, DXGI_FORMAT_UNKNOWN}) {
+    Size = 99;
+    if (FeMeWarpPackUAVClear(Format, 1, Float, Output.data() + 1, &Size) !=
+            E_INVALIDARG ||
+        Size || Output != Unchanged)
+      return false;
+  }
+  return FeMeWarpPackUAVClear(DXGI_FORMAT_R32_FLOAT, 2, Float,
+                              Output.data() + 1, &Size) == E_INVALIDARG &&
+         !Size && Output == Unchanged;
+}
+
 int main(int Argc, char **Argv) {
   if (Argc < 2 ||
       (Argc > 3 &&
        !(Argc == 5 && std::strcmp(Argv[2], "--dxil-root-stride") == 0)))
     return 1;
+  if (Argc == 2 && !testUAVClearPacking()) {
+    std::fprintf(stderr, "UAV clear packing or output guard failure\n");
+    return 1;
+  }
   FILE *Input = nullptr;
   if (fopen_s(&Input, Argv[1], "rb") || !Input) {
     std::fprintf(stderr, "Cannot open shader fixture\n");

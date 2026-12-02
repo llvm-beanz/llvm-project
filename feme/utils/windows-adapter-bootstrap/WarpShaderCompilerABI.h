@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 21;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 22;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -235,6 +235,12 @@ struct FeMeWarpDispatchDesc {
 
 extern "C" {
 FEME_WARP_COMPILER_API const char *FeMeWarpCompilerRevision();
+/// Pack one admitted typed UAV texel into 16 caller-owned bytes.
+/// Uint clears copy low channel bits; float clears convert FLOAT/*NORM views.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpPackUAVClear(std::uint32_t Format, std::uint32_t FloatValues,
+                     const void *Values, std::uint8_t *Texel,
+                     std::uint32_t *TexelSize);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpCompileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
                        void **Compiled, FeMeWarpCompiledShaderInfo *Info);

@@ -2298,7 +2298,8 @@ struct UAVClear {
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
   UINT64 BufferOffset = 0;
   UINT64 BufferSize = 0;
-  UINT32 Value = 0;
+  std::array<std::uint8_t, 16> Value{};
+  UINT ElementSize = sizeof(UINT32);
   FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
 };
 
@@ -3645,6 +3646,7 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
     Copy->Clear->BufferOffset = Clear.BufferOffset;
     Copy->Clear->BufferSize = Clear.BufferSize;
     Copy->Clear->Value = Clear.Value;
+    Copy->Clear->ElementSize = Clear.ElementSize;
     if (Clear.Rects.size())
       std::copy_n(Clear.Rects.data(), Clear.Rects.size(),
                   Copy->Clear->Rects.data());
@@ -4088,6 +4090,8 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
   }
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
   UINT64 BufferOffset = 0, BufferSize = 0;
+  std::array<std::uint8_t, 16> Value{};
+  UINT ElementSize = sizeof(UINT32);
   HRESULT Result = S_OK;
   {
     DescriptorAccess Access;
@@ -4101,15 +4105,28 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
       if ((Dimension != D3D12DDI_RD_TEXTURE1D &&
            Dimension != D3D12DDI_RD_TEXTURE2D &&
            Dimension != D3D12DDI_RD_TEXTURE3D) ||
-          Slot->UAVImageView.Format != Format)
+          !typedBufferUAVSupported(Slot->UAVImageView.Format))
         Result = E_NOTIMPL;
-      else
+      else {
         View = Slot->UAVImageView;
-    } else if (Format == DXGI_FORMAT_R32_UINT && !Slot->Stride &&
-               Slot->Format == DXGI_FORMAT_UNKNOWN) {
+        Result =
+            FeMeWarpPackUAVClear(View.Format, Format == DXGI_FORMAT_R32_FLOAT,
+                                 Values, Value.data(), &ElementSize);
+      }
+    } else if (!Slot->Stride && (Slot->Format == DXGI_FORMAT_UNKNOWN ||
+                                 typedBufferUAVSupported(Slot->Format))) {
       View.hDrvResource = Slot->Resource;
       BufferOffset = Slot->ByteOffset;
       BufferSize = Slot->ByteSize;
+      if (Slot->Format == DXGI_FORMAT_UNKNOWN) {
+        if (Format != DXGI_FORMAT_R32_UINT)
+          Result = E_NOTIMPL;
+        else
+          std::memcpy(Value.data(), Values, sizeof(UINT32));
+      } else
+        Result =
+            FeMeWarpPackUAVClear(Slot->Format, Format == DXGI_FORMAT_R32_FLOAT,
+                                 Values, Value.data(), &ElementSize);
     } else
       Result = E_NOTIMPL;
   }
@@ -4133,7 +4150,8 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
   Command->Clear->View = View;
   Command->Clear->BufferOffset = BufferOffset;
   Command->Clear->BufferSize = BufferSize;
-  std::memcpy(&Command->Clear->Value, Values, sizeof(UINT32));
+  Command->Clear->Value = Value;
+  Command->Clear->ElementSize = ElementSize;
   if (Count)
     std::copy_n(Rects, Count, Command->Clear->Rects.data());
   State->append(Command.release());
@@ -4630,12 +4648,11 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
                                   D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
     if (FAILED(Result))
       return Result;
-    UINT64 Width = Clear.BufferSize / sizeof(Clear.Value);
+    UINT64 Width = Clear.BufferSize / Clear.ElementSize;
     auto Fill = [&](UINT64 Left, UINT64 Right) {
       for (UINT64 I = Left; I < Right; ++I)
-        std::memcpy(static_cast<unsigned char *>(Data) +
-                        I * sizeof(Clear.Value),
-                    &Clear.Value, sizeof(Clear.Value));
+        std::memcpy(static_cast<unsigned char *>(Data) + I * Clear.ElementSize,
+                    Clear.Value.data(), Clear.ElementSize);
     };
     if (!Clear.Rects.size()) {
       Fill(0, Width);
@@ -4663,7 +4680,7 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
   UINT64 Offset = Layout.Offset + FirstSlice * Layout.SlicePitch;
   UINT64 Size = (Slices - 1) * Layout.SlicePitch +
                 (Image.Height - 1) * Layout.RowPitch +
-                UINT64(Image.Width) * sizeof(Clear.Value);
+                UINT64(Image.Width) * Clear.ElementSize;
   void *Data = nullptr;
   Result = Access.resourceRange(Clear.View.hDrvResource, Offset, Size, Data,
                                 true, D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -4680,8 +4697,8 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
         auto *Row = static_cast<unsigned char *>(Data) +
                     Layer * Layout.SlicePitch + Y * Layout.RowPitch;
         for (LONG X = Left; X < Right; ++X)
-          std::memcpy(Row + X * sizeof(Clear.Value), &Clear.Value,
-                      sizeof(Clear.Value));
+          std::memcpy(Row + X * Clear.ElementSize, Clear.Value.data(),
+                      Clear.ElementSize);
       }
   };
   if (Clear.Rects.size())

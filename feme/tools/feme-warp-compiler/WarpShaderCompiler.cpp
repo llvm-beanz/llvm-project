@@ -14,6 +14,7 @@
 #include "feme/Core/Module.h"
 #include "feme/Dialect/DXSA/IR/DXSA.h"
 #include "feme/Direct3D/ComputePlan.h"
+#include "feme/Graphics/ImageFixture.h"
 #include "feme/Graphics/Pipeline.h"
 #include "feme/Image/BCSamplingBridge.h"
 #include "feme/Image/BlockGeometry.h"
@@ -39,6 +40,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -779,6 +781,72 @@ const char *FeMeWarpCompilerRevision() {
   llvm::errs() << "FeMe WARP compiler: build revision unavailable\n";
   return nullptr;
 #endif
+}
+
+std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
+                                  std::uint32_t FloatValues, const void *Values,
+                                  std::uint8_t *Texel,
+                                  std::uint32_t *TexelSize) {
+  if (TexelSize)
+    *TexelSize = 0;
+  auto Typed = typedBufferFormat(Format);
+  std::uint32_t Size = typedBufferElementSize(Typed);
+  if (!Values || !Texel || !TexelSize || FloatValues > 1 || !Size ||
+      (FloatValues && feme::cpu::isIntegerResourceFormat(Typed))) {
+    llvm::errs() << "FeMe WARP UAV clear: invalid arguments or typed format\n";
+    return InvalidArgument;
+  }
+  std::array<std::uint8_t, 16> Packed{};
+  if (FloatValues) {
+    std::array<float, 4> Input;
+    std::memcpy(Input.data(), Values, sizeof(Input));
+    std::array<double, 4> Color;
+    const bool Normalized = Typed == feme::cpu::ResourceFormat::R8_UNORM ||
+                            Typed == feme::cpu::ResourceFormat::R8G8B8A8_UNORM;
+    for (std::uint32_t I = 0; I < Color.size(); ++I)
+      Color[I] = Normalized && std::isnan(Input[I]) ? 0.0 : Input[I];
+    if (auto Error = feme::graphics::packClearColor(
+            Typed, Color, llvm::MutableArrayRef(Packed).take_front(Size))) {
+      llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                  "FeMe WARP UAV clear: ");
+      return InvalidArgument;
+    }
+  } else {
+    std::uint32_t ChannelBytes = 4;
+    switch (Typed) {
+    case feme::cpu::ResourceFormat::R8_UNORM:
+    case feme::cpu::ResourceFormat::R8_UINT:
+    case feme::cpu::ResourceFormat::R8_SINT:
+    case feme::cpu::ResourceFormat::R8G8_UINT:
+    case feme::cpu::ResourceFormat::R8G8_SINT:
+    case feme::cpu::ResourceFormat::R8G8B8A8_UNORM:
+    case feme::cpu::ResourceFormat::R8G8B8A8_UINT:
+    case feme::cpu::ResourceFormat::R8G8B8A8_SINT:
+      ChannelBytes = 1;
+      break;
+    case feme::cpu::ResourceFormat::R16_FLOAT:
+    case feme::cpu::ResourceFormat::R16_UINT:
+    case feme::cpu::ResourceFormat::R16_SINT:
+    case feme::cpu::ResourceFormat::R16G16_UINT:
+    case feme::cpu::ResourceFormat::R16G16_SINT:
+    case feme::cpu::ResourceFormat::R16G16_FLOAT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_FLOAT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_UINT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_SINT:
+      ChannelBytes = 2;
+      break;
+    default:
+      break;
+    }
+    for (std::uint32_t I = 0; I < Size / ChannelBytes; ++I)
+      std::memcpy(Packed.data() + I * ChannelBytes,
+                  static_cast<const std::uint8_t *>(Values) +
+                      I * sizeof(std::uint32_t),
+                  ChannelBytes);
+  }
+  std::copy(Packed.begin(), Packed.end(), Texel);
+  *TexelSize = Size;
+  return 0;
 }
 
 std::int32_t FeMeWarpCompileRawDXBC(const std::uint32_t *Tokens,

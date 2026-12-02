@@ -382,11 +382,14 @@ the original KMD mapping and row pitch; exporter/handle release, guarded
 readback and replay pass. Native controls reject malformed imported pitches
 before locking. Other shared texture layouts and cross-process/UMD coverage
 remain open.
-R32_FLOAT/R32_UINT UAV clears additionally cover 1D, 1D-array, scalar 2D
-and 3D views on direct/compute queues. Owned/reference tests check selected
-mips, bounded W slices, rectangle overlays, predication, released CPU
-descriptors, replay and transfer guards. Other clear formats remain open.
-The generated v177 inventory
+UAV clears cover all 26 admitted typed formats for UINT bit-pattern clears
+and all eight admitted FLOAT/UNORM formats for FLOAT conversion clears,
+across typed buffers and 1D/1D-array/2D/2D-array/3D views on direct/compute
+queues. All 868 selected owned/reference clear and raw-vector controls pass,
+checking selected mips, bounded W slices, rectangle overlays, predication,
+released CPU descriptors, replay and transfer guards. Structured clears remain
+open.
+The generated v178 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -932,10 +935,13 @@ stream-output draws. Typed slot validation, partial cross-queue resolves,
 guard bytes, replay and held lifetime are covered. Emitting and counting
 stream-output primitives remains W3 graphics work.
 
-Direct and compute lists support full and rectangular `R32_FLOAT` and
-`R32_UINT` 2D/2D-array UAV clears. Both routes verify the selected mip and layer,
-predication, CPU descriptor snapshot lifetime, and guarded readback. Other
-image clear formats and dimensions remain open. Direct and compute lists
+Direct and compute lists support full and rectangular typed UAV clears across
+all 26 admitted formats, including typed buffers and all admitted texture
+dimensions. UINT clears copy the low channel bits without numeric conversion;
+FLOAT clears convert the eight admitted FLOAT/UNORM formats. Both routes verify
+selected mips, layers or W slices, predication, CPU descriptor snapshot
+lifetime, replay and guarded readback. Structured clears remain open.
+Direct and compute lists
 also clear whole raw UAV views or view-relative DWORD rectangles with the
 first uint DWORD. Both routes verify an aligned nonzero-offset overlay,
 disjoint and overlapping rectangles, and unchanged bytes outside them.

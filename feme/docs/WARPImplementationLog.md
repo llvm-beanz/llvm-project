@@ -730,6 +730,29 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Typed UAV clears across admitted formats
+
+Profile v178 extends UINT UAV clears to all 26 admitted typed formats and
+FLOAT clears to the eight admitted FLOAT/UNORM formats, on typed buffers and
+1D/1D-array/2D/2D-array/3D views. UINT clears retain the low bits of each
+channel, including integer and floating-point views, without numeric
+conversion or integer saturation. FLOAT packing reuses the shared graphics
+clear conversion; normalized NaNs become zero before conversion.
+
+Bridge22 adds a checked POD texel-packing export without changing artifact20.
+Native packing controls independently check narrow signed bits, UNORM
+clamping/rounding, FP16 representation and rejected inputs. Command-list
+snapshots retain both the packed value and its element width; omitting the
+latter initially made replay use the scalar DWORD width and was caught by
+the public matrix.
+
+All 816 new owned/reference format/API/dimension controls pass. Together with
+the prior image/raw clear and raw-vector controls, the selection passes
+868/868. The native compute/DDI fixture also passes. Oracles use independent
+FP16 and UNORM byte patterns, nontrivial per-channel UINT bits, nonzero views,
+rectangle overlays, predication, CPU-descriptor release, replay and complete
+readback guards. Structured clears and the remaining W2 gates stay open.
+
 #### Profile v177 regression validation
 
 The final owned/reference selection passes 73/73 public tests: shared

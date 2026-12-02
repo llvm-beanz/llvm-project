@@ -38,6 +38,43 @@
 using Microsoft::WRL::ComPtr;
 
 namespace {
+struct TypedFormatInfo {
+  const wchar_t *Name;
+  DXGI_FORMAT Format;
+  UINT ComponentBytes;
+  UINT Components;
+  bool Floating;
+  bool Normalized = false;
+};
+
+constexpr TypedFormatInfo TypedImageFormats[] = {
+    {L"uint8", DXGI_FORMAT_R8_UINT, 1, 1, false},
+    {L"sint8", DXGI_FORMAT_R8_SINT, 1, 1, false},
+    {L"uint16", DXGI_FORMAT_R16_UINT, 2, 1, false},
+    {L"sint16", DXGI_FORMAT_R16_SINT, 2, 1, false},
+    {L"uint8x4", DXGI_FORMAT_R8G8B8A8_UINT, 1, 4, false},
+    {L"sint8x4", DXGI_FORMAT_R8G8B8A8_SINT, 1, 4, false},
+    {L"uint16x4", DXGI_FORMAT_R16G16B16A16_UINT, 2, 4, false},
+    {L"sint16x4", DXGI_FORMAT_R16G16B16A16_SINT, 2, 4, false},
+    {L"uint8x2", DXGI_FORMAT_R8G8_UINT, 1, 2, false},
+    {L"sint8x2", DXGI_FORMAT_R8G8_SINT, 1, 2, false},
+    {L"uint16x2", DXGI_FORMAT_R16G16_UINT, 2, 2, false},
+    {L"sint16x2", DXGI_FORMAT_R16G16_SINT, 2, 2, false},
+    {L"uint32", DXGI_FORMAT_R32_UINT, 4, 1, false},
+    {L"sint32", DXGI_FORMAT_R32_SINT, 4, 1, false},
+    {L"uint32x2", DXGI_FORMAT_R32G32_UINT, 4, 2, false},
+    {L"uint32x4", DXGI_FORMAT_R32G32B32A32_UINT, 4, 4, false},
+    {L"sint32x2", DXGI_FORMAT_R32G32_SINT, 4, 2, false},
+    {L"sint32x4", DXGI_FORMAT_R32G32B32A32_SINT, 4, 4, false},
+    {L"float32", DXGI_FORMAT_R32_FLOAT, 4, 1, true},
+    {L"float32x2", DXGI_FORMAT_R32G32_FLOAT, 4, 2, true},
+    {L"float32x4", DXGI_FORMAT_R32G32B32A32_FLOAT, 4, 4, true},
+    {L"float16", DXGI_FORMAT_R16_FLOAT, 2, 1, true},
+    {L"float16x2", DXGI_FORMAT_R16G16_FLOAT, 2, 2, true},
+    {L"float16x4", DXGI_FORMAT_R16G16B16A16_FLOAT, 2, 4, true},
+    {L"unorm8", DXGI_FORMAT_R8_UNORM, 1, 1, true, true},
+    {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM, 1, 4, true, true}};
+
 HRESULT report(const char *Name, HRESULT Result) {
   std::printf("%s: 0x%08lx\n", Name, static_cast<unsigned long>(Result));
   std::fflush(stdout);
@@ -100,6 +137,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCompileDXILProgram",
     "FeMeWarpCompileRawDXBC",
     "FeMeWarpCompilerRevision",
+    "FeMeWarpPackUAVClear",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
@@ -4318,9 +4356,13 @@ bool isArrayUAVPromise(RootPromiseViewKind Kind) {
 enum class RawClearCheck { Whole, Rectangles, VectorLoads };
 
 HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
-                         RawClearCheck Check, D3D12_UAV_DIMENSION Dimension) {
+                         RawClearCheck Check, D3D12_UAV_DIMENSION Dimension,
+                         const TypedFormatInfo *Type, bool Uint) {
   const bool Raw = Format == DXGI_FORMAT_R32_TYPELESS;
-  const bool Uint = Format != DXGI_FORMAT_R32_FLOAT;
+  const bool BufferView = Raw || Dimension == D3D12_UAV_DIMENSION_BUFFER;
+  const UINT ComponentBytes = Type ? Type->ComponentBytes : sizeof(UINT32);
+  const UINT Components = Type ? Type->Components : 1;
+  const UINT TexelBytes = ComponentBytes * Components;
   const bool RawRects = Check == RawClearCheck::Rectangles;
   const bool RawLoads = Check == RawClearCheck::VectorLoads;
   const bool OneD = Dimension == D3D12_UAV_DIMENSION_TEXTURE1D ||
@@ -4350,9 +4392,9 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
   Buffer.SampleDesc.Count = 1;
   Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-  if (Raw) {
+  if (BufferView) {
     TargetDesc = Buffer;
-    TargetDesc.Width = Words * sizeof(UINT32);
+    TargetDesc.Width = Words * TexelBytes;
     TargetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
   }
   HRESULT Result = Device->CreateCommittedResource(
@@ -4402,10 +4444,11 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   View.Format = Format;
   View.ViewDimension = Raw ? D3D12_UAV_DIMENSION_BUFFER : Dimension;
   for (UINT I = 0; I < 2; ++I) {
-    if (Raw) {
+    if (BufferView) {
       View.Buffer.FirstElement = I ? OverlayFirst : 0;
       View.Buffer.NumElements = I ? OverlayWords : Words;
-      View.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+      View.Buffer.Flags =
+          Raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
     } else if (Volume) {
       View.Texture3D.MipSlice = 1;
       View.Texture3D.FirstWSlice = I;
@@ -4487,9 +4530,29 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   List->ResourceBarrier(1, &Barrier);
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
   Barrier.UAV.pResource = Target.Get();
-  const FLOAT FloatValues[][4] = {{0.25f, 0.125f, 0.5f, 1.0f},
-                                  {0.75f, 1.0f, 0.0f, 0.0f}};
-  const UINT UintValues[][4] = {{0xf1234567, 0, 0, 0}, {0x89abcdef, 1, 2, 3}};
+  const FLOAT FloatValues[][4] = {{-0.5f, 0.25f, 1.5f, 0.5f},
+                                  {1.5f, -0.25f, 0.0f, 1.0f}};
+  const UINT UintValues[][4] = {
+      {0xf1234567, 0x7654abcd, 0x2345fedc, 0x89abcdef},
+      {0x89abcdef, 0xfedcba98, 0x87654321, 0x456789ab}};
+  auto Encode = [&](unsigned char *Destination, bool Overlay) {
+    constexpr UINT16 HalfValues[][4] = {{0xb800, 0x3400, 0x3e00, 0x3800},
+                                        {0x3e00, 0xb400, 0, 0x3c00}};
+    constexpr unsigned char NormalizedValues[][4] = {{0, 64, 255, 128},
+                                                     {255, 0, 0, 255}};
+    for (UINT C = 0; C < Components; ++C) {
+      const void *Value;
+      if (Uint)
+        Value = &UintValues[Overlay][C];
+      else if (Type && Type->Normalized)
+        Value = &NormalizedValues[Overlay][C];
+      else if (ComponentBytes == 2)
+        Value = &HalfValues[Overlay][C];
+      else
+        Value = &FloatValues[Overlay][C];
+      std::memcpy(Destination + C * ComponentBytes, Value, ComponentBytes);
+    }
+  };
   auto Clear = [&](UINT Slot, bool Overlay, UINT Count,
                    const D3D12_RECT *Rects) {
     D3D12_GPU_DESCRIPTOR_HANDLE GPUView{GPUStart.ptr + Slot * Step};
@@ -4505,7 +4568,7 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   List->ResourceBarrier(1, &Barrier);
   D3D12_RECT Rects[] = {{1, 0, 3, 2}, {2, 1, 4, 3}};
   D3D12_RECT BufferRects[] = {{1, 0, 4, 1}, {3, 0, 6, 1}, {9, 0, 11, 1}};
-  if (RawRects)
+  if (RawRects || (BufferView && !Raw))
     Clear(1, true, std::size(BufferRects), BufferRects);
   else
     Clear(1, true, Raw ? 0 : std::size(Rects), Raw ? nullptr : Rects);
@@ -4528,24 +4591,23 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   List->ResourceBarrier(1, &Barrier);
   std::array<unsigned char, Bytes> Expected;
   Expected.fill(0xcd);
-  if (Raw) {
+  if (BufferView) {
     List->CopyBufferRegion(Readback.Get(), 512, Target.Get(), 0,
-                           Words * sizeof(UINT32));
+                           Words * TexelBytes);
     for (UINT I = 0; I < Words; ++I) {
       bool InOverlay = I >= OverlayFirst && I < OverlayFirst + OverlayWords;
-      if (InOverlay && RawRects) {
+      if (InOverlay && (RawRects || !Raw)) {
         UINT X = I - OverlayFirst;
         InOverlay = (X >= 1 && X < 6) || (X >= 9 && X < 11);
       }
-      std::memcpy(Expected.data() + 512 + I * sizeof(UINT32),
-                  UintValues[InOverlay], sizeof(UINT32));
+      Encode(Expected.data() + 512 + I * TexelBytes, InOverlay);
     }
     if (RawLoads) {
       UINT32 Loads[8] = {UintValues[1][0], UintValues[1][0]};
       std::memcpy(Expected.data() + 512, Loads, sizeof(Loads));
     }
   }
-  for (UINT I = 0; !Raw && I < (Array ? 2u : 1u); ++I) {
+  for (UINT I = 0; !BufferView && I < (Array ? 2u : 1u); ++I) {
     D3D12_TEXTURE_COPY_LOCATION Source{};
     Source.pResource = Target.Get();
     Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -4569,11 +4631,8 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
           auto Offset = Dest.PlacedFootprint.Offset +
                         Z * 4 * Dest.PlacedFootprint.Footprint.RowPitch +
                         Y * Dest.PlacedFootprint.Footprint.RowPitch +
-                        X * sizeof(UINT32);
-          const void *Value =
-              Uint ? static_cast<const void *>(UintValues[InOverlay])
-                   : static_cast<const void *>(FloatValues[InOverlay]);
-          std::memcpy(Expected.data() + Offset, Value, sizeof(UINT32));
+                        X * TexelBytes;
+          Encode(Expected.data() + Offset, InOverlay);
         }
   }
   Result = List->Close();
@@ -10139,36 +10198,7 @@ int wmain(int Argc, wchar_t **Argv) {
   if (ComparisonSamplerViews)
     NarrowFormat = DXGI_FORMAT_R32_FLOAT;
   if (NarrowTextureUAVViews || NarrowSamplerViews || TextureLoadViews) {
-    const struct {
-      const wchar_t *Name;
-      DXGI_FORMAT Format;
-    } Formats[] = {{L"uint8", DXGI_FORMAT_R8_UINT},
-                   {L"sint8", DXGI_FORMAT_R8_SINT},
-                   {L"uint16", DXGI_FORMAT_R16_UINT},
-                   {L"sint16", DXGI_FORMAT_R16_SINT},
-                   {L"uint8x4", DXGI_FORMAT_R8G8B8A8_UINT},
-                   {L"sint8x4", DXGI_FORMAT_R8G8B8A8_SINT},
-                   {L"uint16x4", DXGI_FORMAT_R16G16B16A16_UINT},
-                   {L"sint16x4", DXGI_FORMAT_R16G16B16A16_SINT},
-                   {L"uint8x2", DXGI_FORMAT_R8G8_UINT},
-                   {L"sint8x2", DXGI_FORMAT_R8G8_SINT},
-                   {L"uint16x2", DXGI_FORMAT_R16G16_UINT},
-                   {L"sint16x2", DXGI_FORMAT_R16G16_SINT},
-                   {L"uint32", DXGI_FORMAT_R32_UINT},
-                   {L"sint32", DXGI_FORMAT_R32_SINT},
-                   {L"uint32x2", DXGI_FORMAT_R32G32_UINT},
-                   {L"uint32x4", DXGI_FORMAT_R32G32B32A32_UINT},
-                   {L"sint32x2", DXGI_FORMAT_R32G32_SINT},
-                   {L"sint32x4", DXGI_FORMAT_R32G32B32A32_SINT},
-                   {L"float32", DXGI_FORMAT_R32_FLOAT},
-                   {L"float32x2", DXGI_FORMAT_R32G32_FLOAT},
-                   {L"float32x4", DXGI_FORMAT_R32G32B32A32_FLOAT},
-                   {L"float16", DXGI_FORMAT_R16_FLOAT},
-                   {L"float16x2", DXGI_FORMAT_R16G16_FLOAT},
-                   {L"float16x4", DXGI_FORMAT_R16G16B16A16_FLOAT},
-                   {L"unorm8", DXGI_FORMAT_R8_UNORM},
-                   {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM}};
-    for (const auto &Format : Formats)
+    for (const auto &Format : TypedImageFormats)
       if (!std::wcscmp(Argv[3], Format.Name))
         NarrowFormat = Format.Format;
     if ((NarrowSamplerViews || TextureLoadViews) &&
@@ -10710,6 +10740,28 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ComputeRootValidation =
       StaticSamplerMismatch || ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
+  bool ReferenceTypedUAVClear =
+      Argc == 6 && std::wcscmp(Argv[1], L"--reference-typed-uav-clear") == 0;
+  bool TypedUAVClear =
+      ReferenceTypedUAVClear ||
+      (Argc == 6 && std::wcscmp(Argv[1], L"--typed-uav-clear") == 0);
+  const TypedFormatInfo *ClearType = nullptr;
+  if (TypedUAVClear)
+    for (const auto &Type : TypedImageFormats)
+      if (std::wcscmp(Argv[4], Type.Name) == 0)
+        ClearType = &Type;
+  TypedUAVClear =
+      TypedUAVClear && ClearType &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0) &&
+      (std::wcscmp(Argv[3], L"uint") == 0 ||
+       (std::wcscmp(Argv[3], L"float") == 0 && ClearType->Floating)) &&
+      (std::wcscmp(Argv[5], L"1d") == 0 ||
+       std::wcscmp(Argv[5], L"1d-array") == 0 ||
+       std::wcscmp(Argv[5], L"2d") == 0 ||
+       std::wcscmp(Argv[5], L"2d-array") == 0 ||
+       std::wcscmp(Argv[5], L"3d") == 0 ||
+       std::wcscmp(Argv[5], L"buffer") == 0);
   bool ReferenceUAVClear = (Argc == 4 || Argc == 5) &&
                            std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
   bool UAVClear =
@@ -10728,6 +10780,8 @@ int wmain(int Argc, wchar_t **Argv) {
                       std::wcscmp(Argv[4], L"1d-array") == 0 ||
                       std::wcscmp(Argv[4], L"2d") == 0 ||
                       std::wcscmp(Argv[4], L"3d") == 0)));
+  UAVClear |= TypedUAVClear;
+  ReferenceUAVClear |= ReferenceTypedUAVClear && TypedUAVClear;
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
@@ -10795,6 +10849,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]uav-clear "
         "{direct,compute} {float,uint,raw,raw-rect,raw-load} "
         "[1d,1d-array,2d,3d]|"
+        "--[reference-]typed-uav-clear {direct,compute} {float,uint} "
+        "format {buffer,1d,1d-array,2d,2d-array,3d}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -11041,24 +11097,29 @@ int wmain(int Argc, wchar_t **Argv) {
                                          : RawClearCheck::Whole;
     bool Raw =
         Check != RawClearCheck::Whole || std::wcscmp(Argv[3], L"raw") == 0;
-    DXGI_FORMAT Format = Raw ? DXGI_FORMAT_R32_TYPELESS
+    DXGI_FORMAT Format = TypedUAVClear ? ClearType->Format
+                         : Raw         ? DXGI_FORMAT_R32_TYPELESS
                          : std::wcscmp(Argv[3], L"uint") == 0
                              ? DXGI_FORMAT_R32_UINT
                              : DXGI_FORMAT_R32_FLOAT;
     D3D12_UAV_DIMENSION Dimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-    if (Argc == 5) {
-      if (std::wcscmp(Argv[4], L"1d") == 0)
+    if (Argc == 5 || TypedUAVClear) {
+      const auto *Name = Argv[TypedUAVClear ? 5 : 4];
+      if (std::wcscmp(Name, L"1d") == 0)
         Dimension = D3D12_UAV_DIMENSION_TEXTURE1D;
-      else if (std::wcscmp(Argv[4], L"1d-array") == 0)
+      else if (std::wcscmp(Name, L"1d-array") == 0)
         Dimension = D3D12_UAV_DIMENSION_TEXTURE1DARRAY;
-      else if (std::wcscmp(Argv[4], L"2d") == 0)
+      else if (std::wcscmp(Name, L"2d") == 0)
         Dimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-      else
+      else if (std::wcscmp(Name, L"3d") == 0)
         Dimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+      else if (std::wcscmp(Name, L"buffer") == 0)
+        Dimension = D3D12_UAV_DIMENSION_BUFFER;
     }
-    Result =
-        exerciseUAVClear(Device.Get(), std::wcscmp(Argv[2], L"compute") == 0,
-                         Format, Check, Dimension);
+    Result = exerciseUAVClear(
+        Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, Check,
+        Dimension, TypedUAVClear ? ClearType : nullptr,
+        std::wcscmp(Argv[3], L"float") != 0);
   }
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(

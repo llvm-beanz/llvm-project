@@ -1967,7 +1967,12 @@ Seam/edge/filter and remaining sampling/format coverage stay open. See the
 implementation log and v110
 inventory.
 
-The current private compiler boundary is bridge 21/artifact ABI 20. Shader-info
+The current private compiler boundary is bridge 22/artifact ABI 20. Bridge22
+adds checked typed-UAV clear packing through a POD export: UINT clears preserve
+low channel bits without conversion; FLOAT clears reuse shared FLOAT/UNORM
+conversion. Native command snapshots retain packed bytes and element width
+for typed buffers and every admitted image dimension.
+Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report
 zero dimensions. Older bridge versions and truncated shader-info structures

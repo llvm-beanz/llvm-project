@@ -503,13 +503,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 177)
+  set(FEME_WARP_PROFILE_VERSION 178)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
   set(FEME_WARP_OCCLUSION_GATES "")
   set(FEME_WARP_STREAM_QUERY_GATES "")
   set(FEME_WARP_IMAGE_UAV_CLEAR_GATES "")
+  set(FEME_WARP_TYPED_UAV_CLEAR_GATES "")
+  set(WARP_TYPED_IMAGE_FORMATS uint8 sint8 uint16 sint16
+    uint8x4 sint8x4 uint16x4 sint16x4 uint8x2 sint8x2 uint16x2 sint16x2
+    uint32 sint32 uint32x2 sint32x2 uint32x4 sint32x4
+    float32 float32x2 float32x4 float16 float16x2 float16x4 unorm8 unorm8x4)
   set(FEME_WARP_RAW_UAV_CLEAR_GATES "")
   set(FEME_WARP_RAW_UAV_LOAD_GATES "")
   set(FEME_WARP_SRGB_SAMPLER_GATES "")
@@ -698,6 +703,24 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             COMMAND warp-compiler-harness "${clear_flag}" "${queue}"
               "${format}" "${dimension}")
           string(APPEND FEME_WARP_IMAGE_UAV_CLEAR_GATES "    \"${gate}\",\n")
+        endforeach()
+      endforeach()
+      foreach(format IN LISTS WARP_TYPED_IMAGE_FORMATS)
+        foreach(clear_type IN ITEMS uint float)
+          if(clear_type STREQUAL "float" AND NOT format MATCHES "^(float|unorm)")
+            continue()
+          endif()
+          foreach(dimension IN ITEMS buffer 1d 1d-array 2d 2d-array 3d)
+            set(gate "os-routed-warp-compiler-${ownership}-${queue}-${clear_type}-${format}-${dimension}-typed-uav-clear")
+            set(typed_clear_flag "--typed-uav-clear")
+            if(ownership STREQUAL "reference")
+              set(typed_clear_flag "--reference-typed-uav-clear")
+            endif()
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "${typed_clear_flag}" "${queue}"
+                "${clear_type}" "${format}" "${dimension}")
+            string(APPEND FEME_WARP_TYPED_UAV_CLEAR_GATES "    \"${gate}\",\n")
+          endforeach()
         endforeach()
       endforeach()
       set(gate "os-routed-warp-compiler-${ownership}-${queue}-raw-uav-clear")
@@ -1710,9 +1733,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}volume-texture-uav-views
         COMMAND warp-compiler-harness "--${mode}volume-texture-uav-views"
           "${WARP_DXIL_TEXTURE_UAV_VOLUME_FIXTURE}")
-      foreach(format IN ITEMS uint8 sint8 uint16 sint16 uint8x4 sint8x4 uint16x4 sint16x4
-          uint8x2 sint8x2 uint16x2 sint16x2 uint32 sint32 uint32x2 sint32x2 uint32x4 sint32x4
-          float32 float32x2 float32x4 float16 float16x2 float16x4 unorm8 unorm8x4)
+      foreach(format IN LISTS WARP_TYPED_IMAGE_FORMATS)
         set(fixture "${WARP_DXIL_TEXTURE_UAV_VIEW_FIXTURE}")
         if(format MATCHES "^sint")
           set(fixture "${WARP_DXIL_SIGNED_TEXTURE_UAV_VIEW_FIXTURE}")
