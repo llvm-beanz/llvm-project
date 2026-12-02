@@ -145769,3 +145769,85 @@ and no remote refs or PR metadata were changed.
 Future CTS work can continue on this rebased branch using the retained
 reproducers and open roadmap items. The remaining control-flow, barrier,
 feature/conformance and watchdog limitations are not closed by this rebase.
+
+# CTS late captured dispatch around a pure child
+
+The original graphicsfuzz.cov-fragcood-multiple-conditions-function-loop-
+global-counter failure now passes. Its captured first loop already
+linearized successfully, but freezing the uniform header exit reason makes
+the later .loopexit dispatch genuinely divergent. One arm contains a second,
+already-finalized pure loop, so the existing late diamond walk stopped at
+that child's boundary and SIMDize correctly rejected the remaining branch.
+This is not another constant exit-tag restoration problem; the per-lane
+dispatch decision is correct and needs actual masked reconvergence.
+
+Retain the LoopLinearizer instance until the late cleanup completes and
+reuse its existing child-skip and entry-mask-narrowing callbacks. Admission
+is restricted to a memory-free, speculatable leaf with surviving live and
+side-effect entry-mask PHIs, exactly one external entry, a unique exit and
+uniform physical branches. The late diamond must dominate the child header.
+Existing merge selects preserve the child's captured carry and a distinct
+bypass result. The finalized interior is never revisited. In-cycle cleanup
+keeps its previous flattener. Nested children, erased mask PHIs, memory,
+resource/image accesses, opaque calls and invocation-mask operations remain
+outside this extension.
+
+The native regression executes four pipelines at widths 4/8 and both
+dispatch orientations, checking 17,280 output/guard values over 120 bound/
+early-stop/child-bound settings. It covers enclosing masks, partial waves,
+mixed early/natural exits, zero/mixed child trips and accumulated captures.
+Bypass lanes would never terminate if mistakenly admitted as active to the
+child. The fixture explicitly enables the existing cooperative-execution
+module flag, and its execution guard bounds that regression. Without late
+recognition, both the actual captured shader and native input fail SIMDize
+at their dispatch. Without only entry narrowing, the native program reaches
+the guard's failure limit. An opaque-child variant stays rejected.
+Temporary counterfactual environment switches were removed before final
+production builds. No watchdog or feature advertisement was changed.
+
+The first full suite encountered an existing differential-harness seed 653
+two-group reference mismatch: normal results agreed across widths while
+three reference elements were zero. The unchanged isolated test and a
+same-binary full confirmation pass. The final implementation's additional
+single-entry/dominance guards then pass another complete suite. No test or
+reference oracle was weakened. Final cached, assertions-enabled, PCH-free
+builds of feme-opt/feme_vulkan and serial check-feme report 4,507 Pass and
+29 Unsupported. Vulkan selections did not overlap builds or unit tests.
+
+Final original 227 results are 202 Pass / 25 Fail. Broader 769 results are
+745 Pass / 22 Fail / 2 NotSupported; all 757 GraphicsFuzz cases are 735 Pass /
+22 Fail. Exact key-set and per-case comparisons against the preceding
+uniform-nested-exit baseline find only the global-counter case changing
+Fail to Pass, with no regressions. All 72 loop controls and eleven focused
+controls pass. Each launch verified FeMe CPU Vulkan Device in its test
+environment. All 1,126 final QPA headers verify vendor 0x10000 and FeMe CPU
+Vulkan Device: 252 original, 791 broader, 72 loop and eleven focused headers.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+include late-child-probe/report.txt with fresh shader IR,
+late-child-{original,broader,loop-controls,focused}-final/report.txt,
+late-child-comparison-verification.log, late-child-counterfactual.log,
+late-child-native-final.log, late-child-check-feme-final.log,
+late-child-check-feme-reference-transient.log and
+late-child-reference-isolated.log. Session artifacts retain the captured
+input, widened shader and counterfactual native inputs/objects.
+
+Compiler, native regression and design contract are committed as b47b5d353db9.
+Verified results and remaining-work documentation are committed as ff25005b5298.
+Unrelated worktree files and the adjacent CTS checkout's existing changes
+were preserved. Nothing was pushed.
+
+The original 232 accounting is 202 Pass, 25 Fail and the same five exclusions:
+four known large-compute runner timeouts and one intentional device-loss
+timeout. None were relaunched or claimed repaired. The 25 failures comprise
+21 GraphicsFuzz CFG/discard shapes, one genuine multiphase tessellation-control
+barrier, two mandatory-feature/conformance checks and one experimental
+fence-timeout failure. This is a targeted follow-up, not a new full CTS run
+or a claim that the entire supplied report is repaired.
+
+Next work remains the captured multiple-function and checked-child loops,
+late reconvergence around memory/resource or nested children, erased-entry
+mask lifetime and general body-value live-out support, invocation-mask/
+discard shapes, genuine multiphase tessellation scheduling, missing
+mandatory features and external certification, and a tested watchdog/
+device-loss policy. The broader roadmap milestones remain open.
