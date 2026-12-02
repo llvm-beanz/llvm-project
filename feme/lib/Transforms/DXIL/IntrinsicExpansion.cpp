@@ -111,6 +111,24 @@ Value *expandCall(IRBuilder<> &Builder, CallInst &CI, Intrinsic::ID ID) {
         Builder.CreateMul(CI.getArgOperand(0), CI.getArgOperand(1));
     return Builder.CreateAdd(Product, CI.getArgOperand(2));
   }
+  case Intrinsic::dx_imul:
+  case Intrinsic::dx_umul: {
+    Value *A = CI.getArgOperand(0);
+    Value *B = CI.getArgOperand(1);
+    Type *WordTy = A->getType();
+    if (!WordTy->isIntegerTy(32))
+      return nullptr;
+    Type *WideTy = Builder.getInt64Ty();
+    bool Signed = ID == Intrinsic::dx_imul;
+    Value *WideA = Builder.CreateIntCast(A, WideTy, Signed);
+    Value *WideB = Builder.CreateIntCast(B, WideTy, Signed);
+    Value *Product = Builder.CreateMul(WideA, WideB);
+    Value *Hi = Builder.CreateTrunc(Builder.CreateLShr(Product, 32), WordTy);
+    Value *Lo = Builder.CreateTrunc(Product, WordTy);
+    // DXIL orders the high half first.
+    Value *Result = Builder.CreateInsertValue(PoisonValue::get(Ty), Hi, 0);
+    return Builder.CreateInsertValue(Result, Lo, 1);
+  }
   case Intrinsic::dx_dot2:
     return expandDot(Builder, CI, 2);
   case Intrinsic::dx_dot3:

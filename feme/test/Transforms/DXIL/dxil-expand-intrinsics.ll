@@ -38,6 +38,36 @@ define i32 @imad_i32(i32 %a, i32 %b, i32 %c) {
   ret i32 %1
 }
 
+; CHECK-LABEL: define { i32, i32 } @imul_i32(
+define { i32, i32 } @imul_i32(i32 %a, i32 %b) {
+  ; CHECK: [[A:%.*]] = sext i32 %a to i64
+  ; CHECK: [[B:%.*]] = sext i32 %b to i64
+  ; CHECK: [[P:%.*]] = mul i64 [[A]], [[B]]
+  ; CHECK: [[SHIFT:%.*]] = lshr i64 [[P]], 32
+  ; CHECK: [[HI:%.*]] = trunc i64 [[SHIFT]] to i32
+  ; CHECK: [[LO:%.*]] = trunc i64 [[P]] to i32
+  ; CHECK: [[PAIR:%.*]] = insertvalue { i32, i32 } poison, i32 [[HI]], 0
+  ; CHECK: [[RESULT:%.*]] = insertvalue { i32, i32 } [[PAIR]], i32 [[LO]], 1
+  ; CHECK: ret { i32, i32 } [[RESULT]]
+  %r = call { i32, i32 } @llvm.dx.imul.i32(i32 %a, i32 %b)
+  ret { i32, i32 } %r
+}
+
+; The same bit pattern produces distinct signed and unsigned high halves.
+; CHECK-LABEL: define { i32, i32 } @signed_product()
+define { i32, i32 } @signed_product() {
+  ; CHECK: ret { i32, i32 } { i32 -1, i32 -2 }
+  %r = call { i32, i32 } @llvm.dx.imul.i32(i32 -1, i32 2)
+  ret { i32, i32 } %r
+}
+
+; CHECK-LABEL: define { i32, i32 } @unsigned_product()
+define { i32, i32 } @unsigned_product() {
+  ; CHECK: ret { i32, i32 } { i32 1, i32 -2 }
+  %r = call { i32, i32 } @llvm.dx.umul.i32(i32 -1, i32 2)
+  ret { i32, i32 } %r
+}
+
 ; CHECK-LABEL: define float @dot3_f32(
 define float @dot3_f32(float %a0, float %a1, float %a2, float %b0, float %b1, float %b2) {
   ; CHECK: [[M:%.*]] = fmul float %a0, %b0
@@ -85,6 +115,8 @@ declare float @llvm.dx.frac.f32(float)
 declare float @llvm.dx.saturate.f32(float)
 declare float @llvm.dx.rsqrt.f32(float)
 declare i32 @llvm.dx.imad.i32(i32, i32, i32)
+declare { i32, i32 } @llvm.dx.imul.i32(i32, i32)
+declare { i32, i32 } @llvm.dx.umul.i32(i32, i32)
 declare float @llvm.dx.dot3.f32(float, float, float, float, float, float)
 declare half @llvm.dx.fdot.v3f16(<3 x half>, <3 x half>)
 declare i1 @llvm.dx.isinf.f32(float)

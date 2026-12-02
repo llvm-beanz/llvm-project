@@ -1518,6 +1518,17 @@ with finite CBV, SRV, UAV, image and sampler tables. Both routes verify
 nonuniform accesses, descriptor changes after recording, heap rebinding,
 replays, held execution and byte guards.
 
+#### Two-result DXIL integer multiply
+
+Inventory v166 passes the independent finite mixed-SRV table controls on
+both native WARP routes: 5,973 SM5.1 assertions and 5,974 DXIL assertions.
+The shaders use nonuniform StructuredBuffer and Texture2D loads with
+aliased physical descriptors. Inbox conversion of the SM5.1 variant emits
+two signed two-result multiplies. Expanding signed and unsigned 32-bit
+multiply to a plain 64-bit product before CPU widening preserves the DXIL
+high/low order and avoids an unsupported divergent call. IR tests check
+the dynamic operation and the different signed and unsigned high words.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

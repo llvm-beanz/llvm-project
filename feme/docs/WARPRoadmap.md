@@ -890,6 +890,9 @@ starts in one compatible range; recording bounds its extent by the range
 and heap. Both routes pass the independent SM5.1 and DXIL sampler-table
 tests and the packaged Root Signature 1.0/1.1 all-class tests. This does not
 relax coverage of finite declarations or close static-sampler mode validation.
+Both routes also pass mixed structured-buffer and image SRV tables in
+SM5.1 and DXIL. The SM5.1 route requires lowering the two-result integer
+multiplies emitted by inbox conversion before widening divergent code.
 
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and

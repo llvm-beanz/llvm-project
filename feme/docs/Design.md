@@ -2327,6 +2327,7 @@ see "Signature reflection" in feme/docs/FeMeGraphicsDesign.md and
 `OpRaisingPass` deliberately raises each `dx.op.*` call to whichever
 intrinsic `DXILOpLowering` lowered it *from*, which for a handful of
 HLSL-specific operations (`frac`, `saturate`, `rsqrt`, integer multiply-add,
+two-result 32-bit integer multiply,
 the dot products, `isinf`/`isnan`) is a `llvm.dx.*` intrinsic only LLVM's
 DirectX backend knows how to select. That is exactly right when re-emitting
 DXIL, and exactly wrong for every other target, which fails instruction
@@ -2335,7 +2336,9 @@ selection on them.
 `feme::dxil::IntrinsicExpansionPass`
 (`feme/include/feme/Transforms/DXIL/IntrinsicExpansion.h`,
 `feme/lib/Transforms/DXIL/IntrinsicExpansion.cpp`) expands those into plain
-LLVM IR (`frac(x)` -> `x - floor(x)`, and so on). LLVM's own
+LLVM IR (`frac(x)` -> `x - floor(x)`, and so on). For `IMul` and `UMul`,
+the widened product yields the high word first and the low word second,
+preserving signed versus unsigned extension. LLVM's own
 `DXILIntrinsicExpansion` does the same job in the forward direction but is
 private to the DirectX target, so it cannot be reused. `feme::Driver` runs
 this whenever the destination is *not* DXIL; doing it once,
