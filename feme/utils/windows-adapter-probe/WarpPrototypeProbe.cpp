@@ -7094,7 +7094,9 @@ HRESULT exerciseTextureViews(
     D3D12_COMPARISON_FUNC ComparisonFunc =
         static_cast<D3D12_COMPARISON_FUNC>(0),
     bool Typeless = false, bool CrossListSplit = false,
-    bool MirrorSampling = false, bool LargeStaticSampling = false) {
+    bool MirrorSampling = false, bool LargeStaticSampling = false,
+    bool BatchSplit = false,
+    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -7791,14 +7793,14 @@ HRESULT exerciseTextureViews(
   ComPtr<ID3D12GraphicsCommandList> List;
   ComPtr<ID3D12Fence> Completion, Gate;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = QueueType;
   Result = report("Create texture-view queue",
                   Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
   if (SUCCEEDED(Result))
-    Result = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                            IID_PPV_ARGS(&Allocator));
+    Result =
+        Device->CreateCommandAllocator(QueueType, IID_PPV_ARGS(&Allocator));
   if (SUCCEEDED(Result))
-    Result = Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                       Allocator.Get(), nullptr,
+    Result = Device->CreateCommandList(0, QueueType, Allocator.Get(), nullptr,
                                        IID_PPV_ARGS(&List));
   if (SUCCEEDED(Result))
     Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
@@ -7846,14 +7848,26 @@ HRESULT exerciseTextureViews(
   if (FAILED(Result))
     return report("Close texture-view upload list", Result);
   ID3D12CommandList *Lists[] = {List.Get()};
-  Queue->ExecuteCommandLists(1, Lists);
-  Result = Queue->Signal(Completion.Get(), 1);
-  if (SUCCEEDED(Result))
-    Result = waitFence(Completion.Get(), 1);
-  if (SUCCEEDED(Result))
-    Result = Allocator->Reset();
-  if (SUCCEEDED(Result))
-    Result = List->Reset(Allocator.Get(), Pipeline.Get());
+  ComPtr<ID3D12CommandAllocator> UploadAllocator;
+  ComPtr<ID3D12GraphicsCommandList> UploadList;
+  if (BatchSplit) {
+    UploadAllocator = std::move(Allocator);
+    UploadList = std::move(List);
+    Result =
+        Device->CreateCommandAllocator(QueueType, IID_PPV_ARGS(&Allocator));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandList(0, QueueType, Allocator.Get(),
+                                         Pipeline.Get(), IID_PPV_ARGS(&List));
+  } else {
+    Queue->ExecuteCommandLists(1, Lists);
+    Result = Queue->Signal(Completion.Get(), 1);
+    if (SUCCEEDED(Result))
+      Result = waitFence(Completion.Get(), 1);
+    if (SUCCEEDED(Result))
+      Result = Allocator->Reset();
+    if (SUCCEEDED(Result))
+      Result = List->Reset(Allocator.Get(), Pipeline.Get());
+  }
   if (FAILED(Result))
     return report("Prepare texture-view dispatch recording", Result);
   if (CrossListSplit) {
@@ -7952,12 +7966,12 @@ HRESULT exerciseTextureViews(
     ComPtr<ID3D12CommandAllocator> SplitAllocator;
     ComPtr<ID3D12GraphicsCommandList> SplitBeginList;
     if (CrossListSplit && Repeat) {
-      Result = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+      Result = Device->CreateCommandAllocator(QueueType,
                                               IID_PPV_ARGS(&SplitAllocator));
       if (SUCCEEDED(Result))
-        Result = Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                           SplitAllocator.Get(), nullptr,
-                                           IID_PPV_ARGS(&SplitBeginList));
+        Result =
+            Device->CreateCommandList(0, QueueType, SplitAllocator.Get(),
+                                      nullptr, IID_PPV_ARGS(&SplitBeginList));
       if (FAILED(Result))
         return report("Create split replay command objects", Result);
       D3D12_RESOURCE_BARRIER ReplayBarrier{};
@@ -7982,8 +7996,10 @@ HRESULT exerciseTextureViews(
       Result = SplitBeginList->Close();
       if (FAILED(Result))
         return report("Close split replay begin list", Result);
-      ID3D12CommandList *BeginLists[] = {SplitBeginList.Get()};
-      Queue->ExecuteCommandLists(1, BeginLists);
+      if (!BatchSplit) {
+        ID3D12CommandList *BeginLists[] = {SplitBeginList.Get()};
+        Queue->ExecuteCommandLists(1, BeginLists);
+      }
     }
     if (Ordered) {
       Result = Queue->Wait(Gate.Get(), 1);
@@ -7991,7 +8007,12 @@ HRESULT exerciseTextureViews(
         return report("Hold texture-view queue", Result);
     }
     Lists[0] = List.Get();
-    Queue->ExecuteCommandLists(1, Lists);
+    if (BatchSplit) {
+      ID3D12CommandList *BatchLists[] = {
+          Repeat ? SplitBeginList.Get() : UploadList.Get(), List.Get()};
+      Queue->ExecuteCommandLists(2, BatchLists);
+    } else
+      Queue->ExecuteCommandLists(1, Lists);
     Result = Queue->Signal(Completion.Get(), Repeat + 2);
     if (Ordered) {
       HRESULT Status = Readback->Map(0, &Full, &Memory);
@@ -8002,6 +8023,8 @@ HRESULT exerciseTextureViews(
         Readback->Unmap(0, &NoRead);
       List.Reset();
       Allocator.Reset();
+      UploadList.Reset();
+      UploadAllocator.Reset();
       CPUHeap.Reset();
       CPUSamplers.Reset();
       HRESULT Released = Gate->Signal(1);
@@ -10664,14 +10687,24 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-wide-texture-views") == 0 ||
            std::wcscmp(Argv[1], L"--reference-ordered-wide-texture-views") ==
                0);
+  bool BatchSplitTextureViews =
+      (Argc == 3 || (Argc == 4 && std::wcscmp(Argv[3], L"compute") == 0)) &&
+      (std::wcscmp(Argv[1], L"--batch-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-batch-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-batch-split-texture-views") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-batch-split-texture-views") ==
+           0);
   bool CrossListSplitTextureViews =
+      BatchSplitTextureViews ||
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--cross-list-split-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--ordered-cross-list-split-texture-views") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-cross-list-split-texture-views") ==
-           0 ||
-       std::wcscmp(Argv[1],
-                   L"--reference-ordered-cross-list-split-texture-views") == 0);
+          (std::wcscmp(Argv[1], L"--cross-list-split-texture-views") == 0 ||
+           std::wcscmp(Argv[1], L"--ordered-cross-list-split-texture-views") ==
+               0 ||
+           std::wcscmp(Argv[1],
+                       L"--reference-cross-list-split-texture-views") == 0 ||
+           std::wcscmp(Argv[1],
+                       L"--reference-ordered-cross-list-split-texture-views") ==
+               0);
   bool SplitTextureViews =
       CrossListSplitTextureViews ||
       Argc == 3 &&
@@ -11167,6 +11200,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "[never|less|equal|less-equal|greater|not-equal|greater-equal|always]|"
         "--[reference-][ordered-]split-texture-views FILE|"
         "--[reference-][ordered-]cross-list-split-texture-views FILE|"
+        "--[reference-][ordered-]batch-split-texture-views FILE [compute]|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
         "--timestamp-queries|--compute-timestamp-queries|"
@@ -11477,8 +11511,10 @@ int wmain(int Argc, wchar_t **Argv) {
         FullWideTextureViews, ComparisonSamplerViews, ComparisonFunction,
         TypelessTextureSRVViews || TypelessTextureUAVViews,
         CrossListSplitTextureViews,
-        MirrorSamplerViews || MirrorNarrowSamplerViews,
-        LargeStaticSamplerViews);
+        MirrorSamplerViews || MirrorNarrowSamplerViews, LargeStaticSamplerViews,
+        BatchSplitTextureViews,
+        BatchSplitTextureViews && Argc == 4 ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                                            : D3D12_COMMAND_LIST_TYPE_DIRECT);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

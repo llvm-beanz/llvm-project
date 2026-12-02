@@ -730,6 +730,19 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Multi-list split transitions within one execution batch
+
+Profile v182 adds eight owned/reference controls for paired texture transitions
+across two lists in a single ExecuteCommandLists call, on direct and compute
+queues. Upload and BEGIN execute in the first list, matching END and original
+DXIL dispatch in the second. Normal cases replay the END list with fresh BEGIN
+lists, including live descriptor updates and nulls. Held cases submit the whole
+batch behind a fence, check untouched readback, release both list/allocator
+pairs and CPU descriptors, then execute and compare complete source/output guards.
+The existing same-list and cross-submission controls are unchanged. All 16 split
+controls pass. This adds public state/queue acceptance evidence without changing
+production state behavior or claiming complete W2(d) acceptance.
+
 #### Shared nonarray 1D texture imports
 
 Profile v181 extends the validated original-allocation import path to

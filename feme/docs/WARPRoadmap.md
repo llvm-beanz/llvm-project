@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v181 inventory
+The generated v182 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -789,6 +789,10 @@ access; GPUVAs retain logical-alias bounds without borrowing backing memory.
 Executed supported shader buffer/image/counter spans now receive the guards
 described below. Supported ordinary state history and promotion/decay now execute
 at batch boundaries; broader resource/queue/removal acceptance remains open.
+Eight additional owned/reference controls pair texture split transitions across
+two lists in one ExecuteCommandLists batch on direct and compute queues.
+Fresh matching begins precede end-list replay; held controls release both
+list/allocator pairs before execution while preserving source/output guards.
 
 Queue-observed DXGI removal/hung/reset/internal errors now retain the first
 device-wide status and wake other queues' readiness waits through a shared
