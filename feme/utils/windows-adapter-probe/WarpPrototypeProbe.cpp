@@ -4397,6 +4397,8 @@ enum class RootPromiseViewKind {
   FiniteComparison,
   AddressSampling,
   FiniteAddressSampling,
+  FilteredComparison,
+  FiniteFilteredComparison,
   Array1DSRV,
   Array2DSRV,
   TableAlias,
@@ -4414,7 +4416,8 @@ bool isFiniteImagePromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray1DUAV ||
          Kind == RootPromiseViewKind::FiniteArray2DUAV ||
          Kind == RootPromiseViewKind::FiniteComparison ||
-         Kind == RootPromiseViewKind::FiniteAddressSampling;
+         Kind == RootPromiseViewKind::FiniteAddressSampling ||
+         Kind == RootPromiseViewKind::FiniteFilteredComparison;
 }
 
 bool isArrayUAVPromise(RootPromiseViewKind Kind) {
@@ -5322,12 +5325,17 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const bool AllClasses = Unbounded || FiniteImage;
   const bool StaticImage =
       FiniteImage && (Flags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
-  const bool Comparison = ViewKind == RootPromiseViewKind::Comparison ||
+  const bool FilteredComparison =
+      ViewKind == RootPromiseViewKind::FilteredComparison ||
+      ViewKind == RootPromiseViewKind::FiniteFilteredComparison;
+  const bool Comparison = FilteredComparison ||
+                          ViewKind == RootPromiseViewKind::Comparison ||
                           ViewKind == RootPromiseViewKind::FiniteComparison;
   const bool AddressSampling =
       ViewKind == RootPromiseViewKind::AddressSampling ||
       ViewKind == RootPromiseViewKind::FiniteAddressSampling;
-  const UINT SampledWidth = AddressSampling ? 2 : 1;
+  const UINT SampledWidth = AddressSampling || FilteredComparison ? 2 : 1;
+  const UINT ComparisonSamplerCount = FilteredComparison ? 4 : 2;
   const bool Array1DSRV = ViewKind == RootPromiseViewKind::Array1DSRV;
   const bool ArraySRV = isArraySRVPromise(ViewKind);
   const UINT SampledLayers = ArraySRV ? 3 : 1;
@@ -5346,7 +5354,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   constexpr UINT LastOddLaneSampler = 3 * 521;
   auto SamplerSlot = [&](UINT HeapIndex, UINT Index) {
     UINT Slot = HeapIndex ^ (Index & 1);
-    if (AddressSampling &&
+    if ((AddressSampling || FilteredComparison) &&
         (Index == LastOddLaneSampler || Index == SamplerCount - 1))
       Slot += 2;
     return Slot;
@@ -5579,7 +5587,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                     &LayerTexel, sizeof(LayerTexel));
       }
       if (SampledWidth == 2) {
-        float SecondTexel = Texel + 16;
+        float SecondTexel = FilteredComparison ? 1 - Texel : Texel + 16;
         std::memcpy(&Source[SampledLayerOffset(0) / sizeof(UINT) + 1],
                     &SecondTexel, sizeof(SecondTexel));
       }
@@ -5656,7 +5664,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       return Result;
     D3D12_DESCRIPTOR_HEAP_DESC SamplerHeapDesc{};
     SamplerHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-    SamplerHeapDesc.NumDescriptors = AddressSampling           ? 4
+    SamplerHeapDesc.NumDescriptors = FilteredComparison ? (Unbounded ? 5 : 4)
+                                     : AddressSampling  ? 4
                                      : Comparison && Unbounded ? 3
                                                                : 2;
     Result = report("Create unbounded CPU samplers",
@@ -5671,11 +5680,13 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
     auto CPU = CPUSamplers->GetCPUDescriptorHandleForHeapStart();
     for (UINT I = 0; I < SamplerHeapDesc.NumDescriptors; ++I) {
       D3D12_SAMPLER_DESC Sampler{};
-      bool ComparisonFilter = Comparison && I < 2;
+      bool ComparisonFilter = Comparison && I < ComparisonSamplerCount;
       Sampler.Filter = ComparisonFilter
                            ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
                        : AddressSampling ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
                                          : D3D12_FILTER_MIN_MAG_MIP_POINT;
+      if (FilteredComparison && ComparisonFilter && I >= 2)
+        Sampler.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
       Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
           D3D12_TEXTURE_ADDRESS_MODE_BORDER;
       if (AddressSampling) {
@@ -5687,7 +5698,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       }
       Sampler.MaxAnisotropy = 1;
       Sampler.ComparisonFunc = !ComparisonFilter ? D3D12_COMPARISON_FUNC_NEVER
-                               : I               ? D3D12_COMPARISON_FUNC_GREATER
+                               : I & 1           ? D3D12_COMPARISON_FUNC_GREATER
                                                  : D3D12_COMPARISON_FUNC_LESS;
       Sampler.MaxLOD = D3D12_FLOAT32_MAX;
       Sampler.BorderColor[0] =
@@ -6071,9 +6082,10 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         // The failure is reached on the third dispatch. Positive runs leave an
         // unused wrong-mode descriptor in the bound heap instead.
         const UINT Slot = InvalidAccess ? SamplerCount - 1 : SamplerCount - 2;
-        Device->CopyDescriptorsSimple(1, {GPU.ptr + Slot * SamplerStride},
-                                      {CPU.ptr + 2 * SamplerStride},
-                                      D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+        Device->CopyDescriptorsSimple(
+            1, {GPU.ptr + Slot * SamplerStride},
+            {CPU.ptr + ComparisonSamplerCount * SamplerStride},
+            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
       }
       void *Memory = nullptr;
       HRESULT Status = report("Seed root-promise readback",
@@ -6211,7 +6223,17 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             UINT SamplerIndex = I == 4 ? SamplerCount - 1 : I * 521;
             bool SamplerSecond =
                 ((Dispatch >= 2) != Swap) != ((SamplerIndex & 1) != 0);
-            if (Comparison) {
+            if (FilteredComparison) {
+              const UINT First = Texel > 0.5f ? 1 : 0;
+              if (I == 4)
+                Sample = SamplerSecond ? 3 - 2 * First : 1 + 2 * First;
+              else if (I == 3)
+                Sample = SamplerSecond ? First : 4 - First;
+              else if (I & 1)
+                Sample = SamplerSecond ? 0 : 4;
+              else
+                Sample = 4 * (SamplerSecond ? 1 - First : First);
+            } else if (Comparison) {
               float Value = I & 1 ? (SamplerSecond ? 0.625f : 0.875f) : Texel;
               Sample = SamplerSecond ? 0.5f > Value : 0.5f < Value;
             } else if (AddressSampling) {
@@ -9780,50 +9802,57 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-array2d-uav") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-filtered-comparison") == 0 ||
+       std::wcscmp(Argv[3], L"finite-filtered-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     FinitePromiseRanges = std::wcscmp(Argv[3], L"unbounded-finite-table") == 0;
-    PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
-                          ? RootPromiseViewKind::Typed
-                      : std::wcscmp(Argv[3], L"unbounded-structured") == 0
-                          ? RootPromiseViewKind::Structured
-                      : std::wcscmp(Argv[3], L"unbounded-image") == 0
-                          ? RootPromiseViewKind::ImageUAV
-                      : std::wcscmp(Argv[3], L"unbounded-image1d") == 0
-                          ? RootPromiseViewKind::ImageUAV1D
-                      : std::wcscmp(Argv[3], L"unbounded-image3d") == 0
-                          ? RootPromiseViewKind::ImageUAV3D
-                      : std::wcscmp(Argv[3], L"unbounded-array1d-uav") == 0
-                          ? RootPromiseViewKind::Array1DUAV
-                      : std::wcscmp(Argv[3], L"unbounded-array2d-uav") == 0
-                          ? RootPromiseViewKind::Array2DUAV
-                      : std::wcscmp(Argv[3], L"finite-image") == 0
-                          ? RootPromiseViewKind::FiniteImageUAV
-                      : std::wcscmp(Argv[3], L"finite-image1d") == 0
-                          ? RootPromiseViewKind::FiniteImageUAV1D
-                      : std::wcscmp(Argv[3], L"finite-image3d") == 0
-                          ? RootPromiseViewKind::FiniteImageUAV3D
-                      : std::wcscmp(Argv[3], L"finite-array1d-uav") == 0
-                          ? RootPromiseViewKind::FiniteArray1DUAV
-                      : std::wcscmp(Argv[3], L"finite-array2d-uav") == 0
-                          ? RootPromiseViewKind::FiniteArray2DUAV
-                      : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
-                          ? RootPromiseViewKind::Comparison
-                      : std::wcscmp(Argv[3], L"finite-comparison") == 0
-                          ? RootPromiseViewKind::FiniteComparison
-                      : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0
-                          ? RootPromiseViewKind::AddressSampling
-                      : std::wcscmp(Argv[3], L"finite-address-sampling") == 0
-                          ? RootPromiseViewKind::FiniteAddressSampling
-                      : std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0
-                          ? RootPromiseViewKind::Array1DSRV
-                      : std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0
-                          ? RootPromiseViewKind::Array2DSRV
-                      : std::wcscmp(Argv[3], L"table-alias") == 0
-                          ? RootPromiseViewKind::TableAlias
-                          : RootPromiseViewKind::Raw;
+    PromiseViewKind =
+        std::wcscmp(Argv[3], L"unbounded-typed") == 0
+            ? RootPromiseViewKind::Typed
+        : std::wcscmp(Argv[3], L"unbounded-structured") == 0
+            ? RootPromiseViewKind::Structured
+        : std::wcscmp(Argv[3], L"unbounded-image") == 0
+            ? RootPromiseViewKind::ImageUAV
+        : std::wcscmp(Argv[3], L"unbounded-image1d") == 0
+            ? RootPromiseViewKind::ImageUAV1D
+        : std::wcscmp(Argv[3], L"unbounded-image3d") == 0
+            ? RootPromiseViewKind::ImageUAV3D
+        : std::wcscmp(Argv[3], L"unbounded-array1d-uav") == 0
+            ? RootPromiseViewKind::Array1DUAV
+        : std::wcscmp(Argv[3], L"unbounded-array2d-uav") == 0
+            ? RootPromiseViewKind::Array2DUAV
+        : std::wcscmp(Argv[3], L"finite-image") == 0
+            ? RootPromiseViewKind::FiniteImageUAV
+        : std::wcscmp(Argv[3], L"finite-image1d") == 0
+            ? RootPromiseViewKind::FiniteImageUAV1D
+        : std::wcscmp(Argv[3], L"finite-image3d") == 0
+            ? RootPromiseViewKind::FiniteImageUAV3D
+        : std::wcscmp(Argv[3], L"finite-array1d-uav") == 0
+            ? RootPromiseViewKind::FiniteArray1DUAV
+        : std::wcscmp(Argv[3], L"finite-array2d-uav") == 0
+            ? RootPromiseViewKind::FiniteArray2DUAV
+        : std::wcscmp(Argv[3], L"unbounded-comparison") == 0
+            ? RootPromiseViewKind::Comparison
+        : std::wcscmp(Argv[3], L"finite-comparison") == 0
+            ? RootPromiseViewKind::FiniteComparison
+        : std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0
+            ? RootPromiseViewKind::AddressSampling
+        : std::wcscmp(Argv[3], L"finite-address-sampling") == 0
+            ? RootPromiseViewKind::FiniteAddressSampling
+        : std::wcscmp(Argv[3], L"unbounded-filtered-comparison") == 0
+            ? RootPromiseViewKind::FilteredComparison
+        : std::wcscmp(Argv[3], L"finite-filtered-comparison") == 0
+            ? RootPromiseViewKind::FiniteFilteredComparison
+        : std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0
+            ? RootPromiseViewKind::Array1DSRV
+        : std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0
+            ? RootPromiseViewKind::Array2DSRV
+        : std::wcscmp(Argv[3], L"table-alias") == 0
+            ? RootPromiseViewKind::TableAlias
+            : RootPromiseViewKind::Raw;
     const bool FiniteImage = isFiniteImagePromise(PromiseViewKind);
     TablePromises = UnboundedPromises || FiniteImage ||
                     PromiseViewKind == RootPromiseViewKind::TableAlias ||
@@ -9878,7 +9907,9 @@ int wmain(int Argc, wchar_t **Argv) {
   bool StaticImagePromises =
       FiniteImagePromises &&
       (PromiseFlags & D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC);
-  bool ComparisonPromises = PromiseViewKind == RootPromiseViewKind::Comparison;
+  bool ComparisonPromises =
+      PromiseViewKind == RootPromiseViewKind::Comparison ||
+      PromiseViewKind == RootPromiseViewKind::FilteredComparison;
   bool ArraySRVPromises = isArraySRVPromise(PromiseViewKind);
   bool ReferenceRootPromises =
       RootPromises && std::wcsstr(Argv[1], L"reference") != nullptr;
@@ -11218,7 +11249,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]atomic-copies direct|compute|copy|"
         "--[reference-][ordered-]indirect-constants FILE|"
         "--[reference-][ordered-]root-promises FILE "
-        "root|table|finite-image|unbounded[-typed|-structured|-image] "
+        "root|table[-alias]|finite-*|unbounded[-*] "
         "POLICY|"
         "--ordered-buffer-commands|"
         "--reference-buffer-commands|"

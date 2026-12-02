@@ -393,13 +393,19 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v182 inventory
+The generated v183 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-Current full regression evidence is 4,472 passing `check-feme` tests and
+The v182 full regression evidence is 4,472 passing `check-feme` tests and
 6,537/6,537 compiler-backed public probes, including every one of the 6,508
 unique required inventory gates. Passing failure diagnostics do not close
 the remaining acceptance gates.
+Public comparison-sampler tables now mix point and linear LESS/GREATER filters
+through slot 2047, with exact interior/border PCF oracles on owned and stock
+WARP. Unbounded Root Signature 1.0/1.1 and finite static/static-while-set
+Root Signature 1.1 controls retain heap rebinding, nulls, replay and held
+lifetime. Min/max filters remain outside current public FL11_0 admission;
+their private-bridge implementation is not public execution evidence.
 
 **W2(a) accepted policy decision (2026-12-02, option 2):** static-sampler
 filter-mode mismatches are outside W2's clean-refusal guarantee on the

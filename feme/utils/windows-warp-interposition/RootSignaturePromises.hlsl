@@ -67,7 +67,9 @@ RWByteAddressBuffer output : register(u3);
 #ifdef RUNTIME_ARRAYS
   uint index = NonUniformResourceIndex(id.x == 4 ? 299 : id.x * 67);
   uint samplerIndex = NonUniformResourceIndex(id.x == 4 ? 2047 : id.x * 521);
-#ifdef ADDRESS_SAMPLERS
+#ifdef FILTERED_COMPARISON
+  float2 uv = float2(id.x & 1 ? 1.125 : 0.375, 0.5);
+#elif defined(ADDRESS_SAMPLERS)
   float2 uv = float2(id.x & 1 ? 1.375 : -0.375, 0.5);
 #elif defined(ARRAY1D_SRV)
   float2 uv = float2(id.x & 1 ? 2.0 : 0.5, 0.0);
@@ -110,7 +112,12 @@ RWByteAddressBuffer output : register(u3);
 #endif
 #ifdef COMPARISON_SAMPLERS
   uint sample =
+#ifdef FILTERED_COMPARISON
+      (uint)(4 *
+             images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5));
+#else
       (uint)images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5);
+#endif
 #elif defined(ARRAY2D_SRV)
   uint sample =
       (uint)images[index].SampleLevel(samplers[samplerIndex], float3(uv, 0), 0);

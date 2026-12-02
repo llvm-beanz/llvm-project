@@ -730,6 +730,29 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Public mixed point/linear comparison-sampler promises
+
+Profile v183 adds twenty owned/reference processes for mixed point/linear
+LESS/GREATER comparison sampler arrays through slot 2047. Original DXIL
+SampleCmpLevelZero is scaled by four so independent integer oracles distinguish
+exact quarter-weight PCF at interior and border coordinates. Opposing adjacent
+texels vary between permitted replays. Unbounded Root Signature 1.0/1.1 and
+finite static/static-while-set Root Signature 1.1 cases retain live descriptor
+updates, independent heap rebinding, nulls, complete source/output guards and
+held recording lifetime. Owned wrong-mode controls retain both the dormant
+descriptor positive case and accessed failure/two-queue wakeup behavior.
+All twenty processes pass; no production implementation, compiler bridge,
+artifact ABI, feature-level advertisement or acceptance exception changed.
+
+A preceding bounded experiment tested point/linear min/max filters with
+independent scalar oracles. All eight reference controls passed; the current
+owned FL11_0 route reported DXGI_ERROR_INVALID_CALL at sampler creation.
+The [Microsoft feature-level table](https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-feature-levels)
+excludes min/max filters at FL11_0. Those experimental probe changes were
+removed instead of raising feature-level advertisements or treating private
+bridge execution as public support. The local experimental log is
+`build-rel\w2-v183-reduction.log`.
+
 #### Profile v182 full regression and inventory validation
 
 The cached, assertions-enabled, PCH-disabled full `check-feme` passes 4,472
