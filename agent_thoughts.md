@@ -145289,3 +145289,94 @@ exit-state restoration, entry-mask/live-out support, genuine multiphase
 tessellation scheduling, missing mandatory features, external conformance
 certification and a tested watchdog/device-loss policy. The full original
 CTS report is still not completely repaired.
+
+# CTS divergent checked output regions
+
+This report follow-up repaired
+dEQP-VK.graphicsfuzz.cov-matching-conditions-break. Its captured fragment
+has a divergent output diamond after a divergent loop exit check. The
+ordinary loop-body prepass correctly defers that diamond until real loop
+masks exist, but the later checked-continuation collector rejects it for
+not being uniform. The repair reuses the existing structured-region
+validator and lowerer with the actual post-check masks.
+
+A read-only probe collects the validated region using independent ownership
+sets. It must reach the latch without child/control boundaries, optional
+check bypasses or invocation-mask operations. Discard, demote and helper
+queries remain excluded. The real lowering uses the shared ownership sets
+and the check-narrowed mask; it does not flatten outputs early with an
+all-active seed. Pre-rewrite post-dominators are retained because the loop
+exit is temporarily removed before closeLatch restores it. Recomputing
+post-dominators at that intermediate point selected a one-predecessor
+diamond arm as the apparent reconvergence point inside the non-returning
+loop, causing a validation mismatch.
+
+The native regression checks 3528 output/guard values across 49 bound/limit
+settings, resource-derived and uniform headers, SIMD widths four/eight,
+mixed early/natural exits, empty diamond arms, existing store predicates,
+seven invocations and partial waves. Disabling checked-body lowering
+reproduces the original unsupported-region diagnostic. A second probe
+exposed constant early-exit tags being overwritten by a later uniform
+header exit: removing constant-tag restoration reports normal reason 1
+instead of early reason 2 for bound=1, limit=0, lane=1.
+
+Constant-tag restoration is scoped to the newly supported checked-body path.
+An initially unscoped version regressed the previously passing
+cov-fragcoord-integer-loop-reduce-to-range: the restored tag made a
+post-loop dispatch around another child cycle divergent, which the existing
+later pass did not remove. Actual captured IR confirmed that failure, and
+a reduced two-loop dispatch reproduces it. The final scope guard preserves
+that existing path; the new native mixed-exit variants and the legacy
+dispatch both pass. Generalizing restoration across other post-loop child
+dispatches remains separate work, not a claimed capability.
+
+The final rebuilt-ICD three-case probe passes matching-break, the restored
+range-loop control and the preceding create-color repair. Final cached,
+assertions-enabled, PCH-free check-feme passes 4502 tests with 29 Unsupported.
+An intervening full run and a concurrent targeted run showed a reference-mode
+repeat-dispatch snapshot mismatch. That shader has no control-flow change
+affected by this repair; it passes in isolation and in the final full suite
+without source changes. The failure was preserved, not weakened or claimed
+repaired. No Vulkan runs overlapped heavy builds or unit tests.
+
+The final original 227-case selection reports 194 Pass / 33 Fail. The final
+broader 769-case selection reports 737 Pass / 30 Fail / 2 NotSupported,
+including all 757 GraphicsFuzz cases at 727 Pass / 30 Fail. All 72 loop
+controls pass unchanged. Exact key-set and per-case comparisons against
+the preceding optional uniform-check baseline find only matching-break
+changing Fail to Pass. All 1134 final QPA headers verify vendor 0x10000
+and FeMe CPU Vulkan Device: 260 original, 799 broader, 72 loop-control
+and three focused headers. Every Vulkan launching shell verified the ICD.
+
+Artifacts under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ include
+checked-body-original-guarded-final/report.txt,
+checked-body-broader-guarded-final/report.txt,
+checked-body-loop-controls-guarded-final/report.txt,
+checked-body-probe-guarded-final/report.txt,
+checked-body-check-feme-guarded-confirmed.log and
+checked-body-comparison-verification.log. checked-body-runtime-before.log,
+checked-body-constant-tag-before.log and checked-body-unscoped-tags.log
+retain the independent fail-before evidence. checked-body-range-capture/
+retains actual range-loop IR. The earlier checked-body-broader-final/
+report contains the introduced regression and is not final validation.
+checked-body-transient-repeat-dispatch.log preserves the reference-mode
+mismatch. No copied compiler or temporary production diagnostics remain.
+
+Code, regression and design contract are committed as 2fc140e1d246;
+verified results and remaining-work documentation are committed as
+7315ccc52f31. Unrelated repository and adjacent CTS files were preserved.
+Nothing pushed.
+
+The full original accounting is 194 Pass, 33 Fail, four previously measured
+large-compute runner timeouts and one intentional device-loss timeout.
+The 33 failures comprise 29 GraphicsFuzz cases, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks
+and one experimental fence-timeout case. Neither timeout group was relaunched
+or claimed repaired. No feature/conformance advertisements were changed.
+
+Next work remains actual failing-shader CFG/discard and entry-mask/live-out
+support, optional gated mixed-lane exits and broader constant-tag/child-dispatch
+restoration, genuine multiphase tessellation scheduling, missing mandatory
+features, external conformance certification and a tested watchdog/device-loss
+policy. The full original report is still not completely repaired.
