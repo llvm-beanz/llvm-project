@@ -871,7 +871,8 @@ suite runs on inbox WARP and verifies FeMe fence values, timestamps,
 root-signature creation and limits, indirect root constants and
 descriptors, whole-buffer cross-queue copies, and scoped buffer/texture
 region copies and queue handoffs. Its general footprint
-method still fails the unsupported 4x MSAA row, and its general
+method still fails the unsupported 4x MSAA row: inbox D3D12 checks the
+advertised quality levels before computing the footprint. Its general
 descriptor-heap method hits the unsupported CPU-only RTV heap. Keep
 those failures separate from the passing headless cases.
 

@@ -1714,6 +1714,17 @@ HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
     return Result;
   if (Quality.NumQualityLevels)
     return report("Unexpected 4x MSAA capability", E_FAIL);
+  D3D12_RESOURCE_DESC RenderTarget = Desc;
+  RenderTarget.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
+  UINT Rows = 0;
+  UINT64 RowBytes = 0, TotalBytes = 0;
+  Device->GetCopyableFootprints(&RenderTarget, 0, 1, 0, &Footprint, &Rows,
+                                &RowBytes, &TotalBytes);
+  if (Footprint.Offset != UINT64_MAX ||
+      Footprint.Footprint.RowPitch != UINT_MAX || Rows != UINT_MAX ||
+      RowBytes != UINT64_MAX || TotalBytes != UINT64_MAX)
+    return report("Unexpected 4x MSAA copyable footprint", E_FAIL);
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
