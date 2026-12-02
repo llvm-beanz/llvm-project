@@ -4,11 +4,15 @@
 target datalayout = "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
 target triple = "dxil-pc-shadermodel6.6-compute"
 
-; Packed values remain vector writes with full-width bounds in the existing
-; helpers. Structured fields retain stride multiplication and sub-offsets.
+; Raw writes are checked per DWORD. Packed structured fields still use the
+; full-width helpers and retain stride multiplication and sub-offsets.
 ; CHECK-LABEL: define void @packed_stores(
 ; CHECK: [[RAW:%.*]] = zext i32 %offset to i64
-; CHECK: call void @feme.cpu.resource.store.raw.v2i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[RAW]], <2 x i32> %v2, i1 true)
+; CHECK: [[X:%.*]] = extractelement <2 x i32> %v2, i64 0
+; CHECK: call void @feme.cpu.resource.store.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[RAW]], i32 [[X]], i1 true)
+; CHECK: [[NEXT:%.*]] = add i64 [[RAW]], 4
+; CHECK: [[Y:%.*]] = extractelement <2 x i32> %v2, i64 1
+; CHECK: call void @feme.cpu.resource.store.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[NEXT]], i32 [[Y]], i1 true)
 ; CHECK: [[I:%.*]] = zext i32 %index to i64
 ; CHECK: [[M:%.*]] = mul i64 [[I]], 20
 ; CHECK: [[A:%.*]] = add i64 [[M]], 4

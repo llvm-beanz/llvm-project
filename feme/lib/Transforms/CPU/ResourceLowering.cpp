@@ -671,10 +671,20 @@ void lowerAccesses(const HandleInfo &Info, const ResourceCallEnv &Env,
 
     if (IsStore) {
       Value *StoredValue = Access->getArgOperand(Access->arg_size() - 1);
+      auto *Vector = dyn_cast<FixedVectorType>(StoredValue->getType());
       if (Info.Kind == Family::Typed)
         createTypedStore(Builder, Env, DescriptorIndex, Offset, StoredValue,
                          Mask);
-      else
+      else if (!Info.Stride && Vector &&
+               Vector->getElementType()->getPrimitiveSizeInBits() == 32) {
+        // Raw UAV writes check descriptor bounds independently per DWORD.
+        for (unsigned I = 0; I < Vector->getNumElements(); ++I) {
+          Value *PartOffset =
+              I ? Builder.CreateAdd(Offset, Builder.getInt64(I * 4)) : Offset;
+          Value *Part = Builder.CreateExtractElement(StoredValue, I);
+          createRawStore(Builder, Env, DescriptorIndex, PartOffset, Part, Mask);
+        }
+      } else
         createRawStore(Builder, Env, DescriptorIndex, Offset, StoredValue,
                        Mask);
       Access->eraseFromParent();
