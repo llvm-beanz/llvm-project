@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **207 cases pass**:
-135 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **208 cases pass**:
+136 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -155,6 +155,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Short-circuit uniform resource-dependent body exits with distinct captures | 1 |
 | Memory-guarded optional resource exits with per-lane captures and checked work | 1 |
 | Short-circuit resource header exits before finalized child continuations | 1 |
+| Discard-only fragment self-loop retirement | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -581,12 +582,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 20 Fail, four runner timeouts and the
+**Remaining original problem cases: 19 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 16 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 15 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -595,7 +596,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-207 Pass, 20 Fail, zero InternalError and zero Unrun. It excludes exactly four
+208 Pass, 19 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -643,11 +644,13 @@ Normalizing memory-guarded optional resource exits adds one without
 regressing any of those 205 passing cases.
 Combining adjacent resource checks in the header adds one without
 regressing any of those 206 passing cases.
+Retiring discard-only fragment self-loops adds one without regressing any
+of those 207 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,512 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,513 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -1246,6 +1249,52 @@ already includes the range-reduction regression. Reports are
 with fresh IR in the focused logs. The final
 `header-exit-comparison-verification.log` verifies 1,121 FeMe vendor/device
 QPA headers: 247 original, 786 broader, 72 loop and 16 focused. Each
+selection confirmed FeMe in its launch environment, and none overlapped
+our builds or full suites. The five known timeout exclusions are unchanged;
+this is not a full CTS rerun or completion of the broader CFG milestones.
+
+The discard-self-loop follow-up repairs
+`graphicsfuzz.two-nested-infinite-loops-discard`. Its fresh pre-Linearize
+fragment IR has a resource-dependent branch between a normal output/return
+and a relay into a single-block self-loop containing only
+`feme.stage.discard(true)`. Existing closed non-returning-arm handling
+correctly excludes invocation-mask operations, so it rejected the branch
+for lacking reconvergence. These lanes are not genuinely live infinite
+invocations: the unconditional discard retires every lane reaching it.
+
+Before CFG analysis, redirect only such discard-only self-edges to a
+shared return, retaining the discard for existing diamond mask lowering.
+Require a void fragment entry with exactly one existing return, split
+that return into its own block, and leave all other non-returning
+handling unchanged. This creates a real reconvergence point without
+executing normal-path outputs for discarded lanes or losing returning
+lanes' masks. Conditional discard, demote and blocks with extra effects
+remain excluded. No watchdog or general early-return support is added.
+
+The new native `discard-self-loop.ll` regression executes widths four
+and eight with both branch orientations, every per-lane discard bit
+pattern, every prefix entry-mask size (including empty and partial
+waves), and full/alternating side-effect masks for helper lanes.
+Its 94,080 comparisons check normal outputs and both final masks.
+Conditional-discard, demote and extra-store variants remain rejected.
+The reduced case failed before the compiler change; the original CTS
+draw now passes. `discard-self-loop-fail-before.log` retains the reduced
+failure, while `nested-discard-{baseline,fixed}/` retain actual logs,
+QPAs and fresh IR. These artifacts are under `cts-followup-20261202/`.
+The cached, assertions-enabled, PCH-free complete suite passes 4,513
+checks with 29 Unsupported in `discard-loop-check-feme-final.log`.
+Code, regression and design contract are committed as `c320af5984fc`.
+
+The final original selection is **208 Pass / 19 Fail** out of 227; the
+broader selection is **751 Pass / 16 Fail / 2 NotSupported** out of 769,
+including all 757 GraphicsFuzz cases at 741 Pass / 16 Fail. Exact key-set
+and per-case comparisons against the short-circuit-header baseline find
+only `two-nested-infinite-loops-discard` changing Fail to Pass, with no
+regressions. All 72 loop controls and 17 focused controls pass. Reports are
+`discard-loop-{original,broader,loop-controls,focused}-final/report.txt`,
+with fresh IR in the focused logs.
+`discard-loop-comparison-verification.log` verifies 1,120 FeMe vendor/device
+QPA headers: 246 original, 785 broader, 72 loop and 17 focused. Each
 selection confirmed FeMe in its launch environment, and none overlapped
 our builds or full suites. The five known timeout exclusions are unchanged;
 this is not a full CTS rerun or completion of the broader CFG milestones.
