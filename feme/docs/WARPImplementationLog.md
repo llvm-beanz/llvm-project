@@ -730,6 +730,29 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v182 full regression and inventory validation
+
+The cached, assertions-enabled, PCH-disabled full `check-feme` passes 4,472
+tests, with 15 skipped and 10 unsupported, in 1,209.90 seconds. FeMe CPU Vulkan
+Device was verified in the launching shell; one worker and a 900-second per-test
+timeout were used. The local log is `build-rel\w2-v182-check-feme.log`.
+
+The complete compiler-backed public selection passes 6,537/6,537 in 1,308.90
+seconds with two workers. Its local log is
+`build-rel\w2-v182-public-compiler.log`. This includes the existing dimensional
+typed/typeless image, sampler, buffer, binding/promise, counter/atomic, copy,
+query/predication, fence/removal and residency controls, the new 1D imports and
+direct/compute batch splits, and all sixteen retained diagnostic processes.
+Those diagnostics still check the documented failure outcomes, not successful
+execution or clean refusal.
+
+The generated v182/bridge22/artifact20 inventory parses, has 6,508 unique
+registered required gates, and all names match passing processes in that public
+run. All twelve new sharing/batch-split gates and both eight-process diagnostic
+lists are present and pass. Product feature level remains null and W2 remains
+in progress: this validates the complete existing internal headless suite,
+not the unwritten acceptance matrices or the failing broader-sharing contract.
+
 #### Multi-list split transitions within one execution batch
 
 Profile v182 adds eight owned/reference controls for paired texture transitions
