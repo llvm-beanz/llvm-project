@@ -142929,3 +142929,19 @@ needs a verified layout/admission path; remaining descriptor/counter/atomic,
 residency, resource/format and state/queue/removal matrices are independent open
 work. Preserve these boundaries when resuming rather than counting diagnostic
 success or these additional feature slices as milestone closure.
+
+# Accepted W2 static sampler mismatch policy
+
+On 2026-12-02 the user explicitly selected option 2. Static-sampler filter-mode
+mismatches are now outside W2's clean-refusal guarantee for the application-local
+UMD using unmodified D3D12. Both mismatch directions and Root Signature 1.0/1.1
+are covered by the exception. Supported matching configurations must still
+execute correctly; no other validation guarantee changes. Preserve all eight
+diagnostics and their existing outcomes without counting device removal as
+clean rejection or claiming mismatched execution support or reference parity.
+
+The roadmap, implementation log, design, local guidance and capability scope
+record the decision consistently. Historical measurements remain identified as
+such. This is a documentation-only acceptance change, not a runtime fix or W2
+completion. Remaining binding, descriptor/counter/atomic, resource/sharing/
+residency and synchronization acceptance work must continue independently.
