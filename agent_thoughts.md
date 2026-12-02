@@ -142886,3 +142886,46 @@ success from W2 acceptance. Next work needs either a compatible runtime
 validation path or an explicit decision about the static-sampler acceptance
 policy; shared texture admission, residency policy, descriptor/atomic coverage
 and state/queue acceptance remain open independently.
+
+# W2 shared textures and dimensional scalar clears
+
+The repeated completion request prompted implementation of independent W2 work
+rather than treating the sampler-policy finding as a universal stop. Commit
+1e3fabed69e1 imports single-mip nonarray 2D textures through the runtime-opened
+original WARP allocation, validates physical row pitch and binding permissions,
+preserves bytes, and keeps allocation padding out of the logical texture span.
+R32_UINT, RGBA8_UNORM and BC1_UNORM public controls release the exporter and
+handle, replay readback and verify every transfer guard. Native import tests
+cover short, misaligned and oversized pitches, original padded rows and balanced
+ownership. Texture export now preserves UAV bind permissions as well.
+
+Commit 778f650cf6c2 extends scalar R32_FLOAT/R32_UINT clears across 1D, 1D-array,
+2D and 3D views, retaining the existing 2D-array implementation. The important
+volume distinction is that FirstWSlice/WSize bound the clear, while shader UAV
+dimensions still report the full selected mip depth. Thirty-two new public
+controls cover both queue types and UMDs, selected mips and layers/W ranges,
+overlapping rectangles, predication, released CPU descriptors, exact guards
+and replay. The combined clear/raw-vector regression selection passes 52 tests.
+
+A separate experiment attempted a 32-byte versioned per-resource layout marker
+through D3D12DDICB_ALLOCATE_0022's optional private data, without changing the
+96-byte KMD allocation ABI. All three owned texture cases failed creation with
+DXGI_ERROR_DEVICE_REMOVED before export. The complete experiment was removed.
+Do not infer arbitrary arrays/mips/volumes from base pitch and a page-rounded
+size, claim that an optional DDI field is a supported metadata channel, or
+replace a verified layout contract with an ABI guess.
+
+The final profile-v177 selection passes all 73 public sharing, clear, root and
+sampler-diagnostic controls. All 46 named texture-sharing/image-clear gates
+exist in the generated suite, which still labels W2 in progress and product
+feature-level conformance null. Full cached/assertions-enabled/PCH-disabled
+check-feme passes 4472 tests, with 15 skipped and 10 unsupported, in 1207.91
+seconds after checking the FeMe Vulkan identity in the launching shell.
+Checkout diff-scoped clang-format and whitespace checks pass.
+
+W2 is not complete. The static-sampler clean-refusal gate still needs a
+compatible runtime policy or an explicit acceptance decision. Broader sharing
+needs a verified layout/admission path; remaining descriptor/counter/atomic,
+residency, resource/format and state/queue/removal matrices are independent open
+work. Preserve these boundaries when resuming rather than counting diagnostic
+success or these additional feature slices as milestone closure.
