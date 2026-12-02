@@ -1597,6 +1597,17 @@ opening the producer gate then drains that queue without device removal.
 This tests lifetime and wake ordering without relying on large copies or
 timing how long GPU work takes.
 
+#### Explicit buffer state decay on a compute producer
+
+Inventory v173 extends the placed-buffer copy handoff on both routes.
+The compute producer explicitly transitions the separate placement from
+COMMON to COPY_DEST before uploading. The direct consumer waits for
+the producer and reads that buffer without a barrier, so the copy
+requires decay to COMMON and implicit promotion to COPY_SOURCE. The
+other placement still verifies alias activation and a split transition
+across two lists in one submission. All ten selected placed-buffer and
+residency controls pass.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

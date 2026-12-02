@@ -1900,7 +1900,8 @@ HRESULT exerciseUnsupportedPlanarFormats(ID3D12Device *Device) {
 }
 
 HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
-                              bool CycleResidency, bool InitiallyNonresident) {
+                              bool CycleResidency, bool InitiallyNonresident,
+                              bool ComputeProducer) {
   constexpr UINT64 Bytes = 4097;
   constexpr unsigned char AliasByte = 0x42;
   auto Pattern = [](UINT Bank, UINT64 Index) -> unsigned char {
@@ -2069,7 +2070,8 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
     Data[0] = AliasByte;
     D3D12_RANGE AllBytes{0, 2 * Bytes};
     Upload->Unmap(0, &AllBytes);
-    QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    QueueDesc.Type = ComputeProducer ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                                     : D3D12_COMMAND_LIST_TYPE_COPY;
     Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Producer));
     if (SUCCEEDED(Result))
       Result = Device->CreateCommandAllocator(QueueDesc.Type,
@@ -2086,6 +2088,14 @@ HRESULT exercisePlacedBuffers(ID3D12Device *Device, bool CrossQueue,
       Activate[I].Aliasing.pResourceAfter = Buffers[I + 1].Get();
     }
     ProducerList->ResourceBarrier(2, Activate);
+    if (ComputeProducer) {
+      D3D12_RESOURCE_BARRIER Write{};
+      Write.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Write.Transition = {
+          Buffers[1].Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+          D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST};
+      ProducerList->ResourceBarrier(1, &Write);
+    }
     ProducerList->CopyBufferRegion(Buffers[2].Get(), 0, Upload.Get(), 0, Bytes);
     ProducerList->CopyBufferRegion(Buffers[1].Get(), 0, Upload.Get(), Bytes,
                                    Bytes);
@@ -9562,14 +9572,17 @@ int wmain(int Argc, wchar_t **Argv) {
   bool InitiallyNonresident =
       ReferenceInitiallyNonresident ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--initial-residency") == 0);
+  bool ComputePlacedProducer =
+      Argc == 3 && std::wcscmp(Argv[2], L"compute") == 0;
   bool ReferenceCrossQueuePlacedBuffers =
       ReferencePlacedResidency || ReferenceInitiallyNonresident ||
-      (Argc == 2 &&
+      ((Argc == 2 || ComputePlacedProducer) &&
        std::wcscmp(Argv[1], L"--reference-cross-queue-placed-buffers") == 0);
   bool CrossQueuePlacedBuffers =
       PlacedResidency || InitiallyNonresident ||
       ReferenceCrossQueuePlacedBuffers ||
-      (Argc == 2 && std::wcscmp(Argv[1], L"--cross-queue-placed-buffers") == 0);
+      ((Argc == 2 || ComputePlacedProducer) &&
+       std::wcscmp(Argv[1], L"--cross-queue-placed-buffers") == 0);
   bool ReferencePlacedBuffers =
       ReferenceCrossQueuePlacedBuffers ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference-placed-buffers") == 0);
@@ -10495,8 +10508,9 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
-        "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
-        "residency|"
+        "--[reference-]placed-buffers|"
+        "--[reference-]cross-queue-placed-buffers [compute]|"
+        "--[reference-]placed-residency|"
         "--[reference-]compute-root-validation|"
         "--[reference-]uav-clear {direct,compute} {float,uint,raw,raw-rect}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
@@ -10699,7 +10713,8 @@ int wmain(int Argc, wchar_t **Argv) {
                             BudgetedResidency ? Adapter.Get() : nullptr);
   if (SUCCEEDED(Result) && PlacedBuffers)
     Result = exercisePlacedBuffers(Device.Get(), CrossQueuePlacedBuffers,
-                                   PlacedResidency, InitiallyNonresident);
+                                   PlacedResidency, InitiallyNonresident,
+                                   ComputePlacedProducer);
   if (SUCCEEDED(Result) && ReservedResource)
     Result = exerciseReservedResourceRejection(Device.Get(), ReservedTexture);
   if (SUCCEEDED(Result) && RejectMSAA)

@@ -924,6 +924,11 @@ again. The independent shared multi-fence and signal-availability cases,
 GPU fence signaling, and legacy texture-barrier smoke case pass on both
 routes; this does not close the remaining removal and state-history matrices.
 
+A compute producer can explicitly transition a placed buffer to COPY_DEST
+and upload it, then signal a direct consumer. Both routes verify decay
+to COMMON and implicit promotion to COPY_SOURCE on the nonaliased
+placement, with a split transition across lists on the other placement.
+
 Placed NV12, P010 and P016 copy handoffs now start on a nonresident,
 high-priority non-RT/DS heap. The copy queue waits on the
 `DENY_OVERBUDGET` residency fence before uploading; the direct queue then
