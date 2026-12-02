@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **205 cases pass**:
-133 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **206 cases pass**:
+134 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -153,6 +153,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Tainted resource gates around finalized masked child loops | 1 |
 | Predictive entry masks for pure children behind parent resource gates | 1 |
 | Short-circuit uniform resource-dependent body exits with distinct captures | 1 |
+| Memory-guarded optional resource exits with per-lane captures and checked work | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -579,12 +580,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 22 Fail, four runner timeouts and the
+**Remaining original problem cases: 21 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 18 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 17 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -593,7 +594,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-205 Pass, 22 Fail, zero InternalError and zero Unrun. It excludes exactly four
+206 Pass, 21 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -637,11 +638,13 @@ Predictive entry masks for resource-gated pure children add one without
 regressing any of those 203 passing cases.
 Combining adjacent uniform resource-dependent exit checks adds one without
 regressing any of those 204 passing cases.
+Normalizing memory-guarded optional resource exits adds one without
+regressing any of those 205 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,509 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,510 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -1119,6 +1122,56 @@ pre-Linearize shader IR. All 1,123 QPA headers verify FeMe: 249 original,
 the unchanged five timeout exclusions; `resource-exit-chain-final-run.log`
 records a device identity check before every selection. No Vulkan selection
 overlapped our builds or full unit suite.
+
+The memory-guarded optional-exit follow-up repairs
+`graphicsfuzz.stable-colorgrid-modulo-true-conditional-divided-1`. Its
+private-memory guard could bypass both a read-only resource exit check and
+the checked work, so neither single-check pass-through lowering nor closed
+body-diamond lowering could claim the original shape. Normalize only the
+verified leaf-loop shape: predicate the optional reads, select continuation
+for bypass lanes, and move the guard's checked-work decision after the exit
+check before flattening that closed region. Retain the uniform-header,
+unconditional-backedge, two-internal-check, simple-arm, supported-capture
+and maskable-operation restrictions. Existing ownership, relay-peel and
+general memory-dependent-control guards remain unchanged.
+
+The initial native probe caught a capture bug that the actual draw alone
+did not expose: a later natural header exit replaced an already-retired
+lane's early-exit reason. Co-lowering the header fixes that mismatch.
+The final `memory-guarded-resource-exit.ll` executes eight pipelines across
+widths four/eight and all gate/check orientations, comparing 20,736 outputs/
+guards over 72 settings per pipeline. Private flags vary across lanes and
+iterations; checks cover carries, exit reasons/indices, checked ordinary
+memory, enclosing masks, zero/exhausted loops and partial waves. An invalid
+bypass descriptor detects unpredicated optional reads. Opaque/volatile
+check variants and an opaque call in the continuation merge remain rejected.
+`memory-guard-exit-counterfactual.log` records actual/native rejection without
+normalization, native exit 75 without read predication, and the reason
+mismatch without header masking. Temporary probes and switches were removed.
+
+Artifacts remain under `cts-followup-20261202/`.
+`memory-guard-exit-probe/report.txt` retains the passing actual draw and shader
+dumps; `memory-guard-exit-stability.log` records twenty verified actual
+Linearize/SIMDize and twenty native full-pipeline compilations.
+`memory-guard-exit-check-feme-initial.log` and
+`memory-guard-exit-check-feme-final.log` both pass 4,510 checks with
+29 Unsupported; the latter includes the final backedge/capture restrictions.
+The cached builds have assertions enabled and PCH disabled.
+Original results in `memory-guard-exit-original-final/report.txt` are
+206 Pass / 21 Fail. Broader results in
+`memory-guard-exit-broader-final/report.txt` are 749 Pass / 18 Fail /
+2 NotSupported, including all 757 GraphicsFuzz cases at 739 Pass / 18 Fail.
+Exact key-set and per-case comparisons against the short-circuit-exit
+baseline find only the colorgrid case above changing Fail to Pass.
+All 72 loop controls and fifteen focused controls pass in
+`memory-guard-exit-loop-controls-final/report.txt` and
+`memory-guard-exit-focused-final/report.txt`; focused logs retain fresh shader
+IR. All 1,122 final QPA headers verify FeMe: 248 original, 787 broader,
+72 loop and fifteen focused headers.
+`memory-guard-exit-comparison-verification.log` records those comparisons and
+the unchanged five timeout exclusions. `memory-guard-exit-final-run.log`
+records a device identity check before each selection; no Vulkan selection
+overlapped our builds or full unit suites.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
