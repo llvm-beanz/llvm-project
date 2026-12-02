@@ -626,6 +626,19 @@ where it's discussed, and summarized here:
   Loop-control edges, invocation-mask state changes, other memory accesses
   and opaque side effects remain deferred; this is not general remasking of
   stage/resource calls.
+- **A late post-loop dispatch may enclose a finalized pure leaf cycle.**
+  Freezing an exit reason can make an originally uniform dispatch divergent
+  only after cycle lowering. The out-of-cycle cleanup may skip a child
+  whose live and side-effect entry-mask PHIs survive, whose sole external
+  entry is dominated by that dispatch, and whose unique exit rejoins the
+  ordinary validated diamond. Its body must be memory-free and safely
+  speculatable apart from the existing uniform mask vote; remaining physical
+  branches must be uniform. Narrow the retained entry masks through the
+  existing child callback instead of revisiting the finalized interior.
+  Existing merge selects preserve the child's capture and distinct bypass
+  values. In-cycle cleanup is unchanged. Nested children, erased entry-mask
+  PHIs, ordinary/resource/image memory, opaque calls and invocation-mask
+  operations remain excluded from this extension.
 - **Relay-peel safety probes look through child cycles.** Before redirecting
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.

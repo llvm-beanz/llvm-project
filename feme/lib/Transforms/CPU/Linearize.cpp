@@ -4405,6 +4405,50 @@ public:
   /// this pass supports. Returns whether \p F was changed.
   bool run();
 
+  /// Recognize a finalized, pure leaf cycle whose retained entry masks can be
+  /// narrowed by a diamond exposed after loop-exit captures are frozen.
+  BasicBlock *getPureMaskedCycleExit(BasicBlock *Header, CycleInfo &CurrentCI,
+                                     StableUniformityInfo &CurrentUI) {
+    CycleRef C = CurrentCI.getCycle(Header);
+    auto It = HeaderActiveMasks.find(Header);
+    if (!C.isValid() || !CurrentCI.children(C).empty() ||
+        CurrentCI.getHeader(C) != Header || It == HeaderActiveMasks.end())
+      return nullptr;
+    MaskPair Masks = It->second.get();
+    auto *Live = dyn_cast_if_present<PHINode>(Masks.Live);
+    auto *SideEffect = dyn_cast_if_present<PHINode>(Masks.SideEffect);
+    if (!Live || !SideEffect || Live->getParent() != Header ||
+        SideEffect->getParent() != Header)
+      return nullptr;
+    if (llvm::count_if(predecessors(Header), [&](BasicBlock *Pred) {
+          return !CurrentCI.contains(C, Pred);
+        }) != 1)
+      return nullptr;
+    for (BasicBlock *BB : CurrentCI.getBlocks(C))
+      for (Instruction &I : *BB) {
+        if (auto *Br = dyn_cast<CondBrInst>(&I)) {
+          if (CurrentUI.isDivergentTerminator(Br))
+            return nullptr;
+          continue;
+        }
+        if (isa<PHINode, UncondBrInst>(I))
+          continue;
+        if (auto *Call = dyn_cast<CallInst>(&I))
+          if (Function *Callee = Call->getCalledFunction();
+              Callee && Callee->getName() == "feme.cpu.mask.any")
+            continue;
+        if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
+          return nullptr;
+      }
+    SmallVector<BasicBlock *, 2> Exits;
+    CurrentCI.getExitBlocks(C, Exits);
+    return Exits.size() == 1 ? Exits.front() : nullptr;
+  }
+
+  void narrowLateCycleEntryMasks(BasicBlock *Header, const MaskPair &Masks) {
+    rethreadNestedEntryMasks(Header, Masks);
+  }
+
 private:
   /// Roadmap ENV6(c)(2)(o): `SplitBlockPredecessors` migrates
   /// `CheckExit->StayInLoop`'s own pre-existing phis into the new merge
@@ -10713,10 +10757,9 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
     CycleInfo CI2;
     CI2.compute(F);
     StableUniformityInfo UI2(F, DT2, CI2);
-    bool CycleChanged =
-        LoopLinearizer(F, DT2, PDT2, CI2, UI2, DiamondFlattenedEntryMasks,
-                       MergeVisited, ResolvedBlocks)
-            .run();
+    LoopLinearizer LL(F, DT2, PDT2, CI2, UI2, DiamondFlattenedEntryMasks,
+                      MergeVisited, ResolvedBlocks);
+    bool CycleChanged = LL.run();
     // Roadmap H94b: eliminating a loop's divergent exit `CondBr` in favor
     // of an unconditional fall-through plus a mask computation (this
     // pass's whole point) can leave one of that `CondBr`'s own successors
@@ -10780,6 +10823,18 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
       StableUniformityInfo UI3(F, DT3, CI3);
       DiamondFlattener DF2(F, DT3, PDT3, CI3, UI3, MergeVisited,
                            ResolvedBlocks);
+      BasicBlock *LateDiamondStart = nullptr;
+      auto GetPureCycleExit = [&](BasicBlock *Header) -> BasicBlock * {
+        if (!DT3.dominates(LateDiamondStart, Header))
+          return nullptr;
+        return LL.getPureMaskedCycleExit(Header, CI3, UI3);
+      };
+      auto NarrowCycleEntry = [&](BasicBlock *Header, const MaskPair &Masks) {
+        LL.narrowLateCycleEntryMasks(Header, Masks);
+      };
+      DiamondFlattener PureChildDF(F, DT3, PDT3, CI3, UI3, MergeVisited,
+                                   ResolvedBlocks, GetPureCycleExit,
+                                   NarrowCycleEntry);
       bool FlattenedAny = true;
       while (FlattenedAny) {
         FlattenedAny = false;
@@ -10791,8 +10846,10 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
           // Revisit only regions whose existing memory masks will be narrowed,
           // never replaced, and which cannot change invocation-mask state.
           bool InCycle = CI3.getCycle(&BB).isValid();
-          if (DF2.flattenLoopBodyDiamond(&BB,
-                                         /*RequireMaskedMemory=*/InCycle)) {
+          LateDiamondStart = &BB;
+          auto &Flattener = InCycle ? DF2 : PureChildDF;
+          if (Flattener.flattenLoopBodyDiamond(
+                  &BB, /*RequireMaskedMemory=*/InCycle)) {
             Changed = true;
             FlattenedAny = true;
             DT3.recalculate(F);
