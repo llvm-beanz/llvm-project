@@ -1858,6 +1858,11 @@ layouts with checked dimensions, mip counts, total sizes and optional required
 row/slice pitches. Immutable geometry replaces borrowed creation-layout pointers.
 The existing 96-byte WARP allocation metadata carries dimension, format,
 pitch, total size and mip/array counts; no KMD change is required.
+Shared imports reuse the original runtime-opened KMD allocation. Single-mip
+nonarray 1D/2D imports validate the complete layout from the actual row pitch,
+including alignment, overflow and logical/allocation bounds, without clearing
+the original bytes. This does not establish array, mip-chain or volume strides;
+those imports still need a verified layout contract or clean public refusal.
 D3D subresource indices map to `(mip = index % mipCount, layer = index /
 mipCount)` against mip-major storage. The stock runtime's SELECT_SUBRESOURCE
 copy layout carries an index in the placement offset; recording resolves it

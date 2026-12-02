@@ -2335,15 +2335,15 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
          !F.State.LiveHeaps;
 }
 
-bool sharedTextureImport() {
+bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
   Fixture F;
   auto &Errors = F.Errors;
   F.RuntimeResource.handle = &Errors;
   Errors.Resource = F.RuntimeResource.handle;
   feme::probe::WarpKmdAllocationInfo Info{};
-  Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  Info.ResourceDimension = Dimension;
   Info.Width = 7;
-  Info.Height = 5;
+  Info.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : 5;
   Info.Depth = Info.ArraySize = Info.MipLevels = Info.SampleDesc.Count = 1;
   Info.Format = DXGI_FORMAT_R32_UINT;
   Info.Pitch = 512;
@@ -2412,7 +2412,9 @@ bool sharedTextureImport() {
 
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") &&
-         runHeapScenario(L"shared-buffer-import") && sharedTextureImport() &&
+         runHeapScenario(L"shared-buffer-import") &&
+         sharedTextureImport(D3D10DDIRESOURCE_TEXTURE1D) &&
+         sharedTextureImport(D3D10DDIRESOURCE_TEXTURE2D) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
          removedResourceOperations();

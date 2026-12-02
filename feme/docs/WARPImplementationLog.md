@@ -730,6 +730,29 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Shared nonarray 1D texture imports
+
+Profile v181 extends the validated original-allocation import path to
+single-mip nonarray Texture1D. With one row and one slice, the original
+allocation pitch completely describes storage; no array, mip or volume stride
+is inferred. The same pitch alignment, overflow, logical-span and allocation
+bounds checks apply to 1D and 2D. Native controls exercise padded 1D/2D mappings,
+malformed pitches, untouched original bytes and balanced locks.
+
+Four new owned/reference R32_UINT and RGBA8_UNORM 1D controls verify exported
+shape, exact guarded readback after exporter/handle release and replay.
+All 23 selected sharing controls/diagnostics and the native compute/DDI fixture
+pass. The former isolated unsupported-1D diagnostic now tests a 1D array;
+the eight unsupported-layout diagnostics remain explicitly failure diagnostics.
+
+A separate bounded admission investigation observed optimization flags 0x1
+at shared-texture creation, 0x9 during import and 0x3 for an ordinary UAV
+texture. DETERMINISTIC is therefore not a demonstrated selective shared-creation
+hook. Returning a zero-size allocation description on the deterministic mip
+query did not prevent successful creation/export followed by import removal.
+That experiment and all temporary tracing were removed. Broader sharing remains
+an unresolved W2(c) gate; the accepted static-sampler exception is unchanged.
+
 #### Public compute-root admission and shared-layout diagnostics
 
 Profile v180 expands the owned/reference compute-root matrix to 90

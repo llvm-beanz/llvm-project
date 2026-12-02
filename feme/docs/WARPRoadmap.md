@@ -376,8 +376,8 @@ Owned and stock controls copy all mips of uncompressed volume and array
 textures and typed/typeless BC arrays before checking readback and guards.
 The same-format planar controls copy both planes of committed and placed
 NV12, P010 and P016 textures before guarded readback and shader loads.
-Committed single-mip nonarray 2D texture sharing now also passes owned and
-stock WARP controls for R32_UINT, RGBA8_UNORM and BC1_UNORM. Imports preserve
+Committed single-mip nonarray 1D/2D texture sharing now also passes owned and
+stock WARP controls for R32_UINT and RGBA8_UNORM, plus BC1_UNORM in 2D. Imports preserve
 the original KMD mapping and row pitch; exporter/handle release, guarded
 readback and replay pass. Native controls reject malformed imported pitches
 before locking. Other shared texture layouts and cross-process/UMD coverage
@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v180 inventory
+The generated v181 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -411,17 +411,20 @@ clean-refusal acceptance gate, not the other W2 gates, and changes no runtime
 behavior. The [implementation log](WARPImplementationLog.md#static-sampler-filter-mode-acceptance-decision-2026-12-02)
 records the decision and supporting investigation.
 
-**W2(c) shared-layout boundary:** the completed single-mip 2D importer does
+**W2(c) shared-layout boundary:** the completed single-mip nonarray 1D/2D importer does
 not infer mip/array/volume storage from a base pitch and page-rounded size.
 An attempted versioned per-resource layout blob made shared texture creation
 fail with device removal before export on the current route; it was removed.
 Broader sharing needs a verified layout channel or clean public admission
 restriction, not an unchecked layout guess. Eight isolated public diagnostics
-now confirm that stock WARP admits shared mip chains, arrays, 1D textures and
+now confirm that stock WARP admits shared mip chains, 1D/2D arrays and
 volumes, whereas FeMe import removes the device. Returning normal private
 sizes and then `DXGI_ERROR_UNSUPPORTED` from the open callback also removes
 the device; that experiment was removed. These diagnostics do not close this
-gate or extend the accepted static-sampler policy exception.
+gate or extend the accepted static-sampler policy exception. Measured
+DETERMINISTIC allocation-info flags appear during import, not as a selective
+shared-creation hook; an attempted zero-size response did not avoid removal
+and was removed.
 
 | Milestone | Status | Summary |
 |---|---|---|
@@ -892,7 +895,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | The accepted 2026-12-02 option 2 decision excludes static-sampler filter-mode mismatches from the clean-refusal guarantee; retain their diagnostics without counting device removal as clean rejection or mismatched execution support. Correct execution of supported matching configurations remains required. Compute admission now checks SRV/UAV array register/range/space/class/visibility, CBV compatibility, typed buffer/texture root eligibility, and static or descriptor-table regular/comparison sampler bindings. Extend retained-shader checks beyond this passing matrix. Extend the tier 3 controls to other image shapes and sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Sharing now covers committed default-heap buffers, buffer-only default heaps and single-mip nonarray 2D textures; support other shapes or reject them without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Sharing now covers committed default-heap buffers, buffer-only default heaps and single-mip nonarray 1D/2D textures; support other shapes or reject them without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission

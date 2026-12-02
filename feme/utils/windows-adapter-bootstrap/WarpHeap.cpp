@@ -1141,7 +1141,8 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       return E_INVALIDARG;
   } else {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    if (Desc.ResourceType != D3D12DDI_RT_TEXTURE2D)
+    if (Desc.ResourceType != D3D12DDI_RT_TEXTURE1D &&
+        Desc.ResourceType != D3D12DDI_RT_TEXTURE2D)
       return E_INVALIDARG;
 #else
     return E_NOTIMPL;

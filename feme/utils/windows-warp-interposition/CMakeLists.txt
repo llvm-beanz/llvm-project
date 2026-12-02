@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 180)
+  set(FEME_WARP_PROFILE_VERSION 181)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -672,12 +672,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(
         NAME "os-routed-warp-compiler-${ownership}-shared-texture-${format}"
         COMMAND warp-compiler-harness "${shared_texture_flag}" "${format}")
+      if(NOT format STREQUAL "bc1")
+        feme_add_probe_test(
+        NAME "os-routed-warp-compiler-${ownership}-shared-texture-${format}-1d"
+        COMMAND warp-compiler-harness "${shared_texture_flag}" "${format}" 1d)
+      endif()
     endforeach()
     set(shared_layout_flag "--shared-texture-layout-diagnostic")
     if(ownership STREQUAL "reference")
       set(shared_layout_flag "--reference-shared-texture-layout-diagnostic")
     endif()
-    foreach(shape IN ITEMS mips array volume 1d)
+    foreach(shape IN ITEMS mips array volume 1d-array)
       feme_add_probe_test(
         NAME "os-routed-warp-compiler-${ownership}-shared-layout-diagnostic-${shape}"
         COMMAND warp-compiler-harness "${shared_layout_flag}" "${shape}")

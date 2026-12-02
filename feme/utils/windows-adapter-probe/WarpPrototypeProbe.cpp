@@ -643,15 +643,17 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
   return Valid ? S_OK : report("Shared buffer data or guard changed", E_FAIL);
 }
 
-HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format) {
+HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
+                              bool OneD) {
   constexpr UINT Bytes = 4096;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   D3D12_RESOURCE_DESC Desc{};
-  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Dimension = OneD ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
+                        : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   Desc.Width = Format == DXGI_FORMAT_BC1_UNORM ? 8 : 7;
-  Desc.Height = Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
+  Desc.Height = OneD ? 1 : Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.Format = Format;
   Desc.SampleDesc.Count = 1;
@@ -759,6 +761,8 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format) {
   if (!Imported || Imported->GetDesc().Dimension != Desc.Dimension ||
       Imported->GetDesc().Width != Desc.Width ||
       Imported->GetDesc().Height != Desc.Height ||
+      Imported->GetDesc().DepthOrArraySize != Desc.DepthOrArraySize ||
+      Imported->GetDesc().MipLevels != Desc.MipLevels ||
       Imported->GetDesc().Format != Format)
     return report("Incorrect imported texture description", E_FAIL);
   Result = Allocator->Reset();
@@ -824,6 +828,7 @@ HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, bool Reference,
   } else {
     Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
     Desc.Height = 1;
+    Desc.DepthOrArraySize = 2;
   }
   ComPtr<ID3D12Resource> Texture, Imported;
   HRESULT Result =
@@ -831,8 +836,10 @@ HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, bool Reference,
              Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
                                              &Desc, D3D12_RESOURCE_STATE_COMMON,
                                              nullptr, IID_PPV_ARGS(&Texture)));
-  if (FAILED(Result))
+  if (FAILED(Result)) {
+    report("Layout creation removal status", Device->GetDeviceRemovedReason());
     return Result;
+  }
   HANDLE Shared = nullptr;
   Result = report("Export layout admission texture",
                   Device->CreateSharedHandle(Texture.Get(), nullptr,
@@ -10968,12 +10975,14 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceSharedBuffer || OwnedSharedBufferImport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-export") == 0);
   bool SharedTexture =
-      Argc == 3 &&
+      (Argc == 3 || Argc == 4) &&
       (std::wcscmp(Argv[1], L"--shared-texture") == 0 ||
        std::wcscmp(Argv[1], L"--reference-shared-texture") == 0) &&
       (std::wcscmp(Argv[2], L"uint") == 0 ||
        std::wcscmp(Argv[2], L"rgba8") == 0 ||
-       std::wcscmp(Argv[2], L"bc1") == 0);
+       std::wcscmp(Argv[2], L"bc1") == 0) &&
+      (Argc == 3 ||
+       (std::wcscmp(Argv[3], L"1d") == 0 && std::wcscmp(Argv[2], L"bc1") != 0));
   bool ReferenceSharedTexture =
       SharedTexture && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool SharedTextureLayout =
@@ -10984,7 +10993,7 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[2], L"mips") == 0 ||
        std::wcscmp(Argv[2], L"array") == 0 ||
        std::wcscmp(Argv[2], L"volume") == 0 ||
-       std::wcscmp(Argv[2], L"1d") == 0);
+       std::wcscmp(Argv[2], L"1d-array") == 0);
   bool ReferenceSharedTextureLayout =
       SharedTextureLayout && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool ReferenceExplicitRemoval =
@@ -11127,8 +11136,9 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
-        "--[reference-]shared-texture {uint,rgba8,bc1}|"
-        "--[reference-]shared-texture-layout-diagnostic {mips,array,volume,1d}|"
+        "--[reference-]shared-texture {uint,rgba8,bc1} [1d]|"
+        "--[reference-]shared-texture-layout-diagnostic "
+        "{mips,array,volume,1d-array}|"
         "--[reference-]placed-buffers|"
         "--[reference-]cross-queue-placed-buffers [compute]|"
         "--[reference-]placed-residency|"
@@ -11368,10 +11378,11 @@ int wmain(int Argc, wchar_t **Argv) {
         ReferenceSharedHeap || OwnedSharedHeap);
   if (SUCCEEDED(Result) && SharedTexture)
     Result = exerciseSharedTexture(
-        Device.Get(), std::wcscmp(Argv[2], L"uint") == 0 ? DXGI_FORMAT_R32_UINT
-                      : std::wcscmp(Argv[2], L"bc1") == 0
-                          ? DXGI_FORMAT_BC1_UNORM
-                          : DXGI_FORMAT_R8G8B8A8_UNORM);
+        Device.Get(),
+        std::wcscmp(Argv[2], L"uint") == 0  ? DXGI_FORMAT_R32_UINT
+        : std::wcscmp(Argv[2], L"bc1") == 0 ? DXGI_FORMAT_BC1_UNORM
+                                            : DXGI_FORMAT_R8G8B8A8_UNORM,
+        Argc == 4);
   if (SUCCEEDED(Result) && SharedTextureLayout)
     Result = exerciseSharedTextureLayout(Device.Get(), Reference, Argv[2]);
   if (SUCCEEDED(Result) && ExplicitRemoval)
