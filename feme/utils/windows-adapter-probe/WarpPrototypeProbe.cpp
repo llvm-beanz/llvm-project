@@ -4155,10 +4155,14 @@ bool isArrayUAVPromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray2DUAV;
 }
 
+enum class RawClearCheck { Whole, Rectangles, VectorLoads };
+
 HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
-                         bool RawRects) {
+                         RawClearCheck Check) {
   const bool Raw = Format == DXGI_FORMAT_R32_TYPELESS;
   const bool Uint = Format != DXGI_FORMAT_R32_FLOAT;
+  const bool RawRects = Check == RawClearCheck::Rectangles;
+  const bool RawLoads = Check == RawClearCheck::VectorLoads;
   constexpr UINT Words = 32, OverlayFirst = 8, OverlayWords = 13;
   D3D12_RESOURCE_DESC TargetDesc{};
   TargetDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -4266,6 +4270,35 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   if (FAILED(Result))
     return report("Create UAV clear command objects", Result);
 
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  if (RawLoads) {
+    D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0};
+    D3D12_ROOT_PARAMETER Parameters[2]{};
+    Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    Parameters[0].DescriptorTable = {1, &Range};
+    Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    Parameters[1].Descriptor.ShaderRegister = 1;
+    D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+    RootDesc.NumParameters = std::size(Parameters);
+    RootDesc.pParameters = Parameters;
+    constexpr char Source[] = R"(
+      RWByteAddressBuffer input : register(u0);
+      RWByteAddressBuffer output : register(u1);
+      [numthreads(1, 1, 1)]
+      void main() {
+        uint bytes;
+        input.GetDimensions(bytes);
+        output.Store4(0, input.Load4(bytes - 8));
+        output.Store4(16, input.Load4(bytes));
+      }
+    )";
+    Result = createComputePipeline(Device, Source, sizeof(Source) - 1, RootDesc,
+                                   Root, Pipeline, nullptr, "cs_5_1");
+    if (FAILED(Result))
+      return Result;
+  }
+
   ID3D12DescriptorHeap *Heaps[] = {GPU.Get()};
   List->SetDescriptorHeaps(1, Heaps);
   D3D12_RESOURCE_BARRIER Barrier{};
@@ -4302,6 +4335,14 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   List->SetPredication(Predicate.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   Clear(0, true, 0, nullptr);
   List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  if (RawLoads) {
+    List->ResourceBarrier(1, &Barrier);
+    List->SetComputeRootSignature(Root.Get());
+    List->SetPipelineState(Pipeline.Get());
+    List->SetComputeRootDescriptorTable(0, {GPUStart.ptr + Step});
+    List->SetComputeRootUnorderedAccessView(1, Target->GetGPUVirtualAddress());
+    List->Dispatch(1, 1, 1);
+  }
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
   Barrier.Transition = {Target.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -4320,6 +4361,10 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
       }
       std::memcpy(Expected.data() + 512 + I * sizeof(UINT32),
                   UintValues[InOverlay], sizeof(UINT32));
+    }
+    if (RawLoads) {
+      UINT32 Loads[8] = {UintValues[1][0], UintValues[1][0]};
+      std::memcpy(Expected.data() + 512, Loads, sizeof(Loads));
     }
   }
   for (UINT I = 0; !Raw && I < 2; ++I) {
@@ -10451,7 +10496,9 @@ int wmain(int Argc, wchar_t **Argv) {
                   (std::wcscmp(Argv[3], L"float") == 0 ||
                    std::wcscmp(Argv[3], L"uint") == 0 ||
                    std::wcscmp(Argv[3], L"raw") == 0 ||
-                   std::wcscmp(Argv[3], L"raw-rect") == 0);
+                   std::wcscmp(Argv[3], L"raw-rect") == 0 ||
+                   std::wcscmp(Argv[3], L"raw-load") == 0);
+  bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
                    ReferenceRecordCounters || ReferenceStatistics ||
@@ -10512,7 +10559,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]cross-queue-placed-buffers [compute]|"
         "--[reference-]placed-residency|"
         "--[reference-]compute-root-validation|"
-        "--[reference-]uav-clear {direct,compute} {float,uint,raw,raw-rect}|"
+        "--[reference-]uav-clear "
+        "{direct,compute} {float,uint,raw,raw-rect,raw-load}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -10742,14 +10790,18 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && ComputeRootValidation)
     Result = exerciseComputeRootValidation(Device.Get());
   if (SUCCEEDED(Result) && UAVClear) {
-    bool RawRects = std::wcscmp(Argv[3], L"raw-rect") == 0;
-    bool Raw = RawRects || std::wcscmp(Argv[3], L"raw") == 0;
+    RawClearCheck Check = std::wcscmp(Argv[3], L"raw-rect") == 0
+                              ? RawClearCheck::Rectangles
+                          : RawLoadClear ? RawClearCheck::VectorLoads
+                                         : RawClearCheck::Whole;
+    bool Raw =
+        Check != RawClearCheck::Whole || std::wcscmp(Argv[3], L"raw") == 0;
     DXGI_FORMAT Format = Raw ? DXGI_FORMAT_R32_TYPELESS
                          : std::wcscmp(Argv[3], L"uint") == 0
                              ? DXGI_FORMAT_R32_UINT
                              : DXGI_FORMAT_R32_FLOAT;
     Result = exerciseUAVClear(
-        Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, RawRects);
+        Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, Check);
   }
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(
@@ -10911,7 +10963,8 @@ int wmain(int Argc, wchar_t **Argv) {
       UINT ExpectedShaders = ComputeRootValidation              ? 22
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
-                                     IndirectConstants || RootPromises || Planar
+                                     IndirectConstants || RootPromises ||
+                                     Planar || RawLoadClear
                                  ? 3
                                  : 2;
       ValidOwned &=

@@ -910,6 +910,8 @@ disjoint and overlapping rectangles, and unchanged bytes outside them.
 The independent SM5.1 and DXIL buffer bounds cases pass on both routes:
 raw vector stores write the in-bounds DWORDs even when the tail of the
 store falls outside the view. Structured stores retain whole-write checks.
+The public SM5.1 raw UAV load controls likewise preserve in-view DWORDs
+and return zero for out-of-view DWORDs on direct and compute lists.
 
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and

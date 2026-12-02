@@ -1608,6 +1608,16 @@ other placement still verifies alias activation and a split transition
 across two lists in one submission. All ten selected placed-buffer and
 residency controls pass.
 
+#### Partial raw UAV vector loads
+
+Inventory v174 preserves the in-view DWORDs of a vector load from an
+unstructured raw UAV and zeros each out-of-view DWORD. Structured and
+SRV load lowering is unchanged. The public SM5.1 controls use a bounded
+nonzero-offset view and check partially and fully out-of-view reads on
+direct and compute lists. All four pass on FeMe and stock WARP. The
+end-to-end CPU fixture also checks the no-wrap case in JIT, linear
+reference and AOT modes.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
