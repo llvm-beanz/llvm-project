@@ -146339,3 +146339,80 @@ milestones remain open and advertisements are unchanged. Existing notes
 are preserved byte-for-byte as a prefix; unrelated work and adjacent CTS
 changes are untouched. Nothing was pushed. This is a targeted follow-up,
 not another full CTS run or a claim that every reported failure is fixed.
+
+# CTS discard-only fragment self-loop retirement
+
+Rechecked the supplied run-aoxjq2lj report and the latest exact original
+selection: 207 Pass / 20 Fail, with five known timeout exclusions unchanged.
+Classified all sixteen remaining original GraphicsFuzz diagnostics from the
+retained header-exit-original-final logs. The nested-infinite-loop discard
+case had a particularly small fresh pre-Linearize reproducer: resource
+comparison, normal output/return, or an empty relay into a self-loop
+containing only feme.stage.discard(true).
+
+Existing closed non-returning-arm handling excludes invocation-mask
+operations intentionally. Extending that recognizer to accept discard
+would preserve the physical self-loop even though every entering lane had
+already retired. Instead normalize this terminal discard-only shape before
+CFG analysis. For a void fragment entry with exactly one existing return,
+split that return into a common exit and redirect the discard-only self-edge
+there. Retain the discard call for ordinary diamond live/side-effect mask
+lowering. This supplies real reconvergence while keeping discarded lanes
+out of normal-path output writes and preserving returning helper status.
+No new cancellation, general early-return, arbitrary non-returning-arm or
+top-level late-dispatch support is claimed.
+
+The reduced discard-self-loop.ll failed before the change with the actual
+no-reconvergence diagnostic. Its native regression covers widths four and
+eight, both branch orientations, every per-lane discard bit pattern, every
+prefix entry-mask size including empty/partial waves, and full/alternating
+side-effect masks. The oracle checks 94,080 output and final-mask values.
+Conditional-discard, demote and additional-store variants remain rejected;
+blocks with extra instructions, functions without one existing return and
+other shader stages are outside this fold. The first FileCheck draft
+incorrectly banned even unconditional straight-line branches; it was
+corrected to check elimination of conditional control and preservation
+of masked output/return operations. No compiler behavior was changed to
+satisfy that overly strict textual assertion.
+
+The new native regression and existing nonreturning-output-arm and
+discard-in-diamond regressions pass. The actual nested-infinite-loop CTS
+draw passes after the change, with fresh IR retained. The complete serial
+check-feme suite passes 4,513 checks with 29 Unsupported. Builds used
+sccache, assertions and disabled PCH. Code, native regression and design
+contract are committed separately as c320af5984fc.
+
+Final original selection: 227 cases, 208 Pass / 19 Fail. Final broader
+selection: 769 cases, 751 Pass / 16 Fail / 2 NotSupported, including all
+757 GraphicsFuzz cases at 741 Pass / 16 Fail. Exact key-set and per-case
+comparison against the header-exit baseline finds only
+two-nested-infinite-loops-discard changing Fail to Pass. No regression
+was detected. All 72 loop controls and 17 focused controls pass. All
+1,120 final QPA headers verify FeMe vendor 0x10000 and device identity:
+246 original, 785 broader, 72 loop and 17 focused. Each selection verified
+FeMe in the same launch environment; no Vulkan selection overlapped our
+builds or full suites. The five known timeout exclusions were not rerun.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are nested-discard-{baseline,fixed}/report.txt with fresh shader IR,
+discard-self-loop-fail-before.log, discard-loop-check-feme-final.log,
+discard-loop-{original,broader,loop-controls,focused}-final/report.txt and
+discard-loop-comparison-verification.log. Focused logs retain fresh IR.
+Session files retain the exact selection/comparison driver,
+run-discard-loop-final.py. Verified report and roadmap updates are
+committed separately as 7dc0f1ce679f.
+
+This remains a partial repair of the original report: 208 Pass, 19 Fail,
+four known finite-compute runner timeouts and one intentional device-loss
+timeout. Fifteen original GraphicsFuzz CFG/discard shapes, one genuine
+multiphase tessellation-control barrier, two mandatory-feature/conformance
+checks and one experimental fence-timeout failure remain. Next work
+includes the retained parent/child prefix and exit-dispatch shapes,
+erased entry-mask lifetime, general live-outs and branching checked arms,
+optional/top-level late dispatch, genuine tessellation phase scheduling,
+actual missing mandatory features, external conformance certification and
+a tested watchdog/device-loss policy. Broad capability milestones stay
+open; no advertisement was relaxed to hide a failure. Existing notes
+remain an exact byte prefix. Unrelated work and adjacent CTS modifications
+are preserved; nothing was pushed. This is not a full CTS rerun or a claim
+that every reported failure is fixed.
