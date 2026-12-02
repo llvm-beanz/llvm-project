@@ -143020,3 +143020,55 @@ Do not run intentional system-wide residency pressure on this shared developer
 host; use a separately authorized isolated environment for such evidence.
 Passing diagnostics or scoped feature matrices must not be reported as W2
 closure. No system drivers, signing, registry or reboot settings were changed.
+
+# W2 single-mip 1D sharing, multi-list split batches and full public regression
+
+The repeated W2 completion request led to another bounded sharing-admission
+investigation rather than extending the accepted static-sampler exception.
+CheckResourceAllocationInfo observed SRV optimization flags 0x1 at shared
+creation, SRV|DETERMINISTIC 0x9 during import, and SRV|UAV 0x3 for an ordinary
+unshared UAV mip texture. DETERMINISTIC is not established as a selective
+shared-creation hook. Returning a zero-size description on the deterministic
+mip query did not avoid successful creation/export followed by import removal.
+That experiment and all temporary tracing were removed.
+
+Commit 2b305704aa0e admits single-mip nonarray 1D imports alongside the existing
+2D path. One row and one slice make the original pitch a complete layout;
+array, mip-chain and volume strides are still not inferred. Original allocation,
+pitch/alignment/overflow checks, permissions, bytes and balanced locks remain
+intact. Native padded-import controls now exercise both dimensions. Four new
+owned/reference R32_UINT/RGBA8_UNORM 1D controls verify shape, guarded readback
+after exporter/handle release and replay. All 23 selected sharing processes and
+the native compute/DDI fixture pass. The former unsupported-1D diagnostic now
+uses a 1D array, keeping eight unsupported-layout processes with unchanged
+removal/internal-error expectations.
+
+Commit 361100ac2192 adds eight public direct/compute same-batch multi-list split
+controls. Upload/BEGIN and END/dispatch execute in one ExecuteCommandLists call.
+Replayed END lists receive fresh BEGIN lists in the same batch. Held cases
+release both list/allocator pairs and CPU descriptors before opening the queue
+gate. Existing independent source/output oracles, descriptor updates, nulls and
+guards are reused. All sixteen same-list/cross-submission/same-batch controls
+pass; production state behavior is unchanged.
+
+Full cached/assertions-enabled/PCH-disabled check-feme passes 4472 tests, with
+15 skipped and 10 unsupported, in 1209.90 seconds using one worker and a
+900-second per-test timeout. FeMe CPU Vulkan Device was verified in that shell.
+The complete compiler-backed public selection passes 6537/6537 in 1308.90 seconds
+with two workers. Its 6508 unique required inventory gates all match passing
+processes, as do the eight shared-layout and eight static-sampler diagnostics.
+All twelve new sharing/batch gates are registered. Profile v182 remains an
+internal W2-in-progress subset with bridge22/artifact20 and null product feature
+level. Local logs are build-rel\w2-v182-check-feme.log and
+build-rel\w2-v182-public-compiler.log.
+
+The roadmap/log record this full evidence and retain the actual W2 blockers.
+All mapped typed/typeless dimensional UAV controls were already registered;
+the full run verifies them rather than claiming a new implementation.
+Passing diagnostics do not establish clean refusal. Broader sharing still
+needs a verified layout/metadata contract or genuinely clean public admission;
+other binding/promise, counter/atomic, resource/residency and state/queue
+acceptance matrices remain open. Do not silently broaden the sampler-only
+policy decision or guess a new WARP KMD ABI. Residency pressure/priority evidence
+requires a separately authorized isolated environment, not this shared host.
+No system drivers, signing, registry or reboot settings were changed.
