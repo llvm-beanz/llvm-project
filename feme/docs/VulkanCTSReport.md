@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **206 cases pass**:
-134 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **207 cases pass**:
+135 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -154,6 +154,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Predictive entry masks for pure children behind parent resource gates | 1 |
 | Short-circuit uniform resource-dependent body exits with distinct captures | 1 |
 | Memory-guarded optional resource exits with per-lane captures and checked work | 1 |
+| Short-circuit resource header exits before finalized child continuations | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -580,12 +581,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 21 Fail, four runner timeouts and the
+**Remaining original problem cases: 20 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 17 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 16 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -594,7 +595,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-206 Pass, 21 Fail, zero InternalError and zero Unrun. It excludes exactly four
+207 Pass, 20 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -640,11 +641,13 @@ Combining adjacent uniform resource-dependent exit checks adds one without
 regressing any of those 204 passing cases.
 Normalizing memory-guarded optional resource exits adds one without
 regressing any of those 205 passing cases.
+Combining adjacent resource checks in the header adds one without
+regressing any of those 206 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,510 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,512 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -1172,6 +1175,80 @@ IR. All 1,122 final QPA headers verify FeMe: 248 original, 787 broader,
 the unchanged five timeout exclusions. `memory-guard-exit-final-run.log`
 records a device identity check before each selection; no Vulkan selection
 overlapped our builds or full unit suites.
+
+The short-circuit-header follow-up repairs
+`graphicsfuzz.cov-register-coalescer-live-intervals-target-instr-info-for-discard-for-discard`.
+After relay normalization, its parent header and first body block hold
+adjacent resource-dependent exit checks, followed by a finalized child and
+its own parent-exit dispatch. The existing body-exit combiner excluded the
+header, so later pass-through cleanup mistook the second exit for a local
+diamond. Admit the header under the same read-only/speculation, ownership,
+empty-relay, single-predecessor and available-capture proofs. Preserve
+short-circuit reads and distinct captures, then merge the second block into
+the header so normal header/child-exit lowering claims each check once.
+Simply redirecting the first branch without that merge is insufficient.
+
+The new native `short-circuit-header-exits.ll` checks 288,000 output/guard
+values: eight width/orientation pipelines, each over 1,000 bound/exit/child
+settings. Its divergent child exits expose a second defect: constant early
+exit tags were restored on closed-diamond paths but not on a check directly
+after a uniform header. A later natural exit could therefore lose a retired
+lane's reason. Extend the existing constant-tag restoration to this direct
+shape using its recorded per-lane exited-via-check flag, without a new value
+shadow or a general optional-gate/live-out relaxation. Require an enclosing
+cycle to consume the child's newly divergent exit dispatch. Checked memory,
+captures, distinct reasons, partial waves, enclosing masks and zero-trip
+paths remain observable in the native oracle.
+
+`header-exit-counterfactual.log` retains actual/native rejection without
+header fusion, actual/native rejection without merging the second check
+into the header, native exit 76 for an unpredicated invalid second
+descriptor, and the original native child-reason mismatch without direct
+tag restoration. All temporary switches were removed.
+`header-exit-stability.log` records twenty verified actual
+Linearize/SIMDize and twenty native full-pipeline compilations.
+These stability compilations preceded the final child-only scope restriction.
+The first full suite's sole failure was an older FileCheck expecting an
+exit PHI now removed by fusion. Retain its PHI-grouping coverage with a
+non-speculatable ordinary load in that check, without weakening its
+original assertions. `header-exit-check-feme-phi-shape.log` retains that
+failure; `header-exit-check-feme-unscoped.log` then passed 4,511 checks with
+29 Unsupported. The broader CTS comparison nevertheless caught a genuine
+regression in `graphicsfuzz.cov-fragcoord-integer-loop-reduce-to-range`:
+restoring tags in its top-level loop introduced late dispatch divergence
+before a separate divergent loop, with no enclosing cycle to consume it.
+Restrict the new direct-check restoration to child loops; existing
+closed-diamond handling is unchanged. The reduced
+`top-level-exit-tag-before-divergent-loop.ll` fails before that restriction
+and passes after it. `header-exit-unscoped-{original,broader}/report.txt`
+and `header-exit-unscoped-comparison-verification.log` retain the caught
+regression, rather than treating aggregate totals as a no-regression proof.
+`header-exit-scoped-probe/report.txt` confirms both actual draws pass after
+the correction and retains fresh shader IR. These artifacts remain under
+`cts-followup-20261202/`.
+
+The final scoped full suite passes 4,512 checks with 29 Unsupported in
+`header-exit-check-feme-final.log`. Its first attempt had one intermittent
+reference-mode `Tools/feme-run/repeat-dispatch.ll` output mismatch,
+retained in `header-exit-check-feme-repeat-dispatch-flake.log`; that test
+passed immediately in isolation and the complete serial rerun passed
+without further code changes. Code/design and the child-only corrective
+regression are committed separately as `057914e8187e` and `30d6720e2052`.
+
+The final scoped original selection is **207 Pass / 20 Fail** out of 227.
+The broader selection is **750 Pass / 17 Fail / 2 NotSupported** out of
+769, including 740 Pass / 17 Fail across all 757 GraphicsFuzz cases.
+Exact key-set and per-case comparisons against the memory-guarded-exit
+baseline find only the coalescer case changing Fail to Pass, with no
+regressions. All 72 loop controls and 16 focused controls pass; the latter
+already includes the range-reduction regression. Reports are
+`header-exit-{original,broader,loop-controls,focused}-final/report.txt`,
+with fresh IR in the focused logs. The final
+`header-exit-comparison-verification.log` verifies 1,121 FeMe vendor/device
+QPA headers: 247 original, 786 broader, 72 loop and 16 focused. Each
+selection confirmed FeMe in its launch environment, and none overlapped
+our builds or full suites. The five known timeout exclusions are unchanged;
+this is not a full CTS rerun or completion of the broader CFG milestones.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
