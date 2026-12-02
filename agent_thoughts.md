@@ -142786,10 +142786,10 @@ record, guarded resolves, replay, and held lifetime. This does not add
 stream-output draws. The native bindless UAV methods separately pass
 5,899 SM5.1 and 5,900 DXIL assertions on both routes; native constant-buffer
 methods pass 35 and 36 assertions, respectively. Multithreaded fence waits
-pass 30 assertions and duplicate-event waits pass 22 on each route. The
-focused compiler/DDI checks passed; the short timeout on the larger image
-fixture was insufficient. Full `check-feme` was restarted with the normal
-timeout and verified FeMe Vulkan ICD selection.
+pass 30 assertions and duplicate-event waits pass 22 on each route. Full
+`check-feme` with verified FeMe Vulkan ICD selection passed 4,472 tests,
+with 15 skipped and 10 unsupported. This covers the focused compiler/DDI
+cases and the larger image fixture.
 
 The next native UAV-store control reaches the unsupported float UAV clear
 callback. The dynamic static-sampler method is not a passing stock oracle:
