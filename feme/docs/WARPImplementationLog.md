@@ -1552,6 +1552,19 @@ descriptor class and compute visibility return `E_INVALIDARG` without
 device removal. This is a PSO compatibility check, not an inline constant
 size validation guarantee.
 
+#### Recorded scalar 32-bit image UAV clears
+
+Inventory v169 executes `ClearUnorderedAccessViewFloat` for `R32_FLOAT`
+and `ClearUnorderedAccessViewUint` for `R32_UINT` 2D and 2D-array views on
+direct and compute lists. Recording copies the
+CPU UAV descriptor, clear value and rectangles; execution resolves the
+live view and checks unordered-access state before touching texels.
+Clears respect the captured predicate and preserve unselected texels.
+Eight public controls cover a nonzero mip, a one-layer rectangular
+overlay, a predicated clear, CPU descriptor heap release, replay, and
+exact readback and padding guards. Other formats, view dimensions and
+buffer clears remain unsupported.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

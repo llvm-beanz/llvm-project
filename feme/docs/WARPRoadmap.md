@@ -900,6 +900,11 @@ stream-output draws. Typed slot validation, partial cross-queue resolves,
 guard bytes, replay and held lifetime are covered. Emitting and counting
 stream-output primitives remains W3 graphics work.
 
+Direct and compute lists support full and rectangular `R32_FLOAT` and
+`R32_UINT` 2D/2D-array UAV clears. Both routes verify the selected mip and layer,
+predication, CPU descriptor snapshot lifetime, and guarded readback. Other
+clear formats, dimensions and buffer clears remain open.
+
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and
 unblocks a waiting compute queue without device removal. Same-device

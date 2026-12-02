@@ -2294,12 +2294,19 @@ struct IndirectDispatchLayout {
 
 struct RecordedCommand;
 
+struct ImageUAVClear {
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
+  UINT32 Value = 0;
+  FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
+};
+
 struct RecordedCommandData {
   enum class Kind {
     Dispatch,
     IndirectDispatch,
     Copy,
     AtomicCopy,
+    ImageUAVClear,
     Barrier,
     Predication,
     ImmediateWrite,
@@ -2350,6 +2357,7 @@ struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
+  std::unique_ptr<ImageUAVClear> UAVClear;
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -3626,6 +3634,17 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   if (Command->StaticSamplerCount)
     std::copy_n(Command->StaticSamplers.data(), Command->StaticSamplerCount,
                 Copy->StaticSamplers.data());
+  if (Command->UAVClear) {
+    const auto &Clear = *Command->UAVClear;
+    Copy->UAVClear.reset(new (std::nothrow) ImageUAVClear);
+    if (!Copy->UAVClear || !Copy->UAVClear->Rects.allocate(Clear.Rects.size()))
+      return E_OUTOFMEMORY;
+    Copy->UAVClear->View = Clear.View;
+    Copy->UAVClear->Value = Clear.Value;
+    if (Clear.Rects.size())
+      std::copy_n(Clear.Rects.data(), Clear.Rects.size(),
+                  Copy->UAVClear->Rects.data());
+  }
   Copy->Queries = Command->Queries;
   if (Copy->Queries)
     ++Copy->Queries->References;
@@ -4047,6 +4066,80 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
     State->Last = Prepared.Last;
     Prepared.First = Prepared.Last = nullptr;
   }
+}
+
+void recordImageUAVClear(D3D12DDI_HCOMMANDLIST List,
+                         D3D12DDI_GPU_DESCRIPTOR_HANDLE GPU,
+                         D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
+                         D3D12DDI_HRESOURCE Resource, const void *Values,
+                         UINT Count, const D3D12DDI_RECT *Rects,
+                         DXGI_FORMAT Format) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE) ||
+      !Resource.pDrvPrivate || !Values || (Count && !Rects)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
+  HRESULT Result = S_OK;
+  {
+    DescriptorAccess Access;
+    auto *Heap = *findDescriptorHeap(State->DescriptorHeap);
+    auto *Slot = descriptorRange(State->Owner, CPU.ptr, 1, true);
+    if (!Heap || Heap->Owner != State->Owner ||
+        !descriptorTableSlot(Heap, GPU.ptr, 0) || !Slot || Slot->Namespace != 2)
+      Result = E_INVALIDARG;
+    else if (!Slot->Image ||
+             Slot->UAVImageView.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+             Slot->UAVImageView.Format != Format)
+      Result = E_NOTIMPL;
+    else
+      View = Slot->UAVImageView;
+  }
+  if (FAILED(Result)) {
+    reportObjectError(List, Result);
+    return;
+  }
+  if (View.hDrvResource.pDrvPrivate != Resource.pDrvPrivate) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  auto Command =
+      std::unique_ptr<RecordedCommand>(new (std::nothrow) RecordedCommand);
+  if (Command)
+    Command->UAVClear.reset(new (std::nothrow) ImageUAVClear);
+  if (!Command || !Command->UAVClear ||
+      !Command->UAVClear->Rects.allocate(Count)) {
+    reportObjectError(List, E_OUTOFMEMORY);
+    return;
+  }
+  Command->Type = RecordedCommand::Kind::ImageUAVClear;
+  Command->UAVClear->View = View;
+  std::memcpy(&Command->UAVClear->Value, Values, sizeof(UINT32));
+  if (Count)
+    std::copy_n(Rects, Count, Command->UAVClear->Rects.data());
+  State->append(Command.release());
+}
+
+void APIENTRY clearUAVFloat(D3D12DDI_HCOMMANDLIST List,
+                            D3D12DDI_GPU_DESCRIPTOR_HANDLE GPU,
+                            D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
+                            D3D12DDI_HRESOURCE Resource, const FLOAT *Values,
+                            UINT Count, const D3D12DDI_RECT *Rects) {
+  recordImageUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
+                      DXGI_FORMAT_R32_FLOAT);
+}
+
+void APIENTRY clearUAVUint(D3D12DDI_HCOMMANDLIST List,
+                           D3D12DDI_GPU_DESCRIPTOR_HANDLE GPU,
+                           D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
+                           D3D12DDI_HRESOURCE Resource, const UINT *Values,
+                           UINT Count, const D3D12DDI_RECT *Rects) {
+  recordImageUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
+                      DXGI_FORMAT_R32_UINT);
 }
 
 void APIENTRY
@@ -4513,6 +4606,47 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   return S_OK;
 }
 
+HRESULT executeImageUAVClear(feme::probe::WarpBufferAccess &Access,
+                             const ImageUAVClear &Clear) {
+  FeMeWarpImageBinding Image;
+  std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> Layouts{};
+  HRESULT Result = Access.imageView(Clear.View, Image, Layouts);
+  if (FAILED(Result))
+    return Result;
+  const auto &Layout = Layouts[0];
+  UINT64 Size = (Image.ArrayLayers - 1) * Layout.SlicePitch +
+                (Image.Height - 1) * Layout.RowPitch +
+                UINT64(Image.Width) * sizeof(Clear.Value);
+  void *Data = nullptr;
+  Result =
+      Access.resourceRange(Clear.View.hDrvResource, Layout.Offset, Size, Data,
+                           true, D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
+  if (FAILED(Result))
+    return Result;
+  auto ClearRect = [&](const D3D12DDI_RECT &Rect) {
+    LONG Left = std::max(0L, Rect.left), Top = std::max(0L, Rect.top);
+    LONG Right = std::min<LONG>(Image.Width, Rect.right);
+    LONG Bottom = std::min<LONG>(Image.Height, Rect.bottom);
+    if (Left >= Right || Top >= Bottom)
+      return;
+    for (UINT Layer = 0; Layer < Image.ArrayLayers; ++Layer)
+      for (LONG Y = Top; Y < Bottom; ++Y) {
+        auto *Row = static_cast<unsigned char *>(Data) +
+                    Layer * Layout.SlicePitch + Y * Layout.RowPitch;
+        for (LONG X = Left; X < Right; ++X)
+          std::memcpy(Row + X * sizeof(Clear.Value), &Clear.Value,
+                      sizeof(Clear.Value));
+      }
+  };
+  if (Clear.Rects.size())
+    for (size_t I = 0; I < Clear.Rects.size(); ++I)
+      ClearRect(Clear.Rects[I]);
+  else
+    ClearRect({0, 0, static_cast<LONG>(Image.Width),
+               static_cast<LONG>(Image.Height)});
+  return S_OK;
+}
+
 HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
   feme::probe::WarpExecutionBatch Batch(
       State->Owner, State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
@@ -4638,6 +4772,10 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     if (Predicated)
       continue;
+    if (Command->Type == RecordedCommand::Kind::ImageUAVClear) {
+      Result = executeImageUAVClear(Access, *Command->UAVClear);
+      continue;
+    }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
       void *Data = nullptr;
       UINT64 Size = 0;
@@ -5122,6 +5260,8 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnSetComputeRoot32BitConstants = setRootConstants;
     Table.pfnSetComputeRootDescriptorTable = setRootTable;
     Table.pfnDispatch = dispatch;
+    Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
+    Table.pfnClearUnorderedAccessViewUint = clearUAVUint;
     Table.pfnExecuteIndirect = executeIndirect;
     Table.pfnCopyBufferRegion = copyBuffer;
     Table.pfnResourceCopy = copyResource;

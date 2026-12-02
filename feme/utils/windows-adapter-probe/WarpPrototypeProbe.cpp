@@ -4097,6 +4097,201 @@ bool isArrayUAVPromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray2DUAV;
 }
 
+HRESULT exerciseImageUAVClear(ID3D12Device *Device, bool Compute, bool Uint) {
+  D3D12_RESOURCE_DESC TextureDesc{};
+  TextureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  TextureDesc.Width = 8;
+  TextureDesc.Height = 8;
+  TextureDesc.DepthOrArraySize = 2;
+  TextureDesc.MipLevels = 2;
+  TextureDesc.Format = Uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_FLOAT;
+  TextureDesc.SampleDesc.Count = 1;
+  TextureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  constexpr UINT Bytes = 3072;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  ComPtr<ID3D12Resource> Texture, Readback, Predicate;
+  HRESULT Result = Device->CreateCommittedResource(
+      &Heap, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+      D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_PPV_ARGS(&Texture));
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&Readback));
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Buffer.Width = sizeof(UINT64);
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_GENERIC_READ,
+        nullptr, IID_PPV_ARGS(&Predicate));
+  if (FAILED(Result))
+    return report("Create image UAV clear resources", Result);
+
+  D3D12_RANGE NoRead{}, PredicateWritten{0, sizeof(UINT64)}, Full{0, Bytes};
+  void *Data = nullptr;
+  Result = Predicate->Map(0, &NoRead, &Data);
+  if (FAILED(Result))
+    return report("Map clear predicate", Result);
+  if (!Data) {
+    Predicate->Unmap(0, &NoRead);
+    return report("Missing clear predicate memory", E_FAIL);
+  }
+  std::memset(Data, 0, sizeof(UINT64));
+  Predicate->Unmap(0, &PredicateWritten);
+
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapDesc.NumDescriptors = 2;
+  ComPtr<ID3D12DescriptorHeap> CPU, GPU;
+  Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&CPU));
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&GPU));
+  if (FAILED(Result))
+    return report("Create image UAV clear descriptors", Result);
+  auto CPUStart = CPU->GetCPUDescriptorHandleForHeapStart();
+  auto GPUStart = GPU->GetGPUDescriptorHandleForHeapStart();
+  auto GPUCPUStart = GPU->GetCPUDescriptorHandleForHeapStart();
+  UINT Step = Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
+  D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+  View.Format = TextureDesc.Format;
+  View.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+  View.Texture2DArray.MipSlice = 1;
+  for (UINT I = 0; I < 2; ++I) {
+    View.Texture2DArray.FirstArraySlice = I;
+    View.Texture2DArray.ArraySize = 2 - I;
+    Device->CreateUnorderedAccessView(Texture.Get(), nullptr, &View,
+                                      {CPUStart.ptr + I * Step});
+    Device->CreateUnorderedAccessView(Texture.Get(), nullptr, &View,
+                                      {GPUCPUStart.ptr + I * Step});
+  }
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                           : D3D12_COMMAND_LIST_TYPE_DIRECT;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create image UAV clear command objects", Result);
+
+  ID3D12DescriptorHeap *Heaps[] = {GPU.Get()};
+  List->SetDescriptorHeaps(1, Heaps);
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition = {Texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+  List->ResourceBarrier(1, &Barrier);
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  Barrier.UAV.pResource = Texture.Get();
+  const FLOAT FloatValues[][4] = {{0.25f, 0.125f, 0.5f, 1.0f},
+                                  {0.75f, 1.0f, 0.0f, 0.0f}};
+  const UINT UintValues[][4] = {{0xf1234567, 0, 0, 0}, {0x89abcdef, 1, 2, 3}};
+  auto Clear = [&](UINT Slot, bool Overlay, UINT Count,
+                   const D3D12_RECT *Rects) {
+    D3D12_GPU_DESCRIPTOR_HANDLE GPUView{GPUStart.ptr + Slot * Step};
+    D3D12_CPU_DESCRIPTOR_HANDLE CPUView{CPUStart.ptr + Slot * Step};
+    if (Uint)
+      List->ClearUnorderedAccessViewUint(GPUView, CPUView, Texture.Get(),
+                                         UintValues[Overlay], Count, Rects);
+    else
+      List->ClearUnorderedAccessViewFloat(GPUView, CPUView, Texture.Get(),
+                                          FloatValues[Overlay], Count, Rects);
+  };
+  Clear(0, false, 0, nullptr);
+  List->ResourceBarrier(1, &Barrier);
+  D3D12_RECT Rects[] = {{1, 0, 3, 2}, {2, 1, 4, 3}};
+  Clear(1, true, 2, Rects);
+  List->ResourceBarrier(1, &Barrier);
+  List->SetPredication(Predicate.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  Clear(0, true, 0, nullptr);
+  List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition = {Texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE};
+  List->ResourceBarrier(1, &Barrier);
+  std::array<unsigned char, Bytes> Expected;
+  Expected.fill(0xcd);
+  for (UINT I = 0; I < 2; ++I) {
+    D3D12_TEXTURE_COPY_LOCATION Source{};
+    Source.pResource = Texture.Get();
+    Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    Source.SubresourceIndex = 1 + I * TextureDesc.MipLevels;
+    D3D12_TEXTURE_COPY_LOCATION Dest{};
+    Dest.pResource = Readback.Get();
+    Dest.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    Device->GetCopyableFootprints(&TextureDesc, Source.SubresourceIndex, 1,
+                                  512 + I * 1024, &Dest.PlacedFootprint,
+                                  nullptr, nullptr, nullptr);
+    if (Dest.PlacedFootprint.Offset != 512 + I * 1024 ||
+        Dest.PlacedFootprint.Footprint.RowPitch != 256)
+      return report("Unexpected clear readback footprint", E_FAIL);
+    List->CopyTextureRegion(&Dest, 0, 0, 0, &Source, nullptr);
+    for (UINT Y = 0; Y < 4; ++Y)
+      for (UINT X = 0; X < 4; ++X) {
+        bool InOverlay =
+            I && ((X >= 1 && X < 3 && Y < 2) || (X >= 2 && Y >= 1 && Y < 3));
+        auto Offset = Dest.PlacedFootprint.Offset +
+                      Y * Dest.PlacedFootprint.Footprint.RowPitch +
+                      X * sizeof(UINT32);
+        const void *Value =
+            Uint ? static_cast<const void *>(UintValues[InOverlay])
+                 : static_cast<const void *>(FloatValues[InOverlay]);
+        std::memcpy(Expected.data() + Offset, Value, sizeof(UINT32));
+      }
+  }
+  Result = List->Close();
+  if (FAILED(Result))
+    return report("Close image UAV clear list", Result);
+  CPU.Reset();
+  ID3D12CommandList *Lists[] = {List.Get()};
+  for (UINT Iteration = 1; Iteration <= 2; ++Iteration) {
+    Data = nullptr;
+    Result = Readback->Map(0, &NoRead, &Data);
+    if (FAILED(Result))
+      return report("Map clear readback guards", Result);
+    if (!Data) {
+      Readback->Unmap(0, &NoRead);
+      return report("Missing clear readback memory", E_FAIL);
+    }
+    std::memset(Data, 0xcd, Bytes);
+    Readback->Unmap(0, &Full);
+    Queue->ExecuteCommandLists(1, Lists);
+    Result = waitQueue(Queue.Get(), Fence.Get(), Iteration);
+    if (FAILED(Result))
+      return Result;
+    Data = nullptr;
+    Result = Readback->Map(0, &Full, &Data);
+    if (FAILED(Result))
+      return report("Map image UAV clear result", Result);
+    bool Exact = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
+    Readback->Unmap(0, &NoRead);
+    if (!Exact)
+      return report("Image UAV clear view or guard mismatch", E_FAIL);
+  }
+  return report("Image UAV clear exact view and guards",
+                Device->GetDeviceRemovedReason());
+}
+
 HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
   auto CheckPipeline = [&](const D3D12_VERSIONED_ROOT_SIGNATURE_DESC &Desc,
                            ID3DBlob *Shader, const char *Label,
@@ -10153,6 +10348,15 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ComputeRootValidation =
       ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
+  bool ReferenceImageUAVClear =
+      Argc == 4 && std::wcscmp(Argv[1], L"--reference-image-uav-clear") == 0;
+  bool ImageUAVClear =
+      (ReferenceImageUAVClear ||
+       (Argc == 4 && std::wcscmp(Argv[1], L"--image-uav-clear") == 0)) &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0) &&
+      (std::wcscmp(Argv[3], L"float") == 0 ||
+       std::wcscmp(Argv[3], L"uint") == 0);
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
                    ReferenceRecordCounters || ReferenceStatistics ||
@@ -10164,6 +10368,7 @@ int wmain(int Argc, wchar_t **Argv) {
                    ReferenceFootprints || ReferenceTextureViews ||
                    ReferenceFences || ReferenceExplicitRemoval ||
                    ReferenceComputeRootValidation || ReferenceSharedBuffer ||
+                   (ReferenceImageUAVClear && ImageUAVClear) ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -10191,7 +10396,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
-      !BudgetedResidency && !SharedBuffer) {
+      !BudgetedResidency && !SharedBuffer && !ImageUAVClear) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -10211,6 +10416,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
         "residency|"
         "--[reference-]compute-root-validation|"
+        "--[reference-]image-uav-clear {direct,compute} {float,uint}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -10438,6 +10644,10 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
     Result = exerciseComputeRootValidation(Device.Get());
+  if (SUCCEEDED(Result) && ImageUAVClear)
+    Result = exerciseImageUAVClear(Device.Get(),
+                                   std::wcscmp(Argv[2], L"compute") == 0,
+                                   std::wcscmp(Argv[3], L"uint") == 0);
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(
         Device.Get(),
@@ -10666,6 +10876,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : UnboundedPromises                 ? 5
                            : IndirectBuffers                   ? 6
                            : AtomicCopies || IndirectConstants ? 5
+                           : ImageUAVClear                     ? 4
                            : RecordCounters                    ? 6
                            : PredicateSnapshots || ImmediateWrites ||
                                    PipelineStatistics || RootPromises
@@ -10691,6 +10902,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : UnboundedPromises                 ? 6u
                          : IndirectBuffers                   ? 7u
                          : AtomicCopies || IndirectConstants ? 6u
+                         : ImageUAVClear                     ? 5u
                          : RecordCounters                    ? 7u
                          : PredicateSnapshots || ImmediateWrites ||
                                  PipelineStatistics || RootPromises
