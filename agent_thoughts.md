@@ -145733,3 +145733,39 @@ missing mandatory features, external conformance certification and a tested
 watchdog/device-loss policy. Fresh captures also retain the still-unsupported
 global-counter, uniform-xor-bound, large-array and discard/control-flow
 shapes. The broader roadmap milestones remain open.
+
+# Completed upstream rebase on 3f2ba1f4d98e
+
+Continued the user's in-progress rebase of cbieneman/feme onto
+3f2ba1f4d98e. The original branch tip was830d3993d4a7 and all68 original
+commits are preserved, ending atf9ea4140767d before this new notes commit.
+The only conflict was an append-only agent_thoughts.md update. Kept the
+complete upstream WARP investigation history and appended the incoming CTS
+history, without selecting one side over the other. The remaining59
+commits then replayed without further conflicts.
+
+The full range-diff has67 identical patches; the remaining patch differs
+only in its notes append context. Independent tree checks establish that
+all40 branch-only changed paths are byte-identical to the original branch
+and all24 upstream-only changed paths are byte-identical to the new base.
+The only shared changed paths are agent_thoughts.md and feme/.instructions.md.
+The merged notes are exactly the upstream file plus the original branch's
+complete appended suffix. All original instructions patches also match
+in range-diff. There are no dropped commits or code conflict resolutions.
+
+The cached assertions-enabled, PCH-disabled build of feme_vulkan and
+feme-opt and the complete serial check-feme suite pass:4506 tests passed,
+29 Unsupported, no failures. No source or test expectations needed changing
+after the rebase. This validates the combined local CTS repairs and new
+upstream changes; it is not another CTS run, and the preceding CTS outcome
+accounting is retained without claiming fresh rendering measurements.
+
+Audit artifacts are in this session's files directory:
+rebase-20261202-range-diff.txt, rebase-20261202-upstream-delta.txt and
+rebase-20261202-check-feme.log. The branch is restored, the rebase state
+is gone, and unrelated untracked files were preserved. Nothing was pushed
+and no remote refs or PR metadata were changed.
+
+Future CTS work can continue on this rebased branch using the retained
+reproducers and open roadmap items. The remaining control-flow, barrier,
+feature/conformance and watchdog limitations are not closed by this rebase.
