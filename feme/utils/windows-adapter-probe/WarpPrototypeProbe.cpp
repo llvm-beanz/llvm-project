@@ -805,7 +805,7 @@ HRESULT exerciseSharedFence(ID3D12Device *Device, ID3D12CommandQueue *Queue,
 
 HRESULT exerciseFences(ID3D12Device *Device) {
   ComPtr<ID3D12Fence> Fence;
-  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandQueue> Queue, Producer;
   HRESULT Result = report(
       "Create application fence",
       Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)));
@@ -821,7 +821,7 @@ HRESULT exerciseFences(ID3D12Device *Device) {
   if (!Event)
     return report("Create fence completion event",
                   HRESULT_FROM_WIN32(GetLastError()));
-  bool PendingWait = false;
+  bool PendingWait = false, PendingProducer = false;
   Result = [&]() -> HRESULT {
     if (Fence->GetCompletedValue() != 0)
       return report("Initial fence value mismatch", E_FAIL);
@@ -899,6 +899,48 @@ HRESULT exerciseFences(ID3D12Device *Device) {
       return Status;
     if (Fence->GetCompletedValue() != 5)
       return report("Release did not unblock the queue fence signal", E_FAIL);
+
+    Status = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Producer));
+    if (SUCCEEDED(Status))
+      Status = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                   IID_PPV_ARGS(&Abandoned));
+    if (FAILED(Status))
+      return report("Create pending signal objects", Status);
+    Status = Producer->Wait(Fence.Get(), 7);
+    if (FAILED(Status))
+      return report("Hold the producer signal", Status);
+    PendingProducer = true;
+    Status = Producer->Signal(Abandoned.Get(), 1);
+    if (SUCCEEDED(Status))
+      Status = Producer->Signal(Fence.Get(), 8);
+    if (SUCCEEDED(Status))
+      Status = Abandoned->SetEventOnCompletion(UINT64_MAX, Event);
+    if (SUCCEEDED(Status))
+      Status = Queue->Wait(Abandoned.Get(), UINT64_MAX);
+    if (SUCCEEDED(Status))
+      Status = Queue->Signal(Fence.Get(), 6);
+    if (FAILED(Status))
+      return report("Queue pending signal and abandoned waits", Status);
+    if (WaitForSingleObject(Event, 100) != WAIT_TIMEOUT ||
+        Abandoned->GetCompletedValue() != 0 || Fence->GetCompletedValue() != 5)
+      return report("Pending producer or abandoned wait completed early",
+                    E_FAIL);
+    Abandoned.Reset();
+    if (WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0)
+      return report("Release with pending producer did not wake CPU wait",
+                    E_FAIL);
+    Status = waitFence(Fence.Get(), 6);
+    if (FAILED(Status))
+      return Status;
+    if (Fence->GetCompletedValue() != 6)
+      return report("Release changed the held producer's ordering", E_FAIL);
+    Status = Fence->Signal(7);
+    if (FAILED(Status))
+      return report("Release producer after abandoned wait", Status);
+    PendingProducer = false;
+    Status = waitFence(Fence.Get(), 8);
+    if (FAILED(Status))
+      return Status;
     Status = exerciseSharedFence(Device, Queue.Get(), Event);
     if (FAILED(Status))
       return Status;
@@ -910,6 +952,12 @@ HRESULT exerciseFences(ID3D12Device *Device) {
   if (PendingWait) {
     HRESULT Cleanup =
         report("Release failed fence test wait", Fence->Signal(3));
+    if (FAILED(Cleanup))
+      Result = Cleanup;
+  }
+  if (PendingProducer) {
+    HRESULT Cleanup =
+        report("Release failed producer fence wait", Fence->Signal(7));
     if (FAILED(Cleanup))
       Result = Cleanup;
   }

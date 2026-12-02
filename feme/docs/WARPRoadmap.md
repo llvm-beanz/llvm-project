@@ -913,7 +913,9 @@ store falls outside the view. Structured stores retain whole-write checks.
 
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and
-unblocks a waiting compute queue without device removal. Same-device
+unblocks a waiting compute queue without device removal, even when a
+separately gated producer has a pending signal on that fence. The
+producer stays blocked until its own gate opens. Same-device
 shared-fence imports also retain the fence after closing the exported
 handle and dropping the exporter; CPU and queue signals through one
 import are visible to the other. A CPU rewind is visible through both

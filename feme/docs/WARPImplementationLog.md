@@ -1587,6 +1587,16 @@ public controls check disjoint and overlapping intervals and untouched
 gaps on both WARP routes and queue types. All 16 clear controls pass,
 along with both public compute root-compatibility controls.
 
+#### Bounded fence release with an outstanding signal
+
+Inventory v172 extends the public fence controls on both routes. A
+producer queue holds a pending signal on the released fence behind a
+separate gate. Dropping the last application reference wakes the CPU
+event and the consumer queue without releasing the producer. Explicitly
+opening the producer gate then drains that queue without device removal.
+This tests lifetime and wake ordering without relying on large copies or
+timing how long GPU work takes.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
