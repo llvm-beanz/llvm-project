@@ -4964,8 +4964,8 @@ private:
                            const MaskPair &BodyEntryMasks,
                            const MaskPair &MasksAtLatch);
 
-  /// Combine two uniform resource-dependent body exits, retaining
-  /// short-circuit read masks and distinct exit-PHI values.
+  /// Combine two uniform resource-dependent exits, retaining short-circuit
+  /// read masks, distinct exit-PHI values and the header's check position.
   bool combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
                                    BasicBlock *ExitBlock);
 
@@ -7434,8 +7434,8 @@ bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
     return false;
   for (BasicBlock &First : F) {
     auto *FirstBr = dyn_cast<CondBrInst>(First.getTerminator());
-    if (&First == Header || &First == Latch || CI.getCycle(&First) != C ||
-        !FirstBr || isDivergentBranch(FirstBr))
+    if (&First == Latch || CI.getCycle(&First) != C || !FirstBr ||
+        isDivergentBranch(FirstBr))
       continue;
     auto FirstExit = matchExitCheckWithRelay(First, ExitBlock, Latch);
     if (!FirstExit)
@@ -7509,6 +7509,13 @@ bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
         SecondExit->ExitOnTrue ? SecondBuilder.CreateNot(Continue) : Continue);
     UncondBrInst::Create(Second, FirstBr->getIterator());
     FirstBr->eraseFromParent();
+    // Keep a combined header check in the header, not as a second body exit
+    // beside a finalized child's exit dispatch.
+    if (&First == Header) {
+      bool Merged = MergeBlockIntoPredecessor(Second);
+      assert(Merged && "single-predecessor check must merge into its header");
+      (void)Merged;
+    }
     DT.recalculate(F);
     PDT.recalculate(F);
     return true;
@@ -9645,11 +9652,15 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // Some lanes may have exited through the check before the remaining
       // lanes reach a uniform header exit. That edge bypasses Latch, so reuse
       // the recorded header shadow rather than this round's latch value.
-      // The pre-/post-check diamond extensions also restore constant tags,
-      // without a shadow. Other paths retain their existing dispatch handling.
+      // Closed diamonds and a check immediately after the header also restore
+      // constant tags, without a shadow. Optional gates retain their existing
+      // dispatch handling.
       Value *HeaderCheckValue = CheckShadow;
-      if ((FlattenCheckedBody || FlattenPreRegionDiamonds) && CheckValue &&
-          isa<Constant>(CheckValue))
+      bool DirectHeaderCheck =
+          HeaderExit && HeaderExit->StayInLoop == CheckBlock;
+      if ((FlattenCheckedBody || FlattenPreRegionDiamonds ||
+           DirectHeaderCheck) &&
+          CheckValue && isa<Constant>(CheckValue))
         HeaderCheckValue = CheckValue;
       if (HeaderExit && !HeaderDivergent && HeaderCheckValue &&
           HeaderExit->RelayBlock != Latch)

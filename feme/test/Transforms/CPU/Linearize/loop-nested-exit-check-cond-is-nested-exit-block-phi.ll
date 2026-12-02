@@ -172,6 +172,8 @@ Flow7._crit_edge:                                 ; preds = %Flow7
   br label %Flow8
 
 51:                                               ; preds = %48
+  ; Keep this check non-speculatable so header fusion retains the exit PHI.
+  %keep.exit.phi = load i32, ptr %1, align 4
   %52 = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 1, i64 0, i1 true)
   %53 = icmp slt i32 %.1, %52
   br i1 %53, label %57, label %.Flow5_crit_edge

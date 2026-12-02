@@ -665,7 +665,7 @@ where it's discussed, and summarized here:
   entry later. This predicts a controlling gate dependency, not merely a
   data dependency of the child's exit condition; it does not relax the
   cleanup's child, merge or ownership validation.
-- **Two uniform resource-dependent body exits can short-circuit together.**
+- **Two uniform resource-dependent exits can short-circuit together.**
   After relay normalization, a loop with a uniform header exit may have
   two adjacent uniform resource/image-dependent checks that exit through
   distinct empty relay chains to the same exit block. Require the second
@@ -679,6 +679,16 @@ where it's discussed, and summarized here:
   children before it and enclosing masks. Ordinary memory, opaque calls,
   stores/atomics, nonempty exit relays and unavailable exit values remain
   excluded. This does not generalize arbitrary multiple-exit loops.
+  The first check may also be the header itself. After combining predicates
+  and captures, merge its single-predecessor second check into the header,
+  retaining the header's exit-check role beside a finalized child's later
+  parent exit. Merely making the header-to-check edge unconditional leaves
+  that second check liable to be mistaken for a local body diamond.
+  A child with a uniform header and a divergent check immediately after it
+  must also restore constant exit tags on a later natural header exit, using
+  its recorded per-lane exited-via-check flag. Such constants need no value
+  shadow. Optional-gate dispatch and general live-out restoration remain
+  separately restricted.
 - **A private-memory guard may bypass a resource exit and its checked work.**
   Normalize a currently uniform guard/check pair in a leaf loop with a
   uniform header exit and an unconditional backedge. Require exactly those
