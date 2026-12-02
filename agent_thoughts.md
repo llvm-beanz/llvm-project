@@ -146227,3 +146227,115 @@ features, external certification and a tested watchdog/device-loss policy.
 Broader capability milestones remain open; advertisements are unchanged.
 Unrelated files and adjacent CTS modifications are preserved. Nothing was
 pushed. This is not a full CTS rerun or a claim that all failures are fixed.
+
+# CTS short-circuit header exits and child-only tag restoration
+
+The next report follow-up classified the seventeen remaining original
+GraphicsFuzz diagnostics. The captured cosh-return-inf-unused shader
+still combines a finalized child, discard/output dispatch and another child
+inside an unsupported parent pre-region. No repair is claimed for it.
+Session artifacts retain cosh-exit-{input,named}.ll and its trace.
+
+The cov-register-coalescer-live-intervals-target-instr-info-for-discard-for-discard
+shader has two adjacent uniform resource-dependent exits starting in its
+parent header, before a finalized child and that child's parent-exit dispatch.
+The existing combiner excluded headers, allowing later cleanup to misidentify
+the second exit as a local body diamond. Admit a header-first pair under
+the existing read-only/speculation, ownership, empty-relay, available-capture
+and single-predecessor restrictions. Predicating the second read and selecting
+the distinct captures remains necessary. Merge the second check into the
+header, rather than merely redirecting its branch, to preserve header-exit
+ownership during later child lowering.
+
+The native short-circuit-header-exits.ll fixture initially lacked the
+required single synthetic child exit; the fixture was corrected without
+relaxing compiler ownership guards. Its divergent child then exposed a real
+reason mismatch: a later natural uniform child-header exit overwrote an
+already retired lane's constant early-exit tag. Reuse the recorded per-lane
+exited-via-check flag for a direct check immediately after that header.
+Constant tags need no value shadow. The eight width/orientation pipelines
+check 288,000 output/guard values over 1,000 bound/exit/child settings each,
+including partial waves, enclosing masks, checked memory, captured carries
+and distinct reasons. All pass with the correction.
+
+Direct counterfactuals retained in header-exit-counterfactual.log prove
+the separate requirements: disabling header fusion rejects actual/native
+inputs; omitting the merge also rejects both; disabling the second-read
+mask exits 76 with header-read-not-predicated; disabling tag restoration
+reproduces the native child-reason mismatch. Every temporary switch was
+removed. Twenty actual verified Linearize/SIMDize compilations and twenty
+native full-pipeline compilations passed before the later scope restriction.
+Two attempted opaque/volatile rejection assertions were not retained because
+the independent whole-body fallback could accept that shape; no new
+negative-variant rejection claim is made.
+
+The first full suite had one stale FileCheck: header fusion legitimately
+removed an exit PHI that an existing grouping test was intended to inspect.
+An unused ordinary load makes that check non-speculatable, retaining the
+test's original PHI-grouping assertions rather than weakening them. The next
+complete suite passed 4,511 tests with 29 Unsupported. Header fusion,
+native regression and design contract were committed as 057914e8187e.
+
+Exact original-case comparison initially showed 207 Pass / 20 Fail, but
+the broader selection caught a genuine Pass-to-Fail regression in
+cov-fragcoord-integer-loop-reduce-to-range. Aggregate broader counts alone
+would have hidden it behind the newly repaired coalescer case. The new
+constant-tag restoration had also applied to a top-level uniform loop,
+creating late dispatch divergence before a separate divergent loop, with
+no enclosing cycle to consume it. Restrict only the new direct-check
+restoration to child cycles; existing closed-diamond behavior is unchanged.
+The reduced top-level-exit-tag-before-divergent-loop.ll fails before this
+restriction and passes after it. Five targeted regressions pass, and the
+two actual CTS draws both pass with fresh shader IR and verified FeMe QPA
+identity. The scope correction, reduced test and design update are a
+separate commit, 30d6720e2052; the earlier commit was not amended.
+
+The final scoped full suite passes 4,512 tests with 29 Unsupported, using
+sccache, assertions and disabled PCH. Its first attempt encountered an
+intermittent reference-mode repeat-dispatch.ll output mismatch; that test
+passed immediately in isolation and the full serial rerun passed without
+further source changes. Both full logs are retained, including the failed
+attempt, rather than claiming the first run passed.
+
+Final original selection: 227 cases, 207 Pass / 20 Fail. Final broader
+selection: 769 cases, 750 Pass / 17 Fail / 2 NotSupported, including all
+757 GraphicsFuzz cases at 740 Pass / 17 Fail. Exact key-set and per-case
+comparisons against the memory-guarded-exit baseline find only the coalescer
+case changing Fail to Pass, with no regressions. All 72 loop controls and
+16 focused controls pass. The range-reduction case was already among the
+fifteen prior focused controls, so only the newly repaired coalescer is
+added; an initial driver assertion incorrectly expected it to be new and
+was corrected before launching any final selections. All 1,121 final
+QPA headers verify FeMe vendor 0x10000 and device name: 247 original,
+786 broader, 72 loop and 16 focused. Every selection confirmed FeMe in
+the same launch environment; none overlapped our builds/full suites.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+include header-exit-{original,broader,loop-controls,focused}-final/report.txt,
+header-exit-comparison-verification.log, header-exit-scoped-probe/report.txt,
+header-exit-check-feme-final.log,
+header-exit-check-feme-repeat-dispatch-flake.log,
+header-exit-check-feme-unscoped.log,
+header-exit-check-feme-phi-shape.log, header-exit-counterfactual.log and
+header-exit-stability.log. The caught regression is preserved separately in
+header-exit-unscoped-{original,broader}/report.txt and
+header-exit-unscoped-comparison-verification.log. Focused/scoped-probe logs
+retain fresh pre-Linearize shader IR. Session files retain named actual
+inputs, traces, the native mismatch and the exact comparison driver.
+Verified results and roadmap updates are committed as b616099e6813.
+
+Original accounting remains partial: 207 Pass, 20 Fail, four known finite
+compute runner timeouts and one intentional device-loss timeout. The five
+exclusions were not rerun or claimed repaired. Sixteen original
+GraphicsFuzz CFG/discard failures, one genuine multiphase tessellation-control
+barrier, two mandatory-feature/conformance checks and one experimental
+fence-timeout failure remain. Next work includes the retained cosh and
+exhaust/never-called parent shapes, checked-child prefix/exit handling,
+uniform-xor/shared merges, erased entry-mask lifetime, general live-outs and
+branching checked arms, optional/top-level late dispatch, invocation-mask
+changes, actual tessellation phase scheduling and mandatory features,
+external certification and a tested watchdog/device-loss policy. Broad
+milestones remain open and advertisements are unchanged. Existing notes
+are preserved byte-for-byte as a prefix; unrelated work and adjacent CTS
+changes are untouched. Nothing was pushed. This is a targeted follow-up,
+not another full CTS run or a claim that every reported failure is fixed.
