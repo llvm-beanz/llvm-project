@@ -665,6 +665,20 @@ where it's discussed, and summarized here:
   entry later. This predicts a controlling gate dependency, not merely a
   data dependency of the child's exit condition; it does not relax the
   cleanup's child, merge or ownership validation.
+- **Two uniform resource-dependent body exits can short-circuit together.**
+  After relay normalization, a loop with a uniform header exit may have
+  two adjacent uniform resource/image-dependent checks that exit through
+  distinct empty relay chains to the same exit block. Require the second
+  check to have just the first as its predecessor and to contain only
+  masked read-only resource/image calls and safely speculatable,
+  memory-free instructions. Predicate those reads with the first check's
+  continuation condition, select the appropriate exit-PHI values on the
+  second exit edge, and combine the continuation conditions with a select
+  that preserves short-circuit poison behavior. Existing checked-loop
+  lowering then handles the single combined check, including finalized
+  children before it and enclosing masks. Ordinary memory, opaque calls,
+  stores/atomics, nonempty exit relays and unavailable exit values remain
+  excluded. This does not generalize arbitrary multiple-exit loops.
 - **Relay-peel safety probes look through child cycles.** Before redirecting
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.

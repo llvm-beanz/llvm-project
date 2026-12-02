@@ -4964,6 +4964,11 @@ private:
                            const MaskPair &BodyEntryMasks,
                            const MaskPair &MasksAtLatch);
 
+  /// Combine two uniform resource-dependent body exits, retaining
+  /// short-circuit read masks and distinct exit-PHI values.
+  bool combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
+                                   BasicBlock *ExitBlock);
+
   bool linearizeCycle(CycleRef C);
 
   /// Roadmap L197: attempts every descendant of \p C, post-order (deepest
@@ -7260,6 +7265,105 @@ Value *LoopLinearizer::closeLatch(BasicBlock *Latch, BasicBlock *Header,
   return Continue;
 }
 
+bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
+                                                 BasicBlock *ExitBlock) {
+  BasicBlock *Header = CI.getHeader(C);
+  auto HeaderExit = matchExitCheckWithRelay(*Header, ExitBlock, Latch);
+  if (!HeaderExit || HeaderExit->Br->getParent() != Header ||
+      isDivergentBranch(HeaderExit->Br))
+    return false;
+  for (BasicBlock &First : F) {
+    auto *FirstBr = dyn_cast<CondBrInst>(First.getTerminator());
+    if (&First == Header || &First == Latch || CI.getCycle(&First) != C ||
+        !FirstBr || isDivergentBranch(FirstBr))
+      continue;
+    auto FirstExit = matchExitCheckWithRelay(First, ExitBlock, Latch);
+    if (!FirstExit)
+      continue;
+    BasicBlock *Second = FirstExit->StayInLoop;
+    auto *SecondBr = dyn_cast<CondBrInst>(Second->getTerminator());
+    if (Second == Header || Second == Latch || CI.getCycle(Second) != C ||
+        Second->getSinglePredecessor() != &First || !SecondBr ||
+        isDivergentBranch(SecondBr))
+      continue;
+    auto SecondExit = matchExitCheckWithRelay(*Second, ExitBlock, Latch);
+    if (!SecondExit || FirstExit->RelayBlock == SecondExit->RelayBlock)
+      continue;
+    auto IsEmptyRelay = [&](const ExitCheck &Exit) {
+      BasicBlock *Cur = Exit.Br->getSuccessor(Exit.ExitOnTrue ? 0 : 1);
+      if (Cur == ExitBlock)
+        return false;
+      for (unsigned Depth = 0; Cur != ExitBlock && Depth != 8; ++Depth) {
+        auto *Br = dyn_cast<UncondBrInst>(Cur->getTerminator());
+        if (Cur->size() != 1 || !Br)
+          return false;
+        Cur = Br->getSuccessor(0);
+      }
+      return Cur == ExitBlock;
+    };
+    if (!IsEmptyRelay(*FirstExit) || !IsEmptyRelay(*SecondExit) ||
+        !llvm::all_of(*Second, [](Instruction &I) {
+          if (isa<PHINode, CondBrInst>(I))
+            return true;
+          if (auto *Call = dyn_cast<CallInst>(&I))
+            if (auto RC = matchResourceCall(*Call);
+                RC && RC->Mask && !RC->StoredValue)
+              return true;
+          return !I.mayReadOrWriteMemory() && isSafeToSpeculativelyExecute(&I);
+        }))
+      continue;
+    SmallPtrSet<Value *, 8> FirstVisited, SecondVisited;
+    if (!dependsOnResourceOrImageLoadInCycle(FirstBr->getCondition(), C, CI,
+                                             FirstVisited) ||
+        !dependsOnResourceOrImageLoadInCycle(SecondBr->getCondition(), C, CI,
+                                             SecondVisited))
+      continue;
+    if (!llvm::all_of(ExitBlock->phis(), [&](PHINode &PN) {
+          return DT.dominates(
+                     PN.getIncomingValueForBlock(FirstExit->RelayBlock),
+                     SecondBr) &&
+                 DT.dominates(
+                     PN.getIncomingValueForBlock(SecondExit->RelayBlock),
+                     SecondBr);
+        }))
+      continue;
+    IRBuilder<> FirstBuilder(FirstBr);
+    Value *FirstContinue = FirstExit->ExitOnTrue
+                               ? FirstBuilder.CreateNot(FirstBr->getCondition())
+                               : FirstBr->getCondition();
+    // The second block now also executes for lanes that exited at the first
+    // check. Predicate its reads before making that path unconditional.
+    for (Instruction &I : *Second)
+      if (auto *Call = dyn_cast<CallInst>(&I))
+        if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
+          narrowCallMask(Call, Call->arg_size() - 1, FirstContinue);
+    IRBuilder<> SecondBuilder(SecondBr);
+    // Keep distinct captures, including exit-reason tags, on the shared edge.
+    for (PHINode &PN : ExitBlock->phis()) {
+      Value *V = SecondBuilder.CreateSelect(
+          FirstContinue, PN.getIncomingValueForBlock(SecondExit->RelayBlock),
+          PN.getIncomingValueForBlock(FirstExit->RelayBlock),
+          "exit.chain.value");
+      PN.setIncomingValueForBlock(SecondExit->RelayBlock, V);
+    }
+    Value *SecondContinue =
+        SecondExit->ExitOnTrue
+            ? SecondBuilder.CreateNot(SecondBr->getCondition())
+            : SecondBr->getCondition();
+    Value *Continue = SecondBuilder.CreateSelect(FirstContinue, SecondContinue,
+                                                 SecondBuilder.getFalse(),
+                                                 "exit.chain.continue");
+    SecondBr->setCondition(
+        SecondExit->ExitOnTrue ? SecondBuilder.CreateNot(Continue) : Continue);
+    UncondBrInst::Create(Second, FirstBr->getIterator());
+    FirstBr->eraseFromParent();
+    DT.recalculate(F);
+    PDT.recalculate(F);
+    return true;
+  }
+  return false;
+}
+
 bool LoopLinearizer::linearizeCycle(CycleRef C) {
   // This milestone linearizes the single-exit, single-latch shape
   // `feme::cpu::verifyStructured` guarantees every cycle already has (see
@@ -7820,6 +7924,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   // available to gate whether `recoverRelayExitCheck`'s own structural
   // fallback is safe to try on `Header`/`Latch` at all -- see that
   // decision's own comment.
+  combineUniformResourceExits(C, Latch, ExitBlock);
   SmallVector<BasicBlock *, 2> OtherCondBrBlocks;
   for (BasicBlock &BB : F)
     if (CI.contains(C, &BB) && &BB != Header && &BB != Latch &&
