@@ -567,6 +567,18 @@ where it's discussed, and summarized here:
   loop-carried shadow. Other exit paths retain their existing dispatch
   handling; generalizing tag restoration across post-loop child dispatch
   requires separate support.
+- **A closed local output diamond may precede an exit check.** If the
+  ordinary pre-check pass-through walk fails but its post-check continuation
+  is uniform and has no optional bypass, admit simple reconverging diamonds
+  with two non-empty unconditional arms in the same cycle. Neither arm may
+  cross a child/control boundary, contain the check or escape block, or
+  perform discard/demote/helper operations. Uniform prefix paths, including
+  finalized child loops, retain their existing handling. After applying the
+  real pre-check parent masks, serialize these diamonds and re-narrow their
+  already-masked operations per arm. Refresh the check condition from its
+  terminator when its merge PHI is replaced. As on the closed post-check
+  path, preserve constant captured exit tags across a later uniform header
+  exit; do not broaden restoration on unrelated dispatch paths.
 - **Serialized integer division and remainder use safe inactive divisors.**
   Predication selects divisor one for inactive live lanes, including
   vector-valued operations. Selecting away an unused result alone is

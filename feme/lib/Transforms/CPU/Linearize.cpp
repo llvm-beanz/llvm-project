@@ -1972,6 +1972,17 @@ bool hasStageMaskOps(Function &F) {
   return false;
 }
 
+static bool hasInvocationMaskOps(BasicBlock *BB) {
+  return llvm::any_of(*BB, [](Instruction &I) {
+    auto *Call = dyn_cast<CallInst>(&I);
+    feme::StageOpKind Kind;
+    return Call && feme::isStageOpCall(*Call, &Kind) &&
+           (Kind == feme::StageOpKind::Discard ||
+            Kind == feme::StageOpKind::Demote ||
+            Kind == feme::StageOpKind::IsHelper);
+  });
+}
+
 /// Roadmap L440(c): folds every `br i1 <literal ConstantInt>, label A,
 /// label B` in \p F into an unconditional branch to the live successor,
 /// then deletes any block this leaves truly unreachable. Also folds a
@@ -4555,8 +4566,12 @@ private:
   /// blocks belong to); see this method's own definition comment for why
   /// a candidate whose innermost cycle is some *other*, nested cycle must
   /// be skipped here rather than re-examined as if it belonged to \p C.
-  bool flattenTaintedBranchesInRegion(const SmallPtrSetImpl<BasicBlock *> &Region,
-                                      MaskPair Masks, CycleRef C);
+  /// \p IncludeDivergent also lowers the closed pre-check diamonds admitted
+  /// by collectUniformPassThroughRegion with AllowDivergentDiamonds.
+  bool
+  flattenTaintedBranchesInRegion(const SmallPtrSetImpl<BasicBlock *> &Region,
+                                 MaskPair Masks, CycleRef C,
+                                 bool IncludeDivergent = false);
 
   /// Returns whether a value has the `.linearized` suffix, indicating it was
   /// created by DiamondFlattener when collapsing a divergent branch. Such
@@ -4779,10 +4794,13 @@ private:
   /// in anything but an `UnCondBr`/`CondBr` terminator, or a `CondBr`
   /// that is itself genuinely divergent (only \p To's own check may be
   /// that).
-  std::optional<SmallPtrSet<BasicBlock *, 8>>
-  collectUniformPassThroughRegion(BasicBlock *From, BasicBlock *To,
-                                  BasicBlock *ExitBlock, CycleRef C,
-                                  const SmallPtrSetImpl<BasicBlock *> &PeeledFrom);
+  /// With \p AllowDivergentDiamonds, also admit simple, closed diamonds in
+  /// this cycle, without empty arms, child/control boundaries or invocation
+  /// mask changes. The caller must flatten them with its real entry masks.
+  std::optional<SmallPtrSet<BasicBlock *, 8>> collectUniformPassThroughRegion(
+      BasicBlock *From, BasicBlock *To, BasicBlock *ExitBlock, CycleRef C,
+      const SmallPtrSetImpl<BasicBlock *> &PeeledFrom,
+      bool AllowDivergentDiamonds = false);
 
   /// Roadmap ENV6(c)(2)(g): the result of successfully recognizing a
   /// *uniform* `ChainGate` -- see `recognizeUniformChainGateMergeBypass`'s
@@ -6579,7 +6597,8 @@ BasicBlock *LoopLinearizer::findForwardExitCheckBlock(BasicBlock *From,
 std::optional<SmallPtrSet<BasicBlock *, 8>>
 LoopLinearizer::collectUniformPassThroughRegion(
     BasicBlock *From, BasicBlock *To, BasicBlock *ExitBlock, CycleRef C,
-    const SmallPtrSetImpl<BasicBlock *> &PeeledFrom) {
+    const SmallPtrSetImpl<BasicBlock *> &PeeledFrom,
+    bool AllowDivergentDiamonds) {
   bool Trace = ::getenv("FEME_DEBUG_PASSTHROUGH") != nullptr;
   auto PName = [](BasicBlock *BB) {
     std::string S;
@@ -6647,6 +6666,30 @@ LoopLinearizer::collectUniformPassThroughRegion(
     // same way it does everywhere else in this pass (see
     // `linearizeCycle`'s own comment).
     if (!PeeledFrom.contains(Cur) && isDivergentBranch(CBr)) {
+      // Only a local diamond may be serialized without changing the masks
+      // reaching the exit check. Never hide a path that skips that check.
+      if (AllowDivergentDiamonds) {
+        auto *Node = PDT.getNode(Cur);
+        BasicBlock *R =
+            Node && Node->getIDom() ? Node->getIDom()->getBlock() : nullptr;
+        SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
+        SmallPtrSet<BasicBlock *, 8> Blocks;
+        DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+        if (R && R != ExitBlock && CBr->getSuccessor(0) != R &&
+            CBr->getSuccessor(1) != R && CI.getCycle(R) == C &&
+            Probe.probeValidate(Cur, R, /*AllowCycleBoundaries=*/false,
+                                &Blocks) &&
+            !Blocks.contains(To) && !Blocks.contains(ExitBlock) &&
+            llvm::all_of(Blocks, [&](BasicBlock *BB) {
+              return CI.getCycle(BB) == C &&
+                     (BB == Cur || isa<UncondBrInst>(BB->getTerminator())) &&
+                     !hasInvocationMaskOps(BB);
+            })) {
+          Visited.insert(Blocks.begin(), Blocks.end());
+          Worklist.push_back(R);
+          continue;
+        }
+      }
       if (Trace) {
         errs() << "PTRACE: reject (divergent CondBr) " << PName(Cur)
                << "\n";
@@ -6959,7 +7002,8 @@ bool LoopLinearizer::isDivergentBranch(const CondBrInst *Br) const {
 }
 
 bool LoopLinearizer::flattenTaintedBranchesInRegion(
-    const SmallPtrSetImpl<BasicBlock *> &Region, MaskPair Masks, CycleRef C) {
+    const SmallPtrSetImpl<BasicBlock *> &Region, MaskPair Masks, CycleRef C,
+    bool IncludeDivergent) {
   // Collect candidates up front: `Region` is a `SmallPtrSet` with no
   // control-flow order, and flattening one block's diamond can delete
   // its own arms -- iterating a fixed snapshot avoids re-examining (or
@@ -6996,7 +7040,8 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
     if (CycleRef BBCycle = CI.getCycle(BB); BBCycle.isValid() && BBCycle != C)
       continue;
     SmallPtrSet<Value *, 8> Visited;
-    if (dependsOnTaintedValue(CBr->getCondition(), EmptyTainted, Visited))
+    if ((IncludeDivergent && isDivergentBranch(CBr)) ||
+        dependsOnTaintedValue(CBr->getCondition(), EmptyTainted, Visited))
       Candidates.push_back(BB);
   }
   for (BasicBlock *BB : Candidates) {
@@ -7006,9 +7051,9 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
       continue;
     DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
     if (!DF.flattenKnownDivergentBranch(BB, Masks)) {
-      diagnose(F, "loop has a branch in '" + BB->getName() +
-                      "' that became mask-dependent after masking but "
-                      "does not have the simple shape this pass can "
+      diagnose(F, "loop has a divergent or mask-dependent branch in '" +
+                      BB->getName() +
+                      "' that does not have the simple shape this pass can "
                       "flatten (roadmap milestone 6 deviation)");
       return false;
     }
@@ -8669,6 +8714,15 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         collectUniformPassThroughRegion(CheckExit->StayInLoop, Latch,
                                         ExitBlock, C, PeeledFrom);
     bool FlattenCheckedBody = false;
+    bool FlattenPreRegionDiamonds = false;
+    // Keep uniform prefixes (including finalized children) on their existing
+    // path; only the closed local diamonds need later per-arm masks.
+    if (!PreRegion && PostRegion && !ChainGateMergeBlock) {
+      PreRegion = collectUniformPassThroughRegion(
+          PreRegionStart, CheckBlock, ExitBlock, C, PeeledFrom,
+          /*AllowDivergentDiamonds=*/true);
+      FlattenPreRegionDiamonds = PreRegion.has_value();
+    }
     // Output diamonds are deferred until the check's real masks are known.
     // Admit only a closed region without child/control boundaries or
     // invocation-mask changes, leaving optional-check bypasses unchanged.
@@ -8678,16 +8732,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
       if (Probe.probeValidate(CheckExit->StayInLoop, Latch,
                               /*AllowCycleBoundaries=*/false, &CheckedBlocks) &&
-          llvm::none_of(CheckedBlocks, [](BasicBlock *BB) {
-            return llvm::any_of(*BB, [](Instruction &I) {
-              auto *Call = dyn_cast<CallInst>(&I);
-              feme::StageOpKind Kind;
-              return Call && feme::isStageOpCall(*Call, &Kind) &&
-                     (Kind == feme::StageOpKind::Discard ||
-                      Kind == feme::StageOpKind::Demote ||
-                      Kind == feme::StageOpKind::IsHelper);
-            });
-          })) {
+          llvm::none_of(CheckedBlocks, hasInvocationMaskOps)) {
         PostRegion = std::move(CheckedBlocks);
         FlattenCheckedBody = true;
       }
@@ -8804,7 +8849,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // block there for a `CondBr` that only *looked* uniform before that
     // narrowing happened (see `flattenTaintedBranchesInRegion`'s own
     // comment for the full root-cause writeup).
-    if (!flattenTaintedBranchesInRegion(*PreRegion, Masks, C))
+    if (!flattenTaintedBranchesInRegion(*PreRegion, Masks, C,
+                                        FlattenPreRegionDiamonds))
       return false;
     // Roadmap ENV7(d): `flattenTaintedBranchesInRegion` can flatten a
     // `PreRegion`-resident diamond whose own reconvergence block is
@@ -9184,10 +9230,11 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // Some lanes may have exited through the check before the remaining
       // lanes reach a uniform header exit. That edge bypasses Latch, so reuse
       // the recorded header shadow rather than this round's latch value.
-      // The checked-body extension also restores constant tags, without a
-      // shadow. Other exit paths retain their existing dispatch handling.
+      // The pre-/post-check diamond extensions also restore constant tags,
+      // without a shadow. Other paths retain their existing dispatch handling.
       Value *HeaderCheckValue = CheckShadow;
-      if (FlattenCheckedBody && CheckValue && isa<Constant>(CheckValue))
+      if ((FlattenCheckedBody || FlattenPreRegionDiamonds) && CheckValue &&
+          isa<Constant>(CheckValue))
         HeaderCheckValue = CheckValue;
       if (HeaderExit && !HeaderDivergent && HeaderCheckValue &&
           HeaderExit->RelayBlock != Latch)
