@@ -4097,8 +4097,8 @@ bool isArrayUAVPromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray2DUAV;
 }
 
-HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute,
-                         DXGI_FORMAT Format) {
+HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
+                         bool RawRects) {
   const bool Raw = Format == DXGI_FORMAT_R32_TYPELESS;
   const bool Uint = Format != DXGI_FORMAT_R32_FLOAT;
   constexpr UINT Words = 32, OverlayFirst = 8, OverlayWords = 13;
@@ -4235,7 +4235,11 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute,
   Clear(0, false, 0, nullptr);
   List->ResourceBarrier(1, &Barrier);
   D3D12_RECT Rects[] = {{1, 0, 3, 2}, {2, 1, 4, 3}};
-  Clear(1, true, Raw ? 0 : 2, Raw ? nullptr : Rects);
+  D3D12_RECT BufferRects[] = {{1, 0, 4, 1}, {3, 0, 6, 1}, {9, 0, 11, 1}};
+  if (RawRects)
+    Clear(1, true, std::size(BufferRects), BufferRects);
+  else
+    Clear(1, true, Raw ? 0 : std::size(Rects), Raw ? nullptr : Rects);
   List->ResourceBarrier(1, &Barrier);
   List->SetPredication(Predicate.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
   Clear(0, true, 0, nullptr);
@@ -4252,6 +4256,10 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute,
                            Words * sizeof(UINT32));
     for (UINT I = 0; I < Words; ++I) {
       bool InOverlay = I >= OverlayFirst && I < OverlayFirst + OverlayWords;
+      if (InOverlay && RawRects) {
+        UINT X = I - OverlayFirst;
+        InOverlay = (X >= 1 && X < 6) || (X >= 9 && X < 11);
+      }
       std::memcpy(Expected.data() + 512 + I * sizeof(UINT32),
                   UintValues[InOverlay], sizeof(UINT32));
     }
@@ -4307,13 +4315,13 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute,
     Data = nullptr;
     Result = Readback->Map(0, &Full, &Data);
     if (FAILED(Result))
-      return report("Map image UAV clear result", Result);
+      return report("Map UAV clear result", Result);
     bool Exact = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
     Readback->Unmap(0, &NoRead);
     if (!Exact)
-      return report("Image UAV clear view or guard mismatch", E_FAIL);
+      return report("UAV clear view or guard mismatch", E_FAIL);
   }
-  return report("Image UAV clear exact view and guards",
+  return report("UAV clear exact view and guards",
                 Device->GetDeviceRemovedReason());
 }
 
@@ -10375,13 +10383,14 @@ int wmain(int Argc, wchar_t **Argv) {
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
   bool ReferenceUAVClear =
       Argc == 4 && std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
-  bool UAVClear =
-      (ReferenceUAVClear ||
-       (Argc == 4 && std::wcscmp(Argv[1], L"--uav-clear") == 0)) &&
-      (std::wcscmp(Argv[2], L"direct") == 0 ||
-       std::wcscmp(Argv[2], L"compute") == 0) &&
-      (std::wcscmp(Argv[3], L"float") == 0 ||
-       std::wcscmp(Argv[3], L"uint") == 0 || std::wcscmp(Argv[3], L"raw") == 0);
+  bool UAVClear = (ReferenceUAVClear ||
+                   (Argc == 4 && std::wcscmp(Argv[1], L"--uav-clear") == 0)) &&
+                  (std::wcscmp(Argv[2], L"direct") == 0 ||
+                   std::wcscmp(Argv[2], L"compute") == 0) &&
+                  (std::wcscmp(Argv[3], L"float") == 0 ||
+                   std::wcscmp(Argv[3], L"uint") == 0 ||
+                   std::wcscmp(Argv[3], L"raw") == 0 ||
+                   std::wcscmp(Argv[3], L"raw-rect") == 0);
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
                    ReferenceRecordCounters || ReferenceStatistics ||
@@ -10441,7 +10450,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][cross-queue-]placed-buffers|--[reference-]placed-"
         "residency|"
         "--[reference-]compute-root-validation|"
-        "--[reference-]uav-clear {direct,compute} {float,uint,raw}|"
+        "--[reference-]uav-clear {direct,compute} {float,uint,raw,raw-rect}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -10670,12 +10679,14 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && ComputeRootValidation)
     Result = exerciseComputeRootValidation(Device.Get());
   if (SUCCEEDED(Result) && UAVClear) {
-    DXGI_FORMAT Format =
-        std::wcscmp(Argv[3], L"raw") == 0    ? DXGI_FORMAT_R32_TYPELESS
-        : std::wcscmp(Argv[3], L"uint") == 0 ? DXGI_FORMAT_R32_UINT
-                                             : DXGI_FORMAT_R32_FLOAT;
-    Result = exerciseUAVClear(Device.Get(),
-                              std::wcscmp(Argv[2], L"compute") == 0, Format);
+    bool RawRects = std::wcscmp(Argv[3], L"raw-rect") == 0;
+    bool Raw = RawRects || std::wcscmp(Argv[3], L"raw") == 0;
+    DXGI_FORMAT Format = Raw ? DXGI_FORMAT_R32_TYPELESS
+                         : std::wcscmp(Argv[3], L"uint") == 0
+                             ? DXGI_FORMAT_R32_UINT
+                             : DXGI_FORMAT_R32_FLOAT;
+    Result = exerciseUAVClear(
+        Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, RawRects);
   }
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(

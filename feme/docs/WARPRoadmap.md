@@ -904,8 +904,9 @@ Direct and compute lists support full and rectangular `R32_FLOAT` and
 `R32_UINT` 2D/2D-array UAV clears. Both routes verify the selected mip and layer,
 predication, CPU descriptor snapshot lifetime, and guarded readback. Other
 image clear formats and dimensions remain open. Direct and compute lists
-also clear whole raw UAV views with the first uint DWORD. Both routes
-verify an aligned nonzero-offset overlay and unchanged bytes outside it.
+also clear whole raw UAV views or view-relative DWORD rectangles with the
+first uint DWORD. Both routes verify an aligned nonzero-offset overlay,
+disjoint and overlapping rectangles, and unchanged bytes outside them.
 The independent SM5.1 and DXIL buffer bounds cases pass on both routes:
 raw vector stores write the in-bounds DWORDs even when the tail of the
 store falls outside the view. Structured stores retain whole-write checks.

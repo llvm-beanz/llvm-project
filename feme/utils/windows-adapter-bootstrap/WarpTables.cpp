@@ -4102,7 +4102,7 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
         Result = E_NOTIMPL;
       else
         View = Slot->UAVImageView;
-    } else if (Format == DXGI_FORMAT_R32_UINT && !Count && !Slot->Stride &&
+    } else if (Format == DXGI_FORMAT_R32_UINT && !Slot->Stride &&
                Slot->Format == DXGI_FORMAT_UNKNOWN) {
       View.hDrvResource = Slot->Resource;
       BufferOffset = Slot->ByteOffset;
@@ -4625,11 +4625,25 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
     HRESULT Result = Access.range(Clear.View.hDrvResource, Clear.BufferOffset,
                                   Clear.BufferSize, Data, true, true,
                                   D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
-    if (SUCCEEDED(Result))
-      for (UINT64 I = 0; I < Clear.BufferSize; I += sizeof(Clear.Value))
-        std::memcpy(static_cast<unsigned char *>(Data) + I, &Clear.Value,
-                    sizeof(Clear.Value));
-    return Result;
+    if (FAILED(Result))
+      return Result;
+    UINT64 Width = Clear.BufferSize / sizeof(Clear.Value);
+    auto Fill = [&](UINT64 Left, UINT64 Right) {
+      for (UINT64 I = Left; I < Right; ++I)
+        std::memcpy(static_cast<unsigned char *>(Data) +
+                        I * sizeof(Clear.Value),
+                    &Clear.Value, sizeof(Clear.Value));
+    };
+    if (!Clear.Rects.size()) {
+      Fill(0, Width);
+    } else {
+      for (size_t I = 0; I < Clear.Rects.size(); ++I) {
+        const auto &Rect = Clear.Rects[I];
+        if (Rect.top <= 0 && Rect.bottom > 0 && Rect.right > 0)
+          Fill(std::max(0L, Rect.left), std::min<UINT64>(Width, Rect.right));
+      }
+    }
+    return S_OK;
   }
   FeMeWarpImageBinding Image;
   std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> Layouts{};

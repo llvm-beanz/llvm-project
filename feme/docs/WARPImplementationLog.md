@@ -1581,6 +1581,12 @@ paths confirmed. Unstructured vector stores of 32-bit elements now
 check each DWORD independently; structured writes retain whole-write
 checks. The raw clear support lets these native tests reach dispatch.
 
+Inventory v171 adds raw clear rectangles. Left and right select DWORDs
+relative to the bound view, not to the start of the buffer. Four additional
+public controls check disjoint and overlapping intervals and untouched
+gaps on both WARP routes and queue types. All 16 clear controls pass,
+along with both public compute root-compatibility controls.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
