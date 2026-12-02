@@ -803,6 +803,70 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format) {
                 Device->GetDeviceRemovedReason());
 }
 
+HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, bool Reference,
+                                    const wchar_t *Shape) {
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = 7;
+  Desc.Height = 5;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_R32_UINT;
+  Desc.SampleDesc.Count = 1;
+  if (std::wcscmp(Shape, L"mips") == 0)
+    Desc.MipLevels = 2;
+  else if (std::wcscmp(Shape, L"array") == 0)
+    Desc.DepthOrArraySize = 2;
+  else if (std::wcscmp(Shape, L"volume") == 0) {
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    Desc.DepthOrArraySize = 4;
+  } else {
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+    Desc.Height = 1;
+  }
+  ComPtr<ID3D12Resource> Texture, Imported;
+  HRESULT Result =
+      report("Create layout admission texture",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
+                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Texture)));
+  if (FAILED(Result))
+    return Result;
+  HANDLE Shared = nullptr;
+  Result = report("Export layout admission texture",
+                  Device->CreateSharedHandle(Texture.Get(), nullptr,
+                                             GENERIC_ALL, nullptr, &Shared));
+  if (FAILED(Result))
+    return Result;
+  if (!Shared)
+    return report("Missing layout admission handle", E_FAIL);
+  Result = report("Import layout admission texture",
+                  Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
+  if (!CloseHandle(Shared))
+    return report("Close layout admission handle",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  HRESULT Removed = report("Layout admission removal status",
+                           Device->GetDeviceRemovedReason());
+  if (Result != (Reference ? S_OK : DXGI_ERROR_DEVICE_REMOVED) ||
+      static_cast<bool>(Imported) != Reference ||
+      Removed != (Reference ? S_OK : DXGI_ERROR_DRIVER_INTERNAL_ERROR))
+    return report("Unexpected shared-layout diagnostic result", E_FAIL);
+  if (Reference) {
+    const auto Actual = Imported->GetDesc();
+    if (Actual.Dimension != Desc.Dimension || Actual.Width != Desc.Width ||
+        Actual.Height != Desc.Height ||
+        Actual.DepthOrArraySize != Desc.DepthOrArraySize ||
+        Actual.MipLevels != Desc.MipLevels || Actual.Format != Desc.Format)
+      return report("Shared-layout diagnostic changed the resource shape",
+                    E_FAIL);
+  }
+  return report(Reference
+                    ? "Stock shared layout admitted without data execution"
+                    : "Owned shared layout removes device, not clean refusal",
+                S_OK);
+}
+
 HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
                               SIZE_T SourceSize,
                               const D3D12_ROOT_SIGNATURE_DESC &RootDesc,
@@ -4857,6 +4921,29 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
           Compile(ConstantBuffer, Raw, InputShaders[ConstantBuffer]);
       FAILED(Result))
     return Result;
+  constexpr char UAVSource[] = R"(
+    ByteAddressBuffer Inputs[2] : register(t5, space7);
+    RWByteAddressBuffer Outputs[2] : register(u1, space3);
+    [numthreads(1,1,1)]
+    void main() {
+      uint value = Inputs[0].Load(0) + Inputs[1].Load(4);
+      Outputs[0].Store(0, value);
+      Outputs[1].Store(0, value + 1);
+    }
+  )";
+  ComPtr<ID3DBlob> UAVShader;
+  if (!SamplerMismatch) {
+    ComPtr<ID3DBlob> Errors;
+    HRESULT Result =
+        D3DCompile(UAVSource, sizeof(UAVSource) - 1, "UAV root checks", nullptr,
+                   nullptr, "main", "cs_5_1", 0, 0, &UAVShader, &Errors);
+    if (FAILED(Result)) {
+      if (Errors)
+        std::fprintf(stderr, "%s\n",
+                     static_cast<const char *>(Errors->GetBufferPointer()));
+      return report("Compile UAV root validation shader", Result);
+    }
+  }
   constexpr D3D12_SHADER_VISIBILITY All = D3D12_SHADER_VISIBILITY_ALL;
   struct Case {
     const char *Label;
@@ -4970,6 +5057,55 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
       if (FAILED(Result))
         return Result;
     }
+    struct UAVCase {
+      const char *Label;
+      D3D12_DESCRIPTOR_RANGE_TYPE Type;
+      UINT Count, Register, Space;
+      D3D12_SHADER_VISIBILITY Visibility;
+      bool Valid = false;
+    };
+    const UAVCase UAVCases[] = {
+        {"Wrong UAV register", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 2, 3, All},
+        {"Short UAV descriptor range", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1, 3,
+         All},
+        {"Wrong UAV register space", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 1, 4,
+         All},
+        {"Wrong UAV descriptor class", SRV, 2, 1, 3, All},
+        {"Graphics-only UAV visibility", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 1,
+         3, D3D12_SHADER_VISIBILITY_PIXEL},
+        {"Compatible UAV array", D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 1, 3, All,
+         true},
+    };
+    for (const auto &Test : UAVCases) {
+      D3D12_DESCRIPTOR_RANGE Ranges[] = {
+          {SRV, 2, 5, 7, 0},
+          {Test.Type, Test.Count, Test.Register, Test.Space, 0}};
+      D3D12_DESCRIPTOR_RANGE1 Ranges1[] = {
+          {SRV, 2, 5, 7, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 0},
+          {Test.Type, Test.Count, Test.Register, Test.Space,
+           D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE, 0}};
+      D3D12_ROOT_PARAMETER Params[2]{};
+      D3D12_ROOT_PARAMETER1 Params1[2]{};
+      for (UINT I = 0; I < 2; ++I) {
+        Params[I].ParameterType = Params1[I].ParameterType =
+            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        Params[I].DescriptorTable = {1, &Ranges[I]};
+        Params1[I].DescriptorTable = {1, &Ranges1[I]};
+      }
+      Params[1].ShaderVisibility = Params1[1].ShaderVisibility =
+          Test.Visibility;
+      D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
+      Desc.Version = Version;
+      if (Version == D3D_ROOT_SIGNATURE_VERSION_1_0)
+        Desc.Desc_1_0 = {2, Params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+      else
+        Desc.Desc_1_1 = {2, Params1, 0, nullptr,
+                         D3D12_ROOT_SIGNATURE_FLAG_NONE};
+      HRESULT Result =
+          CheckPipeline(Desc, UAVShader.Get(), Test.Label, Test.Valid);
+      if (FAILED(Result))
+        return Result;
+    }
   }
   constexpr char SamplerSource[] = R"(
     Texture2D<float> Input : register(t0);
@@ -4989,22 +5125,22 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
         {nullptr, nullptr}};
     ComPtr<ID3DBlob> Shader, Errors;
     HRESULT Result = D3DCompile(SamplerSource, sizeof(SamplerSource) - 1,
-                                "static sampler compatibility", Macros, nullptr,
+                                "sampler compatibility", Macros, nullptr,
                                 "main", "cs_5_1", 0, 0, &Shader, &Errors);
     if (FAILED(Result)) {
       if (Errors)
         std::fprintf(stderr, "%s\n",
                      static_cast<const char *>(Errors->GetBufferPointer()));
-      return report("Compile static sampler validation shader", Result);
+      return report("Compile sampler validation shader", Result);
     }
     D3D12_DESCRIPTOR_RANGE Range{SRV, 1, 0, 0, 0};
     D3D12_DESCRIPTOR_RANGE1 Range1{
         SRV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 0};
-    D3D12_ROOT_PARAMETER Params[2]{};
+    D3D12_ROOT_PARAMETER Params[3]{};
     Params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     Params[0].DescriptorTable = {1, &Range};
     Params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    D3D12_ROOT_PARAMETER1 Params1[2]{};
+    D3D12_ROOT_PARAMETER1 Params1[3]{};
     Params1[0].ParameterType = Params[0].ParameterType;
     Params1[0].DescriptorTable = {1, &Range1};
     Params1[1].ParameterType = Params[1].ParameterType;
@@ -5019,6 +5155,8 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
       D3D12_SHADER_VISIBILITY Visibility;
       bool Valid;
       bool WrongMode = false;
+      bool Table = false;
+      D3D12_DESCRIPTOR_RANGE_TYPE Type = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
     };
     const SamplerCase SamplerCases[] = {
         {"Wrong static sampler register", 6, 7, All, false},
@@ -5027,6 +5165,13 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
          false},
         {"Matching static sampler declaration", 5, 7, All, true},
         {"Wrong static sampler filter mode", 5, 7, All, false, true},
+        {"Wrong sampler-table register", 6, 7, All, false, false, true},
+        {"Wrong sampler-table space", 5, 8, All, false, false, true},
+        {"Graphics-only sampler table", 5, 7, D3D12_SHADER_VISIBILITY_PIXEL,
+         false, false, true},
+        {"Matching sampler-table declaration", 5, 7, All, true, false, true},
+        {"Wrong sampler-table descriptor class", 5, 7, All, false, false, true,
+         SRV},
     };
     for (auto Version :
          {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
@@ -5044,13 +5189,29 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
                              : D3D12_FILTER_MIN_MAG_MIP_POINT;
         Sampler.ComparisonFunc = Comparison ? D3D12_COMPARISON_FUNC_LESS
                                             : D3D12_COMPARISON_FUNC_NEVER;
+        D3D12_DESCRIPTOR_RANGE SamplerRange{Test.Type, 1, Test.Register,
+                                            Test.Space, 0};
+        D3D12_DESCRIPTOR_RANGE1 SamplerRange1{Test.Type,
+                                              1,
+                                              Test.Register,
+                                              Test.Space,
+                                              D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
+                                              0};
+        Params[2].ParameterType = Params1[2].ParameterType =
+            D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        Params[2].ShaderVisibility = Params1[2].ShaderVisibility =
+            Test.Visibility;
+        Params[2].DescriptorTable = {1, &SamplerRange};
+        Params1[2].DescriptorTable = {1, &SamplerRange1};
         D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
         Desc.Version = Version;
         if (Version == D3D_ROOT_SIGNATURE_VERSION_1_0)
-          Desc.Desc_1_0 = {2, Params, 1, &Sampler,
+          Desc.Desc_1_0 = {Test.Table ? 3u : 2u, Params, Test.Table ? 0u : 1u,
+                           Test.Table ? nullptr : &Sampler,
                            D3D12_ROOT_SIGNATURE_FLAG_NONE};
         else
-          Desc.Desc_1_1 = {2, Params1, 1, &Sampler,
+          Desc.Desc_1_1 = {Test.Table ? 3u : 2u, Params1, Test.Table ? 0u : 1u,
+                           Test.Table ? nullptr : &Sampler,
                            D3D12_ROOT_SIGNATURE_FLAG_NONE};
         Result = CheckPipeline(Desc, Shader.Get(), Test.Label, Test.Valid);
         if (FAILED(Result))
@@ -10815,6 +10976,17 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"bc1") == 0);
   bool ReferenceSharedTexture =
       SharedTexture && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool SharedTextureLayout =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--shared-texture-layout-diagnostic") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-texture-layout-diagnostic") ==
+           0) &&
+      (std::wcscmp(Argv[2], L"mips") == 0 ||
+       std::wcscmp(Argv[2], L"array") == 0 ||
+       std::wcscmp(Argv[2], L"volume") == 0 ||
+       std::wcscmp(Argv[2], L"1d") == 0);
+  bool ReferenceSharedTextureLayout =
+      SharedTextureLayout && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool ReferenceExplicitRemoval =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-explicit-removal") == 0;
   bool ExplicitRemoval =
@@ -10908,7 +11080,8 @@ int wmain(int Argc, wchar_t **Argv) {
                    ReferenceFootprints || ReferenceTextureViews ||
                    ReferenceFences || ReferenceExplicitRemoval ||
                    ReferenceComputeRootValidation || ReferenceSharedBuffer ||
-                   ReferenceSharedTexture || (ReferenceUAVClear && UAVClear) ||
+                   ReferenceSharedTexture || ReferenceSharedTextureLayout ||
+                   (ReferenceUAVClear && UAVClear) ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -10936,7 +11109,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
-      !BudgetedResidency && !SharedBuffer && !SharedTexture && !UAVClear) {
+      !BudgetedResidency && !SharedBuffer && !SharedTexture &&
+      !SharedTextureLayout && !UAVClear) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -10954,6 +11128,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-]shared-texture {uint,rgba8,bc1}|"
+        "--[reference-]shared-texture-layout-diagnostic {mips,array,volume,1d}|"
         "--[reference-]placed-buffers|"
         "--[reference-]cross-queue-placed-buffers [compute]|"
         "--[reference-]placed-residency|"
@@ -11197,6 +11372,8 @@ int wmain(int Argc, wchar_t **Argv) {
                       : std::wcscmp(Argv[2], L"bc1") == 0
                           ? DXGI_FORMAT_BC1_UNORM
                           : DXGI_FORMAT_R8G8B8A8_UNORM);
+  if (SUCCEEDED(Result) && SharedTextureLayout)
+    Result = exerciseSharedTextureLayout(Device.Get(), Reference, Argv[2]);
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
@@ -11401,7 +11578,7 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
       UINT ExpectedShaders = StaticSamplerMismatch              ? 3
-                             : ComputeRootValidation            ? 22
+                             : ComputeRootValidation            ? 28
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises ||
@@ -11486,7 +11663,8 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
                            : OwnedSharedBufferImport        ? 6
-                           : Planar ? (PlacedPlanar ? 5 : 6)
+                           : Planar              ? (PlacedPlanar ? 5 : 6)
+                           : SharedTextureLayout ? 2
                            : SharedBuffer || SharedTexture ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
@@ -11512,7 +11690,8 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
                          : OwnedSharedBufferImport        ? 7u
-                         : Planar ? (PlacedPlanar ? 6u : 7u)
+                         : Planar              ? (PlacedPlanar ? 6u : 7u)
+                         : SharedTextureLayout ? 3u
                          : SharedBuffer || SharedTexture ? 6u
                          : PlacedResidency               ? 7u
                          : ExplicitRemoval               ? 3 + RemovalQueueCount

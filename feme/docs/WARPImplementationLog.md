@@ -730,6 +730,57 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Public compute-root admission and shared-layout diagnostics
+
+Profile v180 expands the owned/reference compute-root matrix to 90
+positive/negative PSO checks per process. UAV arrays now check wrong registers,
+short ranges, register spaces, descriptor classes and graphics-only visibility
+with a matching positive control. Ordinary/comparison descriptor-table samplers
+check registers, spaces, classes and visibility alongside the existing static
+sampler controls. Root Signature 1.0/1.1 rejection cases return E_INVALIDARG
+without removal; matching cases create pipelines and balance 28 owned native
+shader/pipeline lifetimes including device initialization. These are admission
+checks, not execution evidence. All ten root and static-filter diagnostic
+processes pass; the accepted filter-mode exception is unchanged.
+
+Eight additional isolated sharing diagnostics cover mipmapped 2D textures,
+2D arrays, 1D textures and volumes. Stock WARP imports each shape unchanged;
+FeMe returns DXGI_ERROR_DEVICE_REMOVED (0x887a0005), reports
+DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887a0020), creates no imported resource and
+balances all allocations/mappings. No data transfers are claimed.
+
+A bounded refusal experiment returned normal heap/resource private sizes for
+unsupported shapes and then DXGI_ERROR_UNSUPPORTED (0x887a0004) from
+OpenHeapAndResource. Temporary tracing confirmed that exact callback result;
+public OpenSharedHandle still returned removal/internal-error. All production
+changes and tracing from this experiment were removed. The pinned creation
+and allocation-info descriptors do not expose the application's sharing choice,
+so rejecting all such resources there would also remove valid unshared
+resource support. A selective clean creation gate is not established by that
+route.
+
+This leaves an actual W2(c) acceptance failure, not another accepted exception:
+broader sharing still needs a verified layout contract or a measured clean
+public refusal. Do not infer layouts from base pitch/total size, classify
+removal as refusal, or count these passing diagnostics as gate completion.
+
+#### Profile v179 full regression validation
+
+The cached, assertions-enabled, PCH-disabled full `check-feme` passes 4,472
+tests, with 15 skipped and 10 unsupported. FeMe CPU Vulkan Device was verified
+in the launching shell; one worker and a 900-second per-test timeout were used.
+The run took 947.57 seconds; its local log is
+`build-rel\w2-v179-check-feme.log`. This includes the typed-clear packing and
+native compute/DDI fixture. Subsequent v180 changes extend standalone public
+admission probes and documentation, not the production compiler/DDI code.
+
+The final v180 standalone selection passes 1,041/1,041: 908 clear/raw-vector
+controls, 104 prior narrow/wide typed image-view controls, two root-admission
+processes, eleven working sharing controls and sixteen diagnostic processes.
+Those diagnostics check known failure outcomes, not successful W2 acceptance.
+The generated inventory parses and retains the in-progress profile and null
+product feature level.
+
 #### Structured UAV clears and counter preservation
 
 Profile v179 admits structured UINT UAV clears. Like raw clears, they repeat
