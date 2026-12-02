@@ -142656,3 +142656,20 @@ The packaged public rejection probe now checks the invalid footprint
 alongside the existing no-allocation and live-device checks. Both probe
 harnesses rebuilt and the focused test passed. Do not advertise quality
 levels to make the external footprint test pass without MSAA storage.
+
+# W2 shared-fence rewind without GPU load
+
+The shared-fence public probe now gates a pending producer signal,
+rewinds through a sibling import, and verifies that a fresh compute-queue
+wait stays held until the pending signal advances both imports. The six
+focused packaged tests pass, including the owned and stock routes with
+verified WARP identity. Four independent native cases also pass on both:
+legacy texture-barrier smoke (13), shared multi-fence waits (39), shared
+signal availability (13), and GPU fence signaling (202).
+
+The independent shared-rewind stress fixture does not isolate this result:
+its SRV and UAV ranges overlap, FeMe rejects the root layout before
+dispatch, and the stock run times out. The bounded public probe avoids
+that layout and the stress fixture's large allocations. Shared texture
+admission, static sampler mismatch rejection, and public residency
+pressure remain open.
