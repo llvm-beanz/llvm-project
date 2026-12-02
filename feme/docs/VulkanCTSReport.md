@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **197 cases pass**:
-125 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **198 cases pass**:
+126 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -148,6 +148,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Uniform optional exit checks followed by checked diamonds | 1 |
 | Divergent checked output regions after loop exit checks | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
+| Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -428,6 +429,24 @@ no-reconvergence rejection, and the existing uniform-loop control stays unchange
 Disabling this fallback reproduces the native fixture and actual shader's
 original rejection; restoring it passes native execution and shader widening.
 
+`similar-nested-ifs` nests such a closed non-returning arm inside a larger
+selection with a returning child loop and bypass. Its outer branch has no
+physical post-dominator even though its returning paths reconverge. The
+whole-function walk now discovers the same bounded non-returning arms
+before validation and computes a separate returning-path post-dominator tree
+with only those edges temporarily bypassed. All original edges are restored
+before validation or masking; the executable infinite loops are unchanged.
+Real post-dominators remain authoritative, fallback reconvergences are
+restricted to blocks outside cycles and tracked weakly, and ordinary merge
+ownership/predecessor checks still apply. A nested non-returning dispatch
+validates its returning sibling only to the enclosing region end.
+Four added native pipelines check 1,944 additional output/guard values
+at widths four/eight and both inner branch orientations, including inactive
+poison conditions, enclosing lane masks, a finite child-loop carry and its
+distinct bypass/return PHI. The preceding six native pipelines and both
+rejection controls are retained. Disabling only the returning-path lookup
+reproduces the original rejection in both the new fixture and actual shader.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -437,12 +456,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 30 Fail, four runner timeouts and the
+**Remaining original problem cases: 29 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 26 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 25 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -451,7 +470,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-197 Pass, 30 Fail, zero InternalError and zero Unrun. It excludes exactly four
+198 Pass, 29 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -481,6 +500,8 @@ The divergent checked-output repair adds another without regressing any of
 those 193 passing cases.
 Closed non-returning arms add three more without regressing any of those
 194 passing cases.
+Returning-path reconvergence adds another without regressing any of those
+197 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
@@ -760,6 +781,30 @@ the differential oracle.
 reference-mode repeat-dispatch snapshot mismatch in the straight-line
 control shader; `nonreturn-tree-repeat-dispatch-isolated.log` and the
 final serial full suite pass without source or oracle changes.
+
+The nested non-returning-arm follow-up retains its fresh four-case capture
+in `remaining-cfg-next-capture/` and first focused CTS result in
+`nested-nonreturn-probe/report.txt`. Only `similar-nested-ifs` passes there;
+the other three captured loop shapes remain unsupported.
+`nested-nonreturn-native-before.log` and
+`nested-nonreturn-shader-before.log` preserve the independent clean
+fail-before diagnostics with returning-path lookup disabled.
+`nested-nonreturn-native-final.log` records all ten native pipelines
+(4,860 output/guard values) and the existing rejection controls passing.
+`nested-nonreturn-check-feme-final.log` records the complete assertions-enabled,
+PCH-free cached build and serial suite: 4,503 Pass / 29 Unsupported.
+Final original 227-case results in `nested-nonreturn-original-final/report.txt`
+are 198 Pass / 29 Fail; broader 769-case results in
+`nested-nonreturn-broader-final/report.txt` are 741 Pass / 26 Fail /
+2 NotSupported, including all 757 GraphicsFuzz cases at 731 Pass / 26 Fail.
+Exact key-set and per-case comparisons against the preceding closed-arm
+baseline find only `similar-nested-ifs` changing Fail to Pass.
+All 72 loop controls pass unchanged in
+`nested-nonreturn-loop-controls-final/report.txt`, and all seven focused
+controls pass in `nested-nonreturn-focused-final/report.txt`.
+All 1,130 final QPA headers verify FeMe: 256 original, 795 broader, 72 loop
+and seven focused headers. `nested-nonreturn-comparison-verification.log`
+records the checks and unchanged five timeout exclusions.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
