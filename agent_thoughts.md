@@ -142723,3 +142723,26 @@ requests, and even some ordinary allocations exceed the oracle due to
 row pitch. Pair compact internal layout and placement work with exact
 copy/readback tests; do not lower reported size without reducing the
 actual backing extent.
+
+# W2 compact texture storage and legacy placement
+
+Inventory v164 packs driver-chosen texture rows while preserving explicit
+pitches, planar storage and transfer footprint alignment. Allocation and
+placement use the same physical layout even when inbox D3D12 replays
+unknown layout as row-major without supplying a pitch. A placed allocation
+must fit the rounded size at the effective backing offset. Native tests
+passed 80 placement, 64,804 strict sizing and 149 general allocation
+assertions on each WARP route. The final FeMe sizing run had no rejected
+allocation calls. The new packaged array pair fits in one 64 KiB heap and
+verifies all mip/layer bytes and guards on both routes. The broader 1,267
+package cases, five standalone heap tests and focused compiler tests passed;
+full check-feme is running on this snapshot.
+
+The next native comparison exposed a W2 binding bug: stock accepts an
+unbounded shader sampler declaration backed by a finite table, whereas
+FeMe's full-range coverage rule removes the device at PSO creation.
+Match the declaration base to a descriptor-table range, and bound the
+execution extent by both that range and the physical heap. Do not loosen
+finite declaration coverage, static sampler checks, or root descriptor
+checks. Shared textures, real residency pressure and the remaining state
+and descriptor matrices remain open.
