@@ -145493,3 +145493,83 @@ checked child-header diamonds with proven parent exit/entry masks, broader
 gated-exit and child-dispatch state capture, genuine multiphase tessellation
 scheduling, missing mandatory features, external conformance certification
 and a tested watchdog/device-loss policy with non-hanging destruction.
+
+# CTS nested non-returning reconvergence
+
+The next report follow-up starts from the verified 197 Pass / 30 Fail
+baseline. Fresh serial captures reproduced similar-nested-ifs,
+two-2-iteration-loops, cov-loop-fragcoord-identical-condition and
+cov-multiple-functions-global-never-change. The latter three still expose
+unsupported loop-body/checked-continuation shapes. No changes were retained
+for those cases.
+
+The similar-nested-ifs fragment has an outer bypass around a nested branch
+choosing a pure self-loop or a returning finite loop. The infinite arm
+prevents a physical post-dominator for the outer selection, despite its
+returning paths having an ordinary merge. The previous closed-arm repair
+only recognized the infinite arm at the branch directly selecting it and
+required validation to run to the function end, so it could not validate
+this enclosing shape.
+
+The retained extension discovers the same bounded single-entry self-loop
+arms before whole-function validation. It temporarily redirects only their
+incoming branch edges to the returning sibling to compute a separate
+post-dominator tree, then restores every original edge and orientation
+before validation or masking. Only out-of-cycle fallback reconvergences
+are retained, using weak target handles; real post-dominators take precedence.
+The executable CFG still contains its infinite arms, and the same uniform
+live-lane dispatch/masked outputs preserve non-returning behavior.
+Nested validation now stops at the enclosing region end. Existing ownership,
+two-predecessor merge, stage-operation and cycle-boundary restrictions remain.
+This is not general reconvergence across arbitrary infinite loops or discard.
+
+Four native pipelines were added to the existing fixture, at widths four/eight
+and both inner branch orientations. They check enclosing mixed-lane masks,
+poison in ineligible lanes, partial waves, a finite child-loop accumulator
+and a distinct bypass/child-result PHI. Existing cooperative cancellation
+observes the first selected infinite output without adding a shader exit.
+These add1944 output/guard values; all ten pipelines now check4860 values.
+The preceding pure/output variants and discard/shared-entry rejections pass.
+Disabling only returning-path lookup reproduces the original no-reconvergence
+diagnostic in both the new fixture and actual shader. The restored fix passes
+native execution, widening and the real CTS draw.
+
+The final cached assertions-enabled, PCH-free build of feme_vulkan, feme-opt
+and check-feme passes4503 tests with29 Unsupported, using serial LIT on the
+shared host. Vulkan selections did not overlap builds or unit tests.
+Original227 now reports198 Pass / 29 Fail. Broader769 reports741 Pass /
+26 Fail / 2 NotSupported, including all757 GraphicsFuzz cases at731 Pass /
+26 Fail. All72 loop controls and seven focused controls pass. Exact key-set
+and per-case comparisons against the preceding closed-arm baseline find
+only similar-nested-ifs changing Fail to Pass, with no regressions.
+
+Every Vulkan launching shell verified FeMe CPU Vulkan Device. All1130 final
+QPA headers verify vendor0x10000 and FeMe CPU Vulkan Device:256 original,
+795 broader,72 loop controls and seven focused. Artifacts under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ include
+remaining-cfg-next-capture/, nested-nonreturn-probe/report.txt,
+nested-nonreturn-{original,broader,loop-controls,focused}-final/report.txt,
+nested-nonreturn-comparison-verification.log,
+nested-nonreturn-native-{before,final}.log,
+nested-nonreturn-shader-before.log and nested-nonreturn-check-feme-final.log.
+Session artifacts retain named pre-linearization IR for all four candidates.
+
+Code, regression and design contract are committed as c5ea5f856101;
+verified results and remaining-work documentation are committed as58161b6fd333.
+Unrelated repository files and adjacent CTS changes were preserved. Nothing
+pushed. No temporary production diagnostics, disabled fallback or copied
+compiler binary remains.
+
+The original232 accounting is198 Pass,29 Fail and the same five exclusions:
+four known large-compute runner timeouts and one intentional device-loss
+timeout. None were relaunched or claimed repaired. The29 failures comprise
+25 GraphicsFuzz CFG/discard cases, one genuine multiphase tessellation-control
+barrier, two mandatory-feature/conformance checks and one experimental
+fence-timeout failure. No feature or conformance advertisements changed.
+This remains a targeted repair rather than a full CTS rerun or a claim that
+the supplied report is completely repaired.
+
+Next work remains the captured nested loop-body/checked-child gates,
+invocation-mask and entry-mask lifetime/live-out support, genuine multiphase
+tessellation scheduling, missing mandatory features, external conformance
+certification and a tested watchdog/device-loss policy.
