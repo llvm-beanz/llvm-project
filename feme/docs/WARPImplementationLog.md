@@ -730,6 +730,28 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v185 full regression and inventory validation
+
+The cached, assertions-enabled, PCH-disabled full `check-feme` passes 4,472
+tests, with 15 skipped and 10 unsupported, in 1,592.38 seconds. One worker and
+a 900-second per-test timeout were used after verifying FeMe CPU Vulkan Device
+in the launching shell. The local log is `build-rel\w2-v185-check-feme.log`.
+
+The complete compiler-backed public selection then passes 6,589/6,589 in
+2,394.19 seconds with two workers, including all 336 promise controls and all
+52 new comparison/finite-array/finite-buffer controls. Vulkan identity was
+verified again before that run. The local log is
+`build-rel\w2-v185-public-compiler.log`.
+
+The generated v185/bridge22/artifact20 inventory has 6,560 unique required
+gates, all registered and matched to passing public processes. All eight
+shared-layout and eight static-sampler mismatch diagnostics also pass their
+documented outcomes; they are not clean-refusal or successful execution
+evidence. Product feature level remains null and W2 remains in progress.
+Broader sharing still needs a verified layout/metadata contract or clean public
+admission/refusal. Other binding/promise, descriptor/counter/atomic,
+resource/residency and state/queue acceptance gates remain open.
+
 #### Finite typed/structured buffer data promises
 
 Profile v185 adds sixteen owned/reference finite Root Signature 1.1 controls
