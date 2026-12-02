@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **193 cases pass**:
-121 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **194 cases pass**:
+122 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -146,6 +146,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Child-aware relay-peel preservation of parent diamonds | 1 |
 | Resource-dependent body exits beside uniform diamonds | 2 |
 | Uniform optional exit checks followed by checked diamonds | 1 |
+| Divergent checked output regions after loop exit checks | 1 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -381,6 +382,31 @@ longer checked arms therefore require an initially uniform check, and that
 variant verifies a clean unsupported-region diagnostic instead of accepting
 the incorrect exit state. This is not general optional-exit CFG support.
 
+`graphicsfuzz.cov-matching-conditions-break` passes after lowering a
+divergent output diamond that follows the loop's exit check with the real
+post-check masks. Flattening it early with an all-active seed is incorrect,
+but requiring the later checked continuation to remain uniform also rejected
+this valid shape. The existing structured-region lowerer now handles a
+validated closed continuation to the latch, excluding child/control
+boundaries, optional-check bypasses and invocation-mask operations.
+The pre-rewrite post-dominators are retained while the exit is temporarily
+removed; recomputing them before the latch exit is restored can invent a
+wrong reconvergence point inside the now-non-returning loop.
+
+A native regression also exposed constant early-exit tags being overwritten
+when other lanes later took a uniform header exit. The new checked-body
+path selects the sticky captured reason without creating a shadow PHI.
+Other paths retain their existing dispatch handling: applying tag restoration
+globally regressed `cov-fragcoord-integer-loop-reduce-to-range` by making its
+post-loop child dispatch divergent. A reduced two-loop control preserves that
+existing path; generalizing dispatch handling remains open.
+The regression checks 3,528 output/guard values over 49 bound/limit settings,
+both resource-derived and uniform headers, widths four/eight, mixed early
+and natural exits, empty diamond arms, existing store predicates and partial
+waves. Removing checked-body lowering reproduces the former rejection;
+removing constant-tag restoration produces the wrong normal-exit result.
+A discard variant retains the clean unsupported-region diagnostic.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -390,12 +416,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 34 Fail, four runner timeouts and the
+**Remaining original problem cases: 33 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 30 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 29 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -404,7 +430,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-193 Pass, 34 Fail, zero InternalError and zero Unrun. It excludes exactly four
+194 Pass, 33 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -430,11 +456,13 @@ Resource-dependent exits beside uniform diamonds add two without
 regressing any of those 190 passing cases.
 The optional uniform-check repair adds one without regressing any of those
 192 passing cases.
+The divergent checked-output repair adds another without regressing any of
+those 193 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,501 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,502 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -442,6 +470,9 @@ cases, 18 tesscoord cases and 90 supported 2D image-store formats
 (65 NotSupported). One intervening full-suite run hit a
 `differential-harness.test` seed-2454 reference mismatch; the isolated test and
 subsequent full-suite confirmation passed without source changes.
+An intervening reference-mode `repeat-dispatch.ll` snapshot mismatch also
+passes in isolation and in the final full-suite confirmation without source
+changes; the failure was retained rather than weakened or claimed repaired.
 
 Artifacts, baseline, final reports and compiler/debugger diagnostics are under
 `/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/`.
@@ -652,6 +683,27 @@ invalid-dominance failure with the old header-revisit rule; session artifacts
 retain actual pre/post shader IR and the initial mixed-lane probe.
 The earlier `create-color-original-final/` run predates the final
 merge-dominance guard; the guarded directory is the final original-case result.
+
+The divergent checked-output follow-up records 194 Pass / 33 Fail in
+`checked-body-original-guarded-final/report.txt` and 737 Pass / 30 Fail /
+2 NotSupported in `checked-body-broader-guarded-final/report.txt`, including
+all 757 GraphicsFuzz cases (727 Pass / 30 Fail). Exact comparisons against
+the optional uniform-check baseline find only `cov-matching-conditions-break`
+changing Fail to Pass. All 72 loop controls pass unchanged in
+`checked-body-loop-controls-guarded-final/report.txt`.
+The three-case final probe passes the new shader, restored range-loop control
+and preceding color-loop repair. All 1,134 final QPA headers verify FeMe:
+260 original, 799 broader, 72 loop-control and three focused headers.
+`checked-body-comparison-verification.log` records these checks and the
+unchanged timeout exclusions. `checked-body-check-feme-guarded-confirmed.log`
+records 4,502 Pass / 29 Unsupported.
+`checked-body-runtime-before.log`, `checked-body-constant-tag-before.log`
+and `checked-body-unscoped-tags.log` retain the distinct fail-before probes.
+`checked-body-range-capture/` retains actual IR for the introduced range-loop
+regression. The intermediate `checked-body-broader-final/` report predates
+the scoped tag guard and contains that regression; it is not final validation.
+`checked-body-transient-repeat-dispatch.log` preserves the unrelated
+reference-mode mismatch; the isolated and final full suite pass unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
