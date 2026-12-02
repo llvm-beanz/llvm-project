@@ -145944,3 +145944,81 @@ live-outs, invocation-mask changes, true tessellation phase scheduling,
 missing mandatory features/external certification and a tested watchdog/
 device-loss policy. This is not a new full CTS run or a claim that the
 entire supplied report has been repaired.
+
+# CTS predictive pure-child entry masks
+
+The next repeated report request started from 203 Pass / 24 Fail among
+the 227 finite original problems, plus the same five timeout exclusions.
+The large-array GraphicsFuzz capture rejected cleanly in twenty baseline
+Linearize runs. Its child loop is pure and initially uniform, with a
+counter-only exit condition, so neither the memory-bearing child rule nor
+resource-dependent child-exit prediction retained entry-mask PHIs.
+Parent exit masking later makes the controlling resource gate divergent.
+The existing tainted-diamond cleanup correctly refuses to skip that child
+without live entry-mask state; removing its validation is not the fix.
+
+Predict the need before the uniform-loop early bailout. Restrict this to
+pure, safely speculatable leaf loops with a direct header exit check.
+Walk the header's dominator chain within its direct parent cycle, requiring
+a currently uniform parent resource/image-dependent gate and exactly one
+successor dominating the child header. Retain the child's enclosing-mask
+state and fold its header exit into that mask now. Later processing reuses
+the existing finalized-child skip, entry narrowing and ownership/merge
+validation. No general nested-child or erased-state recovery is introduced.
+The actual large-array CTS draw passes with freshly captured shader IR.
+
+Extended the existing masked-child native fixture rather than duplicating
+its ABI harness. Four new pipelines cover widths four/eight and both gate
+orientations, checking 95,040 output/guard values over 660 settings.
+They include enclosing masks, partial waves, parent early exits, zero and
+multiple child trips, captured carries and distinct bypasses. A zero
+induction step is valid only when all gates bypass the child, making a
+missing entry mask observably nonterminating but bounded by the existing
+cooperative guard. Disabling prediction rejects both actual capture and
+fixture. Disabling only entry narrowing still compiles, but execution
+prints child-entry-mask-missing and exits 73. Both temporary switches were
+removed. The preceding four memory/resource pipelines and opaque/volatile
+rejections remain intact. Twenty repeated verified actual Linearize and
+twenty native full-pipeline compilations pass without crashes.
+
+The initial complete suite had a differential reference snapshot mismatch
+at seed 1559; the first isolated rerun had one at seed 325. Retained both
+failure logs. The next isolated run and complete serial suite pass without
+source or expectation changes: 4,508 Pass / 29 Unsupported. These reference
+snapshot failures are not claimed fixed. Builds used assertions, sccache
+and disabled PCH. No Vulkan selection overlapped our builds or unit suite.
+
+Final original results are 204 Pass / 23 Fail. Broader 769-case results are
+747 Pass / 20 Fail / 2 NotSupported; all 757 GraphicsFuzz cases are
+737 Pass / 20 Fail. Exact key-set and per-case comparisons against the
+masked-child baseline find only the large-array case changing Fail to
+Pass, with no regressions. All 72 loop controls and thirteen focused
+controls pass. Each launch verifies the FeMe device in its own environment.
+All 1,124 final QPA headers verify vendor 0x10000 and FeMe device identity:
+250 original, 789 broader, 72 loop and thirteen focused headers.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are pure-gate-probe/report.txt with fresh shader dumps,
+pure-gate-{original,broader,loop-controls,focused}-final/report.txt,
+pure-gate-comparison-verification.log, pure-gate-final-run.log,
+pure-gate-counterfactual.log, pure-gate-stability.log,
+pure-gate-check-feme-initial-failed.log, pure-gate-differential-isolated.log,
+pure-gate-differential-isolated-confirmation.log and
+pure-gate-check-feme-final.log. Session files retain the native
+counterfactual IR, harness and guard-bounded executable.
+
+Code, regression and design contract are committed as bb4856d20817.
+Verified results and roadmap updates are committed as 24c80275278a.
+Unrelated worktree files and adjacent CTS modifications are preserved;
+nothing was pushed. Original accounting is 204 Pass, 23 Fail and the same
+four known finite-compute runner timeouts plus one intentional device-loss
+timeout. None of those five cases were relaunched or claimed repaired.
+
+Remaining original failures are nineteen GraphicsFuzz CFG/discard shapes,
+one genuine multiphase tessellation-control barrier, two mandatory-feature/
+conformance checks and one experimental fence-timeout failure. Next work
+includes the retained uniform-xor/shared-merge shape, checked-child prefix/
+exit handling, erased mask lifetime, general live-outs, invocation-mask
+changes, true tessellation phase scheduling, missing mandatory features,
+external certification and a tested watchdog/device-loss policy. This is
+not a fresh full CTS run or a claim that the entire report is repaired.
