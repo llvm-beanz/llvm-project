@@ -2491,11 +2491,18 @@ public:
   /// Loop-body callers must instead reject boundary stops, matching
   /// `flattenLoopBodyDiamond`: validation alone can succeed without visiting
   /// the complete diamond.
+  /// On success, optionally collect the blocks visited by this probe.
   bool probeValidate(BasicBlock *Start, BasicBlock *End,
-                     bool AllowCycleBoundaries = true) {
+                     bool AllowCycleBoundaries = true,
+                     SmallPtrSetImpl<BasicBlock *> *RegionBlocks = nullptr) {
     CycleBoundaryBlocks.clear();
-    return validate(Start, End, /*Quiet=*/true) &&
-           (AllowCycleBoundaries || CycleBoundaryBlocks.empty());
+    LastRegionVisited.clear();
+    if (!validate(Start, End, /*Quiet=*/true) ||
+        (!AllowCycleBoundaries && !CycleBoundaryBlocks.empty()))
+      return false;
+    if (RegionBlocks)
+      RegionBlocks->insert(LastRegionVisited.begin(), LastRegionVisited.end());
+    return true;
   }
 
   /// Roadmap L286: every nested cycle's own header this pass's `flatten`
@@ -8501,6 +8508,30 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     std::optional<SmallPtrSet<BasicBlock *, 8>> PostRegion =
         collectUniformPassThroughRegion(CheckExit->StayInLoop, Latch,
                                         ExitBlock, C, PeeledFrom);
+    bool FlattenCheckedBody = false;
+    // Output diamonds are deferred until the check's real masks are known.
+    // Admit only a closed region without child/control boundaries or
+    // invocation-mask changes, leaving optional-check bypasses unchanged.
+    if (PreRegion && !PostRegion && !ChainGateMergeBlock) {
+      SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
+      SmallPtrSet<BasicBlock *, 8> CheckedBlocks;
+      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+      if (Probe.probeValidate(CheckExit->StayInLoop, Latch,
+                              /*AllowCycleBoundaries=*/false, &CheckedBlocks) &&
+          llvm::none_of(CheckedBlocks, [](BasicBlock *BB) {
+            return llvm::any_of(*BB, [](Instruction &I) {
+              auto *Call = dyn_cast<CallInst>(&I);
+              feme::StageOpKind Kind;
+              return Call && feme::isStageOpCall(*Call, &Kind) &&
+                     (Kind == feme::StageOpKind::Discard ||
+                      Kind == feme::StageOpKind::Demote ||
+                      Kind == feme::StageOpKind::IsHelper);
+            });
+          })) {
+        PostRegion = std::move(CheckedBlocks);
+        FlattenCheckedBody = true;
+      }
+    }
     // Roadmap ENV6(c)(2)(g): before falling back to the generic "internal
     // branch" diagnostic below, see whether `PreRegion`'s own failure is
     // exactly the one narrow, already-understood shape a uniform
@@ -8892,28 +8923,42 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       EffectiveDivergedViaCheckThisIter = MergedDivergedViaCheckThisIter;
     }
 
-    for (BasicBlock *BB : *PostRegion) {
-      MaskPair &BlockMasks = BB == ChainGateMergeBlock
-                                 ? EffectiveMasksAfterCheck
-                                 : MasksAfterCheck;
-      applyStageMasks(*BB, BlockMasks);
-      rethreadNestedEntryMasks(BB, BlockMasks);
+    if (FlattenCheckedBody) {
+      // Keep the checked region's pre-rewrite post-dominators: closeLatch
+      // has not yet restored the loop's temporarily removed exit.
+      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+      std::optional<MaskPair> CheckedMasks = DF.flattenLoopBodyRegion(
+          CheckExit->StayInLoop, Latch, MasksAfterCheck);
+      if (!CheckedMasks) {
+        diagnose(F, "loop's checked body no longer has a supported "
+                    "reconverging shape");
+        return false;
+      }
+      EffectiveMasksAfterCheck = *CheckedMasks;
+    } else {
+      for (BasicBlock *BB : *PostRegion) {
+        MaskPair &BlockMasks = BB == ChainGateMergeBlock
+                                   ? EffectiveMasksAfterCheck
+                                   : MasksAfterCheck;
+        applyStageMasks(*BB, BlockMasks);
+        rethreadNestedEntryMasks(BB, BlockMasks);
+      }
+      // Roadmap ENV6(c)(2)(o): the `recognizeUniformChainGateMergeBypass`
+      // case's own `MergeBlock` is always strictly downstream of
+      // `CheckExit->StayInLoop`, i.e. always itself a `PostRegion` member
+      // already handled by the loop just above. The `ENV6(c)(2)(o)` case's
+      // own `SplitBlockPredecessors`-inserted block instead sits strictly
+      // *upstream* of `CheckExit->StayInLoop` (the new sole entry into
+      // `PostRegion`, which the loop above never visits) -- apply the same
+      // mask substitution to it explicitly here.
+      if (ChainGateMergeBlock && !PostRegion->contains(ChainGateMergeBlock)) {
+        applyStageMasks(*ChainGateMergeBlock, EffectiveMasksAfterCheck);
+        rethreadNestedEntryMasks(ChainGateMergeBlock, EffectiveMasksAfterCheck);
+      }
+      // Roadmap L419(w): see the identical `PreRegion` call above.
+      if (!flattenTaintedBranchesInRegion(*PostRegion, MasksAfterCheck, C))
+        return false;
     }
-    // Roadmap ENV6(c)(2)(o): the `recognizeUniformChainGateMergeBypass`
-    // case's own `MergeBlock` is always strictly downstream of
-    // `CheckExit->StayInLoop`, i.e. always itself a `PostRegion` member
-    // already handled by the loop just above. The `ENV6(c)(2)(o)` case's
-    // own `SplitBlockPredecessors`-inserted block instead sits strictly
-    // *upstream* of `CheckExit->StayInLoop` (the new sole entry into
-    // `PostRegion`, which the loop above never visits) -- apply the same
-    // mask substitution to it explicitly here.
-    if (ChainGateMergeBlock && !PostRegion->contains(ChainGateMergeBlock)) {
-      applyStageMasks(*ChainGateMergeBlock, EffectiveMasksAfterCheck);
-      rethreadNestedEntryMasks(ChainGateMergeBlock, EffectiveMasksAfterCheck);
-    }
-    // Roadmap L419(w): see the identical `PreRegion` call above.
-    if (!flattenTaintedBranchesInRegion(*PostRegion, MasksAfterCheck, C))
-      return false;
     applyStageMasks(*Latch, EffectiveMasksAfterCheck);
     rethreadNestedEntryMasks(Latch, EffectiveMasksAfterCheck);
 
@@ -8979,16 +9024,22 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // Some lanes may have exited through the check before the remaining
       // lanes reach a uniform header exit. That edge bypasses Latch, so reuse
       // the recorded header shadow rather than this round's latch value.
-      if (HeaderExit && !HeaderDivergent && CheckShadow &&
+      // The checked-body extension also restores constant tags, without a
+      // shadow. Other exit paths retain their existing dispatch handling.
+      Value *HeaderCheckValue = CheckShadow;
+      if (FlattenCheckedBody && CheckValue && isa<Constant>(CheckValue))
+        HeaderCheckValue = CheckValue;
+      if (HeaderExit && !HeaderDivergent && HeaderCheckValue &&
           HeaderExit->RelayBlock != Latch)
         if (int HeaderIdx = PN->getBasicBlockIndex(HeaderExit->RelayBlock);
             HeaderIdx != -1) {
           IRBuilder<> HeaderRestore(HeaderExit->RelayBlock->getTerminator());
           PN->setIncomingValue(
               HeaderIdx,
-              HeaderRestore.CreateSelect(ExitedViaCheck, CheckShadow,
+              HeaderRestore.CreateSelect(ExitedViaCheck, HeaderCheckValue,
                                          PN->getIncomingValue(HeaderIdx),
                                          PN->getName() + ".header.exit.merge"));
+          ChangedCaptures.push_back(PN);
         }
       if (int LatchIdx = PN->getBasicBlockIndex(Latch); LatchIdx != -1) {
         // Roadmap ENV6(c)(2)(q): `PN`'s pre-existing `Latch`-incoming

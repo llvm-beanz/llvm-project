@@ -556,6 +556,17 @@ where it's discussed, and summarized here:
   dominated by the check. Longer checked arms require an initially uniform
   exit check; mixed-lane exit-reason restoration and multi-block shared
   tails remain unsupported.
+- **A loop exit check can precede divergent output diamonds.** When its
+  checked continuation is a validated, closed structured region ending at
+  the latch, lower that region with the real post-check masks rather than
+  an all-active seed. Empty arms and existing store predicates retain their
+  normal structured-region handling. Child/control boundaries, optional
+  check bypasses and invocation-mask operations remain excluded from this
+  extension. This new checked-body path also preserves constant exit-reason
+  tags across a later uniform header exit without manufacturing a
+  loop-carried shadow. Other exit paths retain their existing dispatch
+  handling; generalizing tag restoration across post-loop child dispatch
+  requires separate support.
 - **Serialized integer division and remainder use safe inactive divisors.**
   Predication selects divisor one for inactive live lanes, including
   vector-valued operations. Selecting away an unused result alone is
