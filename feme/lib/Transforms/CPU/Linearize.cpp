@@ -4969,6 +4969,10 @@ private:
   bool combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
                                    BasicBlock *ExitBlock);
 
+  /// Predicate an optional resource exit and serialize its memory-guarded body.
+  bool foldMemoryGuardedResourceExit(CycleRef C, BasicBlock *Latch,
+                                     BasicBlock *ExitBlock);
+
   bool linearizeCycle(CycleRef C);
 
   /// Roadmap L197: attempts every descendant of \p C, post-order (deepest
@@ -7265,6 +7269,162 @@ Value *LoopLinearizer::closeLatch(BasicBlock *Latch, BasicBlock *Header,
   return Continue;
 }
 
+static bool isPredicatableResourceCheck(BasicBlock &BB) {
+  return llvm::all_of(BB, [](Instruction &I) {
+    if (isa<PHINode, CondBrInst>(I))
+      return true;
+    if (auto *Call = dyn_cast<CallInst>(&I))
+      if (auto RC = matchResourceCall(*Call);
+          RC && RC->Mask && !RC->StoredValue)
+        return true;
+    return !I.mayReadOrWriteMemory() && isSafeToSpeculativelyExecute(&I);
+  });
+}
+
+bool LoopLinearizer::foldMemoryGuardedResourceExit(CycleRef C,
+                                                   BasicBlock *Latch,
+                                                   BasicBlock *ExitBlock) {
+  BasicBlock *Header = CI.getHeader(C);
+  auto HeaderExit = matchExitCheckWithRelay(*Header, ExitBlock, Latch);
+  auto *LatchBr = dyn_cast<UncondBrInst>(Latch->getTerminator());
+  if (!HeaderExit || HeaderExit->Br->getParent() != Header ||
+      isDivergentBranch(HeaderExit->Br) || !CI.children(C).empty() ||
+      !LatchBr || LatchBr->getSuccessor(0) != Header)
+    return false;
+  for (PHINode &PN : ExitBlock->phis())
+    for (Value *V : PN.incoming_values()) {
+      auto *Carry = dyn_cast<PHINode>(V);
+      if (!isa<Constant>(V) && (!Carry || Carry->getParent() != Header))
+        return false;
+    }
+  SmallVector<BasicBlock *, 2> Checks;
+  SmallPtrSet<Value *, 16> Loads;
+  for (BasicBlock &BB : F) {
+    if (CI.getCycle(&BB) != C)
+      continue;
+    if (hasInvocationMaskOps(&BB))
+      return false;
+    for (Instruction &I : BB) {
+      if (auto *Load = dyn_cast<LoadInst>(&I)) {
+        if (!Load->isSimple())
+          return false;
+        Loads.insert(&I);
+        continue;
+      }
+      if (auto *Store = dyn_cast<StoreInst>(&I)) {
+        if (!Store->isSimple())
+          return false;
+        continue;
+      }
+      if (isa<PHINode, CondBrInst, UncondBrInst>(I))
+        continue;
+      if (auto *Call = dyn_cast<CallInst>(&I)) {
+        if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
+          continue;
+        if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
+          continue;
+      }
+      if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
+        return false;
+    }
+    if (&BB != Header && &BB != Latch && isa<CondBrInst>(BB.getTerminator()))
+      Checks.push_back(&BB);
+  }
+  if (Checks.size() != 2)
+    return false;
+  for (BasicBlock *Gate : Checks) {
+    auto *GateBr = cast<CondBrInst>(Gate->getTerminator());
+    BasicBlock *Check = Checks[0] == Gate ? Checks[1] : Checks[0];
+    auto *CheckBr = cast<CondBrInst>(Check->getTerminator());
+    SmallPtrSet<Value *, 8> GateVisited, CheckVisited;
+    auto Exit = matchExitCheckWithRelay(*Check, ExitBlock, Latch);
+    if (isDivergentBranch(GateBr) || isDivergentBranch(CheckBr) || !Exit ||
+        Check->getSinglePredecessor() != Gate ||
+        !dependsOnTaintedValue(GateBr->getCondition(), Loads, GateVisited) ||
+        !dependsOnResourceOrImageLoadInCycle(CheckBr->getCondition(), C, CI,
+                                             CheckVisited) ||
+        !isPredicatableResourceCheck(*Check))
+      continue;
+    bool CheckOnTrue = GateBr->getSuccessor(0) == Check;
+    if (!CheckOnTrue && GateBr->getSuccessor(1) != Check)
+      continue;
+    BasicBlock *Bypass = GateBr->getSuccessor(CheckOnTrue ? 1 : 0);
+    BasicBlock *Body = Exit->StayInLoop;
+    BasicBlock *Merge = PDT.findNearestCommonDominator(Bypass, Body);
+    if (!Merge || Merge == Bypass || Merge == Body || Merge == Header ||
+        Merge == Latch || CI.getCycle(Merge) != C ||
+        !Merge->hasNPredecessors(2))
+      continue;
+    auto IsLinearArm = [&](BasicBlock *Start, BasicBlock *Prev, bool Empty) {
+      unsigned Depth = 0;
+      while (Start != Merge) {
+        auto *Br = dyn_cast<UncondBrInst>(Start->getTerminator());
+        if (++Depth > 8 || !Br || CI.getCycle(Start) != C ||
+            Start->getSinglePredecessor() != Prev ||
+            (Empty && Start->size() != 1) || hasInvocationMaskOps(Start))
+          return false;
+        Prev = Start;
+        Start = Br->getSuccessor(0);
+      }
+      return true;
+    };
+    if (!IsLinearArm(Bypass, Gate, true) || !IsLinearArm(Body, Check, false))
+      continue;
+    BasicBlock *Relay = CheckBr->getSuccessor(Exit->ExitOnTrue ? 0 : 1);
+    unsigned Depth = 0;
+    while (Relay != ExitBlock && Depth++ < 8) {
+      auto *Br = dyn_cast<UncondBrInst>(Relay->getTerminator());
+      if (Relay->size() != 1 || !Br)
+        break;
+      Relay = Br->getSuccessor(0);
+    }
+    if (Relay != ExitBlock)
+      continue;
+    SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
+    DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+    if (!Probe.probeValidate(Body, Merge, /*AllowCycleBoundaries=*/false))
+      continue;
+
+    IRBuilder<> GateBuilder(GateBr);
+    Value *Take = CheckOnTrue ? GateBr->getCondition()
+                              : GateBuilder.CreateNot(GateBr->getCondition());
+    for (Instruction &I : *Check)
+      if (auto *Call = dyn_cast<CallInst>(&I))
+        if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
+          narrowCallMask(Call, Call->arg_size() - 1, Take);
+    IRBuilder<> CheckBuilder(CheckBr);
+    Value *Stay = Exit->ExitOnTrue
+                      ? CheckBuilder.CreateNot(CheckBr->getCondition())
+                      : CheckBr->getCondition();
+    Stay = CheckBuilder.CreateSelect(Take, Stay, CheckBuilder.getTrue(),
+                                     "optional.check.continue");
+    CheckBr->setCondition(Exit->ExitOnTrue ? CheckBuilder.CreateNot(Stay)
+                                           : Stay);
+    // Both paths now pass the check, but bypass lanes must still skip its work.
+    BasicBlock *Dispatch =
+        BasicBlock::Create(F.getContext(), "optional.check.body", &F, Body);
+    CI.addBlockToCycle(Dispatch, C);
+    IRBuilder<>(Dispatch).CreateCondBr(Take, Body, Bypass);
+    Body->replacePhiUsesWith(Check, Dispatch);
+    CheckBr->setSuccessor(Exit->ExitOnTrue ? 1 : 0, Dispatch);
+    UncondBrInst::Create(Check, GateBr->getIterator());
+    GateBr->eraseFromParent();
+    DT.recalculate(F);
+    PDT.recalculate(F);
+    DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+    // The later loop masks intersect these per-arm masks with the active lanes.
+    Value *AllActive = ConstantInt::getTrue(F.getContext());
+    if (!DF.flattenKnownDivergentBranch(Dispatch, {AllActive, AllActive})) {
+      diagnose(F, "cannot flatten normalized optional resource-check body");
+      return false;
+    }
+    DT.recalculate(F);
+    PDT.recalculate(F);
+    return true;
+  }
+  return false;
+}
+
 bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
                                                  BasicBlock *ExitBlock) {
   BasicBlock *Header = CI.getHeader(C);
@@ -7302,15 +7462,7 @@ bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
       return Cur == ExitBlock;
     };
     if (!IsEmptyRelay(*FirstExit) || !IsEmptyRelay(*SecondExit) ||
-        !llvm::all_of(*Second, [](Instruction &I) {
-          if (isa<PHINode, CondBrInst>(I))
-            return true;
-          if (auto *Call = dyn_cast<CallInst>(&I))
-            if (auto RC = matchResourceCall(*Call);
-                RC && RC->Mask && !RC->StoredValue)
-              return true;
-          return !I.mayReadOrWriteMemory() && isSafeToSpeculativelyExecute(&I);
-        }))
+        !isPredicatableResourceCheck(*Second))
       continue;
     SmallPtrSet<Value *, 8> FirstVisited, SecondVisited;
     if (!dependsOnResourceOrImageLoadInCycle(FirstBr->getCondition(), C, CI,
@@ -7924,6 +8076,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   // available to gate whether `recoverRelayExitCheck`'s own structural
   // fallback is safe to try on `Header`/`Latch` at all -- see that
   // decision's own comment.
+  bool FoldedMemoryGuard = foldMemoryGuardedResourceExit(C, Latch, ExitBlock);
   combineUniformResourceExits(C, Latch, ExitBlock);
   SmallVector<BasicBlock *, 2> OtherCondBrBlocks;
   for (BasicBlock &BB : F)
@@ -8066,8 +8219,9 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   }
   bool FoldedChildEntry =
       HeaderExit && foldConditionalChildEntry(C, ExitBlock, *HeaderExit);
-  bool HeaderDivergent =
-      FoldedChildEntry || (HeaderExit && isDivergentBranch(HeaderExit->Br));
+  // A later natural exit must not overwrite an already-retired lane's reason.
+  bool HeaderDivergent = FoldedChildEntry || FoldedMemoryGuard ||
+                         (HeaderExit && isDivergentBranch(HeaderExit->Br));
   bool LatchDivergent = LatchExit && isDivergentBranch(LatchExit->Br);
 
   // Roadmap L419(y): `isDivergentBranch` above only sees `UniformityInfo`'s

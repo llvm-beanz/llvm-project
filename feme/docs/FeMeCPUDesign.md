@@ -670,7 +670,7 @@ where it's discussed, and summarized here:
   two adjacent uniform resource/image-dependent checks that exit through
   distinct empty relay chains to the same exit block. Require the second
   check to have just the first as its predecessor and to contain only
-  masked read-only resource/image calls and safely speculatable,
+  masked read-only resource calls and safely speculatable,
   memory-free instructions. Predicate those reads with the first check's
   continuation condition, select the appropriate exit-PHI values on the
   second exit edge, and combine the continuation conditions with a select
@@ -679,6 +679,24 @@ where it's discussed, and summarized here:
   children before it and enclosing masks. Ordinary memory, opaque calls,
   stores/atomics, nonempty exit relays and unavailable exit values remain
   excluded. This does not generalize arbitrary multiple-exit loops.
+- **A private-memory guard may bypass a resource exit and its checked work.**
+  Normalize a currently uniform guard/check pair in a leaf loop with a
+  uniform header exit and an unconditional backedge. Require exactly those
+  two internal conditional branches, a single-entry read-only resource
+  check, an empty bypass and a validated straight-line checked arm joining
+  at an ordinary two-predecessor merge. Exit PHIs may capture only constants
+  or parent-header PHIs. Arms and exit relays are bounded to eight blocks.
+  The cycle may contain simple ordinary memory, existing
+  masked memory/resource operations and speculatable instructions, but no
+  opaque calls, atomic/volatile ordinary memory or invocation-mask changes.
+  Predicate the optional reads with the guard and select continuation when
+  bypassing the check. Move the guard's body/bypass decision after the exit
+  check, flatten that closed region with the existing diamond machinery,
+  and intersect its predicates with the later loop masks. Co-lower the
+  header exit so a later natural exit cannot replace a retired lane's
+  early-exit reason. General memory-dependent exit prediction, nested
+  children, branching checked arms and arbitrary shared tails remain
+  deferred; existing ownership and relay-peel guards are unchanged.
 - **Relay-peel safety probes look through child cycles.** Before redirecting
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.
