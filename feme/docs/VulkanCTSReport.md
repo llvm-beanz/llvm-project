@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **194 cases pass**:
-122 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **197 cases pass**:
+125 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -147,6 +147,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Resource-dependent body exits beside uniform diamonds | 2 |
 | Uniform optional exit checks followed by checked diamonds | 1 |
 | Divergent checked output regions after loop exit checks | 1 |
+| Divergent closed non-returning arms and output trees | 3 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -407,6 +408,26 @@ waves. Removing checked-body lowering reproduces the former rejection;
 removing constant-tag restoration produces the wrong normal-exit result.
 A discard variant retains the clean unsupported-region diagnostic.
 
+Three further GraphicsFuzz failures have closed non-returning arms, including
+pure self-loops and output trees:
+`function-with-uniform-return`, `cov-loop-set-vector-components-pow-two` and
+`increment-value-in-nested-for-loop`. A closed, single-entry tree ending only
+in self-loops needs no post-dominating reconvergence. The whole-function
+walk dispatches into it with a wave-uniform live-lane `mask.any`, retains the
+self-loops, narrows each output predicate and continues down the returning
+arm only when no live lane selects the non-returning arm.
+Recognition is depth-bounded and rejects shared entries, ordinary memory,
+opaque calls and functions with other stage operations such as discard/demote.
+This preserves non-returning behavior; it does not add a watchdog or an exit.
+The native regression uses existing opt-in compute cancellation to observe the
+first output iteration or bound a pure self-loop, covering 2,916 output/guard
+values across widths
+four/eight, both outer branch orientations, mixed lanes, nested output choices
+and partial waves. Discard and shared-loop variants retain the original
+no-reconvergence rejection, and the existing uniform-loop control stays unchanged.
+Disabling this fallback reproduces the native fixture and actual shader's
+original rejection; restoring it passes native execution and shader widening.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -416,12 +437,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 33 Fail, four runner timeouts and the
+**Remaining original problem cases: 30 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 29 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 26 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -430,7 +451,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-194 Pass, 33 Fail, zero InternalError and zero Unrun. It excludes exactly four
+197 Pass, 30 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -458,11 +479,13 @@ The optional uniform-check repair adds one without regressing any of those
 192 passing cases.
 The divergent checked-output repair adds another without regressing any of
 those 193 passing cases.
+Closed non-returning arms add three more without regressing any of those
+194 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,502 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,503 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -704,6 +727,39 @@ regression. The intermediate `checked-body-broader-final/` report predates
 the scoped tag guard and contains that regression; it is not final validation.
 `checked-body-transient-repeat-dispatch.log` preserves the unrelated
 reference-mode mismatch; the isolated and final full suite pass unchanged.
+
+The closed non-returning-arm follow-up records 197 Pass / 30 Fail in
+`nonreturn-tree-original-guarded-final/report.txt` and 740 Pass / 27 Fail /
+2 NotSupported in `nonreturn-tree-broader-guarded-final/report.txt`, including
+all 757 GraphicsFuzz cases (730 Pass / 27 Fail). Exact key-set and per-case
+comparisons against the guarded checked-output baseline find only the three
+cases named above changing Fail to Pass.
+All 72 loop controls pass unchanged in
+`nonreturn-tree-loop-controls-guarded-final/report.txt`.
+The four-case focused selection and two-case extra IR capture all pass,
+including the range-loop and preceding checked/color-loop controls.
+All 1,131 final QPA headers verify FeMe: 257 original, 796 broader, 72 loop
+controls, four focused and two extra-capture headers.
+`nonreturn-tree-comparison-verification.log` records these checks and the
+unchanged five timeout exclusions.
+`nonreturn-tree-check-feme-pure-confirmed.log` records 4,503 Pass /
+29 Unsupported. `nonreturn-tree-native-final.log` records all six native
+pipelines and both rejection controls passing.
+`nonreturn-tree-native-linearize-before.log` and
+`nonreturn-tree-shader-linearize-before.log` preserve clean fail-before
+rejections; `nonreturn-tree-extra-capture-final/` retains actual IR for the
+two additional passes. Their fragment modules also independently pass
+Linearize/SIMDize and contain the new non-returning dispatch.
+The preliminary full-suite logs ending `check-feme-final.log` and
+`check-feme-guarded-final.log` are not final validation: the latter used an
+overbroad stage-operation guard and also records an unchanged reference-mode
+mismatch. The corrected guard excludes invocation-mask operations without
+excluding output stores; the final complete suite passes without relaxing
+the differential oracle.
+`nonreturn-tree-check-feme-pure-transient.log` separately preserves a
+reference-mode repeat-dispatch snapshot mismatch in the straight-line
+control shader; `nonreturn-tree-repeat-dispatch-isolated.log` and the
+final serial full suite pass without source or oracle changes.
 
 ## Executed-descriptor validation prerequisite, not CTS
 

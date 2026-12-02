@@ -575,9 +575,10 @@ where it's discussed, and summarized here:
   operands.
 - **A closed non-returning arm need not reconverge.** At a whole-function
   root outside a cycle, a bounded, single-entry branch tree may end only in
-  single-block self-loops, with no shared interior and no invocation-mask
-  changes anywhere in the function. Within that arm, only stage inputs/outputs
-  and pure, memory-free instructions are admitted; opaque calls are excluded.
+  single-block self-loops, with no shared interior and no remaining
+  invocation-mask operations in the function. Within that arm, only stage
+  inputs/outputs and pure, memory-free instructions are admitted; opaque calls
+  are excluded.
   A wave-uniform `mask.any` enters that arm only if a live lane
   selects it, while every output retains the selected lanes' side-effect
   mask. The other arm keeps ordinary return/cycle-boundary validation.
