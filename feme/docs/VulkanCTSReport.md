@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **198 cases pass**:
-126 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **200 cases pass**:
+128 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -147,6 +147,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Resource-dependent body exits beside uniform diamonds | 2 |
 | Uniform optional exit checks followed by checked diamonds | 1 |
 | Divergent checked output regions after loop exit checks | 1 |
+| Closed divergent output diamonds before loop exit checks | 2 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -409,6 +410,35 @@ waves. Removing checked-body lowering reproduces the former rejection;
 removing constant-tag restoration produces the wrong normal-exit result.
 A discard variant retains the clean unsupported-region diagnostic.
 
+`graphicsfuzz.cov-loop-fragcoord-identical-condition` instead has a
+divergent output diamond before the parent exit check, after a processed
+child loop. A failed uniform pre-check walk may now admit simple, closed
+diamonds with two non-empty unconditional arms in the parent cycle,
+provided the post-check continuation is uniform and there is no optional
+check bypass. The probe excludes child/control boundaries, paths crossing
+the check or escape block, and discard/demote/helper operations.
+The existing per-arm lowerer serializes the admitted diamonds with the
+real pre-check parent masks and re-narrows already-masked operations;
+its merge can replace the check-condition PHI, so the existing terminator
+refresh remains necessary. The uniform prefix and finalized child
+operations retain their previous handling.
+A native regression checks 5,292 output/guard values over 49 bound/limit
+settings, widths four/eight and resource-derived/uniform headers. It
+covers mixed early/natural exits, a zero-trip/divergent child with its own
+observable stores and carry, a predicated output before the check, and
+different per-arm check conditions. Its discard variant remains rejected.
+Disabling admission reproduces the original rejection in both the
+fixture and actual shader. The uniform-header variant also requires
+constant exit-tag restoration scoped to this new path: without it,
+bound=1/limit=0/lane=1 reads normal reason 1 instead of early reason 2.
+Unrelated dispatch paths retain their existing tag handling.
+The same bounded path also repairs
+`graphicsfuzz.cov-fragcoord-multiple-conditions-function-global-loop-counter-simplified`.
+Its freshly captured fragment has a uniform loop header and a divergent
+output diamond before the exit check. The trace records the original
+uniform-walk rejection, successful bounded retry and successful
+Linearize/SIMDize; the final focused draw passes again.
+
 Three further GraphicsFuzz failures have closed non-returning arms, including
 pure self-loops and output trees:
 `function-with-uniform-return`, `cov-loop-set-vector-components-pow-two` and
@@ -456,12 +486,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 29 Fail, four runner timeouts and the
+**Remaining original problem cases: 27 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 25 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 23 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -470,7 +500,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-198 Pass, 29 Fail, zero InternalError and zero Unrun. It excludes exactly four
+200 Pass, 27 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -502,11 +532,13 @@ Closed non-returning arms add three more without regressing any of those
 194 passing cases.
 Returning-path reconvergence adds another without regressing any of those
 197 passing cases.
+Closed pre-check output diamonds add two without regressing any of those
+198 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,503 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,504 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -805,6 +837,31 @@ controls pass in `nested-nonreturn-focused-final/report.txt`.
 All 1,130 final QPA headers verify FeMe: 256 original, 795 broader, 72 loop
 and seven focused headers. `nested-nonreturn-comparison-verification.log`
 records the checks and unchanged five timeout exclusions.
+
+The pre-check output-diamond follow-up retains independent admission
+fail-before diagnostics in `precheck-diamond-native-before.log` and
+`precheck-diamond-shader-before.log`, and the wrong uniform-header exit
+reason without scoped tag restoration in `precheck-diamond-tag-before.log`.
+`precheck-diamond-native-final.log` records the new four-pipeline native
+regression (5,292 output/guard values) and preceding checked-output fixture
+passing. `precheck-diamond-check-feme-final.log` records the complete cached,
+assertions-enabled, PCH-free build and serial suite: 4,504 Pass /
+29 Unsupported.
+Final original 227-case results in `precheck-diamond-original-final/report.txt`
+are 200 Pass / 27 Fail. Broader 769-case results in
+`precheck-diamond-broader-final/report.txt` are 743 Pass / 24 Fail /
+2 NotSupported, including all 757 GraphicsFuzz cases at 733 Pass / 24 Fail.
+Exact key-set and per-case comparisons against the nested non-returning
+baseline find only the two pre-check cases above changing Fail to Pass,
+with no regressions. All 72 loop controls pass unchanged in
+`precheck-diamond-loop-controls-final/report.txt`. All nine focused controls
+pass in `precheck-diamond-focused-capture-final/report.txt`, which also
+retains fresh shader IR. `precheck-diamond-global-counter-trace.log`
+records the second repaired shader's bounded pre-check retry.
+All 1,128 final QPA headers verify FeMe: 254 original, 793 broader,
+72 loop and nine focused headers.
+`precheck-diamond-comparison-verification.log` records the checks and
+unchanged five timeout exclusions.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
