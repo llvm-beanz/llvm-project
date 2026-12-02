@@ -145644,3 +145644,92 @@ shapes, checked-child gates, invocation-mask and entry-mask lifetime/live-out
 support, genuine multiphase tessellation scheduling, missing mandatory
 features, external conformance certification and a tested watchdog/device-loss
 policy. The broader roadmap milestones remain open.
+
+# CTS uniform exit before a nested continuation
+
+The captured graphicsfuzz.two-2-iteration-loops shader is now repaired.
+Its parent has a sole uniform body exit before a finalized child and an
+optional uniform resource gate. Whole-body diamond lowering incorrectly
+tried to own the shared fallthrough merge. The existing pre/post-check
+walks and bounded optional-gate/shared-merge recognizer prove this shape
+before selecting combined exit lowering. Parent control-taint checks now
+exclude finalized child decisions, but retain restrictions on the parent's
+own ordinary/masked-memory-dependent control. Masking the gate's resource
+reads requires a live-lane-only mask.any; inactive zero/poison values must
+not drive physical branching. The taint scan honors explicitly uniform
+votes instead of rediscovering their divergent operands.
+
+Parent remasking also exposes a separate latent child-header issue. A
+resource-derived body exit freezes exited lanes' induction/captured state,
+so a previously uniform child header can become per-lane. Predict that
+classification before visiting the parent. Differential llvm-reduce
+validation was important: an initial reduction reproduced unsupported
+control flow even with the fix, while another passed both compilers.
+Neither was accepted as proof. The final regression and original shader
+both Linearize but fail SIMDize at bb61 when only header prediction is
+disabled, and both pass with it. Temporary counterfactual switches were
+removed from the production source. The existing stale-PDT capture test
+now checks frozen latch captures and their enclosing consumer rather than
+obsolete uniform-header restoration.
+
+The new native regression executes four pipelines at widths4/8 and both
+gate orientations, checking43200 output/guard values over300 bound/stop/
+gate/limit settings. It covers enclosing masks, partial waves, zero/mixed
+child trips, early exits and child/parent carries. Independently disabling
+parent admission or active-lane voting restores clean rejection of this
+fixture. Generalized gated-child entry/capture and post-loop dispatch are
+not claimed supported. The checked child in this native fixture has a
+genuinely divergent header; the separate actual-shader reduction covers
+the predictive uniform-child-header repair.
+
+The full cached assertions-enabled, PCH-free build and serial check-feme
+pass4506 tests with29 Unsupported. An intervening reference-mode,
+straight-line repeat-dispatch snapshot mismatch is retained; five isolated
+reruns and a complete serial confirmation pass without changing that test
+or its source. A final formatter-only adjustment was followed by compiler/
+ICD rebuild and all three focused transform/native regressions passing.
+Vulkan selections did not overlap builds or unit tests.
+
+Final original227 results are201 Pass / 26 Fail. Broader769 results are
+744 Pass / 23 Fail / 2 NotSupported; all757 GraphicsFuzz cases are734 Pass /
+23 Fail. Exact key-set and per-case comparisons against the pre-check
+diamond baseline find only two-2-iteration-loops changing Fail to Pass,
+with no regressions. All72 loop controls and ten focused controls pass.
+Every selection verified FeMe CPU Vulkan Device in its launching
+environment. All1127 final QPA headers verify vendor0x10000 and FeMe CPU
+Vulkan Device:253 original,792 broader,72 loop and ten focused headers.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/
+include uniform-child-{original,broader,loop-controls,focused}-final/report.txt,
+uniform-child-comparison-verification.log,
+uniform-child-parent-counterfactual.log,
+uniform-child-header-counterfactual.log,
+uniform-child-native-final.log, uniform-child-check-feme-final.log,
+uniform-child-check-feme-reference-transient.log,
+uniform-child-repeat-reference-isolated.log and
+uniform-child-format-{build,tests}.log. Session artifacts retain actual
+shader inputs, differential reduction and the reduction oracle.
+The macOS llvm-reduce absolute-interpreter requirement is recorded in
+feme/.instructions.md after a bare --test=python3 failed in posix_spawn.
+
+Compiler/tests/design are committed asc4d73845af99. Verified outcomes,
+remaining-work documentation and the last formatter-only adjustment are
+committed as30483321f060. Unrelated repository files and adjacent CTS
+changes were preserved. Nothing was pushed.
+
+The original232 accounting is201 Pass,26 Fail and the same five exclusions:
+four known large-compute runner timeouts and one intentional device-loss
+timeout. None were relaunched or claimed repaired. The26 failures comprise
+22 GraphicsFuzz CFG/discard shapes, one genuine multiphase tessellation-control
+barrier, two mandatory-feature/conformance checks and one experimental
+fence-timeout failure. No feature or conformance advertisements changed.
+This is a targeted repair, not another full CTS run or a claim that every
+failure in the supplied report is fixed.
+
+Next work remains the captured multiple-function and checked-child loop
+shapes, post-loop exit-state dispatch, invocation-mask and entry-mask
+lifetime/live-out support, genuine multiphase tessellation scheduling,
+missing mandatory features, external conformance certification and a tested
+watchdog/device-loss policy. Fresh captures also retain the still-unsupported
+global-counter, uniform-xor-bound, large-array and discard/control-flow
+shapes. The broader roadmap milestones remain open.
