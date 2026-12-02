@@ -881,9 +881,11 @@ the last reference to an unsignaled fence wakes its CPU event and
 unblocks a waiting compute queue without device removal. Same-device
 shared-fence imports also retain the fence after closing the exported
 handle and dropping the exporter; CPU and queue signals through one
-import are visible to the other. The independent
-multi-fence and multithreaded wait/signal cases pass; this does not close
-the remaining removal and state-history matrices.
+import are visible to the other. A CPU rewind is visible through both
+imports and holds a new consumer wait until a gated producer queue signals
+again. The independent shared multi-fence and signal-availability cases,
+GPU fence signaling, and legacy texture-barrier smoke case pass on both
+routes; this does not close the remaining removal and state-history matrices.
 
 ```text
 WS0 -> WS1 --------------------------> W2

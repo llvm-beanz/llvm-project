@@ -748,9 +748,59 @@ HRESULT exerciseSharedFence(ID3D12Device *Device, ID3D12CommandQueue *Queue,
     return report("Signal sibling import", Released);
   if (!Held || WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0)
     return report("Shared fence queue wait or completion mismatch", E_FAIL);
-  return Imported->GetCompletedValue() == 9 && Sibling->GetCompletedValue() == 9
-             ? S_OK
-             : report("Shared fence imports diverged", E_FAIL);
+  if (Imported->GetCompletedValue() != 9 || Sibling->GetCompletedValue() != 9)
+    return report("Shared fence imports diverged", E_FAIL);
+
+  ComPtr<ID3D12Fence> Gate, Progress;
+  ComPtr<ID3D12CommandQueue> Consumer;
+  D3D12_COMMAND_QUEUE_DESC Desc{};
+  Desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Consumer));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Progress));
+  if (FAILED(Result))
+    return report("Create shared fence rewind controls", Result);
+
+  Result = [&]() -> HRESULT {
+    HRESULT Status = Queue->Wait(Gate.Get(), 1);
+    if (SUCCEEDED(Status))
+      Status = Queue->Signal(Imported.Get(), 10);
+    if (SUCCEEDED(Status))
+      Status = Sibling->Signal(0);
+    if (FAILED(Status))
+      return report("Hold the pending shared signal and rewind", Status);
+    if (Imported->GetCompletedValue() != 0 || Sibling->GetCompletedValue() != 0)
+      return report("Shared fence rewind was not visible", E_FAIL);
+    Status = Progress->SetEventOnCompletion(1, Event);
+    if (SUCCEEDED(Status))
+      Status = Consumer->Wait(Sibling.Get(), 9);
+    if (SUCCEEDED(Status))
+      Status = Consumer->Signal(Progress.Get(), 1);
+    if (FAILED(Status))
+      return report("Enqueue shared fence wait after rewind", Status);
+    if (WaitForSingleObject(Event, 100) != WAIT_TIMEOUT ||
+        Progress->GetCompletedValue() != 0)
+      return report("Rewound fence released a wait before the new signal",
+                    E_FAIL);
+    Status = Gate->Signal(1);
+    if (FAILED(Status))
+      return report("Release pending shared fence signal", Status);
+    if (WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0 ||
+        Progress->GetCompletedValue() != 1 ||
+        Imported->GetCompletedValue() != 10 ||
+        Sibling->GetCompletedValue() != 10)
+      return report("New shared fence signal did not release the consumer",
+                    E_FAIL);
+    return S_OK;
+  }();
+  if (FAILED(Result)) {
+    report("Release shared fence rewind gate", Gate->Signal(1));
+    report("Release shared fence consumer", Sibling->Signal(10));
+  }
+  return Result;
 }
 
 HRESULT exerciseFences(ID3D12Device *Device) {
