@@ -547,6 +547,19 @@ where it's discussed, and summarized here:
   resource-derived and pass the existing exit and pre/post-region checks.
   Already-divergent and ordinary-memory-dependent regions retain their
   whole-body lowering path.
+- **A uniform exit may precede a finalized child continuation.** With a
+  separate uniform header exit, the sole body exit need not be
+  resource-derived when its pre/post-check regions pass the existing
+  uniform walks and its continuation contains a child cycle. The pre-check
+  walk may use the existing bounded optional-gate/shared-merge recognizer.
+  Parent control-taint checks exclude finalized child branches, not the
+  parent's own memory-derived decisions. After masking resource reads,
+  preserve an originally uniform optional gate with `mask.any` over live
+  lanes only; explicitly uniform votes must not be reclassified by walking
+  through their masked operands. A nested resource-derived body exit also
+  predicts header divergence before parent remasking freezes exited lanes'
+  induction/capture state. General divergent gates, unproved child entries
+  and arbitrary shared continuations remain outside this extension.
 - **Uniform gates can bypass an exit check and its checked diamond.**
   The pass-through walk rejects a backedge even when it started at the
   header. A separate uniform header exit may precede the gate. If the

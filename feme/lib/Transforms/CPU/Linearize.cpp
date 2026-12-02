@@ -4811,6 +4811,7 @@ private:
   /// for the three mask-propagation values `CheckBlock`'s own check
   /// computes.
   struct ChainGateMergeBypass {
+    CondBrInst *GateBr;
     /// Every block `PreRegionStart`'s walk reaches before `CheckBlock`,
     /// on *either* of `ChainGate`'s two arms, except `MergeBlock` itself
     /// (which belongs to `PostRegion`, not `PreRegion` -- see below).
@@ -6818,6 +6819,7 @@ LoopLinearizer::recognizeUniformChainGateMergeBypass(
       return std::nullopt;
 
     ChainGateMergeBypass Result;
+    Result.GateBr = ChainGateBr;
     Result.PreRegionBlocks = std::move(BeforeChainGate);
     Result.PreRegionBlocks.insert(ChainGate);
     Result.PreRegionBlocks.insert(ToCheckRegion->begin(), ToCheckRegion->end());
@@ -7038,6 +7040,8 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
     // latter caused an infinite loop (that collection's result is relied
     // on by several other, unrelated decisions this scan does not make).
     if (CycleRef BBCycle = CI.getCycle(BB); BBCycle.isValid() && BBCycle != C)
+      continue;
+    if (KnownUniformValues.contains(CBr->getCondition()))
       continue;
     SmallPtrSet<Value *, 8> Visited;
     if ((IncludeDivergent && isDivergentBranch(CBr)) ||
@@ -8121,6 +8125,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       return false;
     }
     SmallVector<BasicBlock *, 2> UniformExitCandidates = OtherCondBrBlocks;
+    bool HasUniformNestedContinuation = false;
     if (UniformExitCandidates.size() > 1) {
       // Child-cycle checks are not decisions of this loop. Predict a sole
       // resource-dependent body exit without redirecting uniform switch
@@ -8140,23 +8145,46 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                 MemoryLoads.insert(&I);
         bool MemoryDependentControl = llvm::any_of(F, [&](BasicBlock &BB) {
           auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
-          if (!Br || !CI.contains(C, &BB))
+          if (!Br || CI.getCycle(&BB) != C)
             return false;
           SmallPtrSet<Value *, 8> Visited;
           return dependsOnTaintedValue(Br->getCondition(), MemoryLoads,
                                        Visited);
         });
-        if (!MemoryDependentControl)
+        if (!MemoryDependentControl) {
           llvm::erase_if(UniformExitCandidates, [&](BasicBlock *BB) {
             return !matchExitCheckWithRelay(*BB, ExitBlock, Latch);
           });
+          // A sole uniform exit can also precede a finalized child. Prove
+          // both pass-through regions before selecting combined exit lowering;
+          // do not redirect arbitrary uniform switch or memory-derived CFGs.
+          if (UniformExitCandidates.size() == 1 && HeaderExit &&
+              HeaderExit->Br->getParent() == Header && !HeaderDivergent &&
+              !LatchDivergent) {
+            BasicBlock *Check = UniformExitCandidates.front();
+            auto Exit = matchExitCheckWithRelay(*Check, ExitBlock, Latch);
+            auto Pre = collectUniformPassThroughRegion(
+                HeaderExit->StayInLoop, Check, ExitBlock, C, PeeledFrom);
+            auto Post = collectUniformPassThroughRegion(
+                Exit->StayInLoop, Latch, ExitBlock, C, PeeledFrom);
+            HasUniformNestedContinuation =
+                Post &&
+                llvm::any_of(
+                    *Post,
+                    [&](BasicBlock *BB) { return CI.getCycle(BB) != C; }) &&
+                (Pre || recognizeUniformChainGateMergeBypass(
+                            HeaderExit->StayInLoop, Check, Latch, ExitBlock,
+                            Exit->StayInLoop, C, PeeledFrom, *Post));
+          }
+        }
       }
       if (UniformExitCandidates.size() == 1) {
         SmallPtrSet<Value *, 8> Visited;
         auto *Br =
             cast<CondBrInst>(UniformExitCandidates.front()->getTerminator());
-        if (!dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
-                                                 Visited))
+        if (!HasUniformNestedContinuation &&
+            !dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
+                                                Visited))
           UniformExitCandidates.clear();
       }
     }
@@ -8260,6 +8288,16 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         HeaderDivergent = dependsOnResourceOrImageLoadInCycle(
             HeaderExit->Br->getCondition(), C, CI, Visited,
             /*AlsoCheckAncestorCycles=*/true);
+        if (!HeaderDivergent && CI.getParentCycle(C).isValid()) {
+          // An enclosing mask can make the body check per-lane. Freezing
+          // its exited lanes then also makes an otherwise uniform induction
+          // header per-lane; lower that header before the parent is visited.
+          Visited.clear();
+          HeaderDivergent = dependsOnResourceOrImageLoadInCycle(
+              cast<CondBrInst>(RealExitCandidates.front()->getTerminator())
+                  ->getCondition(),
+              C, CI, Visited, /*AlsoCheckAncestorCycles=*/true);
+        }
       }
     BasicBlock *CheckBlock = RealExitCandidates.front();
     // Roadmap L419(h): pass `Latch` as `StopBlock` here too, exactly as
@@ -8318,6 +8356,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // (this case leaves `PreRegion`'s own walk, which never passes
     // through `CheckExit->StayInLoop` at all, completely unaffected).
     BasicBlock *ChainGateMergeBlock = nullptr;
+    CondBrInst *UniformNestedGate = nullptr;
     BasicBlock *ChainGateBypassPred = nullptr;
     // Roadmap ENV6(c)(2)(o): which predecessor of `ChainGateMergeBlock`
     // represents "a lane that genuinely ran `CheckBlock`'s own check" --
@@ -8773,6 +8812,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         ChainGateMergeBlock = ChainGateFix->MergeBlock;
         ChainGateBypassPred = ChainGateFix->BypassPred;
         ChainGateMergeCheckPred = ChainGateFix->CheckPred;
+        if (HasUniformNestedContinuation)
+          UniformNestedGate = ChainGateFix->GateBr;
       }
     }
     if (!PreRegion || !PostRegion) {
@@ -8843,6 +8884,17 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     for (BasicBlock *BB : *PreRegion) {
       applyStageMasks(*BB, Masks);
       rethreadNestedEntryMasks(BB, Masks);
+    }
+    if (UniformNestedGate) {
+      // This gate was uniform before predicating its resource reads. Only
+      // active lanes define its decision; inactive zero/poison values must
+      // not turn a wave-uniform optional check into divergent control flow.
+      IRBuilder<> B(UniformNestedGate);
+      Value *TakingGate =
+          B.CreateSelect(Masks.Live, UniformNestedGate->getCondition(),
+                         B.getFalse(), "gate.active");
+      UniformNestedGate->setCondition(
+          createUniformMaskAny(B, TakingGate, "gate.any"));
     }
     // Roadmap L419(w): now that masking above may have narrowed a
     // resource/image load's mask inside `PreRegion`, re-examine every
