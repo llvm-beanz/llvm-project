@@ -887,6 +887,12 @@ again. The independent shared multi-fence and signal-availability cases,
 GPU fence signaling, and legacy texture-barrier smoke case pass on both
 routes; this does not close the remaining removal and state-history matrices.
 
+Placed NV12, P010 and P016 copy handoffs now start on a nonresident,
+high-priority non-RT/DS heap. The copy queue waits on the
+`DENY_OVERBUDGET` residency fence before uploading; the direct queue then
+checks copied bytes, padding and shader views. Both routes pass without
+establishing eviction behavior under pressure.
+
 ```text
 WS0 -> WS1 --------------------------> W2
 WS2 --------------------------------> W1

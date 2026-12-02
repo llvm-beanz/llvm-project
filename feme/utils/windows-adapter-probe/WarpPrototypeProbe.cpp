@@ -1304,6 +1304,8 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       return report("Planar placed allocation footprint mismatch", E_FAIL);
     D3D12_HEAP_DESC HeapDesc{2 * Info.SizeInBytes, Heap, Info.Alignment,
                              D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
+    if (CopyHandoff)
+      HeapDesc.Flags |= D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT;
     Result = Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Backing));
     if (SUCCEEDED(Result))
       Result = Device->CreatePlacedResource(
@@ -1672,10 +1674,30 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   Result = List->Close();
   if (FAILED(Result))
     return report("Close planar copy list", Result);
+  ComPtr<ID3D12Fence> ResidencyFence;
   if (CopyHandoff) {
     Result = CopyList->Close();
     if (FAILED(Result))
       return report("Close planar copy-queue producer", Result);
+    if (Backing) {
+      ComPtr<ID3D12Device3> ResidentDevice;
+      Result = Device->QueryInterface(IID_PPV_ARGS(&ResidentDevice));
+      if (SUCCEEDED(Result))
+        Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                     IID_PPV_ARGS(&ResidencyFence));
+      ID3D12Pageable *Pageable = Backing.Get();
+      const auto Priority = D3D12_RESIDENCY_PRIORITY_HIGH;
+      if (SUCCEEDED(Result))
+        Result = ResidentDevice->SetResidencyPriority(1, &Pageable, &Priority);
+      if (SUCCEEDED(Result))
+        Result = ResidentDevice->EnqueueMakeResident(
+            D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET, 1, &Pageable,
+            ResidencyFence.Get(), 1);
+      if (SUCCEEDED(Result))
+        Result = CopyQueue->Wait(ResidencyFence.Get(), 1);
+      if (FAILED(Result))
+        return report("Queue planar heap first-use residency", Result);
+    }
     ID3D12CommandList *Producer[] = {CopyList.Get()};
     CopyQueue->ExecuteCommandLists(1, Producer);
     Result = report("Signal planar copy producer",
@@ -1692,6 +1714,9 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   ID3D12CommandList *Commands[] = {List.Get()};
   Queue->ExecuteCommandLists(1, Commands);
   Result = waitQueue(Queue.Get(), Fence.Get(), PlacedArray ? 2 : 1);
+  if (SUCCEEDED(Result) && ResidencyFence &&
+      ResidencyFence->GetCompletedValue() != 1)
+    return report("Planar heap residency fence value mismatch", E_FAIL);
   if (SUCCEEDED(Result))
     Result = Device->GetDeviceRemovedReason();
   if (FAILED(Result))
