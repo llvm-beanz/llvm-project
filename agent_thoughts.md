@@ -146022,3 +146022,101 @@ exit handling, erased mask lifetime, general live-outs, invocation-mask
 changes, true tessellation phase scheduling, missing mandatory features,
 external certification and a tested watchdog/device-loss policy. This is
 not a fresh full CTS run or a claim that the entire report is repaired.
+
+# CTS short-circuit uniform resource exits
+
+Continued the requested run-aoxjq2lj investigation from the verified
+204 Pass / 23 Fail baseline, retaining the same five timeout exclusions.
+Fresh captures isolated the float-accumulate-matrix GraphicsFuzz failure:
+after a memory-bearing child was finalized, two uniform resource-dependent
+body checks in its parent reached the same loop exit through different
+relays. Existing single-check lowering could not claim both. Treating them
+as an ordinary body diamond would cross the cycle boundary, so its rejection
+was correct; no ownership, shared-merge or child-boundary guard was relaxed.
+
+Added a bounded combination before the parent's conditional inventory.
+Require a currently uniform header exit and two adjacent, currently uniform
+resource/image-dependent body checks in the direct cycle. The second must
+have only the first as its predecessor and contain only masked read-only
+resource/image calls and memory-free speculatable instructions. Both exits
+must traverse distinct, instruction-free unconditional relay chains of at
+most eight blocks. Exit-PHI inputs must dominate the second check. Narrow
+the second reads with the first continuation condition before removing its
+conditional edge, select each first/second exit capture on the surviving
+edge, and combine continuation conditions with select rather than and to
+preserve short-circuit poison behavior. Existing checked-loop lowering
+handles the result. Stores/atomics, ordinary memory, opaque calls, nonempty
+relays and general multi-exit live-outs remain excluded.
+
+The initial native fixture did not reproduce the pipeline-normalized flow
+shape. Compared it with the real capture and replaced its n-way/user-named
+control merge with the existing binary Flow12/Flow13/Flow14 relay pattern;
+synthetic-relay naming participates in existing normalization. Kept all
+normalization/ownership guards intact, and limited exit captures to distinct
+parent-header carries/indices plus constant reason tags. General body-value
+capture is not added. A lane-dependent resource-address experiment made the
+checks divergent before this repair and no longer tested the intended gap;
+it was discarded. Likewise, counterfactual compilation showed that an
+initial forced-header-lowering addition was unnecessary for both actual and
+native inputs, so it and unnecessary header-recovery fallback were removed.
+
+The final short-circuit-resource-exits.ll native regression executes eight
+pipelines: widths four/eight and all four branch orientations. Each checks
+450 settings, totaling 129,600 output/guard comparisons. It covers zero/
+exhausted parent bounds, first/second exit priority, distinct captures and
+reason tags, zero/multiple child trips, private child memory, enclosing
+masks and partial waves. A deliberately invalid second descriptor must not
+be accessed when the first check exits. Opaque-call and volatile-load
+variants remain rejected.
+
+Direct compiler counterfactuals reject both the actual matrix capture and
+native fixture when combination is disabled. Disabling only read narrowing
+still compiles, but execution prints second-read-not-predicated and exits
+74. Disabling only exit-PHI selection compiles but produces a native
+capture/reason mismatch. Arbitrary temporary environment switches are not
+forwarded through lit's curated environment, so these checks were run
+directly rather than mistaking a lit run for a switch-disabled run. All
+temporary switches and diagnostics were removed. Twenty repeated verified
+actual Linearize/SIMDize and twenty native full-pipeline compilations pass.
+The three other fresh parent candidates (exhaust-calling-function-twice,
+for-loop-function-call-inside-never-called and colorgrid-modulo-true-
+conditional-divided-1) remain cleanly rejected, not claimed repaired.
+
+The complete cached, assertions-enabled, PCH-free serial suite passes:
+4,509 Pass / 29 Unsupported. No Vulkan selection overlapped our builds or
+full unit suite. The final rebuilt ICD passes the actual matrix CTS draw;
+the fourteen-case focused logs retain fresh pre-Linearize shader IR.
+Each selection verified FeMe CPU Vulkan Device in its launch environment.
+
+Exact original 227-case results are 205 Pass / 22 Fail. Broader 769-case
+results are 748 Pass / 19 Fail / 2 NotSupported; all 757 GraphicsFuzz cases
+are 738 Pass / 19 Fail. Exact key-set and per-case comparisons against the
+pure-gate baseline find only float-accumulate-matrix changing Fail to Pass,
+with no regressions. All 72 loop controls and fourteen focused controls
+pass. All 1,123 final QPA headers verify vendor 0x10000 and FeMe identity:
+249 original, 788 broader, 72 loop and fourteen focused headers.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are resource-exit-chain-{original,broader,loop-controls,focused}-final/
+report.txt, resource-exit-chain-check-feme-final.log,
+resource-exit-chain-counterfactual.log, resource-exit-chain-stability.log,
+resource-exit-chain-final-run.log and
+resource-exit-chain-comparison-verification.log. Session files retain
+intermediate native-fixture diagnostics and direct counterfactual outputs.
+Code, regression and design contract are committed as 3b486652dc85.
+Verified results and roadmap changes are committed as 5b485df0fcbb.
+
+Original accounting is now 205 Pass, 22 Fail, four known finite-compute
+runner timeouts and one intentional device-loss timeout. Those five cases
+were not relaunched or claimed repaired. Eighteen original GraphicsFuzz
+CFG/discard failures, one genuine multiphase tessellation-control barrier,
+two mandatory-feature/conformance checks and one experimental fence-timeout
+failure remain. Next work includes the retained exhaust/never-called/
+colorgrid parent captures, uniform-xor/shared merges, checked-child prefix/
+exit handling, erased mask lifetime, general live-outs and longer exit
+chains, invocation-mask changes, true tessellation phase scheduling,
+actual missing features, external certification and a tested watchdog/
+device-loss policy. Capability/conformance advertisements are unchanged.
+Unrelated worktree files and adjacent CTS modifications are preserved;
+nothing was pushed. This is not a full CTS rerun or a claim that all
+reported failures are fixed.
