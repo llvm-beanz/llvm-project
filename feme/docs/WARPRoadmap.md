@@ -894,6 +894,12 @@ Both routes also pass mixed structured-buffer and image SRV tables in
 SM5.1 and DXIL. The SM5.1 route requires lowering the two-result integer
 multiplies emitted by inbox conversion before widening divergent code.
 
+Both routes admit stream-output statistics heaps and resolve two zero
+64-bit counters per stream for headless direct-list intervals without
+stream-output draws. Typed slot validation, partial cross-queue resolves,
+guard bytes, replay and held lifetime are covered. Emitting and counting
+stream-output primitives remains W3 graphics work.
+
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and
 unblocks a waiting compute queue without device removal. Same-device

@@ -1965,7 +1965,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
               LastError == E_INVALIDARG;
       QueryArgs.NodeMask = 1;
-      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
+      QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_0020_VIDEO_DECODE_STATISTICS;
       Good &= !Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs) &&
               LastError == E_NOTIMPL;
       LastError = S_OK;
@@ -2076,6 +2076,27 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Good &= LastError == E_INVALIDARG;
       LastError = S_OK;
       Core.pfnDestroyQueryHeap(Device, Occlusion);
+      auto StreamArgs = StatisticsArgs;
+      StreamArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
+      Storage StreamStorage(
+          Core.pfnCalcPrivateQueryHeapSize(Device, &StreamArgs));
+      D3D12DDI_HQUERYHEAP Stream{StreamStorage.data()};
+      Good &= Core.pfnCreateQueryHeap(Device, &StreamArgs, Stream) == S_OK;
+      auto Stream0 = D3D12DDI_QUERY_TYPE_SO_STATISTICS_STREAM0;
+      auto Stream3 = D3D12DDI_QUERY_TYPE_SO_STATISTICS_STREAM3;
+      Lists.pfnBeginQuery(List, Stream, Stream0, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnBeginQuery(Direct, Stream, Stream0, 0);
+      Lists.pfnBeginQuery(Direct, Stream, Stream3, 1);
+      Good &= LastError == S_OK;
+      Lists.pfnEndQuery(Direct, Stream, Stream3, 0);
+      Good &= LastError == E_INVALIDARG;
+      LastError = S_OK;
+      Lists.pfnEndQuery(Direct, Stream, Stream0, 0);
+      Lists.pfnEndQuery(Direct, Stream, Stream3, 1);
+      Good &= LastError == S_OK;
+      Core.pfnDestroyQueryHeap(Device, Stream);
       Lists.pfnCloseCommandList(Direct);
       Core.pfnDestroyCommandList(Device, Direct);
       Core.pfnDestroyCommandRecorder(Device, DirectRecorder);

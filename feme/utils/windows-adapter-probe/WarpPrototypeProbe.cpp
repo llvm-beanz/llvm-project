@@ -3004,6 +3004,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
                                    D3D12_QUERY_TYPE Type, bool QueryPredicate) {
   bool Occlusion = Type == D3D12_QUERY_TYPE_OCCLUSION ||
                    Type == D3D12_QUERY_TYPE_BINARY_OCCLUSION;
+  bool StreamOutput = Type >= D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0 &&
+                      Type <= D3D12_QUERY_TYPE_SO_STATISTICS_STREAM3;
   static const char Shader[] =
       "RWByteAddressBuffer Output : register(u0);"
       "[numthreads(5,3,2)] void main() { Output.InterlockedAdd(0,1); }";
@@ -3047,8 +3049,9 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
     return Result;
   ComPtr<ID3D12QueryHeap> Queries;
   D3D12_QUERY_HEAP_DESC QueryDesc{};
-  QueryDesc.Type = Occlusion ? D3D12_QUERY_HEAP_TYPE_OCCLUSION
-                             : D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  QueryDesc.Type = Occlusion      ? D3D12_QUERY_HEAP_TYPE_OCCLUSION
+                   : StreamOutput ? D3D12_QUERY_HEAP_TYPE_SO_STATISTICS
+                                  : D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
   QueryDesc.Count = 4;
   QueryDesc.NodeMask = 1;
   Result = report("Create statistics heap",
@@ -3239,11 +3242,12 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
               sizeof(Statistics));
   Statistics.CSInvocations = ExpectedStatistics[2];
   std::memcpy(Expected.data() + 192, &Statistics, sizeof(Statistics));
-  if (Occlusion) {
+  if (Occlusion || StreamOutput) {
     Expected.fill(0xcd);
-    UINT64 Values[2]{};
-    std::memcpy(Expected.data() + 8, Values, sizeof(Values));
-    std::memcpy(Expected.data() + 192, Values, sizeof(Values[0]));
+    size_t ResultSize =
+        StreamOutput ? sizeof(D3D12_QUERY_DATA_SO_STATISTICS) : sizeof(UINT64);
+    std::memset(Expected.data() + 8, 0, 2 * ResultSize);
+    std::memset(Expected.data() + 192, 0, ResultSize);
   }
   UINT ExpectedInvocations = 420;
   std::memcpy(Expected.data() + 304, &ExpectedInvocations,
@@ -10055,6 +10059,17 @@ int wmain(int Argc, wchar_t **Argv) {
                                 : D3D12_QUERY_TYPE_OCCLUSION;
         }
       }
+      if (std::wcsstr(Prefix, L"cross-queue-"))
+        for (UINT Stream = 0; Stream < 4; ++Stream) {
+          std::wstring Selector = std::wstring(Prefix) +
+                                  L"stream-output-queries-" +
+                                  std::to_wstring(Stream);
+          if (Selector == Argv[1]) {
+            PipelineStatistics = true;
+            IntervalType = static_cast<D3D12_QUERY_TYPE>(
+                D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0 + Stream);
+          }
+        }
     }
   }
   bool CrossQueueStatistics =

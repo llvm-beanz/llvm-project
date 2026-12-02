@@ -1469,8 +1469,8 @@ then faults after trying to map the readback. The large typed-array
 methods hit cross-class physical root-table overlap, which D3D12 marks
 invalid even though the DXBC case ran on stock. Keep rejecting that layout;
 clean failure without removal on the FeMe route is not yet demonstrated.
-The tested stream-output query and RTV-dependent query methods are outside
-the current headless path.
+At this revision the tested stream-output and RTV-dependent query methods
+were outside the headless path.
 
 #### Fatal submission errors wake all queues
 
@@ -1528,6 +1528,20 @@ two signed two-result multiplies. Expanding signed and unsigned 32-bit
 multiply to a plain 64-bit product before CPU widening preserves the DXIL
 high/low order and avoids an unsupported divergent call. IR tests check
 the dynamic operation and the different signed and unsigned high words.
+
+#### Headless stream-output statistics
+
+Inventory v167 admits `SO_STATISTICS` heaps without removing the device.
+Direct lists support typed intervals for streams 0 through 3, with matching
+begin, end and resolve types per slot. Without stream-output draws, each
+resolved record contains two zero 64-bit counters; the implementation
+does not emit or count stream-output primitives.
+
+The independent native query-heap creation test passes nine assertions on
+each route. Sixteen packaged controls cover all streams on the FeMe and
+stock routes with direct-queue handoff, partial resolve guards, replay,
+and queue-held lifetime. An independent shader counter confirms that the
+compute and indirect workload ran even though the stream counters are zero.
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.

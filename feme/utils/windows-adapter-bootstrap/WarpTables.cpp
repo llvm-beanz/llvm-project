@@ -1096,13 +1096,24 @@ struct QueryData {
   bool CopyQueue = false;
   bool Statistics = false;
   bool Occlusion = false;
+  bool StreamOutput = false;
   std::unique_ptr<QuerySlot[]> Slots;
 
   UINT resultSize() const {
-    return Statistics ? sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS)
-                      : sizeof(UINT64);
+    if (Statistics)
+      return sizeof(D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS);
+    if (StreamOutput)
+      return sizeof(D3D12DDI_QUERY_DATA_SO_STATISTICS);
+    return sizeof(UINT64);
   }
+
+  bool isInterval() const { return Statistics || Occlusion || StreamOutput; }
 };
+
+bool isStreamOutputQuery(D3D12DDI_QUERY_TYPE Type) {
+  return Type >= D3D12DDI_QUERY_TYPE_SO_STATISTICS_STREAM0 &&
+         Type <= D3D12DDI_QUERY_TYPE_SO_STATISTICS_STREAM3;
+}
 
 void releaseQueryData(QueryData *Data) {
   if (Data && --Data->References == 0)
@@ -1122,6 +1133,7 @@ HRESULT validateQueryHeap(const D3D12DDIARG_CREATE_QUERY_HEAP_0001 *Args) {
       return E_OUTOFMEMORY;
   return Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION ||
+                 Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS ||
                  Args->Type == D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP ||
                  Args->Type ==
                      D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP
@@ -1161,6 +1173,7 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
       Args->Type == D3D12DDI_QUERY_HEAP_TYPE_0032_COPY_QUEUE_TIMESTAMP;
   Data->Statistics = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
   Data->Occlusion = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_OCCLUSION;
+  Data->StreamOutput = Args->Type == D3D12DDI_QUERY_HEAP_TYPE_SO_STATISTICS;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   for (auto *Entry = Owner->CpuPageableList; Entry; Entry = Entry->Next)
     if (Entry->Handle == Handle.pDrvPrivate) {
@@ -3674,11 +3687,15 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
   bool Statistics = Type == D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS;
   bool Occlusion = Type == D3D12DDI_QUERY_TYPE_OCCLUSION ||
                    Type == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION;
-  if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics && !Occlusion) ||
+  bool StreamOutput = isStreamOutputQuery(Type);
+  if ((Type != D3D12DDI_QUERY_TYPE_TIMESTAMP && !Statistics && !Occlusion &&
+       !StreamOutput) ||
       Statistics != Data->Statistics || Occlusion != Data->Occlusion ||
-      (Occlusion && State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT) ||
+      StreamOutput != Data->StreamOutput ||
+      ((Occlusion || StreamOutput) &&
+       State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT) ||
       First > Data->Count || Count > Data->Count - First ||
-      (Statistics || Occlusion
+      (Data->isInterval()
            ? !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
            : Data->CopyQueue !=
                  (State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY))) {
@@ -3722,7 +3739,8 @@ void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
     return;
   if (Type != D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS &&
       Type != D3D12DDI_QUERY_TYPE_OCCLUSION &&
-      Type != D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION) {
+      Type != D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION &&
+      !isStreamOutputQuery(Type)) {
     reportObjectError(List, Type == D3D12DDI_QUERY_TYPE_TIMESTAMP ? E_INVALIDARG
                                                                   : E_NOTIMPL);
     return;
@@ -3753,7 +3771,7 @@ void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
     reportObjectError(List, Result);
     return;
   }
-  bool Interval = Command->Queries->Statistics || Command->Queries->Occlusion;
+  bool Interval = Command->Queries->isInterval();
   if (Interval) {
     D3D12DDI_QUERY_TYPE ActiveType{};
     if (!isQueryActive(State, Command->Queries, Index, &ActiveType) ||
@@ -4548,23 +4566,23 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
                               D3D12DDI_RESOURCE_STATE_COPY_DEST);
       if (FAILED(Result))
         continue;
+      // The headless executor does not run stream-output draws.
+      UINT64 IntervalValue = Data->Statistics  ? State->ComputeInvocations
+                             : Data->Occlusion ? State->RasterSamples
+                                               : 0;
       AcquireSRWLockExclusive(&Data->Lock);
       if (Command->Type == RecordedCommand::Kind::BeginQuery) {
         auto &Slot = Data->Slots[Command->FirstQuery];
         if (Slot.Active)
           Result = E_INVALIDARG;
         else
-          Slot = {Data->Statistics ? State->ComputeInvocations
-                                   : State->RasterSamples,
-                  false, true, Command->QueryType};
+          Slot = {IntervalValue, false, true, Command->QueryType};
       } else if (Command->Type == RecordedCommand::Kind::EndQuery) {
         auto &Slot = Data->Slots[Command->FirstQuery];
         if (!Slot.Active || Slot.Type != Command->QueryType)
           Result = E_INVALIDARG;
         else {
-          UINT64 Value = (Data->Statistics ? State->ComputeInvocations
-                                           : State->RasterSamples) -
-                         Slot.Value;
+          UINT64 Value = IntervalValue - Slot.Value;
           if (Command->QueryType == D3D12DDI_QUERY_TYPE_BINARY_OCCLUSION)
             Value = Value != 0;
           Slot = {Value, true, false, Command->QueryType};
@@ -4587,6 +4605,9 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
               D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS Statistics{};
               Statistics.CSInvocations =
                   Data->Slots[Command->FirstQuery + I].Value;
+              std::memcpy(Target, &Statistics, sizeof(Statistics));
+            } else if (Data->StreamOutput) {
+              D3D12DDI_QUERY_DATA_SO_STATISTICS Statistics{};
               std::memcpy(Target, &Statistics, sizeof(Statistics));
             } else
               std::memcpy(Target, &Data->Slots[Command->FirstQuery + I].Value,
