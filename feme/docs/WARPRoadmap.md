@@ -381,7 +381,11 @@ the original KMD mapping and row pitch; exporter/handle release, guarded
 readback and replay pass. Native controls reject malformed imported pitches
 before locking. Other shared texture layouts and cross-process/UMD coverage
 remain open.
-The generated v176 inventory
+R32_FLOAT/R32_UINT UAV clears additionally cover 1D, 1D-array, scalar 2D
+and 3D views on direct/compute queues. Owned/reference tests check selected
+mips, bounded W slices, rectangle overlays, predication, released CPU
+descriptors, replay and transfer guards. Other clear formats remain open.
+The generated v177 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 

@@ -4318,22 +4318,29 @@ bool isArrayUAVPromise(RootPromiseViewKind Kind) {
 enum class RawClearCheck { Whole, Rectangles, VectorLoads };
 
 HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
-                         RawClearCheck Check) {
+                         RawClearCheck Check, D3D12_UAV_DIMENSION Dimension) {
   const bool Raw = Format == DXGI_FORMAT_R32_TYPELESS;
   const bool Uint = Format != DXGI_FORMAT_R32_FLOAT;
   const bool RawRects = Check == RawClearCheck::Rectangles;
   const bool RawLoads = Check == RawClearCheck::VectorLoads;
+  const bool OneD = Dimension == D3D12_UAV_DIMENSION_TEXTURE1D ||
+                    Dimension == D3D12_UAV_DIMENSION_TEXTURE1DARRAY;
+  const bool Volume = Dimension == D3D12_UAV_DIMENSION_TEXTURE3D;
+  const bool Array = Dimension == D3D12_UAV_DIMENSION_TEXTURE1DARRAY ||
+                     Dimension == D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
   constexpr UINT Words = 32, OverlayFirst = 8, OverlayWords = 13;
   D3D12_RESOURCE_DESC TargetDesc{};
-  TargetDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  TargetDesc.Dimension = OneD     ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
+                         : Volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                                  : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   TargetDesc.Width = 8;
-  TargetDesc.Height = 8;
-  TargetDesc.DepthOrArraySize = 2;
+  TargetDesc.Height = OneD ? 1 : 8;
+  TargetDesc.DepthOrArraySize = Volume ? 8 : Array ? 2 : 1;
   TargetDesc.MipLevels = 2;
   TargetDesc.Format = Format;
   TargetDesc.SampleDesc.Count = 1;
   TargetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-  constexpr UINT Bytes = 3072;
+  constexpr UINT Bytes = 5120;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   ComPtr<ID3D12Resource> Target, Readback, Predicate;
@@ -4393,18 +4400,29 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   UINT Step = Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
   D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
   View.Format = Format;
-  View.ViewDimension =
-      Raw ? D3D12_UAV_DIMENSION_BUFFER : D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+  View.ViewDimension = Raw ? D3D12_UAV_DIMENSION_BUFFER : Dimension;
   for (UINT I = 0; I < 2; ++I) {
     if (Raw) {
       View.Buffer.FirstElement = I ? OverlayFirst : 0;
       View.Buffer.NumElements = I ? OverlayWords : Words;
       View.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-    } else {
+    } else if (Volume) {
+      View.Texture3D.MipSlice = 1;
+      View.Texture3D.FirstWSlice = I;
+      View.Texture3D.WSize = I ? 2 : UINT_MAX;
+    } else if (OneD) {
+      if (Array) {
+        View.Texture1DArray.MipSlice = 1;
+        View.Texture1DArray.FirstArraySlice = I;
+        View.Texture1DArray.ArraySize = 2 - I;
+      } else
+        View.Texture1D.MipSlice = 1;
+    } else if (Array) {
       View.Texture2DArray.MipSlice = 1;
       View.Texture2DArray.FirstArraySlice = I;
       View.Texture2DArray.ArraySize = 2 - I;
-    }
+    } else
+      View.Texture2D.MipSlice = 1;
     Device->CreateUnorderedAccessView(Target.Get(), nullptr, &View,
                                       {CPUStart.ptr + I * Step});
     Device->CreateUnorderedAccessView(Target.Get(), nullptr, &View,
@@ -4527,7 +4545,7 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
       std::memcpy(Expected.data() + 512, Loads, sizeof(Loads));
     }
   }
-  for (UINT I = 0; !Raw && I < 2; ++I) {
+  for (UINT I = 0; !Raw && I < (Array ? 2u : 1u); ++I) {
     D3D12_TEXTURE_COPY_LOCATION Source{};
     Source.pResource = Target.Get();
     Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -4542,18 +4560,21 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
         Dest.PlacedFootprint.Footprint.RowPitch != 256)
       return report("Unexpected clear readback footprint", E_FAIL);
     List->CopyTextureRegion(&Dest, 0, 0, 0, &Source, nullptr);
-    for (UINT Y = 0; Y < 4; ++Y)
-      for (UINT X = 0; X < 4; ++X) {
-        bool InOverlay =
-            I && ((X >= 1 && X < 3 && Y < 2) || (X >= 2 && Y >= 1 && Y < 3));
-        auto Offset = Dest.PlacedFootprint.Offset +
-                      Y * Dest.PlacedFootprint.Footprint.RowPitch +
-                      X * sizeof(UINT32);
-        const void *Value =
-            Uint ? static_cast<const void *>(UintValues[InOverlay])
-                 : static_cast<const void *>(FloatValues[InOverlay]);
-        std::memcpy(Expected.data() + Offset, Value, sizeof(UINT32));
-      }
+    for (UINT Z = 0; Z < (Volume ? 4u : 1u); ++Z)
+      for (UINT Y = 0; Y < (OneD ? 1u : 4u); ++Y)
+        for (UINT X = 0; X < 4; ++X) {
+          bool InOverlay =
+              (!Array || I) && (!Volume || (Z >= 1 && Z < 3)) &&
+              ((X >= 1 && X < 3 && Y < 2) || (X >= 2 && Y >= 1 && Y < 3));
+          auto Offset = Dest.PlacedFootprint.Offset +
+                        Z * 4 * Dest.PlacedFootprint.Footprint.RowPitch +
+                        Y * Dest.PlacedFootprint.Footprint.RowPitch +
+                        X * sizeof(UINT32);
+          const void *Value =
+              Uint ? static_cast<const void *>(UintValues[InOverlay])
+                   : static_cast<const void *>(FloatValues[InOverlay]);
+          std::memcpy(Expected.data() + Offset, Value, sizeof(UINT32));
+        }
   }
   Result = List->Close();
   if (FAILED(Result))
@@ -10689,17 +10710,24 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ComputeRootValidation =
       StaticSamplerMismatch || ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
-  bool ReferenceUAVClear =
-      Argc == 4 && std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
-  bool UAVClear = (ReferenceUAVClear ||
-                   (Argc == 4 && std::wcscmp(Argv[1], L"--uav-clear") == 0)) &&
-                  (std::wcscmp(Argv[2], L"direct") == 0 ||
-                   std::wcscmp(Argv[2], L"compute") == 0) &&
-                  (std::wcscmp(Argv[3], L"float") == 0 ||
-                   std::wcscmp(Argv[3], L"uint") == 0 ||
-                   std::wcscmp(Argv[3], L"raw") == 0 ||
-                   std::wcscmp(Argv[3], L"raw-rect") == 0 ||
-                   std::wcscmp(Argv[3], L"raw-load") == 0);
+  bool ReferenceUAVClear = (Argc == 4 || Argc == 5) &&
+                           std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
+  bool UAVClear =
+      (ReferenceUAVClear || ((Argc == 4 || Argc == 5) &&
+                             std::wcscmp(Argv[1], L"--uav-clear") == 0)) &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0) &&
+      (std::wcscmp(Argv[3], L"float") == 0 ||
+       std::wcscmp(Argv[3], L"uint") == 0 ||
+       std::wcscmp(Argv[3], L"raw") == 0 ||
+       std::wcscmp(Argv[3], L"raw-rect") == 0 ||
+       std::wcscmp(Argv[3], L"raw-load") == 0) &&
+      (Argc == 4 || ((std::wcscmp(Argv[3], L"float") == 0 ||
+                      std::wcscmp(Argv[3], L"uint") == 0) &&
+                     (std::wcscmp(Argv[4], L"1d") == 0 ||
+                      std::wcscmp(Argv[4], L"1d-array") == 0 ||
+                      std::wcscmp(Argv[4], L"2d") == 0 ||
+                      std::wcscmp(Argv[4], L"3d") == 0)));
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
@@ -10765,7 +10793,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]static-sampler-mismatch "
         "{regular,comparison} {1.0,1.1}|"
         "--[reference-]uav-clear "
-        "{direct,compute} {float,uint,raw,raw-rect,raw-load}|"
+        "{direct,compute} {float,uint,raw,raw-rect,raw-load} "
+        "[1d,1d-array,2d,3d]|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -11016,8 +11045,20 @@ int wmain(int Argc, wchar_t **Argv) {
                          : std::wcscmp(Argv[3], L"uint") == 0
                              ? DXGI_FORMAT_R32_UINT
                              : DXGI_FORMAT_R32_FLOAT;
-    Result = exerciseUAVClear(
-        Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, Check);
+    D3D12_UAV_DIMENSION Dimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+    if (Argc == 5) {
+      if (std::wcscmp(Argv[4], L"1d") == 0)
+        Dimension = D3D12_UAV_DIMENSION_TEXTURE1D;
+      else if (std::wcscmp(Argv[4], L"1d-array") == 0)
+        Dimension = D3D12_UAV_DIMENSION_TEXTURE1DARRAY;
+      else if (std::wcscmp(Argv[4], L"2d") == 0)
+        Dimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+      else
+        Dimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+    }
+    Result =
+        exerciseUAVClear(Device.Get(), std::wcscmp(Argv[2], L"compute") == 0,
+                         Format, Check, Dimension);
   }
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(

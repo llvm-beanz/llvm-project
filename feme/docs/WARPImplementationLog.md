@@ -708,6 +708,22 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Scalar UAV clears across admitted texture dimensions
+
+Profile v177 extends R32_FLOAT and R32_UINT UAV clears to 1D, 1D-array,
+scalar 2D and 3D views, retaining the existing 2D-array path. Volume clears
+start at FirstWSlice and stop at WSize, independently of the full-mip
+shader depth bound. Checked resource spans include only the selected slices;
+rectangles continue to apply in view-relative X/Y coordinates.
+
+Thirty-two new owned/reference controls cover both clear types and direct/
+compute queues. They clear a nonzero mip, overlay overlapping rectangles on
+a selected layer or bounded W range, suppress a predicated clear, release the
+CPU descriptor heap, and replay with exact texel and transfer-padding checks.
+The selected image, raw-clear and vector-load regression matrix passes all
+52 cases.
+Other typed clear formats and buffer view classes remain W2(b) work.
+
 #### Shared single-mip 2D texture imports
 
 Profile v176 extends the existing runtime-opened KMD allocation path to

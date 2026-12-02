@@ -4097,7 +4097,10 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
         !descriptorTableSlot(Heap, GPU.ptr, 0) || !Slot || Slot->Namespace != 2)
       Result = E_INVALIDARG;
     else if (Slot->Image) {
-      if (Slot->UAVImageView.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+      const auto Dimension = Slot->UAVImageView.ResourceDimension;
+      if ((Dimension != D3D12DDI_RD_TEXTURE1D &&
+           Dimension != D3D12DDI_RD_TEXTURE2D &&
+           Dimension != D3D12DDI_RD_TEXTURE3D) ||
           Slot->UAVImageView.Format != Format)
         Result = E_NOTIMPL;
       else
@@ -4651,13 +4654,19 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
   if (FAILED(Result))
     return Result;
   const auto &Layout = Layouts[0];
-  UINT64 Size = (Image.ArrayLayers - 1) * Layout.SlicePitch +
+  const bool Volume = Clear.View.ResourceDimension == D3D12DDI_RD_TEXTURE3D;
+  UINT FirstSlice = Volume ? Image.FirstDepthSlice : 0;
+  UINT Slices =
+      Volume ? (Clear.View.Tex3D.WSize == UINT_MAX ? Image.Depth - FirstSlice
+                                                   : Clear.View.Tex3D.WSize)
+             : Image.ArrayLayers;
+  UINT64 Offset = Layout.Offset + FirstSlice * Layout.SlicePitch;
+  UINT64 Size = (Slices - 1) * Layout.SlicePitch +
                 (Image.Height - 1) * Layout.RowPitch +
                 UINT64(Image.Width) * sizeof(Clear.Value);
   void *Data = nullptr;
-  Result =
-      Access.resourceRange(Clear.View.hDrvResource, Layout.Offset, Size, Data,
-                           true, D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
+  Result = Access.resourceRange(Clear.View.hDrvResource, Offset, Size, Data,
+                                true, D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
   if (FAILED(Result))
     return Result;
   auto ClearRect = [&](const D3D12DDI_RECT &Rect) {
@@ -4666,7 +4675,7 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
     LONG Bottom = std::min<LONG>(Image.Height, Rect.bottom);
     if (Left >= Right || Top >= Bottom)
       return;
-    for (UINT Layer = 0; Layer < Image.ArrayLayers; ++Layer)
+    for (UINT Layer = 0; Layer < Slices; ++Layer)
       for (LONG Y = Top; Y < Bottom; ++Y) {
         auto *Row = static_cast<unsigned char *>(Data) +
                     Layer * Layout.SlicePitch + Y * Layout.RowPitch;

@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 176)
+  set(FEME_WARP_PROFILE_VERSION 177)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -692,6 +692,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         feme_add_probe_test(NAME "${gate}"
           COMMAND warp-compiler-harness "${clear_flag}" "${queue}" "${format}")
         string(APPEND FEME_WARP_IMAGE_UAV_CLEAR_GATES "    \"${gate}\",\n")
+        foreach(dimension IN ITEMS 1d 1d-array 2d 3d)
+          set(gate "os-routed-warp-compiler-${ownership}-${queue}-${format}-${dimension}-image-uav-clear")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "${clear_flag}" "${queue}"
+              "${format}" "${dimension}")
+          string(APPEND FEME_WARP_IMAGE_UAV_CLEAR_GATES "    \"${gate}\",\n")
+        endforeach()
       endforeach()
       set(gate "os-routed-warp-compiler-${ownership}-${queue}-raw-uav-clear")
       feme_add_probe_test(NAME "${gate}"
