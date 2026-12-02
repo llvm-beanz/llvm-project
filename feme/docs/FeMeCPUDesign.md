@@ -687,8 +687,9 @@ where it's discussed, and summarized here:
   A child with a uniform header and a divergent check immediately after it
   must also restore constant exit tags on a later natural header exit, using
   its recorded per-lane exited-via-check flag. Such constants need no value
-  shadow. Optional-gate dispatch and general live-out restoration remain
-  separately restricted.
+  shadow. Require an enclosing cycle to consume the child's newly divergent
+  exit dispatch; top-level late dispatch, optional gates and general live-out
+  restoration remain separately restricted.
 - **A private-memory guard may bypass a resource exit and its checked work.**
   Normalize a currently uniform guard/check pair in a leaf loop with a
   uniform header exit and an unconditional backedge. Require exactly those

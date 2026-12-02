@@ -9652,14 +9652,14 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // Some lanes may have exited through the check before the remaining
       // lanes reach a uniform header exit. That edge bypasses Latch, so reuse
       // the recorded header shadow rather than this round's latch value.
-      // Closed diamonds and a check immediately after the header also restore
-      // constant tags, without a shadow. Optional gates retain their existing
-      // dispatch handling.
+      // Closed diamonds and direct child checks also restore constant tags,
+      // without a shadow. The enclosing loop consumes a child's added exit
+      // divergence; top-level dispatch still needs separate late cleanup.
       Value *HeaderCheckValue = CheckShadow;
-      bool DirectHeaderCheck =
-          HeaderExit && HeaderExit->StayInLoop == CheckBlock;
+      bool DirectChildCheck = HeaderExit && CI.getParentCycle(C).isValid() &&
+                              HeaderExit->StayInLoop == CheckBlock;
       if ((FlattenCheckedBody || FlattenPreRegionDiamonds ||
-           DirectHeaderCheck) &&
+           DirectChildCheck) &&
           CheckValue && isa<Constant>(CheckValue))
         HeaderCheckValue = CheckValue;
       if (HeaderExit && !HeaderDivergent && HeaderCheckValue &&
