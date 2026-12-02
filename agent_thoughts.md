@@ -142696,3 +142696,14 @@ unregistered and destroyed pipeline inputs with untouched PSO storage.
 Both ARM64 probe builds, the standalone table contract, both public fence
 routes and all three selected compiler pipeline tests passed. This is a
 DDI ownership fix, not a graphics feature-level claim.
+
+# W2 heap and resource private storage
+
+The full immutable-state check-feme run passed 4,472 tests, with 15
+skipped and 10 unsupported. Heap creation and import now check both
+output addresses against the live heap and resource registries before
+constructing private objects. A placed resource cannot overwrite a
+live heap either. The standalone fixture verifies that rejected output
+aliases do not allocate or change live counts. Both package builds,
+five standalone heap tests and 34 packaged sharing, placement, planar
+and residency cases passed.
