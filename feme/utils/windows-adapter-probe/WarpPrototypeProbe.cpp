@@ -4134,7 +4134,7 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       WRITE_OUTPUT;
     }
   )";
-  enum ViewKind { Raw, Typed, Image };
+  enum ViewKind { Raw, Typed, Image, ConstantBuffer };
   constexpr const char *Types[] = {"RWByteAddressBuffer", "RWBuffer<uint>",
                                    "RWTexture2D<uint>"};
   constexpr const char *Writes[] = {"Output.Store(0, value)",
@@ -4143,10 +4143,12 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
   constexpr const char *InputDecls[] = {
       "ByteAddressBuffer Inputs[2] : register(t5, space7)",
       "Buffer<uint> Input : register(t5, space7)",
-      "Texture2D<uint> Input : register(t5, space7)"};
+      "Texture2D<uint> Input : register(t5, space7)",
+      "cbuffer Input : register(b5, space7) { uint4 InputValue; }"};
   constexpr const char *Reads[] = {"Inputs[0].Load(0) + Inputs[1].Load(4)",
-                                   "Input.Load(0)", "Input.Load(int3(0,0,0))"};
-  ComPtr<ID3DBlob> OutputShaders[3], InputShaders[3];
+                                   "Input.Load(0)", "Input.Load(int3(0,0,0))",
+                                   "InputValue.w"};
+  ComPtr<ID3DBlob> OutputShaders[3], InputShaders[4];
   auto Compile = [&](ViewKind Input, ViewKind Output,
                      ComPtr<ID3DBlob> &Shader) {
     D3D_SHADER_MACRO Macros[] = {{"INPUT_DECL", InputDecls[Input]},
@@ -4173,6 +4175,10 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     if (FAILED(Result))
       return Result;
   }
+  if (HRESULT Result =
+          Compile(ConstantBuffer, Raw, InputShaders[ConstantBuffer]);
+      FAILED(Result))
+    return Result;
   constexpr D3D12_SHADER_VISIBILITY All = D3D12_SHADER_VISIBILITY_ALL;
   struct Case {
     const char *Label;
@@ -4184,8 +4190,10 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     bool OutputTable = false;
     ViewKind Input = Raw;
     bool InputTable = true;
+    bool InputConstants = false;
   };
   constexpr D3D12_DESCRIPTOR_RANGE_TYPE SRV = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+  constexpr D3D12_DESCRIPTOR_RANGE_TYPE CBV = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
   const Case Cases[] = {
       {"Wrong register range", SRV, 2, 6, 7, All},
       {"Short descriptor range", SRV, 1, 5, 7, All},
@@ -4204,6 +4212,20 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       {"Texture as a root SRV", SRV, 1, 5, 7, All, false, Raw, false, Image,
        false},
       {"Texture in an SRV table", SRV, 1, 5, 7, All, true, Raw, false, Image},
+      {"Wrong CBV register", CBV, 1, 6, 7, All, false, Raw, false,
+       ConstantBuffer},
+      {"Wrong CBV register space", CBV, 1, 5, 8, All, false, Raw, false,
+       ConstantBuffer},
+      {"Wrong CBV descriptor class", SRV, 1, 5, 7, All, false, Raw, false,
+       ConstantBuffer},
+      {"Graphics-only CBV visibility", CBV, 1, 5, 7,
+       D3D12_SHADER_VISIBILITY_PIXEL, false, Raw, false, ConstantBuffer},
+      {"Constant buffer in a CBV table", CBV, 1, 5, 7, All, true, Raw, false,
+       ConstantBuffer},
+      {"Constant buffer as a root CBV", CBV, 1, 5, 7, All, true, Raw, false,
+       ConstantBuffer, false},
+      {"Constant buffer as inline constants", CBV, 4, 5, 7, All, true, Raw,
+       false, ConstantBuffer, false, true},
   };
   for (auto Version :
        {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
@@ -4230,9 +4252,15 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
             D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         Params[0].DescriptorTable = {1, &Range};
         Params1[0].DescriptorTable = {1, &Range1};
+      } else if (Test.InputConstants) {
+        Params[0].ParameterType = Params1[0].ParameterType =
+            D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        Params[0].Constants =
+            Params1[0].Constants = {Test.Register, Test.Space, Test.Count};
       } else {
         Params[0].ParameterType = Params1[0].ParameterType =
-            D3D12_ROOT_PARAMETER_TYPE_SRV;
+            Test.Input == ConstantBuffer ? D3D12_ROOT_PARAMETER_TYPE_CBV
+                                         : D3D12_ROOT_PARAMETER_TYPE_SRV;
         Params[0].Descriptor = {Test.Register, Test.Space};
         Params1[0].Descriptor = {Test.Register, Test.Space,
                                  D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
@@ -10567,7 +10595,7 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = ComputeRootValidation              ? 16
+      UINT ExpectedShaders = ComputeRootValidation              ? 22
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises || Planar

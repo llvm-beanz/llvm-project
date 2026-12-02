@@ -1543,6 +1543,15 @@ stock routes with direct-queue handoff, partial resolve guards, replay,
 and queue-held lifetime. An independent shader counter confirms that the
 compute and indirect workload ran even though the stream counters are zero.
 
+#### Public compute constant-buffer root validation
+
+Inventory v168 extends the Root Signature 1.0 and 1.1 compute PSO
+controls on both routes. A constant-buffer shader accepts a matching CBV
+table, root CBV or four inline DWORDs. Incorrect CBV register, space,
+descriptor class and compute visibility return `E_INVALIDARG` without
+device removal. This is a PSO compatibility check, not an inline constant
+size validation guarantee.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource
