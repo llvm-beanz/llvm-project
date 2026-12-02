@@ -142845,3 +142845,13 @@ wait. The bounded public control isolates fence ordering and avoids the
 512 MiB allocation and large copies; it does not close that native
 failure. The independent pending-signal rewind methods exceeded the
 bounded stock timeout and are not passing reference controls.
+
+Inventory v173 adds the placed-buffer copy handoff from compute to
+direct. The compute producer explicitly sets COPY_DEST on the separate
+placement, and the direct consumer implicitly promotes that buffer to
+COPY_SOURCE after the fence. The other placement still exercises alias
+activation and a split across two lists. All 32 selected package
+controls pass at v173. The initial full run found a stale native CPU
+oracle that expected partial raw writes to be discarded. The corrected
+end-to-end test passes in JIT, linear reference and AOT modes, including
+the no-wrap control. Do not count the original full run as passing.
