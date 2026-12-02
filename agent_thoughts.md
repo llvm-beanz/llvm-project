@@ -143072,3 +143072,53 @@ acceptance matrices remain open. Do not silently broaden the sampler-only
 policy decision or guess a new WARP KMD ABI. Residency pressure/priority evidence
 requires a separately authorized isolated environment, not this shared host.
 No system drivers, signing, registry or reboot settings were changed.
+
+# W2 mixed comparison filters and finite array/buffer data promises
+
+The latest W2 iteration adds 52 public owned/reference controls without changing
+production driver behavior or advertisements. Commit c1744230c6f1 validates mixed
+point/linear LESS/GREATER comparison samplers through slot 2047, with original
+DXIL PCF multiplied by four and independent exact quarter-weight interior/border
+oracles. It covers unbounded Root Signature 1.0/1.1 and finite static/static-while-set
+Root Signature 1.1, nulls, independent heap rebinding, replay, held lifetime and
+owned dormant/accessed wrong-mode wakeups. All twenty processes pass.
+
+A preceding min/max experiment passed eight reference controls but all twelve
+owned variants failed sampler creation with DXGI_ERROR_INVALID_CALL. Microsoft's
+feature-level table excludes min/max at the deliberately negotiated FL11_0 floor.
+The experimental code was removed rather than promoting unimplemented public
+feature levels. Private bridge support is not public admission evidence.
+
+Commit 7cb306ce8899 adds sixteen finite singleton Texture1DArray/Texture2DArray
+SRV controls selecting different physical layers beside volatile UAV writes.
+Sampled upload layers no longer overlap UAV initialization; static initialization
+and native copy counts include all three layers. Commit 602d46ec9787 adds sixteen
+finite typed R32_UINT and 12-byte structured buffer controls. Both data-promise
+policies, nonzero origins, all structured components, separately rebound resource
+and sampler heaps, nulls, full guards, replay and held execution pass.
+
+The wider promise run initially passed 335/336 and exposed a new fixture race:
+the fifth dispatch overwrote structured extra-input words 54-56 while earlier
+dispatches could still read them. Commit d907c304016e places the finite buffer
+records beyond output word 56, retaining structured alignment and both records
+inside the allocation. Five complete repetitions then pass all eighty processes.
+These buffer UAV views are read, not new shader write or atomic coverage.
+
+Full single-worker check-feme passes 4472 tests, with 15 skipped and 10 unsupported,
+in 1592.38 seconds. The subsequent complete public compiler selection passes
+6589/6589 in 2394.19 seconds, including all 336 promise controls. FeMe Vulkan
+identity was verified before each run; no tests ran concurrently with check-feme.
+Logs are build-rel\w2-v185-check-feme.log and
+build-rel\w2-v185-public-compiler.log. All 6560 unique required inventory gates,
+52 new gates and sixteen retained diagnostics match passing processes.
+Profile v185 remains W2-in-progress with bridge22/artifact20 and null product
+feature level. Roadmap and implementation log record the evidence.
+
+W2 is not complete. Broader shared arrays/mips/volumes still need verified layout
+transport or genuinely clean public admission/refusal; the accepted exception is
+only for static-sampler filter-mode mismatches. Remaining binding/promise,
+descriptor/counter/atomic, resource/residency and synchronization acceptance must
+not be inferred from these green scoped controls. Continue only with verified
+contracts and independent controls; intentional residency pressure requires an
+authorized isolated environment, not this shared host. No system drivers,
+signing, registry or reboot settings were changed.
