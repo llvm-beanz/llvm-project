@@ -142673,3 +142673,15 @@ dispatch, and the stock run times out. The bounded public probe avoids
 that layout and the stress fixture's large allocations. Shared texture
 admission, static sampler mismatch rejection, and public residency
 pressure remain open.
+
+# W2 first-use residency for planar texture heaps
+
+The placed NV12, P010 and P016 handoffs now create the non-RT/DS heap
+nonresident, assign high priority, and wait on the DENY_OVERBUDGET
+residency fence directly from the producer copy queue. The direct
+consumer still verifies both planes, padding and shader views. Both
+ARM64 harnesses rebuilt; all 23 selected cases passed. The six handoffs
+were also rerun with route logs and confirmed app-local FeMe and system
+WARP on the 1414:008c adapter. The manifest still claims no complete
+feature level. This does not establish real pressure refusal or
+eviction order.
