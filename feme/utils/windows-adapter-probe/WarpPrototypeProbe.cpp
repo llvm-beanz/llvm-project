@@ -605,6 +605,166 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
   return Valid ? S_OK : report("Shared buffer data or guard changed", E_FAIL);
 }
 
+HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format) {
+  constexpr UINT Bytes = 4096;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  Desc.Width = Format == DXGI_FORMAT_BC1_UNORM ? 8 : 7;
+  Desc.Height = Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = Format;
+  Desc.SampleDesc.Count = 1;
+  ComPtr<ID3D12Resource> Texture, Imported, Upload, Readback;
+  HRESULT Result =
+      report("Create shared texture",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
+                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Texture)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                           D3D12_RESOURCE_STATE_GENERIC_READ,
+                                           nullptr, IID_PPV_ARGS(&Upload));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&Readback));
+  if (FAILED(Result))
+    return report("Create shared-texture staging resources", Result);
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
+  UINT Rows = 0;
+  UINT64 RowBytes = 0, Total = 0;
+  Device->GetCopyableFootprints(&Desc, 0, 1, 512, &Footprint, &Rows, &RowBytes,
+                                &Total);
+  if (!Rows || !RowBytes || Footprint.Offset != 512 ||
+      Footprint.Footprint.RowPitch != 256 || Total > Bytes)
+    return report("Unexpected shared-texture footprint", E_FAIL);
+  std::array<unsigned char, Bytes> Expected;
+  Expected.fill(0xad);
+  for (UINT Y = 0; Y < Rows; ++Y)
+    for (UINT64 X = 0; X < RowBytes; ++X)
+      Expected[Footprint.Offset + Y * Footprint.Footprint.RowPitch + X] =
+          static_cast<unsigned char>(17 * Y + 13 * X + 3);
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  void *Data = nullptr;
+  Result = Upload->Map(0, &None, &Data);
+  if (FAILED(Result))
+    return report("Map shared-texture upload", Result);
+  if (Data)
+    std::memcpy(Data, Expected.data(), Bytes);
+  Upload->Unmap(0, &Full);
+  if (!Data)
+    return report("Missing shared-texture upload memory", E_FAIL);
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create shared-texture submission objects", Result);
+  D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
+  Source.pResource = Upload.Get();
+  Source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  Source.PlacedFootprint = Footprint;
+  Destination.pResource = Texture.Get();
+  Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  auto Submit = [&](UINT64 Value) {
+    HRESULT Status = List->Close();
+    if (FAILED(Status))
+      return report("Close shared-texture list", Status);
+    ID3D12CommandList *Commands[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Commands);
+    return waitQueue(Queue.Get(), Fence.Get(), Value);
+  };
+  Result = Submit(1);
+  if (FAILED(Result))
+    return Result;
+  HANDLE Shared = nullptr;
+  Result = report("Export shared texture",
+                  Device->CreateSharedHandle(Texture.Get(), nullptr,
+                                             GENERIC_ALL, nullptr, &Shared));
+  if (FAILED(Result))
+    return Result;
+  if (!Shared)
+    return report("Missing shared texture handle", E_FAIL);
+  Result = report("Import shared texture",
+                  Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
+  if (!CloseHandle(Shared))
+    return report("Close shared texture handle",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  if (FAILED(Result))
+    return Result;
+  Texture.Reset();
+  if (!Imported || Imported->GetDesc().Dimension != Desc.Dimension ||
+      Imported->GetDesc().Width != Desc.Width ||
+      Imported->GetDesc().Height != Desc.Height ||
+      Imported->GetDesc().Format != Format)
+    return report("Incorrect imported texture description", E_FAIL);
+  Result = Allocator->Reset();
+  if (SUCCEEDED(Result))
+    Result = List->Reset(Allocator.Get(), nullptr);
+  if (FAILED(Result))
+    return report("Reset shared-texture readback list", Result);
+  Source = {};
+  Source.pResource = Imported.Get();
+  Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  Destination = {};
+  Destination.pResource = Readback.Get();
+  Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  Destination.PlacedFootprint = Footprint;
+  List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  Result = List->Close();
+  if (FAILED(Result))
+    return report("Close imported texture readback", Result);
+  for (UINT64 Value = 2; Value <= 3; ++Value) {
+    Result = Readback->Map(0, &None, &Data);
+    if (FAILED(Result))
+      return report("Map shared-texture readback guards", Result);
+    if (Data)
+      std::memset(Data, 0xad, Bytes);
+    Readback->Unmap(0, &Full);
+    if (!Data)
+      return report("Missing shared-texture readback memory", E_FAIL);
+    ID3D12CommandList *Commands[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Commands);
+    Result = waitQueue(Queue.Get(), Fence.Get(), Value);
+    if (FAILED(Result))
+      return Result;
+    Result = Readback->Map(0, &Full, &Data);
+    if (FAILED(Result))
+      return report("Map imported texture data", Result);
+    bool Valid = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
+    Readback->Unmap(0, &None);
+    if (!Valid)
+      return report("Imported texture data or guard changed", E_FAIL);
+  }
+  return report("Shared texture lifetime and guarded replay",
+                Device->GetDeviceRemovedReason());
+}
+
 HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
                               SIZE_T SourceSize,
                               const D3D12_ROOT_SIGNATURE_DESC &RootDesc,
@@ -10500,6 +10660,15 @@ int wmain(int Argc, wchar_t **Argv) {
   bool SharedBuffer =
       ReferenceSharedBuffer || OwnedSharedBufferImport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-export") == 0);
+  bool SharedTexture =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--shared-texture") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-texture") == 0) &&
+      (std::wcscmp(Argv[2], L"uint") == 0 ||
+       std::wcscmp(Argv[2], L"rgba8") == 0 ||
+       std::wcscmp(Argv[2], L"bc1") == 0);
+  bool ReferenceSharedTexture =
+      SharedTexture && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool ReferenceExplicitRemoval =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-explicit-removal") == 0;
   bool ExplicitRemoval =
@@ -10543,7 +10712,7 @@ int wmain(int Argc, wchar_t **Argv) {
                    ReferenceFootprints || ReferenceTextureViews ||
                    ReferenceFences || ReferenceExplicitRemoval ||
                    ReferenceComputeRootValidation || ReferenceSharedBuffer ||
-                   (ReferenceUAVClear && UAVClear) ||
+                   ReferenceSharedTexture || (ReferenceUAVClear && UAVClear) ||
                    (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -10571,7 +10740,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !IndirectConstants && !PipelineStatistics && !RecordCounters &&
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
-      !BudgetedResidency && !SharedBuffer && !UAVClear) {
+      !BudgetedResidency && !SharedBuffer && !SharedTexture && !UAVClear) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -10588,6 +10757,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
+        "--[reference-]shared-texture {uint,rgba8,bc1}|"
         "--[reference-]placed-buffers|"
         "--[reference-]cross-queue-placed-buffers [compute]|"
         "--[reference-]placed-residency|"
@@ -10820,6 +10990,12 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseSharedBuffer(
         Device.Get(), ReferenceSharedBuffer || OwnedSharedBufferImport,
         ReferenceSharedHeap || OwnedSharedHeap);
+  if (SUCCEEDED(Result) && SharedTexture)
+    Result = exerciseSharedTexture(
+        Device.Get(), std::wcscmp(Argv[2], L"uint") == 0 ? DXGI_FORMAT_R32_UINT
+                      : std::wcscmp(Argv[2], L"bc1") == 0
+                          ? DXGI_FORMAT_BC1_UNORM
+                          : DXGI_FORMAT_R8G8B8A8_UNORM);
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
@@ -11088,8 +11264,8 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
                            : OwnedSharedBufferImport        ? 6
-                           : Planar          ? (PlacedPlanar ? 5 : 6)
-                           : SharedBuffer    ? 5
+                           : Planar ? (PlacedPlanar ? 5 : 6)
+                           : SharedBuffer || SharedTexture ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
                            : PlacedBuffers || Footprints       ? 3
@@ -11114,10 +11290,10 @@ int wmain(int Argc, wchar_t **Argv) {
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
                          : OwnedSharedBufferImport        ? 7u
-                         : Planar          ? (PlacedPlanar ? 6u : 7u)
-                         : SharedBuffer    ? 6u
-                         : PlacedResidency ? 7u
-                         : ExplicitRemoval ? 3 + RemovalQueueCount
+                         : Planar ? (PlacedPlanar ? 6u : 7u)
+                         : SharedBuffer || SharedTexture ? 6u
+                         : PlacedResidency               ? 7u
+                         : ExplicitRemoval               ? 3 + RemovalQueueCount
                          : CrossQueuePlacedBuffers || Fences ? 5u
                          : PlacedBuffers || Footprints       ? 4u
                                                              : 2u) &&
@@ -11128,7 +11304,8 @@ int wmain(int Argc, wchar_t **Argv) {
     if (Commands || PlacedBuffers || Footprints || TextureViews ||
         TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
-        RootPromises || ExplicitRemoval || Planar || SharedBuffer || Fences) {
+        RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
+        SharedTexture || Fences) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -11190,25 +11367,26 @@ int wmain(int Argc, wchar_t **Argv) {
               : PromiseCopiesPerExecution * PromiseExecutions;
       ValidOwned &=
           Audit &&
-          Dispatches ==
-              (InvalidAccessPromises ? (ComparisonPromises ? 2u : 1u)
-               : RootPromises        ? (ImageUAVPromises    ? 5u
-                                        : UnboundedPromises ? 4u
-                                                            : 3u) *
-                                           (OrderedRootPromises ? 1u : 3u)
-               : IndirectConstants   ? (OrderedIndirectConstants ? 4u : 7u)
-               : RecordCounters      ? (OrderedRecordCounters ? 2u : 6u)
-               : PipelineStatistics  ? (OrderedStatistics ? 5u : 15u)
-               : TimestampQueries || ImmediateWrites || AtomicCopies ||
-                       ExplicitRemoval || SharedBuffer || Fences
-                   ? 0u
-               : Planar                      ? 2u
-               : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
-               : Predication                 ? 11u
-               : Indirect                    ? 10u
-               : BufferCommands              ? 9u
-               : PlacedBuffers || Footprints ? 0u
-                                             : 6u) &&
+          Dispatches == (InvalidAccessPromises ? (ComparisonPromises ? 2u : 1u)
+                         : RootPromises ? (ImageUAVPromises    ? 5u
+                                           : UnboundedPromises ? 4u
+                                                               : 3u) *
+                                              (OrderedRootPromises ? 1u : 3u)
+                         : IndirectConstants
+                             ? (OrderedIndirectConstants ? 4u : 7u)
+                         : RecordCounters ? (OrderedRecordCounters ? 2u : 6u)
+                         : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
+                         : TimestampQueries || ImmediateWrites ||
+                                 AtomicCopies || ExplicitRemoval ||
+                                 SharedBuffer || SharedTexture || Fences
+                             ? 0u
+                         : Planar         ? 2u
+                         : TextureViews   ? (OrderedTextureViews ? 1u : 3u)
+                         : Predication    ? 11u
+                         : Indirect       ? 10u
+                         : BufferCommands ? 9u
+                         : PlacedBuffers || Footprints ? 0u
+                                                       : 6u) &&
           Copies ==
               (RootPromises        ? PromiseCopiesExpected
                : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
@@ -11228,6 +11406,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferCommands          ? 4u
                : Planar                  ? (PlacedPlanar ? 21u : 8u)
                : CrossQueuePlacedBuffers ? 4u
+               : SharedTexture           ? 3u
                : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
                                                                        : 0u);
     }

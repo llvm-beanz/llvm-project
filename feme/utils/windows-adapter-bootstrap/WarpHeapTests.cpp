@@ -2335,10 +2335,85 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
          !F.State.LiveHeaps;
 }
 
+bool sharedTextureImport() {
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  feme::probe::WarpKmdAllocationInfo Info{};
+  Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  Info.Width = 7;
+  Info.Height = 5;
+  Info.Depth = Info.ArraySize = Info.MipLevels = Info.SampleDesc.Count = 1;
+  Info.Format = DXGI_FORMAT_R32_UINT;
+  Info.Pitch = 512;
+  Info.TotalSize = Errors.ExpectedSize;
+  Info.BindFlags = D3D10_DDI_BIND_SHADER_RESOURCE;
+  Info.Flags = feme::probe::WarpAllocationFlagInAperture |
+               feme::probe::WarpAllocationFlagShared;
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Open = [&] {
+    HRESULT Result = F.Table.pfnOpenHeapAndResource(
+        F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+    F.Created |= Result == S_OK;
+    return Result;
+  };
+  bool Valid = true;
+  for (UINT Pitch : {27u, 29u, std::numeric_limits<UINT>::max() - 3}) {
+    Info.Pitch = Pitch;
+    auto Sizes =
+        F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
+    Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
+                       !Errors.Locks && !Errors.Deallocations,
+                   "invalid imported texture pitches never acquire storage");
+  }
+  Info.Pitch = 512;
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide original shared texture storage"))
+    return false;
+  std::memset(Errors.Memory, 0x5a, Info.TotalSize);
+  if (!check(Open() == S_OK, "import padded single-mip texture")) {
+    VirtualFree(Errors.Memory, 0, MEM_RELEASE);
+    return false;
+  }
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    D3D12DDI_SUBRESOURCE_INFO Layout{};
+    void *Data = nullptr;
+    Valid &=
+        check(Access.subresource(F.Resource, 0, Layout) == S_OK &&
+                  !Layout.Offset && Layout.RowStride == Info.Pitch &&
+                  Layout.DepthStride == UINT64(Info.Pitch) * Info.Height &&
+                  Access.resourceRange(F.Resource, 0, Layout.DepthStride,
+                                       Data) == S_OK &&
+                  Data == Errors.Memory &&
+                  static_cast<unsigned char *>(Data)[Layout.DepthStride - 1] ==
+                      0x5a &&
+                  Access.resourceRange(F.Resource, Layout.DepthStride, 1,
+                                       Data) == E_INVALIDARG &&
+                  Access.range(F.Resource, 0, 4, Data) == E_INVALIDARG,
+              "import preserves original pitch, data and texture-only bounds");
+  }
+  F.destroy();
+  return Valid &&
+         check(!Errors.Allocations && Errors.Locks == 1 &&
+                   Errors.Unlocks == 1 && Errors.Deallocations == 1 &&
+                   Errors.ValidCallbacks && !F.State.LiveResources &&
+                   !F.State.LiveHeaps,
+               "shared texture import balances the original allocation");
+}
+
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") &&
-         runHeapScenario(L"shared-buffer-import") && textureBarrierRanges() &&
-         atomicCopyBounds() && stateHistory() &&
+         runHeapScenario(L"shared-buffer-import") && sharedTextureImport() &&
+         textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
          removedResourceOperations();
 }

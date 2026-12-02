@@ -947,8 +947,7 @@ HRESULT allocateHeap(HeapState *State,
         ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE)
              ? D3D10_DDI_BIND_SHADER_RESOURCE
              : 0) |
-        ((Resource->ResourceType == D3D12DDI_RT_BUFFER &&
-          (Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+        ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)
              ? D3D11_DDI_BIND_UNORDERED_ACCESS
              : 0);
   // This DDI does not expose the application's sharing choice.
@@ -1096,10 +1095,12 @@ HRESULT APIENTRY createHeapAndResource(
   return S_OK;
 }
 
-HRESULT describeOpenedBuffer(const D3D12DDIARG_OPENHEAP_0003 *Args,
-                             D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
-                             D3D12DDIARG_CREATERESOURCE_0003 &Desc,
-                             WarpKmdAllocationInfo &Info) {
+HRESULT
+describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
+                       D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
+                       D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                       WarpKmdAllocationInfo &Info,
+                       ResourceGeometry &Geometry) {
   if (!Args || Protected.pDrvPrivate || Args->NumAllocations != 1 ||
       !Args->pOpenAllocationInfo || Args->PrivateDriverDataSize)
     return E_INVALIDARG;
@@ -1112,18 +1113,17 @@ HRESULT describeOpenedBuffer(const D3D12DDIARG_OPENHEAP_0003 *Args,
       WarpAllocationFlagInAperture | WarpAllocationFlagShared;
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
-  if (Info.Flags != RequiredFlags ||
-      Info.ResourceDimension != D3D10DDIRESOURCE_BUFFER || !Info.Width ||
-      Info.Width > Info.Pitch || Info.Pitch > Info.TotalSize ||
-      Info.TotalSize % BufferAlignment || Info.Height != 1 || Info.Depth != 1 ||
-      Info.ArraySize != 1 || Info.MipLevels != 1 ||
-      Info.Format != DXGI_FORMAT_UNKNOWN || Info.Usage ||
+  if (Info.Flags != RequiredFlags || !Info.TotalSize ||
+      Info.TotalSize % BufferAlignment || Info.Usage ||
       Info.SampleDesc.Count != 1 || Info.SampleDesc.Quality ||
       (Info.BindFlags & ~AllowedBindings))
     return E_INVALIDARG;
-  Desc.ResourceType = D3D12DDI_RT_BUFFER;
+  Desc.ResourceType =
+      static_cast<D3D12DDI_RESOURCE_TYPE>(Info.ResourceDimension);
   Desc.Width = Info.Width;
-  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Height = Info.Height;
+  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = Info.Format;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
   Desc.InitialResourceState = Args->InitialResourceState;
@@ -1134,7 +1134,39 @@ HRESULT describeOpenedBuffer(const D3D12DDIARG_OPENHEAP_0003 *Args,
       ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
            ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
            : 0));
-  return validateResourceState(Desc, Desc.InitialResourceState);
+  if (Info.Depth != 1 || Info.ArraySize != 1 || Info.MipLevels != 1)
+    return E_INVALIDARG;
+  if (Desc.ResourceType == D3D12DDI_RT_BUFFER) {
+    if (Info.Width > Info.Pitch || Info.Pitch > Info.TotalSize)
+      return E_INVALIDARG;
+  } else {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Desc.ResourceType != D3D12DDI_RT_TEXTURE2D)
+      return E_INVALIDARG;
+#else
+    return E_NOTIMPL;
+#endif
+  }
+  UINT64 Size = 0;
+  HRESULT Result = validateResource(&Desc, Size, &Geometry);
+  if (FAILED(Result))
+    return Result;
+  if (Desc.ResourceType != D3D12DDI_RT_BUFFER) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+    if (Geometry.Mips.size() != 1)
+      return E_INVALIDARG;
+    UINT Element = warpTextureElementSize(Desc.Format);
+    UINT Block = warpTextureBlockExtent(Desc.Format);
+    UINT64 RowBytes = ((Desc.Width + Block - 1) / Block) * Element;
+    if (Info.Pitch < RowBytes || Info.Pitch % Element)
+      return E_INVALIDARG;
+    auto &Mip = Geometry.Mips.front();
+    Mip.RowPitch = Info.Pitch;
+    Mip.SlicePitch = UINT64(Info.Pitch) * ((Desc.Height + Block - 1) / Block);
+    Geometry.ByteSize = Mip.SlicePitch;
+#endif
+  }
+  return Geometry.ByteSize <= Info.TotalSize ? S_OK : E_INVALIDARG;
 }
 
 D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY
@@ -1142,7 +1174,8 @@ calcPrivateOpenedSizes(D3D12DDI_HDEVICE, const D3D12DDIARG_OPENHEAP_0003 *Args,
                        D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
   WarpKmdAllocationInfo Info{};
-  if (FAILED(describeOpenedBuffer(Args, Protected, Desc, Info)))
+  ResourceGeometry Geometry;
+  if (FAILED(describeOpenedResource(Args, Protected, Desc, Info, Geometry)))
     return {};
   return {sizeof(HeapState), sizeof(ResourceState)};
 }
@@ -1161,12 +1194,8 @@ HRESULT APIENTRY openHeapAndResource(
     return Result;
   D3D12DDIARG_CREATERESOURCE_0003 Desc{};
   WarpKmdAllocationInfo Info{};
-  Result = describeOpenedBuffer(Args, Protected, Desc, Info);
-  if (FAILED(Result))
-    return Result;
   ResourceGeometry Geometry;
-  UINT64 Size = 0;
-  Result = validateResource(&Desc, Size, &Geometry);
+  Result = describeOpenedResource(Args, Protected, Desc, Info, Geometry);
   if (FAILED(Result))
     return Result;
   if (!availableHeapStorage(*Owner, Heap.pDrvPrivate, Resource.pDrvPrivate))

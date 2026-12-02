@@ -708,6 +708,25 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Shared single-mip 2D texture imports
+
+Profile v176 extends the existing runtime-opened KMD allocation path to
+single-mip nonarray 2D textures. Import validates dimensions, format, binding
+permissions and physical pitch before locking, preserves original padded
+rows, and checks logical texture storage independently of allocation padding.
+Texture UAV permissions are now retained in exported allocation metadata too.
+Buffers retain their existing import rules.
+
+Six public owned/reference controls round-trip R32_UINT, RGBA8_UNORM and
+BC1_UNORM after releasing the shared handle and exporter. They compare every
+readback byte, including transfer padding and guards, on two completed
+executions. Together with the existing buffer/heap controls, all eleven
+selected public tests pass. The native compiler/DDI fixture additionally checks
+short, misaligned and overflowing imported row pitches, preserved padded
+storage and balanced allocation ownership; its existing compute test passes.
+Other shared texture dimensions, arrays, mip chains, planes and cross-process/
+cross-UMD interoperability remain W2(c) work. This does not close W2.
+
 #### Static sampler filter-mode runtime-policy blocker
 
 On 2026-12-02, profile v175 adds eight isolated stock-runtime diagnostics:

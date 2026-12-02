@@ -375,7 +375,13 @@ Owned and stock controls copy all mips of uncompressed volume and array
 textures and typed/typeless BC arrays before checking readback and guards.
 The same-format planar controls copy both planes of committed and placed
 NV12, P010 and P016 textures before guarded readback and shader loads.
-The generated v175 inventory
+Committed single-mip nonarray 2D texture sharing now also passes owned and
+stock WARP controls for R32_UINT, RGBA8_UNORM and BC1_UNORM. Imports preserve
+the original KMD mapping and row pitch; exporter/handle release, guarded
+readback and replay pass. Native controls reject malformed imported pitches
+before locking. Other shared texture layouts and cross-process/UMD coverage
+remain open.
+The generated v176 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
