@@ -618,6 +618,16 @@ where it's discussed, and summarized here:
   The self-loops remain non-returning; this adds no watchdog policy or
   synthetic loop exit. Existing opt-in compute cancellation can still
   stop them. Arbitrary non-returning CFGs and discard/demote remain excluded.
+- **A discard-only fragment self-loop retires its incoming lanes.** Before
+  CFG analysis, redirect a single-block self-edge containing only
+  `feme.stage.discard(true)` to a shared return. Require a void fragment
+  entry with exactly one existing return, split that return into its own
+  block and retain the discard for ordinary diamond mask lowering.
+  Discarded lanes clear both masks; returning lanes keep their outputs,
+  live masks and helper status. Conditional discards, demotion, extra
+  instructions/side effects, general non-returning regions and functions
+  without a unique return are not covered. This is invocation retirement,
+  not cancellation of a genuinely live infinite shader.
 - **Loop masking can expose another body diamond.** A fresh post-loop
   uniformity analysis revisits acyclic, reconverging body regions containing
   only ordinary masked memory, predicatable integer division/remainder and

@@ -2119,6 +2119,43 @@ static bool foldConstantConditionBranches(Function &F) {
   return Changed;
 }
 
+/// An unconditional fragment discard retires every lane reaching it. A block
+/// containing only that discard and a self-edge needs no further iteration.
+/// Join the sole return so ordinary diamond lowering can merge the lane masks.
+static bool foldDiscardSelfLoops(Function &F) {
+  if (feme::getShaderStage(F) != feme::ShaderStage::Fragment ||
+      !F.getReturnType()->isVoidTy())
+    return false;
+
+  ReturnInst *Return = nullptr;
+  SmallVector<BasicBlock *, 2> DiscardLoops;
+  for (BasicBlock &BB : F) {
+    if (auto *RI = dyn_cast<ReturnInst>(BB.getTerminator())) {
+      if (Return)
+        return false;
+      Return = RI;
+    }
+    auto *Br = dyn_cast<UncondBrInst>(BB.getTerminator());
+    if (!Br || Br->getSuccessor(0) != &BB || BB.size() != 2)
+      continue;
+    auto *Call = dyn_cast<CallInst>(&BB.front());
+    feme::StageOpKind Kind;
+    if (Call && feme::isStageOpCall(*Call, &Kind) &&
+        Kind == feme::StageOpKind::Discard &&
+        isa<ConstantInt>(Call->getArgOperand(0)) &&
+        cast<ConstantInt>(Call->getArgOperand(0))->isOne())
+      DiscardLoops.push_back(&BB);
+  }
+  if (!Return || DiscardLoops.empty())
+    return false;
+
+  BasicBlock *Exit =
+      Return->getParent()->splitBasicBlock(Return, "discard.exit");
+  for (BasicBlock *BB : DiscardLoops)
+    BB->getTerminator()->setSuccessor(0, Exit);
+  return true;
+}
+
 //===----------------------------------------------------------------------===//
 // Divergent diamonds.
 //===----------------------------------------------------------------------===//
@@ -11058,6 +11095,7 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
     // Roadmap L440(c): must run before any analysis below is computed --
     // see `foldConstantConditionBranches`'s own comment.
     Changed |= foldConstantConditionBranches(F);
+    Changed |= foldDiscardSelfLoops(F);
 
     DominatorTree DT(F);
     CycleInfo CI;
