@@ -1562,8 +1562,24 @@ live view and checks unordered-access state before touching texels.
 Clears respect the captured predicate and preserve unselected texels.
 Eight public controls cover a nonzero mip, a one-layer rectangular
 overlay, a predicated clear, CPU descriptor heap release, replay, and
-exact readback and padding guards. Other formats, view dimensions and
-buffer clears remain unsupported.
+exact readback and padding guards. Other image formats and view dimensions
+remain unsupported.
+
+#### Raw UAV clears and partial raw stores
+
+Inventory v170 adds whole-view `ClearUnorderedAccessViewUint` for raw
+`R32_TYPELESS` buffer UAVs on direct and compute lists. It snapshots the
+CPU view span, checks live unordered-access state, and fills the span
+with the first DWORD. Four packaged controls check an aligned nonzero
+view offset, a bounded overlay, predication, descriptor heap release,
+replay, and readback guards on the FeMe and stock routes. Raw clear
+rectangles, float clears and other buffer UAV types remain unsupported.
+
+The independent vkd3d-proton buffer bounds tests pass 507 SM5.1 and
+508 DXIL assertions on each route, with app-local and system WARP DLL
+paths confirmed. Unstructured vector stores of 32-bit elements now
+check each DWORD independently; structured writes retain whole-write
+checks. The raw clear support lets these native tests reach dispatch.
 
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.

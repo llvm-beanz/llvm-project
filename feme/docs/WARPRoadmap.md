@@ -903,7 +903,12 @@ stream-output primitives remains W3 graphics work.
 Direct and compute lists support full and rectangular `R32_FLOAT` and
 `R32_UINT` 2D/2D-array UAV clears. Both routes verify the selected mip and layer,
 predication, CPU descriptor snapshot lifetime, and guarded readback. Other
-clear formats, dimensions and buffer clears remain open.
+image clear formats and dimensions remain open. Direct and compute lists
+also clear whole raw UAV views with the first uint DWORD. Both routes
+verify an aligned nonzero-offset overlay and unchanged bytes outside it.
+The independent SM5.1 and DXIL buffer bounds cases pass on both routes:
+raw vector stores write the in-bounds DWORDs even when the tail of the
+store falls outside the view. Structured stores retain whole-write checks.
 
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and

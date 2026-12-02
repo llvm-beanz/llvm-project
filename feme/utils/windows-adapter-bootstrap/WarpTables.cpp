@@ -2294,8 +2294,10 @@ struct IndirectDispatchLayout {
 
 struct RecordedCommand;
 
-struct ImageUAVClear {
+struct UAVClear {
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
+  UINT64 BufferOffset = 0;
+  UINT64 BufferSize = 0;
   UINT32 Value = 0;
   FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
 };
@@ -2306,7 +2308,7 @@ struct RecordedCommandData {
     IndirectDispatch,
     Copy,
     AtomicCopy,
-    ImageUAVClear,
+    UAVClear,
     Barrier,
     Predication,
     ImmediateWrite,
@@ -2357,7 +2359,7 @@ struct RecordedCommand : RecordedCommandData {
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
-  std::unique_ptr<ImageUAVClear> UAVClear;
+  std::unique_ptr<UAVClear> Clear;
 
   ~RecordedCommand() {
     if (Pipeline)
@@ -3634,16 +3636,18 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   if (Command->StaticSamplerCount)
     std::copy_n(Command->StaticSamplers.data(), Command->StaticSamplerCount,
                 Copy->StaticSamplers.data());
-  if (Command->UAVClear) {
-    const auto &Clear = *Command->UAVClear;
-    Copy->UAVClear.reset(new (std::nothrow) ImageUAVClear);
-    if (!Copy->UAVClear || !Copy->UAVClear->Rects.allocate(Clear.Rects.size()))
+  if (Command->Clear) {
+    const auto &Clear = *Command->Clear;
+    Copy->Clear.reset(new (std::nothrow) UAVClear);
+    if (!Copy->Clear || !Copy->Clear->Rects.allocate(Clear.Rects.size()))
       return E_OUTOFMEMORY;
-    Copy->UAVClear->View = Clear.View;
-    Copy->UAVClear->Value = Clear.Value;
+    Copy->Clear->View = Clear.View;
+    Copy->Clear->BufferOffset = Clear.BufferOffset;
+    Copy->Clear->BufferSize = Clear.BufferSize;
+    Copy->Clear->Value = Clear.Value;
     if (Clear.Rects.size())
       std::copy_n(Clear.Rects.data(), Clear.Rects.size(),
-                  Copy->UAVClear->Rects.data());
+                  Copy->Clear->Rects.data());
   }
   Copy->Queries = Command->Queries;
   if (Copy->Queries)
@@ -4068,12 +4072,11 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
   }
 }
 
-void recordImageUAVClear(D3D12DDI_HCOMMANDLIST List,
-                         D3D12DDI_GPU_DESCRIPTOR_HANDLE GPU,
-                         D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
-                         D3D12DDI_HRESOURCE Resource, const void *Values,
-                         UINT Count, const D3D12DDI_RECT *Rects,
-                         DXGI_FORMAT Format) {
+void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
+                    D3D12DDI_GPU_DESCRIPTOR_HANDLE GPU,
+                    D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
+                    D3D12DDI_HRESOURCE Resource, const void *Values, UINT Count,
+                    const D3D12DDI_RECT *Rects, DXGI_FORMAT Format) {
   auto *State = recordingList(List);
   if (!State)
     return;
@@ -4084,6 +4087,7 @@ void recordImageUAVClear(D3D12DDI_HCOMMANDLIST List,
     return;
   }
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
+  UINT64 BufferOffset = 0, BufferSize = 0;
   HRESULT Result = S_OK;
   {
     DescriptorAccess Access;
@@ -4092,12 +4096,19 @@ void recordImageUAVClear(D3D12DDI_HCOMMANDLIST List,
     if (!Heap || Heap->Owner != State->Owner ||
         !descriptorTableSlot(Heap, GPU.ptr, 0) || !Slot || Slot->Namespace != 2)
       Result = E_INVALIDARG;
-    else if (!Slot->Image ||
-             Slot->UAVImageView.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
-             Slot->UAVImageView.Format != Format)
+    else if (Slot->Image) {
+      if (Slot->UAVImageView.ResourceDimension != D3D12DDI_RD_TEXTURE2D ||
+          Slot->UAVImageView.Format != Format)
+        Result = E_NOTIMPL;
+      else
+        View = Slot->UAVImageView;
+    } else if (Format == DXGI_FORMAT_R32_UINT && !Count && !Slot->Stride &&
+               Slot->Format == DXGI_FORMAT_UNKNOWN) {
+      View.hDrvResource = Slot->Resource;
+      BufferOffset = Slot->ByteOffset;
+      BufferSize = Slot->ByteSize;
+    } else
       Result = E_NOTIMPL;
-    else
-      View = Slot->UAVImageView;
   }
   if (FAILED(Result)) {
     reportObjectError(List, Result);
@@ -4110,17 +4121,18 @@ void recordImageUAVClear(D3D12DDI_HCOMMANDLIST List,
   auto Command =
       std::unique_ptr<RecordedCommand>(new (std::nothrow) RecordedCommand);
   if (Command)
-    Command->UAVClear.reset(new (std::nothrow) ImageUAVClear);
-  if (!Command || !Command->UAVClear ||
-      !Command->UAVClear->Rects.allocate(Count)) {
+    Command->Clear.reset(new (std::nothrow) UAVClear);
+  if (!Command || !Command->Clear || !Command->Clear->Rects.allocate(Count)) {
     reportObjectError(List, E_OUTOFMEMORY);
     return;
   }
-  Command->Type = RecordedCommand::Kind::ImageUAVClear;
-  Command->UAVClear->View = View;
-  std::memcpy(&Command->UAVClear->Value, Values, sizeof(UINT32));
+  Command->Type = RecordedCommand::Kind::UAVClear;
+  Command->Clear->View = View;
+  Command->Clear->BufferOffset = BufferOffset;
+  Command->Clear->BufferSize = BufferSize;
+  std::memcpy(&Command->Clear->Value, Values, sizeof(UINT32));
   if (Count)
-    std::copy_n(Rects, Count, Command->UAVClear->Rects.data());
+    std::copy_n(Rects, Count, Command->Clear->Rects.data());
   State->append(Command.release());
 }
 
@@ -4129,8 +4141,8 @@ void APIENTRY clearUAVFloat(D3D12DDI_HCOMMANDLIST List,
                             D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
                             D3D12DDI_HRESOURCE Resource, const FLOAT *Values,
                             UINT Count, const D3D12DDI_RECT *Rects) {
-  recordImageUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
-                      DXGI_FORMAT_R32_FLOAT);
+  recordUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
+                 DXGI_FORMAT_R32_FLOAT);
 }
 
 void APIENTRY clearUAVUint(D3D12DDI_HCOMMANDLIST List,
@@ -4138,8 +4150,8 @@ void APIENTRY clearUAVUint(D3D12DDI_HCOMMANDLIST List,
                            D3D12DDI_CPU_DESCRIPTOR_HANDLE CPU,
                            D3D12DDI_HRESOURCE Resource, const UINT *Values,
                            UINT Count, const D3D12DDI_RECT *Rects) {
-  recordImageUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
-                      DXGI_FORMAT_R32_UINT);
+  recordUAVClear(List, GPU, CPU, Resource, Values, Count, Rects,
+                 DXGI_FORMAT_R32_UINT);
 }
 
 void APIENTRY
@@ -4606,8 +4618,19 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   return S_OK;
 }
 
-HRESULT executeImageUAVClear(feme::probe::WarpBufferAccess &Access,
-                             const ImageUAVClear &Clear) {
+HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
+                        const UAVClear &Clear) {
+  if (Clear.BufferSize) {
+    void *Data = nullptr;
+    HRESULT Result = Access.range(Clear.View.hDrvResource, Clear.BufferOffset,
+                                  Clear.BufferSize, Data, true, true,
+                                  D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (SUCCEEDED(Result))
+      for (UINT64 I = 0; I < Clear.BufferSize; I += sizeof(Clear.Value))
+        std::memcpy(static_cast<unsigned char *>(Data) + I, &Clear.Value,
+                    sizeof(Clear.Value));
+    return Result;
+  }
   FeMeWarpImageBinding Image;
   std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels> Layouts{};
   HRESULT Result = Access.imageView(Clear.View, Image, Layouts);
@@ -4772,8 +4795,8 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     if (Predicated)
       continue;
-    if (Command->Type == RecordedCommand::Kind::ImageUAVClear) {
-      Result = executeImageUAVClear(Access, *Command->UAVClear);
+    if (Command->Type == RecordedCommand::Kind::UAVClear) {
+      Result = executeUAVClear(Access, *Command->Clear);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::ImmediateWrite) {
