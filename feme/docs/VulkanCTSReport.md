@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **192 cases pass**:
-120 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **193 cases pass**:
+121 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -145,6 +145,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Pure conditional child-loop entries, bypass captures and enclosing resource/image masks | 2 |
 | Child-aware relay-peel preservation of parent diamonds | 1 |
 | Resource-dependent body exits beside uniform diamonds | 2 |
+| Uniform optional exit checks followed by checked diamonds | 1 |
 | CTS mesh interface host std430 layout | 58 |
 | CTS signed packed-image shader bias/clamping | 14 |
 
@@ -363,6 +364,23 @@ completion, immediate/later early returns, partial waves and guard words
 captured shader now require successful linearization rather than the
 former clean unsupported-shape diagnostic.
 
+`graphicsfuzz.create-color-in-do-while-for-loop` passes after repairing
+optional uniform exit checks whose checked continuation contains a diamond.
+The header-to-check walk previously accepted a bypass backedge when the
+header was also its starting block, producing mask values that did not
+dominate the latch. Recognition now steps past a separate uniform header
+exit and merges masks and exit-transition flags using the checked diamond's
+actual predecessor. The shared merge must dominate and branch directly to
+the latch, with exactly one checked and one bypass predecessor.
+A native regression reproduces the dominance failure when the header-revisit
+guard is removed, and passes at SIMD widths four/eight across 84 settings:
+skipped checks, immediate/later exits, both checked-diamond arms, seven
+invocations and partial waves (3,024 output/guard checks).
+A mixed-lane variant exposed missing per-lane exit-reason restoration;
+longer checked arms therefore require an initially uniform check, and that
+variant verifies a clean unsupported-region diagnostic instead of accepting
+the incorrect exit state. This is not general optional-exit CFG support.
+
 The CTS corrections are separate changes in `/Users/cbieneman/dev/VK-GL-CTS`:
 16-byte host vec3-array strides, signed integer bias before clamping, missing
 compute `in;` declarations, and avoiding extension-name requests for
@@ -372,12 +390,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 35 Fail, four runner timeouts and the
+**Remaining original problem cases: 34 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 31 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 30 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -386,7 +404,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-192 Pass, 35 Fail, zero InternalError and zero Unrun. It excludes exactly four
+193 Pass, 34 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -410,11 +428,13 @@ The child-aware peel probe adds another without regressing any of those
 189 passing cases.
 Resource-dependent exits beside uniform diamonds add two without
 regressing any of those 190 passing cases.
+The optional uniform-check repair adds one without regressing any of those
+192 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,500 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,501 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -615,6 +635,23 @@ shader IR, `divide-uniform-runtime-before.log`,
 The intermediate `divide-uniform-broader-final/report.txt` predates the
 ordinary-memory guard and contains two regressions; it is not the final
 validation result.
+
+The optional uniform-check follow-up records 193 Pass / 34 Fail in
+`create-color-original-guarded-final/report.txt` and 736 Pass / 31 Fail /
+2 NotSupported in `create-color-broader-final/report.txt`, including all
+757 GraphicsFuzz cases (726 Pass / 31 Fail). Exact comparisons against
+the guarded resource-exit baseline find only
+`create-color-in-do-while-for-loop` changing Fail to Pass.
+All 72 loop controls pass unchanged in `create-color-loop-controls-final/report.txt`.
+All 1,133 final QPA headers verify FeMe: 261 original, 800 broader and
+72 loop-control headers. `create-color-comparison-verification.log`
+records these checks and the unchanged timeout exclusions.
+`create-color-check-feme-final.log` records 4,501 Pass / 29 Unsupported.
+`create-color-header-guard-reverted.log` retains the new regression's
+invalid-dominance failure with the old header-revisit rule; session artifacts
+retain actual pre/post shader IR and the initial mixed-lane probe.
+The earlier `create-color-original-final/` run predates the final
+merge-dominance guard; the guarded directory is the final original-case result.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
