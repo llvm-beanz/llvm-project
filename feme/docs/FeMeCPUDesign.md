@@ -582,6 +582,14 @@ where it's discussed, and summarized here:
   A wave-uniform `mask.any` enters that arm only if a live lane
   selects it, while every output retains the selected lanes' side-effect
   mask. The other arm keeps ordinary return/cycle-boundary validation.
+  An enclosing diamond may reconverge only among returning paths. For this
+  analysis, the whole-function walk temporarily redirects recognized
+  non-returning edges to their returning sibling, computes a separate
+  post-dominator tree and restores every edge before validation or masking.
+  Only out-of-cycle fallback reconvergences are retained, with weak handles;
+  real post-dominators take precedence. Validation still checks ordinary
+  two-predecessor merges, ownership and child-cycle boundaries. The nested
+  dispatch retains its enclosing end instead of validating beyond it.
   The self-loops remain non-returning; this adds no watchdog policy or
   synthetic loop exit. Existing opt-in compute cancellation can still
   stop them. Arbitrary non-returning CFGs and discard/demote remain excluded.

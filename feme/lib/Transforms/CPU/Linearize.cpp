@@ -2554,6 +2554,52 @@ private:
   /// crosses (see the class comment).
   bool isInCycle(BasicBlock *BB) { return CI.getCycle(BB).isValid(); }
 
+  DenseMap<BasicBlock *, BasicBlock *> NonReturningArms;
+  DenseMap<BasicBlock *, WeakTrackingVH> ReturningReconvergence;
+
+  void findNonReturningBranches() {
+    if (!IsWholeFunctionPass ||
+        llvm::any_of(instructions(F), [](Instruction &I) {
+          auto *Call = dyn_cast<CallInst>(&I);
+          feme::StageOpKind Kind;
+          return Call && feme::isStageOpCall(*Call, &Kind) &&
+                 Kind != feme::StageOpKind::InputLoad &&
+                 Kind != feme::StageOpKind::OutputStore;
+        }))
+      return;
+    for (BasicBlock &BB : F) {
+      auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
+      if (!Br || isInCycle(&BB))
+        continue;
+      auto TBlocks = findNonReturningArm(Br->getSuccessor(0), &BB);
+      auto FBlocks = findNonReturningArm(Br->getSuccessor(1), &BB);
+      if (TBlocks.empty() != FBlocks.empty())
+        NonReturningArms[&BB] = Br->getSuccessor(TBlocks.empty() ? 1 : 0);
+    }
+    if (NonReturningArms.empty())
+      return;
+    // Ignore closed non-returning edges only while analyzing reconvergence.
+    // Restore every edge before validation or masking; self-loops still run.
+    SmallVector<std::pair<CondBrInst *, unsigned>, 4> Edges;
+    for (auto [BB, Arm] : NonReturningArms) {
+      auto *Br = cast<CondBrInst>(BB->getTerminator());
+      unsigned Side = Br->getSuccessor(0) == Arm ? 0 : 1;
+      Edges.emplace_back(Br, Side);
+      Br->setSuccessor(Side, Br->getSuccessor(1 - Side));
+    }
+    PostDominatorTree ReturningPDT(F);
+    for (auto [Br, Side] : Edges)
+      Br->setSuccessor(Side, NonReturningArms.lookup(Br->getParent()));
+    for (BasicBlock &BB : F) {
+      if (isInCycle(&BB))
+        continue;
+      auto *Node = ReturningPDT.getNode(&BB);
+      if (Node && Node->getIDom())
+        if (BasicBlock *R = Node->getIDom()->getBlock())
+          ReturningReconvergence[&BB] = R;
+    }
+  }
+
   // Bound the tree and reject shared entries before preserving its self-loops.
   bool collectNonReturningArm(BasicBlock *Start, BasicBlock *Pred,
                               SmallVectorImpl<BasicBlock *> &Blocks,
@@ -2901,15 +2947,13 @@ private:
            isLoopControlEdgeThroughRelay(Cur, Target, immediatePostDom(Cur));
   }
 
-  /// The immediate post-dominator of \p BB, or `nullptr` if none (should not
-  /// happen for a divergent branch once `feme::cpu::verifyStructured` has
-  /// passed, but this pass re-derives it rather than trusting that as a
-  /// precondition).
+  /// Prefer the real post-dominator; for a whole-function walk, a closed
+  /// non-returning arm may instead leave a returning-path reconvergence.
   BasicBlock *immediatePostDom(BasicBlock *BB) {
     DomTreeNodeBase<BasicBlock> *Node = PDT.getNode(BB);
-    if (!Node || !Node->getIDom())
-      return nullptr;
-    return Node->getIDom()->getBlock();
+    if (Node && Node->getIDom() && Node->getIDom()->getBlock())
+      return Node->getIDom()->getBlock();
+    return dyn_cast_or_null<BasicBlock>(ReturningReconvergence.lookup(BB));
   }
 
   /// Read-only pass validating that the region from \p Start up to (not
@@ -3402,18 +3446,11 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
     BasicBlock *Fsucc = Br->getSuccessor(1);
 
     BasicBlock *R = immediatePostDom(Cur);
-    if (!R) {
+    if (!R || NonReturningArms.contains(Cur)) {
       // A closed output tree ending in self-loops needs no reconvergence.
       // Only one arm may be non-returning; the other retains this walk's
-      // normal return/cycle-boundary validation.
-      if (IsWholeFunctionPass && !End && !isInCycle(Cur) &&
-          llvm::none_of(instructions(F), [](Instruction &I) {
-            auto *Call = dyn_cast<CallInst>(&I);
-            feme::StageOpKind Kind;
-            return Call && feme::isStageOpCall(*Call, &Kind) &&
-                   Kind != feme::StageOpKind::InputLoad &&
-                   Kind != feme::StageOpKind::OutputStore;
-          })) {
+      // normal return/cycle-boundary validation, including an enclosing end.
+      if (NonReturningArms.contains(Cur)) {
         auto TBlocks = findNonReturningArm(T, Cur);
         auto FBlocks = findNonReturningArm(Fsucc, Cur);
         if (TBlocks.empty() != FBlocks.empty()) {
@@ -3428,8 +3465,7 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
             if (MergeVisited.insert(BB).second)
               LastRegionVisited.insert(BB);
           }
-          return validate(TBlocks.empty() ? T : Fsucc, nullptr, Quiet,
-                          Depth + 1);
+          return validate(TBlocks.empty() ? T : Fsucc, End, Quiet, Depth + 1);
         }
       }
       if (!Quiet)
@@ -3995,7 +4031,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
 
     BasicBlock *R = immediatePostDom(Cur);
 
-    if (!R) {
+    if (!R || NonReturningArms.contains(Cur)) {
       auto TBlocks = findNonReturningArm(T, Cur);
       auto FBlocks = findNonReturningArm(Fsucc, Cur);
       bool LoopOnTrue = !TBlocks.empty();
@@ -4143,6 +4179,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
 }
 
 bool DiamondFlattener::run() {
+  findNonReturningBranches();
   // Two-phase, whole-function discipline (see the class comment): every
   // root this pass will flatten -- the entry block, plus the exit block of
   // any cycle `validate` stopped at along the way (see its comment) -- is

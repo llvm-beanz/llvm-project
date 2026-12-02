@@ -27,6 +27,23 @@
 ; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/p8.ll | clang -O0 -x ir - -c -o %t/p8.o
 ; RUN: clang -O0 -DWAVE_SIZE=8 -DPURE=1 %t/p8.o %t/shim8.o %t/harness.c -o %t/prun8
 ; RUN: %t/prun8 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=4 -S %t/nested.ll -o %t/n4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/n4.ll | clang -O0 -x ir - -c -o %t/n4.o
+; RUN: clang -O0 -DWAVE_SIZE=4 -DNESTED=1 %t/n4.o %t/shim4.o %t/harness.c -o %t/nrun4
+; RUN: %t/nrun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=8 -S %t/nested.ll -o %t/n8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/n8.ll | clang -O0 -x ir - -c -o %t/n8.o
+; RUN: clang -O0 -DWAVE_SIZE=8 -DNESTED=1 %t/n8.o %t/shim8.o %t/harness.c -o %t/nrun8
+; RUN: %t/nrun8 | FileCheck %s
+; RUN: sed 's/br i1 %enter.loop, label %infinite, label %finite.entry/br i1 %enter.loop, label %finite.entry, label %infinite/' %t/nested.ll > %t/nested-inverted.ll
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=4 -S %t/nested-inverted.ll -o %t/ni4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/ni4.ll | clang -O0 -x ir - -c -o %t/ni4.o
+; RUN: clang -O0 -DWAVE_SIZE=4 -DNESTED=1 -DINVERTED=1 %t/ni4.o %t/shim4.o %t/harness.c -o %t/nirun4
+; RUN: %t/nirun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry -feme-cpu-wave-size=8 -S %t/nested-inverted.ll -o %t/ni8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/ni8.ll | clang -O0 -x ir - -c -o %t/ni8.o
+; RUN: clang -O0 -DWAVE_SIZE=8 -DNESTED=1 -DINVERTED=1 %t/ni8.o %t/shim8.o %t/harness.c -o %t/nirun8
+; RUN: %t/nirun8 | FileCheck %s
 ; RUN: sed -e '/^declare i32 @llvm.dx.thread.id(i32)/p' -e 's/^declare i32 @llvm.dx.thread.id(i32)/declare void @feme.stage.discard(i1)/' -e 's/^left.loop:/left.loop: call void @feme.stage.discard(i1 true)/' %t/shader.ll > %t/discard.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/discard.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: sed 's/br label %right.loop/br label %left.loop/' %t/shader.ll > %t/shared.ll
@@ -79,6 +96,66 @@ right.loop:
   br label %right.loop
 normal:
   %result = add i32 %id, 20
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count, i32 0,
+      i64 %offset, i32 %result, i1 true)
+  ret void
+}
+declare i32 @llvm.dx.thread.id(i32)
+declare void @feme.stage.output.store.i32(i32, i32, i32, i32, i32)
+declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
+attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
+!llvm.module.flags = !{!0}
+!0 = !{i32 1, !"feme.cpu.cooperative_execution", i32 1}
+
+;--- nested.ll
+define void @main(ptr %resource_heap, i32 %resource_heap_count,
+    ptr %sampler_heap, i32 %sampler_heap_count,
+    ptr %root_constants, i32 %root_constant_size,
+    ptr %image_heap, i32 %image_heap_count) #0 {
+entry:
+  %id = call i32 @llvm.dx.thread.id(i32 0)
+  %offset32 = mul i32 %id, 4
+  %offset = zext i32 %offset32 to i64
+  %prefix = add i32 %id, 10
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count, i32 0,
+      i64 %offset, i32 %prefix, i1 true)
+  %eligible = icmp ne i32 %id, %sampler_heap_count
+  %condition = icmp uge i32 %id, %root_constant_size
+  %enter.loop = select i1 %eligible, i1 %condition, i1 poison
+  %bypass.result = add i32 %id, 20
+  br i1 %eligible, label %nested, label %normal
+nested:
+  br i1 %enter.loop, label %infinite, label %finite.entry
+infinite:
+  %parity = and i32 %id, 1
+  %left = icmp eq i32 %parity, %sampler_heap_count
+  br i1 %left, label %left.loop, label %right.loop
+left.loop:
+  %left.value = add i32 %id, 100
+  call void @feme.stage.output.store.i32(
+      i32 1, i32 0, i32 0, i32 %left.value, i32 0)
+  br label %left.loop
+right.loop:
+  %right.value = add i32 %id, 200
+  call void @feme.stage.output.store.i32(
+      i32 2, i32 0, i32 0, i32 %right.value, i32 0)
+  br label %right.loop
+finite.entry:
+  br label %finite.loop
+finite.loop:
+  %iteration = phi i32 [0, %finite.entry], [%next, %finite.loop]
+  %sum = phi i32 [%id, %finite.entry], [%next.sum, %finite.loop]
+  %next = add i32 %iteration, 1
+  %next.sum = add i32 %sum, 5
+  %again = icmp ult i32 %next, 2
+  br i1 %again, label %finite.loop, label %finite.exit
+finite.exit:
+  %nested.result = add i32 %next.sum, 20
+  br label %normal
+normal:
+  %result = phi i32 [%bypass.result, %entry], [%nested.result, %finite.exit]
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count, i32 0,
       i64 %offset, i32 %result, i1 true)
@@ -196,7 +273,11 @@ static void record(void *context, i32 result) {
     abort();
   ++Recorded;
 }
-static _Bool takes_loop(u32 id, u32 cutoff) {
+static _Bool takes_loop(u32 id, u32 cutoff, u32 parity) {
+#ifdef NESTED
+  if (id == parity)
+    return 0;
+#endif
 #ifdef INVERTED
   return id < cutoff;
 #else
@@ -220,14 +301,14 @@ int main(void) {
           Output[row][lane] = -99;
       u32 stopped_wave = 8, element = 2;
       for (u32 id = 0; id != 7; ++id)
-        if (takes_loop(id, cutoff)) {
+        if (takes_loop(id, cutoff, parity)) {
           stopped_wave = id / WAVE_SIZE;
           break;
         }
       if (stopped_wave != 8)
         for (u32 id = 0; id != 7; ++id)
-          if (id / WAVE_SIZE == stopped_wave && takes_loop(id, cutoff) &&
-              id % 2 == parity)
+          if (id / WAVE_SIZE == stopped_wave &&
+              takes_loop(id, cutoff, parity) && id % 2 == parity)
             element = 1;
       feme_cpu_entry_main(&args);
       if (!!OBSERVED_NONRETURN != (stopped_wave != 8) ||
@@ -237,12 +318,16 @@ int main(void) {
         i32 normal = -99, infinite = -99;
         if (slot && slot < 8) {
           u32 id = slot - 1, wave = id / WAVE_SIZE;
-          if (wave < stopped_wave)
+          if (wave < stopped_wave) {
+#ifdef NESTED
+            normal = (id == parity ? 20 : 30) + id;
+#else
             normal = 20 + id;
-          else if (wave == stopped_wave) {
+#endif
+          } else if (wave == stopped_wave) {
             normal = 10 + id;
 #ifndef PURE
-            if (takes_loop(id, cutoff) &&
+            if (takes_loop(id, cutoff, parity) &&
                 (element == 1 ? id % 2 == parity : id % 2 != parity))
               infinite = (element == 1 ? 100 : 200) + id;
 #endif
