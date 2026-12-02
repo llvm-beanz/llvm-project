@@ -483,12 +483,16 @@ bool lifecycle() {
           F.Device, &F.HeapArgs, Heap, F.RuntimeResource, &F.ResourceArgs,
           nullptr, {}, Resource);
     };
-    Valid &=
-        check(Duplicate(Unused.Heap, F.Resource) == E_INVALIDARG &&
-                  Duplicate(F.Heap, Unused.Resource) == E_INVALIDARG &&
-                  F.Errors.Allocations == 1 && F.State.LiveHeaps == 1 &&
-                  F.State.LiveResources == 1,
-              "duplicate private storage leaves the live allocation untouched");
+    Valid &= check(
+        Duplicate(Unused.Heap, F.Resource) == E_INVALIDARG &&
+            Duplicate(F.Heap, Unused.Resource) == E_INVALIDARG &&
+            Duplicate(Unused.Heap, {Unused.Heap.pDrvPrivate}) == E_INVALIDARG &&
+            Duplicate({F.Resource.pDrvPrivate}, Unused.Resource) ==
+                E_INVALIDARG &&
+            Duplicate(Unused.Heap, {F.Heap.pDrvPrivate}) == E_INVALIDARG &&
+            F.Errors.Allocations == 1 && F.State.LiveHeaps == 1 &&
+            F.State.LiveResources == 1,
+        "duplicate private storage leaves the live allocation untouched");
   }
   D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Allocation{};
   F.Table.pfnCheckResourceAllocationInfo(

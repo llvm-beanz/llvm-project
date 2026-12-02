@@ -861,8 +861,10 @@ state independently. Blend, depth-stencil, and rasterizer state handles
 are checked for live registration, device ownership, and object type before
 graphics pipeline admission reads them. Fence, command pool, recorder,
 command-list and queue callbacks also look up live handles before accessing
-runtime-supplied private storage. The runtime still owns that storage and
-must keep it alive across valid callbacks.
+runtime-supplied private storage. Heap creation and import reject shared
+output addresses and attempts to reuse a live heap or resource address
+for either output. The runtime still owns that storage and must keep it
+alive across valid callbacks.
 
 The Microsoft D3D12 conformance corpus remains blocked: current
 binding/indirect/query fixtures require a newer device interface; a

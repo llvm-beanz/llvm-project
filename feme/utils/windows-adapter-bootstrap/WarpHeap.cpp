@@ -979,6 +979,20 @@ void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
   ReleaseSRWLockExclusive(&Owner->CpuPageableLock);
 }
 
+bool availableHeapStorage(WarpDeviceState &Owner, const void *Heap,
+                          const void *Resource) {
+  if (Heap == Resource)
+    return false;
+  PageableAccess Access(&Owner);
+  if (Access.contains(Heap, D3D12DDI_HT_HEAP) ||
+      Access.contains(Resource, D3D12DDI_HT_HEAP))
+    return false;
+  AcquireSRWLockShared(&Owner.ResourceLock);
+  bool Available = !findResource(Owner, Heap) && !findResource(Owner, Resource);
+  ReleaseSRWLockShared(&Owner.ResourceLock);
+  return Available;
+}
+
 HRESULT APIENTRY createHeapAndResource(
     D3D12DDI_HDEVICE Device, const D3D12DDIARG_CREATEHEAP_0001 *HeapArgs,
     D3D12DDI_HHEAP Heap, D3D12DDI_HRTRESOURCE RTResource,
@@ -1005,6 +1019,9 @@ HRESULT APIENTRY createHeapAndResource(
       return Result;
   }
   if (!HeapArgs) {
+    PageableAccess Access(Owner);
+    if (Access.contains(Resource.pDrvPrivate, D3D12DDI_HT_HEAP))
+      return E_INVALIDARG;
     AcquireSRWLockExclusive(&Owner->ResourceLock);
     ResourceState *Backing = nullptr;
     UINT64 Offset = 0;
@@ -1030,17 +1047,8 @@ HRESULT APIENTRY createHeapAndResource(
     ReleaseSRWLockExclusive(&Owner->ResourceLock);
     return Result;
   }
-  {
-    PageableAccess Access(Owner);
-    if (Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
-      return E_INVALIDARG;
-    AcquireSRWLockShared(&Owner->ResourceLock);
-    bool ResourceExists =
-        Resource.pDrvPrivate && findResource(*Owner, Resource.pDrvPrivate);
-    ReleaseSRWLockShared(&Owner->ResourceLock);
-    if (ResourceExists)
-      return E_INVALIDARG;
-  }
+  if (!availableHeapStorage(*Owner, Heap.pDrvPrivate, Resource.pDrvPrivate))
+    return E_INVALIDARG;
   if (!Owner->RTDevice || !Owner->KTCallbacks ||
       !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb ||
       !Owner->UMCallbacks || !Owner->UMCallbacks->pfnAllocateCb ||
@@ -1120,7 +1128,7 @@ HRESULT APIENTRY openHeapAndResource(
     D3D12DDI_HRESOURCE Resource) {
   auto *Owner = deviceState(Device);
   if (!Owner || !Heap.pDrvPrivate || !Resource.pDrvPrivate ||
-      Heap.pDrvPrivate == Resource.pDrvPrivate || !RTResource.handle)
+      !RTResource.handle)
     return E_INVALIDARG;
   HRESULT Result = Owner->QueueRemovalResult.load();
   if (FAILED(Result))
@@ -1135,16 +1143,8 @@ HRESULT APIENTRY openHeapAndResource(
   Result = validateResource(&Desc, Size, &Geometry);
   if (FAILED(Result))
     return Result;
-  {
-    PageableAccess Access(Owner);
-    if (Access.contains(Heap.pDrvPrivate, D3D12DDI_HT_HEAP))
-      return E_INVALIDARG;
-    AcquireSRWLockShared(&Owner->ResourceLock);
-    bool ResourceExists = findResource(*Owner, Resource.pDrvPrivate);
-    ReleaseSRWLockShared(&Owner->ResourceLock);
-    if (ResourceExists)
-      return E_INVALIDARG;
-  }
+  if (!availableHeapStorage(*Owner, Heap.pDrvPrivate, Resource.pDrvPrivate))
+    return E_INVALIDARG;
   if (!Owner->RTDevice || !Owner->KTCallbacks ||
       !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb ||
       !Owner->UMCallbacks || !Owner->UMCallbacks->pfnDeallocateCb)
