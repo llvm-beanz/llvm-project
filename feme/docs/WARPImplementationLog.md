@@ -708,15 +708,38 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Static sampler filter-mode acceptance decision (2026-12-02)
+
+The user accepted option 2: for the application-local UMD using unmodified
+D3D12, static-sampler filter-mode mismatches are outside W2's clean-refusal
+guarantee. This applies to regular shaders with comparison static filters and
+comparison shaders with regular static filters, for Root Signature 1.0/1.1.
+It supersedes the unresolved acceptance decision in the historical
+runtime-policy investigation below.
+
+Correct execution of supported matching configurations remains required.
+Other root-validation and clean-refusal requirements are unchanged. Retain
+the eight isolated mismatch diagnostics and their measured outcomes: stock
+WARP admits the PSOs, while FeMe rejection produces device removal. Device
+removal is not clean rejection; the diagnostics do not establish supported
+mismatched execution or reference parity, and these PSOs are not dispatched.
+No implementation or diagnostic expectation changes accompany this decision.
+
+The mismatch clean-refusal gate is removed from W2 acceptance, not counted as
+an implementation success. W2 remains in progress: other binding,
+descriptor/counter/atomic, resource/sharing/residency and synchronization
+acceptance gates still need completion.
+
 #### Profile v177 regression validation
 
 The final owned/reference selection passes 73/73 public tests: shared
 buffers/heaps/textures, dimensional image clears, raw clears/vector loads,
 compute-root validation and the eight isolated static-sampler diagnostics.
-Those diagnostics still establish a rejection-policy blocker, not clean
-refusal. Generated profile v177 parses, registers all 46 texture-sharing/
-image-clear gate names, and retains the in-progress profile and null product
-feature level.
+At the time of this run, those diagnostics established the rejection-policy
+blocker addressed by the subsequent acceptance decision above; they do not
+establish clean refusal. Generated profile v177 parses, registers all 46
+texture-sharing/image-clear gate names, and retains the in-progress profile
+and null product feature level.
 
 The full cached, assertions-enabled, PCH-disabled `check-feme` passes 4,472
 tests, with 15 skipped and 10 unsupported, using one worker and a 900-second
@@ -801,11 +824,11 @@ not arbitrary invalid-argument failure. No runtime source was copied or
 changed, no failure was disguised as out-of-memory, and no system binary was
 replaced.
 
-This is a blocked W2(a) acceptance requirement, not a new working feature or
-positive mismatched-sampler execution evidence. Clean filter-mode rejection
-cannot be claimed from either measured callback. A compatible runtime
-validation path or an explicit acceptance-policy decision is still needed;
-the remaining W2(b), W2(c), and W2(d) gates are unchanged. The generated
+This was a blocked W2(a) acceptance requirement before the accepted option 2
+decision above, not a new working feature or positive mismatched-sampler
+execution evidence. Clean filter-mode rejection cannot be claimed from either
+measured callback. The accepted decision excludes this case from W2's
+clean-refusal guarantee; the remaining W2 gates are unchanged. The generated
 inventory names these diagnostics separately from clean root-validation
 coverage. All ten selected public controls passed on the native ARM64 Windows
 VM with SDK 10.0.26100.0, including the final formatted probe. The generated

@@ -1359,7 +1359,13 @@ descriptors; the owned compiler disables inferred single-CBV promotion.
   the lookup.
 - Descriptor tables map each declared range to a contiguous physical FeMe heap
   range, preserving register, space, count, and append/explicit offsets.
-- Static samplers become immutable pipeline metadata.
+- Static samplers become immutable pipeline metadata. The accepted W2 policy
+  decision (2026-12-02, option 2) excludes static-sampler filter-mode mismatches
+  from the clean-refusal guarantee on the application-local UMD using
+  unmodified D3D12. Supported matching configurations must still execute
+  correctly. Retain mismatch diagnostics without treating device removal as
+  clean rejection or claiming mismatched execution support or reference parity;
+  other validation guarantees remain unchanged.
 - Shader-visible CBV/SRV/UAV and sampler heaps remain distinct.
   Materialization reuses the existing buffer, image, and sampler descriptor
   ABIs, preserving D3D's logical heap indices across those physical heaps.
