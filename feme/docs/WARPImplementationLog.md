@@ -730,6 +730,24 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Structured UAV clears and counter preservation
+
+Profile v179 admits structured UINT UAV clears. Like raw clears, they repeat
+only the first input DWORD, without modifying an associated counter. The
+descriptor's FirstElement and NumElements still use the structure stride, but
+clear rectangle X coordinates are DWORD-relative inside that byte range.
+A stock-WARP control caught the initially structure-relative rectangle oracle;
+the existing checked DWORD execution path supplies the required behavior.
+
+Forty owned/reference controls cover direct/compute queues and
+4/12/16/32/2048-byte strides, both ordinary and held execution. A counter placed
+after the data in the same allocation retains its distinct seed; complete
+surrounding allocation and readback guards are checked. All controls replay,
+release CPU descriptors before submission and verify predication. Held controls
+check unchanged readback before opening the queue gate; FeMe additionally
+releases the list and allocator while held to test owned snapshot retention.
+The complete clear/raw-vector selection passes 908/908.
+
 #### Typed UAV clears across admitted formats
 
 Profile v178 extends UINT UAV clears to all 26 admitted typed formats and

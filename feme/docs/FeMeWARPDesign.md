@@ -1972,6 +1972,10 @@ adds checked typed-UAV clear packing through a POD export: UINT clears preserve
 low channel bits without conversion; FLOAT clears reuse shared FLOAT/UNORM
 conversion. Native command snapshots retain packed bytes and element width
 for typed buffers and every admitted image dimension.
+Structured UINT clears reuse checked DWORD-range execution: view offsets and
+sizes retain their structure stride, rectangles address DWORDs, and counter
+storage is outside the cleared range. CPU descriptor snapshots and submitted
+commands retain values and rectangles through held execution and replay.
 Shader-info
 PODs additionally export logical compute threadgroup XYZ dimensions directly
 from CompiledStage, without wave-size rounding; non-compute stages report

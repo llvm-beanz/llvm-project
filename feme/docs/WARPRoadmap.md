@@ -385,11 +385,13 @@ remain open.
 UAV clears cover all 26 admitted typed formats for UINT bit-pattern clears
 and all eight admitted FLOAT/UNORM formats for FLOAT conversion clears,
 across typed buffers and 1D/1D-array/2D/2D-array/3D views on direct/compute
-queues. All 868 selected owned/reference clear and raw-vector controls pass,
+queues. All 908 selected owned/reference clear and raw-vector controls pass,
 checking selected mips, bounded W slices, rectangle overlays, predication,
-released CPU descriptors, replay and transfer guards. Structured clears remain
-open.
-The generated v178 inventory
+released CPU descriptors, replay and transfer guards. Structured UINT clears
+repeat the first DWORD, preserve the counter and surrounding allocation bytes,
+and use DWORD-relative rectangles regardless of structure stride. Additional
+held-queue controls verify ordering and owned recording-storage retention.
+The generated v179 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 
@@ -940,7 +942,9 @@ all 26 admitted formats, including typed buffers and all admitted texture
 dimensions. UINT clears copy the low channel bits without numeric conversion;
 FLOAT clears convert the eight admitted FLOAT/UNORM formats. Both routes verify
 selected mips, layers or W slices, predication, CPU descriptor snapshot
-lifetime, replay and guarded readback. Structured clears remain open.
+lifetime, replay and guarded readback. Structured UINT clears repeat the first
+DWORD across each record, use DWORD-relative rectangles and leave counters
+untouched; 4/12/16/32/2048-byte controls cover ordinary and held execution.
 Direct and compute lists
 also clear whole raw UAV views or view-relative DWORD rectangles with the
 first uint DWORD. Both routes verify an aligned nonzero-offset overlay,

@@ -4113,8 +4113,8 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
             FeMeWarpPackUAVClear(View.Format, Format == DXGI_FORMAT_R32_FLOAT,
                                  Values, Value.data(), &ElementSize);
       }
-    } else if (!Slot->Stride && (Slot->Format == DXGI_FORMAT_UNKNOWN ||
-                                 typedBufferUAVSupported(Slot->Format))) {
+    } else if (Slot->Format == DXGI_FORMAT_UNKNOWN ||
+               (!Slot->Stride && typedBufferUAVSupported(Slot->Format))) {
       View.hDrvResource = Slot->Resource;
       BufferOffset = Slot->ByteOffset;
       BufferSize = Slot->ByteSize;

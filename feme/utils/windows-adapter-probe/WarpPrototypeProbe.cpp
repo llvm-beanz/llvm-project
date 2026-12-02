@@ -4357,12 +4357,14 @@ enum class RawClearCheck { Whole, Rectangles, VectorLoads };
 
 HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
                          RawClearCheck Check, D3D12_UAV_DIMENSION Dimension,
-                         const TypedFormatInfo *Type, bool Uint) {
+                         const TypedFormatInfo *Type, bool Uint,
+                         UINT StructuredStride, bool Ordered, bool Reference) {
   const bool Raw = Format == DXGI_FORMAT_R32_TYPELESS;
   const bool BufferView = Raw || Dimension == D3D12_UAV_DIMENSION_BUFFER;
   const UINT ComponentBytes = Type ? Type->ComponentBytes : sizeof(UINT32);
   const UINT Components = Type ? Type->Components : 1;
-  const UINT TexelBytes = ComponentBytes * Components;
+  const UINT TexelBytes =
+      StructuredStride ? StructuredStride : ComponentBytes * Components;
   const bool RawRects = Check == RawClearCheck::Rectangles;
   const bool RawLoads = Check == RawClearCheck::VectorLoads;
   const bool OneD = Dimension == D3D12_UAV_DIMENSION_TEXTURE1D ||
@@ -4371,6 +4373,12 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   const bool Array = Dimension == D3D12_UAV_DIMENSION_TEXTURE1DARRAY ||
                      Dimension == D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
   constexpr UINT Words = 32, OverlayFirst = 8, OverlayWords = 13;
+  const UINT CounterOffset =
+      (Words * TexelBytes + D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT - 1) &
+      ~(D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT - 1);
+  const UINT TargetBytes =
+      StructuredStride ? CounterOffset + 256 : Words * TexelBytes;
+  constexpr UINT CounterValue = 0x572913ab;
   D3D12_RESOURCE_DESC TargetDesc{};
   TargetDesc.Dimension = OneD     ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
                          : Volume ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
@@ -4382,7 +4390,7 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   TargetDesc.Format = Format;
   TargetDesc.SampleDesc.Count = 1;
   TargetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-  constexpr UINT Bytes = 5120;
+  const UINT Bytes = std::max(5120u, 1024 + TargetBytes);
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   ComPtr<ID3D12Resource> Target, Readback, Predicate;
@@ -4394,19 +4402,21 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   if (BufferView) {
     TargetDesc = Buffer;
-    TargetDesc.Width = Words * TexelBytes;
+    TargetDesc.Width = TargetBytes;
     TargetDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
   }
   HRESULT Result = Device->CreateCommittedResource(
       &Heap, D3D12_HEAP_FLAG_NONE, &TargetDesc,
-      D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_PPV_ARGS(&Target));
+      StructuredStride ? D3D12_RESOURCE_STATE_COPY_DEST
+                       : D3D12_RESOURCE_STATE_COPY_SOURCE,
+      nullptr, IID_PPV_ARGS(&Target));
   Heap.Type = D3D12_HEAP_TYPE_READBACK;
   if (SUCCEEDED(Result))
     Result = Device->CreateCommittedResource(
         &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
         nullptr, IID_PPV_ARGS(&Readback));
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-  Buffer.Width = sizeof(UINT64);
+  Buffer.Width = sizeof(UINT64) + (StructuredStride ? TargetBytes : 0);
   if (SUCCEEDED(Result))
     Result = Device->CreateCommittedResource(
         &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_GENERIC_READ,
@@ -4414,7 +4424,8 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   if (FAILED(Result))
     return report("Create UAV clear resources", Result);
 
-  D3D12_RANGE NoRead{}, PredicateWritten{0, sizeof(UINT64)}, Full{0, Bytes};
+  D3D12_RANGE NoRead{}, PredicateWritten{0, static_cast<SIZE_T>(Buffer.Width)},
+      Full{0, Bytes};
   void *Data = nullptr;
   Result = Predicate->Map(0, &NoRead, &Data);
   if (FAILED(Result))
@@ -4424,6 +4435,11 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
     return report("Missing clear predicate memory", E_FAIL);
   }
   std::memset(Data, 0, sizeof(UINT64));
+  if (StructuredStride) {
+    auto *Initial = static_cast<unsigned char *>(Data) + sizeof(UINT64);
+    std::memset(Initial, 0xc7, TargetBytes);
+    std::memcpy(Initial + CounterOffset, &CounterValue, sizeof(CounterValue));
+  }
   Predicate->Unmap(0, &PredicateWritten);
 
   D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
@@ -4447,6 +4463,8 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
     if (BufferView) {
       View.Buffer.FirstElement = I ? OverlayFirst : 0;
       View.Buffer.NumElements = I ? OverlayWords : Words;
+      View.Buffer.StructureByteStride = StructuredStride;
+      View.Buffer.CounterOffsetInBytes = StructuredStride ? CounterOffset : 0;
       View.Buffer.Flags =
           Raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
     } else if (Volume) {
@@ -4466,9 +4484,10 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
       View.Texture2DArray.ArraySize = 2 - I;
     } else
       View.Texture2D.MipSlice = 1;
-    Device->CreateUnorderedAccessView(Target.Get(), nullptr, &View,
+    auto *Counter = StructuredStride ? Target.Get() : nullptr;
+    Device->CreateUnorderedAccessView(Target.Get(), Counter, &View,
                                       {CPUStart.ptr + I * Step});
-    Device->CreateUnorderedAccessView(Target.Get(), nullptr, &View,
+    Device->CreateUnorderedAccessView(Target.Get(), Counter, &View,
                                       {GPUCPUStart.ptr + I * Step});
   }
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
@@ -4477,7 +4496,7 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
-  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12Fence> Fence, Gate;
   Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
   if (SUCCEEDED(Result))
     Result = Device->CreateCommandAllocator(QueueDesc.Type,
@@ -4488,6 +4507,8 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
   if (SUCCEEDED(Result))
     Result =
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result) && Ordered)
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
   if (FAILED(Result))
     return report("Create UAV clear command objects", Result);
 
@@ -4522,10 +4543,14 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
 
   ID3D12DescriptorHeap *Heaps[] = {GPU.Get()};
   List->SetDescriptorHeaps(1, Heaps);
+  if (StructuredStride)
+    List->CopyBufferRegion(Target.Get(), 0, Predicate.Get(), sizeof(UINT64),
+                           TargetBytes);
   D3D12_RESOURCE_BARRIER Barrier{};
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
   Barrier.Transition = {Target.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        StructuredStride ? D3D12_RESOURCE_STATE_COPY_DEST
+                                         : D3D12_RESOURCE_STATE_COPY_SOURCE,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
   List->ResourceBarrier(1, &Barrier);
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -4540,10 +4565,11 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
                                         {0x3e00, 0xb400, 0, 0x3c00}};
     constexpr unsigned char NormalizedValues[][4] = {{0, 64, 255, 128},
                                                      {255, 0, 0, 255}};
-    for (UINT C = 0; C < Components; ++C) {
+    for (UINT C = 0; C < (StructuredStride ? StructuredStride / 4 : Components);
+         ++C) {
       const void *Value;
       if (Uint)
-        Value = &UintValues[Overlay][C];
+        Value = &UintValues[Overlay][StructuredStride ? 0 : C];
       else if (Type && Type->Normalized)
         Value = &NormalizedValues[Overlay][C];
       else if (ComponentBytes == 2)
@@ -4589,19 +4615,29 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         D3D12_RESOURCE_STATE_COPY_SOURCE};
   List->ResourceBarrier(1, &Barrier);
-  std::array<unsigned char, Bytes> Expected;
-  Expected.fill(0xcd);
+  std::vector<unsigned char> Expected(Bytes, 0xcd);
   if (BufferView) {
-    List->CopyBufferRegion(Readback.Get(), 512, Target.Get(), 0,
-                           Words * TexelBytes);
+    List->CopyBufferRegion(Readback.Get(), 512, Target.Get(), 0, TargetBytes);
+    if (StructuredStride) {
+      std::memset(Expected.data() + 512, 0xc7, TargetBytes);
+      std::memcpy(Expected.data() + 512 + CounterOffset, &CounterValue,
+                  sizeof(CounterValue));
+    }
     for (UINT I = 0; I < Words; ++I) {
-      bool InOverlay = I >= OverlayFirst && I < OverlayFirst + OverlayWords;
+      bool InOverlay = !StructuredStride && I >= OverlayFirst &&
+                       I < OverlayFirst + OverlayWords;
       if (InOverlay && (RawRects || !Raw)) {
         UINT X = I - OverlayFirst;
         InOverlay = (X >= 1 && X < 6) || (X >= 9 && X < 11);
       }
       Encode(Expected.data() + 512 + I * TexelBytes, InOverlay);
     }
+    if (StructuredStride)
+      for (const auto &Rect : BufferRects)
+        for (LONG X = Rect.left; X < Rect.right; ++X)
+          std::memcpy(Expected.data() + 512 + OverlayFirst * TexelBytes +
+                          X * sizeof(UINT),
+                      &UintValues[1][0], sizeof(UINT));
     if (RawLoads) {
       UINT32 Loads[8] = {UintValues[1][0], UintValues[1][0]};
       std::memcpy(Expected.data() + 512, Loads, sizeof(Loads));
@@ -4640,30 +4676,89 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
     return report("Close UAV clear list", Result);
   CPU.Reset();
   ID3D12CommandList *Lists[] = {List.Get()};
-  for (UINT Iteration = 1; Iteration <= 2; ++Iteration) {
-    Data = nullptr;
-    Result = Readback->Map(0, &NoRead, &Data);
-    if (FAILED(Result))
-      return report("Map clear readback guards", Result);
-    if (!Data) {
+  bool Held = false;
+  UINT PendingCompletion = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= 2; ++Iteration) {
+      Data = nullptr;
+      Result = Readback->Map(0, &NoRead, &Data);
+      if (FAILED(Result))
+        return report("Map clear readback guards", Result);
+      if (!Data) {
+        Readback->Unmap(0, &NoRead);
+        return report("Missing clear readback memory", E_FAIL);
+      }
+      std::memset(Data, 0xcd, Bytes);
+      Readback->Unmap(0, &Full);
+      if (Ordered && Iteration == 2) {
+        Result = report("Hold UAV clear queue", Queue->Wait(Gate.Get(), 1));
+        if (FAILED(Result))
+          return Result;
+        Held = true;
+      }
+      Queue->ExecuteCommandLists(1, Lists);
+      Result = report("Signal UAV clear completion",
+                      Queue->Signal(Fence.Get(), Iteration));
+      if (FAILED(Result))
+        return Result;
+      PendingCompletion = Iteration;
+      if (Held) {
+        Result = Readback->Map(0, &Full, &Data);
+        if (FAILED(Result))
+          return report("Map held UAV clear guards", Result);
+        bool Untouched = Data != nullptr;
+        if (Data)
+          for (UINT I = 0; I < Bytes; ++I)
+            Untouched &= static_cast<const unsigned char *>(Data)[I] == 0xcd;
+        Readback->Unmap(0, &NoRead);
+        if (!Untouched || Fence->GetCompletedValue() != Iteration - 1)
+          return report("UAV clear executed before its gate", E_FAIL);
+        if (!Reference) {
+          List.Reset();
+          Allocator.Reset();
+        }
+        Result = report("Release UAV clear gate", Gate->Signal(1));
+        if (FAILED(Result))
+          return Result;
+        Held = false;
+      }
+      Result = waitFence(Fence.Get(), Iteration);
+      if (FAILED(Result))
+        return Result;
+      PendingCompletion = 0;
+      Data = nullptr;
+      Result = Readback->Map(0, &Full, &Data);
+      if (FAILED(Result))
+        return report("Map UAV clear result", Result);
+      bool Exact = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
+      if (Data && !Exact) {
+        const auto *Actual = static_cast<const unsigned char *>(Data);
+        for (UINT I = 0; I < Bytes; ++I)
+          if (Actual[I] != Expected[I]) {
+            std::fprintf(stderr,
+                         "UAV clear byte %u: expected 0x%02x, actual 0x%02x\n",
+                         I, Expected[I], Actual[I]);
+            break;
+          }
+      }
       Readback->Unmap(0, &NoRead);
-      return report("Missing clear readback memory", E_FAIL);
+      if (!Exact)
+        return report("UAV clear view or guard mismatch", E_FAIL);
     }
-    std::memset(Data, 0xcd, Bytes);
-    Readback->Unmap(0, &Full);
-    Queue->ExecuteCommandLists(1, Lists);
-    Result = waitQueue(Queue.Get(), Fence.Get(), Iteration);
-    if (FAILED(Result))
-      return Result;
-    Data = nullptr;
-    Result = Readback->Map(0, &Full, &Data);
-    if (FAILED(Result))
-      return report("Map UAV clear result", Result);
-    bool Exact = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
-    Readback->Unmap(0, &NoRead);
-    if (!Exact)
-      return report("UAV clear view or guard mismatch", E_FAIL);
+    return S_OK;
+  }();
+  if (Held) {
+    HRESULT Cleanup = report("Release failed UAV clear gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
   }
+  if (PendingCompletion) {
+    HRESULT Cleanup = waitFence(Fence.Get(), PendingCompletion);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
   return report("UAV clear exact view and guards",
                 Device->GetDeviceRemovedReason());
 }
@@ -10762,6 +10857,23 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[5], L"2d-array") == 0 ||
        std::wcscmp(Argv[5], L"3d") == 0 ||
        std::wcscmp(Argv[5], L"buffer") == 0);
+  bool StructuredUAVClear =
+      Argc == 4 &&
+      (std::wcscmp(Argv[1], L"--structured-uav-clear") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-structured-uav-clear") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-structured-uav-clear") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-structured-uav-clear") ==
+           0) &&
+      (std::wcscmp(Argv[2], L"direct") == 0 ||
+       std::wcscmp(Argv[2], L"compute") == 0) &&
+      (std::wcscmp(Argv[3], L"4") == 0 || std::wcscmp(Argv[3], L"12") == 0 ||
+       std::wcscmp(Argv[3], L"16") == 0 || std::wcscmp(Argv[3], L"32") == 0 ||
+       std::wcscmp(Argv[3], L"2048") == 0);
+  UINT ClearStride = StructuredUAVClear
+                         ? static_cast<UINT>(std::wcstoul(Argv[3], nullptr, 10))
+                         : 0;
+  bool OrderedUAVClear =
+      StructuredUAVClear && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceUAVClear = (Argc == 4 || Argc == 5) &&
                            std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
   bool UAVClear =
@@ -10780,8 +10892,10 @@ int wmain(int Argc, wchar_t **Argv) {
                       std::wcscmp(Argv[4], L"1d-array") == 0 ||
                       std::wcscmp(Argv[4], L"2d") == 0 ||
                       std::wcscmp(Argv[4], L"3d") == 0)));
-  UAVClear |= TypedUAVClear;
-  ReferenceUAVClear |= ReferenceTypedUAVClear && TypedUAVClear;
+  UAVClear |= TypedUAVClear || StructuredUAVClear;
+  ReferenceUAVClear |=
+      (ReferenceTypedUAVClear && TypedUAVClear) ||
+      (StructuredUAVClear && std::wcsstr(Argv[1], L"reference") != nullptr);
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
                    ReferenceResidency || ReferencePlanar ||
@@ -10851,6 +10965,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "[1d,1d-array,2d,3d]|"
         "--[reference-]typed-uav-clear {direct,compute} {float,uint} "
         "format {buffer,1d,1d-array,2d,2d-array,3d}|"
+        "--[reference-][ordered-]structured-uav-clear "
+        "{direct,compute} {4,12,16,32,2048}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
         "direct|compute|"
         "--[reference-][ordered-]same-type-cross-queue-timestamp-queries "
@@ -11097,12 +11213,15 @@ int wmain(int Argc, wchar_t **Argv) {
                                          : RawClearCheck::Whole;
     bool Raw =
         Check != RawClearCheck::Whole || std::wcscmp(Argv[3], L"raw") == 0;
-    DXGI_FORMAT Format = TypedUAVClear ? ClearType->Format
-                         : Raw         ? DXGI_FORMAT_R32_TYPELESS
+    DXGI_FORMAT Format = StructuredUAVClear ? DXGI_FORMAT_UNKNOWN
+                         : TypedUAVClear    ? ClearType->Format
+                         : Raw              ? DXGI_FORMAT_R32_TYPELESS
                          : std::wcscmp(Argv[3], L"uint") == 0
                              ? DXGI_FORMAT_R32_UINT
                              : DXGI_FORMAT_R32_FLOAT;
     D3D12_UAV_DIMENSION Dimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+    if (StructuredUAVClear)
+      Dimension = D3D12_UAV_DIMENSION_BUFFER;
     if (Argc == 5 || TypedUAVClear) {
       const auto *Name = Argv[TypedUAVClear ? 5 : 4];
       if (std::wcscmp(Name, L"1d") == 0)
@@ -11119,7 +11238,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseUAVClear(
         Device.Get(), std::wcscmp(Argv[2], L"compute") == 0, Format, Check,
         Dimension, TypedUAVClear ? ClearType : nullptr,
-        std::wcscmp(Argv[3], L"float") != 0);
+        std::wcscmp(Argv[3], L"float") != 0, ClearStride, OrderedUAVClear,
+        Reference);
   }
   if (SUCCEEDED(Result) && TimestampQueries)
     Result = exerciseTimestampQueries(
