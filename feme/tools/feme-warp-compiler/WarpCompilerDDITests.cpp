@@ -1541,24 +1541,45 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           Owner.LivePipelines == 1;
   Storage RejectedStorage(PipelineSize);
   D3D12DDI_HPIPELINESTATE Rejected{RejectedStorage.data()};
-  auto RejectShader = [&](const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 &Args) {
+  auto RejectPipeline =
+      [&](const D3D12DDIARG_CREATE_PIPELINE_STATE_0033 &Args) {
+        LastError = S_OK;
+        std::memset(RejectedStorage.data(), 0x5a, PipelineSize);
+        bool Valid = !Core.pfnCalcPrivatePipelineStateSize(Device, &Args) &&
+                     LastError == E_INVALIDARG;
+        Valid &= Core.pfnCreatePipelineState(Device, &Args, Rejected, {}) ==
+                 E_INVALIDARG;
+        for (SIZE_T I = 0; I < PipelineSize; ++I)
+          Valid &=
+              static_cast<unsigned char *>(RejectedStorage.data())[I] == 0x5a;
+        return Valid && Owner.LivePipelines == 1;
+      };
+  if (!Compute) {
+    auto InvalidArgs = PipelineArgs;
+    InvalidArgs.hRasterizerState = {reinterpret_cast<void *>(1)};
+    Good &= RejectPipeline(InvalidArgs);
+    InvalidArgs = PipelineArgs;
+    InvalidArgs.hDepthStencilState = {BlendHandle.pDrvPrivate};
+    Good &= RejectPipeline(InvalidArgs);
+    Storage ForeignStorage(Core.pfnCalcPrivateBlendStateSize(Device, &Blend));
+    D3D12DDI_HBLENDSTATE ForeignBlend{ForeignStorage.data()};
     LastError = S_OK;
-    std::memset(RejectedStorage.data(), 0x5a, PipelineSize);
-    bool Valid = !Core.pfnCalcPrivatePipelineStateSize(Device, &Args) &&
-                 LastError == E_INVALIDARG;
-    Valid &= Core.pfnCreatePipelineState(Device, &Args, Rejected, {}) ==
-             E_INVALIDARG;
-    for (SIZE_T I = 0; I < PipelineSize; ++I)
-      Valid &= static_cast<unsigned char *>(RejectedStorage.data())[I] == 0x5a;
-    return Valid && Owner.LivePipelines == 1;
-  };
+    Core.pfnCreateBlendState(OtherDevice, &Blend, ForeignBlend);
+    Good &= LastError == S_OK && Other.LiveImmutableStates == 1;
+    InvalidArgs = PipelineArgs;
+    InvalidArgs.hBlendState = ForeignBlend;
+    Good &= RejectPipeline(InvalidArgs);
+    Core.pfnDestroyBlendState(OtherDevice, ForeignBlend);
+    Good &= !Other.LiveImmutableStates && RejectPipeline(InvalidArgs);
+    LastError = S_OK;
+  }
   Storage ForeignShaderStorage(Size);
   D3D12DDI_HSHADER ForeignShader{ForeignShaderStorage.data()};
   Create(OtherDevice, &NullShaderArgs, ForeignShader);
   Good &= LastError == S_OK && Other.LiveNullShaders == 1;
   auto InvalidArgs = PipelineArgs;
   InvalidArgs.hPixelShader = ForeignShader;
-  Good &= RejectShader(InvalidArgs);
+  Good &= RejectPipeline(InvalidArgs);
   LastError = S_OK;
   Core.pfnDestroyShader(OtherDevice, ForeignShader);
   Good &= LastError == S_OK && !Other.LiveNullShaders;
@@ -1573,14 +1594,14 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= LastError == S_OK && !Owner.LiveNullShaders;
   D3D12DDI_HSHADER InvalidShader{reinterpret_cast<void *>(1)};
   InvalidArgs.hPixelShader = InvalidShader;
-  Good &= RejectShader(InvalidArgs);
+  Good &= RejectPipeline(InvalidArgs);
   LastError = S_OK;
   Core.pfnDestroyShader(Device, InvalidShader);
   Good &= LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 1;
   LastError = S_OK;
   Core.pfnDestroyShader(Device, Shader);
   Good &= LastError == S_OK && !Owner.LiveCompiledShaders &&
-          RejectShader(PipelineArgs);
+          RejectPipeline(PipelineArgs);
   LastError = S_OK;
   Core.pfnDestroyShader(Device, Shader);
   Good &= LastError == E_INVALIDARG && !Owner.LiveCompiledShaders;

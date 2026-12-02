@@ -100,6 +100,8 @@ int main() {
   Valid &= Core.pfnCreateRootSignature(Device, &RootArgs, Root) == S_OK &&
            State.LiveRootSignatures == 1;
   feme::probe::WarpDeviceState OtherState;
+  OtherState.UMCallbacks = &Callbacks;
+  OtherState.RTDevice = &OtherState;
   D3D12DDI_HDEVICE OtherDevice{};
   OtherDevice.pDrvPrivate = &OtherState;
   Core.pfnDestroyRootSignature(OtherDevice, Root);
@@ -155,13 +157,23 @@ int main() {
       return false;
     Create(Device, &Args, Handle);
     bool Good = State.LiveImmutableStates == 1;
+    UINT Before = ErrorCalls;
+    Create(OtherDevice, &Args, Handle);
+    Good &= State.LiveImmutableStates == 1 && !OtherState.LiveImmutableStates &&
+            ErrorCalls == Before + 1 && LastError == E_INVALIDARG;
     Destroy(OtherDevice, Handle);
-    Good &= State.LiveImmutableStates == 1;
+    Good &= State.LiveImmutableStates == 1 && ErrorCalls == Before + 2;
     Destroy(Device, Handle);
     Good &= State.LiveImmutableStates == 0;
+    Destroy(Device, Handle);
+    Handle.pDrvPrivate = reinterpret_cast<void *>(1);
+    Destroy(Device, Handle);
+    Good &= State.LiveImmutableStates == 0 && ErrorCalls == Before + 4 &&
+            LastError == E_INVALIDARG;
+    Handle.pDrvPrivate = Storage;
     std::memset(Storage, 0x5a, sizeof(Storage));
     Args.LibraryReference.hLibrary.pDrvPrivate = Private;
-    UINT Before = ErrorCalls;
+    Before = ErrorCalls;
     Good &= Size(Device, &Args) == 0 && ErrorCalls == Before + 1 &&
             LastError == E_NOTIMPL;
     Create(Device, &Args, Handle);

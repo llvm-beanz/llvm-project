@@ -516,9 +516,36 @@ HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
 }
 #endif
 
-template <typename Descriptor, typename Handle> struct ImmutableState {
+enum class ImmutableStateKind { Blend, Depth, Raster };
+
+struct ImmutableStateEntry {
+  ImmutableStateEntry *Next;
+  const void *Private;
   feme::probe::WarpDeviceState *Owner;
+  ImmutableStateKind Type;
+};
+
+SRWLOCK ImmutableStateLock = SRWLOCK_INIT;
+ImmutableStateEntry *ImmutableStates = nullptr;
+
+ImmutableStateEntry **findImmutableState(const void *Handle) {
+  auto **Entry = &ImmutableStates;
+  while (*Entry && (*Entry)->Private != Handle)
+    Entry = &(*Entry)->Next;
+  return Entry;
+}
+
+template <typename Descriptor, typename Handle, ImmutableStateKind Kind>
+struct ImmutableState : ImmutableStateEntry {
   Descriptor Desc;
+
+  static const ImmutableState *find(const feme::probe::WarpDeviceState *Owner,
+                                    Handle Object) {
+    auto *Entry = *findImmutableState(Object.pDrvPrivate);
+    if (!Entry || Entry->Owner != Owner || Entry->Type != Kind)
+      return nullptr;
+    return static_cast<const ImmutableState *>(Entry);
+  }
 
   static HRESULT validate(const Descriptor *Args) {
     if (!Args)
@@ -549,29 +576,45 @@ template <typename Descriptor, typename Handle> struct ImmutableState {
       reportError(Device, Result);
       return;
     }
-    new (Object.pDrvPrivate) ImmutableState{Owner, *Args};
+    AcquireSRWLockExclusive(&ImmutableStateLock);
+    if (*findImmutableState(Object.pDrvPrivate)) {
+      ReleaseSRWLockExclusive(&ImmutableStateLock);
+      reportError(Device, E_INVALIDARG);
+      return;
+    }
+    ImmutableStates = new (Object.pDrvPrivate) ImmutableState{
+        {ImmutableStates, Object.pDrvPrivate, Owner, Kind}, *Args};
     ++Owner->LiveImmutableStates;
+    ReleaseSRWLockExclusive(&ImmutableStateLock);
   }
 
   static void APIENTRY destroy(D3D12DDI_HDEVICE Device, Handle Object) {
     auto *Owner =
         static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-    auto *State = static_cast<ImmutableState *>(Object.pDrvPrivate);
-    if (!Owner || !State || State->Owner != Owner) {
+    AcquireSRWLockExclusive(&ImmutableStateLock);
+    auto **Entry = findImmutableState(Object.pDrvPrivate);
+    auto *State = *Entry;
+    if (!Owner || !State || State->Owner != Owner || State->Type != Kind) {
+      ReleaseSRWLockExclusive(&ImmutableStateLock);
       reportError(Device, E_INVALIDARG);
       return;
     }
-    State->~ImmutableState();
+    *Entry = State->Next;
+    static_cast<ImmutableState *>(State)->~ImmutableState();
     --Owner->LiveImmutableStates;
+    ReleaseSRWLockExclusive(&ImmutableStateLock);
   }
 };
 
 using BlendState =
-    ImmutableState<D3D12DDI_BLEND_DESC_0010, D3D12DDI_HBLENDSTATE>;
-using DepthState = ImmutableState<D3D12DDI_DEPTH_STENCIL_DESC_0025,
-                                  D3D12DDI_HDEPTHSTENCILSTATE>;
+    ImmutableState<D3D12DDI_BLEND_DESC_0010, D3D12DDI_HBLENDSTATE,
+                   ImmutableStateKind::Blend>;
+using DepthState =
+    ImmutableState<D3D12DDI_DEPTH_STENCIL_DESC_0025,
+                   D3D12DDI_HDEPTHSTENCILSTATE, ImmutableStateKind::Depth>;
 using RasterState =
-    ImmutableState<D3D12DDI_RASTERIZER_DESC_0010, D3D12DDI_HRASTERIZERSTATE>;
+    ImmutableState<D3D12DDI_RASTERIZER_DESC_0010, D3D12DDI_HRASTERIZERSTATE,
+                   ImmutableStateKind::Raster>;
 
 HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
   if (!Args || !Args->pRootSignature_1_1 || Args->NodeMask != 1)
@@ -1839,12 +1882,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   }
   if (OtherGraphics)
     return E_NOTIMPL;
-  auto *Raster = static_cast<RasterState *>(Args->hRasterizerState.pDrvPrivate);
-  auto *Depth = static_cast<DepthState *>(Args->hDepthStencilState.pDrvPrivate);
-  auto *Blend = static_cast<BlendState *>(Args->hBlendState.pDrvPrivate);
+  RegistryReadAccess ImmutableAccess(ImmutableStateLock);
+  auto *Raster = RasterState::find(&Owner, Args->hRasterizerState);
+  auto *Depth = DepthState::find(&Owner, Args->hDepthStencilState);
+  auto *Blend = BlendState::find(&Owner, Args->hBlendState);
   if (!Vertex || !Vertex->Compiled || Vertex->Info.Stage != 0 || !Raster ||
-      Raster->Owner != &Owner || !Depth || Depth->Owner != &Owner || !Blend ||
-      Blend->Owner != &Owner)
+      !Depth || !Blend)
     return E_INVALIDARG;
   if (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
       Depth->Desc.DepthBoundsTestEnable || Blend->Desc.AlphaToCoverageEnable ||
