@@ -669,20 +669,29 @@ void lowerAccesses(const HandleInfo &Info, const ResourceCallEnv &Env,
           Builder.CreateAdd(Builder.CreateMul(ElemIdx, StrideConst), SubOffset);
     }
 
+    Value *StoredValue =
+        IsStore ? Access->getArgOperand(Access->arg_size() - 1) : nullptr;
+    Type *ElemTy = StoredValue
+                       ? StoredValue->getType()
+                       : cast<StructType>(Access->getType())->getElementType(0);
+    auto *Vector = dyn_cast<FixedVectorType>(ElemTy);
+    // Unstructured raw UAVs check view bounds independently per DWORD.
+    bool PerWord =
+        Info.Kind == Family::Raw && !Info.Stride && Vector &&
+        cast<dxil::RawBufferExtType>(Info.Handle->getType())->isWriteable() &&
+        Vector->getElementType()->getPrimitiveSizeInBits() == 32;
+    auto PartOffset = [&](unsigned I) {
+      return I ? Builder.CreateAdd(Offset, Builder.getInt64(I * 4)) : Offset;
+    };
     if (IsStore) {
-      Value *StoredValue = Access->getArgOperand(Access->arg_size() - 1);
-      auto *Vector = dyn_cast<FixedVectorType>(StoredValue->getType());
       if (Info.Kind == Family::Typed)
         createTypedStore(Builder, Env, DescriptorIndex, Offset, StoredValue,
                          Mask);
-      else if (!Info.Stride && Vector &&
-               Vector->getElementType()->getPrimitiveSizeInBits() == 32) {
-        // Raw UAV writes check descriptor bounds independently per DWORD.
+      else if (PerWord) {
         for (unsigned I = 0; I < Vector->getNumElements(); ++I) {
-          Value *PartOffset =
-              I ? Builder.CreateAdd(Offset, Builder.getInt64(I * 4)) : Offset;
+          Value *Address = PartOffset(I);
           Value *Part = Builder.CreateExtractElement(StoredValue, I);
-          createRawStore(Builder, Env, DescriptorIndex, PartOffset, Part, Mask);
+          createRawStore(Builder, Env, DescriptorIndex, Address, Part, Mask);
         }
       } else
         createRawStore(Builder, Env, DescriptorIndex, Offset, StoredValue,
@@ -691,7 +700,19 @@ void lowerAccesses(const HandleInfo &Info, const ResourceCallEnv &Env,
       continue;
     }
 
-    Type *ElemTy = cast<StructType>(Access->getType())->getElementType(0);
+    if (PerWord) {
+      Value *Loaded = PoisonValue::get(Vector);
+      for (unsigned I = 0; I < Vector->getNumElements(); ++I) {
+        Value *Part =
+            createRawLoad(Builder, Env, DescriptorIndex, PartOffset(I), Mask,
+                          Vector->getElementType());
+        Loaded = Builder.CreateInsertElement(Loaded, Part, I);
+      }
+      replaceLoadResultUses(*Access, Loaded);
+      Access->eraseFromParent();
+      continue;
+    }
+
     Type *LoadTy = ElemTy;
     if (Info.Kind == Family::Typed) {
       auto *VecTy = dyn_cast<FixedVectorType>(ElemTy);

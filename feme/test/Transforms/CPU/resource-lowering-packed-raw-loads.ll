@@ -6,7 +6,11 @@ target triple = "dxil-pc-shadermodel6.6-compute"
 
 ; CHECK-LABEL: define void @packed_loads(
 ; CHECK: [[RAW:%.*]] = zext i32 %offset to i64
-; CHECK: call <2 x i32> @feme.cpu.resource.load.raw.v2i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[RAW]], i1 true)
+; CHECK: [[X:%.*]] = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[RAW]], i1 true)
+; CHECK: [[FIRST:%.*]] = insertelement <2 x i32> poison, i32 [[X]], i64 0
+; CHECK: [[NEXT:%.*]] = add i64 [[RAW]], 4
+; CHECK: [[Y:%.*]] = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 0, i64 [[NEXT]], i1 true)
+; CHECK: insertelement <2 x i32> [[FIRST]], i32 [[Y]], i64 1
 ; CHECK: [[I:%.*]] = zext i32 %index to i64
 ; CHECK: [[M:%.*]] = mul i64 [[I]], 20
 ; CHECK: [[A:%.*]] = add i64 [[M]], 4
