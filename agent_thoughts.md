@@ -146120,3 +146120,110 @@ device-loss policy. Capability/conformance advertisements are unchanged.
 Unrelated worktree files and adjacent CTS modifications are preserved;
 nothing was pushed. This is not a full CTS rerun or a claim that all
 reported failures are fixed.
+
+# CTS memory-guarded optional resource exits
+
+Continued the requested report investigation from 205 Pass / 22 Fail and
+the same five timeout exclusions. Re-read the original report, current
+accounting and FeMe instructions; preserved the unrelated untracked files.
+Classified the remaining compiler diagnostics and traced the retained
+stable-colorgrid-modulo-true-conditional-divided-1 capture directly.
+
+Its failing leaf loop at bb130 has a private-memory guard in bb155 that
+can bypass both the resource exit check in bb166 and the checked work in
+bb172, rejoining at the increment. After relay normalization, the check's
+other arm genuinely leaves the cycle. The existing memory-dependent-control
+guard correctly prevents treating this as the already-supported uniform
+optional gate; ordinary body-diamond lowering also correctly refuses the
+escaping arm. Neither guard was removed or relaxed.
+
+Normalize only the bounded leaf-loop shape. Require a currently uniform
+header exit, an unconditional backedge, exactly two internal conditional
+branches and a currently uniform memory-dependent gate. Its resource check
+must have only that gate as predecessor and contain only masked read-only
+resource calls and speculatable instructions. Require an empty bypass and
+a validated straight-line checked arm, each single-entry and at most eight
+blocks, joining at an ordinary two-predecessor merge. Exit relays are empty
+and bounded to eight blocks; exit PHIs admit only constants or header-PHI
+captures. The cycle admits simple ordinary loads/stores, existing masked
+memory/resource operations and speculatable instructions, not opaque calls,
+atomic/volatile ordinary memory or invocation-mask changes.
+
+Narrow optional reads with the guard before making its edge to the check
+unconditional. Use select to continue bypass lanes without observing the
+unused resource result. Move the body/bypass decision after the exit check
+and reuse existing diamond validation/flattening on that now-closed region.
+Its per-arm predicates are subsequently intersected with the parent loop
+masks. Shared the existing read-only resource-check predicate with the
+preceding short-circuit-exit repair rather than duplicating that proof.
+No child traversal, general live-out restoration or ownership relaxation
+was introduced.
+
+The actual colorgrid draw passed the first prototype, but a mixed-lane
+native fixture caught a real defect in it: after one lane exited at the
+resource check, a later natural header exit overwrote its early-exit reason
+(3 instead of 11). Co-lower the header whenever this normalization applies.
+The native regression then passed all eight width/orientation pipelines.
+Unlike the preceding uniform-resource-chain repair, header masking is
+necessary here because some guarded lanes retire while bypass lanes keep
+iterating. Retained the original mismatch log rather than relying solely
+on the passing actual image.
+
+The new memory-guarded-resource-exit.ll executes widths four/eight and all
+four gate/check orientations over 72 settings per pipeline, checking 20,736
+output/guard values. Private flags vary by lane and iteration; the oracle
+checks captured carries, reasons and indices, checked ordinary-memory
+effects, enclosing masks, zero/exhausted loops and partial waves. A second
+descriptor is deliberately invalid on bypass lanes. Opaque/volatile check
+variants and an opaque call in the continuation merge remain rejected.
+Existing short-circuit-exit and optional-gate regressions also pass.
+
+Direct compiler counterfactuals reject both actual and native inputs when
+normalization is disabled. Disabling only optional-read narrowing compiles,
+then prints optional-read-not-predicated and exits 75. Disabling only header
+masking compiles, then reproduces the reason mismatch. Removed every
+temporary switch and diagnostic. Twenty repeated verified actual
+Linearize/SIMDize and twenty native full-pipeline compilations pass.
+The exhaust-calling-function-twice and never-called parent captures remain
+cleanly rejected, not claimed repaired.
+
+The initial complete serial suite passed 4,510 checks with 29 Unsupported.
+After finalizing the unconditional-backedge and exit-capture restrictions,
+rebuilt and repeated the complete suite: again 4,510 Pass / 29 Unsupported.
+Builds used sccache, assertions and disabled PCH. No Vulkan selection
+overlapped our builds or full unit suites. Every selection confirmed FeMe
+CPU Vulkan Device in the same launch environment.
+
+Final original 227-case results are 206 Pass / 21 Fail. Broader 769-case
+results are 749 Pass / 18 Fail / 2 NotSupported, including all 757
+GraphicsFuzz cases at 739 Pass / 18 Fail. Exact key-set and per-case
+comparisons against the short-circuit-exit baseline find only the colorgrid
+case changing Fail to Pass, with no regressions. All 72 loop controls and
+fifteen focused controls pass. All 1,122 final QPA headers verify vendor
+0x10000 and FeMe identity: 248 original, 787 broader, 72 loop and fifteen
+focused headers. The focused logs retain fresh pre-Linearize shader IR.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are memory-guard-exit-probe/report.txt with shader dumps,
+memory-guard-exit-{original,broader,loop-controls,focused}-final/report.txt,
+memory-guard-exit-counterfactual.log, memory-guard-exit-stability.log,
+memory-guard-exit-check-feme-initial.log,
+memory-guard-exit-check-feme-final.log, memory-guard-exit-final-run.log and
+memory-guard-exit-comparison-verification.log. Session files preserve the
+initial native mismatch, normalized CFG dump and direct compiler probes.
+Code, regression and design contract are committed as d398669888f6.
+Verified results and roadmap updates are committed as 69c80a57a8ed.
+
+Original accounting is 206 Pass, 21 Fail, four known finite-compute runner
+timeouts and one intentional device-loss timeout. Those five exclusions
+were not relaunched or claimed repaired. Seventeen original GraphicsFuzz
+CFG/discard shapes, one genuine multiphase tessellation-control barrier,
+two mandatory-feature/conformance checks and one experimental fence-timeout
+failure remain. Next work includes the retained exhaust/never-called
+parents, checked-child prefix/exit handling, uniform-xor/shared merges,
+erased entry-mask lifetime, general live-outs and branching checked arms,
+invocation-mask changes, actual tessellation phase scheduling and mandatory
+features, external certification and a tested watchdog/device-loss policy.
+Broader capability milestones remain open; advertisements are unchanged.
+Unrelated files and adjacent CTS modifications are preserved. Nothing was
+pushed. This is not a full CTS rerun or a claim that all failures are fixed.
