@@ -4401,12 +4401,16 @@ enum class RootPromiseViewKind {
   FiniteFilteredComparison,
   Array1DSRV,
   Array2DSRV,
+  FiniteArray1DSRV,
+  FiniteArray2DSRV,
   TableAlias,
 };
 
 bool isArraySRVPromise(RootPromiseViewKind Kind) {
   return Kind == RootPromiseViewKind::Array1DSRV ||
-         Kind == RootPromiseViewKind::Array2DSRV;
+         Kind == RootPromiseViewKind::Array2DSRV ||
+         Kind == RootPromiseViewKind::FiniteArray1DSRV ||
+         Kind == RootPromiseViewKind::FiniteArray2DSRV;
 }
 
 bool isFiniteImagePromise(RootPromiseViewKind Kind) {
@@ -4417,7 +4421,9 @@ bool isFiniteImagePromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray2DUAV ||
          Kind == RootPromiseViewKind::FiniteComparison ||
          Kind == RootPromiseViewKind::FiniteAddressSampling ||
-         Kind == RootPromiseViewKind::FiniteFilteredComparison;
+         Kind == RootPromiseViewKind::FiniteFilteredComparison ||
+         Kind == RootPromiseViewKind::FiniteArray1DSRV ||
+         Kind == RootPromiseViewKind::FiniteArray2DSRV;
 }
 
 bool isArrayUAVPromise(RootPromiseViewKind Kind) {
@@ -5336,7 +5342,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       ViewKind == RootPromiseViewKind::FiniteAddressSampling;
   const UINT SampledWidth = AddressSampling || FilteredComparison ? 2 : 1;
   const UINT ComparisonSamplerCount = FilteredComparison ? 4 : 2;
-  const bool Array1DSRV = ViewKind == RootPromiseViewKind::Array1DSRV;
+  const bool Array1DSRV = ViewKind == RootPromiseViewKind::Array1DSRV ||
+                          ViewKind == RootPromiseViewKind::FiniteArray1DSRV;
   const bool ArraySRV = isArraySRVPromise(ViewKind);
   const UINT SampledLayers = ArraySRV ? 3 : 1;
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
@@ -5498,12 +5505,15 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       UAVUploadStart + UAVArrayLayers * UAVMipCount * FootprintAlignment;
   constexpr UINT MaxReadbackBytes =
       UAVReadbackStart + UAVArrayLayers * UAVMipCount * FootprintAlignment;
-  auto SampledLayerOffset = [](UINT Layer) {
-    constexpr UINT ImageOffset = 1536;
+  auto SampledLayerOffset = [&](UINT Layer) {
+    const UINT ImageOffset = FiniteImage && ArraySRV ? 3072 : 1536;
     return ImageOffset + Layer * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
   };
   const UINT UAVSubresources = UAVMipCount * (ArrayUAV ? UAVArrayLayers : 1);
-  const UINT UploadBytes = ArrayUAV ? MaxUploadBytes : ImageUAV3D ? 3584 : 3072;
+  const UINT UploadBytes = FiniteImage && ArraySRV ? 4608
+                           : ArrayUAV              ? MaxUploadBytes
+                           : ImageUAV3D            ? 3584
+                                                   : 3072;
   const UINT ReadbackBytes = ArrayUAV     ? MaxReadbackBytes
                              : ImageUAV3D ? 2048
                              : ImageUAV   ? 1536
@@ -9804,6 +9814,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-address-sampling") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-filtered-comparison") == 0 ||
        std::wcscmp(Argv[3], L"finite-filtered-comparison") == 0 ||
+       std::wcscmp(Argv[3], L"finite-array1d-srv") == 0 ||
+       std::wcscmp(Argv[3], L"finite-array2d-srv") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-array1d-srv") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
@@ -9850,6 +9862,10 @@ int wmain(int Argc, wchar_t **Argv) {
             ? RootPromiseViewKind::Array1DSRV
         : std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0
             ? RootPromiseViewKind::Array2DSRV
+        : std::wcscmp(Argv[3], L"finite-array1d-srv") == 0
+            ? RootPromiseViewKind::FiniteArray1DSRV
+        : std::wcscmp(Argv[3], L"finite-array2d-srv") == 0
+            ? RootPromiseViewKind::FiniteArray2DSRV
         : std::wcscmp(Argv[3], L"table-alias") == 0
             ? RootPromiseViewKind::TableAlias
             : RootPromiseViewKind::Raw;
@@ -11836,9 +11852,14 @@ int wmain(int Argc, wchar_t **Argv) {
                                        : UnboundedPromises ? 3u
                                                            : 2u;
       UINT PromiseExecutions = OrderedRootPromises ? 1u : 3u;
+      const UINT SampledImageCopies = ArraySRVPromises ? 3 : 1;
+      if (FiniteImagePromises && ArraySRVPromises)
+        PromiseCopiesPerExecution += SampledImageCopies - 1;
       UINT PromiseCopiesExpected =
           StaticImagePromises
-              ? (PromiseCopiesPerExecution - 1) * PromiseExecutions + 1
+              ? (PromiseCopiesPerExecution - SampledImageCopies) *
+                        PromiseExecutions +
+                    SampledImageCopies
           : InvalidAccessPromises
               ? (ArrayUAVPromises                       ? 8u
                  : ImageUAVPromises || ArraySRVPromises ? 4u

@@ -730,6 +730,21 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Finite array-SRV data promises
+
+Profile v184 adds sixteen owned/reference finite Root Signature 1.1 controls
+for singleton Texture1DArray/Texture2DArray SRVs selecting physical layers one
+and two. DATA_STATIC and DATA_STATIC_WHILE_SET_AT_EXECUTE retain their separate
+initialization and replay contracts. Original DXIL samples and loads the live
+layer and checks view-relative out-of-bounds loads, beside volatile UAV writes,
+independent resource/sampler heap rebinding, nulls and complete guards.
+
+The upload layout keeps all three sampled source layers disjoint from the UAV
+initialization footprints. Static initialization copies all sampled layers
+before binding; replay/held lifetime and exact native copy counts account for
+the three-layer initialization. All sixteen processes pass. Production driver,
+bridge/ABI, public advertisements and the accepted policy remain unchanged.
+
 #### Public mixed point/linear comparison-sampler promises
 
 Profile v183 adds twenty owned/reference processes for mixed point/linear

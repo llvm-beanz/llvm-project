@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v183 inventory
+The generated v184 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v182 full regression evidence is 4,472 passing `check-feme` tests and
@@ -406,6 +406,9 @@ WARP. Unbounded Root Signature 1.0/1.1 and finite static/static-while-set
 Root Signature 1.1 controls retain heap rebinding, nulls, replay and held
 lifetime. Min/max filters remain outside current public FL11_0 admission;
 their private-bridge implementation is not public execution evidence.
+Finite static/static-while-set tables also execute singleton 1D/2D array SRVs
+selecting different physical layers, with independent SampleLevel/Load/OOB
+oracles and upload storage disjoint from concurrent UAV initialization.
 
 **W2(a) accepted policy decision (2026-12-02, option 2):** static-sampler
 filter-mode mismatches are outside W2's clean-refusal guarantee on the
