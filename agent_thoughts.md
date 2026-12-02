@@ -142644,3 +142644,15 @@ readiness failure. The original completion, execution-count, output
 and guard checks remain intact. All four failed lit tests passed after
 the update. The full rerun logs to
 `build-rel\w2-v163-fixtures-check-feme.log`.
+
+# W2 v163 verification and multisample footprint boundary
+
+The full v163 rerun on the verified FeMe Vulkan ICD passed 4,472 tests,
+with 15 skipped and 10 unsupported. The independent owned WARP footprint
+case still has nine failures on the 4x RGBA8 row. The debugger shows
+`D3D12Core!ValidateGetCopyableFootprints` querying FeMe's quality levels
+for that format and sample count, with no allocation-info callback.
+The packaged public rejection probe now checks the invalid footprint
+alongside the existing no-allocation and live-device checks. Both probe
+harnesses rebuilt and the focused test passed. Do not advertise quality
+levels to make the external footprint test pass without MSAA storage.
