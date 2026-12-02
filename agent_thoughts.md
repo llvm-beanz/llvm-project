@@ -142767,3 +142767,36 @@ the high and low halves into target-independent IR and retest the exact
 native workload before claiming SM5.1 coverage. The separate sliced 3D
 UAV native test has 288 todo mismatches on each route and does not provide
 a passing stock oracle for that case.
+
+# W2 mixed SRV lowering and headless stream-output queries
+
+Inventory v166 expands two-result signed and unsigned 32-bit multiplies
+before CPU widening. The independent mixed-SRV table methods now pass
+5,973 SM5.1 and 5,974 DXIL assertions on each route. The sampler methods
+still pass 99 SM5.1 and 100 DXIL assertions. The standalone image fixture
+now uses a shader base outside the table range for its negative PSO case,
+since a finite range covering an unbounded declaration's base is legal.
+
+Inventory v167 fixes device removal during creation of a stream-output
+statistics heap. The independent native test passes nine assertions on
+each route, with app-local versus system UMD confirmed. The 84 selected
+packaged query controls pass, including 16 cross-queue controls for streams
+0 through 3. They exercise typed intervals with two zero counters per
+record, guarded resolves, replay, and held lifetime. This does not add
+stream-output draws. The native bindless UAV methods separately pass
+5,899 SM5.1 and 5,900 DXIL assertions on both routes; native constant-buffer
+methods pass 35 and 36 assertions, respectively. Multithreaded fence waits
+pass 30 assertions and duplicate-event waits pass 22 on each route. The
+focused compiler/DDI checks passed; the short timeout on the larger image
+fixture was insufficient. Full `check-feme` was restarted with the normal
+timeout and verified FeMe Vulkan ICD selection.
+
+The next native UAV-store control reaches the unsupported float UAV clear
+callback. The dynamic static-sampler method is not a passing stock oracle:
+stock produces per-sampler values rather than the test's broadcast value.
+FeMe rejects its unbounded sampler array over static samplers. The mixed
+compute-table method's first FeMe failure is CBV creation: the fixture
+uses a 256-byte view of a 64-byte buffer. Do not remove the logical buffer
+bounds check to make that fixture pass. W2 stays open for shared texture
+admission, bounded residency policy, retained shader validation, and the
+remaining resource and command matrices.
