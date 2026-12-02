@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #ifdef RUNTIME_ARRAYS
-#ifdef FINITE_IMAGE_BUFFERS
+#if defined(FINITE_IMAGE_BUFFERS) || defined(FINITE_BUFFER_TABLES)
 #define RESOURCE_COUNT 300
 #define SAMPLER_COUNT 2048
 #else
@@ -11,11 +11,11 @@
 #define SAMPLER_COUNT
 #endif
 #ifdef STRUCTURED_BUFFERS
-StructuredBuffer<uint3> inputs[] : register(t3, space7);
-RWStructuredBuffer<uint3> extraInputs[] : register(u3, space7);
+StructuredBuffer<uint3> inputs[RESOURCE_COUNT] : register(t3, space7);
+RWStructuredBuffer<uint3> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #elif defined(TYPED_BUFFERS)
-Buffer<uint> inputs[] : register(t3, space7);
-RWBuffer<uint> extraInputs[] : register(u3, space7);
+Buffer<uint> inputs[RESOURCE_COUNT] : register(t3, space7);
+RWBuffer<uint> extraInputs[RESOURCE_COUNT] : register(u3, space7);
 #else
 ByteAddressBuffer inputs[RESOURCE_COUNT] : register(t3, space7);
 #if defined(IMAGE1D_BUFFERS)

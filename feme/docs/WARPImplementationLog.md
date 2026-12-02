@@ -730,6 +730,22 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Finite typed/structured buffer data promises
+
+Profile v185 adds sixteen owned/reference finite Root Signature 1.1 controls
+for typed R32_UINT and 12-byte structured SRV/UAV arrays, with 300 static
+descriptors alongside CBVs, sampled images and 2048 samplers. Original DXIL
+uses bounded declarations for these finite tables; the existing unbounded
+fixtures retain their unsized declarations.
+
+Both DATA_STATIC and DATA_STATIC_WHILE_SET_AT_EXECUTE controls pass with
+nonzero view origins, all three structured components, independent resource and
+sampler heap rebinding, typed nulls, complete output guards, replay and held
+execution. Static sampled-image initialization is recorded once before
+binding; native heap, residency, dispatch and copy audits include the finite
+buffer variants. The shader reads these buffer views; this is not new UAV
+write/atomic coverage. Production behavior and advertisements are unchanged.
+
 #### Finite array-SRV data promises
 
 Profile v184 adds sixteen owned/reference finite Root Signature 1.1 controls
