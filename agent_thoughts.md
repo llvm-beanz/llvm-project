@@ -145851,3 +145851,96 @@ mask lifetime and general body-value live-out support, invocation-mask/
 discard shapes, genuine multiphase tessellation scheduling, missing
 mandatory features and external certification, and a tested watchdog/
 device-loss policy. The broader roadmap milestones remain open.
+
+# CTS tainted resource gates around masked children
+
+The user's repeated report request now has another verified repair:
+graphicsfuzz.cov-multiple-functions-global-never-change passes. Starting
+from the previous 202 Pass / 25 Fail baseline, rechecked the original report,
+remaining diagnostics and retained captures. The uniform-xor capture still
+fails its outer body precheck at a genuinely shared fallthrough merge;
+no ownership guard was relaxed. The large-array capture also remains
+unsupported. The multiple-functions capture instead exposes eight copies
+of one bounded, reusable parent/child reconvergence gap.
+
+Its parent's exit lowering correctly predicates a resource gate's reads,
+making the branch newly divergent. The post-check walk has already
+recognized a uniform continuation containing a finalized child, but
+flattenTaintedBranchesInRegion constructed a DiamondFlattener without its
+child callbacks. It therefore stopped at the child's boundary instead of
+reconverging around it. The child already has valid entry masks and fully
+predicated private-memory and resource operations; revisiting its interior
+is neither necessary nor safe.
+
+Reuse the existing child-skip and entry-narrowing callbacks in this cleanup,
+but admit only direct leaf children with a unique exit, exactly one
+external entry dominated by the gate, and surviving live/side-effect entry
+PHIs. Physical branches must stay uniform; known uniform mask votes are
+authoritative over their divergent inputs. Child instructions may be
+ordinary masked loads/stores, predicated resource/image calls, uniform
+mask votes or safely speculatable operations. Reject opaque calls,
+unmasked memory and invocation-mask changes. The child interior is skipped,
+its retained entry masks get the selected arm's masks, and the ordinary
+diamond merge preserves both captured child values and distinct bypasses.
+Nested children, erased entry state and the separate late out-of-cycle
+memory-child limitation are not broadened.
+
+The native regression executes four pipelines at widths 4/8 and both
+resource-gate orientations. It checks 138,240 output/guard values over
+960 parent-bound/early-stop/gate-bitmap/child-bound settings, covering
+enclosing masks, partial waves, zero/mixed child trips, private-memory
+updates, resource reads/writes, captures, bypasses and exact store counts.
+Bypass lanes would never terminate if mistakenly admitted into the child.
+The existing cooperative-execution guard bounds this independently:
+disabling only entry narrowing compiles but exits with diagnostic
+child-entry-mask-missing and code 73. Disabling recognition instead
+restores the original captured shader's eight clean rejections and the
+native fixture's gate rejection. Opaque-call and volatile-load variants
+remain rejected. Both temporary switches and probe dumps were removed.
+
+The first fixture attempt exposed the already-documented LIT substitution
+pitfall: percent-take/percent-skip inside a quoted sed expression expanded
+as percent-t/percent-s. Renamed those RUN-visible conditions; all four
+native variants now execute. Raw SIMDize-only verification of the complete
+fragment capture also reports lifetime operands through uniform spill
+pointers. Acceptance uses the actual passing Vulkan fragment pipeline,
+the captured Linearize/verify result and the verified full native compute
+pipeline; no unrelated lifetime implementation or oracle was changed.
+Twenty repetitions each of actual captured Linearize/verify and native
+full-pipeline/verify compilation pass without crashes.
+
+The final cached, assertions-enabled, PCH-disabled production build and
+complete serial check-feme suite pass: 4,508 Pass / 29 Unsupported.
+Final original 227-case results are 203 Pass / 24 Fail. Broader 769-case
+results are 746 Pass / 21 Fail / 2 NotSupported; all 757 GraphicsFuzz cases
+are 736 Pass / 21 Fail. Exact key sets and per-case comparisons against the
+late-pure-child baseline find only multiple-functions changing Fail to
+Pass, with no regressions. All 72 loop controls and twelve focused controls
+pass. Each Vulkan launch verified the FeMe device in its own environment.
+All 1,125 final QPA headers verify FeMe vendor 0x10000 and device identity:
+251 original, 790 broader, 72 loop and twelve focused headers.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are masked-child-probe/report.txt with fresh shader dumps,
+masked-child-{original,broader,loop-controls,focused}-final/report.txt,
+masked-child-comparison-verification.log, masked-child-counterfactual.log,
+masked-child-stability.log and masked-child-check-feme-final.log.
+Session files retain the body/taint probes and native counterfactual inputs.
+No Vulkan runs overlapped builds or the unit suite.
+
+Code, regression and design contract are committed as 67d5b3dac633.
+Verified results and roadmap updates are committed as 4a6890350fda.
+Unrelated worktree files and adjacent CTS changes are preserved; nothing
+was pushed. Original 232 accounting is now 203 Pass, 24 Fail and the same
+five exclusions: four known finite-compute runner timeouts and one
+intentional device-loss timeout. None were relaunched or claimed fixed.
+
+Remaining original failures comprise twenty GraphicsFuzz CFG/discard
+shapes, one genuine multiphase tessellation-control barrier, two mandatory
+feature/conformance checks and one experimental fence-timeout failure.
+Next work is the retained uniform-xor/shared-merge and large-array shapes,
+checked-child prefix/exit handling, erased mask lifetime, general body
+live-outs, invocation-mask changes, true tessellation phase scheduling,
+missing mandatory features/external certification and a tested watchdog/
+device-loss policy. This is not a new full CTS run or a claim that the
+entire supplied report has been repaired.
