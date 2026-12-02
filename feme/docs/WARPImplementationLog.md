@@ -1483,6 +1483,25 @@ residency/removal fixture and all 60 selected packaged cases pass. The native
 held-queue descriptor test confirms an execution-time `E_INVALIDARG`, a
 driver-internal removal reason, and untouched skipped-copy guards.
 
+#### Compact texture storage and legacy small placement
+
+Inventory v164 packs nonplanar texture rows when the runtime supplies no
+explicit pitch. Driver-selected row-major layout and unknown layout use
+the same storage geometry. Explicit row-major pitches, planar storage,
+public transfer footprints and the default 64 KiB alignment are unchanged.
+Eligible nonplanar 2D textures and arrays can request legacy 4 KiB
+placement in a non-RT/DS default heap. The backing buffer must contain
+the full rounded allocation at the effective aligned offset.
+
+The independent native D3D12 suite passes placement (80 assertions,
+including an actual 4,096-byte allocation at 4,096-byte alignment), strict
+sizing (64,804 assertions) and general allocation info (149 assertions)
+on both routes. The final FeMe sizing run reports no allocation-DDI
+rejections. Packaged owned and stock controls copy between two mipmapped
+RGBA8 UINT arrays placed in the same 64 KiB heap, checking every mip and
+layer plus transfer padding and guards. This does not add Tight Alignment,
+MSAA or shared texture import.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

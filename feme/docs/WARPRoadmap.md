@@ -875,10 +875,11 @@ suite runs on inbox WARP and verifies FeMe fence values, timestamps,
 root-signature creation and limits, indirect root constants and
 descriptors, whole-buffer cross-queue copies, and scoped buffer/texture
 region copies and queue handoffs. Both routes pass the timestamp
-resolve-before-rewrite case and the general allocation-info case. The
-stricter small-texture suballocation case still exceeds the reference
-size limits in FeMe's pitched layout; passing the general allocation-info
-case does not establish compact 4 KiB placement. Its general footprint
+resolve-before-rewrite case, general allocation info, strict small-texture
+sizing and legacy 4 KiB suballocation. The packaged small-placement control
+copies between two mipmapped arrays in one 64 KiB heap and checks the
+subresource bytes and transfer padding. This does not enable Tight Alignment.
+The native suite's general footprint
 method still fails the unsupported 4x MSAA row: inbox D3D12 checks the
 advertised quality levels before computing the footprint. Its general
 descriptor-heap method hits the unsupported CPU-only RTV heap. Keep

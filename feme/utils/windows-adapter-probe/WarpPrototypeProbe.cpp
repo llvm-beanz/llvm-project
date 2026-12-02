@@ -2242,7 +2242,8 @@ HRESULT
 exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
                         bool ArrayTexture,
                         DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UINT,
-                        DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN) {
+                        DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN,
+                        bool SmallPlaced = false) {
   constexpr UINT Bytes = 20480, SourceOffset = 512, DestinationOffset = 1024;
   constexpr UINT DestinationPitch = 512;
   bool Compressed = Format != DXGI_FORMAT_R8G8B8A8_UINT;
@@ -2296,6 +2297,7 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
                                              nullptr, IID_PPV_ARGS(&Readback)));
   if (FAILED(Result))
     return Result;
+  ComPtr<ID3D12Heap> Backing;
   ComPtr<ID3D12Resource> Texture, TextureCopy;
   if (TextureStorage) {
     Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -2307,17 +2309,41 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     Desc.MipLevels = MipCount;
     Desc.Format = StorageFormat == DXGI_FORMAT_UNKNOWN ? Format : StorageFormat;
     Desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    Result = report(
-        "Create mipmapped copy texture",
-        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-                                        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                        IID_PPV_ARGS(&Texture)));
-    if (SUCCEEDED(Result))
+    if (SmallPlaced) {
+      Desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
+      auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
+      constexpr UINT64 HeapSize = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+      if (Info.Alignment != Desc.Alignment || !Info.SizeInBytes ||
+          Info.SizeInBytes % Desc.Alignment || Info.SizeInBytes > HeapSize / 2)
+        return report("Invalid small texture allocation footprint", E_FAIL);
+      D3D12_HEAP_DESC BackingDesc{
+          HeapSize, Heap, HeapSize,
+          D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
+      Result = Device->CreateHeap(&BackingDesc, IID_PPV_ARGS(&Backing));
+      if (SUCCEEDED(Result))
+        Result = Device->CreatePlacedResource(Backing.Get(), 0, &Desc,
+                                              D3D12_RESOURCE_STATE_COPY_DEST,
+                                              nullptr, IID_PPV_ARGS(&Texture));
+      if (SUCCEEDED(Result))
+        Result =
+            Device->CreatePlacedResource(Backing.Get(), Info.SizeInBytes, &Desc,
+                                         D3D12_RESOURCE_STATE_COPY_DEST,
+                                         nullptr, IID_PPV_ARGS(&TextureCopy));
+      if (FAILED(Result))
+        return report("Create small placed texture pair", Result);
+    } else {
       Result = report(
-          "Create whole texture copy destination",
+          "Create mipmapped copy texture",
           Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                           D3D12_RESOURCE_STATE_COPY_DEST,
-                                          nullptr, IID_PPV_ARGS(&TextureCopy)));
+                                          nullptr, IID_PPV_ARGS(&Texture)));
+      if (SUCCEEDED(Result))
+        Result = report("Create whole texture copy destination",
+                        Device->CreateCommittedResource(
+                            &Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                            D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                            IID_PPV_ARGS(&TextureCopy)));
+    }
     if (FAILED(Result))
       return Result;
     if (Compressed) {
@@ -2391,6 +2417,14 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
   Destination.PlacedFootprint.Footprint = {
       Format, DestinationWidth, DestinationHeight, 2, DestinationPitch};
   if (TextureStorage) {
+    if (SmallPlaced) {
+      D3D12_RESOURCE_BARRIER Alias{};
+      Alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+      Alias.Aliasing.pResourceAfter = Texture.Get();
+      List->ResourceBarrier(1, &Alias);
+      Alias.Aliasing.pResourceAfter = TextureCopy.Get();
+      List->ResourceBarrier(1, &Alias);
+    }
     D3D12_TEXTURE_COPY_LOCATION Target{};
     Target.pResource = Texture.Get();
     Target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -9314,8 +9348,12 @@ int wmain(int Argc, wchar_t **Argv) {
       return 2;
     }
   }
+  bool SmallPlacedTextures =
+      Argc == 2 &&
+      (!std::wcscmp(Argv[1], L"--small-placed-texture-copies") ||
+       !std::wcscmp(Argv[1], L"--reference-small-placed-texture-copies"));
   bool ArrayTexture =
-      BCCopies ||
+      BCCopies || SmallPlacedTextures ||
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--texture-array-copies") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
@@ -9345,7 +9383,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-texture-copies") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") == 0);
-  ReferenceFootprints |= BCCopies && std::wcsstr(Argv[1], L"reference");
+  ReferenceFootprints |=
+      (BCCopies || SmallPlacedTextures) && std::wcsstr(Argv[1], L"reference");
   OrderedFootprints |= BCCopies && std::wcsstr(Argv[1], L"ordered");
   bool Footprints =
       TextureCopies || ReferenceFootprints || OrderedFootprints ||
@@ -10207,6 +10246,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--texture-array-copies|--ordered-texture-array-copies|"
         "--reference-texture-array-copies|"
         "--reference-ordered-texture-array-copies|"
+        "--small-placed-texture-copies|--reference-small-placed-texture-copies|"
         "--texture-views FILE|--ordered-texture-views FILE|"
         "--reference-texture-views FILE|"
         "--reference-ordered-texture-views FILE|"
@@ -10337,7 +10377,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
-        BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage);
+        BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage,
+        SmallPlacedTextures);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && Fences)
@@ -10582,10 +10623,10 @@ int wmain(int Argc, wchar_t **Argv) {
                            : PredicateSnapshots || ImmediateWrites ||
                                    PipelineStatistics || RootPromises
                                ? 4
-                           : TimestampQueries               ? 3
-                           : TextureViews                   ? 6
-                           : TextureCopies                  ? 5
-                           : CounterDelta                   ? 9
+                           : TimestampQueries ? 3
+                           : TextureViews     ? 6
+                           : TextureCopies    ? (SmallPlacedTextures ? 4 : 5)
+                           : CounterDelta     ? 9
                            : CBV || Indirect || Predication ? 6
                            : BufferCommands                 ? 4
                            : OwnedSharedBufferImport        ? 6
@@ -10607,10 +10648,10 @@ int wmain(int Argc, wchar_t **Argv) {
                          : PredicateSnapshots || ImmediateWrites ||
                                  PipelineStatistics || RootPromises
                              ? 5u
-                         : TimestampQueries               ? 4u
-                         : TextureViews                   ? 7u
-                         : TextureCopies                  ? 6u
-                         : CounterDelta                   ? 10u
+                         : TimestampQueries ? 4u
+                         : TextureViews     ? 7u
+                         : TextureCopies    ? (SmallPlacedTextures ? 5u : 6u)
+                         : CounterDelta     ? 10u
                          : CBV || Indirect || Predication ? 7u
                          : BufferCommands                 ? 5u
                          : OwnedSharedBufferImport        ? 7u

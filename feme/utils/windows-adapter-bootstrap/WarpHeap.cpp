@@ -662,11 +662,13 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
+    // The runtime can select ROW_MAJOR without specifying a storage pitch.
+    UINT RowAlignment = !Planar && !Args->pRowMajorLayout ? 1 : 256;
     auto Layout = feme::image::computeSubresourceLayouts(
         Is3D, static_cast<UINT>(Args->Width), Args->Height,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
-        Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize, 256,
-        512);
+        Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
+        RowAlignment, 512);
     if (Planar) {
       auto Chroma = feme::image::computeSubresourceLayouts(
           false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2, 1, 1,
@@ -733,6 +735,23 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   return S_OK;
 }
 
+constexpr UINT SmallTextureAlignment = 4096;
+
+UINT64 smallTextureSize(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                        const ResourceGeometry &Geometry) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Desc.ResourceType == D3D12DDI_RT_TEXTURE2D && !Desc.pRowMajorLayout &&
+      planeStorageFormat(Desc.Format, 0) == DXGI_FORMAT_UNKNOWN &&
+      Geometry.Mips.front().SlicePitch <= BufferAlignment)
+    return (Geometry.ByteSize + SmallTextureAlignment - 1) &
+           ~UINT64(SmallTextureAlignment - 1);
+#else
+  (void)Desc;
+  (void)Geometry;
+#endif
+  return 0;
+}
+
 HRESULT validateCreation(const D3D12DDIARG_CREATEHEAP_0001 *Heap,
                          const D3D12DDIARG_CREATERESOURCE_0003 *Resource,
                          D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected) {
@@ -779,15 +798,22 @@ HRESULT validatePlacement(WarpDeviceState *Owner,
     return E_INVALIDARG;
   const auto &Placement = Args->ReuseBufferGPUVA.BaseAddress.UMD;
   Backing = findResource(*Owner, Placement.hResource.pDrvPrivate);
+  ResourceGeometry Geometry;
   UINT64 Size = 0;
-  HRESULT Result = validateResource(Args, Size);
+  HRESULT Result = validateResource(Args, Size, &Geometry);
   if (FAILED(Result))
     return Result;
+  // The runtime has already checked the application's requested alignment.
+  UINT Alignment = BufferAlignment;
+  if (UINT64 SmallSize = smallTextureSize(*Args, Geometry)) {
+    Alignment = SmallTextureAlignment;
+    Size = SmallSize;
+  }
   if (!Backing || Backing->Desc.ResourceType != D3D12DDI_RT_BUFFER ||
       !Backing->Heap->Locked || !Backing->Heap->Memory ||
-      Placement.Offset % BufferAlignment ||
       Placement.Offset > Backing->Desc.Width ||
-      Size > Backing->Desc.Width - Placement.Offset)
+      Size > Backing->Desc.Width - Placement.Offset ||
+      (Backing->Offset + Placement.Offset) % Alignment)
     return E_INVALIDARG;
   Offset = Backing->Offset + Placement.Offset;
   return S_OK;
@@ -1300,9 +1326,19 @@ void APIENTRY checkAllocationInfo(
     D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Flags, UINT32 Alignment,
     UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
   UINT64 Size = 0;
-  HRESULT Result = validateResource(Args, Size);
+  ResourceGeometry Geometry;
+  HRESULT Result = validateResource(
+      Args, Size, Alignment == SmallTextureAlignment ? &Geometry : nullptr);
+  if (SUCCEEDED(Result) && Alignment == SmallTextureAlignment) {
+    Size = Args->Layout == D3D12DDI_TL_UNDEFINED
+               ? smallTextureSize(*Args, Geometry)
+               : 0;
+    if (!Size)
+      Result = E_INVALIDARG;
+  }
   if (SUCCEEDED(Result) && (!Info || VisibleNodeMask != 1 ||
-                            (Alignment && Alignment != BufferAlignment)))
+                            (Alignment && Alignment != BufferAlignment &&
+                             Alignment != SmallTextureAlignment)))
     Result = E_INVALIDARG;
   constexpr UINT AllowedFlags =
       D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_SHADER_RESOURCE |
@@ -1326,7 +1362,7 @@ void APIENTRY checkAllocationInfo(
   }
   *Info = {};
   Info->ResourceDataSize = Size;
-  Info->ResourceDataAlignment = BufferAlignment;
+  Info->ResourceDataAlignment = Alignment ? Alignment : BufferAlignment;
   Info->AdditionalDataHeaderAlignment = 1;
   Info->AdditionalDataAlignment = 1;
   Info->Layout = D3D12DDI_TL_ROW_MAJOR;

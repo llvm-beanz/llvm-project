@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 163)
+  set(FEME_WARP_PROFILE_VERSION 164)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -611,6 +611,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --reference-texture-array-copies)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-ordered-texture-array-copies
     COMMAND warp-compiler-harness --reference-ordered-texture-array-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-small-placed-texture-copies
+    COMMAND warp-compiler-harness --small-placed-texture-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-small-placed-texture-copies
+    COMMAND warp-compiler-harness --reference-small-placed-texture-copies)
   foreach(mode IN ITEMS "" ordered- reference- reference-ordered-)
     foreach(format IN ITEMS bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb bc4 bc4-snorm
         bc5 bc5-snorm bc6 bc6-sfloat bc7 bc7-srgb)

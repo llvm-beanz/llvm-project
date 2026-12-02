@@ -1723,9 +1723,9 @@ bool textureBarrierRanges() {
     UINT64 MipExtents[3];
   } Shapes[] = {{D3D12DDI_RT_TEXTURE1D, 1, 1, {512, 512, 512}},
                 {D3D12DDI_RT_TEXTURE1D, 1, 3, {512, 512, 512}},
-                {D3D12DDI_RT_TEXTURE2D, 4, 1, {1024, 512, 512}},
-                {D3D12DDI_RT_TEXTURE2D, 4, 3, {1024, 512, 512}},
-                {D3D12DDI_RT_TEXTURE3D, 4, 4, {4096, 1024, 512}}};
+                {D3D12DDI_RT_TEXTURE2D, 4, 1, {512, 512, 512}},
+                {D3D12DDI_RT_TEXTURE2D, 4, 3, {512, 512, 512}},
+                {D3D12DDI_RT_TEXTURE3D, 4, 4, {2048, 1024, 512}}};
   bool Valid = true;
   for (const auto &Shape : Shapes) {
     Fixture F;

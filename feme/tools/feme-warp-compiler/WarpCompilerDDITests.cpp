@@ -264,6 +264,28 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
             Info.Layout == D3D12DDI_TL_ROW_MAJOR;
   }
   Desc.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  auto Narrow = Desc;
+  Narrow.Width = 64;
+  Narrow.Height = 512;
+  Narrow.MipLevels = Narrow.DepthOrArraySize = 1;
+  Narrow.Format = DXGI_FORMAT_R8G8_UINT;
+  LastError = S_OK;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &Narrow, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  auto Small = Narrow;
+  Small.Width = Small.Height = 32;
+  Small.DepthOrArraySize = 3;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &Small, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 4096, 1, &Info);
+  Good &= LastError == S_OK && Info.ResourceDataAlignment == 4096 &&
+          Info.ResourceDataSize == 8192;
+  Narrow.Layout = D3D12DDI_TL_ROW_MAJOR;
+  D3D12DDIARG_ROW_MAJOR_RESOURCE_LAYOUT NarrowPitch{256, 131072};
+  Narrow.pRowMajorLayout = &NarrowPitch;
+  Core.pfnCheckResourceAllocationInfo(
+      Device, &Narrow, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
+  Good &= LastError == S_OK && Info.ResourceDataSize == 131072;
   Desc.MipLevels = 9;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(
