@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **203 cases pass**:
-131 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **204 cases pass**:
+132 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -151,6 +151,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Uniform exits before validated nested-loop continuations | 1 |
 | Late captured exit dispatch around finalized pure child loops | 1 |
 | Tainted resource gates around finalized masked child loops | 1 |
+| Predictive entry masks for pure children behind parent resource gates | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -509,6 +510,27 @@ cooperative guard, which exits with its dedicated diagnostic and code 73.
 Opaque-call and volatile-load variants remain rejected. This does not
 broaden the separate late out-of-cycle pure-child cleanup or add a watchdog.
 
+`graphicsfuzz.cov-global-loop-counter-accumulate-integer-condition-large-array-elements`
+has a pure child whose exit condition has no resource dependency. Its
+originally uniform parent resource gate becomes divergent after parent
+masking, but the child's uniform-loop early bailout had retained no entry
+PHIs for the tainted-diamond cleanup to narrow. Predict that need for
+header-bounded pure leaf loops when exactly one successor of a dominating
+uniform resource/image gate in the direct parent cycle dominates the
+child header. Fold the child's header exit into its mask before the parent
+is visited. Existing child-skip, entry-narrowing, ownership and merge
+validation remain unchanged.
+Four added native pipelines check 95,040 output/guard values over 660
+settings at widths four/eight and both gate orientations, with enclosing
+lane masks, partial waves, parent early exits, zero/multiple child trips,
+captured carries and distinct bypasses. A zero induction step is tested
+only when every gate bypasses the child. Disabling prediction rejects both
+the actual capture and native fixture; disabling only entry narrowing
+compiles but reaches the cooperative guard's diagnostic and exit code 73.
+The preceding masked-memory/resource variants and opaque/volatile rejection
+checks remain intact. This is not blanket masking of pure nested loops,
+general child-state recovery or a production watchdog policy.
+
 Three further GraphicsFuzz failures have closed non-returning arms, including
 pure self-loops and output trees:
 `function-with-uniform-return`, `cov-loop-set-vector-components-pow-two` and
@@ -556,12 +578,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 24 Fail, four runner timeouts and the
+**Remaining original problem cases: 23 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 20 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 19 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -570,7 +592,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-203 Pass, 24 Fail, zero InternalError and zero Unrun. It excludes exactly four
+204 Pass, 23 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -610,6 +632,8 @@ Late captured dispatch around a pure child adds one without regressing
 any of those 201 passing cases.
 Tainted resource-gate reconvergence around a masked child adds one without
 regressing any of those 202 passing cases.
+Predictive entry masks for resource-gated pure children add one without
+regressing any of those 203 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
@@ -625,6 +649,10 @@ subsequent full-suite confirmation passed without source changes.
 An intervening reference-mode `repeat-dispatch.ll` snapshot mismatch also
 passes in isolation and in the final full-suite confirmation without source
 changes; the failure was retained rather than weakened or claimed repaired.
+The pure-child entry follow-up also retained a full-suite reference snapshot
+mismatch at seed 1559 and an isolated mismatch at seed 325. The next isolated
+test and complete 4,508-pass suite succeeded without source or expectation
+changes; those reference-mode failures are not claimed repaired.
 
 Artifacts, baseline, final reports and compiler/debugger diagnostics are under
 `/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-repair-20261130/`.
@@ -1016,6 +1044,35 @@ All 1,125 final QPA headers verify FeMe: 251 original, 790 broader,
 72 loop and twelve focused headers.
 `masked-child-comparison-verification.log` records those checks and the
 unchanged five timeout exclusions.
+
+The subsequent predictive pure-child entry follow-up is under the same
+`cts-followup-20261202/` directory. `pure-gate-probe/report.txt` retains the
+passing actual large-array draw and fresh shader IR.
+`pure-gate-counterfactual.log` records prediction-disabled rejection of
+the actual capture and native fixture, plus guard exit 73 when only entry
+narrowing is disabled. `pure-gate-stability.log` records twenty repeated
+verified compilations each of the actual Linearize input and native full
+pipeline. The initial full-suite and isolated reference mismatches are
+preserved in `pure-gate-check-feme-initial-failed.log` and
+`pure-gate-differential-isolated.log`; the unchanged isolated confirmation
+and complete suite pass in `pure-gate-differential-isolated-confirmation.log`
+and `pure-gate-check-feme-final.log`. The final cached, assertions-enabled,
+PCH-free serial suite is 4,508 Pass / 29 Unsupported.
+Final original 227-case results in `pure-gate-original-final/report.txt`
+are 204 Pass / 23 Fail. Broader 769-case results in
+`pure-gate-broader-final/report.txt` are 747 Pass / 20 Fail /
+2 NotSupported, including all 757 GraphicsFuzz cases at 737 Pass / 20 Fail.
+Exact key-set and per-case comparisons against the masked-child baseline
+find only the large-array case above changing Fail to Pass, with no
+regressions. All 72 loop controls and thirteen focused controls pass in
+`pure-gate-loop-controls-final/report.txt` and
+`pure-gate-focused-final/report.txt`.
+All 1,124 final QPA headers verify FeMe: 250 original, 789 broader,
+72 loop and thirteen focused headers.
+`pure-gate-comparison-verification.log` records those checks and the same
+five timeout exclusions; `pure-gate-final-run.log` records the device
+identity check before each selection. No Vulkan selection overlapped a
+build or the full unit suite.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
