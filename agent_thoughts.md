@@ -142800,3 +142800,48 @@ uses a 256-byte view of a 64-byte buffer. Do not remove the logical buffer
 bounds check to make that fixture pass. W2 stays open for shared texture
 admission, bounded residency policy, retained shader validation, and the
 remaining resource and command matrices.
+
+# W2 public CBV compatibility, UAV clears, and raw store bounds
+
+Inventory v168 checks compute CBV register, space, class and visibility
+negatives and matching table, root CBV and four-DWORD constants on both
+routes and root-signature versions. A three-DWORD root was accepted by
+both runtimes and is not a rejection oracle.
+
+Inventories v169–v171 add scalar R32_FLOAT/R32_UINT 2D and array UAV
+clears and whole-view and rectangular raw uint UAV clears on direct and
+compute lists. All 16 clear controls and both compute root controls pass.
+Use aligned raw FirstElement values: the first public overlay at DWORD 7
+removed the device on both routes before queue creation. The passing
+overlay starts at DWORD 8 and checks view-relative coordinates, preserved
+gaps and guards, predication, CPU descriptor release, and replay.
+
+The independent SM5.1 and DXIL OOB cases pass 507 and 508 assertions per
+route with debugger-verified UMD paths. Whole raw clears let those methods
+reach dispatch; raw vector stores then needed per-DWORD checks rather
+than rejecting a partially out-of-view vector. The change leaves
+structured writes unchanged. The six selected resource tests pass. The
+related vectorized SM6.2 case passes stock but is not admitted on FeMe.
+Do not use the native address-wrap cases as passing oracles: stock
+crashes on the byte-buffer method and reports 80 structured mismatches.
+
+The native headless alias-barrier smoke case passes 18 FeMe and 19 stock
+assertions with debugger-confirmed UMD paths; the extra stock row is
+heap-tier-2 coverage. The separate edge case requires an RT/DS heap and
+an RTV and is not a passing headless oracle. W2 remains open for shared
+texture admission, real residency pressure or an explicit constraint,
+static sampler mismatch rejection, and the remaining resource and
+command matrices.
+
+Inventory v172 adds a small deterministic producer/consumer fence case
+to the public fence controls. Last-reference release wakes CPU and
+consumer waits even while a producer signal is pending behind its own
+gate. The producer only drains after the gate opens. The 22 selected
+fence, removal, clear and CBV package controls pass. The independent
+heavy fence robustness methods pass stock (32 plain and 42 shared
+assertions) but remove FeMe's device during queue execution; the fixture
+races reverse copies of the same default buffers when releasing the
+wait. The bounded public control isolates fence ordering and avoids the
+512 MiB allocation and large copies; it does not close that native
+failure. The independent pending-signal rewind methods exceeded the
+bounded stock timeout and are not passing reference controls.
