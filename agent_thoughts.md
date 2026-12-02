@@ -142707,3 +142707,19 @@ live heap either. The standalone fixture verifies that rejected output
 aliases do not allocate or change live counts. Both package builds,
 five standalone heap tests and 34 packaged sharing, placement, planar
 and residency cases passed.
+
+# W2 native allocation sizing and query ordering
+
+The full heap-storage check-feme run passed 4,472 tests, with 15 skipped
+and 10 unsupported. On the verified 1414:008c WARP adapter, both native
+routes passed timestamp resolve-before-rewrite (32 assertions), copy
+and compute buffer handoffs (23 each), empty root blob validation (9),
+and general resource allocation info (149). The debugger confirmed the
+timestamp test hit both app-local query callbacks.
+
+The stricter native small-texture sizing case ran 64,804 assertions per
+route, with 336 FeMe-only failures. The DDI rejects 4096-byte alignment
+requests, and even some ordinary allocations exceed the oracle due to
+row pitch. Pair compact internal layout and placement work with exact
+copy/readback tests; do not lower reported size without reducing the
+actual backing extent.
