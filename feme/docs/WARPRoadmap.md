@@ -885,6 +885,12 @@ advertised quality levels before computing the footprint. Its general
 descriptor-heap method hits the unsupported CPU-only RTV heap. Keep
 those failures separate from the passing headless cases.
 
+Unbounded shader arrays can use finite descriptor tables. The declaration
+starts in one compatible range; recording bounds its extent by the range
+and heap. Both routes pass the independent SM5.1 and DXIL sampler-table
+tests and the packaged Root Signature 1.0/1.1 all-class tests. This does not
+relax coverage of finite declarations or close static-sampler mode validation.
+
 Owned and stock packaged fence controls also establish that releasing
 the last reference to an unsignaled fence wakes its CPU event and
 unblocks a waiting compute queue without device removal. Same-device

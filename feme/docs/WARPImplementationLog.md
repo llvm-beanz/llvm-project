@@ -1502,6 +1502,22 @@ RGBA8 UINT arrays placed in the same 64 KiB heap, checking every mip and
 layer plus transfer padding and guards. This does not add Tight Alignment,
 MSAA or shared texture import.
 
+#### Unbounded shader arrays in finite descriptor tables
+
+Inventory v165 accepts an unbounded declaration whose base register is
+covered by a compatible descriptor-table range. Recording clamps the
+runtime extent to the remaining range registers and physical heap slots.
+Finite shader declarations still need one covering range, and standalone
+root descriptors and static samplers still cannot supply an unbounded array.
+
+The independent native SM5.1 and DXIL bindless sampler tests now pass 99
+and 100 assertions, respectively, on both routes. Previously, a legal
+1,024-entry table caused FeMe to remove the device at PSO creation.
+Eight packaged Root Signature 1.0/1.1 tests use the same unbounded shader
+with finite CBV, SRV, UAV, image and sampler tables. Both routes verify
+nonuniform accesses, descriptor changes after recording, heap rebinding,
+replays, held execution and byte guards.
+
 The compiler-backed adapter now reports **resource binding tier3** instead of
 leaving its implemented runtime descriptor addressing behind tier1 limits.
 The observer-only bootstrap remains tier1. Existing one-million-resource

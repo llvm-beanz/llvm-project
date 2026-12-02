@@ -3253,9 +3253,9 @@ HRESULT prepareDispatch(CommandList *State,
           if (Requirement.Namespace != Range.Namespace ||
               Requirement.Space != Range.Space ||
               Requirement.Register < Range.Register ||
-              (Runtime
-                   ? UINT64{1} << 32
-                   : UINT64{Requirement.Register} + Requirement.Count) > End)
+              Requirement.Register >= End ||
+              (!Runtime &&
+               UINT64{Requirement.Register} + Requirement.Count > End))
             continue;
           UINT Count = Requirement.Count;
           if (Runtime) {

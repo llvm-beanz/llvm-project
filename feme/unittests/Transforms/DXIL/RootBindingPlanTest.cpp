@@ -391,12 +391,13 @@ TEST(RootBindingPlanTest, CompleteCoverageRejectsClassSpaceVisibilityAndHoles) {
       Plan->checkBindingCoverage(Class::UAV, 7, 3, 2, Stage::Pixel), Failed());
 }
 
-TEST(RootBindingPlanTest, RejectsAdjacentRangesAndChecksUnboundedEndpoints) {
+TEST(RootBindingPlanTest, MatchesUnboundedArraysToFiniteDescriptorRanges) {
   using Class = dxil::ResourceClass;
   using Stage = dxbc::ShaderVisibility;
-  auto Plan = RootBindingPlan::parse(
-      root(2, {table(2, {0, 1, 4, 7, 0, 0, 0, 1, 3, 7, 0, 1, 0, UINT32_MAX, 8,
-                         7, 0, 2})}));
+  auto Plan =
+      RootBindingPlan::parse(root(2, {table(2, {0, 1, 4, 7, 0, 0, 0, 1, 3, 7, 0,
+                                                1, 0, UINT32_MAX, 8, 7, 0, 2}),
+                                      {3, 0, {6, 7, 0}}}));
   ASSERT_TRUE(bool(Plan));
   EXPECT_THAT_ERROR(Plan->checkBindingCoverage(Class::SRV, 7, 3, 2, Stage::All),
                     Failed());
@@ -413,6 +414,12 @@ TEST(RootBindingPlanTest, RejectsAdjacentRangesAndChecksUnboundedEndpoints) {
                     Failed());
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::SRV, 7, 3, UINT32_MAX, Stage::All),
+      Succeeded());
+  EXPECT_THAT_ERROR(
+      Plan->checkBindingCoverage(Class::SRV, 7, 5, UINT32_MAX, Stage::All),
+      Failed());
+  EXPECT_THAT_ERROR(
+      Plan->checkBindingCoverage(Class::SRV, 7, 6, UINT32_MAX, Stage::All),
       Failed());
 }
 
@@ -431,6 +438,9 @@ TEST(RootBindingPlanTest, StaticSamplersParticipateInCoverage) {
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::Sampler, 7, 3, 3, Stage::Vertex),
       Failed());
+  EXPECT_THAT_ERROR(Plan->checkBindingCoverage(Class::Sampler, 7, 3, UINT32_MAX,
+                                               Stage::Vertex),
+                    Failed());
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::Sampler, 7, 3, 1, Stage::All),
       Failed());

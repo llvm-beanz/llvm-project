@@ -4415,7 +4415,7 @@ HRESULT exerciseStaticSamplerBudget(ID3D12Device *Device, bool Legacy,
 HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                              bool Ordered, bool Reference, bool Tables,
                              UINT Flags, bool Legacy, bool Unbounded,
-                             RootPromiseFault Fault,
+                             bool FiniteRanges, RootPromiseFault Fault,
                              RootPromiseViewKind ViewKind) {
   const bool InvalidAccess = Fault != RootPromiseFault::None;
   const bool HeldFailureQueue = Fault == RootPromiseFault::HeldQueue;
@@ -4451,6 +4451,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   const UINT Count = AllClasses ? 300 : 1;
   const UINT ConstantsIndex = Classes + (AllClasses ? 2 : 1);
   const UINT DispatchCount = ImageUAV ? 5 : Unbounded ? 4 : 3;
+  const bool UnboundedRanges = Unbounded && !FiniteRanges;
   constexpr UINT SamplerCount = 2048;
   constexpr UINT LastOddLaneSampler = 3 * 521;
   auto SamplerSlot = [&](UINT HeapIndex, UINT Index) {
@@ -4493,7 +4494,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Ranges[I] = {I == 2   ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV
                    : I == 1 ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
                             : D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                   Unbounded ? UINT_MAX : Count,
+                   UnboundedRanges ? UINT_MAX : Count,
                    3,
                    I == 3 ? 8u : 7u,
                    FiniteImage && I == 2
@@ -4511,7 +4512,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   }
   if (AllClasses) {
     Ranges[Classes] = {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                       Unbounded ? UINT_MAX : SamplerCount,
+                       UnboundedRanges ? UINT_MAX : SamplerCount,
                        3,
                        8,
                        FiniteImage
@@ -8837,6 +8838,7 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 int wmain(int Argc, wchar_t **Argv) {
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
   bool UnboundedPromises = false;
+  bool FinitePromiseRanges = false;
   RootPromiseViewKind PromiseViewKind = RootPromiseViewKind::Raw;
   RootPromiseFault PromiseFault = RootPromiseFault::None;
   UINT PromiseFlags = 0;
@@ -8855,6 +8857,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"finite-array2d-uav") == 0 ||
        std::wcscmp(Argv[3], L"finite-comparison") == 0 ||
        std::wcscmp(Argv[3], L"unbounded") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-finite-table") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-typed") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-structured") == 0 ||
        std::wcscmp(Argv[3], L"unbounded-image") == 0 ||
@@ -8868,6 +8871,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-array2d-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
+    FinitePromiseRanges = std::wcscmp(Argv[3], L"unbounded-finite-table") == 0;
     PromiseViewKind = std::wcscmp(Argv[3], L"unbounded-typed") == 0
                           ? RootPromiseViewKind::Typed
                       : std::wcscmp(Argv[3], L"unbounded-structured") == 0
@@ -8934,7 +8938,7 @@ int wmain(int Argc, wchar_t **Argv) {
     for (const auto &Option : Options)
       if (std::wcscmp(Argv[4], Option.Name) == 0 &&
           (Option.Fault == RootPromiseFault::None ||
-           (UnboundedPromises &&
+           (UnboundedPromises && !FinitePromiseRanges &&
             std::wcsstr(Argv[1], L"reference") == nullptr)) &&
           (TablePromises || !(Option.Flags & ~14u)) &&
           (!FiniteImage ||
@@ -10422,10 +10426,10 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
-    Result =
-        exerciseRootPromises(Device.Get(), DXIL, OrderedRootPromises, Reference,
-                             TablePromises, PromiseFlags, LegacyPromises,
-                             UnboundedPromises, PromiseFault, PromiseViewKind);
+    Result = exerciseRootPromises(
+        Device.Get(), DXIL, OrderedRootPromises, Reference, TablePromises,
+        PromiseFlags, LegacyPromises, UnboundedPromises, FinitePromiseRanges,
+        PromiseFault, PromiseViewKind);
   if (SUCCEEDED(Result) && StaticSamplerBudget)
     Result = exerciseStaticSamplerBudget(
         Device.Get(), std::wcscmp(Argv[2], L"1.0") == 0, Reference);

@@ -321,7 +321,10 @@ Error RootBindingPlan::checkBindingCoverage(
       if (Binding.Class == Class && Binding.Space == Space &&
           Binding.Register <= Register && Register < endRegister(Binding)) {
         uint64_t End = endRegister(Binding);
-        if (End >= RequiredEnd)
+        // A finite descriptor table can supply an unbounded shader array.
+        if (End >= RequiredEnd ||
+            (Count == Unbounded &&
+             Parameter.Kind == dxbc::RootParameterType::DescriptorTable))
           return Error::success();
         Cursor = std::max(Cursor, End);
       }

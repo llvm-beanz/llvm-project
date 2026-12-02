@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 164)
+  set(FEME_WARP_PROFILE_VERSION 165)
   set(FEME_WARP_ROOT_PROMISE_GATES "")
   set(FEME_WARP_LARGE_STATIC_SAMPLER_GATES "")
   set(FEME_WARP_UNBOUNDED_COUNTER_GATES "")
@@ -1152,7 +1152,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     foreach(binding IN ITEMS root table table-alias finite-image finite-image1d
                              finite-image3d finite-address-sampling finite-comparison
                              finite-array1d-uav finite-array2d-uav
-                             unbounded unbounded-typed
+                             unbounded unbounded-finite-table unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
                              unbounded-comparison unbounded-address-sampling
                              unbounded-array1d-srv unbounded-array2d-srv
@@ -1172,7 +1172,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       elseif(binding MATCHES "^unbounded")
         set(policies legacy all-volatile)
         set(promise_fixture "${WARP_DXIL_RUNTIME_PROMISE_FIXTURE}")
-        if(NOT binding STREQUAL "unbounded")
+        if(NOT binding STREQUAL "unbounded" AND
+           NOT binding STREQUAL "unbounded-finite-table")
           string(REPLACE "unbounded-" "" view_kind "${binding}")
           set(promise_fixture "${WARP_DXIL_RUNTIME_${view_kind}_PROMISE_FIXTURE}")
         endif()
@@ -1190,7 +1191,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           string(APPEND FEME_WARP_ROOT_PROMISE_GATES "    \"${gate}\",\n")
         endforeach()
       endforeach()
-      if(binding MATCHES "^unbounded")
+      if(binding MATCHES "^unbounded" AND
+         NOT binding STREQUAL "unbounded-finite-table")
         foreach(failure IN ITEMS invalid-access invalid-access-held-queue)
           foreach(mode IN ITEMS "" "ordered-")
             set(gate "os-routed-warp-compiler-owned-${mode}${binding}-promises-${failure}")
