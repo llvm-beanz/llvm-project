@@ -573,6 +573,17 @@ where it's discussed, and summarized here:
   insufficient: division by zero and signed division overflow introduce
   undefined behavior before the merge. Active lanes keep their original
   operands.
+- **A closed non-returning arm need not reconverge.** At a whole-function
+  root outside a cycle, a bounded, single-entry branch tree may end only in
+  single-block self-loops, with no shared interior and no invocation-mask
+  changes anywhere in the function. Within that arm, only stage inputs/outputs
+  and pure, memory-free instructions are admitted; opaque calls are excluded.
+  A wave-uniform `mask.any` enters that arm only if a live lane
+  selects it, while every output retains the selected lanes' side-effect
+  mask. The other arm keeps ordinary return/cycle-boundary validation.
+  The self-loops remain non-returning; this adds no watchdog policy or
+  synthetic loop exit. Existing opt-in compute cancellation can still
+  stop them. Arbitrary non-returning CFGs and discard/demote remain excluded.
 - **Loop masking can expose another body diamond.** A fresh post-loop
   uniformity analysis revisits acyclic, reconverging body regions containing
   only ordinary masked memory, predicatable integer division/remainder and

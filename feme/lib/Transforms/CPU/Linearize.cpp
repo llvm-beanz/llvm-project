@@ -2554,6 +2554,71 @@ private:
   /// crosses (see the class comment).
   bool isInCycle(BasicBlock *BB) { return CI.getCycle(BB).isValid(); }
 
+  // Bound the tree and reject shared entries before preserving its self-loops.
+  bool collectNonReturningArm(BasicBlock *Start, BasicBlock *Pred,
+                              SmallVectorImpl<BasicBlock *> &Blocks,
+                              unsigned Depth = 0) {
+    if (Depth == 8 || llvm::any_of(*Start, [](Instruction &I) {
+          auto *Call = dyn_cast<CallInst>(&I);
+          feme::StageOpKind Kind;
+          if (Call && feme::isStageOpCall(*Call, &Kind))
+            return Kind != feme::StageOpKind::InputLoad &&
+                   Kind != feme::StageOpKind::OutputStore;
+          if (Call && !isa<IntrinsicInst>(Call))
+            return true;
+          return I.mayHaveSideEffects() || I.mayReadOrWriteMemory();
+        }))
+      return false;
+    Blocks.push_back(Start);
+    if (auto *Br = dyn_cast<UncondBrInst>(Start->getTerminator());
+        Br && Br->getSuccessor(0) == Start)
+      return Start->hasNPredecessors(2) &&
+             llvm::all_of(predecessors(Start), [&](BasicBlock *P) {
+               return P == Pred || P == Start;
+             });
+    if (Start->getSinglePredecessor() != Pred)
+      return false;
+    if (auto *Br = dyn_cast<UncondBrInst>(Start->getTerminator()))
+      return collectNonReturningArm(Br->getSuccessor(0), Start, Blocks,
+                                    Depth + 1);
+    if (auto *Br = dyn_cast<CondBrInst>(Start->getTerminator()))
+      return collectNonReturningArm(Br->getSuccessor(0), Start, Blocks,
+                                    Depth + 1) &&
+             collectNonReturningArm(Br->getSuccessor(1), Start, Blocks,
+                                    Depth + 1);
+    return false;
+  }
+
+  SmallVector<BasicBlock *, 4> findNonReturningArm(BasicBlock *Start,
+                                                   BasicBlock *Pred) {
+    SmallVector<BasicBlock *, 4> Blocks;
+    if (!collectNonReturningArm(Start, Pred, Blocks))
+      Blocks.clear();
+    return Blocks;
+  }
+
+  void maskNonReturningArm(BasicBlock *Start, MaskPair Masks) {
+    applyStageMasks(*Start, Masks, &MaskedLoadResults);
+    if (auto *Br = dyn_cast<UncondBrInst>(Start->getTerminator())) {
+      if (Br->getSuccessor(0) != Start)
+        maskNonReturningArm(Br->getSuccessor(0), Masks);
+      return;
+    }
+    auto *Br = cast<CondBrInst>(Start->getTerminator());
+    IRBuilder<> B(Br);
+    Value *Cond = Br->getCondition();
+    Value *NotCond = B.CreateNot(Cond);
+    MaskPair TMasks{B.CreateLogicalAnd(Masks.Live, Cond),
+                    B.CreateLogicalAnd(Masks.SideEffect, Cond)};
+    MaskPair FMasks{B.CreateLogicalAnd(Masks.Live, NotCond),
+                    B.CreateLogicalAnd(Masks.SideEffect, NotCond)};
+    // The outer dispatch guarantees a non-empty incoming live mask, so the
+    // false subtree is non-empty whenever no live lane takes the true one.
+    Br->setCondition(createMaskAny(B, TMasks.Live, "nonreturn.any"));
+    maskNonReturningArm(Br->getSuccessor(0), TMasks);
+    maskNonReturningArm(Br->getSuccessor(1), FMasks);
+  }
+
   bool isCooperativePureSelfLoop(BasicBlock *BB) {
     auto *Flag = mdconst::dyn_extract_or_null<ConstantInt>(
         F.getParent()->getModuleFlag("feme.cpu.cooperative_execution"));
@@ -3338,6 +3403,35 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
 
     BasicBlock *R = immediatePostDom(Cur);
     if (!R) {
+      // A closed output tree ending in self-loops needs no reconvergence.
+      // Only one arm may be non-returning; the other retains this walk's
+      // normal return/cycle-boundary validation.
+      if (IsWholeFunctionPass && !End && !isInCycle(Cur) &&
+          llvm::none_of(instructions(F), [](Instruction &I) {
+            auto *Call = dyn_cast<CallInst>(&I);
+            feme::StageOpKind Kind;
+            return Call && feme::isStageOpCall(*Call, &Kind) &&
+                   Kind != feme::StageOpKind::InputLoad &&
+                   Kind != feme::StageOpKind::OutputStore;
+          })) {
+        auto TBlocks = findNonReturningArm(T, Cur);
+        auto FBlocks = findNonReturningArm(Fsucc, Cur);
+        if (TBlocks.empty() != FBlocks.empty()) {
+          const auto &Blocks = TBlocks.empty() ? FBlocks : TBlocks;
+          for (BasicBlock *BB : Blocks) {
+            if (MergeVisited.contains(BB) && !ResolvedBlocks.contains(BB)) {
+              if (!Quiet)
+                diagnose(F, "non-returning block '" + BB->getName() +
+                                "' is reached by more than one region");
+              return false;
+            }
+            if (MergeVisited.insert(BB).second)
+              LastRegionVisited.insert(BB);
+          }
+          return validate(TBlocks.empty() ? T : Fsucc, nullptr, Quiet,
+                          Depth + 1);
+        }
+      }
       if (!Quiet)
         diagnose(F, "divergent branch in '" + Cur->getName() +
                         "' has no reconvergence point");
@@ -3900,6 +3994,35 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
     BasicBlock *Fsucc = Br->getSuccessor(1);
 
     BasicBlock *R = immediatePostDom(Cur);
+
+    if (!R) {
+      auto TBlocks = findNonReturningArm(T, Cur);
+      auto FBlocks = findNonReturningArm(Fsucc, Cur);
+      bool LoopOnTrue = !TBlocks.empty();
+      const auto &Blocks = LoopOnTrue ? TBlocks : FBlocks;
+      assert(!Blocks.empty() && "validated non-returning arm disappeared");
+      IRBuilder<> B(Br);
+      Value *TakeLoop = Br->getCondition();
+      if (!LoopOnTrue)
+        TakeLoop = B.CreateNot(TakeLoop, "nonreturn.condition");
+      MaskPair LoopMasks{
+          B.CreateLogicalAnd(Masks.Live, TakeLoop, "nonreturn.live"),
+          B.CreateLogicalAnd(Masks.SideEffect, TakeLoop,
+                             "nonreturn.sideeffect")};
+      // Never enter an infinite arm for an empty mask. If a live lane takes
+      // it, keep its non-returning behavior and predicate every output.
+      Value *AnyLoop = createMaskAny(B, LoopMasks.Live, "nonreturn.any");
+      Br->setCondition(AnyLoop);
+      if (!LoopOnTrue)
+        Br->swapSuccessors();
+      maskNonReturningArm(LoopOnTrue ? T : Fsucc, LoopMasks);
+      Value *NotLoop = B.CreateNot(TakeLoop, "nonreturn.skip");
+      Masks = {B.CreateLogicalAnd(Masks.Live, NotLoop, "returning.live"),
+               B.CreateLogicalAnd(Masks.SideEffect, NotLoop,
+                                  "returning.sideeffect")};
+      Cur = LoopOnTrue ? Fsucc : T;
+      continue;
+    }
 
     // Roadmap H75: `UI` was computed once, before this walk masked
     // anything (see `feme::cpu::LinearizePass::run`), so it cannot know a

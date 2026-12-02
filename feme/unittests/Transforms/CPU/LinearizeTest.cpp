@@ -626,8 +626,8 @@ TEST(LinearizeTest, PreservesUniformNonReconvergingOutputLoops) {
     }
     auto M = parseIR(Ctx, IR);
     ASSERT_TRUE(M);
-    EXPECT_EQ(run(*M), Case == 0);
-    EXPECT_EQ(Diagnosed, Case != 0);
+    EXPECT_EQ(run(*M), Case != 2);
+    EXPECT_EQ(Diagnosed, Case == 2);
     EXPECT_FALSE(verifyModule(*M, &errs()));
     if (Case)
       continue;
