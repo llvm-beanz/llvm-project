@@ -8184,7 +8184,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
             cast<CondBrInst>(UniformExitCandidates.front()->getTerminator());
         if (!HasUniformNestedContinuation &&
             !dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
-                                                Visited))
+                                                 Visited))
           UniformExitCandidates.clear();
       }
     }
