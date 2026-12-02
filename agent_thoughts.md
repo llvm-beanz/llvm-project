@@ -142685,3 +142685,14 @@ were also rerun with route logs and confirmed app-local FeMe and system
 WARP on the 1414:008c adapter. The manifest still claims no complete
 feature level. This does not establish real pressure refusal or
 eviction order.
+
+# W2 immutable pipeline state ownership
+
+Blend, depth-stencil and rasterizer states now use a typed live registry.
+Graphics pipeline sizing and creation look up handles under the registry
+lock before reading any state. Standalone DDI tests check duplicate and
+stale lifetime calls; compiler DDI tests check foreign, wrong-type,
+unregistered and destroyed pipeline inputs with untouched PSO storage.
+Both ARM64 probe builds, the standalone table contract, both public fence
+routes and all three selected compiler pipeline tests passed. This is a
+DDI ownership fix, not a graphics feature-level claim.
