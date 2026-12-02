@@ -874,7 +874,11 @@ graphics PSO support on FeMe. The independent vkd3d-proton native D3D12
 suite runs on inbox WARP and verifies FeMe fence values, timestamps,
 root-signature creation and limits, indirect root constants and
 descriptors, whole-buffer cross-queue copies, and scoped buffer/texture
-region copies and queue handoffs. Its general footprint
+region copies and queue handoffs. Both routes pass the timestamp
+resolve-before-rewrite case and the general allocation-info case. The
+stricter small-texture suballocation case still exceeds the reference
+size limits in FeMe's pitched layout; passing the general allocation-info
+case does not establish compact 4 KiB placement. Its general footprint
 method still fails the unsupported 4x MSAA row: inbox D3D12 checks the
 advertised quality levels before computing the footprint. Its general
 descriptor-heap method hits the unsupported CPU-only RTV heap. Keep
