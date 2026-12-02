@@ -375,9 +375,19 @@ Owned and stock controls copy all mips of uncompressed volume and array
 textures and typed/typeless BC arrays before checking readback and guards.
 The same-format planar controls copy both planes of committed and placed
 NV12, P010 and P016 textures before guarded readback and shader loads.
-The generated v163 inventory
+The generated v175 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
+
+**W2(a) runtime-policy blocker (2026-12-02):** isolated Root Signature 1.0/1.1
+controls now reproduce both static-sampler filter-mode mismatches. Stock WARP
+accepts these PSOs; FeMe's rejection removes the device with
+`DXGI_ERROR_DRIVER_INTERNAL_ERROR`. Returning `E_INVALIDARG` from pipeline
+creation instead of sizing also removes the device on the measured inbox
+runtime. Eight named diagnostic gates preserve this distinction and balanced
+owned teardown; passing them does not satisfy clean rejection or close W2.
+The [implementation log](WARPImplementationLog.md#static-sampler-filter-mode-runtime-policy-blocker)
+records the alternative attempt and the unresolved acceptance decision.
 
 | Milestone | Status | Summary |
 |---|---|---|
@@ -846,7 +856,7 @@ or DDI-only tests do not close a public gate:
 
 | Step | Remaining acceptance gate |
 |---|---|
-| W2(a) | Establish clean static sampler filter-mode mismatch rejection and extend retained-shader checks beyond the passing compute SRV register/range/space/class/visibility, CBV compatibility, and typed buffer/texture root descriptor cases. Extend the tier 3 controls to other image shapes and sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
+| W2(a) | Resolve static sampler filter-mode mismatch policy: stock WARP accepts the PSO, whereas FeMe rejection removes the device through either measured pipeline callback. The clean-rejection gate remains blocked, not complete. Extend retained-shader checks beyond the passing compute SRV register/range/space/class/visibility, CBV compatibility, and typed buffer/texture root descriptor cases. Extend the tier 3 controls to other image shapes and sampler modes. Finite image tables now cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand to other view kinds and sampler modes. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Extend sharing beyond committed default-heap buffers and buffer-only default heaps or reject the remaining shapes without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |

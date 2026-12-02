@@ -708,6 +708,50 @@ compiler prerequisites, not work that a DDI wrapper can hide.
 | W2(c) | Committed/placed/reserved resources, residency/budgets, typeless view compatibility, planes/subresources, texture copy footprints and shared image/sampler preparation. Test D3D row/placement alignment separately from internal storage; exercise BC, sRGB, integer, depth/stencil and multisample operations individually. |
 | W2(d) | Queue-ordered copies/dispatch/indirect commands, legacy transitions including promotion/decay and split/alias/UAV barriers, queries/predication, and host/queue fence events. Preserve the dependency model needed by enhanced barriers. Test cross-queue progress, decreasing fence values, replay, timeout/removal wakeup, and indirect argument overflow. |
 
+#### Static sampler filter-mode runtime-policy blocker
+
+On 2026-12-02, profile v175 adds eight isolated stock-runtime diagnostics:
+`os-routed-warp-compiler-{owned,reference}-static-sampler-mismatch-`
+`{regular,comparison}-{1.0,1.1}`. The regular shader uses a comparison static
+filter; the comparison shader uses a regular static filter. Registers, spaces,
+visibility, resource tables and shader inputs otherwise match. These original
+SM5.1 shaders compile through inbox conversion on the owned path. No mismatched
+PSO is dispatched.
+
+All four reference controls create the PSO with `S_OK` and retain a healthy
+device. All four owned controls observe `DXGI_ERROR_DEVICE_REMOVED` from public
+PSO creation, `DXGI_ERROR_DRIVER_INTERNAL_ERROR` from
+`GetDeviceRemovedReason`, and the exact `pfnCalcPrivatePipelineStateSize`
+diagnostic. Each owned process checks three compiled shader lifetimes, two
+initialization pipeline lifetimes, no pipeline for the rejected application
+shader, the usual KMD allocation lifecycle, and zero remaining objects at
+device destruction. Both existing public compute-root validation controls
+still pass, separately requiring clean `E_INVALIDARG` for their invalid cases.
+
+A temporary implementation deferred compute root compatibility checking from
+pipeline sizing to `pfnCreatePipelineState`. Native retained-root/DDI tests
+passed, but returning `E_INVALIDARG` from that HRESULT-bearing callback still
+produced public device removal. The attempt was removed rather than presented
+as a fix. Inspection of the local runtime reference's DDI error-policy
+declarations confirms that pipeline creation permits out-of-memory failure,
+not arbitrary invalid-argument failure. No runtime source was copied or
+changed, no failure was disguised as out-of-memory, and no system binary was
+replaced.
+
+This is a blocked W2(a) acceptance requirement, not a new working feature or
+positive mismatched-sampler execution evidence. Clean filter-mode rejection
+cannot be claimed from either measured callback. A compatible runtime
+validation path or an explicit acceptance-policy decision is still needed;
+the remaining W2(b), W2(c), and W2(d) gates are unchanged. The generated
+inventory names these diagnostics separately from clean root-validation
+coverage. All ten selected public controls passed on the native ARM64 Windows
+VM with SDK 10.0.26100.0, including the final formatted probe. The generated
+v175 inventory parses as JSON and all eight named diagnostic tests exist.
+The full assertions-enabled, sccache-backed, PCH-disabled `check-feme` passes
+4,472 tests, with 15 skipped and 10 unsupported, using one worker and the
+verified `FeMe CPU Vulkan Device`. Diff-scoped clang-format and Git whitespace
+checks pass. No W2 milestone or sub-milestone is marked complete.
+
 #### Public descriptor-table aliases, unbounded texture UAVs and comparison samplers
 
 The shared root-binding parser now permits same-type descriptor ranges to share

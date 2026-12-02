@@ -4428,7 +4428,8 @@ HRESULT exerciseUAVClear(ID3D12Device *Device, bool Compute, DXGI_FORMAT Format,
                 Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
+HRESULT exerciseComputeRootValidation(ID3D12Device *Device, bool Reference,
+                                      UINT SamplerMismatch, bool Legacy) {
   auto CheckPipeline = [&](const D3D12_VERSIONED_ROOT_SIGNATURE_DESC &Desc,
                            ID3DBlob *Shader, const char *Label,
                            bool Valid) -> HRESULT {
@@ -4450,6 +4451,17 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     Result = Device->CreateComputePipelineState(&PipelineDesc,
                                                 IID_PPV_ARGS(&Pipeline));
     report(Label, Result);
+    if (SamplerMismatch) {
+      HRESULT Expected = Reference ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
+      HRESULT Removed = Reference ? S_OK : DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+      if (Result != Expected || static_cast<bool>(Pipeline) != Reference ||
+          Device->GetDeviceRemovedReason() != Removed)
+        return report("Unexpected static sampler mismatch behavior", E_FAIL);
+      return report(Reference
+                        ? "Stock mismatch accepted without execution"
+                        : "Owned mismatch removes device, not clean refusal",
+                    S_OK);
+    }
     if (Result != (Valid ? S_OK : E_INVALIDARG) ||
         static_cast<bool>(Pipeline) != Valid ||
         Device->GetDeviceRemovedReason() != S_OK)
@@ -4560,6 +4572,8 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
   };
   for (auto Version :
        {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
+    if (SamplerMismatch)
+      break;
     for (const Case &Test : Cases) {
       D3D12_DESCRIPTOR_RANGE Range{Test.Type, Test.Count, Test.Register,
                                    Test.Space, 0};
@@ -4630,6 +4644,8 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
     void main() { Output.Store(0, asuint(SAMPLE)); }
   )";
   for (bool Comparison : {false, true}) {
+    if (SamplerMismatch && Comparison != (SamplerMismatch == 2))
+      continue;
     D3D_SHADER_MACRO Macros[] = {
         {"SAMPLER_TYPE",
          Comparison ? "SamplerComparisonState" : "SamplerState"},
@@ -4667,6 +4683,7 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
       UINT Register, Space;
       D3D12_SHADER_VISIBILITY Visibility;
       bool Valid;
+      bool WrongMode = false;
     };
     const SamplerCase SamplerCases[] = {
         {"Wrong static sampler register", 6, 7, All, false},
@@ -4674,15 +4691,22 @@ HRESULT exerciseComputeRootValidation(ID3D12Device *Device) {
         {"Graphics-only static sampler", 5, 7, D3D12_SHADER_VISIBILITY_PIXEL,
          false},
         {"Matching static sampler declaration", 5, 7, All, true},
+        {"Wrong static sampler filter mode", 5, 7, All, false, true},
     };
     for (auto Version :
          {D3D_ROOT_SIGNATURE_VERSION_1_0, D3D_ROOT_SIGNATURE_VERSION_1_1}) {
+      if (SamplerMismatch &&
+          (Version == D3D_ROOT_SIGNATURE_VERSION_1_0) != Legacy)
+        continue;
       for (const auto &Test : SamplerCases) {
+        if (Test.WrongMode != (SamplerMismatch != 0))
+          continue;
         Sampler.ShaderRegister = Test.Register;
         Sampler.RegisterSpace = Test.Space;
         Sampler.ShaderVisibility = Test.Visibility;
-        Sampler.Filter = Comparison ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
-                                    : D3D12_FILTER_MIN_MAG_MIP_POINT;
+        Sampler.Filter = Comparison != Test.WrongMode
+                             ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
+                             : D3D12_FILTER_MIN_MAG_MIP_POINT;
         Sampler.ComparisonFunc = Comparison ? D3D12_COMPARISON_FUNC_LESS
                                             : D3D12_COMPARISON_FUNC_NEVER;
         D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
@@ -10481,11 +10505,20 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ExplicitRemoval =
       ReferenceExplicitRemoval ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--explicit-removal") == 0);
+  bool StaticSamplerMismatch =
+      Argc == 4 &&
+      (std::wcscmp(Argv[1], L"--static-sampler-mismatch") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-static-sampler-mismatch") == 0) &&
+      (std::wcscmp(Argv[2], L"regular") == 0 ||
+       std::wcscmp(Argv[2], L"comparison") == 0) &&
+      (std::wcscmp(Argv[3], L"1.0") == 0 || std::wcscmp(Argv[3], L"1.1") == 0);
   bool ReferenceComputeRootValidation =
-      Argc == 2 &&
-      std::wcscmp(Argv[1], L"--reference-compute-root-validation") == 0;
+      (StaticSamplerMismatch &&
+       std::wcsstr(Argv[1], L"reference") != nullptr) ||
+      (Argc == 2 &&
+       std::wcscmp(Argv[1], L"--reference-compute-root-validation") == 0);
   bool ComputeRootValidation =
-      ReferenceComputeRootValidation ||
+      StaticSamplerMismatch || ReferenceComputeRootValidation ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--compute-root-validation") == 0);
   bool ReferenceUAVClear =
       Argc == 4 && std::wcscmp(Argv[1], L"--reference-uav-clear") == 0;
@@ -10559,6 +10592,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]cross-queue-placed-buffers [compute]|"
         "--[reference-]placed-residency|"
         "--[reference-]compute-root-validation|"
+        "--[reference-]static-sampler-mismatch "
+        "{regular,comparison} {1.0,1.1}|"
         "--[reference-]uav-clear "
         "{direct,compute} {float,uint,raw,raw-rect,raw-load}|"
         "--[reference-][ordered-]cross-queue-timestamp-queries "
@@ -10788,7 +10823,12 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
-    Result = exerciseComputeRootValidation(Device.Get());
+    Result = exerciseComputeRootValidation(
+        Device.Get(), Reference,
+        StaticSamplerMismatch
+            ? (std::wcscmp(Argv[2], L"comparison") == 0 ? 2u : 1u)
+            : 0u,
+        StaticSamplerMismatch && std::wcscmp(Argv[3], L"1.0") == 0);
   if (SUCCEEDED(Result) && UAVClear) {
     RawClearCheck Check = std::wcscmp(Argv[3], L"raw-rect") == 0
                               ? RawClearCheck::Rectangles
@@ -10937,9 +10977,11 @@ int wmain(int Argc, wchar_t **Argv) {
     } else if (const char *Name = Last()) {
       std::printf("Last unavailable DDI: %s\n", Name);
       ValidRejection &= std::strcmp(Name, "pfnCalcPrivateShaderSize") == 0;
-      ValidOwned = false;
+      ValidOwned &= StaticSamplerMismatch &&
+                    std::strcmp(Name, "pfnCalcPrivatePipelineStateSize") == 0;
     } else {
       ValidRejection = false;
+      ValidOwned &= !StaticSamplerMismatch;
     }
     using TableAuditFn =
         void(APIENTRY *)(feme::probe::WarpPrototypeTableAudit *);
@@ -10960,7 +11002,8 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = ComputeRootValidation              ? 22
+      UINT ExpectedShaders = StaticSamplerMismatch              ? 3
+                             : ComputeRootValidation            ? 22
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises ||
@@ -10974,7 +11017,8 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.UnsupportedCalls == 0 &&
           Audit.CompiledShadersCreated == ExpectedShaders &&
           Audit.CompiledShadersCreated == Audit.CompiledShadersDestroyed &&
-          Audit.PipelinesCreated == ExpectedShaders &&
+          Audit.PipelinesCreated ==
+              ExpectedShaders - (StaticSamplerMismatch ? 1u : 0u) &&
           Audit.PipelinesCreated == Audit.PipelinesDestroyed;
     } else {
       ValidRejection = false;
