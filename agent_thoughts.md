@@ -142855,3 +142855,34 @@ controls pass at v173. The initial full run found a stale native CPU
 oracle that expected partial raw writes to be discarded. The corrected
 end-to-end test passes in JIT, linear reference and AOT modes, including
 the no-wrap control. Do not count the original full run as passing.
+
+# W2 static sampler rejection policy investigation
+
+The W2 roadmap still has four open acceptance areas; this session does not
+close the milestone. Its explicitly requested clean static-sampler filter-mode
+rejection is blocked on the selected stock runtime path. Both Root Signature
+versions admit mismatched regular/comparison static samplers on stock WARP,
+while FeMe reports device removal with driver-internal error. The shaders are
+not dispatched. Moving compatibility checking from sizing to the HRESULT-bearing
+pipeline creation callback still removes the owned device, despite passing
+the native retained-root/DDI tests. That ineffective implementation was removed.
+The local runtime reference's error policy allows pipeline creation OOM, not
+arbitrary E_INVALIDARG. No reference implementation was copied or changed,
+and no failure was disguised as OOM.
+
+Profile v175 preserves eight isolated public diagnostics for both directions,
+both root versions and both UMDs. The owned checks require the exact rejection
+callback, public error and removal reason, absent application pipeline, balanced
+shader/pipeline lifetimes and complete KMD/object teardown. The existing clean
+compute-root validation controls stay separate. All ten selected public cases
+pass with the final formatted probe. Generated inventory v175 parses and
+names eight existing diagnostic tests. Full assertions-enabled, cached,
+PCH-disabled check-feme passes 4,472 tests with 15 skipped and 10 unsupported,
+after verifying FeMe CPU Vulkan Device in the launching shell. Diff-scoped
+clang-format and Git whitespace checks pass.
+
+The inventory, roadmap and implementation log explicitly distinguish diagnostic
+success from W2 acceptance. Next work needs either a compatible runtime
+validation path or an explicit decision about the static-sampler acceptance
+policy; shared texture admission, residency policy, descriptor/atomic coverage
+and state/queue acceptance remain open independently.
