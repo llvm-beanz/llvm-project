@@ -142746,3 +142746,24 @@ execution extent by both that range and the physical heap. Do not loosen
 finite declaration coverage, static sampler checks, or root descriptor
 checks. Shared textures, real residency pressure and the remaining state
 and descriptor matrices remain open.
+
+# W2 finite descriptor tables for runtime shader arrays
+
+The full v164 check-feme run passed 4,472 tests, with 15 skipped and 10
+unsupported. Inventory v165 admits unbounded shader declarations in finite
+tables without allowing them to use standalone root descriptors or static
+samplers. Recording limits a runtime extent to both the table range and
+the actual heap. All 31 root-plan unit tests, 28 selected packaged cases,
+and three compiler and coverage cases passed. The native sampler methods
+passed 99 SM5.1 and 100 DXIL assertions on both routes, with the debugger
+confirming app-local versus inbox UMD selection.
+
+The independent mixed SRV DXIL case also passes 5,974 assertions on both
+routes. Its SM5.1 variant passes stock but fails FeMe compilation before
+dispatch. The inbox runtime supplies converted DXIL with two signed
+two-result multiplies. These raise to llvm.dx.imul.i32, but the math
+expansion pass leaves the aggregate calls for SIMD legalization. Expand
+the high and low halves into target-independent IR and retest the exact
+native workload before claiming SM5.1 coverage. The separate sliced 3D
+UAV native test has 288 todo mismatches on each route and does not provide
+a passing stock oracle for that case.
