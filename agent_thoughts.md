@@ -145573,3 +145573,74 @@ Next work remains the captured nested loop-body/checked-child gates,
 invocation-mask and entry-mask lifetime/live-out support, genuine multiphase
 tessellation scheduling, missing mandatory features, external conformance
 certification and a tested watchdog/device-loss policy.
+
+# CTS closed pre-check output diamonds
+
+The identical-condition shader exposed a divergent output diamond after a
+processed child loop but before the parent exit check. The uniform pre-check
+collector rejected it even though the diamond reconverged locally. The new
+bounded retry admits only two non-empty unconditional arms in the same cycle,
+with no check/escape crossing, child/control boundary or invocation-mask
+operation. It requires the existing uniform post-check continuation and no
+optional bypass. After applying real parent masks, the existing arm lowerer
+serializes the diamond and re-narrows its masked operations. The existing
+terminator refresh remains necessary when its merge supplies the check PHI.
+
+The native fixture exercises four pipelines at widths four/eight, with both
+resource-derived and uniform headers. Its 49 bound/limit settings check5292
+output/guard values, including child observable stores/carries, partial waves,
+mixed early/natural exits, predicated pre-check output and distinct merge-fed
+conditions. Discard remains rejected. Independent admission fail-before logs
+retain the original fixture and actual-shader rejection. The uniform-header
+variant exposed a second issue: an early exit reason was overwritten by a
+later normal header exit. Extending constant-tag restoration only to this
+closed pre-check path fixes it; disabling that restoration produces reason1
+instead of reason2 at bound1/limit0/lane1. Unrelated dispatch handling remains
+unchanged.
+
+The complete cached assertions-enabled, PCH-free build and serial check-feme
+pass4504 tests with29 Unsupported. Vulkan selections did not overlap builds
+or unit tests. Final original227 results are200 Pass / 27 Fail. Broader769
+results are743 Pass / 24 Fail / 2 NotSupported; all757 GraphicsFuzz cases
+are733 Pass / 24 Fail. Exact key-set and per-case comparisons against the
+nested non-returning baseline find exactly two Fail-to-Pass changes:
+cov-loop-fragcoord-identical-condition and
+cov-fragcoord-multiple-conditions-function-global-loop-counter-simplified.
+There are no regressions. All72 loop controls and nine focused controls pass.
+The second newly passing shader was freshly captured: its trace shows the
+old uniform-walk rejection, successful bounded pre-check retry and successful
+Linearize/SIMDize, followed by another passing real CTS draw.
+
+Every Vulkan launch verified FeMe CPU Vulkan Device in the same shell.
+All1128 final QPA headers verify vendor0x10000 and FeMe CPU Vulkan Device:
+254 original,793 broader,72 loop and nine focused headers. Artifacts under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261201/ include
+precheck-diamond-{original,broader,loop-controls}-final/report.txt,
+precheck-diamond-focused-capture-final/report.txt,
+precheck-diamond-comparison-verification.log,
+precheck-diamond-native-{before,final}.log,
+precheck-diamond-shader-before.log, precheck-diamond-tag-before.log,
+precheck-diamond-global-counter-trace.log and
+precheck-diamond-check-feme-final.log. Session artifacts retain both repaired
+shader inputs and the second shader's successfully widened IR.
+
+Compiler, native regression and design contract are committed as653c814ff0c2;
+verified results and remaining-work documentation are committed as680d0aaf0977.
+Unrelated repository files and adjacent CTS changes were preserved. Nothing
+was pushed. No temporary production diagnostics, disabled admission or copied
+compiler binary remains.
+
+The original232 accounting is200 Pass,27 Fail and the same five exclusions:
+four known large-compute runner timeouts and one intentional device-loss
+timeout. None were relaunched or claimed repaired. The27 failures comprise
+23 GraphicsFuzz CFG/discard cases, one genuine multiphase tessellation-control
+barrier, two mandatory-feature/conformance checks and one experimental
+fence-timeout failure. No feature or conformance advertisements changed.
+This is a targeted repair, not another full CTS run or a claim that every
+failure in the supplied report is fixed.
+
+Next work remains the captured two-iteration and multiple-function loop
+shapes, checked-child gates, invocation-mask and entry-mask lifetime/live-out
+support, genuine multiphase tessellation scheduling, missing mandatory
+features, external conformance certification and a tested watchdog/device-loss
+policy. The broader roadmap milestones remain open.
