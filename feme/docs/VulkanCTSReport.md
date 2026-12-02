@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **202 cases pass**:
-130 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **203 cases pass**:
+131 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -150,6 +150,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Closed divergent output diamonds before loop exit checks | 2 |
 | Uniform exits before validated nested-loop continuations | 1 |
 | Late captured exit dispatch around finalized pure child loops | 1 |
+| Tainted resource gates around finalized masked child loops | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -487,6 +488,27 @@ the native execution guard's failure limit. An opaque-child variant
 remains rejected. This does not broaden constant exit-tag restoration or
 implement a production watchdog policy.
 
+`graphicsfuzz.cov-multiple-functions-global-never-change` exposes a separate
+in-cycle child-boundary gap. A parent's exit masking makes its resource
+gate divergent, but a checked continuation can contain an already-finalized
+child with private memory and resource reads. The tainted-branch cleanup
+now uses the existing child-skip and entry-narrowing callbacks for dominated,
+single-entry, single-exit direct leaf children whose entry-mask PHIs survive.
+Physical branches must remain uniform; known mask votes stay uniform despite
+their divergent operands. Only ordinary masked loads/stores, predicated
+resource/image calls and speculatable operations are admitted. Opaque calls,
+unmasked memory, invocation-mask changes, nested children and erased entry
+state remain rejected. The finalized interior is never revisited.
+The native regression checks 138,240 output/guard values over 960 settings,
+widths four/eight and both gate orientations, including enclosing masks,
+partial waves, varying parent exits, zero/mixed child trips, private-memory
+updates, resource accesses, captured carries and distinct bypass values.
+Disabling recognition restores the actual captured shader and native
+fixture's rejection. Disabling only entry narrowing reaches the fixture's
+cooperative guard, which exits with its dedicated diagnostic and code 73.
+Opaque-call and volatile-load variants remain rejected. This does not
+broaden the separate late out-of-cycle pure-child cleanup or add a watchdog.
+
 Three further GraphicsFuzz failures have closed non-returning arms, including
 pure self-loops and output trees:
 `function-with-uniform-return`, `cov-loop-set-vector-components-pow-two` and
@@ -534,12 +556,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 25 Fail, four runner timeouts and the
+**Remaining original problem cases: 24 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 21 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 20 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -548,7 +570,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-202 Pass, 25 Fail, zero InternalError and zero Unrun. It excludes exactly four
+203 Pass, 24 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -586,11 +608,13 @@ The uniform exit/nested-continuation repair adds one without regressing
 any of those 200 passing cases.
 Late captured dispatch around a pure child adds one without regressing
 any of those 201 passing cases.
+Tainted resource-gate reconvergence around a masked child adds one without
+regressing any of those 202 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,507 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,508 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -966,6 +990,31 @@ in `late-child-loop-controls-final/report.txt` and
 All 1,126 final QPA headers verify FeMe: 252 original, 791 broader,
 72 loop and eleven focused headers.
 `late-child-comparison-verification.log` records those checks and the
+unchanged five timeout exclusions.
+
+The subsequent masked-child resource-gate follow-up is under the same
+`cts-followup-20261202/` directory. `masked-child-probe/report.txt`
+retains the passing actual multiple-functions draw and fresh shader IR.
+`masked-child-counterfactual.log` records recognition-disabled rejection
+of the actual captured shader and native fixture, plus the native guard's
+dedicated code-73 failure without entry narrowing.
+`masked-child-stability.log` records twenty repeated verified compilations
+each of the actual Linearize input and native full pipeline.
+`masked-child-check-feme-final.log` records the complete cached,
+assertions-enabled, PCH-free serial suite: 4,508 Pass / 29 Unsupported,
+including all native variants and opaque/volatile rejection checks.
+Final original 227-case results in `masked-child-original-final/report.txt`
+are 203 Pass / 24 Fail. Broader 769-case results in
+`masked-child-broader-final/report.txt` are 746 Pass / 21 Fail /
+2 NotSupported, including all 757 GraphicsFuzz cases at 736 Pass / 21 Fail.
+Exact key-set and per-case comparisons against the late-pure-child baseline
+find only the multiple-functions case above changing Fail to Pass,
+with no regressions. All 72 loop controls and twelve focused controls pass
+in `masked-child-loop-controls-final/report.txt` and
+`masked-child-focused-final/report.txt`.
+All 1,125 final QPA headers verify FeMe: 251 original, 790 broader,
+72 loop and twelve focused headers.
+`masked-child-comparison-verification.log` records those checks and the
 unchanged five timeout exclusions.
 
 ## Executed-descriptor validation prerequisite, not CTS
