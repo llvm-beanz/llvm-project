@@ -143477,3 +143477,79 @@ then require exact clean-HEAD revision in the no-argument package smoke and
 matching compiler DLL SHA256 values. Retain the final checks in
 build-rel\w2-v193-final-native.log, build-rel\w2-v193-final-records.log and
 build-rel\w2-v193-final-provenance.log.
+
+# W2 cube and scalar image descriptor promises
+
+Profile v194 (a0c7f4b13f8d) adds forty finite/unbounded TextureCube and
+TextureCubeArray SRV promise controls. Distinct physical mips, nonzero cube-array
+origins and opposite-axis samples cover all six faces. Tagged nonconstant
+2x2 faces distinguish point from linear filtering, so resource and sampler
+heap rebinding are independently observable. Packed per-lane dimensions check
+width, height, mip count and logical cube count independently of sampling.
+Typed nulls, guards, fresh replay, legal static/static-while-set read-only
+data, volatile writable data and held lifetime reuse the existing fixture.
+Owned wrong-class controls retain removal sentinels, held sibling wakeups
+and skipped-copy checks.
+
+The initial 376-case promise sweep recorded 360 passes and sixteen stock
+failures in 311.63 seconds. Packed outputs identify stock divergent cube
+GetDimensions reusing the first active lane's extent: 65793 encodes 1x1 with
+one mip instead of the expected 66050 for 2x2. The original owned shaders
+remain usable as explicit stock diagnostics. Positive stock shaders branch
+only dimension queries to constant resource slots; non-uniform sampling and
+scalar expected values are unchanged. This is neither a runtime fallback nor
+non-uniform dimension parity, and introduces no policy exception. After
+strengthening sampler observability, all 376 controls pass in 314.27 seconds.
+The failed run and isolated diagnostic remain in
+build-rel\w2-v194-root-promises.log and
+build-rel\w2-v194-reference-cube-dimensions.log; the final promise sweep is
+build-rel\w2-v194-root-promises-verified.log.
+
+Profile v195 (782b3c3ff6b6) adds forty finite/unbounded Texture1D/Texture3D SRV
+controls. Both routes execute identical non-uniform SampleLevel expressions.
+Two physical mips have distinct tags; exact center samples distinguish point
+and linear interpolation over two line texels or eight volume texels.
+Per-mip upload footprints retain nonzero height/depth and avoid companion
+UAV data. These controls reuse the same lifetime, null, guard, data-promise
+and fault paths without adding dimension queries or stock-query limitations.
+All eighty new cube/scalar controls pass together in 44.16 seconds
+(build-rel\w2-v195-image-promises.log). No production compiler/runtime
+behavior, public feature advertisement or bridge/artifact ABI changes.
+
+The initial full main run ended after 1,217.67 seconds with an abrupt lit
+worker-process termination, despite one worker and timeout 900. There is no
+individual test failure or established cause. Preserve that failed log
+(build-rel\w2-v195-check-feme.log) rather than calling it a clean pass.
+A separate full main retry passes 4,474 cases (15 skipped, 10 unsupported)
+in 1,155.73 seconds (build-rel\w2-v195-check-feme-retry.log).
+The subsequent complete public sweep passes 6,835/6,835 cases in 2,969.13
+seconds (build-rel\w2-v195-public-compiler.log). Both suites run sequentially
+with one worker and a 900-second per-test timeout; each launcher verifies
+FeMe CPU Vulkan Device. Builds use sccache, assertions and no PCH.
+
+The generated schema-195 inventory has 6,869 registered tests. All 6,814
+unique required gates match registrations and exact full-run PASS names,
+including all 416 promise controls and all eighty new image gates. All eight
+accepted sampler diagnostics pass; shared-layout diagnostics remain empty.
+Main/package compiler hashes agree before the final provenance refresh.
+Commit d0aa0d5daca8 records the full evidence and preserves the unexplained
+worker crash separately from the successful retry.
+
+W2 remains open. Next steps are the remaining format/filter/address/root
+admission, descriptor/counter/atomic, resource/view/plane and state/queue
+matrices; verified foreign multi-subresource/plane contracts or clean refusal
+before the creation DDI; stock planar import parity distinct from source-copy
+oracles; and authorized isolated-host residency/priority evidence or verified
+public admission constraints. The v144/v147 open-refusal failures are already
+documented and must not be repeated as fixes or disguised as OOM. No new
+exception beyond the accepted static-sampler mismatch policy is authorized.
+This shared host was not stressed, and no KMD, registry, signing or reboot
+settings changed.
+
+After this separate notes commit, rebuild the main compiler before the
+standalone package, then verify the native compiler/DDI fixture and the
+eighty new public image controls at clean HEAD. Require the no-argument
+package smoke to report exact HEAD and the main/package DLL SHA256 values
+to match. Retain the final checks in build-rel\w2-v195-final-native.log,
+build-rel\w2-v195-final-images.log and
+build-rel\w2-v195-final-provenance.log.
