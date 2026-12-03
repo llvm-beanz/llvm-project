@@ -146581,3 +146581,102 @@ advertisement changed to hide a failure. Existing notes remain an exact
 byte prefix. Unrelated work and adjacent CTS modifications are preserved;
 nothing was pushed. This is not a full CTS rerun or a claim that every
 reported failure is fixed.
+
+# CTS bounded upper-trip-count unrolling
+
+This follow-up starts from 210 original passes / 17 failures and the same
+five timeout exclusions. Investigated fragcoord-control-flow. Its late
+pre-normalization dump contains flow PHIs and poison-valued captures, but
+the earlier pre-canonicalization IR exposes two ordinary induction loops.
+ScalarEvolution cannot prove exact counts because of early exits, but
+proves a maximum trip count of two for each. Diagnostic simplify/threading
+experiments did not provide a production repair and were not retained.
+
+Extended the existing vertex/fragment unroller rather than adding another
+optimization pipeline or weakening CFG ownership. Exact counts up to 64
+retain llvm.loop.unroll.full. Unknown exact counts with small proven
+maxima use llvm.loop.unroll.enable: unlike unroll.full, it allows the
+existing full unroller to preserve conditional exits while using a maximum.
+Keep the StringRef metadata overload, existing stage filtering and temporary
+DataLayout substitution/restoration. No compute policy or advertised
+capability changes.
+
+The positive regression fails with the original exact-count-only marker.
+Vertex and fragment bounds zero, one, three and seven cover the eight-trip
+limit; specializing every first exit and normal completion verifies all
+30 prefix-sum outcomes. Larger bounds and compute entries retain loops.
+The existing padded matrix-column-stride regression also passes. The first
+implementation passed all 4,517 suite checks and made three remaining
+GraphicsFuzz cases pass. It was committed as a39cd0c7c130.
+
+The exact original-case comparison then caught three real regressions:
+array-idx-multiplied-by-for-loop-idx, cov-loop-fragcoord-identical-condition
+and cov-nested-loops-identical-iterators-compare-same-array-elements became
+unsupported CFGs. Three gains plus three regressions was not acceptable.
+Requiring every entry loop to fit the budgets restored those previous
+passes, deliberately losing the apparent cov-global-loop-counter-for-loop-
+function-call-inside-never-called and loop-call-discard gains. A runtime-
+bounded outer loop regression fails without this entry-wide scope.
+
+The broader comparison caught a second problem with that policy:
+cov-dfdx-dfdy-after-nested-loops exceeded both 60-second attempts. Its
+39-level nest multiplies individually small bounds into excessive growth.
+Excluding all nesting restored that control but lost the fragcoord repair,
+so that experiment was rejected. The final eligibility check carries a
+remaining budget of eight down each nesting path and divides by each
+proven bound. This avoids overflow and caps the nested product, including
+exact counts when checking eligibility for new upper-bound requests.
+If any bound is unknown or exceeds the remaining budget, preserve the
+prior exact-count-only policy for the whole entry. Exact-count decisions
+themselves remain unchanged. The nested regression checks an unknown
+parent, an allowed product of eight and a rejected product of sixteen.
+The excessive-growth assertion fails before the correction. Both actual
+fragcoord and deeply nested derivative draws pass with the final policy.
+The correction, tests and design contract are committed as 4b870051b90e.
+
+Intervening full/isolated runs retained the already documented compute-
+reference snapshot failures at seeds 2454, 2377 and 325, and in
+repeat-dispatch.ll. Missing reference heap words changed across attempts
+while the normal widths agreed. These compute inputs do not exercise this
+graphics-only pass; seed2454 has no loops at all. Do not claim those runtime
+failures repaired or weaken the tests. Preserved logs and seed2454/2377
+input archives in the session files. The final isolated reference controls
+both pass; the unchanged final serial full suite passes 4,518 checks with
+29 Unsupported in 279.15 seconds, with sccache, assertions and disabled PCH.
+
+Final original selection: 227 cases, 211 Pass / 16 Fail. Final broader
+selection: 769 cases, 754 Pass / 13 Fail / 2 NotSupported, including all
+757 GraphicsFuzz cases at 744 Pass / 13 Fail. Exact key-set and per-case
+comparison against the shared-arm baseline finds only fragcoord-control-
+flow changing Fail to Pass. No regression was detected. All 72 loop
+controls and 23 focused controls pass, including the three initially
+regressed CFG controls and deeply nested derivative control. All 1,120
+QPA headers verify FeMe vendor 0x10000 and device identity: 243 original,
+782 broader, 72 loop and 23 focused. Every selection confirmed FeMe in
+its own launch environment; none overlapped our builds/full suites.
+The five known timeout exclusions were not rerun or claimed repaired.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+include upper-bound-{baseline,precanon-baseline,probe}/; the rejected
+upper-bound-original-final/ and upper-bound-scoped-broader-final/ reports;
+upper-bound-{fail-before,scope-fail-before,nesting-fail-before}.log; and
+the final upper-bound-growth-{unit,reference-controls,check-feme-confirmation,
+comparison-verification}.log and upper-bound-growth-{original,broader,
+loop-controls,focused}-final/report.txt. Session files retain captured IR,
+diagnostic experiments, reference input archives and run-upper-bound-final.py.
+Verified report and roadmap updates are committed separately as dbd07ab40a55.
+
+This remains a partial repair: 211 original Pass, 16 Fail, four known
+finite-compute runner timeouts and one intentional device-loss timeout.
+Twelve original GraphicsFuzz CFG/discard shapes, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks
+and one experimental fence-timeout failure remain. Next work includes
+checked-child dispatch, effectful/general shared regions, entry-mask
+lifetime and broader live-outs, genuine tessellation phase scheduling,
+actual missing mandatory features, external certification and a tested
+watchdog/device-loss policy. Investigate the pre-existing compute-reference
+snapshot nondeterminism separately rather than hiding it with retries.
+Broad milestones stay open; no advertisement was relaxed. Existing notes
+remain an exact byte prefix. Unrelated work and adjacent CTS modifications
+are preserved; nothing was pushed. This is not a full CTS rerun or a claim
+that every reported failure is fixed.
