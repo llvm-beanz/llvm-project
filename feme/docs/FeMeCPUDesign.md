@@ -781,9 +781,16 @@ where it's discussed, and summarized here:
   constant-valued merge inputs, the sibling-diamond feasibility check follows
   a nested cycle's unique live exit, matching the later body flattener.
   Otherwise a parent diamond appears unsupported before the peel and loses
-  its protection against newly shared tails. Multiple child exits and
-  overlapping live regions retain their existing restrictions; this does not
-  relax region ownership or remove unreachable relay blocks.
+  its protection against newly shared tails. Also protect a currently uniform
+  resource-controlled diamond when the successful pre-peel probe crosses a
+  child cycle: enclosing-loop masking can make that condition divergent later.
+  Its dominating in-cycle entry checks must be uniform and independent of
+  resource/image reads and parent-header PHIs. Resource-controlled headers,
+  resource-gated header state, resource-independent uniform gates and resource-exit
+  chains without a child retain their existing peeling, which exposes checks
+  for combined exit lowering.
+  Multiple child exits and overlapping live regions retain their existing
+  restrictions; this does not relax region ownership or remove unreachable relays.
 - An **empty diamond arm** (a branch whose true or false successor *is* the
   reconvergence block itself, i.e. an `if` with no corresponding body on
   that side) **is now supported** (roadmap `ENV6(a)`): `DiamondFlattener::

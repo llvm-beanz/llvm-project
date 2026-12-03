@@ -6021,9 +6021,9 @@ bool isSyntheticRelayBlockName(StringRef Name) {
 /// ever gets to flatten the still-nested diamond in its original, cleanly
 /// two-predecessor-owned form).
 ///
-/// Checks every `CondBrInst`-terminated block \p C contains (other than
-/// \p Header/\p Latch themselves, and \p BB -- the block actually being
-/// peeled, whose own shape this guard is not concerned with) by running
+/// Checks divergent or resource-controlled `CondBrInst` blocks \p C contains
+/// (other than \p Header/\p Latch themselves, and \p BB -- the block actually
+/// being peeled, whose own shape this guard is not concerned with) by running
 /// `DiamondFlattener::probeValidate` against each one's own immediate
 /// post-dominator both strictly before and after speculatively applying
 /// this peel's redirects (sharing one retarget/undo pass with the caller,
@@ -6050,6 +6050,7 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
   // Match the body flattener's traversal through previously visited child
   // cycles. Otherwise a valid parent diamond looks obstructed before the
   // peel, preventing the before/after comparison from protecting it.
+  bool CrossesChild = false;
   auto GetChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
     CycleRef Child = CI.getCycle(ChildHeader);
     if (!Child.isValid() || Child == C || CI.getHeader(Child) != ChildHeader ||
@@ -6061,35 +6062,59 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
         for (BasicBlock *Succ : successors(&Block))
           if (!CI.contains(Child, Succ))
             Exits.insert(Succ);
-    return Exits.size() == 1 ? *Exits.begin() : nullptr;
+    if (Exits.size() != 1)
+      return nullptr;
+    CrossesChild = true;
+    return *Exits.begin();
   };
 
   SmallVector<BasicBlock *, 4> Candidates;
+  SmallPtrSet<BasicBlock *, 8> ResourceControlledCandidates;
+  SmallPtrSet<Value *, 8> HeaderValues;
+  for (PHINode &PN : Header->phis())
+    HeaderValues.insert(&PN);
   for (BasicBlock &Cand : F) {
     if (&Cand == BB || &Cand == Header || &Cand == Latch ||
         !CI.contains(C, &Cand))
       continue;
-    // Restricted to a `UniformityInfo`-divergent `CondBr`, the same raw
-    // divergence notion `DiamondFlattener::validate`/`flatten` themselves
-    // already key off (`UI.isDivergentTerminator`, see their own call
-    // sites) -- not `LoopLinearizer::isDivergentBranch`'s broader,
-    // `KnownUniformValues`-aware classification, which this free function
-    // (unlike `LoopLinearizer`'s own members) has no access to. A uniform
-    // `CondBr` is never flattened by `flattenLoopBodyDiamond` in the first
-    // place -- it may instead be a `ChainGate`-style block `LoopLinearizer::
-    // recognizeUniformChainGateMergeBypass` recovers through its own,
-    // entirely separate mechanism, for which `DiamondFlattener::validate`
-    // "succeeding" (it does not know to look for a `ChainGate`'s own
-    // deliberately-external merge predecessor) or "failing" is equally
-    // meaningless here -- confirmed via a real regression this exact
-    // restriction fixes: without it, this guard wrongly treated
-    // `relay_frozen2`'s own uniform `LeafBlock` (whose `R` always has an
-    // external predecessor by design, since that is exactly the shape
-    // `ChainGate` exists to recognize) as something this peel must not
-    // touch, permanently blocking the peel `ChainGate` itself depends on.
     auto *CandBr = dyn_cast<CondBrInst>(Cand.getTerminator());
-    if (CandBr && UI.isDivergentTerminator(CandBr))
+    if (!CandBr)
+      continue;
+    if (UI.isDivergentTerminator(CandBr)) {
       Candidates.push_back(&Cand);
+      continue;
+    }
+    if (CI.getCycle(&Cand) != C)
+      continue;
+    // Predict divergence only for resource diamonds below stable entry checks.
+    // Other exit/gate shapes depend on peeling to expose their real checks.
+    SmallPtrSet<Value *, 8> Visited;
+    if (!dependsOnResourceOrImageLoadInCycle(CandBr->getCondition(), C, CI,
+                                             Visited))
+      continue;
+    auto *CandNode = DT.getNode(&Cand);
+    if (!CandNode)
+      continue;
+    bool StableEntry = true;
+    for (auto *Node = CandNode->getIDom();
+         Node && CI.contains(C, Node->getBlock()); Node = Node->getIDom()) {
+      if (auto *Br = dyn_cast<CondBrInst>(Node->getBlock()->getTerminator())) {
+        Visited.clear();
+        SmallPtrSet<Value *, 8> HeaderVisited;
+        if (UI.isDivergentTerminator(Br) ||
+            dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
+                                                Visited) ||
+            dependsOnTaintedValue(Br->getCondition(), HeaderValues,
+                                  HeaderVisited)) {
+          StableEntry = false;
+          break;
+        }
+      }
+    }
+    if (StableEntry) {
+      Candidates.push_back(&Cand);
+      ResourceControlledCandidates.insert(&Cand);
+    }
   }
   if (Candidates.empty())
     return false;
@@ -6107,8 +6132,12 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
     SmallPtrSet<BasicBlock *, 16> MV;
     SmallPtrSet<BasicBlock *, 16> RB;
     DiamondFlattener Precheck(F, DT, PDT, CI, UI, MV, RB, GetChildExit);
+    CrossesChild = false;
+    // Protect uniform resource control only around a child-containing diamond.
+    // Ordinary resource-exit chains still need peeling to expose their checks.
     if (Precheck.probeValidate(Cand, IDom->getBlock(),
-                               /*AllowCycleBoundaries=*/false))
+                               /*AllowCycleBoundaries=*/false) &&
+        (!ResourceControlledCandidates.contains(Cand) || CrossesChild))
       ValidBeforePeel.insert(Cand);
   }
   if (ValidBeforePeel.empty())
