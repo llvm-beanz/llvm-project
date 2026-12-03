@@ -2349,14 +2349,21 @@ public:
   /// safe to call once the caller has already confirmed, via `validate`,
   /// that the region is a bounded, acyclic chain of reconverging diamonds
   /// (no cycle boundary crossed) -- the plain successor-walk below assumes
-  /// that, rather than re-deriving it itself.
-  bool regionHasStageMaskOps(BasicBlock *Start, BasicBlock *End) {
+  /// that, rather than re-deriving it itself. Late cleanup can skip finalized
+  /// children whose entry-mask callback proves they preserve invocation masks.
+  bool regionHasStageMaskOps(BasicBlock *Start, BasicBlock *End,
+                             bool SkipFinalizedChildren = false) {
     SmallPtrSet<BasicBlock *, 8> Visited;
     SmallVector<BasicBlock *, 8> Worklist{Start};
     while (!Worklist.empty()) {
       BasicBlock *BB = Worklist.pop_back_val();
       if (BB == End || !Visited.insert(BB).second)
         continue;
+      if (SkipFinalizedChildren && GetAlreadyLinearizedCycleExit)
+        if (BasicBlock *Exit = GetAlreadyLinearizedCycleExit(BB)) {
+          Worklist.push_back(Exit);
+          continue;
+        }
       for (Instruction &I : *BB) {
         auto *Call = dyn_cast<CallInst>(&I);
         if (!Call)
@@ -2435,7 +2442,6 @@ public:
     return false;
   }
 
-
   /// Roadmap L292: like `flattenLoopBodyDiamond`, but for an entire,
   /// externally-identified loop-body region `[Start, End)` in one walk,
   /// threading an externally-supplied, already loop-carried \p Masks
@@ -2492,9 +2498,10 @@ public:
   /// boundary) -- only this one, outermost step bypasses the check.
   /// Returns `std::nullopt`, emitting no diagnostic, when \p Start does
   /// not have the simple shape this requires (no two-way branch, no
-  /// immediate post-dominator, an empty arm, a reconvergence point without
+  /// immediate post-dominator, a reconvergence point without
   /// exactly two predecessors, or either arm's own interior fails to
-  /// validate) -- the caller is expected to diagnose that itself.
+  /// validate) -- the caller is expected to diagnose that itself. Empty arms
+  /// require already-masked memory and safely speculatable instructions.
   std::optional<BasicBlock *> flattenKnownDivergentBranch(BasicBlock *Start,
                                                            MaskPair Masks);
   /// Roadmap ENV6(e)(4a): whether the cycle-boundary block \p BB is the
@@ -3652,7 +3659,7 @@ DiamondFlattener::flattenLoopBodyDiamond(BasicBlock *Start,
   // the loop's real mask, silently baked in a wrong, always-"demote never
   // happened before this iteration" guess, corrupting every later
   // iteration's masked output.
-  if (regionHasStageMaskOps(Start, R) ||
+  if (regionHasStageMaskOps(Start, R, /*SkipFinalizedChildren=*/true) ||
       (RequireMaskedMemory && !regionCanBeRemasked(Start, R))) {
     // Roadmap L425(a) (3rd bug): the `validate` call just above has
     // already inserted every block its walk visited into the *shared*
@@ -3780,7 +3787,7 @@ DiamondFlattener::flattenKnownDivergentBranch(BasicBlock *Start,
   BasicBlock *T = Br->getSuccessor(0);
   BasicBlock *Fsucc = Br->getSuccessor(1);
   BasicBlock *R = immediatePostDom(Start);
-  if (!R || T == R || Fsucc == R || !R->hasNPredecessors(2))
+  if (!R || !DT.dominates(Start, R) || !R->hasNPredecessors(2))
     return std::nullopt;
   // Roadmap L419(w): if `Start` sits inside some cycle `SC` but `R` does
   // not (i.e. `R` is that cycle's own exit block, or further out still),
@@ -3827,6 +3834,8 @@ DiamondFlattener::flattenKnownDivergentBranch(BasicBlock *Start,
     return std::nullopt;
   SmallPtrSet<BasicBlock *, 16> FRegionBlocks(LastRegionVisited.begin(),
                                               LastRegionVisited.end());
+  if ((T == R || Fsucc == R) && !regionCanBeRemasked(Start, R))
+    return std::nullopt;
   for (BasicBlock *BB : CycleBoundaryBlocks) {
     auto *BBr = dyn_cast<CondBrInst>(BB->getTerminator());
     bool Tolerable = BBr && CycleBoundaryEnd.lookup(BB) == R &&
@@ -3843,7 +3852,7 @@ DiamondFlattener::flattenKnownDivergentBranch(BasicBlock *Start,
   auto PredIt = pred_begin(R);
   BasicBlock *Pred0 = *PredIt++;
   BasicBlock *Pred1 = *PredIt;
-  BasicBlock *TPred = DT.dominates(T, Pred0) ? Pred0 : Pred1;
+  BasicBlock *TPred = T == R ? Start : (DT.dominates(T, Pred0) ? Pred0 : Pred1);
   BasicBlock *FPred = TPred == Pred0 ? Pred1 : Pred0;
 
   Value *Cond = Br->getCondition();
@@ -3870,7 +3879,7 @@ DiamondFlattener::flattenKnownDivergentBranch(BasicBlock *Start,
   MaskPair FMasks{CondBuilder.CreateAnd(Masks.Live, NotCond, "live.f"),
                   CondBuilder.CreateAnd(Masks.SideEffect, NotCond, "sideeffect.f")};
 
-  UncondBrInst::Create(T, Br->getIterator());
+  UncondBrInst::Create(T == R ? Fsucc : T, Br->getIterator());
   Br->eraseFromParent();
 
   // Roadmap ENV7(f): re-narrow any stage op `LoopLinearizer`'s own
@@ -4483,10 +4492,11 @@ public:
   /// this pass supports. Returns whether \p F was changed.
   bool run();
 
-  /// Recognize a finalized, pure leaf cycle whose retained entry masks can be
-  /// narrowed by a diamond exposed after loop-exit captures are frozen.
-  BasicBlock *getPureMaskedCycleExit(BasicBlock *Header, CycleInfo &CurrentCI,
-                                     StableUniformityInfo &CurrentUI) {
+  /// Recognize a finalized leaf whose entry masks can be narrowed by a late
+  /// diamond. Memory requires predicates and voted control throughout.
+  BasicBlock *getFinalizedMaskedCycleExit(BasicBlock *Header,
+                                          CycleInfo &CurrentCI,
+                                          StableUniformityInfo &CurrentUI) {
     CycleRef C = CurrentCI.getCycle(Header);
     auto It = HeaderActiveMasks.find(Header);
     if (!C.isValid() || !CurrentCI.children(C).empty() ||
@@ -4502,22 +4512,36 @@ public:
           return !CurrentCI.contains(C, Pred);
         }) != 1)
       return nullptr;
+    bool HasMaskedMemory = false;
+    bool HasNonVotingBranch = false;
     for (BasicBlock *BB : CurrentCI.getBlocks(C))
       for (Instruction &I : *BB) {
         if (auto *Br = dyn_cast<CondBrInst>(&I)) {
           if (CurrentUI.isDivergentTerminator(Br))
             return nullptr;
+          auto *Cond = dyn_cast<CallInst>(Br->getCondition());
+          HasNonVotingBranch |= !Cond || !isMaskAnyCall(*Cond);
           continue;
         }
         if (isa<PHINode, UncondBrInst>(I))
           continue;
-        if (auto *Call = dyn_cast<CallInst>(&I))
+        if (auto *Call = dyn_cast<CallInst>(&I)) {
+          auto Resource = matchResourceCall(*Call);
+          auto Image = matchImageCall(*Call);
+          if (matchMaskedLoad(*Call) || matchMaskedStore(*Call) ||
+              (Resource && Resource->Mask) || (Image && Image->Mask)) {
+            HasMaskedMemory = true;
+            continue;
+          }
           if (Function *Callee = Call->getCalledFunction();
               Callee && Callee->getName() == "feme.cpu.mask.any")
             continue;
+        }
         if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
           return nullptr;
       }
+    if (HasMaskedMemory && HasNonVotingBranch)
+      return nullptr;
     SmallVector<BasicBlock *, 2> Exits;
     CurrentCI.getExitBlocks(C, Exits);
     return Exits.size() == 1 ? Exits.front() : nullptr;
@@ -4690,10 +4714,9 @@ private:
   /// be skipped here rather than re-examined as if it belonged to \p C.
   /// \p IncludeDivergent also lowers the closed pre-check diamonds admitted
   /// by collectUniformPassThroughRegion with AllowDivergentDiamonds.
-  bool
-  flattenTaintedBranchesInRegion(const SmallPtrSetImpl<BasicBlock *> &Region,
-                                 MaskPair Masks, CycleRef C,
-                                 bool IncludeDivergent = false);
+  bool flattenTaintedBranchesInRegion(
+      const SmallPtrSetImpl<BasicBlock *> &Region, MaskPair Masks, CycleRef C,
+      ArrayRef<BasicBlock *> OwnedExitChecks, bool IncludeDivergent = false);
 
   /// Returns whether a value has the `.linearized` suffix, indicating it was
   /// created by DiamondFlattener when collapsing a divergent branch. Such
@@ -7272,124 +7295,132 @@ bool LoopLinearizer::isDivergentBranch(const CondBrInst *Br) const {
 
 bool LoopLinearizer::flattenTaintedBranchesInRegion(
     const SmallPtrSetImpl<BasicBlock *> &Region, MaskPair Masks, CycleRef C,
-    bool IncludeDivergent) {
-  // Collect candidates up front: `Region` is a `SmallPtrSet` with no
-  // control-flow order, and flattening one block's diamond can delete
-  // its own arms -- iterating a fixed snapshot avoids re-examining (or
-  // dereferencing) anything a sibling candidate's own flatten already
-  // removed.
-  SmallVector<BasicBlock *, 4> Candidates;
+    ArrayRef<BasicBlock *> OwnedExitChecks, bool IncludeDivergent) {
+  // Snapshot each batch: flattening can consume another candidate's diamond.
+  // Repeat because flattening a load-controlled branch can replace a
+  // constants-only PHI with a tainted select used by another branch. Each
+  // successful flatten removes a conditional branch, so this reaches a
+  // fixpoint.
   SmallPtrSet<Value *, 1> EmptyTainted;
-  for (BasicBlock *BB : Region) {
-    auto *CBr = dyn_cast<CondBrInst>(BB->getTerminator());
-    if (!CBr)
-      continue;
-    // Roadmap L419(x): `BB` may be a different, nested child cycle's own
-    // header or latch -- `PreRegion`/`PostRegion` collect every block on
-    // a uniform pass-through walk from this cycle's `CheckBlock`/
-    // `CheckExit` without regard to cycle nesting, and a child cycle's
-    // own exit check sitting on that walk is not itself a member of this
-    // cycle `C`'s own body in the sense this scan cares about -- it was
-    // already linearized (and, if genuinely divergent, already correctly
-    // masked) in its own right when that child cycle was processed. Res-
-    // canning it here as if it were one of `C`'s own candidates double-
-    // counts it: `dependsOnTaintedValue` sees the same taint this cycle's
-    // masking threaded into a shared resource/image load and incorrectly
-    // treats the child cycle's own, already-resolved, genuinely uniform
-    // exit check as newly mask-dependent, which `flattenKnownDivergentBranch`
-    // then (correctly, given this faulty premise) refuses to flatten --
-    // found reducing `do_while_dynamic_iterations.{dowhile_trap,nested,
-    // nested_sequence,nested_tricky_dataflow_{1,2}}_{fragment,vertex}`
-    // (`L419(w)`'s own newly-regressed cases). Excluding `BB` here, at
-    // the point this scan actually consumes cycle membership, is
-    // deliberately narrower than excluding it from `OtherCondBrBlocks`'s
-    // own raw collection in `linearizeCycle` -- an earlier attempt at the
-    // latter caused an infinite loop (that collection's result is relied
-    // on by several other, unrelated decisions this scan does not make).
-    if (CycleRef BBCycle = CI.getCycle(BB); BBCycle.isValid() && BBCycle != C)
-      continue;
-    if (KnownUniformValues.contains(CBr->getCondition()))
-      continue;
-    SmallPtrSet<Value *, 8> Visited;
-    if ((IncludeDivergent && isDivergentBranch(CBr)) ||
-        dependsOnTaintedValue(CBr->getCondition(), EmptyTainted, Visited))
-      Candidates.push_back(BB);
-  }
-  for (BasicBlock *BB : Candidates) {
-    // A sibling candidate's own flatten may have already folded this one
-    // away as one of its own arms.
-    if (!isa<CondBrInst>(BB->getTerminator()))
-      continue;
-    // The parent's masking can expose a diamond around an already-finalized
-    // child. Preserve its interior and narrow only its surviving entry PHIs.
-    // Without outgoing invocation-mask changes, the diamond's merged masks
-    // remain the caller's original pair.
-    auto GetMaskedChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
-      CycleRef Child = CI.getCycle(ChildHeader);
-      auto It = HeaderActiveMasks.find(ChildHeader);
-      if (!Child.isValid() || CI.getParentCycle(Child) != C ||
-          CI.getHeader(Child) != ChildHeader || !CI.children(Child).empty() ||
-          It == HeaderActiveMasks.end() || !DT.dominates(BB, ChildHeader))
-        return nullptr;
-      MaskPair Entry = It->second.get();
-      auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
-      auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
-      if (!Live || !SideEffect || Live->getParent() != ChildHeader ||
-          SideEffect->getParent() != ChildHeader ||
-          llvm::count_if(predecessors(ChildHeader), [&](BasicBlock *Pred) {
-            return !CI.contains(Child, Pred);
-          }) != 1)
-        return nullptr;
-      for (BasicBlock &ChildBB : F) {
-        if (!CI.contains(Child, &ChildBB))
-          continue;
-        for (Instruction &I : ChildBB) {
-          if (auto *Br = dyn_cast<CondBrInst>(&I)) {
-            SmallPtrSet<Value *, 8> Visited;
-            if (!KnownUniformValues.contains(Br->getCondition()) &&
-                (isDivergentBranch(Br) ||
-                 dependsOnTaintedValue(Br->getCondition(), EmptyTainted,
-                                       Visited)))
+  for (;;) {
+    SmallVector<BasicBlock *, 4> Candidates;
+    for (BasicBlock *BB : Region) {
+      auto *CBr = dyn_cast<CondBrInst>(BB->getTerminator());
+      if (!CBr)
+        continue;
+      // Backedge selects can expose taint in a natural exit already owned by
+      // loop lowering. Its masks and captures must not be reinterpreted as a
+      // locally reconverging body diamond.
+      if (llvm::is_contained(OwnedExitChecks, BB))
+        continue;
+      // Roadmap L419(x): `BB` may be a different, nested child cycle's own
+      // header or latch -- `PreRegion`/`PostRegion` collect every block on
+      // a uniform pass-through walk from this cycle's `CheckBlock`/
+      // `CheckExit` without regard to cycle nesting, and a child cycle's
+      // own exit check sitting on that walk is not itself a member of this
+      // cycle `C`'s own body in the sense this scan cares about -- it was
+      // already linearized (and, if genuinely divergent, already correctly
+      // masked) in its own right when that child cycle was processed. Res-
+      // canning it here as if it were one of `C`'s own candidates double-
+      // counts it: `dependsOnTaintedValue` sees the same taint this cycle's
+      // masking threaded into a shared resource/image load and incorrectly
+      // treats the child cycle's own, already-resolved, genuinely uniform
+      // exit check as newly mask-dependent, which `flattenKnownDivergentBranch`
+      // then (correctly, given this faulty premise) refuses to flatten --
+      // found reducing `do_while_dynamic_iterations.{dowhile_trap,nested,
+      // nested_sequence,nested_tricky_dataflow_{1,2}}_{fragment,vertex}`
+      // (`L419(w)`'s own newly-regressed cases). Excluding `BB` here, at
+      // the point this scan actually consumes cycle membership, is
+      // deliberately narrower than excluding it from `OtherCondBrBlocks`'s
+      // own raw collection in `linearizeCycle` -- an earlier attempt at the
+      // latter caused an infinite loop (that collection's result is relied
+      // on by several other, unrelated decisions this scan does not make).
+      if (CycleRef BBCycle = CI.getCycle(BB); BBCycle.isValid() && BBCycle != C)
+        continue;
+      if (KnownUniformValues.contains(CBr->getCondition()))
+        continue;
+      SmallPtrSet<Value *, 8> Visited;
+      if ((IncludeDivergent && isDivergentBranch(CBr)) ||
+          dependsOnTaintedValue(CBr->getCondition(), EmptyTainted, Visited))
+        Candidates.push_back(BB);
+    }
+    if (Candidates.empty())
+      return true;
+    for (BasicBlock *BB : Candidates) {
+      // A sibling candidate's own flatten may have already folded this one
+      // away as one of its own arms.
+      if (!isa<CondBrInst>(BB->getTerminator()))
+        continue;
+      // The parent's masking can expose a diamond around an already-finalized
+      // child. Preserve its interior and narrow only its surviving entry PHIs.
+      // Without outgoing invocation-mask changes, the diamond's merged masks
+      // remain the caller's original pair.
+      auto GetMaskedChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
+        CycleRef Child = CI.getCycle(ChildHeader);
+        auto It = HeaderActiveMasks.find(ChildHeader);
+        if (!Child.isValid() || CI.getParentCycle(Child) != C ||
+            CI.getHeader(Child) != ChildHeader || !CI.children(Child).empty() ||
+            It == HeaderActiveMasks.end() || !DT.dominates(BB, ChildHeader))
+          return nullptr;
+        MaskPair Entry = It->second.get();
+        auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
+        auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
+        if (!Live || !SideEffect || Live->getParent() != ChildHeader ||
+            SideEffect->getParent() != ChildHeader ||
+            llvm::count_if(predecessors(ChildHeader), [&](BasicBlock *Pred) {
+              return !CI.contains(Child, Pred);
+            }) != 1)
+          return nullptr;
+        for (BasicBlock &ChildBB : F) {
+          if (!CI.contains(Child, &ChildBB))
+            continue;
+          for (Instruction &I : ChildBB) {
+            if (auto *Br = dyn_cast<CondBrInst>(&I)) {
+              SmallPtrSet<Value *, 8> Visited;
+              if (!KnownUniformValues.contains(Br->getCondition()) &&
+                  (isDivergentBranch(Br) ||
+                   dependsOnTaintedValue(Br->getCondition(), EmptyTainted,
+                                         Visited)))
+                return nullptr;
+              continue;
+            }
+            if (isa<PHINode, UncondBrInst>(I))
+              continue;
+            if (auto *Call = dyn_cast<CallInst>(&I)) {
+              if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
+                continue;
+              if (auto Resource = matchResourceCall(*Call);
+                  Resource && Resource->Mask)
+                continue;
+              if (auto Image = matchImageCall(*Call); Image && Image->Mask)
+                continue;
+              if (Function *Callee = Call->getCalledFunction();
+                  Callee && Callee->getName() == "feme.cpu.mask.any")
+                continue;
+            }
+            if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
               return nullptr;
-            continue;
           }
-          if (isa<PHINode, UncondBrInst>(I))
-            continue;
-          if (auto *Call = dyn_cast<CallInst>(&I)) {
-            if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
-              continue;
-            if (auto Resource = matchResourceCall(*Call);
-                Resource && Resource->Mask)
-              continue;
-            if (auto Image = matchImageCall(*Call); Image && Image->Mask)
-              continue;
-            if (Function *Callee = Call->getCalledFunction();
-                Callee && Callee->getName() == "feme.cpu.mask.any")
-              continue;
-          }
-          if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
-            return nullptr;
         }
+        ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
+        SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
+        return UniqueExits.size() == 1 ? *UniqueExits.begin() : nullptr;
+      };
+      auto NarrowChildEntry = [&](BasicBlock *ChildHeader,
+                                  const MaskPair &Entry) {
+        rethreadNestedEntryMasks(ChildHeader, Entry);
+      };
+      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
+                          GetMaskedChildExit, NarrowChildEntry);
+      if (!DF.flattenKnownDivergentBranch(BB, Masks)) {
+        diagnose(F, "loop has a divergent or mask-dependent branch in '" +
+                        BB->getName() +
+                        "' that does not have the simple shape this pass can "
+                        "flatten (roadmap milestone 6 deviation)");
+        return false;
       }
-      ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
-      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
-      return UniqueExits.size() == 1 ? *UniqueExits.begin() : nullptr;
-    };
-    auto NarrowChildEntry = [&](BasicBlock *ChildHeader,
-                                const MaskPair &Entry) {
-      rethreadNestedEntryMasks(ChildHeader, Entry);
-    };
-    DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
-                        GetMaskedChildExit, NarrowChildEntry);
-    if (!DF.flattenKnownDivergentBranch(BB, Masks)) {
-      diagnose(F, "loop has a divergent or mask-dependent branch in '" +
-                      BB->getName() +
-                      "' that does not have the simple shape this pass can "
-                      "flatten (roadmap milestone 6 deviation)");
-      return false;
     }
   }
-  return true;
 }
 
 Value *LoopLinearizer::markUniformIfOperandsAreUniform(Value *V,
@@ -8442,6 +8473,11 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       }
     }
   }
+  SmallVector<BasicBlock *, 2> OwnedExitChecks;
+  if (HeaderExit)
+    OwnedExitChecks.push_back(HeaderExit->Br->getParent());
+  if (LatchExit)
+    OwnedExitChecks.push_back(LatchExit->Br->getParent());
   bool FoldedChildEntry =
       HeaderExit && foldConditionalChildEntry(C, ExitBlock, *HeaderExit);
   // A later natural exit must not overwrite an already-retired lane's reason.
@@ -8713,8 +8749,10 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       return false;
     }
     SmallVector<BasicBlock *, 2> UniformExitCandidates = OtherCondBrBlocks;
+    bool HadMultipleUniformCandidates = UniformExitCandidates.size() > 1;
     bool HasUniformNestedContinuation = false;
-    if (UniformExitCandidates.size() > 1) {
+    bool HasMemoryControlledExits = false;
+    if (!UniformExitCandidates.empty()) {
       // Child-cycle checks are not decisions of this loop. Predict a sole
       // resource-dependent body exit without redirecting uniform switch
       // regions or changing the shared conditional-block inventory.
@@ -8723,8 +8761,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // Uniform diamonds can coexist with a resource-dependent exit. Account
       // for that exit before masking their reads makes its predicate divergent.
       // Memory-dependent prefixes need a closed-region proof before selecting
-      // an exit. Memory-derived header/latch checks keep whole-body lowering.
-      if (UniformExitCandidates.size() > 1 && DivergentCandidates.empty()) {
+      // an exit. A memory-dependent header must participate in that lowering.
+      if (!UniformExitCandidates.empty() && DivergentCandidates.empty()) {
         SmallPtrSet<Value *, 16> MemoryLoads;
         for (BasicBlock &BB : F)
           if (CI.contains(C, &BB))
@@ -8741,11 +8779,12 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         });
         bool ClosedMemoryPrefix = false;
         SmallPtrSet<Value *, 8> HeaderMemoryVisited, LatchMemoryVisited;
+        bool MemoryDependentHeader =
+            HeaderExit && dependsOnTaintedValue(HeaderExit->Cond, MemoryLoads,
+                                                HeaderMemoryVisited);
         if (MemoryDependentControl && HeaderExit &&
             HeaderExit->Br->getParent() == Header && !HeaderDivergent &&
             !LatchDivergent && CI.children(C).empty() &&
-            !dependsOnTaintedValue(HeaderExit->Cond, MemoryLoads,
-                                   HeaderMemoryVisited) &&
             (!LatchExit || !dependsOnTaintedValue(LatchExit->Cond, MemoryLoads,
                                                   LatchMemoryVisited))) {
           SmallVector<BasicBlock *, 2> Exits;
@@ -8765,6 +8804,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                 collectUniformPassThroughRegion(Exit->StayInLoop, Latch,
                                                 ExitBlock, C, PeeledFrom)
                     .has_value();
+            HasMemoryControlledExits =
+                MemoryDependentHeader && ClosedMemoryPrefix;
           }
         }
         if (!MemoryDependentControl || ClosedMemoryPrefix) {
@@ -8794,17 +8835,18 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           }
         }
       }
-      if (UniformExitCandidates.size() == 1) {
+      if (HadMultipleUniformCandidates && UniformExitCandidates.size() == 1) {
         SmallPtrSet<Value *, 8> Visited;
         auto *Br =
             cast<CondBrInst>(UniformExitCandidates.front()->getTerminator());
-        if (!HasUniformNestedContinuation &&
+        if (!HasUniformNestedContinuation && !HasMemoryControlledExits &&
             !dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
                                                  Visited))
           UniformExitCandidates.clear();
       }
     }
-    if (RealExitCandidates.empty() && cycleHasMaskOps(C) &&
+    if (RealExitCandidates.empty() &&
+        (cycleHasMaskOps(C) || HasMemoryControlledExits) &&
         UniformExitCandidates.size() == 1) {
       // Roadmap L419(h): a body-level break check whose own condition is
       // *uniform* (not divergent) is invisible to `DivergentCandidates`
@@ -8895,6 +8937,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // own `!HeaderDivergent && !LatchDivergent`/`CycleHasMaskOps` check.
       HasDeferredDivergentCandidates = !DivergentCandidates.empty();
     } else {
+      HeaderDivergent |= HasMemoryControlledExits;
       // This cycle already uses combined exit lowering. Its header must also
       // participate if a resource load in an ancestor will become masked.
       // A forward-relayed header must not claim the body check a second time.
@@ -9540,7 +9583,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // block there for a `CondBr` that only *looked* uniform before that
     // narrowing happened (see `flattenTaintedBranchesInRegion`'s own
     // comment for the full root-cause writeup).
-    if (!flattenTaintedBranchesInRegion(*PreRegion, Masks, C,
+    if (!flattenTaintedBranchesInRegion(*PreRegion, Masks, C, OwnedExitChecks,
                                         FlattenPreRegionDiamonds))
       return false;
     // Roadmap ENV7(d): `flattenTaintedBranchesInRegion` can flatten a
@@ -9853,7 +9896,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         rethreadNestedEntryMasks(ChainGateMergeBlock, EffectiveMasksAfterCheck);
       }
       // Roadmap L419(w): see the identical `PreRegion` call above.
-      if (!flattenTaintedBranchesInRegion(*PostRegion, MasksAfterCheck, C))
+      if (!flattenTaintedBranchesInRegion(*PostRegion, MasksAfterCheck, C,
+                                          OwnedExitChecks))
         return false;
     }
     applyStageMasks(*Latch, EffectiveMasksAfterCheck);
@@ -11471,17 +11515,17 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
       DiamondFlattener DF2(F, DT3, PDT3, CI3, UI3, MergeVisited,
                            ResolvedBlocks);
       BasicBlock *LateDiamondStart = nullptr;
-      auto GetPureCycleExit = [&](BasicBlock *Header) -> BasicBlock * {
+      auto GetFinalizedCycleExit = [&](BasicBlock *Header) -> BasicBlock * {
         if (!DT3.dominates(LateDiamondStart, Header))
           return nullptr;
-        return LL.getPureMaskedCycleExit(Header, CI3, UI3);
+        return LL.getFinalizedMaskedCycleExit(Header, CI3, UI3);
       };
       auto NarrowCycleEntry = [&](BasicBlock *Header, const MaskPair &Masks) {
         LL.narrowLateCycleEntryMasks(Header, Masks);
       };
-      DiamondFlattener PureChildDF(F, DT3, PDT3, CI3, UI3, MergeVisited,
-                                   ResolvedBlocks, GetPureCycleExit,
-                                   NarrowCycleEntry);
+      DiamondFlattener FinalizedChildDF(F, DT3, PDT3, CI3, UI3, MergeVisited,
+                                        ResolvedBlocks, GetFinalizedCycleExit,
+                                        NarrowCycleEntry);
       bool FlattenedAny = true;
       while (FlattenedAny) {
         FlattenedAny = false;
@@ -11494,7 +11538,7 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
           // never replaced, and which cannot change invocation-mask state.
           bool InCycle = CI3.getCycle(&BB).isValid();
           LateDiamondStart = &BB;
-          auto &Flattener = InCycle ? DF2 : PureChildDF;
+          auto &Flattener = InCycle ? DF2 : FinalizedChildDF;
           if (Flattener.flattenLoopBodyDiamond(
                   &BB, /*RequireMaskedMemory=*/InCycle)) {
             Changed = true;

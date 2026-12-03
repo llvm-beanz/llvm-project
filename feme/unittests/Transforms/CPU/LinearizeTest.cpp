@@ -137,10 +137,12 @@ TEST(LinearizeTest, GuardsIntegerDivisorsInSerializedArms) {
 }
 
 TEST(LinearizeTest, RemasksLoopMemoryDiamondAfterItsConditionBecomesDivergent) {
-  for (bool HasOpaqueCall : {false, true}) {
-    SCOPED_TRACE(HasOpaqueCall);
-    LLVMContext Ctx;
-    std::string IR = R"(
+  for (bool HasOpaqueCall : {false, true})
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(HasOpaqueCall);
+      SCOPED_TRACE(Reverse);
+      LLVMContext Ctx;
+      std::string IR = R"(
       define void @main(ptr %state, i1 %mode) #0 {
       Flow8:
         %input = call float @feme.stage.input.load.f32(
@@ -180,21 +182,26 @@ TEST(LinearizeTest, RemasksLoopMemoryDiamondAfterItsConditionBecomesDivergent) {
       declare void @opaque()
       attributes #0 = { "hlsl.shader"="pixel" "feme.shader.stage"="fragment" }
     )";
-    if (HasOpaqueCall)
-      IR.insert(IR.find("        br label %merge\n"),
-                "        call void @opaque()\n");
-    auto M = parseIR(Ctx, IR);
-    ASSERT_TRUE(M);
-    EXPECT_TRUE(run(*M));
-    ASSERT_FALSE(verifyModule(*M, &errs()));
-    Function *F = M->getFunction("main");
-    BasicBlock *Relay = nullptr;
-    for (BasicBlock &BB : *F)
-      if (BB.getName() == "Flow6")
-        Relay = &BB;
-    ASSERT_TRUE(Relay);
-    EXPECT_EQ(isa<CondBrInst>(Relay->getTerminator()), HasOpaqueCall);
-  }
+      if (HasOpaqueCall)
+        IR.insert(IR.find("        br label %merge\n"),
+                  "        call void @opaque()\n");
+      if (Reverse) {
+        const char *Branch = "br i1 %take, label %fallback, label %merge";
+        IR.replace(IR.find(Branch), strlen(Branch),
+                   "br i1 %take, label %merge, label %fallback");
+      }
+      auto M = parseIR(Ctx, IR);
+      ASSERT_TRUE(M);
+      EXPECT_TRUE(run(*M));
+      ASSERT_FALSE(verifyModule(*M, &errs()));
+      Function *F = M->getFunction("main");
+      BasicBlock *Relay = nullptr;
+      for (BasicBlock &BB : *F)
+        if (BB.getName() == "Flow6")
+          Relay = &BB;
+      ASSERT_TRUE(Relay);
+      EXPECT_EQ(isa<CondBrInst>(Relay->getTerminator()), HasOpaqueCall);
+    }
 }
 
 TEST(LinearizeTest, RemasksSerializedOutputWithItsLoopPredicate) {

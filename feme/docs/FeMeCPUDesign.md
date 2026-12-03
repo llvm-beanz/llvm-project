@@ -548,9 +548,11 @@ where it's discussed, and summarized here:
   A leaf's ordinary-memory-dependent prefix may also use this path when
   diamond validation proves a closed region up to its sole body exit,
   without invocation-mask changes, and its continuation passes the uniform
-  walk to the latch. Header/latch conditions must not depend on ordinary
-  memory. Other memory-dependent and already-divergent regions retain their
-  whole-body lowering path.
+  walk to the latch. The latch condition must remain memory-independent.
+  A memory-dependent header must instead join the selected body exit in
+  combined exit masking; this also applies to a sole body candidate without
+  resource/image calls. Other memory-dependent and already-divergent regions
+  retain their whole-body lowering path.
 - **A uniform exit may precede a finalized child continuation.** With a
   separate uniform header exit, the sole body exit need not be
   resource-derived when its pre/post-check regions pass the existing
@@ -681,19 +683,24 @@ where it's discussed, and summarized here:
   Loop-control edges, invocation-mask state changes, other memory accesses
   and opaque side effects remain deferred; this is not general remasking of
   stage/resource calls.
-- **A late post-loop dispatch may enclose a finalized pure leaf cycle.**
+- **A late post-loop dispatch may enclose a finalized masked leaf cycle.**
   Freezing an exit reason can make an originally uniform dispatch divergent
   only after cycle lowering. The out-of-cycle cleanup may skip a child
   whose live and side-effect entry-mask PHIs survive, whose sole external
   entry is dominated by that dispatch, and whose unique exit rejoins the
-  ordinary validated diamond. Its body must be memory-free and safely
-  speculatable apart from the existing uniform mask vote; remaining physical
-  branches must be uniform. Narrow the retained entry masks through the
-  existing child callback instead of revisiting the finalized interior.
+  ordinary validated diamond. A memory-free body must remain safely
+  speculatable apart from uniform mask votes, with uniform physical branches.
+  A memory-bearing body admits only ordinary masked loads/stores and
+  predicated resource/image calls, and every physical conditional must use a
+  direct `mask.any` vote. This stronger control proof remains valid when
+  narrowing entry masks changes private-memory values. Narrow the entry masks
+  through the existing child callback instead of revisiting the finalized interior.
   Existing merge selects preserve the child's capture and distinct bypass
-  values. In-cycle cleanup is unchanged. Nested children, erased entry-mask
-  PHIs, ordinary/resource/image memory, opaque calls and invocation-mask
-  operations remain excluded from this extension.
+  values. Late mask-operation discovery skips only these validated,
+  mask-preserving children rather than rejecting their already-predicated
+  writes. In-cycle cleanup is unchanged. Nested children, erased entry-mask
+  PHIs, unmasked memory, opaque calls and invocation-mask operations remain
+  excluded from this extension.
 - **A checked loop's tainted diamond may enclose a masked leaf child.**
   During parent exit lowering, predicating a resource read can make a
   previously uniform body gate divergent. The existing pre/post-check
@@ -707,8 +714,15 @@ where it's discussed, and summarized here:
   Narrow the retained entry PHIs with the selected arm's masks instead
   of remasking the finalized interior. Existing diamond merge selects
   retain the child's captured values and distinct bypass values. This
-  does not extend late out-of-cycle cleanup to memory-bearing children,
-  nested children or erased entry-mask state.
+  does not admit nested children or erased entry-mask state. Repeat parent
+  taint discovery after each batch: flattening a load-dependent branch can
+  replace a constants-only PHI with a tainted select used by a later branch.
+  Successful flattening removes a conditional branch, bounding this fixpoint.
+  Natural header/latch exit checks remain owned by loop exit lowering, not
+  rescanned as body diamonds when backedge selects acquire memory taint.
+  Newly exposed empty-arm diamonds use the existing masked-memory/speculation
+  proof; execute their nonempty arm with the appropriate polarity. Opaque
+  calls and invocation-mask changes remain rejected.
   An initially uniform, pure leaf can lack that retained state entirely.
   Before its uniform-loop early bailout, retain entry-mask PHIs when its
   exit check is in the header and a uniform resource/image-dependent gate
