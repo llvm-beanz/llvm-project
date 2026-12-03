@@ -2156,6 +2156,41 @@ static bool foldDiscardSelfLoops(Function &F) {
   return true;
 }
 
+/// Remove repeated loop decisions whose result is fixed by a dominating edge.
+/// Otherwise an impossible backedge can hide an ordinary loop exit.
+static bool foldRepeatedLoopConditions(Function &F) {
+  DominatorTree DT(F);
+  CycleInfo CI;
+  CI.compute(F);
+  SmallVector<std::pair<CondBrInst *, bool>, 4> Known;
+  for (BasicBlock &BB : F) {
+    auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
+    if (!Br || !CI.getCycle(&BB).isValid() || isa<Constant>(Br->getCondition()))
+      continue;
+    for (User *U : Br->getCondition()->users()) {
+      auto *Earlier = dyn_cast<CondBrInst>(U);
+      if (!Earlier || Earlier == Br)
+        continue;
+      for (unsigned Side = 0; Side != 2; ++Side)
+        if (DT.dominates(BasicBlockEdge(Earlier->getParent(),
+                                        Earlier->getSuccessor(Side)),
+                         &BB)) {
+          Known.emplace_back(Br, Side == 0);
+          break;
+        }
+      if (!Known.empty() && Known.back().first == Br)
+        break;
+    }
+  }
+  for (auto [Br, Value] : Known) {
+    Br->setCondition(ConstantInt::get(Type::getInt1Ty(F.getContext()), Value));
+    ConstantFoldTerminator(Br->getParent(), /*DeleteDeadConditions=*/true);
+  }
+  if (!Known.empty())
+    EliminateUnreachableBlocks(F);
+  return !Known.empty();
+}
+
 //===----------------------------------------------------------------------===//
 // Divergent diamonds.
 //===----------------------------------------------------------------------===//
@@ -11096,6 +11131,7 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
     // see `foldConstantConditionBranches`'s own comment.
     Changed |= foldConstantConditionBranches(F);
     Changed |= foldDiscardSelfLoops(F);
+    Changed |= foldRepeatedLoopConditions(F);
 
     DominatorTree DT(F);
     CycleInfo CI;

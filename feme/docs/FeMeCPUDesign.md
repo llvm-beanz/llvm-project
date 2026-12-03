@@ -628,6 +628,14 @@ where it's discussed, and summarized here:
   instructions/side effects, general non-returning regions and functions
   without a unique return are not covered. This is invocation retirement,
   not cancellation of a genuinely live infinite shader.
+- **Repeated branch conditions can hide impossible backedges.** Before
+  CFG analysis, fold an in-cycle conditional branch only when an edge from
+  an earlier branch on the identical SSA condition dominates it. Compute every proof
+  against the original dominator tree before folding any edges, then use
+  the ordinary constant-terminator/unreachable-block utilities. Dominance
+  of the earlier block alone is insufficient when both arms reach the
+  repeated test. Acyclic diamonds are unchanged. This exposes ordinary
+  loop exits without expanding checked-body or invocation-mask lowering.
 - **Loop masking can expose another body diamond.** A fresh post-loop
   uniformity analysis revisits acyclic, reconverging body regions containing
   only ordinary masked memory, predicatable integer division/remainder and
