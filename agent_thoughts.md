@@ -147621,3 +147621,155 @@ d65a6053ca0e6c3269e0e60c2f61b1ac728b3d0bbc6085a1db9187351e723ab8)
 and commit this append separately LAST. Unrelated untracked files and
 the adjacent CTS checkout's existing modifications are untouched.
 Nothing was pushed.
+
+# CTS finalized children in closed exit-check prefixes
+
+The repeated request refers to the same run-aoxjq2lj report, not a new
+full run. Resume from the independently verified 218-pass baseline at
+4a63a266bb51. The original report has 232 problem cases; five bounded
+timeout/device-loss exclusions remain excluded. Do not equate runner exit
+zero, aggregate counts or a canceled selection with per-case repair.
+
+The fresh sample-texture capture reproduced its failure. Its finalized
+non-leaf child starts with a conditional push-constant bounds diamond.
+DiamondFlattener queried its child callback for unconditional headers or
+recognized loop-control boundaries, but not that conditional prefix.
+Walking into the finalized child before consulting the callback prevents
+the parent from recognizing its actual closed prefix and later genuine
+exit. Merely broadening checked-child continuations did not solve this;
+that prototype is not retained.
+
+The accepted compiler change is b8bd672d79f0. Validation and flattening now
+consult the callback at actual conditional child headers before descending
+into their prefixes. Closed-prefix recognition can skip a finalized direct
+child only in invocation-mask-free functions, requiring prefix dominance,
+one external entry predecessor, one in-parent exit distinct from the
+parent header/latch, and retained live/side-effect entry PHIs. Skip the
+whole finalized tree, include it for coverage only, and narrow its entry
+with the current arm's masks. Snapshot invocation-mask operations before
+child lowering erases them. Checked continuations and optional bypasses
+keep their existing restrictions; Prepare, graphics unrolling and
+repeated-input PHI-only propagation are unchanged.
+
+An intermediate edit accidentally narrowed validation rather than
+flattening; the mismatch was corrected and its ongoing comparison
+stopped. The closed-child-original-final/closed-child-broader-final
+directories are incomplete comparison evidence, not final results,
+although their emitted QPAs have valid FeMe identities. All temporary
+diagnostics and broader checked-continuation prototypes were removed.
+
+The first complete prototype comparison found both intended gains but
+also a real Pass-to-Fail regression in
+cov-nested-loops-array-choose-red-last-iteration. Do not accept the net
+aggregate improvement. Fresh reference-shader capture showed a uniform
+middle child whose entry mask PHIs had folded away. Skipping its
+conditional header prevented the parent's inactive final iteration masks
+from reaching a surviving nested output loop, which overwrote the intended
+final output. The new fallback native control failed this prototype:
+bounds=0, lane=0 produced 20 instead of the untouched -999 sentinel.
+
+A shared child-exit resolver now requires surviving mask PHIs and one
+outside predecessor specifically for the newly admitted conditional
+prefix shortcut. Otherwise retain the original prefix walk, not an unsafe
+default entry mask. The first version used matchExitCheckWithRelay to
+distinguish headers, but the complete suite caught a deterministic
+rejection of nested-loops-outer-mask-phi-fold-uaf.ll. That matcher is
+narrower than DiamondFlattener's established structural loop-control/
+header-relay proof. The callback now explicitly receives the walker's
+HeaderPrefix classification, derived from that exact existing proof.
+Ordinary finalized loop-control and unconditional boundary shortcuts
+retain their prior behavior. The final targeted native run passes both
+closed-prefix tests and the existing mask-PHI regression in 3.58 seconds.
+This fix preserves the array CTS control without claiming a general
+solution to the pre-existing CTS-CFG-EntryMasks reduced probe.
+
+The new split native regression covers six positive pipelines (normal/
+inverted resource exits and header-only exits, each at widths four/eight)
+and two fallback pipelines. The main harness checks 193,536 input
+configurations; fallback adds 672, for 194,208 total. Coverage includes
+mixed/partial/helper/all-inactive waves, zero trips, nested outputs and
+live-outs, resource read counts, null out-of-bounds root pointers,
+NaNs/infinities/signed zero and unchanged returned masks. Both permanent
+positive shapes fail the saved 218-pass optimizer. Fallback passes that
+same optimizer at both widths, as confirmed in
+child-entry-fallback-baseline-proof.log, and fails the rejected prototype.
+Dynamic child discard/demote controls reject as intended. An initial
+unconditional discard control hit an assertion that also occurs with the
+saved baseline optimizer; no unrelated discard implementation was changed.
+
+Several full-suite attempts preserved intermittent failures exclusively
+in the unmodified --reference paths of repeat-dispatch.ll and
+differential-harness.test. CompiledStage.cpp's reference path performs
+preparation, resource lowering, ReferenceLowering and ReferenceEntryWrapper,
+not Linearize. A bounded external repeat ran four passes then a fifth
+reference-only failure; despite its ten-rechecks filename, only five
+iterations executed. This checkout does not support llvm-lit --repeat;
+its rejected invocation is retained. No scheduler/reference implementation
+was modified and no failure was silently treated as a pass.
+
+The pre-guard 4,530-pass full run is not verification of the final source.
+The first retained-entry guard run failed the existing mask-PHI test and
+was rejected. After restoring exact loop-control/relay classification,
+the final cached, assertion-enabled, PCH-free build and check-feme pass
+4,530 checks / 29 Unsupported in 325.35 seconds. See
+child-boundary-compat-check-feme-final.log and
+child-boundary-compat-check-results.json. The runner allowed
+--max-retries-per-test 2, but JSON contains exactly 4,530 PASS and 29
+UNSUPPORTED, no FLAKYPASS. Source diff-scoped clang-format, both embedded
+C sections and git diff --check pass. Build uses sccache, assertions ON,
+and CMAKE_DISABLE_PRECOMPILE_HEADERS ON.
+
+All current-request artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1503/.
+The final exact script ran only after the final full check finished,
+without overlapping builds, confirming the FeMe device in every launch
+environment. Accepted reports are
+child-entry-guard-{original,broader,loop-controls,focused}-final/report.txt.
+The complete original finite selection is 220 Pass / 7 Fail out of 227;
+the broader selection is 763 Pass / 4 Fail / 2 NotSupported out of 769;
+GraphicsFuzz is 753 Pass / 4 Fail out of 757. All 72 loop controls and
+26 focused controls pass with unchanged statuses.
+
+Exact name/status comparisons against the 218-pass baseline find ONLY:
+- cov-function-global-loop-counter-sample-texture: Fail -> Pass.
+- loop-call-discard: Fail -> Pass.
+
+No previously passing final status regresses, including the array-last
+control. child-entry-guard-comparison-verification.log verifies 1,105
+accepted nonempty FeMe QPA vendor/device headers: 234 original, 773
+broader, 72 loop and 26 focused. nonfinal-child-qpa-identities.log verifies
+another 1,725 nonempty preliminary QPAs, with no incomplete identity
+headers. This includes the interrupted comparison's emitted files but
+does not turn that partial selection into accepted result evidence.
+Across the current request, all 2,830 emitted QPA identities are accounted
+for. Closed-child-stable-broader-final remains a rejected regression run.
+The earlier child-entry-guard-eight control run is only targeted evidence;
+the final four-group comparison uses the final callback classification.
+
+Verified report and roadmap changes are committed as 4e4b06828874.
+The headline is now 220/232 original problems passing: 148 LLVM/FeMe
+repairs plus 72 adjacent CTS fixes. Seven finite original failures remain:
+three GraphicsFuzz cases (cosh-return-inf-unused,
+cov-global-loop-counter-exhaust-calling-function-twice and
+spv-stable-mergesort-flatten-selection-dead-continues), genuine multiphase
+tessellation-control barrier scheduling, the mandatory-feature and
+truthful-nonconformance checks, and experimental compute_2048x2048 fence
+timeout. Four finite runner timeouts and one intentional device-loss
+timeout were not relaunched. The broader fourth GraphicsFuzz failure is
+the previously known out-of-original-list timeout control.
+
+Next steps remain bounded CFG recognition for the three original shader
+failures, general entry-mask lifetime and cumulative invocation-mask exit
+proofs, genuine multiphase barrier scheduling, missing mandatory features,
+and watchdog/device-loss support. Do not broaden invocation-mask-changing
+prefixes or skip folded uniform child entries without native execution
+and exact broader CTS controls. Capability advertisements stay truthful;
+this is a partial repair, not another full CTS run or conformance claim.
+
+The saved baseline optimizer and the four named differential-proof output
+files were removed after the proofs; logs and captures remain. Preserve
+all preceding 9,399,087 note bytes exactly, SHA256
+f0148ace7601b27a80a6ddc5d4ee9577dd2f2289928e5663a63d9aec899fcf3b.
+Commit this append separately LAST. Unrelated untracked files and the
+adjacent CTS checkout's pre-existing subprocess-executor edit are
+untouched. Nothing was pushed.
