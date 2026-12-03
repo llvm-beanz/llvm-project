@@ -146764,3 +146764,81 @@ remain an exact byte prefix; this append is committed separately LAST.
 Unrelated work and adjacent CTS modifications are preserved. Nothing was
 pushed; this is not another full CTS run or a claim that every reported
 failure is fixed.
+
+# CTS nested child-exit dispatch preservation
+
+Continued the supplied run-aoxjq2lj report from the verified 212 Pass /
+15 Fail original baseline, with five known timeout exclusions. Fresh
+single-case captures reproduced three remaining GraphicsFuzz failures:
+the global-loop-counter never-called-function case, nested uniform-xor
+limits and nested early-break/never-discard. The original report remains
+3,261,994 cases with 199 Fail, 16 InternalError and 17 Unrun; this work
+reruns the finite problem selection and controls, not that whole corpus.
+
+The never-called-function case was rejected while processing a parent
+loop, despite its child having already been attempted. Temporary body-
+validator tracing showed a stop at child header bb62. Its frozen cycle
+membership was still valid, but getExitBlocks returned no live exits:
+parent redundant-flow folding had bypassed and erased the child's exit
+dispatch. The WeakTrackingVH cache correctly became null rather than
+dangling, but losing that single reconvergence boundary prevented the
+parent body walker from looking through the child.
+
+I kept the correction at the destructive rewrite rather than weakening
+diamond ownership/dominance checks or recomputing exits by walking stale
+cycle blocks. foldRedundantFlowBlocksInCycle now retains a block with a
+live predecessor in a nested cycle when that block is outside the nested
+cycle. Other flow folding and existing mask handling are unchanged.
+Temporary diagnostic changes were removed. The actual GraphicsFuzz
+shader passes; the 13-case remaining-fuzz probe changes only this case,
+retaining fragcoord-control-flow and unreachable-barrier-in-loops passes.
+
+Differential llvm-reduce compared an original optimizer against the
+fixed optimizer and reduced the actual captured module to a small nested
+loop/exit-dispatch case. The committed regression fails with the original
+code and verifies with the fix, checking both exit-reason PHI values and
+the conditional resource-call path. Synthetic relay names are retained
+because the existing peeling helpers use those naming conventions.
+An exploratory post-structurization induction/CFG simplification pipeline
+did not solve the captured cases and was not retained. The final change
+does not add broad LLVM optimizations or invocation-mask exemptions.
+
+The focused regression, abandoned-child-exit test, native child-aware-peel
+and gated-child-bypass controls all pass. Full cached, assertion-enabled,
+PCH-free check-feme passes 4,521 checks with 29 Unsupported in 322.87
+seconds, without expectation changes or reference-flake retries.
+Commit 9f0f2c140524 contains the source fix, reduced test and design
+boundary contract.
+
+Exact fresh comparisons against compute-tiny-loop find only
+cov-global-loop-counter-for-loop-function-call-inside-never-called
+changing Fail to Pass. Original227 is 213 Pass / 14 Fail; broader769 is
+756 Pass / 11 Fail / 2 NotSupported, including GraphicsFuzz757 at
+746 Pass / 11 Fail. All 72 loop controls and 25 focused controls pass.
+All 1,118 final QPA headers verify FeMe vendor 0x10000 and device identity:
+241 original, 780 broader, 72 loop and 25 focused. Each selection verified
+FeMe in its launch environment and none overlapped our builds/full suites.
+The five known timeout exclusions were not rerun or claimed repaired.
+Commit eee7b98ae086 records verified results and remaining roadmap work.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+include induction-candidates-baseline/, child-exit-preservation-probe/,
+child-exit-{reduction,fail-before,check-feme-final,comparison-verification}.log
+and child-exit-{original,broader,loop-controls,focused}-final/report.txt.
+Session files retain captured/named/reduced IR, reduce-child-exit.py and
+run-child-exit-final.py. Temporary old/fixed optimizer copies used by
+the reduction were removed; the original baseline is 4b3fd9e554f3 and
+the fixed source is 9f0f2c140524.
+
+This remains a partial repair: 213 original Pass, 14 Fail and five timeout
+exclusions. Ten original GraphicsFuzz CFG/discard shapes, one genuine
+multiphase tessellation-control barrier, two mandatory-feature/conformance
+checks and one experimental fence-timeout failure remain. Next work needs
+broader checked-child/entry-state/live-out proofs, safe boundary updates for
+other relay rewrites, genuine tessellation phase scheduling, actual mandatory
+features, external certification and a tested watchdog/device-loss policy.
+Broad milestones remain open; no capability advertisement was relaxed.
+Earlier notes remain an exact byte prefix and this append is committed
+separately LAST. Unrelated work and adjacent CTS modifications are preserved.
+Nothing was pushed. This is not a full CTS rerun or a claim that every
+reported failure is fixed.
