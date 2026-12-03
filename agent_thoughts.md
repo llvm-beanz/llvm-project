@@ -146498,3 +146498,86 @@ no advertisement changed to hide a failure. Existing notes remain an
 exact byte prefix. Unrelated work and adjacent CTS modifications are
 preserved; nothing was pushed. This is not a full CTS rerun or a claim
 that every reported failure is fixed.
+
+# CTS shared pure loop-body arm normalization
+
+This follow-up starts from 209 original passes / 18 failures and the same
+five timeout exclusions. The mandatory-feature QPA confirms actual missing
+features, not merely an advertisement mismatch; those checks and the
+truthful unclaimed conformance version remain unchanged. Continued the
+captured cov-wrap-op-kill-two-branches investigation rather than relaxing
+the shared-entry or two-predecessor guards.
+
+Temporary diagnostics exposed a pre-existing malformed intermediate CFG:
+local diamond flattening converted merge PHIs into selects whose operands
+were defined only in Flow2, but an enclosing uniform guard could bypass
+Flow2 and reach those selects. The original captured shader contains no
+repeated SSA branch conditions, so the preceding repeated-condition fold
+is not responsible. Recalculating dominance between local rewrites removes
+a stale reconvergence diagnostic, but alone still leaves invalid operands;
+that was not accepted as a repair.
+
+The actual ownership hole is a shared first arm: its block has an outside
+predecessor, while its ordinary fallthrough successor passes the existing
+single-entry check. A two-predecessor eventual reconvergence does not prove
+that the inner branch dominates it. Added that dominance requirement and
+refreshed DT/PDT after each successful local diamond rewrite.
+
+The bounded positive repair speculates only a memory-free, safe shared
+arm whose other branch arm is an empty single-predecessor relay. Both
+arms must reach the same two-predecessor merge and all blocks must belong
+directly to the same cycle, without targeting its header. Carry the test
+and bypass captures through PHIs in the shared block, selecting original
+shared values for its outside predecessor. Compute merge selects after
+the shared calculation, then redirect both outcomes there. Leave the dead
+relay allocated as unreachable until cycle cleanup to preserve analysis
+ownership. No discard, memory or opaque effect is speculated.
+
+The reduced shared-pure-arm-discard.ll fails with the normal unsupported
+body/mask diagnostics when the new normalization is omitted. Four native
+pipelines, widths four/eight and both branch orientations, pass 2,352,000
+output/final-mask comparisons across five iteration counts, every first
+branch lane pattern, five second-discard patterns, every prefix entry
+mask and full/alternating helper side-effect masks. Opaque-call and
+memory-bearing shared arms remain diagnosed without dominance-invalid IR.
+The actual wrapped-discard draw now passes. Disc-and-add remains passing;
+fragcoord-control-flow remains unsupported. All temporary source dumps
+and diagnostic-mode changes were removed before final verification.
+
+The full serial FeMe suite passes 4,515 checks with 29 Unsupported using
+sccache, assertions and disabled PCH. Code, native regression and design
+contract are committed as f6755af7d7f9. Final original selection:
+227 cases, 210 Pass / 17 Fail. Final broader selection: 769 cases,
+753 Pass / 14 Fail / 2 NotSupported, including all 757 GraphicsFuzz cases
+at 743 Pass / 14 Fail. Exact key-set and per-case comparison against the
+repeated-exit baseline finds only cov-wrap-op-kill-two-branches changing
+Fail to Pass. No regression was detected. All 72 loop controls and 19
+focused controls pass. All 1,118 final QPA headers verify FeMe vendor
+0x10000 and device identity: 244 original, 783 broader, 72 loop and 19
+focused. Each selection verified FeMe in the same launch environment;
+none overlapped our builds/full suites. The five known timeout exclusions
+were not rerun or claimed repaired.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are shared-arm-probe/ with actual IR, shared-arm-fail-before.log,
+shared-arm-targeted.log, shared-arm-check-feme-final.log,
+shared-arm-{original,broader,loop-controls,focused}-final/report.txt and
+shared-arm-comparison-verification.log. Focused logs retain fresh IR.
+Session files retain the diagnostic dumps, extracted captured modules and
+run-shared-arm-final.py. Verified report and roadmap updates are committed
+separately as c537282eff1f.
+
+This remains a partial repair: 210 original Pass, 17 Fail, four known
+finite-compute runner timeouts and one intentional device-loss timeout.
+Thirteen original GraphicsFuzz CFG/discard shapes, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks
+and one experimental fence-timeout failure remain. Next work includes
+checked-child prefix and parent-exit dispatch, effectful/general shared
+regions, erased entry-mask lifetime, broader live-outs and branching
+checked arms, optional/top-level late dispatch, genuine tessellation phase
+scheduling, actual mandatory features, external certification and a tested
+watchdog/device-loss policy. Broad capability milestones stay open; no
+advertisement changed to hide a failure. Existing notes remain an exact
+byte prefix. Unrelated work and adjacent CTS modifications are preserved;
+nothing was pushed. This is not a full CTS rerun or a claim that every
+reported failure is fixed.
