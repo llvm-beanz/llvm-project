@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **221 cases pass**:
-149 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **222 cases pass**:
+150 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -154,6 +154,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Predictive entry masks for pure children behind parent resource gates | 1 |
 | Short-circuit uniform resource-dependent body exits with distinct captures | 1 |
 | Short-circuit resource exits containing predicated private-memory checks | 1 |
+| Stable resource header gates before internal loop exits | 1 |
 | Memory-guarded optional resource exits with per-lane captures and checked work | 1 |
 | Short-circuit resource header exits before finalized child continuations | 1 |
 | Discard-only fragment self-loop retirement | 1 |
@@ -2048,6 +2049,68 @@ the experimental fence-timeout case also remain failures. Four finite
 runner timeouts and one intentional device-loss timeout remain excluded
 and were not relaunched. No capability advertisement or conformance claim
 changes.
+
+### Stable resource header gates before internal loop exits
+
+`dEQP-VK.graphicsfuzz.spv-stable-mergesort-flatten-selection-dead-continues`
+now passes. Four leaf merge loops have uniform resource-controlled headers
+that can skip their sole internal exit checks and continue at their latches.
+The headers are not exit checks themselves. Candidate selection previously
+rejected the memory-controlled body diamonds, leaving a headerless shape
+that generic uniform-loop masking could not lower.
+
+Select the sole internal exit only after the existing optional-gate/shared-tail
+proof succeeds. Require a leaf cycle without divergent exits or
+invocation-mask changes, maskable memory/resource operations, and a uniform
+resource gate independent of carried header PHIs and ordinary loads,
+including already-masked memory loads. Preserve the checked and bypass
+masks and exit captures through their proven shared merge. Existing
+live-lane voting keeps the physical resource gate uniform after predication.
+A separate uniform latch exit can still terminate iterations that skip the
+check. Deferred optional header gates also retain enclosing entry masks,
+even though they are not loop-control boundaries.
+
+The new native regression checks **5,120 dispatch configurations / 184,320
+output and guard values**, plus read/write counts and checked-work sums.
+Eight pipelines cover widths four/eight and both gate/check polarities,
+finite bypasses, distinct internal/latch exit captures, private-memory
+updates, resource-controlled diamonds, predicated resource writes, and
+mixed/empty/partial waves. The saved 221-pass optimizer rejects the permanent
+positive fixture. Carried-state-dependent gates, ordinary and already-masked
+memory-dependent gates, volatile loads and invocation-mask changes remain
+rejected. The entry-mask coverage also exposed and prevented unconditional
+mask seeding at deferred non-exit headers.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,531 checks / 29 Unsupported** in 318.82 seconds
+(`optional-header-tight-full-final.log`). JSON contains only `PASS` and
+`UNSUPPORTED`, with no retry/`FLAKYPASS` needed despite allowing two retries.
+
+Exact comparisons against the 221-pass baseline find only mergesort changing
+Fail to Pass: **222 Pass / 5 Fail** out of 227 finite original cases and
+**765 Pass / 2 Fail / 2 NotSupported** out of 769 broader cases.
+GraphicsFuzz yields 755 Pass / 2 Fail; all 72 loop controls and 26 focused
+controls pass unchanged.
+
+Artifacts are in `cts-followup-20261203-1708/`; accepted reports are
+`optional-header-tight-{original,broader,loop-controls,focused}-final/report.txt`,
+with exact status/key and nonempty FeMe QPA vendor/device checks in
+`optional-header-tight-comparison-verification.log`: **1,101** final QPAs
+(232 original, 771 broader, 72 loop and 26 focused).
+`all-optional-header-qpa-identities.log` verifies all **2,211** current-request
+QPAs. Each selection confirmed FeMe in its launch environment and did not
+overlap builds/full suites.
+Earlier prototype/native-shape logs and the preceding comparison are retained
+as investigation evidence, not substituted for the final reports.
+
+This remains a partial repair, not another full CTS run. The remaining
+original GraphicsFuzz failure is `cosh-return-inf-unused`, whose
+invocation-mask-changing nested prefix requires a separate proof. Genuine
+multiphase tessellation-control scheduling, mandatory-feature/conformance
+checks and the experimental fence-timeout case also remain failures.
+Four finite runner timeouts and one intentional device-loss timeout remain
+excluded and were not relaunched. No capability advertisement, graphics
+unrolling or conformance claim changes.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
