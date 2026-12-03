@@ -666,7 +666,7 @@ where it's discussed, and summarized here:
   When a divergent header and a separate body exit already use combined
   exit lowering, an otherwise unsupported prefix may be serialized by the
   ordinary loop-body flattener. Require a closed region wholly inside the
-  same cycle, without its header/latch, child-cycle boundaries,
+  same cycle, without its header/latch, unrecognized child-cycle boundaries,
   invocation-mask operations or an optional-check bypass, and retain the
   existing pass-through continuation. Preserve conditional values and
   output masks, using the prefix's resulting masks at the check. Refresh
@@ -674,6 +674,24 @@ where it's discussed, and summarized here:
   require separate cumulative exit-mask handling and remain excluded.
   Existing uniform prefixes and simple independent diamonds retain their
   lowering paths.
+  An invocation-mask-free function may also traverse finalized direct
+  children dominated by the prefix start, with one outside entry predecessor,
+  one exit inside the parent (not its header/latch), and surviving live and
+  side-effect entry PHIs. Skip each child's entire tree and narrow those
+  entry PHIs with the current arm's masks; include the skipped blocks only
+  for parent-region coverage, never for re-flattening. Snapshot the presence
+  of discard/demote/helper operations before child lowering erases them.
+  Child traversal must recognize the actual header before interpreting its
+  terminator: a header can start with a conditional bounds-check prefix
+  rather than its own loop-exit check. Validation and flattening agree on
+  this shortcut. Generic body walks require surviving entry PHIs before
+  skipping such a conditional prefix. If a promoted uniform child folded
+  those PHIs away, retain the original prefix walk so the parent's masks
+  still reach nested entries and outputs on inactive iterations. Classify
+  prefixes with the walker's existing loop-control/relay boundary proof;
+  ordinary finalized loop-control headers keep their existing shortcut.
+  Checked continuations and optional-check bypasses retain their existing
+  restrictions.
 - **A loop-body diamond may bypass a shared pure arm.** After relay
   normalization, a conditional branch may enter a shared block, possibly
   after a straight-line single-entry prefix, or an empty single-predecessor

@@ -2296,8 +2296,10 @@ public:
   /// already maintains its own mutation-safe `ExitBlocksByCycle` cache
   /// precisely to avoid that, so this threads *that* answer through
   /// instead of re-deriving an unsafe one.
+  /// HeaderPrefix distinguishes a conditional header's internal diamond from
+  /// the existing loop-control/relay boundary shortcut.
   using GetAlreadyLinearizedCycleExitFn =
-      llvm::function_ref<BasicBlock *(BasicBlock *)>;
+      llvm::function_ref<BasicBlock *(BasicBlock *, bool HeaderPrefix)>;
   /// Roadmap K6z: paired with `GetAlreadyLinearizedCycleExit` above --
   /// called (only by `flatten`, never the read-only `validate`) on the
   /// already-linearized child cycle's own header the first time this
@@ -2433,7 +2435,8 @@ public:
       if (BB == End || !Visited.insert(BB).second)
         continue;
       if (SkipFinalizedChildren && GetAlreadyLinearizedCycleExit)
-        if (BasicBlock *Exit = GetAlreadyLinearizedCycleExit(BB)) {
+        if (BasicBlock *Exit = GetAlreadyLinearizedCycleExit(
+                BB, isConditionalChildPrefix(BB))) {
           Worklist.push_back(Exit);
           continue;
         }
@@ -3110,6 +3113,13 @@ private:
            isLoopControlEdgeThroughRelay(Cur, Target, immediatePostDom(Cur));
   }
 
+  bool isConditionalChildPrefix(BasicBlock *BB) {
+    auto *Br = dyn_cast<CondBrInst>(BB->getTerminator());
+    return Br && isCycleHeader(BB) &&
+           !isLoopControlOrHeaderRelayEdge(BB, Br->getSuccessor(0)) &&
+           !isLoopControlOrHeaderRelayEdge(BB, Br->getSuccessor(1));
+  }
+
   /// Prefer the real post-dominator; for a whole-function walk, a closed
   /// non-returning arm may instead leave a returning-path reconvergence.
   BasicBlock *immediatePostDom(BasicBlock *BB) {
@@ -3406,8 +3416,12 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
     // walk falls through to ordinary successor-stepping and re-validates
     // (and re-claims into `MergeVisited`) the child's entire
     // already-finalized interior a second time.
-    if (!Br && GetAlreadyLinearizedCycleExit) {
-      if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur))
+    // A child's conditional header can instead guard a bounds-checked load.
+    // Do not descend into that finalized prefix before skipping the cycle.
+    if (GetAlreadyLinearizedCycleExit &&
+        (!Br || (isInCycle(Cur) && CI.getHeader(CI.getCycle(Cur)) == Cur))) {
+      if (BasicBlock *ExitBB =
+              GetAlreadyLinearizedCycleExit(Cur, isConditionalChildPrefix(Cur)))
         return validate(ExitBB, End, Quiet, Depth + 1);
     }
 
@@ -3432,7 +3446,7 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
       // it as fully transparent and keep validating from its one exit
       // block onward to `End` instead of stopping here at all.
       if (GetAlreadyLinearizedCycleExit) {
-        if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur))
+        if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur, false))
           return validate(ExitBB, End, Quiet, Depth + 1);
       }
       CycleBoundaryBlocks.insert(Cur);
@@ -4043,8 +4057,12 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
     // already-finalized header the exact same way the relay/latch block
     // is shortcut past below, so this walk never re-enters (let alone
     // re-mutates) the child's interior in the first place.
-    if (!isa<CondBrInst>(Term) && GetAlreadyLinearizedCycleExit) {
-      if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur)) {
+    // Match validation for conditional headers with a bounds-check prefix.
+    if (GetAlreadyLinearizedCycleExit &&
+        (!isa<CondBrInst>(Term) ||
+         (isInCycle(Cur) && CI.getHeader(CI.getCycle(Cur)) == Cur))) {
+      if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(
+              Cur, isConditionalChildPrefix(Cur))) {
         if (NarrowChildEntryMasks)
           NarrowChildEntryMasks(Cur, Masks);
         Cur = ExitBB;
@@ -4109,7 +4127,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
       // continues from that cycle's one exit block onward to `End`,
       // exactly as `validate` already approved.
       if (GetAlreadyLinearizedCycleExit) {
-        if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur)) {
+        if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur, false)) {
           if (NarrowChildEntryMasks)
             NarrowChildEntryMasks(Cur, Masks);
           Cur = ExitBB;
@@ -4559,7 +4577,9 @@ public:
       SmallPtrSetImpl<BasicBlock *> &ResolvedBlocks)
       : F(F), DT(DT), PDT(PDT), CI(CI), MergeVisited(MergeVisited),
         ResolvedBlocks(ResolvedBlocks), UI(UI),
-        DiamondFlattenedEntryMasks(DiamondFlattenedEntryMasks) {}
+        DiamondFlattenedEntryMasks(DiamondFlattenedEntryMasks),
+        HasInvocationMaskOps(llvm::any_of(
+            F, [](BasicBlock &BB) { return hasInvocationMaskOps(&BB); })) {}
 
   /// Validates and linearizes every leaf cycle in \p F matching the shape
   /// this pass supports. Returns whether \p F was changed.
@@ -5245,6 +5265,10 @@ private:
   /// `getExitBlocks` is otherwise a read-only query.
   mutable DenseMap<CycleRef, SmallVector<BasicBlock *, 2>> LiveExitBlocksCache;
 
+  /// Resolve a nested child without skipping an unmaskable header prefix.
+  BasicBlock *getLinearizedChildExit(CycleRef Parent, BasicBlock *BB,
+                                     bool HeaderPrefix);
+
   /// Roadmap L282: every cycle's own header, once successfully
   /// linearized, mapped to the `MaskPair` phis `makeActivePNPair` created
   /// for it (see `linearizeCycle`'s own local lambda) -- populated right
@@ -5296,6 +5320,9 @@ private:
   /// cycle's own mutation has erased the instruction(s) a plain `MaskPair`
   /// here would otherwise still (incorrectly) point at.
   const DenseMap<BasicBlock *, WeakMaskPair> &DiamondFlattenedEntryMasks;
+
+  // Capture before child lowering erases discard/demote/helper operations.
+  const bool HasInvocationMaskOps;
 
   /// Roadmap L282/L283: \p BB was just handed \p Masks by the caller's own
   /// `applyStageMasks(*BB, Masks)` (an enclosing, currently-being-
@@ -6124,7 +6151,7 @@ static bool peelWouldExposeSiblingDiamondToSharedMerge(
   // cycles. Otherwise a valid parent diamond looks obstructed before the
   // peel, preventing the before/after comparison from protecting it.
   bool CrossesChild = false;
-  auto GetChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
+  auto GetChildExit = [&](BasicBlock *ChildHeader, bool) -> BasicBlock * {
     CycleRef Child = CI.getCycle(ChildHeader);
     if (!Child.isValid() || Child == C || CI.getHeader(Child) != ChildHeader ||
         !CI.contains(C, ChildHeader))
@@ -7373,6 +7400,36 @@ bool LoopLinearizer::foldConditionalChildEntry(CycleRef C,
   return true;
 }
 
+BasicBlock *LoopLinearizer::getLinearizedChildExit(CycleRef Parent,
+                                                   BasicBlock *BB,
+                                                   bool HeaderPrefix) {
+  CycleRef Child = CI.getCycle(BB);
+  if (!Child.isValid() || Child == Parent || !CI.contains(Parent, BB))
+    return nullptr;
+  ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
+  SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
+  if (UniqueExits.size() != 1)
+    return nullptr;
+  BasicBlock *Exit = *UniqueExits.begin();
+  if (HeaderPrefix) {
+    // A promoted uniform child can have folded away its entry masks.
+    // Keep walking its prefix so the parent still masks nested entries.
+    auto It = HeaderActiveMasks.find(BB);
+    if (It == HeaderActiveMasks.end())
+      return nullptr;
+    MaskPair Entry = It->second.get();
+    auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
+    auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
+    if (!Live || !SideEffect || Live->getParent() != BB ||
+        SideEffect->getParent() != BB ||
+        llvm::count_if(predecessors(BB), [&](BasicBlock *Pred) {
+          return !CI.contains(Child, Pred);
+        }) != 1)
+      return nullptr;
+  }
+  return Exit;
+}
+
 bool LoopLinearizer::isKnownUniform(const Value *V) const {
   return isa<Constant>(V) || KnownUniformValues.contains(V);
 }
@@ -7457,7 +7514,8 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
       // child. Preserve its interior and narrow only its surviving entry PHIs.
       // Without outgoing invocation-mask changes, the diamond's merged masks
       // remain the caller's original pair.
-      auto GetMaskedChildExit = [&](BasicBlock *ChildHeader) -> BasicBlock * {
+      auto GetMaskedChildExit = [&](BasicBlock *ChildHeader,
+                                    bool) -> BasicBlock * {
         CycleRef Child = CI.getCycle(ChildHeader);
         auto It = HeaderActiveMasks.find(ChildHeader);
         if (!Child.isValid() || CI.getParentCycle(Child) != C ||
@@ -9524,19 +9582,58 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           /*AllowDivergentDiamonds=*/true);
       FlattenPreRegionDiamonds = PreRegion.has_value();
     }
-    // Serialize closed nested diamonds as a region, preserving conditional
-    // values and outputs. Invocation-mask changes need separate exit-mask
-    // accumulation; child cycles and optional-check bypasses remain excluded.
+    SmallPtrSet<BasicBlock *, 8> PrefixChildren;
+    auto GetPrefixChildExit = [&](BasicBlock *ChildHeader,
+                                  bool) -> BasicBlock * {
+      CycleRef Child = CI.getCycle(ChildHeader);
+      auto It = HeaderActiveMasks.find(ChildHeader);
+      if (HasInvocationMaskOps || !Child.isValid() ||
+          CI.getParentCycle(Child) != C || CI.getHeader(Child) != ChildHeader ||
+          It == HeaderActiveMasks.end() ||
+          !DT.dominates(PreRegionStart, ChildHeader))
+        return nullptr;
+      MaskPair Entry = It->second.get();
+      auto *Live = dyn_cast_if_present<PHINode>(Entry.Live);
+      auto *SideEffect = dyn_cast_if_present<PHINode>(Entry.SideEffect);
+      if (!Live || !SideEffect || Live->getParent() != ChildHeader ||
+          SideEffect->getParent() != ChildHeader ||
+          llvm::count_if(predecessors(ChildHeader), [&](BasicBlock *Pred) {
+            return !CI.contains(Child, Pred);
+          }) != 1)
+        return nullptr;
+      ArrayRef<BasicBlock *> Exits = getExitBlocks(Child);
+      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
+      if (UniqueExits.size() != 1)
+        return nullptr;
+      BasicBlock *Exit = *UniqueExits.begin();
+      if (!CI.contains(C, Exit) || Exit == Header || Exit == Latch)
+        return nullptr;
+      PrefixChildren.insert(ChildHeader);
+      return Exit;
+    };
+    auto NarrowPrefixChild = [&](BasicBlock *ChildHeader,
+                                 const MaskPair &Entry) {
+      rethreadNestedEntryMasks(ChildHeader, Entry);
+    };
+    // Serialize closed nested diamonds without re-entering finalized children.
+    // Invocation-mask changes need separate exit-mask accumulation; only
+    // invocation-mask-free shaders can take the new child-prefix path.
     if (!PreRegion && PostRegion && !ChainGateMergeBlock && HeaderDivergent) {
       SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
       SmallPtrSet<BasicBlock *, 8> Blocks;
-      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved,
+                             GetPrefixChildExit);
       if (Probe.probeValidate(PreRegionStart, CheckBlock,
                               /*AllowCycleBoundaries=*/false, &Blocks) &&
           llvm::all_of(Blocks, [&](BasicBlock *BB) {
             return CI.getCycle(BB) == C && BB != Header && BB != Latch &&
                    !hasInvocationMaskOps(BB);
           })) {
+        for (BasicBlock &BB : F)
+          if (llvm::any_of(PrefixChildren, [&](BasicBlock *ChildHeader) {
+                return CI.contains(CI.getCycle(ChildHeader), &BB);
+              }))
+            Blocks.insert(&BB);
         PreRegion = std::move(Blocks);
         FlattenClosedPrefix = true;
       }
@@ -9678,7 +9775,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       }
     }
     if (FlattenClosedPrefix) {
-      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
+                          GetPrefixChildExit, NarrowPrefixChild);
       auto AtCheck =
           DF.flattenLoopBodyRegion(PreRegionStart, CheckBlock, Masks);
       if (!AtCheck) {
@@ -10460,16 +10558,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // a fresh, unsafe call made directly against the (by now partially
     // mutated) live `CI`.
     auto GetAlreadyLinearizedCycleExit =
-        [&](BasicBlock *ChildHeader) -> BasicBlock * {
-      CycleRef ChildCycle = CI.getCycle(ChildHeader);
-      if (!ChildCycle.isValid() || ChildCycle == C ||
-          !CI.contains(C, ChildHeader))
-        return nullptr;
-      ArrayRef<BasicBlock *> Exits = getExitBlocks(ChildCycle);
-      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
-      if (UniqueExits.size() != 1)
-        return nullptr; // Multiple exits: not yet supported here.
-      return *UniqueExits.begin();
+        [&](BasicBlock *ChildHeader, bool HeaderPrefix) -> BasicBlock * {
+      return getLinearizedChildExit(C, ChildHeader, HeaderPrefix);
     };
     {
       // Roadmap L375 (6th investigation): deliberately a fresh, local set,
@@ -10860,16 +10950,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // transparent too, instead of a stub that always declines the
     // exemption.
     auto GetAlreadyLinearizedCycleExitForPre =
-        [&](BasicBlock *ChildHeader) -> BasicBlock * {
-      CycleRef ChildCycle = CI.getCycle(ChildHeader);
-      if (!ChildCycle.isValid() || ChildCycle == C ||
-          !CI.contains(C, ChildHeader))
-        return nullptr;
-      ArrayRef<BasicBlock *> Exits = getExitBlocks(ChildCycle);
-      SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
-      if (UniqueExits.size() != 1)
-        return nullptr; // Multiple exits: not yet supported here.
-      return *UniqueExits.begin();
+        [&](BasicBlock *ChildHeader, bool HeaderPrefix) -> BasicBlock * {
+      return getLinearizedChildExit(C, ChildHeader, HeaderPrefix);
     };
     DiamondFlattener Pre(F, DT, PDT, CI, UI, PreMerge, PreResolved,
                          GetAlreadyLinearizedCycleExitForPre);
@@ -10993,16 +11075,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   // not) costs nothing and regresses no previously-supported
   // straight-line-only shape.
   auto GetAlreadyLinearizedCycleExitForBody =
-      [&](BasicBlock *ChildHeader) -> BasicBlock * {
-    CycleRef ChildCycle = CI.getCycle(ChildHeader);
-    if (!ChildCycle.isValid() || ChildCycle == C ||
-        !CI.contains(C, ChildHeader))
-      return nullptr;
-    ArrayRef<BasicBlock *> Exits = getExitBlocks(ChildCycle);
-    SmallPtrSet<BasicBlock *, 2> UniqueExits(Exits.begin(), Exits.end());
-    if (UniqueExits.size() != 1)
-      return nullptr; // Multiple exits: not yet supported here.
-    return *UniqueExits.begin();
+      [&](BasicBlock *ChildHeader, bool HeaderPrefix) -> BasicBlock * {
+    return getLinearizedChildExit(C, ChildHeader, HeaderPrefix);
   };
   auto NarrowChildEntryMasksForBody = [&](BasicBlock *ChildHeader,
                                           const MaskPair &ChildMasks) {
@@ -11650,7 +11724,8 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
       DiamondFlattener DF2(F, DT3, PDT3, CI3, UI3, MergeVisited,
                            ResolvedBlocks);
       BasicBlock *LateDiamondStart = nullptr;
-      auto GetFinalizedCycleExit = [&](BasicBlock *Header) -> BasicBlock * {
+      auto GetFinalizedCycleExit = [&](BasicBlock *Header,
+                                       bool) -> BasicBlock * {
         if (!DT3.dominates(LateDiamondStart, Header))
           return nullptr;
         return LL.getFinalizedMaskedCycleExit(Header, CI3, UI3);
