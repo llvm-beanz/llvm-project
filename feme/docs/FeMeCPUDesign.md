@@ -823,6 +823,12 @@ where it's discussed, and summarized here:
   same-terminator-type blocks, corrupting the genuinely different
   `loop-early-return.ll` multi-exit shape) -- see "Roadmap H19k: measured
   impact" in `VulkanCTSReport.md`.
+  While normalizing an enclosing cycle, retain a block reached from a
+  nested cycle but outside that nested cycle. Such an exit is also the
+  child's cached reconvergence boundary: bypassing and deleting its
+  dispatch splits the child's exit paths and prevents the parent's body
+  walker from looking through it. The guard uses live predecessors and
+  stable cycle membership, without walking potentially erased cycle blocks.
 - **As of this milestone, masking was implemented only for the canonical
   `feme.cpu.resource.*` calls** (which already carry a mask operand -- see
   `feme::cpu::ResourceCalls`), by rewriting that operand from the constant

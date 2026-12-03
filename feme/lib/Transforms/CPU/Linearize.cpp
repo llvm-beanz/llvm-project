@@ -5770,6 +5770,14 @@ bool foldRedundantFlowBlocksInCycle(CycleInfo &CI, CycleRef C,
     for (BasicBlock &BB : *Header->getParent()) {
       if (!CI.contains(C, &BB) || &BB == Header || &BB == Latch)
         continue;
+      // Keep nested exits as reconvergence points for the parent's body
+      // walker; bypassing them also erases the child's cached exit.
+      if (llvm::any_of(predecessors(&BB), [&](BasicBlock *Pred) {
+            CycleRef Child = CI.getCycle(Pred);
+            return Child.isValid() && Child != C && CI.contains(C, Pred) &&
+                   !CI.contains(Child, &BB);
+          }))
+        continue;
       if (foldRedundantFlowBlock(&BB)) {
         Changed = FoldedThisPass = true;
         break; // `BB` (and the range) is invalidated; restart the scan.
