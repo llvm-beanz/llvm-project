@@ -143291,3 +143291,62 @@ There are no shared-layout diagnostic gates. Full logs are
 build-rel\w2-v189-check-feme.log and build-rel\w2-v189-public-compiler.log.
 Refresh main compiler provenance before the external package after the final
 notes commit, then check the clean-HEAD revision and both compiler DLL hashes.
+
+# W2 cross-group atomic and publication acceptance
+
+Commit 28df93beabf8 adds profile v190 cross-group contention controls. Ten
+lanes in two five-thread groups target the same raw, structured or R32 signed/
+unsigned atomic destinations. A memoized scalar serialization witness checks
+every old result and final word, including wraparound and signedness, without
+assuming scheduler order. Compare-store observations must agree on one winner;
+impossible traces reject. Late descriptors, heap rebinding, nulls, guards,
+replay and held lifetime retain their existing resource ownership contracts.
+All 64 lane-owned/contention controls and native raising pass.
+
+Profile v191 adds 32 publication controls using three uniform
+AllMemoryBarrierWithGroupSync points. Buffer and groupshared neighbor reads
+cross the four-lane wave boundary and check separate group payloads. Initial
+publication, read-before-overwrite ordering, dependent publication, final state
+and null-UAV groupshared observations use independent scalar expectations.
+
+The initial publication run exposed an actual lowering gap: all eight owned
+DXBC variants failed shader creation, whereas owned DXIL and reference routes
+passed. The unchanged remainder-by-five expression produces legacy UDiv.
+Commit f09e2ecb9538 raises its two-i32 quotient/remainder aggregate, guarding
+the divisor before LLVM division and selecting UINT_MAX for both zero-divisor
+results. Focused IR tests cover variable operands, zero, unsigned high bits
+and invalid shapes. Commit 6dc4aeec0b42 adds the publication controls and native
+raising coverage for all three barriers in both buffer layouts. All 96 public
+atomic/publication controls pass together. The separate portable DXSA-to-LLVM
+unsigned-divide translation gap remains documented, not silently worked around.
+
+The full main regression passes 4,474 cases (15 skipped, 10 unsupported) in
+894.54 seconds with one worker and timeout 900. Caching, assertions and
+PCH-disabled configuration were verified. The sequential full public run
+records 6,729 passes and two 180-second shader-creation timeouts in 3,009.26
+seconds. Both launchers verified FeMe CPU Vulkan Device, and main/package
+compiler DLL hashes matched. Existing mirrored BC3 sRGB and BC6 signed-float
+sampler controls pass a serial retry in 9.48 seconds and five parallel retries
+at the original timeout. The timeouts did not reproduce; their cause remains
+unknown. Do not describe this as a clean 6,731/6,731 full run.
+
+Every one of the 6,710 unique required profile gates is registered and has a
+PASS record across the full run and targeted retry. All eight accepted sampler
+diagnostics pass, and shared-layout diagnostic gates remain empty. Evidence
+is in build-rel\w2-v191-check-feme.log,
+build-rel\w2-v191-public-compiler.log,
+build-rel\w2-v191-public-timeout-retry.log and
+build-rel\w2-v191-public-timeout-parallel-retries.log. Commit fa567e21a449
+records these outcomes and the timeout-investigation procedure. The temporary
+binary reproducer was removed after the permanent IR regression was added.
+
+W2 remains open. Next steps are verified foreign multi-subresource/plane
+contracts or truly clean public refusal, stock planar import parity, the
+remaining binding/descriptor/counter/resource/state/queue acceptance and
+residency-pressure/priority evidence on an authorized isolated host. This
+shared host was not stressed. No additional policy exception, public feature
+advertisement, bridge/artifact ABI, KMD, registry, signing or reboot setting
+changed. Refresh the main compiler before the external package after this
+notes commit, verify exact clean-HEAD provenance and matching DLL hashes,
+and retain final native/public checks in
+build-rel\w2-v191-final-provenance.log.
