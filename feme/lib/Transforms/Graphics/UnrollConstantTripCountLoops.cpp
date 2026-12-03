@@ -49,10 +49,15 @@ namespace {
 /// bloat compiled shader code.
 constexpr unsigned MaxForcedFullUnrollTripCount = 64;
 
+// Bounded unrolling retains early-exit tests, so use a smaller growth budget.
+constexpr unsigned MaxForcedUpperBoundUnrollTripCount = 8;
+
 /// Attaches `!llvm.loop.unroll.full` metadata (the same forced-unroll
 /// marker `#pragma unroll`/`[[unroll]]` produce) to every loop in the
 /// current function whose exact trip count `ScalarEvolution` can prove is
 /// a compile-time constant no larger than `MaxForcedFullUnrollTripCount`.
+/// Unknown exact counts may instead use `unroll.enable` when a smaller
+/// constant upper bound is proven, preserving conditional early exits.
 /// A plain (non-forced) `LoopFullUnrollPass` declines to unroll a loop
 /// whose real trip count looks unprofitable by its own cost-model
 /// heuristics; marking it explicitly here sidesteps that heuristic for
@@ -86,6 +91,15 @@ struct MarkLoopsForForcedFullUnroll
         // conversion), so this cast is required, not stylistic.
         addStringMetadataToLoop(L, StringRef("llvm.loop.unroll.full"));
         Changed = true;
+      } else if (TripCount == 0) {
+        unsigned MaxTripCount = SE.getSmallConstantMaxTripCount(L);
+        if (MaxTripCount != 0 &&
+            MaxTripCount <= MaxForcedUpperBoundUnrollTripCount) {
+          // Unlike unroll.full, unroll.enable permits the full unroller to
+          // use a proven upper bound while preserving every early exit.
+          addStringMetadataToLoop(L, StringRef("llvm.loop.unroll.enable"));
+          Changed = true;
+        }
       }
     }
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();

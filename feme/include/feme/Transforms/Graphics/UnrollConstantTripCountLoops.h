@@ -10,7 +10,7 @@
 // This file declares feme::graphics::UnrollConstantTripCountStageLoopsPass
 // (roadmap L128/L128(a)/L128(b)): forces a full unroll of any loop, in a
 // Vertex or Fragment entry point, whose trip count `ScalarEvolution` can
-// prove is a small compile-time constant.
+// prove is a small compile-time constant, or has a small constant upper bound.
 //
 // Why this exists, and why it runs where it does: `CanonicalizeStagePass`
 // (CanonicalizeStage.h) recognizes a plain (non-matrix) arrayed Vertex/
@@ -64,7 +64,8 @@ namespace graphics {
 /// Forces a full unroll of every loop, in a Vertex or Fragment shader-stage
 /// entry point, whose exact trip count `ScalarEvolution::
 /// getSmallConstantTripCount` can prove is a compile-time constant no
-/// larger than an internal cap -- see this file's own header comment.
+/// larger than an internal cap, or whose constant maximum trip count fits
+/// a smaller cap. Early exits remain conditional.
 class UnrollConstantTripCountStageLoopsPass
     : public llvm::OptionalPassInfoMixin<
           UnrollConstantTripCountStageLoopsPass> {

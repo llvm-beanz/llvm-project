@@ -2434,6 +2434,16 @@ the resource heap and of each other, so `ResourceInfo` reports one
 discovery") and a host materializes each heap from the ranges of its own
 class. See that pass's header comment for its exact scope.
 
+Before graphics-stage canonicalization, `feme::graphics::
+UnrollConstantTripCountStageLoopsPass` fully unrolls vertex/fragment loops
+with proven exact constant trip counts up to 64. When early exits prevent
+an exact count, a ScalarEvolution-proven constant maximum up to eight
+instead receives `llvm.loop.unroll.enable`: the existing full unroller
+retains the conditional exits while removing the bounded backedge.
+Unknown/larger bounds are not forced, and other stages are unchanged.
+This keeps small early-exit loops out of later structurization and mask
+lowering without relaxing their ownership or general loop-exit checks.
+
 `feme::cpu::SPIRVUnmergeResourceLoadsPass`
 (`feme-cpu-spirv-unmerge-resource-loads`, roadmap L174) runs immediately
 before `PreparePass` (specifically, before `PreparePass`'s own

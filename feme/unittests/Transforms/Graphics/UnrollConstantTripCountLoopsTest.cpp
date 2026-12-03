@@ -9,12 +9,20 @@
 
 #include "feme/Transforms/Graphics/UnrollConstantTripCountLoops.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/Dominators.h"
+#include "llvm/IR/InstIterator.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/Cloning.h"
 #include "gtest/gtest.h"
 
 using namespace feme;
@@ -123,6 +131,108 @@ TEST(UnrollConstantTripCountLoopsTest, MatrixColumnStrideIsPadded) {
   // place (roadmap H82).
   EXPECT_EQ(M->getDataLayout().getStringRepresentation(),
             "e-ve-i64:64-n8:16:32:64-G10");
+}
+
+std::unique_ptr<Module> earlyExitLoop(LLVMContext &Ctx, unsigned Bound,
+                                      StringRef Stage) {
+  auto M = parseIR(Ctx, R"(
+    declare i1 @should_exit(i32)
+    declare void @record(i32)
+    define void @main() {
+    entry:
+      br label %header
+    header:
+      %i = phi i32 [0, %entry], [%next, %body]
+      %sum = phi i32 [0, %entry], [%added, %body]
+      %more = icmp ult i32 %i, 3
+      br i1 %more, label %check, label %end
+    check:
+      %stop = call i1 @should_exit(i32 %i)
+      br i1 %stop, label %end, label %body
+    body:
+      %next = add nuw i32 %i, 1
+      %added = add i32 %sum, %next
+      br label %header
+    end:
+      call void @record(i32 %sum)
+      ret void
+    }
+  )");
+  if (!M)
+    return nullptr;
+  Function &F = *M->getFunction("main");
+  F.addFnAttr("feme.shader.stage", Stage);
+  auto *Header = F.getEntryBlock().getTerminator()->getSuccessor(0);
+  auto *Cond =
+      cast<ICmpInst>(cast<CondBrInst>(Header->getTerminator())->getCondition());
+  Cond->setOperand(1, ConstantInt::get(Cond->getOperand(0)->getType(), Bound));
+  return M;
+}
+
+TEST(UnrollConstantTripCountLoopsTest, UnrollsSmallUpperBoundsWithEarlyExits) {
+  for (StringRef Stage : {"vertex", "fragment"})
+    for (unsigned Bound : {0u, 1u, 3u, 7u}) {
+      SCOPED_TRACE(Stage.str() + " bound=" + std::to_string(Bound));
+      LLVMContext Ctx;
+      auto M = earlyExitLoop(Ctx, Bound, Stage);
+      ASSERT_TRUE(M);
+      run(*M);
+      ASSERT_FALSE(verifyModule(*M, &errs()));
+      Function &F = *M->getFunction("main");
+      DominatorTree DT(F);
+      LoopInfo LI(DT);
+      EXPECT_TRUE(LI.empty());
+      unsigned Checks = 0;
+      for (Instruction &I : instructions(F))
+        if (auto *Call = dyn_cast<CallInst>(&I))
+          if (Call->getCalledFunction() == M->getFunction("should_exit"))
+            ++Checks;
+      EXPECT_EQ(Checks, Bound);
+      // Specialize every possible first exit after unrolling: each path must
+      // still produce exactly the original loop's prefix sum.
+      for (unsigned Stop = 0; Stop <= Bound; ++Stop) {
+        SCOPED_TRACE("stop=" + std::to_string(Stop));
+        auto Specialized = CloneModule(*M);
+        Function &SF = *Specialized->getFunction("main");
+        for (Instruction &I : make_early_inc_range(instructions(SF)))
+          if (auto *Call = dyn_cast<CallInst>(&I))
+            if (Call->getCalledFunction() ==
+                Specialized->getFunction("should_exit")) {
+              auto *Index = dyn_cast<ConstantInt>(Call->getArgOperand(0));
+              ASSERT_TRUE(Index);
+              Call->replaceAllUsesWith(
+                  ConstantInt::get(Call->getType(), Index->equalsInt(Stop)));
+              Call->eraseFromParent();
+            }
+        run(*Specialized);
+        ASSERT_FALSE(verifyModule(*Specialized, &errs()));
+        unsigned Records = 0;
+        for (Instruction &I : instructions(SF))
+          if (auto *Call = dyn_cast<CallInst>(&I))
+            if (Call->getCalledFunction() ==
+                Specialized->getFunction("record")) {
+              auto *Sum = dyn_cast<ConstantInt>(Call->getArgOperand(0));
+              ASSERT_TRUE(Sum);
+              EXPECT_EQ(Sum->getZExtValue(), Stop * (Stop + 1) / 2);
+              ++Records;
+            }
+        EXPECT_EQ(Records, 1u);
+      }
+    }
+}
+
+TEST(UnrollConstantTripCountLoopsTest, RetainsLargerBoundsAndOtherStages) {
+  for (StringRef Stage : {"vertex", "fragment", "compute"}) {
+    LLVMContext Ctx;
+    auto M = earlyExitLoop(Ctx, Stage == "compute" ? 1 : 8, Stage);
+    ASSERT_TRUE(M);
+    run(*M);
+    ASSERT_FALSE(verifyModule(*M, &errs()));
+    Function &F = *M->getFunction("main");
+    DominatorTree DT(F);
+    LoopInfo LI(DT);
+    EXPECT_FALSE(LI.empty());
+  }
 }
 
 } // namespace
