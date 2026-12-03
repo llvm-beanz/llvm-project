@@ -173,6 +173,13 @@ The original compute-only compiler baseline is no longer current:
   retention hardening; reference cases retain them, and both routes retain
   resources and shader-visible heaps. This adds owned public evidence for
   lane-owned 32-bit atomics, not contention/order/barrier or full W2 closure.
+  Additional public controls now dispatch two five-thread groups contending
+  on the same raw/structured/R32 signed/unsigned destinations. A memoized
+  scalar history search checks every old result and final word independently
+  for each address, retaining both lane subset and exchange/CAS value.
+  Impossible traces must reject; validated nondeterministic words still
+  participate in full-allocation guard checks. This covers cross-group atomic
+  serialization, not cross-address publication or memory-barrier semantics.
   Full-mask typed-store raising now closes the scalar-store gap found
   by that probe. Mask-15 i32/FP32 payloads through narrower handles
   retain all four channels in canonical vector stores, avoiding scalar

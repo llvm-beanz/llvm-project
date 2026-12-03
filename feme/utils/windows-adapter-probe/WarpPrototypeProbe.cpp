@@ -3896,7 +3896,8 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
 HRESULT exerciseBufferAtomics(ID3D12Device *Device,
                               const D3D12_SHADER_BYTECODE &Input, bool Legacy,
                               bool Typed, D3D12_COMMAND_LIST_TYPE Type,
-                              bool Ordered, bool Reference) {
+                              bool Ordered, bool Reference,
+                              bool Contended = false) {
   constexpr UINT Bytes = 1024, Phases = 3, ResultBytes = Phases * 3 * Bytes;
   D3D12_DESCRIPTOR_RANGE Range{};
   Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
@@ -3909,10 +3910,12 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
   RootDesc.pParameters = &Parameter;
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12PipelineState> Pipeline;
+  const D3D_SHADER_MACRO Defines[] = {{"TYPED", Typed ? "1" : "0"},
+                                      {nullptr, nullptr}};
   HRESULT Result = createComputePipeline(
       Device, static_cast<const char *>(Input.pShaderBytecode),
       Input.BytecodeLength, RootDesc, Root, Pipeline, Legacy ? nullptr : &Input,
-      "cs_5_1");
+      "cs_5_1", Contended ? Defines : nullptr);
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12Resource> Upload, Readback, State[2], Output;
@@ -4002,6 +4005,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
       View.Buffer.FirstElement =
           Binding == 2 || Phase == 2 ? 0 : Origins[Phase][Binding] / Stride;
       View.Buffer.NumElements = Binding == 2 ? Bytes / 4
+                                : Contended  ? (Stride == 12 ? 16 : 32)
                                 : Typed      ? 7
                                 : Raw        ? 16
                                              : 5;
@@ -4060,7 +4064,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
     if (Phase == 2)
       Handle.ptr += 3 * Increment;
     List->SetComputeRootDescriptorTable(0, Handle);
-    List->Dispatch(1, 1, 1);
+    List->Dispatch(Contended ? 2 : 1, 1, 1);
     Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_COPY_SOURCE);
     UINT Binding = 0;
@@ -4076,7 +4080,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
                                   SourceHandle(Phase * 3), HeapDesc.Type);
   std::array<UINT, ResultBytes / sizeof(UINT)> Expected;
   Expected.fill(42);
-  for (UINT Phase = 0; Phase < Phases; ++Phase) {
+  for (UINT Phase = 0; !Contended && Phase < Phases; ++Phase) {
     UINT *OutputWords = Expected.data() + (Phase * 3 + 2) * Bytes / 4;
     for (UINT Lane = 0; Lane < 5; ++Lane) {
       UINT Init = 0x80000005u + Lane;
@@ -4176,6 +4180,106 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
       Status = Readback->Map(0, &All, &Memory);
       if (FAILED(Status))
         return report("Map buffer-atomic results", Status);
+      if (Contended && Memory) {
+        const auto *Words = static_cast<const UINT *>(Memory);
+        for (UINT Phase = 0; Phase < Phases; ++Phase)
+          for (UINT Binding = 0; Binding < 2; ++Binding)
+            for (UINT Op = 0; Op < 9; ++Op) {
+              UINT StateIndex = (Phase * 3 + Binding) * Bytes / 4 +
+                                (Phase == 2 ? 0 : Origins[Phase][Binding]) / 4 +
+                                (Typed || Binding == 0 ? 1 + Op : Op * 3 + 2);
+              std::array<UINT, 10> Returned;
+              for (UINT Lane = 0; Lane < 10; ++Lane)
+                Returned[Lane] = Words[(Phase * 3 + 2) * Bytes / 4 + 1 +
+                                       Lane * 19 + Binding * 9 + Op];
+              std::array<UINT, 1024> Visited{};
+              // Exchange/CAS prefixes with the same lanes can retain
+              // different values; other operations depend only on the mask.
+              auto Serialize = [&](auto &&Self, UINT Mask, UINT Value) -> bool {
+                if (Op == 8) {
+                  UINT Final = Words[StateIndex];
+                  // Each lane stores before observing; exactly one store wins.
+                  return (Phase == 2 ? Final == 42
+                                     : Final >= 100 && Final < 110) &&
+                         std::all_of(Returned.begin(), Returned.end(),
+                                     [&](UINT Old) {
+                                       return Old == (Phase == 2 ? 0 : Final);
+                                     });
+                }
+                if (Mask == 1023)
+                  return Words[StateIndex] == Value;
+                UINT Tag = Op < 6 ? 0 : Value == 42 ? 10 : Value - 100;
+                if (Visited[Mask] & (1u << Tag))
+                  return false;
+                Visited[Mask] |= 1u << Tag;
+                for (UINT Lane = 0; Lane < 10; ++Lane) {
+                  if (Mask & (1u << Lane))
+                    continue;
+                  if (Returned[Lane] != (Phase == 2 ? 0 : Value))
+                    continue;
+                  UINT Next = Value;
+                  UINT Operand = Op == 0              ? 0x40000000u + Lane
+                                 : Op == 1            ? ~(1u << Lane)
+                                 : Op == 2 || Op == 3 ? 1u << Lane
+                                 : Op == 4 ? (Binding ? Lane : UINT(-5) + Lane)
+                                 : Op == 5 && Binding ? 0x80000000u + Lane
+                                                      : 100u + Lane;
+                  switch (Op) {
+                  case 0:
+                    Next += Operand;
+                    break;
+                  case 1:
+                    Next &= Operand;
+                    break;
+                  case 2:
+                    Next |= Operand;
+                    break;
+                  case 3:
+                    Next ^= Operand;
+                    break;
+                  case 4:
+                    if (Binding ||
+                        (Value & 0x80000000u) == (Operand & 0x80000000u))
+                      Next = (std::min)(Value, Operand);
+                    else if (Operand & 0x80000000u)
+                      Next = Operand;
+                    break;
+                  case 5:
+                    Next = (std::max)(Value, Operand);
+                    break;
+                  case 6:
+                    Next = Operand;
+                    break;
+                  case 7:
+                    if (Value == 42)
+                      Next = Operand;
+                    break;
+                  }
+                  if (Self(Self, Mask | (1u << Lane),
+                           Phase == 2 ? Value : Next))
+                    return true;
+                }
+                return false;
+              };
+              if (!Serialize(Serialize, 0, 42)) {
+                Readback->Unmap(0, &None);
+                return report("No legal buffer-atomic serialization", E_FAIL);
+              }
+              Returned.fill(0xdeadbeef);
+              Visited.fill(0);
+              if (Serialize(Serialize, 0, 42)) {
+                Readback->Unmap(0, &None);
+                return report("Invalid buffer-atomic serialization accepted",
+                              E_FAIL);
+              }
+              Expected[StateIndex] = Words[StateIndex];
+              for (UINT Lane = 0; Lane < 10; ++Lane) {
+                UINT Index = (Phase * 3 + 2) * Bytes / 4 + 1 + Lane * 19 +
+                             Binding * 9 + Op;
+                Expected[Index] = Words[Index];
+              }
+            }
+      }
       Valid = Memory && std::memcmp(Memory, Expected.data(), ResultBytes) == 0;
       if (!Valid && Memory)
         for (UINT I = 0; I < Expected.size(); ++I)
@@ -10296,7 +10400,9 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--reference-ordered-compute-buffer-atomics") ==
            0) &&
       (std::wcscmp(Argv[3], L"raw-structured") == 0 ||
-       std::wcscmp(Argv[3], L"typed") == 0) &&
+       std::wcscmp(Argv[3], L"typed") == 0 ||
+       std::wcscmp(Argv[3], L"raw-structured-contention") == 0 ||
+       std::wcscmp(Argv[3], L"typed-contention") == 0) &&
       (Argc == 4 || std::wcscmp(Argv[4], L"legacy") == 0);
   bool ReferenceBufferAtomics =
       BufferAtomics && std::wcsstr(Argv[1], L"reference") != nullptr;
@@ -12121,10 +12227,11 @@ int wmain(int Argc, wchar_t **Argv) {
                                     Reference, RecordStride);
   if (SUCCEEDED(Result) && BufferAtomics)
     Result = exerciseBufferAtomics(
-        Device.Get(), DXIL, Argc == 5, std::wcscmp(Argv[3], L"typed") == 0,
+        Device.Get(), DXIL, Argc == 5, std::wcsncmp(Argv[3], L"typed", 5) == 0,
         std::wcsstr(Argv[1], L"compute") ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                          : D3D12_COMMAND_LIST_TYPE_DIRECT,
-        OrderedBufferAtomics, Reference);
+        OrderedBufferAtomics, Reference,
+        std::wcsstr(Argv[3], L"contention") != nullptr);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);

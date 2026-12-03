@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v190 cross-group buffer atomic contention
+
+Thirty-two additional owned/reference DXBC/DXIL direct/compute gates dispatch
+two five-thread groups against the same nine destinations in each buffer.
+Raw and R32_SINT inputs exercise signed min/max; structured UINT and R32_UINT
+inputs exercise unsigned min/max. Add wraps 32-bit values; bitwise operations,
+exchange and compare-exchange retain every lane's old result. A successful
+comparison excludes the other nine contenders.
+An additional compare-store followed by compare-exchange observation requires
+all ten lanes to observe the same winning value and the final storage to agree.
+
+The CPU oracle searches legal scalar histories, memoizing executed-lane masks
+and, for exchange/CAS, their possible retained values. It checks all ten old
+results and the final word, not a presumed scheduler order. Impossible
+0xdeadbeef traces must reject. Only validated nondeterministic words enter the
+complete allocation/guard comparison. Nulls, bounded nonzero views, late copies,
+heap rebinding, three-submit replay and held recording lifetime reuse the
+existing fixture; no resource or shader-visible heap is released prematurely.
+
+All 64 new/existing buffer-atomic processes pass
+(`build-rel\w2-v190-buffer-atomics.log`). This is cross-group contention
+evidence, not a cross-address publication or memory-barrier guarantee.
+Feature advertisements, bridge/artifact ABIs and the accepted policy remain
+unchanged. W2 remains open pending its other acceptance gates.
+
 #### Profile v189 full regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled main build passes all

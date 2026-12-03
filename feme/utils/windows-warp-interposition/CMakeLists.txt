@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 189)
+  set(FEME_WARP_PROFILE_VERSION 190)
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
   set(FEME_WARP_SHARED_PLANAR_GATES "")
@@ -1098,7 +1098,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
     find_program(FEME_SPLIT_FILE_EXECUTABLE NAMES split-file
       HINTS "${FEME_COMPILER_DIRECTORY}" REQUIRED)
-    foreach(kind IN ITEMS raw-structured typed)
+    foreach(kind IN ITEMS raw-structured typed
+        raw-structured-contention typed-contention)
+      set(atomic_defines)
       set(native_test native-buffer-atomics.test)
       if(kind STREQUAL "typed")
         set(native_test native-typed-buffer-atomics.test)
@@ -1108,15 +1110,25 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(source_dir "${WARP_COMPILER_OUTPUT_DIR}/buffer-atomics-${kind}")
       set(source "${source_dir}/shader.hlsl")
       set(fixture "${source_dir}/shader.dxil")
-      add_custom_command(OUTPUT "${source}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${source_dir}"
-        COMMAND "${FEME_SPLIT_FILE_EXECUTABLE}" "${native_test}" "${source_dir}"
-        DEPENDS "${native_test}"
-        BYPRODUCTS "${source_dir}/heap.yaml" "${source_dir}/bindings.yaml"
-        VERBATIM)
+      if(kind MATCHES "contention$")
+        set(source
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-buffer-contention.hlsl")
+        set(atomic_defines -DTYPED=0)
+        if(kind STREQUAL "typed-contention")
+          set(atomic_defines -DTYPED=1)
+        endif()
+      else()
+        add_custom_command(OUTPUT "${source}"
+          COMMAND "${CMAKE_COMMAND}" -E make_directory "${source_dir}"
+          COMMAND "${FEME_SPLIT_FILE_EXECUTABLE}" "${native_test}" "${source_dir}"
+          DEPENDS "${native_test}"
+          BYPRODUCTS "${source_dir}/heap.yaml" "${source_dir}/bindings.yaml"
+          VERBATIM)
+      endif()
       add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${source_dir}"
         COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
-          -Fo "${fixture}" "${source}"
+          ${atomic_defines} -Fo "${fixture}" "${source}"
         DEPENDS "${source}"
         VERBATIM)
       add_custom_target(warp-buffer-atomics-${kind}-fixture

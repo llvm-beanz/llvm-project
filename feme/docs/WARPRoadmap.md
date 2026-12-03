@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v189 inventory
+The generated v190 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v189 full regression evidence is 4,472 passing `check-feme` tests and
@@ -411,6 +411,14 @@ ordering pass. Owned held cases additionally release list/allocator/root/PSO
 definitions as retention hardening; reference cases keep them alive.
 This closes the missing public evidence for these lane-owned 32-bit workloads,
 not contention/memory-order/barrier or complete atomic/counter acceptance.
+Profile v190 adds 32 contended controls on the same four public routes.
+Ten lanes in two five-thread groups target the same raw, structured or typed
+addresses. Independent scalar serialization witnesses validate every old value
+and final state for add/bitwise/min/max/exchange/compare-exchange, including
+signedness and wraparound; impossible traces must reject. Bounded/null views,
+late descriptor updates, heap rebinding, full guards, replay and held lifetime
+are retained. Cross-address publication and barrier semantics remain open;
+the v189 full-suite numbers above are the previous regression baseline.
 Public comparison-sampler tables now mix point and linear LESS/GREATER filters
 through slot 2047, with exact interior/border PCF oracles on owned and stock
 WARP. Unbounded Root Signature 1.0/1.1 and finite static/static-while-set
