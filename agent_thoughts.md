@@ -147180,3 +147180,137 @@ because the binary-search instance now works.
 The preceding 9,366,228 note bytes remain an exact prefix. Commit this append
 separately LAST. Unrelated untracked files and the adjacent CTS checkout's
 existing modifications are preserved. Nothing was pushed.
+
+# CTS uniform resource diamonds and child reconvergence
+
+The repeated run-aoxjq2lj repair request now has one additional verified
+repair: `dEQP-VK.graphicsfuzz.cov-function-nested-loops-limit-uniform-xor-uniform`.
+Source, regressions and design are committed as `b425c3ea27e6`; verified
+results and roadmap updates are committed as `d2acab7135b0`. This append
+records the bounded result and outstanding work, not a claim that every
+failure or Vulkan conformance is repaired.
+
+## Captured failure and retained change
+
+The fresh uniform-XOR run captured two modules: the reference fragment
+failed before the variant was compiled. Its named reference is saved as
+`uniform-xor-current-named.ll` in the session files. A temporary precise
+validation diagnostic identified branch bb13 failing to dominate its new
+reconvergence block, loop.exit.guard. Inspection of the failure snapshot
+confirmed that relay peeling had removed Flow4, the resource-controlled
+diamond's original child-containing merge. Push-constant bounds diamonds
+were present but were not the merge-destruction root cause. The temporary
+diagnostics and function dump were removed.
+
+The sibling-diamond before/after feasibility probe now additionally
+protects a parent-owned, currently uniform resource-controlled diamond
+when its successful pre-peel region crosses a unique-exit child. Its
+dominating in-cycle entry checks must be uniform and independent of
+resource/image reads and parent-header PHIs. The original already-divergent
+candidate behavior is preserved. Resource-controlled headers,
+resource-gated header state, resource-independent uniform gates and
+ordinary resource-exit chains retain their existing peeling. Child
+boundaries, dominance, closed-region validation and ownership proofs were
+not weakened.
+
+The new native `uniform-resource-diamond-preserves-merge.ll` executes both
+branch polarities at widths four/eight. Its 160 input combinations per
+pipeline exercise resource-gate bypasses, uniform and mixed child exits,
+partial waves, exact carried results/iteration captures, output guards and
+exact per-lane resource-read counts. The header only gates entry; the last
+resource input guarantees a finite body exit. The saved original optimizer
+rejects this committed shape. Both new IR fixtures verify their inputs;
+relay captures keep backedge values structurally dominating.
+
+The reduced `resource-gated-header-state-preserves-peeling.ll` independently
+rejects an over-broad resource-protection prototype, but passes with the
+retained entry-state restrictions. It preserves required recognition of a
+resource-gated change to the parent's header state.
+
+## Rejected breadth and regression evidence
+
+Protecting all resource-controlled candidates initially regressed
+short-circuit-resource-exits, uniform-prefix-resource-exit and the nested
+exit-block-PHI regression. Requiring a child-containing closed region
+restored those controls. That intermediate source passed 4,526 checks /
+29 Unsupported in 310.34 seconds, but the first exact original-case CTS
+comparison still found two regressions:
+
+- cov-register-coalescer-live-intervals-target-instr-info-for-discard-for-discard;
+- two-2-iteration-loops.
+
+The intermediate original result was 214 Pass / 13 Fail, despite repairing
+uniform-XOR. Both new failures were captured and named before adding the
+entry restrictions. A child-header-only masking restriction did not restore
+the second control and was not retained. The final source restores both;
+the stateful-header reduction preserves the relevant failed experiment.
+An extra synthetic resource-header test variation was not retained because
+its shape was outside existing supported lowering; no unrelated lowering
+extension was added for it.
+
+Initial logs, the reduction log and captures remain under the current
+artifact root. Do not treat the intermediate full-suite pass or optimizer
+success as a substitute for exact CTS case/status comparisons.
+
+## Final validation and artifacts
+
+Artifact root:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1124/`.
+Final reports are
+`resource-merge-stable-{original,broader,loop-controls,focused}-final/report.txt`.
+The comparison script is session `files/run-resource-merge-final.py`;
+its baseline is the prior request's child-memory-owned final reports.
+
+The final cached, assertion-enabled, PCH-free build of feme_vulkan,
+feme-opt and check-feme passes 4,527 checks / 29 Unsupported in
+309.45 seconds. See `resource-merge-stable-check-feme-final.log`.
+The earlier complete Linearize run covered 113 lit tests and all 59
+Linearize unit tests; the final full suite includes both newly committed
+regressions. Diff-scoped source formatting and embedded native C++
+formatting were verified before the source commit.
+
+Exact final comparisons find only uniform-XOR changing Fail to Pass:
+
+- Original finite 227: 216 Pass / 11 Fail.
+- Broader 769: 759 Pass / 8 Fail / 2 NotSupported.
+- GraphicsFuzz 757: 749 Pass / 8 Fail.
+- Loop controls 72 and focused controls 26: all Pass, unchanged.
+
+`resource-merge-stable-comparison-verification.log` verifies every final
+FeMe vendor/device QPA header: 238 original, 777 broader, 72 loop and
+26 focused, totaling 1,113. `all-resource-merge-qpa-identities.log`
+additionally verifies all preliminary captures and comparisons, totaling
+1,360 current-request QPAs. Every selection confirmed FeMe in its launch
+environment; none overlapped our builds/full suites. The five known
+timeout exclusions were not rerun. Both temporary optimizer copies were
+removed after their differential proofs completed.
+
+## Remaining work
+
+Seven original GraphicsFuzz cases still fail: cosh-return-inf-unused,
+cov-function-global-loop-counter-sample-texture,
+cov-function-nested-loops-break-early-never-discard,
+cov-global-loop-counter-exhaust-calling-function-twice,
+cov-nested-loop-large-array-index-using-vector-components, loop-call-discard
+and spv-stable-mergesort-flatten-selection-dead-continues. The saved cosh
+capture still rejects its complex parent prefix at Flow23; no speculative
+cosh repair was retained.
+
+The genuine multiphase tessellation-control barrier, mandatory-feature
+and truthful nonconformance checks, and experimental fence-timeout case
+also remain failures. Four finite-compute runner timeouts and the
+intentional device-loss timeout remain excluded. The broader GraphicsFuzz
+set retains one pre-existing failure outside the original problem list.
+Thus 216 of the original 232 problems pass, with 11 finite failures and
+five excluded timeouts; this is not another full CTS run.
+
+Further work requires separately proved CFG, entry-state and live-out
+support for those cases, actual multiphase scheduling, missing mandatory
+features and a tested watchdog/device-loss policy. Do not generalize this
+relay-preservation guard to resource-dependent headers or gated induction:
+their current exit recognition can require exactly the peeling this guard
+otherwise prevents.
+
+The preceding 9,374,568 note bytes remain an exact prefix. Commit this
+append separately LAST. Unrelated untracked files and the adjacent CTS
+checkout's existing modifications are preserved. Nothing was pushed.
