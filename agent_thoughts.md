@@ -143175,3 +143175,63 @@ remaining descriptor/counter/atomic and state/queue controls before closure.
 Residency pressure/priority evidence still requires an authorized isolated
 environment rather than this shared developer host. No system drivers, signing,
 registry or reboot settings were changed.
+
+# W2 separate-process sharing, BC permissions and explicit plane layouts
+
+The latest W2 continuation addresses public sharing contracts rather than
+expanding unrelated shader matrices. Commit 9b2dd74bc741 fixes a stock-to-FeMe
+BC1 import failure: stock allocation metadata includes SRV and UAV binding bits
+for an 8x8 BC1 texture with pitch 16. Compressed imports retain their format's
+read-only resource restrictions instead of rejecting otherwise valid storage or
+enabling UAV states. Native tests reject invalid pitches and initial/transitioned
+UAV state while preserving imported bytes and allocation ownership.
+
+Commit 35e1ed1d8d1f adds 28 required separate-process sharing gates. A named handle
+and bounded import/release events ensure the consumer imports before the producer
+releases its texture, recorded list, allocator and handle, and reads only after
+that release. Each owned process independently checks module/compiler provenance,
+exact lifecycle/heap/residency/copy counts and complete staging guards. Both
+same-UMD routes pass R32_UINT mip chains, arrays and volumes. All four producer/
+consumer combinations pass the five single-subresource R32_UINT/RGBA8 1D/2D and
+BC1 2D shapes.
+
+Commit b0ef68a623c0 adds explicit plane metadata for committed single-mip nonarray
+NV12/P010/P016, reusing the existing validated two-plane record format. All such
+committed textures now reserve the extra 64 KiB, even when not shared, because
+the creation DDI does not expose sharing choice. Array textures already reserved
+metadata. Six native planar shapes cover 13 malformed metadata variants each,
+correct plane/layer strides, hidden metadata bounds and payload preservation.
+Twelve owned same-process/separate-process import controls verify distinct
+plane/layer byte patterns, complete padding/guards and imported replay.
+
+Public planar transfer footprints use 512-byte rows here; the fixture now uses
+actual aligned pitches rather than its old fixed 256-byte single-plane stride.
+Stock planar imported-resource readback removes the device at Map with
+0x887a0005, even with the original exporter retained. An A/B isolation passes
+when the identical copies read the original exported resource instead. The debug
+layer showed no invalid-copy diagnostic. Temporary debug/retention switches
+were removed. The retained failure reproducer is --reference-shared-texture-layout
+nv12 (or p010/p016, optionally suffixed -array). Six explicitly named
+reference-shared-texture-source controls verify original-resource copies, not
+stock import parity. No removal failure becomes a clean-refusal result or a new
+policy exception.
+
+The focused native compiler/DDI fixture and all 89 sharing, planar and bounded
+residency controls pass. Full check-feme passes 4,472 tests (15 skipped,
+10 unsupported) in 1,049.86 seconds with one worker and timeout 900. The complete
+public compiler suite passes 6,635/6,635 in 1,195.52 seconds with two workers.
+Both launchers verified FeMe CPU Vulkan Device; the full suites did not overlap.
+All 6,614 unique required profile v188 gates match registrations and full-run
+PASS records, including 34 process-sharing controls and six stock planar source
+oracles. The eight sampler mismatch diagnostics also pass; shared-layout
+diagnostics remain empty. Logs are build-rel\w2-v188-check-feme.log and
+build-rel\w2-v188-public-compiler.log. Refresh the main compiler then external
+package after the final notes commit, and check packaged provenance against HEAD.
+
+W2 remains open. Next steps are verified foreign multi-subresource/plane layout
+contracts or genuinely clean refusal, broader admitted format/view and binding/
+descriptor/counter/atomic acceptance, and state/queue/removal coverage. Residency
+pressure and priority ordering require an authorized isolated environment; this
+host is shared and was not stressed. The accepted static-sampler mismatch
+exception remains the only policy exception. No KMD, system driver, registry,
+signing or reboot configuration was changed.
