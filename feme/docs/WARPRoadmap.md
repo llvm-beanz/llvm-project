@@ -380,8 +380,8 @@ Committed single-mip nonarray 1D/2D texture sharing now also passes owned and
 stock WARP controls for R32_UINT and RGBA8_UNORM, plus BC1_UNORM in 2D. Imports preserve
 the original KMD mapping and row pitch; exporter/handle release, guarded
 readback and replay pass. Native controls reject malformed imported pitches
-before locking. Other shared texture layouts and cross-process/UMD coverage
-remain open.
+before locking. The versioned-layout and separate-process gates below extend
+that boundary; foreign multi-subresource interoperability remains open.
 UAV clears cover all 26 admitted typed formats for UINT bit-pattern clears
 and all eight admitted FLOAT/UNORM formats for FLOAT conversion clears,
 across typed buffers and 1D/1D-array/2D/2D-array/3D views on direct/compute
@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v188 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v186 full regression evidence is 4,472 passing `check-feme` tests and
-6,589/6,589 compiler-backed public probes, including every one of the 6,568
+The v188 full regression evidence is 4,472 passing `check-feme` tests and
+6,635/6,635 compiler-backed public probes, including every one of the 6,614
 unique required inventory gates. Passing failure diagnostics do not close
 the remaining acceptance gates.
 Public comparison-sampler tables now mix point and linear LESS/GREATER filters

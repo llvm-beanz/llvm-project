@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v188 full regression and inventory validation
+
+The complete assertions-enabled, cached, PCH-disabled `check-feme` run passes
+4,472 tests (15 skipped, 10 unsupported) in 1,049.86 seconds with one worker
+and the 900-second per-test timeout. The complete compiler-backed public
+suite passes 6,635/6,635 processes in 1,195.52 seconds with two workers.
+FeMe CPU Vulkan Device was verified in each launching shell, and the two
+full suites were not run concurrently.
+
+All 6,614 unique required inventory gates are registered and match passing
+public processes. This includes 34 separate-process sharing controls and
+six distinctly named stock planar source-copy oracles. All eight accepted-
+policy sampler mismatch diagnostics also pass; the shared-layout diagnostic
+list remains empty. Logs are `build-rel\w2-v188-check-feme.log` and
+`build-rel\w2-v188-public-compiler.log`.
+
+The 46 new required gates since v186 do not close W2. Unknown foreign
+multi-subresource and plane layouts still need verified contracts or truly
+clean refusal. Broader admitted binding/descriptor/counter/atomic, resource/
+view/format and state/queue acceptance remains, and residency pressure and
+priority ordering require an authorized isolated environment, not this
+shared developer host. Bridge22/artifact20, public feature advertisements
+and the null product feature level are unchanged. No new acceptance
+exception or system-driver/configuration change was introduced.
+
 #### Profile v188 explicit shared plane layouts
 
 The versioned storage requirement now also includes single-mip nonarray
@@ -805,7 +830,7 @@ payload preservation, and rejection of initial or transitioned UAV state.
 The native compiler/DDI fixture and all 46 selected same-process, separate-
 process and cross-UMD sharing controls pass, including the formerly failing
 stock-to-FeMe BC1 control. The new public registrations are recorded with
-profile v187 below; this does not establish other foreign layout contracts.
+profile v187 above; this does not establish other foreign layout contracts.
 
 #### Profile v186 final regression and inventory validation
 

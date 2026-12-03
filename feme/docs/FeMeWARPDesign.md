@@ -1874,8 +1874,8 @@ then checks version, description/bind permissions, layout count, minimum pitches
 sample stride, nonoverlap and overflow-safe complete byte extents before
 publishing any live resource. Failed imports unlock without taking ownership of
 the runtime's allocation. The driver cannot identify the application's sharing
-choice at creation, so every committed mip/array/volume or NV12/P010/P016 texture pays
-the additional 64 KiB. Unknown foreign layouts still require a verified contract
+choice at creation, so every committed mip/array/volume or NV12/P010/P016
+texture pays the additional 64 KiB. Unknown foreign layouts require a verified contract
 or clean public refusal; recognizing FeMe metadata is not a sharing-policy
 exception or a claim of cross-UMD compatibility.
 Separate-process execution gates validate the same-UMD metadata contract for
