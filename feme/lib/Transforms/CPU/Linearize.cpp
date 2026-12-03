@@ -9415,9 +9415,32 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       return false;
     }
 
+    SmallVector<ExitCheck, 2> UniformResourceExits;
+    if (llvm::none_of(*PreRegion, hasInvocationMaskOps)) {
+      for (BasicBlock *BB : *PreRegion) {
+        auto *Br = dyn_cast<CondBrInst>(BB->getTerminator());
+        SmallPtrSet<Value *, 8> Visited;
+        if (!Br || Br == UniformNestedGate || isDivergentBranch(Br) ||
+            !DT.dominates(BB, CheckBlock))
+          continue;
+        auto Exit = matchExitCheckWithRelay(*BB, ExitBlock, Latch);
+        if (Exit && dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C,
+                                                        CI, Visited))
+          UniformResourceExits.push_back(*Exit);
+      }
+    }
     for (BasicBlock *BB : *PreRegion) {
       applyStageMasks(*BB, Masks);
       rethreadNestedEntryMasks(BB, Masks);
+    }
+    for (const ExitCheck &Exit : UniformResourceExits) {
+      // These exits are uniform for every live lane reaching the real check.
+      // Inactive resource-load results must not control the whole wave.
+      IRBuilder<> B(Exit.Br);
+      Value *TakingExit = B.CreateSelect(Masks.Live, Exit.Br->getCondition(),
+                                         B.getFalse(), "exit.gate.active");
+      Exit.Br->setCondition(
+          createUniformMaskAny(B, TakingExit, "exit.gate.any"));
     }
     if (UniformNestedGate) {
       // This gate was uniform before predicating its resource reads. Only
@@ -9820,6 +9843,20 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       // without a shadow. The enclosing loop consumes a child's added exit
       // divergence; top-level dispatch still needs separate late cleanup.
       Value *HeaderCheckValue = CheckShadow;
+      // A later uniform prefix exit must retain values (including constant
+      // exit tags) from lanes that already took the divergent check.
+      Value *PrefixCheckValue = CheckShadow ? CheckShadow : CheckValue;
+      if (PrefixCheckValue)
+        for (const ExitCheck &Exit : UniformResourceExits)
+          if (int Idx = PN->getBasicBlockIndex(Exit.RelayBlock); Idx != -1) {
+            IRBuilder<> Restore(Exit.RelayBlock->getTerminator());
+            PN->setIncomingValue(
+                Idx,
+                Restore.CreateSelect(ExitedViaCheck, PrefixCheckValue,
+                                     PN->getIncomingValue(Idx),
+                                     PN->getName() + ".prefix.exit.merge"));
+            ChangedCaptures.push_back(PN);
+          }
       bool DirectChildCheck = HeaderExit && CI.getParentCycle(C).isValid() &&
                               HeaderExit->StayInLoop == CheckBlock;
       if ((FlattenCheckedBody || FlattenPreRegionDiamonds ||

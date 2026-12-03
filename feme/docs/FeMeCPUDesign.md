@@ -560,6 +560,15 @@ where it's discussed, and summarized here:
   predicts header divergence before parent remasking freezes exited lanes'
   induction/capture state. General divergent gates, unproved child entries
   and arbitrary shared continuations remain outside this extension.
+- **Uniform resource exits may precede a divergent exit check.** In a
+  pre-check region without invocation-mask changes, preserve an originally
+  uniform resource/image-dependent exit that dominates the divergent check.
+  After predicating its reads, vote its branch condition over live lanes
+  only, selecting false for inactive lanes rather than exposing their
+  zero/poison values. Retain the divergent check's sticky captures, including
+  constant exit tags, on each such uniform exit relay; a later wave exit
+  must not replace an earlier lane's values or exit reason. Other internal
+  branches still use the existing diamond and ownership proofs.
 - **Uniform gates can bypass an exit check and its checked diamond.**
   The pass-through walk rejects a backedge even when it started at the
   header. A separate uniform header exit may precede the gate. If the
