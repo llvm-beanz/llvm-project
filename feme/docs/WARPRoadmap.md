@@ -396,13 +396,12 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v192 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v191 main regression passes 4,474 `check-feme` tests. The complete public
-run records 6,729 passes and two shader-creation timeouts in existing mirrored
-BC sampler controls. Both pass a serial retry and five parallel retries at the
-original 180-second timeout. All 6,710 unique required inventory gates have
-PASS records across the full run and targeted retry; this is not a clean
-6,731/6,731 full run. Passing failure diagnostics do not close the remaining
-acceptance gates.
+The v192 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 6,739/6,739 cases. All 6,718 unique required inventory gates
+are registered and have exact full-run PASS records. Both suites run
+sequentially with one worker and a 900-second per-test timeout on this shared
+host. The historical v191 timeouts remain documented, not rewritten.
+Passing failure diagnostics do not close the remaining acceptance gates.
 Profile v189 adds 32 passing owned/reference buffer-atomic gates using the
 same raw, 12-byte structured and R32_SINT/R32_UINT shaders as the native CPU
 fixtures. SM5.1 DXBC and original SM6.0 DXIL execute on direct and compute

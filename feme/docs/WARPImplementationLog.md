@@ -730,6 +730,28 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v192 full regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled main build passes all
+4,474 `check-feme` cases (15 skipped, 10 unsupported) in 1,030.45 seconds.
+The complete public compiler suite passes 6,739/6,739 cases in 2,611.47 seconds.
+Both suites run sequentially with one worker and a 900-second per-test timeout,
+reducing shared-host contention after the historical v191 timeouts. FeMe CPU
+Vulkan Device was verified in each launcher. Main/package compiler DLL hashes
+agree. No claim is made about the cause of the earlier nonreproducing timeouts.
+
+All 6,718 unique required profile gates are registered and have exact full-run
+PASS records, including the eight indexed-record controls. All eight accepted
+sampler diagnostics pass; shared-layout diagnostics remain empty. Logs are
+`build-rel\w2-v192-check-feme.log` and
+`build-rel\w2-v192-public-compiler.log`.
+
+W2 remains open. These regressions do not establish foreign multi-subresource/
+plane layout contracts, stock planar import parity, the remaining binding/
+descriptor/counter/resource/state/queue matrices or residency-pressure/priority
+evidence from an authorized isolated host. No additional policy exception or
+feature advertisement was introduced, and this shared host was not stressed.
+
 #### Profile v192 indexed mixed-record counters and planar recheck
 
 Eight additional SM5.1 owned/reference normal/held gates cover 16/32-byte
