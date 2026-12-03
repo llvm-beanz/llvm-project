@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **214 cases pass**:
-142 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **215 cases pass**:
+143 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -162,6 +162,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Tiny compute-loop canonicalization and loop PHI suffix preservation | 1 |
 | Nested child-loop exit dispatch preservation | 1 |
 | Uniform resource-prefix exits and closed memory-prefix exit prediction | 1 |
+| Memory-controlled child exits and late predicated continuations | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -1693,6 +1694,71 @@ corrected parser scopes statuses to `Changed case names:` and reuses the
 completed run without overwriting it. The five known timeout exclusions
 were not rerun. The nine original GraphicsFuzz failures and existing
 barrier, feature, conformance and watchdog limitations remain open.
+
+### Memory-controlled child exits and late predicated continuations
+
+`dEQP-VK.graphicsfuzz.stable-binarysearch-tree-false-if-discard-loop`
+now passes. Its private-memory-dependent child headers must join the
+selected body exits in combined masking, rather than remain uniform after
+parent predication changes their loads. This extension retains the closed
+prefix, uniform continuation and memory-independent latch proofs. It also
+covers a sole body candidate without resource/image operations.
+
+Parent body taint discovery now reaches a fixpoint: flattening a load-driven
+branch can replace a constants-only PHI with a tainted select used by another
+branch. Natural header/latch exits retain their existing lowering ownership;
+they are not body diamonds merely because backedge selects acquire taint.
+Newly exposed empty-arm diamonds require the existing remaskable-memory and
+speculation proof, with either polarity executing its nonempty arm under
+the proper predicate. Opaque calls remain rejected.
+
+Late dispatch cleanup may narrow retained entry-mask PHIs of finalized
+memory-bearing leaves with one external entry, a unique exit, predicated
+memory and direct `mask.any` control at every physical conditional. It
+skips those validated interiors, including their masked writes, rather
+than remasking them with an unconditional seed. Ordinary unmasked memory,
+non-voted memory control, nested children and invocation-mask changes
+remain excluded.
+
+Ten native pipelines check both wave widths four/eight, both dispatch
+polarities, mixed active/bypass lanes, partial waves, private loads/stores,
+memory-controlled headers, resource writes and carried outputs. The memory
+variant fails on the original optimizer. Reduced regressions independently
+fail without taint iteration and without natural-exit ownership filtering.
+The existing memory-diamond unit test now covers both empty-arm polarities
+and preserves opaque-call rejection. The complete cached, assertion-enabled,
+PCH-free `check-feme` passes **4,525 checks / 29 Unsupported** in
+305.68 seconds (`child-memory-owned-check-feme-final.log`).
+
+Fresh exact comparisons against the shared-tail baseline find only
+binary-search changing Fail to Pass: **215 Pass / 12 Fail** out of 227
+original cases and **758 Pass / 9 Fail / 2 NotSupported** out of 769
+broader cases. All 757 GraphicsFuzz cases yield 748 Pass / 9 Fail; all
+72 loop controls and 26 focused controls pass. Results are in
+`cts-followup-20261203-0952/child-memory-owned-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection verified FeMe in its launch environment and did not overlap
+our builds/full suites. `child-memory-owned-comparison-verification.log`
+verifies all **1,115** final QPA vendor/device headers: 239 original,
+778 broader, 72 loop and 26 focused.
+`all-child-memory-qpa-identities.log` additionally verifies preliminary
+captures and comparisons, covering 2,138 current-request QPAs in total.
+
+The first broader comparison caught a constant-array regression hidden by
+unchanged aggregate pass/fail counts. Repeated taint discovery had tried to
+flatten that loop's already-owned natural header exit. The ownership fix,
+its reduced regression and a two-case CTS probe restore that control before
+the fresh complete comparisons above. The initial comparison log and
+`constant-array-regression-capture/` are retained. The initial full suite
+also exposed the empty-arm handling requirement and an intermittent
+differential-reference mismatch; the isolated differential test and
+subsequent full suites pass, with the original logs preserved.
+
+This remains a partial repair, not another full CTS run. Eight original
+GraphicsFuzz failures, one genuine multiphase tessellation-control barrier,
+two mandatory-feature/conformance checks and one experimental fence-timeout
+failure remain. The four finite-compute runner timeouts and one intentional
+device-loss timeout were not rerun or claimed repaired. No dominance checks
+or capability advertisements were relaxed.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
