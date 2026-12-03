@@ -1221,6 +1221,12 @@ the first two's own remaining narrowings):
   memory, and depends only on constants and the loop's own header phis.
   Its operands are snapshotted before the outlined regions' parameter
   rewriting redirects the original copy at its region's argument.
+  Only the recognized header induction phis may be cloned as scalar phis:
+  a latch merge phi retains predecessor-specific data/control flow and
+  makes that latch a per-wave region, even if its other instructions are
+  pure. Direct scalar header-phi uses in the post-loop suffix receive the
+  same trailing `loopvarN` parameters as body uses, preserving the final
+  value across suffix barriers rather than referencing the deleted header.
 
   A barrier inside a uniform two-way *branch* (as opposed to a loop) is
   recognized by `feme::cpu::matchBranchShape` and split by
@@ -1860,6 +1866,17 @@ Gets the raised module into the shape the later phases assume:
 - **Promote what can be promoted** (`mem2reg`/SROA): an `alloca` that stays
   in memory becomes a per-lane array in Phase 4 (see below), which is
   correct but much worse code, so it is worth running SROA first.
+- **Simplify tiny compute loops**: after SROA, promotion and `LowerSwitch`,
+  compute entries run LLVM's loop unroller with a full-unroll maximum of
+  two header trips and upper-bound reasoning enabled, only when scalar
+  evolution proves at least one such tiny loop exists. Entries without
+  eligible loops retain their CFGs. LLVM's normal cost
+  model remains in force; partial/runtime unrolling and peeling are
+  disabled. A following `SimplifyCFG` removes dead edges before exit
+  unification and structurization obscure the original induction proofs.
+  This handles single-body-iteration loops with conditional early exits
+  (including unreachable barrier paths), without adding graphics unroll
+  requests or claiming support for general nested/divergent barriers.
 - **Canonicalize entry points**: exactly one entry point of the requested
   `feme::ShaderStage` -- `Compute` unless a caller asks otherwise -- is
   selected (by name, from options; see "Stage identity" in

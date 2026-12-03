@@ -10,15 +10,19 @@
 
 #include "feme/Core/ShaderStage.h"
 
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/IR/Verifier.h"
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
 
@@ -108,6 +112,48 @@ TEST(PrepareTest, PromotesVectorAllocaAccessedThroughGetElementPtr) {
     EXPECT_FALSE(isa<LoadInst>(I));
     EXPECT_FALSE(isa<StoreInst>(I));
   }
+}
+
+TEST(PrepareTest, SimplifiesTinyComputeLoopsBeforeStructurization) {
+  for (auto Stage : {feme::ShaderStage::Compute, feme::ShaderStage::Fragment})
+    for (unsigned Bound : {0u, 1u, 2u}) {
+      SCOPED_TRACE(feme::getShaderStageName(Stage).str());
+      SCOPED_TRACE(Bound);
+      LLVMContext Ctx;
+      auto M = parseIR(Ctx, R"(
+        declare i1 @leave(i32)
+        declare void @record(i32)
+        define void @main(i32 %limit) #0 {
+        entry:
+          br label %header
+        header:
+          %i = phi i32 [0, %entry], [%next, %body]
+          %more = icmp ult i32 %i, %limit
+          br i1 %more, label %check, label %end
+        check:
+          %stop = call i1 @leave(i32 %i)
+          br i1 %stop, label %end, label %body
+        body:
+          call void @record(i32 %i)
+          %next = add nuw i32 %i, 1
+          br label %header
+        end:
+          ret void
+        }
+        attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+      )");
+      ASSERT_TRUE(M);
+      Function &F = *M->getFunction("main");
+      F.addFnAttr("hlsl.shader", feme::getShaderStageName(Stage));
+      if (Bound)
+        F.getArg(0)->replaceAllUsesWith(
+            ConstantInt::get(Type::getInt32Ty(Ctx), Bound));
+      runPass(*M, "", Stage);
+      ASSERT_FALSE(verifyModule(*M, &errs()));
+      DominatorTree DT(F);
+      LoopInfo LI(DT);
+      EXPECT_EQ(LI.empty(), Stage == feme::ShaderStage::Compute && Bound == 1);
+    }
 }
 
 TEST(PrepareTest, KeepsOnlySelectedEntryPoint) {

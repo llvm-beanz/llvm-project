@@ -15,6 +15,8 @@
 #include "llvm/ADT/SetVector.h"
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
+#include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
@@ -25,7 +27,9 @@
 #include "llvm/Support/Errc.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Scalar/LoopUnrollPass.h"
 #include "llvm/Transforms/Scalar/SROA.h"
+#include "llvm/Transforms/Scalar/SimplifyCFG.h"
 #include "llvm/Transforms/Scalar/StructurizeCFG.h"
 #include "llvm/Transforms/Utils/BreakCriticalEdges.h"
 #include "llvm/Transforms/Utils/FixIrreducible.h"
@@ -51,7 +55,8 @@ namespace {
 /// blocks as possible -- `SROAPass` already promotes most of what it
 /// splits on its own, but a residual whole-value `alloca` `SROA` did not
 /// need to split still needs this pass), then `LowerSwitch` (the linearizer
-/// only understands two-way branches), then `feme::cpu::
+/// only understands two-way branches). Compute entries also simplify tiny
+/// constant-bounded loops before `feme::cpu::
 /// unifyDivergentExitNodes` (roadmap L71: merges every `ret` block into
 /// one shared one -- see its own doc comment for why this must run before
 /// `StructurizeCFG`, which cannot represent a branch to a `ret` block as
@@ -72,6 +77,28 @@ void prepareFunction(Function &F, FunctionAnalysisManager &FAM) {
   EarlyFPM.addPass(PromotePass());
   EarlyFPM.addPass(LowerSwitchPass());
   EarlyFPM.run(F, FAM);
+
+  if (feme::getShaderStage(F) == feme::ShaderStage::Compute) {
+    auto &LI = FAM.getResult<LoopAnalysis>(F);
+    auto &SE = FAM.getResult<ScalarEvolutionAnalysis>(F);
+    bool HasTinyLoop = any_of(LI.getLoopsInPreorder(), [&](Loop *L) {
+      unsigned MaxTripCount = SE.getSmallConstantMaxTripCount(L);
+      return MaxTripCount && MaxTripCount <= 2;
+    });
+    if (HasTinyLoop) {
+      // Remove small bounded cycles before structurization obscures their
+      // induction proofs. Do not canonicalize unrelated compute CFGs.
+      FunctionPassManager TinyLoopFPM;
+      TinyLoopFPM.addPass(LoopUnrollPass(LoopUnrollOptions()
+                                             .setFullUnrollMaxCount(2)
+                                             .setUpperBound(true)
+                                             .setPartial(false)
+                                             .setPeeling(false)
+                                             .setRuntime(false)));
+      TinyLoopFPM.addPass(SimplifyCFGPass());
+      TinyLoopFPM.run(F, FAM);
+    }
+  }
 
   // Not a `FunctionPassManager` pass: this mutates the CFG directly rather
   // than reporting `PreservedAnalyses`, so any analysis `FixIrreducible`/
