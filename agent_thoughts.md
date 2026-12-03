@@ -147478,3 +147478,146 @@ advertisement changes or broader speculative predicate propagation.
 All preceding 9,381,730 note bytes remain an exact prefix. Commit this
 append separately LAST. Unrelated untracked files and the adjacent CTS
 checkout's existing modifications are preserved. Nothing was pushed.
+
+# CTS closed cycle-local exit-check prefixes
+
+The repeated request starts from 7622b956c66b: 217 of the original 232
+run-aoxjq2lj problems pass, ten finite cases fail and five timeout cases
+remain excluded. The original report has 3,261,994 cases, including 199
+Fail, 16 InternalError and 17 Unrun. This request is another bounded
+follow-up, not a new full CTS run.
+
+The accepted compiler/test/design repair is 4ce3187d0b62, followed by
+verified report/roadmap commit 124bd2837f24. It repairs
+dEQP-VK.graphicsfuzz.cov-nested-loop-large-array-index-using-vector-components.
+The complete CTS case, including reference and variant image comparison,
+now passes without changing graphics unrolling, capability advertisements,
+comparison folding or the existing ownership/dominance requirements.
+
+## Initial cosh investigation and rejected normalization
+
+Fresh cosh-return-inf-unused reference captures still show four nested or
+sibling cycles. The two tiny leaves have induction values zero through
+two and input-dependent early exits; ScalarEvolution proves a maximum of
+two backedges, meaning three header visits. Their finalized dispatch and
+discard guards obstruct the enclosing resource-controlled loop and outer
+state-loop prefix. SCEV does not prove a useful small bound for the parents.
+
+First tried a pure/signature-input-only, at-most-three-header-visit leaf
+exception to graphics upper-bound unrolling. It changed nothing: that
+graphics pass runs before helper inlining, while these loops still live in
+unannotated GLSL helpers. Then tried the same narrow leaf normalization in
+CPU preparation after helper inlining. It removed two cycles but did not
+repair cosh or any of the other remaining GraphicsFuzz cases. Both
+normalization experiments were removed; Prepare.cpp and
+UnrollConstantTripCountLoops.cpp match the starting source exactly.
+
+## Closed prefix support and its boundaries
+
+The remaining parent failure led to a bounded improvement in combined
+header/body exit lowering. Its prior prefix recognition covers uniform
+pass-through regions and independent local diamonds, but not a closed
+nested data/output region before the separate exit check. Reuse
+DiamondFlattener's region proof and masked-region lowering instead of
+weakening control-flow ownership or treating every block as uniformly live.
+
+The new fallback requires an already-masked divergent header, a proven
+pass-through continuation and no optional-check bypass. Every visited
+prefix block belongs directly to the same cycle, not its header/latch or
+a nested child. Invocation-mask operations are excluded. The flattener
+preserves conditional values and output masks; its resulting masks feed
+the check. The existing condition refresh observes any PHI-to-select RAUW.
+Do not cache uniform-exit branch records for a prefix about to be serialized:
+the flattener may erase those branches. Existing unflattened prefix paths
+retain their prior live-voted resource-exit machinery.
+
+A broader child-aware prefix experiment made cosh unrun rather than
+repairing it. It is not retained: the accepted probe has no child-exit
+callback and rejects cycle-boundary stops. No generic child entry-mask or
+shared-reconvergence relaxation survived.
+
+More importantly, native execution caught a real flaw in admitting
+invocation-mask-changing prefixes. A right-arm demote on the second
+iteration followed by a body resource exit restored an old side-effect
+mask: bounds=1, flags=1, pattern=0, mode=2, live=7, side=7, lane=2
+incorrectly wrote final output 20 instead of preserving -999. Compiling
+the shader was insufficient. The accepted data/output-only scope rejects
+discard, demote and helper-observation operations, and permanent negative
+controls reject both discard and demote prefixes. General support needs
+correct cumulative masks across both exit reasons, not a broader precheck.
+
+Additional standalone uniform-only-check and direct-header/shared-merge
+probes remain conservatively unsupported; their artifacts are not counted
+as CTS repairs. A mixed uniform/varying check probe compiles, but this
+does not establish general shared-entry or invocation-mask support.
+
+## Regression and accepted verification
+
+closed-exit-check-prefix.ll checks four native pipelines: widths four/eight
+and both resource-exit polarities. Its 129,024 configurations cover nested
+conditional outputs, mixed/partial/helper lanes, all-inactive waves, zero
+trips, both exit reasons, carried values, resource-read masks, NaNs,
+infinities and signed zero. An initial pure-inner fixture passed the saved
+baseline because its inner diamond could already be flattened early.
+Placing actual conditional outputs in the inner arms makes the permanent
+positive exercise the new region path. It fails with the saved 217-pass
+optimizer's original unsupported-prefix diagnostic and passes with the
+accepted source. The separate discard/demote controls remain rejected.
+
+The final cached, assertion-enabled, PCH-free build/check command was
+LIT_OPTS='-j 1' cmake --build build-rel --target feme_vulkan feme-opt
+check-feme --parallel 6. It passes 4,529 checks with 29 Unsupported in
+305.47 seconds. The configured compiler launcher remains sccache.
+The final native and full-check logs are closed-data-prefix-native-final.log
+and closed-data-prefix-check-feme-final.log.
+
+Fresh exact case/status comparisons against cts-followup-20261203-1213's
+repeated-input baseline find only large-array indexing changing Fail to
+Pass:
+
+- Original finite list: 218 Pass / 9 Fail out of 227.
+- Broader list: 761 Pass / 6 Fail / 2 NotSupported out of 769.
+- GraphicsFuzz: 751 Pass / 6 Fail out of 757.
+- All 72 loop controls and 26 focused controls pass, with unchanged statuses.
+
+Accepted artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1355/,
+using closed-data-prefix-stable-{original,broader,loop-controls,focused}-final.
+The stable comparison log verifies 1,109 final QPA vendor/device headers:
+236 original, 775 broader, 72 loop and 26 focused. Every selection verified
+FeMe in its own launch environment and did not overlap our builds/full
+suites. all-closed-prefix-qpa-identities.log additionally verifies all
+3,394 current-request QPA identities, including preliminary/rejected
+experiments and earlier scope comparisons; none has an empty header.
+Counts come only from each report's Changed case names section, never
+aggregate-only or duplicated Flaky transitions.
+
+## Remaining work and next steps
+
+Five original GraphicsFuzz cases still fail: cosh-return-inf-unused,
+cov-function-global-loop-counter-sample-texture,
+cov-global-loop-counter-exhaust-calling-function-twice, loop-call-discard
+and spv-stable-mergesort-flatten-selection-dead-continues. Their remaining
+child dispatch, shared entry, live-out and invocation-mask cases need
+separate proofs. In particular, keep the captured cosh child boundaries
+and native demote/body-exit example as controls before attempting broader
+prefix support.
+
+The genuine multiphase tessellation-control barrier, mandatory-feature/
+truthful-nonconformance checks and experimental compute_2048x2048 fence
+timeout remain failures. Four finite-compute runner timeouts and one
+intentional device-loss timeout remain excluded and were not relaunched.
+Thus 218 of the original 232 problems pass: 146 repaired in LLVM/FeMe and
+72 in the adjacent CTS checkout, with nine finite failures and five
+exclusions remaining. No full CTS rerun or conformance pass is claimed.
+Broader CFG support, multiphase scheduling, missing mandatory features and
+watchdog/device-loss policy remain genuine implementation work.
+
+The saved baseline optimizer was removed after differential proofs.
+No temporary diagnostics, unrolling policies, child-prefix callbacks or
+invocation-mask-changing prefix support remain in source. Preserve all
+preceding 9,391,006 note bytes exactly (SHA256
+d65a6053ca0e6c3269e0e60c2f61b1ac728b3d0bbc6085a1db9187351e723ab8)
+and commit this append separately LAST. Unrelated untracked files and
+the adjacent CTS checkout's existing modifications are untouched.
+Nothing was pushed.
