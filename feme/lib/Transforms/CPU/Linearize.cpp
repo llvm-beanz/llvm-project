@@ -9515,6 +9515,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                                         ExitBlock, C, PeeledFrom);
     bool FlattenCheckedBody = false;
     bool FlattenPreRegionDiamonds = false;
+    bool FlattenClosedPrefix = false;
     // Keep uniform prefixes (including finalized children) on their existing
     // path; only the closed local diamonds need later per-arm masks.
     if (!PreRegion && PostRegion && !ChainGateMergeBlock) {
@@ -9522,6 +9523,23 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           PreRegionStart, CheckBlock, ExitBlock, C, PeeledFrom,
           /*AllowDivergentDiamonds=*/true);
       FlattenPreRegionDiamonds = PreRegion.has_value();
+    }
+    // Serialize closed nested diamonds as a region, preserving conditional
+    // values and outputs. Invocation-mask changes need separate exit-mask
+    // accumulation; child cycles and optional-check bypasses remain excluded.
+    if (!PreRegion && PostRegion && !ChainGateMergeBlock && HeaderDivergent) {
+      SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
+      SmallPtrSet<BasicBlock *, 8> Blocks;
+      DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved);
+      if (Probe.probeValidate(PreRegionStart, CheckBlock,
+                              /*AllowCycleBoundaries=*/false, &Blocks) &&
+          llvm::all_of(Blocks, [&](BasicBlock *BB) {
+            return CI.getCycle(BB) == C && BB != Header && BB != Latch &&
+                   !hasInvocationMaskOps(BB);
+          })) {
+        PreRegion = std::move(Blocks);
+        FlattenClosedPrefix = true;
+      }
     }
     // Output diamonds are deferred until the check's real masks are known.
     // Admit only a closed region without child/control boundaries or
@@ -9643,7 +9661,10 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     }
 
     SmallVector<ExitCheck, 2> UniformResourceExits;
-    if (llvm::none_of(*PreRegion, hasInvocationMaskOps)) {
+    // Closed prefixes serialize their gates below; do not retain branch
+    // snapshots that the flattener can erase.
+    if (!FlattenClosedPrefix &&
+        llvm::none_of(*PreRegion, hasInvocationMaskOps)) {
       for (BasicBlock *BB : *PreRegion) {
         auto *Br = dyn_cast<CondBrInst>(BB->getTerminator());
         SmallPtrSet<Value *, 8> Visited;
@@ -9656,9 +9677,20 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           UniformResourceExits.push_back(*Exit);
       }
     }
-    for (BasicBlock *BB : *PreRegion) {
-      applyStageMasks(*BB, Masks);
-      rethreadNestedEntryMasks(BB, Masks);
+    if (FlattenClosedPrefix) {
+      DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks);
+      auto AtCheck =
+          DF.flattenLoopBodyRegion(PreRegionStart, CheckBlock, Masks);
+      if (!AtCheck) {
+        diagnose(F, "cannot flatten closed exit-check prefix");
+        return false;
+      }
+      Masks = *AtCheck;
+    } else {
+      for (BasicBlock *BB : *PreRegion) {
+        applyStageMasks(*BB, Masks);
+        rethreadNestedEntryMasks(BB, Masks);
+      }
     }
     for (const ExitCheck &Exit : UniformResourceExits) {
       // These exits are uniform for every live lane reaching the real check.
@@ -9685,7 +9717,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // block there for a `CondBr` that only *looked* uniform before that
     // narrowing happened (see `flattenTaintedBranchesInRegion`'s own
     // comment for the full root-cause writeup).
-    if (!flattenTaintedBranchesInRegion(*PreRegion, Masks, C, OwnedExitChecks,
+    if (!FlattenClosedPrefix &&
+        !flattenTaintedBranchesInRegion(*PreRegion, Masks, C, OwnedExitChecks,
                                         FlattenPreRegionDiamonds))
       return false;
     // Roadmap ENV7(d): `flattenTaintedBranchesInRegion` can flatten a

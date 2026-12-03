@@ -662,6 +662,18 @@ where it's discussed, and summarized here:
   Dominance of the earlier block alone is insufficient when both arms reach
   the repeated test. Acyclic branch decisions are unchanged. This exposes
   ordinary loop exits without expanding checked-body or invocation-mask lowering.
+- **A closed exit-check prefix can serialize nested data/output diamonds.**
+  When a divergent header and a separate body exit already use combined
+  exit lowering, an otherwise unsupported prefix may be serialized by the
+  ordinary loop-body flattener. Require a closed region wholly inside the
+  same cycle, without its header/latch, child-cycle boundaries,
+  invocation-mask operations or an optional-check bypass, and retain the
+  existing pass-through continuation. Preserve conditional values and
+  output masks, using the prefix's resulting masks at the check. Refresh
+  the check's condition after its PHIs become selects. Discard/demote
+  require separate cumulative exit-mask handling and remain excluded.
+  Existing uniform prefixes and simple independent diamonds retain their
+  lowering paths.
 - **A loop-body diamond may bypass a shared pure arm.** After relay
   normalization, a conditional branch may enter a shared block, possibly
   after a straight-line single-entry prefix, or an empty single-predecessor
