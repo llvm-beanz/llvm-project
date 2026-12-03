@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **217 cases pass**:
-145 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **218 cases pass**:
+146 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -165,6 +165,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Memory-controlled child exits and late predicated continuations | 1 |
 | Uniform resource diamonds retaining child reconvergence | 1 |
 | Edge-implied repeated signature-input comparisons feeding flow PHIs | 1 |
+| Closed cycle-local data/output prefixes before loop exit checks | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -1868,6 +1869,57 @@ two mandatory-feature/conformance checks and one experimental fence-timeout
 failure remain. Four finite-compute runner timeouts and one intentional
 device-loss timeout were not rerun or claimed repaired. Capability
 advertisements and the existing dominance/ownership proofs are unchanged.
+
+### Closed cycle-local exit-check prefixes
+
+`dEQP-VK.graphicsfuzz.cov-nested-loop-large-array-index-using-vector-components`
+now passes. Its reference fragment needs a nested data/output prefix before
+a separate loop exit check, beyond the existing uniform-pass-through and
+independent-diamond prefix handling.
+
+Combined exit lowering now uses the existing region flattener for a proven
+closed prefix wholly inside the same cycle. The divergent header must already
+participate in exit masking, and the continuation must retain its existing
+pass-through proof. Header/latch crossings, child-cycle boundaries,
+invocation-mask operations and optional-check bypasses remain excluded.
+Conditional values/output masks survive serialization, and the exit condition
+is refreshed after its PHIs become selects. Serialized resource gates do not
+leave raw branch snapshots for later uniform-exit voting.
+
+The native regression fails with the saved 217-pass baseline optimizer and
+passes at widths four/eight and both exit polarities. Its **129,024** input
+configurations cover nested outputs, mixed/partial/helper lanes, zero trips,
+both exit reasons, carried values, resource-read masks, NaNs, infinities and
+signed zero. Separate controls reject discard/demote prefixes. A broader
+prototype compiled such prefixes but native execution caught lost demotion
+state at a body exit; that unsupported behavior is not retained. Tiny graphics
+leaf-loop unrolling did not repair the remaining cases and was also removed.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,529 checks / 29 Unsupported** in 305.47 seconds
+(`closed-data-prefix-check-feme-final.log`). Fresh exact comparisons against
+the repeated-input baseline find only the large-array case changing Fail to
+Pass: **218 Pass / 9 Fail** out of 227 finite original cases and
+**761 Pass / 6 Fail / 2 NotSupported** out of 769 broader cases.
+GraphicsFuzz yields 751 Pass / 6 Fail; all 72 loop controls and 26 focused
+controls pass with unchanged statuses.
+
+Artifacts are in `cts-followup-20261203-1355/`, with accepted reports in
+`closed-data-prefix-stable-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection confirmed FeMe in its launch environment and did not overlap
+our builds/full suites. `closed-data-prefix-stable-comparison-verification.log`
+verifies all **1,109** final QPA vendor/device headers: 236 original,
+775 broader, 72 loop and 26 focused. `all-closed-prefix-qpa-identities.log`
+also verifies all **3,394** current-request QPA identities, including
+preliminary and rejected experiments.
+
+This remains a partial repair, not another full CTS run. Five original
+GraphicsFuzz failures, one genuine multiphase tessellation-control barrier,
+two mandatory-feature/conformance checks and one experimental fence-timeout
+failure remain. Four finite-compute runner timeouts and one intentional
+device-loss timeout were not rerun or claimed repaired. Capability
+advertisements, graphics unrolling and existing dominance/ownership proofs
+are unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
