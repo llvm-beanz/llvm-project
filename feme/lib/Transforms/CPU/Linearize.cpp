@@ -55,6 +55,7 @@
 #include "feme/Transforms/CPU/WaveCalls.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DepthFirstIterator.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -2156,39 +2157,111 @@ static bool foldDiscardSelfLoops(Function &F) {
   return true;
 }
 
+/// Signature inputs are immutable within an invocation. Reuse an identical
+/// dominating constant-index read without exposing global memory attributes.
+static bool commonStageInputLoads(DominatorTree &DT) {
+  DenseMap<Function *, SmallVector<CallInst *, 4>> Loads;
+  bool Changed = false;
+  for (auto *Node : depth_first(DT.getRootNode()))
+    for (Instruction &I : make_early_inc_range(*Node->getBlock())) {
+      auto *Call = dyn_cast<CallInst>(&I);
+      feme::StageOpKind Kind;
+      if (!Call || !feme::isStageOpCall(*Call, &Kind) ||
+          Kind != feme::StageOpKind::InputLoad || Call->arg_size() != 4 ||
+          Call->hasOperandBundles() ||
+          !llvm::all_of(Call->args(),
+                        [](Value *V) { return isa<ConstantInt>(V); }))
+        continue;
+      auto &Earlier = Loads[Call->getCalledFunction()];
+      auto It = llvm::find_if(Earlier, [&](CallInst *Other) {
+        return Other->isIdenticalTo(Call) && DT.dominates(Other, Call);
+      });
+      if (It == Earlier.end()) {
+        Earlier.push_back(Call);
+        continue;
+      }
+      combineMetadataForCSE(*It, Call, /*DoesKMove=*/false);
+      Call->replaceAllUsesWith(*It);
+      Call->eraseFromParent();
+      Changed = true;
+    }
+  return Changed;
+}
+
 /// Remove repeated loop decisions whose result is fixed by a dominating edge.
 /// Otherwise an impossible backedge can hide an ordinary loop exit.
 static bool foldRepeatedLoopConditions(Function &F) {
   DominatorTree DT(F);
+  bool Changed = commonStageInputLoads(DT);
   CycleInfo CI;
   CI.compute(F);
-  SmallVector<std::pair<CondBrInst *, bool>, 4> Known;
+  SmallVector<std::pair<Instruction *, bool>, 4> Known;
   for (BasicBlock &BB : F) {
-    auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
-    if (!Br || !CI.getCycle(&BB).isValid() || isa<Constant>(Br->getCondition()))
+    if (!CI.getCycle(&BB).isValid())
       continue;
-    for (User *U : Br->getCondition()->users()) {
-      auto *Earlier = dyn_cast<CondBrInst>(U);
-      if (!Earlier || Earlier == Br)
+    auto *Node = DT.getNode(&BB);
+    if (!Node)
+      continue;
+    for (Instruction &I : BB) {
+      auto *Br = dyn_cast<CondBrInst>(&I);
+      auto *Cmp = dyn_cast<CmpInst>(&I);
+      // Substitute comparison facts only into structurized flow PHIs.
+      // Direct exit expressions still need loop-mask lowering, even when
+      // their comparisons agree with an enclosing branch.
+      if (!Br &&
+          (!Cmp || !Cmp->getType()->isIntegerTy(1) || Cmp->use_empty() ||
+           !all_of(Cmp->users(), [](User *U) { return isa<PHINode>(U); })))
         continue;
-      for (unsigned Side = 0; Side != 2; ++Side)
-        if (DT.dominates(BasicBlockEdge(Earlier->getParent(),
-                                        Earlier->getSuccessor(Side)),
-                         &BB)) {
-          Known.emplace_back(Br, Side == 0);
-          break;
+      Value *Condition = Br ? Br->getCondition() : &I;
+      if (isa<Constant>(Condition))
+        continue;
+      for (auto *Parent = Node->getIDom(); Parent; Parent = Parent->getIDom()) {
+        auto *Earlier =
+            dyn_cast<CondBrInst>(Parent->getBlock()->getTerminator());
+        if (!Earlier)
+          continue;
+        bool Inverted = false;
+        if (Earlier->getCondition() != Condition) {
+          auto *EarlierCmp = dyn_cast<CmpInst>(Earlier->getCondition());
+          if (!Cmp || !EarlierCmp ||
+              Cmp->getOpcode() != EarlierCmp->getOpcode() ||
+              Cmp->getOperand(0) != EarlierCmp->getOperand(0) ||
+              Cmp->getOperand(1) != EarlierCmp->getOperand(1))
+            continue;
+          if (Cmp->getPredicate() == EarlierCmp->getInversePredicate())
+            Inverted = true;
+          else if (Cmp->getPredicate() != EarlierCmp->getPredicate())
+            continue;
         }
-      if (!Known.empty() && Known.back().first == Br)
-        break;
+        for (unsigned Side = 0; Side != 2; ++Side)
+          if (DT.dominates(BasicBlockEdge(Earlier->getParent(),
+                                          Earlier->getSuccessor(Side)),
+                           &BB)) {
+            Known.emplace_back(&I, (Side == 0) != Inverted);
+            break;
+          }
+        if (!Known.empty() && Known.back().first == &I)
+          break;
+      }
     }
   }
-  for (auto [Br, Value] : Known) {
-    Br->setCondition(ConstantInt::get(Type::getInt1Ty(F.getContext()), Value));
-    ConstantFoldTerminator(Br->getParent(), /*DeleteDeadConditions=*/true);
+  SmallSetVector<BasicBlock *, 8> FoldBlocks;
+  for (auto [I, Value] : Known) {
+    auto *Constant = ConstantInt::get(Type::getInt1Ty(F.getContext()), Value);
+    if (auto *Br = dyn_cast<CondBrInst>(I)) {
+      Br->setCondition(Constant);
+      FoldBlocks.insert(Br->getParent());
+    } else {
+      I->replaceAllUsesWith(Constant);
+      I->eraseFromParent();
+    }
   }
-  if (!Known.empty())
+  if (!FoldBlocks.empty()) {
+    for (BasicBlock *BB : FoldBlocks)
+      ConstantFoldTerminator(BB, /*DeleteDeadConditions=*/true);
     EliminateUnreachableBlocks(F);
-  return !Known.empty();
+  }
+  return Changed || !Known.empty();
 }
 
 //===----------------------------------------------------------------------===//

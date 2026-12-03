@@ -644,13 +644,24 @@ where it's discussed, and summarized here:
   without a unique return are not covered. This is invocation retirement,
   not cancellation of a genuinely live infinite shader.
 - **Repeated branch conditions can hide impossible backedges.** Before
-  CFG analysis, fold an in-cycle conditional branch only when an edge from
-  an earlier branch on the identical SSA condition dominates it. Compute every proof
-  against the original dominator tree before folding any edges, then use
-  the ordinary constant-terminator/unreachable-block utilities. Dominance
-  of the earlier block alone is insufficient when both arms reach the
-  repeated test. Acyclic diamonds are unchanged. This exposes ordinary
-  loop exits without expanding checked-body or invocation-mask lowering.
+  CFG analysis, reuse identical, dominating constant-index signature
+  input reads within the function. Inputs are immutable within an invocation;
+  output reads, resources, dynamic indices and operand-bundled calls do not
+  participate. Do not add global memory attributes that could permit reuse
+  across invocation contexts.
+  Fold an in-cycle conditional branch on the identical SSA condition or a
+  scalar comparison used exclusively by flow PHIs when an earlier branch's
+  edge dominates it. Comparisons require identical operands and an identical
+  or exactly inverse predicate, preserving ordered/unordered floating-point
+  semantics. Compute every proof against the original dominator tree
+  before replacing values or folding edges, then use the ordinary
+  constant-terminator/unreachable-block utilities on affected branches.
+  Leave comparison facts feeding direct branch/exit expressions to loop mask
+  lowering; propagating them through an exit expression can lose inactive-lane
+  entry handling. Existing identical-SSA branch folds are unchanged.
+  Dominance of the earlier block alone is insufficient when both arms reach
+  the repeated test. Acyclic branch decisions are unchanged. This exposes
+  ordinary loop exits without expanding checked-body or invocation-mask lowering.
 - **A loop-body diamond may bypass a shared pure arm.** After relay
   normalization, a conditional branch may enter a shared block, possibly
   after a straight-line single-entry prefix, or an empty single-predecessor
