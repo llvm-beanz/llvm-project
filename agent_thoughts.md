@@ -146680,3 +146680,87 @@ Broad milestones stay open; no advertisement was relaxed. Existing notes
 remain an exact byte prefix. Unrelated work and adjacent CTS modifications
 are preserved; nothing was pushed. This is not a full CTS rerun or a claim
 that every reported failure is fixed.
+
+# CTS tiny compute loops and wrapper PHI live-outs
+
+Continued the supplied run-aoxjq2lj report investigation from the verified
+211 Pass / 16 Fail original baseline, with five known timeout exclusions.
+The remaining unreachable-barrier-in-loops shader is compute, not a graphics
+entry, and contains tiny bounded loops around early-return/barrier paths.
+I chose that finite reproducer rather than repeatedly launching the known
+large-workload and intentional device-loss timeouts.
+
+LLVM upper-bound full unrolling before exit unification/structurization
+removes those cycles. Unrolling alone left constant-false CFG edges, so a
+following dead-edge cleanup was necessary. The first combined pipeline
+exposed an entry-wrapper abort. I captured the actual pre-linearization IR
+and replayed linearization, SIMDization, wave lowering, jump threading,
+wrapping and verification separately to localize it rather than weakening
+the linearizer's CFG diagnostics.
+
+There were two wrapper defects. Direct scalar header-PHI uses in the
+post-loop suffix were not rewritten into the outlined region's trailing
+loop-value parameters; deleting the original header left dangling users.
+Fixing that exposed a second verifier failure: isPureClosedChain skipped
+every PHI, so a latch merge PHI with predecessor-specific per-wave inputs
+was cloned into a scalar wrapper block in another function. Only recognized
+header induction PHIs may be scalar-cloned. Other latch PHIs now retain
+the existing per-wave latch and persistent-induction storage path. Scalar
+body and suffix uses share the same region-membership predicate.
+Commit be76d728504a contains these fixes and their native regression.
+
+The native test executes zero, one and five iterations at widths four
+and eight with nine-thread groups and three repeated dispatches. It checks
+the accumulator, direct scalar induction, final integer induction, suffix
+barrier and allocation guards. The preparation unit tests compute versus
+fragment, runtime bounds, eligible two-header-trip loops and larger bounds.
+Both new regressions fail with the original code; the retained log is
+compute-tiny-loop-fail-before.log.
+
+The first full-suite run caught a real scope mistake: applying the unroller
+and SimplifyCFG to every compute entry changed unrelated CFGs. Six existing
+linearizer structural checks and four native sampling/narrow-store controls
+failed. I retained compute-tiny-loop-check-feme-initial.log and did not
+change their expectations. The final policy first asks scalar evolution
+whether any loop has a proven maximum of one or two header trips; only
+eligible compute entries run the unroll/cleanup pipeline. LLVM's normal
+cost model remains enabled and partial/runtime unrolling and peeling are
+disabled. Graphics policy is unchanged. The guard restores all ten
+controls. Commit a951ba71e060 contains this preparation change, unit test
+and CPU design documentation, including the wrapper PHI contracts.
+
+The complete cached, assertion-enabled, PCH-free check-feme then passed
+4,520 checks with 29 Unsupported in 301.34 seconds. No Vulkan selection
+overlapped our builds/full suites. Fresh exact CTS comparisons against
+upper-bound-growth find only unreachable-barrier-in-loops changing Fail
+to Pass: original227 is 212 Pass / 15 Fail; broader769 is 755 Pass /
+12 Fail / 2 NotSupported, including GraphicsFuzz757 at 745 Pass / 12 Fail.
+All 72 loop controls and 24 focused controls pass. Every selection verified
+FeMe in its launch environment, and all 1,119 QPA headers verify vendor
+0x10000 and FeMe CPU Vulkan Device: 242 original, 781 broader, 72 loop,
+24 focused. The five known timeout exclusions were not rerun or claimed
+repaired. Commit 8560acdc2851 records the results and remaining roadmap.
+
+Artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/:
+compute-tiny-loop-{probe,clean-probe,phi-probe}/ retain the successive real
+shader failures and passing repair; compute-tiny-loop-fail-before.log,
+compute-tiny-loop-check-feme-{initial,final}.log and
+compute-tiny-loop-comparison-verification.log retain regression evidence;
+compute-tiny-loop-{original,broader,loop-controls,focused}-final/report.txt
+retain the final CTS results. Session files retain captured LLVM IR and
+run-compute-tiny-loop-final.py with exact key/status and QPA-header checks.
+
+This remains a partial repair: 212 original Pass, 15 Fail and five timeout
+exclusions. Eleven original GraphicsFuzz CFG/discard shapes, one genuine
+multiphase tessellation-control barrier, two mandatory-feature/conformance
+checks and one experimental fence-timeout failure remain. Next work needs
+broader checked-child/entry-state/live-out proofs, genuine tessellation
+phase scheduling, actual mandatory features, external certification and
+a tested watchdog/device-loss policy. Broader compute CFG cleanup also
+requires preserving the native divergence-sensitive controls. The broad
+milestones remain open and no advertisement was relaxed. Existing notes
+remain an exact byte prefix; this append is committed separately LAST.
+Unrelated work and adjacent CTS modifications are preserved. Nothing was
+pushed; this is not another full CTS run or a claim that every reported
+failure is fixed.
