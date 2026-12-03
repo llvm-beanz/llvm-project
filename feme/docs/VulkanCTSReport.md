@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **218 cases pass**:
-146 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **220 cases pass**:
+148 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -166,6 +166,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Uniform resource diamonds retaining child reconvergence | 1 |
 | Edge-implied repeated signature-input comparisons feeding flow PHIs | 1 |
 | Closed cycle-local data/output prefixes before loop exit checks | 1 |
+| Closed exit-check prefixes containing finalized conditional-header children | 2 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -1920,6 +1921,71 @@ failure remain. Four finite-compute runner timeouts and one intentional
 device-loss timeout were not rerun or claimed repaired. Capability
 advertisements, graphics unrolling and existing dominance/ownership proofs
 are unchanged.
+
+### Finalized children in closed exit-check prefixes
+
+`dEQP-VK.graphicsfuzz.cov-function-global-loop-counter-sample-texture`
+and `dEQP-VK.graphicsfuzz.loop-call-discard` now pass. A finalized child's
+header can begin with a conditional bounds-check diamond, not its own
+loop-exit check. Validation and flattening now query the child shortcut
+before descending into that header prefix.
+
+Closed-prefix lowering admits finalized direct children only in functions
+without invocation-mask operations, with dominating prefix entry, one
+outside entry predecessor, one in-parent exit and surviving live/side-effect
+entry PHIs. The walk skips each child's tree and narrows its entry masks.
+Generic walks retain their original prefix traversal when a promoted uniform
+child's entry PHIs have folded away: otherwise the parent's inactive final
+iteration can revive nested outputs. Prefix classification uses the existing
+loop-control/relay proof, preserving ordinary finalized-header shortcuts.
+Checked continuations, optional bypasses and cumulative discard/demote exit
+masks are not broadened.
+
+The new native regression checks **194,208 configurations** across widths
+four/eight, both resource-exit polarities, header-only exits and folded-entry
+fallback. It covers nested output/live-outs, resource-read masks,
+mixed/partial/helper/inactive waves, zero trips, null out-of-bounds root
+pointers, NaNs, infinities and signed zero. Both positive paths fail the
+saved 218-pass optimizer; the fallback passes that optimizer and fails the
+rejected unguarded prototype. Dynamic discard/demote prefixes remain rejected.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,530 checks / 29 Unsupported** in 325.35 seconds
+(`child-boundary-compat-check-feme-final.log`). Although the runner allowed
+two retries per test, every supported result is `PASS`, with no `FLAKYPASS`.
+Earlier full runs preserved intermittent failures confined to the unmodified
+reference paths of `repeat-dispatch.ll` and `differential-harness.test`;
+those paths do not run Linearize. A separate overly strict guard rejected
+the existing nested-loop mask-PHI regression; using the walker's actual
+boundary proof restored it before final verification.
+
+Final exact comparisons against the 218-pass baseline yield
+**220 Pass / 7 Fail** out of 227 finite original cases and
+**763 Pass / 4 Fail / 2 NotSupported** out of 769 broader cases.
+GraphicsFuzz yields 753 Pass / 4 Fail. All 72 loop controls and 26 focused
+controls pass unchanged. The only status changes are the two repairs above.
+An earlier prototype regressed
+`cov-nested-loops-array-choose-red-last-iteration`; the native folded-entry
+control and final exact comparison verify its restoration.
+
+Artifacts are in `cts-followup-20261203-1503/`; accepted reports are
+`child-entry-guard-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection confirmed FeMe in its launch environment, without overlapping
+builds/full suites. `child-entry-guard-comparison-verification.log` verifies
+all **1,105** accepted QPA headers: 234 original, 773 broader, 72 loop and
+26 focused. `nonfinal-child-qpa-identities.log` verifies another 1,725
+nonempty preliminary QPAs, including an interrupted comparison; those
+partial/rejected selections are not accepted outcome evidence.
+
+This remains a partial repair, not another full CTS run. Three original
+GraphicsFuzz failures remain: `cosh-return-inf-unused`,
+`cov-global-loop-counter-exhaust-calling-function-twice` and
+`spv-stable-mergesort-flatten-selection-dead-continues`. One genuine
+multiphase tessellation-control barrier, two mandatory-feature/conformance
+checks and one experimental fence-timeout failure also remain. Four finite
+runner timeouts and one intentional device-loss timeout remain excluded and
+were not rerun. Capability advertisements, graphics unrolling and general
+entry-mask/cumulative invocation-mask support are unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
