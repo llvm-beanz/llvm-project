@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **213 cases pass**:
-141 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **214 cases pass**:
+142 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -161,6 +161,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Small proven upper-bound loops with conditional early exits | 1 |
 | Tiny compute-loop canonicalization and loop PHI suffix preservation | 1 |
 | Nested child-loop exit dispatch preservation | 1 |
+| Uniform resource-prefix exits and closed memory-prefix exit prediction | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -592,7 +593,7 @@ separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 10 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 9 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -601,7 +602,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-213 Pass, 14 Fail, zero InternalError and zero Unrun. It excludes exactly four
+214 Pass, 13 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -661,6 +662,8 @@ Simplifying proven tiny compute loops and preserving wrapper PHI live-outs
 adds one without regressing any of those 211 passing cases.
 Preserving nested child-loop exit dispatches adds one without regressing
 any of those 212 passing cases.
+Uniform resource-prefix exits and closed memory-prefix exit prediction add
+one without regressing any of those 213 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
@@ -1593,6 +1596,52 @@ focused. Every selection confirmed FeMe in its launch environment and
 none overlapped our builds/full suites. The five known timeout exclusions
 remain unchanged. General CFG/barrier, feature and watchdog work remains
 open; this is a partial repair, not another full CTS run.
+
+### Uniform resource-prefix exits and closed memory prefixes
+
+The follow-up repairs
+`dEQP-VK.graphicsfuzz.stable-colorgrid-modulo-double-always-false-discard`.
+Its variant places uniform resource-derived discard checks before
+per-pixel loop exits. After masking reads, inactive lanes' zero results
+made the uniform checks appear divergent. Proven uniform exits in the
+current cycle that dominate the real divergent check now vote their
+conditions over live lanes only, without relaxing diamond ownership.
+Their relays restore sticky captures from previously exited lanes,
+including constant exit reasons.
+
+Correct captures exposed a later loop's memory-dependent resource exit.
+A leaf may now predict its sole resource-derived body exit behind a
+validated closed prefix without invocation-mask changes, provided its
+header/latch checks remain memory independent and its continuation passes
+the existing uniform walk. The memory-dependent-header regression retains
+its whole-body fallback. An experiment reordering independent cycles did
+not solve the issue and was not retained.
+
+The native regression fails with the original compiler and passes both
+exit polarities at wave widths four and eight. Nine-thread groups, limits
+zero through ten, output guards, active read counts, carried values,
+distinct exit reasons and a later consuming loop are checked. An actual
+shader reduction independently fails before the memory-prefix extension
+and verifies after linearization and widening. The complete cached,
+assertion-enabled, PCH-free `check-feme` passes
+**4,523 checks / 29 Unsupported** in 297.78 seconds
+(`uniform-prefix-exit-v3-check-feme-final.log`).
+
+Exact fresh comparisons against the child-exit baseline find only this
+case changing Fail to Pass. The original selection is
+**214 Pass / 13 Fail** out of 227; the broader selection is
+**757 Pass / 10 Fail / 2 NotSupported** out of 769, including all 757
+GraphicsFuzz cases at 747 Pass / 10 Fail. All 72 loop controls and 26
+focused controls pass. Results are in
+`uniform-prefix-exit-v2-{original,broader,loop-controls,focused}-final/report.txt`
+under `cts-followup-20261202/`.
+`uniform-prefix-exit-v2-comparison-verification.log` verifies all 1,117 FeMe
+vendor/device QPA headers: 240 original, 779 broader, 72 loop and 26 focused.
+Each selection verified FeMe in its launch environment and none overlapped
+our builds/full suites. The five known timeout exclusions remain unchanged.
+Nine original GraphicsFuzz cases and the existing barrier, feature,
+conformance and watchdog limitations remain open. This is a partial repair,
+not another full CTS run.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
