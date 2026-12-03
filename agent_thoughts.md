@@ -143122,3 +143122,56 @@ not be inferred from these green scoped controls. Continue only with verified
 contracts and independent controls; intentional residency pressure requires an
 authorized isolated environment, not this shared host. No system drivers,
 signing, registry or reboot settings were changed.
+
+# W2 versioned shared layout storage and exact removal waits
+
+The latest iteration establishes a real layout channel rather than adding more
+removal diagnostics. A documented two-allocation attempt (texture plus standard
+buffer) returned E_INVALIDARG at allocation for all four owned shapes, while
+reference controls passed. It was removed. Explicit additional storage in the
+original allocation did retain a tag across export/open for all four shapes.
+The experimental logs are build-rel\w2-shared-layout-two-allocations.log and
+build-rel\w2-shared-layout-explicit-storage.log.
+
+Commit a5d686dd2043 reserves a separate 64 KiB beyond the public heap for a
+pointer-free versioned description and explicit mip/row/slice metadata. Original
+96-byte WARP KMD data is unchanged except its legitimate total allocation size.
+The importer validates mapped storage, version, resource permissions, layout
+counts, minimum pitches, sample strides, nonoverlap and checked byte extents
+before publishing any resource. Invalid metadata unlocks without taking the
+runtime's allocation ownership. Resource/heap bounds exclude the private tail.
+Every committed mip/array/volume texture currently incurs this storage overhead
+because the creation DDI does not expose the application sharing choice.
+
+The eight former shared-layout diagnostics now execute full R32_UINT mip, array
+and volume round-trips with staging padding/guards, exporter and handle release
+and imported-resource replay on both routes. All eighteen texture-sharing
+controls pass. Native cases validate three dimensions, 39 malformed metadata
+variants, dimension narrowing, truncated mappings, original storage preservation,
+exact subresource geometry and hidden metadata bounds. Commit 2dc186b97857 adds
+the eight execution gates to the explicit required inventory; renaming CMake
+registrations alone did not add them to that inventory.
+
+The first full run passed check-feme but one of 6589 public processes failed:
+the comparison held-queue failure control checked UINT64_MAX after waiting for
+normal queued completion. Runtime removal signaling is asynchronous. Commit
+35eb43c93752 waits for UINT64_MAX on both failing and held sibling queues,
+retaining exact removal cause and skipped-work/source guards. All 52 negative
+promise controls and ten repetitions of the failing case pass, without retries,
+sleeps or relaxed assertions. The subsequent complete public run passes.
+
+Full check-feme: 4472 passed, 15 skipped, 10 unsupported, 1041.85 seconds with
+one worker and timeout 900. Final public compiler suite: 6589/6589, 1226.17 seconds
+with two workers. FeMe Vulkan identity was verified in each launching shell.
+All 6568 unique required gates and the eight sampler-policy diagnostics match
+passing processes. Profile v186 remains W2-in-progress with bridge22/artifact20
+and null product feature level. Logs are build-rel\w2-v186-check-feme.log and
+build-rel\w2-v186-public-compiler-final.log.
+
+W2 remains open. Unknown foreign layouts still need verified metadata or truly
+clean public refusal; recognizing FeMe metadata is not a new exception or a
+cross-UMD compatibility claim. Extend format/plane and cross-process sharing,
+remaining descriptor/counter/atomic and state/queue controls before closure.
+Residency pressure/priority evidence still requires an authorized isolated
+environment rather than this shared developer host. No system drivers, signing,
+registry or reboot settings were changed.
