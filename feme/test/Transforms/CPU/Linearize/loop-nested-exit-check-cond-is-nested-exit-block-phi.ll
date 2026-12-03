@@ -172,8 +172,9 @@ Flow7._crit_edge:                                 ; preds = %Flow7
   br label %Flow8
 
 51:                                               ; preds = %48
-  ; Keep this check non-speculatable so header fusion retains the exit PHI.
-  %keep.exit.phi = load i32, ptr %1, align 4
+  ; Simple loads can now be predicated during exit fusion. Keep both later
+  ; checks volatile so this reduction still exercises the unfused exit PHI.
+  %keep.exit.phi = load volatile i32, ptr %1, align 4
   %52 = call i32 @feme.cpu.resource.load.raw.i32(ptr %resource_heap, i32 %resource_heap_count, i32 1, i64 0, i1 true)
   %53 = icmp slt i32 %.1, %52
   br i1 %53, label %57, label %.Flow5_crit_edge
@@ -195,7 +196,7 @@ Flow4._crit_edge:                                 ; preds = %Flow4
   %59 = sext i32 %.018 to i64
   %.split = getelementptr [16 x i8], ptr %1, i64 %58
   %60 = getelementptr [4 x i8], ptr %.split, i64 %59
-  %61 = load float, ptr %60, align 4
+  %61 = load volatile float, ptr %60, align 4
   %62 = sext i32 %.0 to i64
   %63 = getelementptr [4 x i8], ptr %2, i64 %62
   store float %61, ptr %63, align 4

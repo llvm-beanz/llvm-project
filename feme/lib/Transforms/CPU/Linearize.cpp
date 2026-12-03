@@ -7674,10 +7674,18 @@ Value *LoopLinearizer::closeLatch(BasicBlock *Latch, BasicBlock *Header,
   return Continue;
 }
 
-static bool isPredicatableResourceCheck(BasicBlock &BB) {
-  return llvm::all_of(BB, [](Instruction &I) {
+static bool isPredicatableResourceCheck(BasicBlock &BB,
+                                        bool AllowOrdinaryMemory = false) {
+  return llvm::all_of(BB, [&](Instruction &I) {
     if (isa<PHINode, CondBrInst>(I))
       return true;
+    if (AllowOrdinaryMemory) {
+      if (auto *Load = dyn_cast<LoadInst>(&I))
+        return Load->isSimple();
+      if (auto *Store = dyn_cast<StoreInst>(&I))
+        return Store->isSimple() &&
+               isa<AllocaInst>(getUnderlyingObject(Store->getPointerOperand()));
+    }
     if (auto *Call = dyn_cast<CallInst>(&I))
       if (auto RC = matchResourceCall(*Call);
           RC && RC->Mask && !RC->StoredValue)
@@ -7867,7 +7875,7 @@ bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
       return Cur == ExitBlock;
     };
     if (!IsEmptyRelay(*FirstExit) || !IsEmptyRelay(*SecondExit) ||
-        !isPredicatableResourceCheck(*Second))
+        !isPredicatableResourceCheck(*Second, /*AllowOrdinaryMemory=*/true))
       continue;
     SmallPtrSet<Value *, 8> FirstVisited, SecondVisited;
     if (!dependsOnResourceOrImageLoadInCycle(FirstBr->getCondition(), C, CI,
@@ -7889,11 +7897,10 @@ bool LoopLinearizer::combineUniformResourceExits(CycleRef C, BasicBlock *Latch,
                                ? FirstBuilder.CreateNot(FirstBr->getCondition())
                                : FirstBr->getCondition();
     // The second block now also executes for lanes that exited at the first
-    // check. Predicate its reads before making that path unconditional.
-    for (Instruction &I : *Second)
-      if (auto *Call = dyn_cast<CallInst>(&I))
-        if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
-          narrowCallMask(Call, Call->arg_size() - 1, FirstContinue);
+    // check. Predicate its reads and private writes before making that path
+    // unconditional.
+    MaskPair SecondMasks{FirstContinue, FirstContinue};
+    applyStageMasks(*Second, SecondMasks);
     IRBuilder<> SecondBuilder(SecondBr);
     // Keep distinct captures, including exit-reason tags, on the shared edge.
     for (PHINode &PN : ExitBlock->phis()) {

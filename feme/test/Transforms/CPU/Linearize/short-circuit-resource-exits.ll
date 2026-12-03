@@ -34,10 +34,32 @@
 ; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/ab8.ll | clang -O0 -x ir - -c -o %t/ab8.o
 ; RUN: clang -O0 %t/ab8.o %t/harness.c -o %t/abrun8
 ; RUN: %t/abrun8 | FileCheck %s
+; RUN: sed -f %t/memory.sed %t/shader.ll > %t/memory.ll
+; RUN: sed -f %t/memory.sed %t/ab.ll > %t/memory-ab.ll
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=4 %t/memory.ll -S -o %t/m4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/m4.ll | clang -O0 -x ir - -c -o %t/m4.o
+; RUN: clang -O0 -DMEMORY_CHECK=1 %t/m4.o %t/harness.c -o %t/mrun4
+; RUN: %t/mrun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=8 %t/memory.ll -S -o %t/m8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/m8.ll | clang -O0 -x ir - -c -o %t/m8.o
+; RUN: clang -O0 -DMEMORY_CHECK=1 %t/m8.o %t/harness.c -o %t/mrun8
+; RUN: %t/mrun8 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=4 %t/memory-ab.ll -S -o %t/mab4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/mab4.ll | clang -O0 -x ir - -c -o %t/mab4.o
+; RUN: clang -O0 -DMEMORY_CHECK=1 %t/mab4.o %t/harness.c -o %t/mabrun4
+; RUN: %t/mabrun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=8 %t/memory-ab.ll -S -o %t/mab8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/mab8.ll | clang -O0 -x ir - -c -o %t/mab8.o
+; RUN: clang -O0 -DMEMORY_CHECK=1 %t/mab8.o %t/harness.c -o %t/mabrun8
+; RUN: %t/mabrun8 | FileCheck %s
 ; RUN: sed 's/add i32 %b.choice, 0/call i32 @opaque()/' %t/shader.ll > %t/opaque.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize %t/opaque.ll -S -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: sed 's/add i32 %b.choice, 0/load volatile i32, ptr %local, align 4/' %t/shader.ll > %t/volatile.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize %t/volatile.ll -S -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed 's/%observed = load /%observed = load volatile /' %t/memory.ll > %t/memory-volatile.ll
+; RUN: not feme-opt --llvm -passes=feme-cpu-linearize %t/memory-volatile.ll -S -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed 's/%checked, ptr %check.local/%checked, ptr %resource_heap/' %t/memory.ll > %t/nonprivate.ll
+; RUN: not feme-opt --llvm -passes=feme-cpu-linearize %t/nonprivate.ll -S -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -47,6 +69,8 @@
 ; values and reasons. Preserve their order and the enclosing mask, including
 ; a finalized memory-bearing child before the checks. The second descriptor
 ; is invalid whenever the first check exits, so an unpredicated read fails.
+; The memory variants also preserve skipped private stores and avoid null
+; loads, without losing the distinct exit captures or partial-wave masks.
 ; CHECK: short-circuit-exits-pass
 ; REJECT: has an internal branch in a body shape this milestone does not yet lower
 
@@ -57,6 +81,8 @@ define void @main(ptr %resource_heap, i32 %resource_heap_count,
     ptr %image_heap, i32 %image_heap_count) #0 {
 entry:
   %local = alloca i32, align 4
+  %check.local = alloca i32, align 4
+  store i32 0, ptr %check.local, align 4
   %id = call i32 @llvm.dx.thread.id(i32 0)
   %initial = add i32 %id, 7
   store i32 %initial, ptr %local, align 4
@@ -143,6 +169,8 @@ back:
   br label %header
 exit:
   %last = load i32, ptr %local, align 4
+  %check.last = load i32, ptr %check.local, align 4
+  %reported.last = add i32 %last, %check.last
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count,
       i32 0, i64 %offset, i32 %result, i1 true)
@@ -151,7 +179,7 @@ exit:
       i32 1, i64 %offset, i32 %reason, i1 true)
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count,
-      i32 2, i64 %offset, i32 %last, i1 true)
+      i32 2, i64 %offset, i32 %reported.last, i1 true)
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count,
       i32 3, i64 %offset, i32 %i, i1 true)
@@ -165,7 +193,18 @@ declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
 declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
 attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
 
+;--- memory.sed
+s/%second.result = add i32 %b.choice, 0/%checked = add i32 %b.choice, 1\
+  store i32 %checked, ptr %check.local, align 4\
+  %check.pointer = select i1 %a.cont, ptr %check.local, ptr null\
+  %observed = load i32, ptr %check.pointer, align 4\
+  %second.result = sub i32 %observed, 1/
+
 ;--- harness.c
+#ifndef MEMORY_CHECK
+#define MEMORY_CHECK 0
+#endif
+
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
@@ -241,6 +280,7 @@ int main(void) {
             i32 result = -99, reason = -99, scratch = -99, i = -99;
             if (lane && lane < 8 && (lane - 1) % 2 == 0) {
               i32 carry = 7;
+              i32 last_check = 0;
               scratch = lane - 1 + 7;
               for (i = 0; i < bound; ++i) {
                 i32 acc = carry;
@@ -253,6 +293,8 @@ int main(void) {
                   reason = 11;
                   break;
                 }
+                if (MEMORY_CHECK)
+                  last_check = 1 + (i < StopB);
                 if (i >= StopB) {
                   result = i;
                   reason = 22;
@@ -264,6 +306,7 @@ int main(void) {
                 result = carry;
                 reason = 3;
               }
+              scratch += last_check;
             }
             if (Output[0][lane] != result || Output[1][lane] != reason ||
                 Output[2][lane] != scratch || Output[3][lane] != i) {

@@ -780,15 +780,18 @@ where it's discussed, and summarized here:
   two adjacent uniform resource/image-dependent checks that exit through
   distinct empty relay chains to the same exit block. Require the second
   check to have just the first as its predecessor and to contain only
-  masked read-only resource calls and safely speculatable,
-  memory-free instructions. Predicate those reads with the first check's
-  continuation condition, select the appropriate exit-PHI values on the
+  masked read-only resource calls, simple ordinary loads, simple stores
+  whose underlying object is a private alloca, and safely speculatable,
+  memory-free instructions. Predicate its reads and private writes with
+  the first check's continuation condition, select the exit-PHI values on the
   second exit edge, and combine the continuation conditions with a select
   that preserves short-circuit poison behavior. Existing checked-loop
   lowering then handles the single combined check, including finalized
-  children before it and enclosing masks. Ordinary memory, opaque calls,
-  stores/atomics, nonempty exit relays and unavailable exit values remain
-  excluded. This does not generalize arbitrary multiple-exit loops.
+  children before it and enclosing masks. Volatile/atomic memory,
+  non-private writes, opaque calls, nonempty exit relays and unavailable
+  exit values remain excluded. Other optional-check normalization retains
+  its read-only-resource restriction. This does not generalize arbitrary
+  multiple-exit loops.
   The first check may also be the header itself. After combining predicates
   and captures, merge its single-predecessor second check into the header,
   retaining the header's exit-check role beside a finalized child's later
