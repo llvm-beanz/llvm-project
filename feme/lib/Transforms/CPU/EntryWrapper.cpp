@@ -1913,12 +1913,15 @@ bool isPureClosedChain(ArrayRef<BasicBlock *> Blocks,
         Local.insert(&I);
   for (BasicBlock *BB : Blocks) {
     for (Instruction &I : *BB) {
-      // A phi's "operands" are really its predecessors' incoming edges,
-      // not data flow within this chain -- `AllowedPhis` (the loop's own
-      // induction variables) is what licenses referencing one at all, so
-      // there is nothing further to check about the phi itself here.
-      if (I.isTerminator() || isa<PHINode>(I))
+      if (I.isTerminator())
         continue;
+      // Only the loop's header phis are mapped into wrapper phis. Other
+      // phis still depend on predecessor control flow outside this clone.
+      if (auto *PN = dyn_cast<PHINode>(&I)) {
+        if (!is_contained(AllowedPhis, PN))
+          return false;
+        continue;
+      }
       if (I.mayHaveSideEffects())
         return false;
       for (Value *Op : I.operands()) {
@@ -2807,6 +2810,9 @@ Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
   auto IsInWaveRegion = [&](BasicBlock *BB) {
     return is_contained(WaveRegionOrder, BB);
   };
+  auto IsInWaveRegionOrSuffix = [&](BasicBlock *BB) {
+    return IsInWaveRegion(BB) || is_contained(Shape.SuffixOrder, BB);
+  };
 
   // Roadmap H159(b): split the loop's inductions into the ordinary scalar
   // ones -- cloned into the wrapper as its own scalar loop phis, and
@@ -2864,7 +2870,7 @@ Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
          SeedInsertBefore, WaveRegionOrder, Shape.SuffixOrder});
   }
 
-  // Give the body chain's uses of each header induction phi their own
+  // Give the body/suffix chains' uses of each header induction phi their own
   // trailing `loopvarN` parameter (see the file comment's "Barriers inside
   // a uniform loop" case): the phi itself does not survive into any region
   // function, since `Shape.Header` is cloned into the wrapper, not
@@ -2874,7 +2880,7 @@ Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
     SmallVector<Use *, 4> UsesInBody;
     for (Use &U : Ind.HeaderPhi->uses())
       if (auto *UI = dyn_cast<Instruction>(U.getUser());
-          UI && IsInWaveRegion(UI->getParent()))
+          UI && IsInWaveRegionOrSuffix(UI->getParent()))
         UsesInBody.push_back(&U);
 
     auto AppendResult = appendTrailingParam(*WaveBody, Ind.HeaderPhi->getType(),
@@ -2905,9 +2911,6 @@ Function *buildWrapperForLoop(Function &WaveBodyIn, LoopShape Shape,
   // difference between a genuine induction and one of these, and
   // `SuffixRegions` below is built from the same, already-extended
   // `WaveBody`/`LoopScalars` as every other region.
-  auto IsInWaveRegionOrSuffix = [&](BasicBlock *BB) {
-    return IsInWaveRegion(BB) || is_contained(Shape.SuffixOrder, BB);
-  };
   SmallPtrSet<PHINode *, 2> PersistentPhis;
   for (LoopInduction &Ind : PersistentInductions)
     PersistentPhis.insert(Ind.HeaderPhi);
