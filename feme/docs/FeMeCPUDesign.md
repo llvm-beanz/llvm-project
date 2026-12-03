@@ -545,7 +545,11 @@ where it's discussed, and summarized here:
   exit from ordinary internal diamonds before masking their resource reads
   changes the exit predicate's uniformity. The selected exit must be
   resource-derived and pass the existing exit and pre/post-region checks.
-  Already-divergent and ordinary-memory-dependent regions retain their
+  A leaf's ordinary-memory-dependent prefix may also use this path when
+  diamond validation proves a closed region up to its sole body exit,
+  without invocation-mask changes, and its continuation passes the uniform
+  walk to the latch. Header/latch conditions must not depend on ordinary
+  memory. Other memory-dependent and already-divergent regions retain their
   whole-body lowering path.
 - **A uniform exit may precede a finalized child continuation.** With a
   separate uniform header exit, the sole body exit need not be

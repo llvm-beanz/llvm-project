@@ -16,6 +16,7 @@
 ; A uniform resource exit precedes a divergent exit. Once some lanes have
 ; exited, their masked reads must not turn the prefix into divergent control.
 ; Check both exit reasons, carried values, and inactive lanes of partial waves.
+; A later loop also consumes the captured exit reason.
 ; CHECK: uniform-prefix-exit-pass
 
 ;--- shader.ll
@@ -52,12 +53,27 @@ latch:
   %next = add i32 %i, 1
   br label %header
 loop.exit.guard:
+  br label %second.header
+second.header:
+  %j = phi i32 [0, %loop.exit.guard], [%next.j, %second.back]
+  %more.j = icmp ult i32 %j, 3
+  br i1 %more.j, label %second.body, label %second.done
+second.body:
+  %run.second = icmp eq i32 %reason, 3
+  br i1 %run.second, label %second.back, label %second.done
+second.back:
+  %next.j = add i32 %j, 1
+  br label %second.header
+second.done:
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count,
       i32 1, i64 %offset, i32 %i, i1 true)
   call void @feme.cpu.resource.store.raw.i32(
       ptr %resource_heap, i32 %resource_heap_count,
       i32 2, i64 %offset, i32 %reason, i1 true)
+  call void @feme.cpu.resource.store.raw.i32(
+      ptr %resource_heap, i32 %resource_heap_count,
+      i32 3, i64 %offset, i32 %j, i1 true)
   ret void
 }
 declare i32 @llvm.dx.thread.id(i32)
@@ -70,9 +86,9 @@ attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="9,1,1" }
 #include <cstdio>
 #include <cstdlib>
 
-static int Stop, Output[2][11];
+static int Stop, Output[3][11];
 static unsigned Reads;
-static feme::cpu::FemeDescriptor Descriptors[3];
+static feme::cpu::FemeDescriptor Descriptors[4];
 extern "C" void feme_cpu_entry_main(const feme::cpu::FemeDispatchArgs *);
 
 #define STRINGIFY_IMPL(x) #x
@@ -84,7 +100,7 @@ extern "C" int load(void *Heap, unsigned Count, unsigned Index,
                     unsigned long long Offset, bool Mask) {
   if (!Mask)
     return 0;
-  if (Heap != Descriptors || Count != 3 || Index != 0 || Offset % 4 ||
+  if (Heap != Descriptors || Count != 4 || Index != 0 || Offset % 4 ||
       Offset / 4 > 8)
     std::abort();
   ++Reads;
@@ -97,7 +113,7 @@ extern "C" void store(void *Heap, unsigned Count, unsigned Index,
                       unsigned long long Offset, int Value, bool Mask) {
   if (!Mask)
     return;
-  if (Heap != Descriptors || Count != 3 || Index < 1 || Index > 2 ||
+  if (Heap != Descriptors || Count != 4 || Index < 1 || Index > 3 ||
       Offset % 4 || Offset / 4 >= 9)
     std::abort();
   Output[Index - 1][1 + Offset / 4] = Value;
@@ -106,7 +122,7 @@ extern "C" void store(void *Heap, unsigned Count, unsigned Index,
 int main() {
   feme::cpu::FemeDispatchArgs Args = {};
   Args.Resources.ResourceHeap = Descriptors;
-  Args.Resources.ResourceHeapCount = 3;
+  Args.Resources.ResourceHeapCount = 4;
   Args.GroupCount[0] = Args.GroupCount[1] = Args.GroupCount[2] = 1;
   for (int Limit = 0; Limit != 11; ++Limit) {
     Stop = Limit;
@@ -119,10 +135,13 @@ int main() {
     for (int Lane = 0; Lane != 9; ++Lane) {
       int Expected = Lane < Stop ? Lane : Stop;
       int Reason = Stop <= Lane ? 2 : 3;
+      int Iterations = Reason == 3 ? 3 : 0;
       ExpectedReads += Expected + 1;
-      if (Output[0][Lane + 1] != Expected || Output[1][Lane + 1] != Reason) {
-        std::printf("stop=%d lane=%d: %d,%d expected %d,%d\n", Stop, Lane,
-                    Output[0][Lane + 1], Output[1][Lane + 1], Expected, Reason);
+      if (Output[0][Lane + 1] != Expected || Output[1][Lane + 1] != Reason ||
+          Output[2][Lane + 1] != Iterations) {
+        std::printf("stop=%d lane=%d: %d,%d,%d expected %d,%d,%d\n", Stop, Lane,
+                    Output[0][Lane + 1], Output[1][Lane + 1],
+                    Output[2][Lane + 1], Expected, Reason, Iterations);
         return 1;
       }
     }

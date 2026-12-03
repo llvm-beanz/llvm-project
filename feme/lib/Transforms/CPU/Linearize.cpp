@@ -8668,8 +8668,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                      [&](BasicBlock *BB) { return CI.getCycle(BB) != C; });
       // Uniform diamonds can coexist with a resource-dependent exit. Account
       // for that exit before masking their reads makes its predicate divergent.
-      // Ordinary memory can also taint control flow after masking; keep such
-      // regions and already-divergent ones on their existing whole-body path.
+      // Memory-dependent prefixes need a closed-region proof before selecting
+      // an exit. Memory-derived header/latch checks keep whole-body lowering.
       if (UniformExitCandidates.size() > 1 && DivergentCandidates.empty()) {
         SmallPtrSet<Value *, 16> MemoryLoads;
         for (BasicBlock &BB : F)
@@ -8685,7 +8685,35 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           return dependsOnTaintedValue(Br->getCondition(), MemoryLoads,
                                        Visited);
         });
-        if (!MemoryDependentControl) {
+        bool ClosedMemoryPrefix = false;
+        SmallPtrSet<Value *, 8> HeaderMemoryVisited, LatchMemoryVisited;
+        if (MemoryDependentControl && HeaderExit &&
+            HeaderExit->Br->getParent() == Header && !HeaderDivergent &&
+            !LatchDivergent && CI.children(C).empty() &&
+            !dependsOnTaintedValue(HeaderExit->Cond, MemoryLoads,
+                                   HeaderMemoryVisited) &&
+            (!LatchExit || !dependsOnTaintedValue(LatchExit->Cond, MemoryLoads,
+                                                  LatchMemoryVisited))) {
+          SmallVector<BasicBlock *, 2> Exits;
+          for (BasicBlock *BB : UniformExitCandidates)
+            if (matchExitCheckWithRelay(*BB, ExitBlock, Latch))
+              Exits.push_back(BB);
+          if (Exits.size() == 1) {
+            BasicBlock *Check = Exits.front();
+            auto Exit = matchExitCheckWithRelay(*Check, ExitBlock, Latch);
+            SmallPtrSet<BasicBlock *, 16> Visited, Resolved;
+            SmallPtrSet<BasicBlock *, 8> Prefix;
+            DiamondFlattener Probe(F, DT, PDT, CI, UI, Visited, Resolved);
+            ClosedMemoryPrefix =
+                Probe.probeValidate(HeaderExit->StayInLoop, Check,
+                                    /*AllowCycleBoundaries=*/false, &Prefix) &&
+                llvm::none_of(Prefix, hasInvocationMaskOps) &&
+                collectUniformPassThroughRegion(Exit->StayInLoop, Latch,
+                                                ExitBlock, C, PeeledFrom)
+                    .has_value();
+          }
+        }
+        if (!MemoryDependentControl || ClosedMemoryPrefix) {
           llvm::erase_if(UniformExitCandidates, [&](BasicBlock *BB) {
             return !matchExitCheckWithRelay(*BB, ExitBlock, Latch);
           });
@@ -9420,8 +9448,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       for (BasicBlock *BB : *PreRegion) {
         auto *Br = dyn_cast<CondBrInst>(BB->getTerminator());
         SmallPtrSet<Value *, 8> Visited;
-        if (!Br || Br == UniformNestedGate || isDivergentBranch(Br) ||
-            !DT.dominates(BB, CheckBlock))
+        if (!Br || CI.getCycle(BB) != C || Br == UniformNestedGate ||
+            isDivergentBranch(Br) || !DT.dominates(BB, CheckBlock))
           continue;
         auto Exit = matchExitCheckWithRelay(*BB, ExitBlock, Latch);
         if (Exit && dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C,
