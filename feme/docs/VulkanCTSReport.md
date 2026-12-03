@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **216 cases pass**:
-144 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **217 cases pass**:
+145 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -164,6 +164,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Uniform resource-prefix exits and closed memory-prefix exit prediction | 1 |
 | Memory-controlled child exits and late predicated continuations | 1 |
 | Uniform resource diamonds retaining child reconvergence | 1 |
+| Edge-implied repeated signature-input comparisons feeding flow PHIs | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -1811,6 +1812,62 @@ failures, one genuine multiphase tessellation-control barrier, two mandatory-
 feature/conformance checks and one experimental fence-timeout failure remain.
 The four finite-compute runner timeouts and one intentional device-loss timeout
 were not rerun or claimed repaired. Capability advertisements are unchanged.
+
+### Repeated signature-input loop conditions
+
+`dEQP-VK.graphicsfuzz.cov-function-nested-loops-break-early-never-discard`
+now passes. Its reference fragment enters a child under `FragCoord.y uge 0`,
+then tests `FragCoord.y olt 0` using a fresh signature-input call. The second
+comparison feeds a flow PHI rather than a branch directly. The predicates are
+exact complements, including NaNs, but the prior repeated-condition fold
+recognized only branches on the identical SSA condition.
+
+Linearization now reuses identical dominating constant-index signature-input
+reads locally, merging metadata with LLVM's CSE helper. It substitutes scalar
+comparison facts into PHI-only uses when a dominating branch edge proves an
+identical or inverse predicate over identical operands. Mutable output/resource
+reads, dynamic indices, operand bundles and non-dominating reads remain outside
+the commoning. No global memory attributes or CFG/mask proofs are relaxed.
+
+The native regression fails with the saved baseline optimizer and checks
+9,408 input combinations across widths four/eight and both branch polarities:
+mixed lanes, NaNs, infinities, signed zero, zero-trip loops, partial waves,
+helpers, carried values, conditional outputs and both return masks. Structural
+controls retain mutable/differing/dynamic/non-dominating reads and safely
+combine range metadata before reusing a value observed through `freeze`.
+
+A broader prototype propagated comparison facts into loop-exit expressions.
+The full FeMe suite caught lost nested-cycle entry masks; exact broader CTS
+comparison additionally caught a timeout in `do-while-with-always-true-if`,
+despite unchanged aggregate totals. Restricting new facts to PHI-only uses
+preserves those exit expressions and restores both controls. A reduced exit
+fixture fails with the saved over-broad optimizer and passes with the final
+source. Existing identical-SSA branch folds remain unchanged.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,528 checks / 29 Unsupported** in 305.86 seconds
+(`repeated-input-check-feme-final.log`). Fresh exact comparisons against the
+uniform-resource-diamond baseline find only nested-break changing Fail to
+Pass: **217 Pass / 10 Fail** out of 227 original cases and
+**760 Pass / 7 Fail / 2 NotSupported** out of 769 broader cases.
+GraphicsFuzz yields 750 Pass / 7 Fail; all 72 loop controls and 26 focused
+controls pass, with no changed statuses.
+
+Artifacts are in `cts-followup-20261203-1213/`, with final reports in
+`repeated-input-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection confirmed FeMe in its launch environment and did not overlap
+our builds/full suites. `repeated-input-comparison-verification.log` verifies
+all **1,111** final vendor/device QPA headers: 237 original, 776 broader,
+72 loop and 26 focused. `all-repeated-input-qpa-identities.log` additionally
+verifies all **2,156** current-request QPAs, including preliminary captures
+and rejected comparisons.
+
+This remains a partial repair, not another full CTS run. Six original
+GraphicsFuzz failures, one genuine multiphase tessellation-control barrier,
+two mandatory-feature/conformance checks and one experimental fence-timeout
+failure remain. Four finite-compute runner timeouts and one intentional
+device-loss timeout were not rerun or claimed repaired. Capability
+advertisements and the existing dominance/ownership proofs are unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
