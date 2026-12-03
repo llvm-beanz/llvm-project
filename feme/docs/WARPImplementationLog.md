@@ -730,6 +730,24 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v186 final regression and inventory validation
+
+The full `check-feme` passes 4,472 tests (15 skipped, 10 unsupported) in
+1,041.85 seconds with caching, assertions, PCH disabled, one worker and the
+900-second per-test timeout. The final complete compiler-backed public run
+passes 6,589/6,589 in 1,226.17 seconds with two workers, after correcting the
+removal-control synchronization described below. FeMe CPU Vulkan Device was
+verified in each launching shell. Logs are `build-rel\w2-v186-check-feme.log`
+and `build-rel\w2-v186-public-compiler-final.log`.
+
+All 6,568 unique required inventory gates are registered and match passing
+processes, including the eight shared-layout execution gates. Their former
+removal diagnostics are retired; all eight accepted-policy static-sampler
+diagnostics remain and pass. Bridge22/artifact20 and the null product feature
+level are unchanged. W2 remains in progress: this evidence does not close
+unknown foreign-layout, broader interoperability, binding/descriptor,
+resource/residency or state/queue acceptance.
+
 #### Waiting for device-removal fence progress
 
 The first v186 full main run passes 4,472 tests (15 skipped, 10 unsupported)
