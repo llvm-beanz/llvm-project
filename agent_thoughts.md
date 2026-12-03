@@ -146416,3 +146416,85 @@ open; no advertisement was relaxed to hide a failure. Existing notes
 remain an exact byte prefix. Unrelated work and adjacent CTS modifications
 are preserved; nothing was pushed. This is not a full CTS rerun or a claim
 that every reported failure is fixed.
+
+# CTS repeated loop-exit condition normalization
+
+The latest follow-up starts from 208 original passes / 19 failures, with
+five timeout exclusions unchanged. Rechecked the remaining names and
+captured fresh actual IR for cov-wrap-op-kill-two-branches,
+disc-and-add-in-func-in-loop and fragcoord-control-flow. The retained
+uniform-xor shader remains rejected because its parent region reaches a
+shared merge across finalized-child exit dispatch. Temporary quiet-mode
+diagnostics and a function dump used to identify that rejection were
+removed; no ownership guard was relaxed.
+
+The disc-and-add shader has a smaller, separately correctable defect.
+Its resource-derived header condition controls entry to the body, but the
+body repeats that exact SSA condition before choosing return or backedge.
+The header's body edge dominates this repeat, proving that the backedge
+cannot execute. Removing it exposes a normal resource-checked loop and
+a post-loop discard/output region that existing lowering supports.
+
+The new fold collects only in-cycle repeated conditions proven by edge
+dominance, computes every proof before mutating any edge, and uses the
+existing constant-terminator and unreachable-block utilities. It does not
+equate distinct loads or merely similar comparisons. A branch's block
+dominating another is not enough: a focused in-cycle regression leaves
+both tests intact when both earlier arms reach the second test.
+
+The reduced repeated-loop-exit-condition.ll fails with the original
+unsupported-body diagnostic when the new fold is omitted. Four native
+pipelines, widths four/eight and both branch orientations, pass 470,400
+output/final-mask comparisons across five iteration patterns, every
+per-lane discard bit pattern, every prefix entry-mask size and full or
+alternating helper side-effect masks. The adjacent discard-self-loop,
+nonreturning-output-arm and original nested exit-PHI tests also pass.
+The actual disc-and-add draw passes. The other two freshly captured
+discard parents remain unsupported; no repair is claimed for them.
+
+The first full suite revealed that a general acyclic repeat fold erases
+the synthetic nesting of the existing 300-level deep-diamond diagnostic
+test. Narrowed the new normalization to cycle members, preserving that
+test and its original assertions unchanged rather than altering the
+fixture. The native regression, in-cycle non-implied check and original
+deep-diamond unit test all pass with that scope.
+
+The final loop-only full suite passes 4,514 checks with 29 Unsupported,
+using sccache, assertions and disabled PCH. Code, native regression and
+design contract are committed as 0e788e45eccf. Final original selection:
+227 cases, 209 Pass / 18 Fail. Final broader selection: 769 cases,
+752 Pass / 15 Fail / 2 NotSupported, including all 757 GraphicsFuzz cases
+at 742 Pass / 15 Fail. Exact key-set and per-case comparison against the
+discard-self-loop baseline finds only disc-and-add-in-func-in-loop changing
+Fail to Pass. No regression was detected. All 72 loop controls and 18
+focused controls pass. All 1,119 QPA headers verify FeMe vendor 0x10000 and
+device identity: 245 original, 784 broader, 72 loop and 18 focused. Each
+selection verified FeMe in the same launch environment; no Vulkan
+selection overlapped our builds/full suites. The five known timeout
+exclusions were not rerun or claimed repaired.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+are discard-parents-baseline/ and repeated-exit-probe/ with actual IR,
+repeated-exit-fail-before.log,
+repeated-exit-check-feme-acyclic-scope.log,
+repeated-exit-check-feme-final.log,
+repeated-exit-{original,broader,loop-controls,focused}-final/report.txt and
+repeated-exit-comparison-verification.log. Focused logs retain fresh IR.
+Session files retain the uniform-xor diagnostic, extracted actual
+discard-parent modules and run-repeated-exit-final.py. Verified report
+and roadmap updates are committed separately as 16753be2ceb0.
+
+This remains a partial repair: 209 original Pass, 18 Fail, four known
+finite-compute runner timeouts and one intentional device-loss timeout.
+Fourteen original GraphicsFuzz CFG/discard shapes, one genuine multiphase
+tessellation-control barrier, two mandatory-feature/conformance checks
+and one experimental fence-timeout failure remain. Next work includes
+checked-child prefix and parent-exit dispatch, shared merges, erased
+entry-mask lifetime, general live-outs and branching checked arms,
+optional/top-level late dispatch, genuine tessellation phase scheduling,
+actual missing mandatory features, external conformance certification
+and a tested watchdog/device-loss policy. Broad milestones stay open;
+no advertisement changed to hide a failure. Existing notes remain an
+exact byte prefix. Unrelated work and adjacent CTS modifications are
+preserved; nothing was pushed. This is not a full CTS rerun or a claim
+that every reported failure is fixed.
