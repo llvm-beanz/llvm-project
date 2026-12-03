@@ -775,6 +775,23 @@ where it's discussed, and summarized here:
   entry later. This predicts a controlling gate dependency, not merely a
   data dependency of the child's exit condition; it does not relax the
   cleanup's child, merge or ownership validation.
+- **A stable resource header may gate an internal exit without exiting itself.**
+  In a leaf cycle with no divergent exit, recognize the sole internal
+  exit check through the existing optional-gate/shared-tail bypass proof.
+  The header must be a uniform resource-dependent gate independent of
+  loop-carried header PHIs and ordinary loads in the cycle. Require
+  maskable memory/resource operations and speculatable instructions
+  throughout, with no opaque calls, atomic/volatile ordinary memory or
+  invocation-mask changes. The checked arm and bypass must rejoin at
+  the proven two-predecessor merge immediately before the latch.
+  Preserve the checked and bypass masks and exit captures through that
+  merge; a separate uniform latch exit may still bound skipped checks.
+  Vote the header's original condition only over live lanes after
+  predicating resource reads. A header gate deferred by whole-function
+  diamond flattening must also retain its enclosing entry masks even
+  though it is not itself a loop-control boundary. This does not admit
+  nested children, unstable gates, divergent checked-body branches or
+  arbitrary shared merge points.
 - **Two uniform resource-dependent exits can short-circuit together.**
   After relay normalization, a loop with a uniform header exit may have
   two adjacent uniform resource/image-dependent checks that exit through

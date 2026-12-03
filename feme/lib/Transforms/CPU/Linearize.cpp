@@ -4156,6 +4156,10 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
         IsWholeFunctionPass && DeferBr && isInCycle(Cur)) {
       if (BasicBlock *R = immediatePostDom(Cur)) {
         if (regionHasStageMaskOps(Cur, R)) {
+          // A deferred optional header gate is not a loop-control boundary,
+          // but still carries the enclosing diamond's entry masks.
+          if (CI.getHeader(CI.getCycle(Cur)) == Cur)
+            CycleBoundaryMasks.try_emplace(Cur, Masks);
           Cur = R;
           continue;
         }
@@ -7694,6 +7698,22 @@ static bool isPredicatableResourceCheck(BasicBlock &BB,
   });
 }
 
+static bool isMaskableMemoryRegionInstruction(Instruction &I) {
+  if (auto *Load = dyn_cast<LoadInst>(&I))
+    return Load->isSimple();
+  if (auto *Store = dyn_cast<StoreInst>(&I))
+    return Store->isSimple();
+  if (isa<PHINode, CondBrInst, UncondBrInst>(I))
+    return true;
+  if (auto *Call = dyn_cast<CallInst>(&I)) {
+    if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
+      return true;
+    if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
+      return true;
+  }
+  return !I.mayReadOrWriteMemory() && isSafeToSpeculativelyExecute(&I);
+}
+
 bool LoopLinearizer::foldMemoryGuardedResourceExit(CycleRef C,
                                                    BasicBlock *Latch,
                                                    BasicBlock *ExitBlock) {
@@ -7718,27 +7738,10 @@ bool LoopLinearizer::foldMemoryGuardedResourceExit(CycleRef C,
     if (hasInvocationMaskOps(&BB))
       return false;
     for (Instruction &I : BB) {
-      if (auto *Load = dyn_cast<LoadInst>(&I)) {
-        if (!Load->isSimple())
-          return false;
-        Loads.insert(&I);
-        continue;
-      }
-      if (auto *Store = dyn_cast<StoreInst>(&I)) {
-        if (!Store->isSimple())
-          return false;
-        continue;
-      }
-      if (isa<PHINode, CondBrInst, UncondBrInst>(I))
-        continue;
-      if (auto *Call = dyn_cast<CallInst>(&I)) {
-        if (auto RC = matchResourceCall(*Call); RC && RC->Mask)
-          continue;
-        if (matchMaskedLoad(*Call) || matchMaskedStore(*Call))
-          continue;
-      }
-      if (I.mayReadOrWriteMemory() || !isSafeToSpeculativelyExecute(&I))
+      if (!isMaskableMemoryRegionInstruction(I))
         return false;
+      if (isa<LoadInst>(I))
+        Loads.insert(&I);
     }
     if (&BB != Header && &BB != Latch && isa<CondBrInst>(BB.getTerminator()))
       Checks.push_back(&BB);
@@ -8918,6 +8921,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     SmallVector<BasicBlock *, 2> UniformExitCandidates = OtherCondBrBlocks;
     bool HadMultipleUniformCandidates = UniformExitCandidates.size() > 1;
     bool HasUniformNestedContinuation = false;
+    bool HasHeaderlessOptionalExit = false;
     bool HasMemoryControlledExits = false;
     if (!UniformExitCandidates.empty()) {
       // Child-cycle checks are not decisions of this loop. Predict a sole
@@ -9002,11 +9006,62 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           }
         }
       }
+      // A stable uniform resource gate can skip the sole exit check.
+      // Prove the existing shared-tail bypass shape even without a header
+      // exit; the gate must remain uniform among live lanes after masking.
+      if (!HeaderExit && !HeaderDivergent && !LatchDivergent &&
+          DivergentCandidates.empty() && CI.children(C).empty()) {
+        auto *Gate = dyn_cast<CondBrInst>(Header->getTerminator());
+        SmallPtrSet<Value *, 16> Unstable;
+        for (PHINode &PN : Header->phis())
+          Unstable.insert(&PN);
+        bool Maskable = true;
+        for (BasicBlock &BB : F) {
+          if (!CI.contains(C, &BB))
+            continue;
+          Maskable &= !hasInvocationMaskOps(&BB);
+          for (Instruction &I : BB) {
+            Maskable &= isMaskableMemoryRegionInstruction(I);
+            if (isa<LoadInst>(I))
+              Unstable.insert(&I);
+            if (auto *Call = dyn_cast<CallInst>(&I);
+                Call && matchMaskedLoad(*Call))
+              Unstable.insert(&I);
+          }
+        }
+        SmallPtrSet<Value *, 8> GateVisited, ResourceVisited;
+        if (Gate && Maskable && !isDivergentBranch(Gate) &&
+            !dependsOnTaintedValue(Gate->getCondition(), Unstable,
+                                   GateVisited) &&
+            dependsOnResourceOrImageLoadInCycle(Gate->getCondition(), C, CI,
+                                                ResourceVisited)) {
+          SmallVector<BasicBlock *, 2> Exits;
+          for (BasicBlock *BB : OtherCondBrBlocks)
+            if (CI.getCycle(BB) == C &&
+                matchExitCheckWithRelay(*BB, ExitBlock, Latch))
+              Exits.push_back(BB);
+          if (Exits.size() == 1) {
+            BasicBlock *Check = Exits.front();
+            auto Exit = matchExitCheckWithRelay(*Check, ExitBlock, Latch);
+            auto Post = collectUniformPassThroughRegion(
+                Exit->StayInLoop, Latch, ExitBlock, C, PeeledFrom);
+            auto Bypass = Post ? recognizeUniformChainGateMergeBypass(
+                                     Header, Check, Latch, ExitBlock,
+                                     Exit->StayInLoop, C, PeeledFrom, *Post)
+                               : std::nullopt;
+            if (Bypass && Bypass->GateBr == Gate) {
+              UniformExitCandidates.assign(1, Check);
+              HasHeaderlessOptionalExit = true;
+            }
+          }
+        }
+      }
       if (HadMultipleUniformCandidates && UniformExitCandidates.size() == 1) {
         SmallPtrSet<Value *, 8> Visited;
         auto *Br =
             cast<CondBrInst>(UniformExitCandidates.front()->getTerminator());
-        if (!HasUniformNestedContinuation && !HasMemoryControlledExits &&
+        if (!HasUniformNestedContinuation && !HasHeaderlessOptionalExit &&
+            !HasMemoryControlledExits &&
             !dependsOnResourceOrImageLoadInCycle(Br->getCondition(), C, CI,
                                                  Visited))
           UniformExitCandidates.clear();
@@ -9695,7 +9750,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         ChainGateMergeBlock = ChainGateFix->MergeBlock;
         ChainGateBypassPred = ChainGateFix->BypassPred;
         ChainGateMergeCheckPred = ChainGateFix->CheckPred;
-        if (HasUniformNestedContinuation)
+        if (HasUniformNestedContinuation || HasHeaderlessOptionalExit)
           UniformNestedGate = ChainGateFix->GateBr;
       }
     }
