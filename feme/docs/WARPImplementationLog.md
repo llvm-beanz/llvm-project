@@ -743,7 +743,9 @@ Uploads remain unchanged through replay and held submission.
 
 Two GPU descriptor heaps begin with null views, receive CPU descriptor copies
 after recording and rebind between append and consume. Resources and GPU heaps
-remain alive through completion. Owned held cases additionally drop root/PSO/
+remain alive through completion. The consume heap reverses descriptor order and
+the shader compensates its index, making stale heap binding observable through
+the lane-parity oracle. Owned held cases additionally drop root/PSO/
 list/allocator definitions as retained-code hardening; stock controls retain
 those definitions. The existing fixture handles both workloads without another
 resource/submission implementation.
@@ -759,6 +761,9 @@ fallback is claimed. All 18 new/existing positive mixed-record gates pass in
 41.69 seconds (`build-rel\w2-v192-record-counters.log`); initial failures and the
 diagnostic are retained in `build-rel\w2-v192-record-counters-initial.log` and
 `build-rel\w2-v192-reference-nonuniform-records.log`.
+After strengthening the rebinding oracle with reversed descriptor order, all
+18 positive controls pass in 178.52 seconds
+(`build-rel\w2-v192-record-counters-rebinding.log`).
 
 The shared-planar blocker was also rechecked before this work. Stock NV12
 imported-resource readback still removes its device (`0x887a0005`), while the

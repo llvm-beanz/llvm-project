@@ -955,7 +955,8 @@ non-uniformly indexed 16/32-byte records on FeMe, with separate branch-selected
 stock references. Independent per-view counters must reach eight after append
 and return to zero after consume. Lane parity, unordered complete record sets,
 every field/padding bit, full guards and uploads pass with late CPU descriptor
-copies and append-to-consume GPU heap rebinding. Stock non-uniform selection
+copies and append-to-consume GPU heap rebinding with reversed descriptor order
+and compensating shader indices. Stock non-uniform selection
 incorrectly increments only counter 0; its explicit diagnostic remains outside
 the positive reference gates, not counted as parity. Broader payload layouts,
 mixed-record null/OOB and complete counter acceptance remain open.

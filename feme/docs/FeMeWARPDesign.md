@@ -2927,6 +2927,8 @@ each; consume returns both counts to zero. Scalar oracles validate each view's
 lane parity, unordered complete tag sets, exact fields/padding, all unused
 allocation bytes and unchanged uploads. Two GPU descriptor heaps start null
 and receive CPU copies after recording; consume rebinds the second heap.
+Its descriptor order is reversed and the shader index compensates, so stale
+heap binding cannot satisfy the lane-parity oracle.
 Replay and held code/recording lifetime reuse the existing fixture.
 
 The matching stock non-uniform expression updates counter 0 sixteen times and

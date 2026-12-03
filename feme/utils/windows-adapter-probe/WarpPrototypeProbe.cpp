@@ -4358,7 +4358,13 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "#endif\n"
       "};\n"
       "#if INDEXED_RECORDS\n"
-      "#define SELECTED_RECORDS records[NonUniformResourceIndex(id.x & 1)]\n"
+      "#ifdef CONSUME\n"
+      "#define SELECTED_INDEX ((id.x & 1) ^ 1)\n"
+      "#else\n"
+      "#define SELECTED_INDEX (id.x & 1)\n"
+      "#endif\n"
+      "#define SELECTED_RECORDS "
+      "records[NonUniformResourceIndex(SELECTED_INDEX)]\n"
       "#else\n"
       "#define SELECTED_RECORDS records\n"
       "#endif\n"
@@ -4381,8 +4387,8 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "#ifdef CONSUME\n"
       "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
       "Record p;\n"
-      "[branch] if (id.x & 1) p = records[1].Consume();\n"
-      "else p = records[0].Consume();\n"
+      "[branch] if (id.x & 1) p = records[0].Consume();\n"
+      "else p = records[1].Consume();\n"
       "#else\n"
       "Record p = SELECTED_RECORDS.Consume();\n"
       "#endif\n"
@@ -4634,11 +4640,17 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   if (FAILED(Result))
     return Result;
   if (Indexed)
-    for (auto *DescriptorHeap : {Descriptors.Get(), ConsumeDescriptors.Get()})
-      Device->CopyDescriptorsSimple(
-          2, DescriptorHeap->GetCPUDescriptorHandleForHeapStart(),
-          SourceDescriptors->GetCPUDescriptorHandleForHeapStart(),
-          D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    for (UINT Phase = 0; Phase < 2; ++Phase)
+      for (UINT I = 0; I < 2; ++I) {
+        auto DestinationHandle = (Phase ? ConsumeDescriptors : Descriptors)
+                                     ->GetCPUDescriptorHandleForHeapStart();
+        DestinationHandle.ptr += I * DescriptorIncrement;
+        auto SourceHandle =
+            SourceDescriptors->GetCPUDescriptorHandleForHeapStart();
+        SourceHandle.ptr += (Phase ? 1 - I : I) * DescriptorIncrement;
+        Device->CopyDescriptorsSimple(1, DestinationHandle, SourceHandle,
+                                      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+      }
   ComPtr<ID3D12Fence> Completion, Gate;
   Result = report(
       "Create record-counter completion",
