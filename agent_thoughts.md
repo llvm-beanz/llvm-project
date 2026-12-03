@@ -146842,3 +146842,109 @@ Earlier notes remain an exact byte prefix and this append is committed
 separately LAST. Unrelated work and adjacent CTS modifications are preserved.
 Nothing was pushed. This is not a full CTS rerun or a claim that every
 reported failure is fixed.
+
+# CTS uniform resource-prefix exits and closed memory prefixes
+
+The repeated run-aoxjq2lj request starts from 213 Pass / 14 Fail in the
+227-case finite selection, with five known timeout exclusions unchanged.
+Fresh pre-linearization captures cover exhaust-calling-function-twice,
+loop-call-discard and colorgrid-double-always-false-discard. The first
+two remain unsupported: the former has several leaf-loop exit checks
+around private-array writes, while the latter's middle-loop branch does
+not dominate its reconvergence. Neither justifies weakening diamond
+ownership or blindly extending the preceding child-exit preservation fix.
+
+The colorgrid reference linearizes, but its variant fails at Flow20 and
+Flow30. Those originally uniform resource-derived discard gates precede
+per-pixel loop exits. Predicating their loads makes inactive zero values
+appear to make their conditions divergent. A bounded optional-gate-only
+extension did not match this CFG and was discarded. Instead, before
+masking, record proven uniform exits belonging to the current cycle that
+dominate the real divergent check, in a prefix without invocation-mask
+changes. After masking, select false for inactive lanes and use the
+existing explicitly uniform mask.any machinery for their branch decisions.
+All other internal branches retain the existing diamond proofs.
+
+A first voting-only probe passed the actual shader, but native coverage
+exposed an incorrect constant exit reason: when still-active lanes later
+took a uniform prefix exit, it overwrote the reason for lanes already
+retired through the divergent check. Restore each prefix relay's incoming
+values using the check's sticky capture/header shadow and ExitedViaCheck,
+including constant tags that need no shadow. Update capture uniformity
+through the existing completed-CFG mechanism. Commit 443ee52e46d6 contains
+this first source/test/design change; its complete suite passed 4,522
+checks with 29 Unsupported.
+
+Correct captures exposed a second, necessary problem in the actual shader.
+The later three-channel loop's ordinary-memory-dependent prefix kept its
+resource exit on whole-body lowering, and the newly divergent masks then
+left its Flow11 branch unwidenable. The first exact original-case
+comparison therefore still had 213 Pass / 14 Fail; it is retained as a
+failed intermediate result, not counted as a repair. Processing top-level
+cycles in forward CFG order did not fix the issue and was not retained.
+
+Predict the sole resource-derived body exit behind a memory-dependent
+prefix only for a leaf with a direct uniform header check, memory-independent
+header/latch control, a diamond-validated closed prefix without invocation
+mask changes, and a continuation passing the existing uniform walk.
+An initial proof omitted memory-derived header control and regressed the
+existing resource-exit-memory-dependent-header test. Explicit dependency
+guards restore its whole-body path without changing its expectations.
+The vote candidate scan also excludes nested-cycle decisions, whose masks
+belong to their own already-finalized loops. Commit 402d10933281 contains
+this extension, an actual-shader differential reduction, expanded native
+exit-state consumption and the updated design contract.
+
+The native test fails before the prefix repair at the expected unsupported
+prefix diagnostic. It checks both branch polarities, wave widths four and
+eight, nine-thread partial waves, all limits zero through ten, carried
+values, distinct exit reasons, a subsequent consuming loop, output guards
+and exact active resource-read counts. The canonical reduced memory-prefix
+test independently fails before its extension with a surviving divergent
+branch and passes linearization/widening/verification afterward. The 110
+focused structural/native controls pass. Final cached, assertion-enabled,
+PCH-free check-feme passes 4,523 checks / 29 Unsupported in 297.78 seconds.
+The earlier partial full-suite run was stopped to tighten current-cycle
+ownership; the final v3 suite tests the exact committed source.
+
+Final fresh comparisons against child-exit find only
+stable-colorgrid-modulo-double-always-false-discard changing Fail to Pass.
+Original227 is 214 Pass / 13 Fail. Broader769 is 757 Pass / 10 Fail /
+2 NotSupported, including GraphicsFuzz757 at 747 Pass / 10 Fail. All 72
+loop controls and 26 focused controls pass. Every selection confirms FeMe
+in its launch environment and none overlaps our builds/full suites.
+All 1,117 final QPA headers verify vendor 0x10000 and FeMe CPU Vulkan Device:
+240 original, 779 broader, 72 loop and 26 focused. The five known timeout
+exclusions were not rerun or claimed repaired. Commit b51537159b0e records
+the results, arithmetic-checked repaired-family total and remaining roadmap.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261202/
+include relay-exit-candidates-baseline/, uniform-prefix-exit-probe/,
+uniform-memory-prefix-exit-probe/, uniform-prefix-exit-fail-before.log,
+memory-prefix-{reduction,fail-before}.log,
+uniform-prefix-exit-v3-check-feme-final.log,
+uniform-prefix-exit-v2-comparison-verification.log and
+uniform-prefix-exit-v2-{original,broader,loop-controls,focused}-final/report.txt.
+The earlier uniform-prefix-exit-original-final/ has the intermediate
+no-improvement result. Session files retain original/named/linearized IR,
+differential reductions and run-uniform-prefix-final.py. Temporary
+optimizer copies used by the reductions are removed before final handoff.
+Quiet diagnostic mode is restored; no instrumentation or cycle-order
+experiment remains in the source.
+
+This is still a partial repair: 214 original Pass, 13 Fail and five timeout
+exclusions. Nine original GraphicsFuzz CFG/discard shapes remain, together
+with one genuine multiphase tessellation-control barrier, two mandatory
+feature/conformance checks and one experimental fence-timeout failure.
+Next work requires broader checked-region/entry-state/live-out proofs,
+real tessellation phase scheduling, actual mandatory features, external
+certification and a tested watchdog/device-loss policy. In particular,
+exhaust-calling-twice needs a safe multiple-exit/private-memory proof and
+loop-call-discard needs genuine shared-reconvergence ownership support,
+not relaxed dominance checks. Broad milestones and truthful capability
+advertisement remain unchanged.
+
+Earlier notes remain an exact byte prefix. This append is committed
+separately LAST, preserving unrelated untracked work and the adjacent CTS
+checkout's existing changes. Nothing was pushed. This is not a full CTS
+rerun or a claim that every reported failure is fixed.
