@@ -3893,11 +3893,16 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
+enum class BufferAtomicWorkload { LaneOwned, Contention, Publication };
+
 HRESULT exerciseBufferAtomics(ID3D12Device *Device,
                               const D3D12_SHADER_BYTECODE &Input, bool Legacy,
                               bool Typed, D3D12_COMMAND_LIST_TYPE Type,
                               bool Ordered, bool Reference,
-                              bool Contended = false) {
+                              BufferAtomicWorkload Workload) {
+  bool Contended = Workload == BufferAtomicWorkload::Contention;
+  bool Publication = Workload == BufferAtomicWorkload::Publication;
+  bool Extended = Workload != BufferAtomicWorkload::LaneOwned;
   constexpr UINT Bytes = 1024, Phases = 3, ResultBytes = Phases * 3 * Bytes;
   D3D12_DESCRIPTOR_RANGE Range{};
   Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
@@ -3911,11 +3916,12 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12PipelineState> Pipeline;
   const D3D_SHADER_MACRO Defines[] = {{"TYPED", Typed ? "1" : "0"},
+                                      {"PUBLICATION", Publication ? "1" : "0"},
                                       {nullptr, nullptr}};
   HRESULT Result = createComputePipeline(
       Device, static_cast<const char *>(Input.pShaderBytecode),
       Input.BytecodeLength, RootDesc, Root, Pipeline, Legacy ? nullptr : &Input,
-      "cs_5_1", Contended ? Defines : nullptr);
+      "cs_5_1", Extended ? Defines : nullptr);
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12Resource> Upload, Readback, State[2], Output;
@@ -4005,7 +4011,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
       View.Buffer.FirstElement =
           Binding == 2 || Phase == 2 ? 0 : Origins[Phase][Binding] / Stride;
       View.Buffer.NumElements = Binding == 2 ? Bytes / 4
-                                : Contended  ? (Stride == 12 ? 16 : 32)
+                                : Extended   ? (Stride == 12 ? 16 : 32)
                                 : Typed      ? 7
                                 : Raw        ? 16
                                              : 5;
@@ -4064,7 +4070,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
     if (Phase == 2)
       Handle.ptr += 3 * Increment;
     List->SetComputeRootDescriptorTable(0, Handle);
-    List->Dispatch(Contended ? 2 : 1, 1, 1);
+    List->Dispatch(Extended ? 2 : 1, 1, 1);
     Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_COPY_SOURCE);
     UINT Binding = 0;
@@ -4080,7 +4086,7 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
                                   SourceHandle(Phase * 3), HeapDesc.Type);
   std::array<UINT, ResultBytes / sizeof(UINT)> Expected;
   Expected.fill(42);
-  for (UINT Phase = 0; !Contended && Phase < Phases; ++Phase) {
+  for (UINT Phase = 0; !Extended && Phase < Phases; ++Phase) {
     UINT *OutputWords = Expected.data() + (Phase * 3 + 2) * Bytes / 4;
     for (UINT Lane = 0; Lane < 5; ++Lane) {
       UINT Init = 0x80000005u + Lane;
@@ -4126,6 +4132,32 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
       }
     }
   }
+  if (Publication)
+    for (UINT Phase = 0; Phase < Phases; ++Phase)
+      for (UINT Group = 0; Group < 2; ++Group)
+        for (UINT Lane = 0; Lane < 5; ++Lane) {
+          UINT Global = Group * 5 + Lane;
+          UINT Next = Group * 5 + (Lane + 1) % 5;
+          UINT NextNext = Group * 5 + (Lane + 2) % 5;
+          UINT Values[] = {Phase == 2 ? 0u : 100 + Next,
+                           Phase == 2 ? 0u : 200 + Next,
+                           300 + Next,
+                           Phase == 2 ? 0u : 600 + 3 * NextNext,
+                           Phase == 2 ? 0u : 500 + Next,
+                           400 + Next};
+          std::copy(std::begin(Values), std::end(Values),
+                    Expected.data() + (Phase * 3 + 2) * Bytes / 4 + 1 +
+                        Global * 19);
+          if (Phase == 2)
+            continue;
+          for (UINT Binding = 0; Binding < 2; ++Binding) {
+            UINT Index = (Phase * 3 + Binding) * Bytes / 4 +
+                         Origins[Phase][Binding] / 4 +
+                         (Typed || Binding == 0 ? 1 + Group * 16 + Lane
+                                                : (Group * 8 + Lane) * 3 + 2);
+            Expected[Index] = Binding ? 500 + Global : 600 + 3 * Next;
+          }
+        }
   bool Held = false;
   UINT Pending = 0;
   Result = [&]() -> HRESULT {
@@ -10402,7 +10434,9 @@ int wmain(int Argc, wchar_t **Argv) {
       (std::wcscmp(Argv[3], L"raw-structured") == 0 ||
        std::wcscmp(Argv[3], L"typed") == 0 ||
        std::wcscmp(Argv[3], L"raw-structured-contention") == 0 ||
-       std::wcscmp(Argv[3], L"typed-contention") == 0) &&
+       std::wcscmp(Argv[3], L"typed-contention") == 0 ||
+       std::wcscmp(Argv[3], L"raw-structured-publication") == 0 ||
+       std::wcscmp(Argv[3], L"typed-publication") == 0) &&
       (Argc == 4 || std::wcscmp(Argv[4], L"legacy") == 0);
   bool ReferenceBufferAtomics =
       BufferAtomics && std::wcsstr(Argv[1], L"reference") != nullptr;
@@ -12231,7 +12265,10 @@ int wmain(int Argc, wchar_t **Argv) {
         std::wcsstr(Argv[1], L"compute") ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                          : D3D12_COMMAND_LIST_TYPE_DIRECT,
         OrderedBufferAtomics, Reference,
-        std::wcsstr(Argv[3], L"contention") != nullptr);
+        std::wcsstr(Argv[3], L"publication") ? BufferAtomicWorkload::Publication
+        : std::wcsstr(Argv[3], L"contention")
+            ? BufferAtomicWorkload::Contention
+            : BufferAtomicWorkload::LaneOwned);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);

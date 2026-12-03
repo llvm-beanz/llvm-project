@@ -730,6 +730,38 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v191 cross-wave buffer and groupshared publication
+
+Thirty-two additional owned/reference DXBC/DXIL direct/compute gates use two
+five-thread groups with separate buffer regions and per-group shared storage.
+Three uniform AllMemoryBarrierWithGroupSync points publish initial values,
+finish neighbor reads before overwrites, then publish dependent values.
+Independent scalar oracles verify both rounds across the four-lane wave
+boundary, exact final state, group isolation and shared publication with null
+UAVs. Nonzero bounded views, descriptor copies after recording, heap rebinding,
+full-allocation and upload guards, replay and held lifetime remain checked.
+Native original-DXIL raising tests cover both raw/structured and typed
+publication variants and all three barriers.
+
+The initial matrix passed 24 cases but failed shader creation in all eight
+owned DXBC variants: `% 5` caused stock conversion to emit the previously
+unraised `dx.op.binaryWithTwoOuts.i32` unsigned-divide opcode. A separately
+decoded DXBC reproducer confirmed `udiv`. Raising now reconstructs the original
+two-i32 aggregate with unsigned quotient and remainder. A guarded nonzero
+divisor prevents LLVM poison/host faults before selecting UINT_MAX for both
+zero-divisor results, matching the legacy instruction contract. Focused IR
+tests cover variable operands, zero, unsigned high bits and invalid result
+shapes. The shader expression is unchanged. The separate portable DXSA-to-LLVM
+translator's unsigned-divide gap remains open; that is not the stock-runtime
+conversion path used by these public probes.
+
+All 96 lane-owned/contention/publication controls pass together in 18.38 seconds
+(`build-rel\w2-v191-buffer-controls.log`), including all eight former failures.
+The new divide and existing aggregate raising tests pass, as does the expanded
+native shader fixture. This covers uniform group publication, not arbitrary
+divergent barriers, device-wide protocols or complete W2 acceptance. No feature
+advertisement, bridge/artifact ABI or accepted policy changed.
+
 #### Profile v190 cross-group buffer atomic contention
 
 Thirty-two additional owned/reference DXBC/DXIL direct/compute gates dispatch

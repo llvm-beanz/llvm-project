@@ -180,6 +180,16 @@ The original compute-only compiler baseline is no longer current:
   Impossible traces must reject; validated nondeterministic words still
   participate in full-allocation guard checks. This covers cross-group atomic
   serialization, not cross-address publication or memory-barrier semantics.
+  Separate publication controls use two isolated five-thread groups and three
+  uniform AllMemoryBarrierWithGroupSync points. Buffer and groupshared neighbor
+  reads cross the four-lane wave boundary, complete before overwrite, and
+  publish dependent payloads. Independent scalar oracles check both rounds,
+  group isolation and final storage, including shared publication with null
+  UAVs, while retaining the same descriptor, guard and lifetime controls.
+  Legacy DXBC conversion emits a two-result unsigned divide for neighbor
+  remainder. Raising preserves its named aggregate and guards LLVM division
+  before selecting UINT_MAX quotient/remainder for a zero divisor. This is
+  not general divergent-barrier or device-wide publication acceptance.
   Full-mask typed-store raising now closes the scalar-store gap found
   by that probe. Mask-15 i32/FP32 payloads through narrower handles
   retain all four channels in canonical vector stores, avoiding scalar

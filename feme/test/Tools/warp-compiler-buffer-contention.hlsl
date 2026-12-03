@@ -8,6 +8,12 @@
 // RUN: feme-translate --import-dxil %t.raw.dxil | feme-opt --llvm -passes=feme-dxil-raise-ops,verify -S | FileCheck %s
 // RUN: %dxil_dxc -T cs_6_0 -E main -DTYPED=1 -Fo %t.typed.dxil %s
 // RUN: feme-translate --import-dxil %t.typed.dxil | feme-opt --llvm -passes=feme-dxil-raise-ops,verify -S | FileCheck %s
+// RUN: %dxil_dxc -T cs_6_0 -E main -DTYPED=0 -DPUBLICATION=1 -Fo %t.raw-publication.dxil %s
+// RUN: feme-translate --import-dxil %t.raw-publication.dxil | feme-opt --llvm -passes=feme-dxil-raise-ops,verify -S | FileCheck %s --check-prefix=PUBLICATION
+// RUN: %dxil_dxc -T cs_6_0 -E main -DTYPED=1 -DPUBLICATION=1 -Fo %t.typed-publication.dxil %s
+// RUN: feme-translate --import-dxil %t.typed-publication.dxil | feme-opt --llvm -passes=feme-dxil-raise-ops,verify -S | FileCheck %s --check-prefix=PUBLICATION
+// PUBLICATION-COUNT-3: call void @llvm.dx.all.memory.barrier.with.group.sync()
+// PUBLICATION-NOT: call {{.*}} @dx.op.barrier
 // CHECK-DAG: atomicrmw add ptr
 // CHECK-DAG: atomicrmw and ptr
 // CHECK-DAG: atomicrmw or ptr
@@ -44,8 +50,58 @@ RWStructuredBuffer<Record> b : register(u1);
 #endif
 RWByteAddressBuffer output : register(u2);
 
+#if PUBLICATION
+groupshared uint Shared[5];
+#endif
+
 [numthreads(5, 1, 1)] void main(uint local : SV_GroupIndex,
                                 uint3 gid : SV_GroupID) {
+#if PUBLICATION
+  uint group = gid.x;
+  uint global = group * 5 + local;
+  uint index = 1 + group * 16 + local;
+#if TYPED
+  a[index] = int(100 + global);
+  b[index] = 200 + global;
+#else
+  a.Store(4 * index, 100 + global);
+  b[group * 8 + local].Unsigned = 200 + global;
+#endif
+  Shared[local] = 300 + global;
+  AllMemoryBarrierWithGroupSync();
+  uint next = (local + 1) % 5;
+  uint nextIndex = 1 + group * 16 + next;
+#if TYPED
+  uint firstA = asuint(a[nextIndex]);
+  uint firstB = b[nextIndex];
+#else
+  uint firstA = a.Load(4 * nextIndex);
+  uint firstB = b[group * 8 + next].Unsigned;
+#endif
+  uint firstShared = Shared[next];
+  AllMemoryBarrierWithGroupSync();
+#if TYPED
+  a[index] = int(firstA + firstB + firstShared);
+  b[index] = 500 + global;
+#else
+  a.Store(4 * index, firstA + firstB + firstShared);
+  b[group * 8 + local].Unsigned = 500 + global;
+#endif
+  Shared[local] = 400 + global;
+  AllMemoryBarrierWithGroupSync();
+  uint base = 4 * (1 + global * 19);
+  output.Store(base, firstA);
+  output.Store(base + 4, firstB);
+  output.Store(base + 8, firstShared);
+#if TYPED
+  output.Store(base + 12, asuint(a[nextIndex]));
+  output.Store(base + 16, b[nextIndex]);
+#else
+  output.Store(base + 12, a.Load(4 * nextIndex));
+  output.Store(base + 16, b[group * 8 + next].Unsigned);
+#endif
+  output.Store(base + 20, Shared[next]);
+#else
   uint group = 0;
   uint lane = gid.x * 5 + local;
   uint base = 4 * (1 + lane * 19);
@@ -100,4 +156,5 @@ RWByteAddressBuffer output : register(u2);
 #endif
   output.Store(base + 32, asuint(s));
   output.Store(base + 68, u);
+#endif
 }

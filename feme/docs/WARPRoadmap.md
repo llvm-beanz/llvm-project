@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v190 inventory
+The generated v191 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v189 full regression evidence is 4,472 passing `check-feme` tests and
@@ -417,8 +417,21 @@ addresses. Independent scalar serialization witnesses validate every old value
 and final state for add/bitwise/min/max/exchange/compare-exchange, including
 signedness and wraparound; impossible traces must reject. Bounded/null views,
 late descriptor updates, heap rebinding, full guards, replay and held lifetime
-are retained. Cross-address publication and barrier semantics remain open;
-the v189 full-suite numbers above are the previous regression baseline.
+are retained. These contention controls alone do not establish cross-address
+publication or barrier semantics; the v189 full-suite numbers above are the
+previous regression baseline.
+Profile v191 adds 32 publication controls on the same public routes. Two
+isolated five-thread groups publish buffer and groupshared payloads across
+three uniform AllMemoryBarrierWithGroupSync points. Independent scalar oracles
+check both neighbor-read rounds across the four-lane wave boundary, final
+storage and group isolation, including groupshared publication with null UAVs.
+All 96 lane-owned, contention and publication controls pass together. The
+legacy path exposed missing two-result unsigned-divide raising; the fix guards
+zero divisors and preserves quotient/remainder semantics rather than avoiding
+the shader's remainder expression. These controls do not establish arbitrary
+divergent barriers, device-wide publication protocols or complete atomic/W2
+acceptance. The portable DXSA-to-LLVM path still lacks unsigned-divide
+translation; this is separate from the verified stock-runtime conversion path.
 Public comparison-sampler tables now mix point and linear LESS/GREATER filters
 through slot 2047, with exact interior/border PCF oracles on owned and stock
 WARP. Unbounded Root Signature 1.0/1.1 and finite static/static-while-set
