@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **211 cases pass**:
-139 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **212 cases pass**:
+140 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -159,6 +159,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Edge-implied repeated loop-exit conditions | 1 |
 | Shared pure loop-body arms with deferred discard flags | 1 |
 | Small proven upper-bound loops with conditional early exits | 1 |
+| Tiny compute-loop canonicalization and loop PHI suffix preservation | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -585,12 +586,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 16 Fail, four runner timeouts and the
+**Remaining original problem cases: 15 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 12 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 11 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -599,7 +600,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-211 Pass, 16 Fail, zero InternalError and zero Unrun. It excludes exactly four
+212 Pass, 15 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -655,11 +656,13 @@ Normalizing shared pure loop-body arms adds one without regressing any of
 those 209 passing cases.
 Unrolling small proven upper-bound loops adds one without regressing any of
 those 210 passing cases.
+Simplifying proven tiny compute loops and preserving wrapper PHI live-outs
+adds one without regressing any of those 211 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,518 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,520 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -1502,6 +1505,53 @@ focused. Every selection confirmed FeMe in its launch environment and
 none overlapped our builds/full suites. The five known timeout exclusions
 are unchanged. This remains a partial repair, not another full CTS run
 or completion of the broader CFG milestones.
+
+### Tiny compute loops and wrapper PHI live-outs
+
+The compute follow-up repairs
+`dEQP-VK.graphicsfuzz.unreachable-barrier-in-loops`. Preparation runs LLVM's
+upper-bound loop unroller and dead-edge cleanup before exit unification and
+structurization, but only for compute entries containing a proven maximum
+of one or two header trips. The normal cost model remains enabled;
+partial/runtime unrolling and peeling are disabled. Graphics policy is
+unchanged.
+
+Removing the tiny loops exposed two independent entry-wrapper defects.
+Direct scalar header-PHI uses in post-loop suffixes were not threaded into
+outlined regions, leaving references to the deleted header. Latch merge
+PHIs were also treated as pure scalar instructions despite retaining
+predecessors and values from per-wave blocks. Only recognized header PHIs
+may now be scalar-cloned; other latch PHIs retain the existing per-wave
+latch/persistent-induction path. Scalar uses in both body and suffix
+regions receive trailing loop-value parameters.
+
+The new native regression checks zero, one and five iterations at widths
+four/eight, nine-thread groups, suffix barriers and repeated dispatch.
+The preparation unit covers compute/fragment stages and eligible, larger
+and runtime bounds. Both regressions fail with the original logic
+(`compute-tiny-loop-fail-before.log`). An initially unconditional cleanup
+pipeline changed unrelated compute CFGs and failed six structural and four
+native-output controls. That rejected run is retained in
+`compute-tiny-loop-check-feme-initial.log`; the proven-loop eligibility
+guard restores all ten without changing their expectations.
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,520 checks / 29 Unsupported**
+(`compute-tiny-loop-check-feme-final.log`).
+
+Exact comparisons against the upper-bound-growth baseline find only
+`unreachable-barrier-in-loops` changing Fail to Pass. The original
+selection is **212 Pass / 15 Fail** out of 227; the broader selection is
+**755 Pass / 12 Fail / 2 NotSupported** out of 769, including all 757
+GraphicsFuzz cases at 745 Pass / 12 Fail. All 72 loop controls and 24
+focused controls pass. Results are in
+`compute-tiny-loop-{original,broader,loop-controls,focused}-final/report.txt`
+under `cts-followup-20261202/`.
+`compute-tiny-loop-comparison-verification.log` verifies all 1,119 FeMe
+vendor/device QPA headers: 242 original, 781 broader, 72 loop and 24
+focused. Every selection confirmed FeMe in its launch environment and
+none overlapped our builds/full suites. The five known timeout exclusions
+remain unchanged. This is a partial repair, not another full CTS run;
+general CFG/barrier, feature and watchdog milestones remain open.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
