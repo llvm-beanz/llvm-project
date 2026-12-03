@@ -636,6 +636,21 @@ where it's discussed, and summarized here:
   of the earlier block alone is insufficient when both arms reach the
   repeated test. Acyclic diamonds are unchanged. This exposes ordinary
   loop exits without expanding checked-body or invocation-mask lowering.
+- **A loop-body diamond may bypass a shared pure arm.** After relay
+  normalization, a conditional branch may enter a shared block or an empty
+  single-predecessor relay, both of which fall through to a two-predecessor
+  merge. Admit exactly one outside predecessor of the shared block, with
+  all four blocks directly in the same cycle and no cycle-header target.
+  The shared block must be memory-free and safely speculatable. Carry the
+  branch condition and each available bypass value through PHIs in the
+  shared block; the outside entry selects the original shared-arm values.
+  Compute merge selects there, then redirect both branch outcomes through
+  the shared block. Retain the dead relay as unreachable until cycle
+  analysis no longer owns it. This supports deferred discard flags without
+  speculating discard, memory or opaque calls. Ordinary diamond validation
+  requires its branch to dominate the reconvergence block, and repeated
+  local flattening refreshes dominance/post-dominance after each rewrite.
+  Effectful/unsafe arms and general shared-entry regions remain unsupported.
 - **Loop masking can expose another body diamond.** A fresh post-loop
   uniformity analysis revisits acyclic, reconverging body regions containing
   only ordinary masked memory, predicatable integer division/remainder and

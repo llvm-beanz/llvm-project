@@ -3574,9 +3574,15 @@ bool DiamondFlattener::validate(BasicBlock *Start, BasicBlock *End,
     // whose `else` arm is empty, reconverging directly at the loop
     // latch.
     //
-    // The reconvergence block must have exactly the two predecessors this
-    // rewrite expects to redirect/select between; anything else is a merge
-    // shape this milestone does not generalize to yet.
+    // Two predecessors are insufficient if a shared arm also admits a path
+    // that never executes this branch or defines its select operands.
+    if (!DT.dominates(Cur, R)) {
+      if (!Quiet)
+        diagnose(F, "branch in '" + Cur->getName() +
+                        "' does not dominate its reconvergence block '" +
+                        R->getName() + "'");
+      return false;
+    }
     if (!R->hasNPredecessors(2)) {
       if (!Quiet)
         diagnose(F, "reconvergence block '" + R->getName() +
@@ -5674,6 +5680,80 @@ bool foldRedundantFlowBlock(BasicBlock *BB) {
 
   BB->eraseFromParent();
   return true;
+}
+
+// A peeled flow test can bypass a pure block that is also entered from outside
+// the diamond. Speculate that block, but carry the test and bypass values
+// through PHIs there: selects at the old merge would use values unavailable on
+// its outside-entry path. Keep the dead relay allocated until cycle analysis is
+// done.
+bool foldSharedPureArmInCycle(Function &F, CycleInfo &CI, CycleRef C) {
+  DominatorTree DT(F);
+  for (BasicBlock &BB : F) {
+    auto *Br = dyn_cast<CondBrInst>(BB.getTerminator());
+    if (!Br || CI.getCycle(&BB) != C)
+      continue;
+    for (unsigned Side = 0; Side != 2; ++Side) {
+      BasicBlock *Shared = Br->getSuccessor(Side);
+      BasicBlock *Relay = Br->getSuccessor(1 - Side);
+      auto *SharedBr = dyn_cast<UncondBrInst>(Shared->getTerminator());
+      auto *RelayBr = dyn_cast<UncondBrInst>(Relay->getTerminator());
+      if (Shared == Relay || Shared == &BB || !SharedBr || !RelayBr ||
+          Shared == CI.getHeader(C) || Relay == CI.getHeader(C) ||
+          CI.getCycle(Shared) != C || CI.getCycle(Relay) != C ||
+          !Shared->hasNPredecessors(2) ||
+          Relay->getSinglePredecessor() != &BB || Relay->size() != 1 ||
+          DT.dominates(&BB, Shared) ||
+          SharedBr->getSuccessor(0) != RelayBr->getSuccessor(0))
+        continue;
+      BasicBlock *Merge = SharedBr->getSuccessor(0);
+      if (Merge == &BB || Merge == Shared || Merge == Relay ||
+          Merge == CI.getHeader(C) || CI.getCycle(Merge) != C ||
+          !Merge->hasNPredecessors(2) ||
+          llvm::any_of(*Shared,
+                       [](Instruction &I) {
+                         return I.mayReadOrWriteMemory() ||
+                                (!isa<PHINode, UncondBrInst>(I) &&
+                                 !isSafeToSpeculativelyExecute(&I));
+                       }) ||
+          llvm::any_of(Merge->phis(), [&](PHINode &PN) {
+            return !DT.dominates(PN.getIncomingValueForBlock(Relay), Br) ||
+                   !DT.dominates(PN.getIncomingValueForBlock(Shared), SharedBr);
+          }))
+        continue;
+
+      IRBuilder<> Entry(&Shared->front());
+      auto *TakeShared =
+          Entry.CreatePHI(Br->getCondition()->getType(), 2, "shared.arm");
+      IRBuilder<> BeforeBr(Br);
+      Value *Cond = Br->getCondition();
+      if (Side != 0)
+        Cond = BeforeBr.CreateNot(Cond, "shared.arm.test");
+      for (BasicBlock *Pred : predecessors(Shared))
+        TakeShared->addIncoming(Pred == &BB ? Cond : BeforeBr.getTrue(), Pred);
+      IRBuilder<> Selects(SharedBr);
+      while (!Merge->phis().empty()) {
+        PHINode &PN = *Merge->phis().begin();
+        auto *Bypass =
+            Entry.CreatePHI(PN.getType(), 2, PN.getName() + ".bypass");
+        for (BasicBlock *Pred : predecessors(Shared))
+          Bypass->addIncoming(Pred == &BB ? PN.getIncomingValueForBlock(Relay)
+                                          : PoisonValue::get(PN.getType()),
+                              Pred);
+        Value *Selected = Selects.CreateSelect(
+            TakeShared, PN.getIncomingValueForBlock(Shared), Bypass,
+            PN.getName() + ".shared");
+        PN.replaceAllUsesWith(Selected);
+        PN.eraseFromParent();
+      }
+      UncondBrInst::Create(Shared, Br->getIterator());
+      Br->eraseFromParent();
+      new UnreachableInst(F.getContext(), RelayBr->getIterator());
+      RelayBr->eraseFromParent();
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Repeatedly applies `foldRedundantFlowBlock` to every block \p C contains
@@ -8067,6 +8147,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   // other, deeper in the same body, is a plain post-barrier uniform load
   // comparison already tolerated by the "leave alone" path below.
   {
+    while (foldSharedPureArmInCycle(F, CI, C)) {
+    }
     // Roadmap L198: `DT`/`PDT` were last recomputed once, at
     // `linearizeCyclePostOrder`'s own entry, *before* this same
     // `linearizeCycle` call ran any of the fold/peel/merge fixed-point
@@ -8124,6 +8206,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         // with `matchExitCheckWithRelay` here first.
         if (DF.flattenLoopBodyDiamond(&BB)) {
           FlattenedAny = true;
+          DT.recalculate(F);
+          PDT.recalculate(F);
           break; // The scan below is stale the moment any block's
                  // terminator changes; restart it.
         }
