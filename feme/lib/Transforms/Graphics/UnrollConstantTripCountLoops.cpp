@@ -34,6 +34,8 @@
 #include "llvm/Transforms/Utils/LoopSimplify.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 
+#include <utility>
+
 using namespace llvm;
 
 namespace feme {
@@ -49,7 +51,8 @@ namespace {
 /// bloat compiled shader code.
 constexpr unsigned MaxForcedFullUnrollTripCount = 64;
 
-// Bounded unrolling retains early-exit tests, so use a smaller growth budget.
+// Bounded unrolling retains early-exit tests. Limit both individual bounds
+// and their product along each nesting path to this smaller growth budget.
 constexpr unsigned MaxForcedUpperBoundUnrollTripCount = 8;
 
 /// Attaches `!llvm.loop.unroll.full` metadata (the same forced-unroll
@@ -57,7 +60,8 @@ constexpr unsigned MaxForcedUpperBoundUnrollTripCount = 8;
 /// current function whose exact trip count `ScalarEvolution` can prove is
 /// a compile-time constant no larger than `MaxForcedFullUnrollTripCount`.
 /// Unknown exact counts may instead use `unroll.enable` when a smaller
-/// constant upper bound is proven, preserving conditional early exits.
+/// constant upper bound is proven and every loop fits the upper-bound
+/// growth budget, including nested products, preserving conditional exits.
 /// A plain (non-forced) `LoopFullUnrollPass` declines to unroll a loop
 /// whose real trip count looks unprofitable by its own cost-model
 /// heuristics; marking it explicitly here sidesteps that heuristic for
@@ -70,13 +74,25 @@ struct MarkLoopsForForcedFullUnroll
     LoopInfo &LI = FAM.getResult<LoopAnalysis>(F);
     ScalarEvolution &SE = FAM.getResult<ScalarEvolutionAnalysis>(F);
 
-    SmallVector<Loop *, 8> WorkList(LI.begin(), LI.end());
+    SmallVector<std::pair<Loop *, unsigned>, 8> WorkList;
+    for (Loop *L : LI)
+      WorkList.emplace_back(L, MaxForcedUpperBoundUnrollTripCount);
+    SmallVector<Loop *, 8> BoundedLoops;
+    bool CanForceUpperBounds = true;
     bool Changed = false;
     while (!WorkList.empty()) {
-      Loop *L = WorkList.pop_back_val();
-      WorkList.append(L->begin(), L->end());
-
+      auto [L, RemainingBudget] = WorkList.pop_back_val();
       unsigned TripCount = SE.getSmallConstantTripCount(L);
+      unsigned MaxTripCount =
+          TripCount ? TripCount : SE.getSmallConstantMaxTripCount(L);
+      if (MaxTripCount == 0 || MaxTripCount > RemainingBudget) {
+        CanForceUpperBounds = false;
+        RemainingBudget = 0;
+      } else
+        RemainingBudget /= MaxTripCount;
+      for (Loop *Child : *L)
+        WorkList.emplace_back(Child, RemainingBudget);
+
       if (TripCount != 0 && TripCount <= MaxForcedFullUnrollTripCount) {
         // Explicitly the `StringRef` overload, not
         // `addStringMetadataToLoop(Loop *, const char *, unsigned V = 0)`:
@@ -92,16 +108,25 @@ struct MarkLoopsForForcedFullUnroll
         addStringMetadataToLoop(L, StringRef("llvm.loop.unroll.full"));
         Changed = true;
       } else if (TripCount == 0) {
-        unsigned MaxTripCount = SE.getSmallConstantMaxTripCount(L);
         if (MaxTripCount != 0 &&
-            MaxTripCount <= MaxForcedUpperBoundUnrollTripCount) {
-          // Unlike unroll.full, unroll.enable permits the full unroller to
-          // use a proven upper bound while preserving every early exit.
-          addStringMetadataToLoop(L, StringRef("llvm.loop.unroll.enable"));
-          Changed = true;
-        }
-      }
+            MaxTripCount <= MaxForcedUpperBoundUnrollTripCount)
+          BoundedLoops.push_back(L);
+        else
+          CanForceUpperBounds = false;
+      } else
+        CanForceUpperBounds = false;
     }
+    // Partially unrolling an entry can expose new shared regions around
+    // surviving loops that later mask lowering cannot handle. Nested bounds
+    // also multiply code growth. Keep the prior exact-count-only policy unless
+    // every loop fits the budgets, including their nested products.
+    if (CanForceUpperBounds)
+      for (Loop *L : BoundedLoops) {
+        // Unlike unroll.full, unroll.enable preserves conditional early exits
+        // when using a proven upper bound.
+        addStringMetadataToLoop(L, StringRef("llvm.loop.unroll.enable"));
+        Changed = true;
+      }
     return Changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 };

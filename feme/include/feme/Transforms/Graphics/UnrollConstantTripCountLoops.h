@@ -11,6 +11,8 @@
 // (roadmap L128/L128(a)/L128(b)): forces a full unroll of any loop, in a
 // Vertex or Fragment entry point, whose trip count `ScalarEvolution` can
 // prove is a small compile-time constant, or has a small constant upper bound.
+// Upper-bound requests require every loop in the entry to fit the smaller
+// growth budget, including products along nested paths.
 //
 // Why this exists, and why it runs where it does: `CanonicalizeStagePass`
 // (CanonicalizeStage.h) recognizes a plain (non-matrix) arrayed Vertex/
@@ -65,7 +67,8 @@ namespace graphics {
 /// entry point, whose exact trip count `ScalarEvolution::
 /// getSmallConstantTripCount` can prove is a compile-time constant no
 /// larger than an internal cap, or whose constant maximum trip count fits
-/// a smaller cap. Early exits remain conditional.
+/// a smaller cap and every loop in the entry fits that growth budget,
+/// including products along nested paths. Early exits remain conditional.
 class UnrollConstantTripCountStageLoopsPass
     : public llvm::OptionalPassInfoMixin<
           UnrollConstantTripCountStageLoopsPass> {

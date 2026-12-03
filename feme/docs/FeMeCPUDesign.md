@@ -2440,6 +2440,13 @@ with proven exact constant trip counts up to 64. When early exits prevent
 an exact count, a ScalarEvolution-proven constant maximum up to eight
 instead receives `llvm.loop.unroll.enable`: the existing full unroller
 retains the conditional exits while removing the bounded backedge.
+Only add these upper-bound requests when every loop in the entry has a
+proven bound and the product of bounds along each nesting path is at most
+eight. This includes exact bounds when assessing growth, without changing
+the prior exact-count-only unrolling policy. Individually small nested
+bounds multiply code growth. Partially unrolling around a surviving
+loop can expose new shared regions unsupported by later mask lowering;
+such entries retain the prior exact-count-only policy.
 Unknown/larger bounds are not forced, and other stages are unchanged.
 This keeps small early-exit loops out of later structurization and mask
 lowering without relaxing their ownership or general loop-exit checks.

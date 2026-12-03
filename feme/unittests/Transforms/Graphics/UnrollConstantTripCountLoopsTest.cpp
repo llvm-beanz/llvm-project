@@ -235,4 +235,57 @@ TEST(UnrollConstantTripCountLoopsTest, RetainsLargerBoundsAndOtherStages) {
   }
 }
 
+TEST(UnrollConstantTripCountLoopsTest, RespectsNestedGrowthBudget) {
+  for (unsigned OuterBound : {0u, 1u, 3u}) {
+    SCOPED_TRACE(OuterBound);
+    LLVMContext Ctx;
+    auto M = parseIR(Ctx, R"(
+    declare i1 @should_exit(i32)
+    define void @main(i32 %limit) #0 {
+    entry:
+      br label %outer
+    outer:
+      %i = phi i32 [0, %entry], [%next.i, %outer.latch]
+      %more.i = icmp ult i32 %i, %limit
+      br i1 %more.i, label %outer.check, label %end
+    outer.check:
+      %stop.i = call i1 @should_exit(i32 %i)
+      br i1 %stop.i, label %end, label %inner.entry
+    inner.entry:
+      br label %inner
+    inner:
+      %j = phi i32 [0, %inner.entry], [%next.j, %inner.latch]
+      %more.j = icmp ult i32 %j, 3
+      br i1 %more.j, label %check, label %outer.latch
+    check:
+      %stop = call i1 @should_exit(i32 %j)
+      br i1 %stop, label %outer.latch, label %inner.latch
+    inner.latch:
+      %next.j = add nuw i32 %j, 1
+      br label %inner
+    outer.latch:
+      %next.i = add i32 %i, 1
+      br label %outer
+    end:
+      ret void
+    }
+    attributes #0 = { "feme.shader.stage"="fragment" }
+  )");
+    ASSERT_TRUE(M);
+    if (OuterBound)
+      M->getFunction("main")->getArg(0)->replaceAllUsesWith(
+          ConstantInt::get(Type::getInt32Ty(Ctx), OuterBound));
+    run(*M);
+    ASSERT_FALSE(verifyModule(*M, &errs()));
+    DominatorTree DT(*M->getFunction("main"));
+    LoopInfo LI(DT);
+    if (OuterBound == 1)
+      EXPECT_TRUE(LI.empty());
+    else {
+      ASSERT_FALSE(LI.empty());
+      EXPECT_EQ((*LI.begin())->getSubLoops().size(), 1u);
+    }
+  }
+}
+
 } // namespace
