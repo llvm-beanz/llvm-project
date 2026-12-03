@@ -146948,3 +146948,100 @@ Earlier notes remain an exact byte prefix. This append is committed
 separately LAST, preserving unrelated untracked work and the adjacent CTS
 checkout's existing changes. Nothing was pushed. This is not a full CTS
 rerun or a claim that every reported failure is fixed.
+
+# CTS guarded prefixes before shared pure tails
+
+The repeated run-aoxjq2lj request continued from cd41ebe6bf39 and the
+verified 214 original Pass / 13 Fail baseline. This follow-up adds a
+tested compiler normalization, not another repaired CTS case. Source,
+native regression and design are committed in 8d15c04e43b6; verified
+results, roadmap and report-comparison guidance are in baf7683fb004.
+
+A fresh real binary-search CTS capture contains four pre-linearization
+modules: vertex, reference fragment, vertex and variant fragment. The
+variant fails at its enclosing loop's post-child dispatch. Exact region
+validation identifies .critedge109 as a shared pure continuation entered
+both after guarded stores and from outside the inner diamond. This is a
+real ownership failure, not permission to relax diamond dominance or
+shared-entry validation. Temporary nonquiet validation and function dumps
+were removed before the final build.
+
+The existing shared-pure-arm normalization now follows a straight-line
+single-entry prefix and an empty single-predecessor bypass relay chain,
+with all affected blocks directly in the same cycle and no header target.
+The prefix stays behind its original conditional. A new join carries
+whether the prefix executed, and existing shared-tail PHIs receive
+forwarded prefix values or poison on the new bypass edge. The shared block
+still has exactly two entries. Its pure calculations may execute on the
+bypass path, but the available original bypass values replace their
+results there. Prefix stores and calls are not speculated. The shared
+tail must remain memory-free and safely speculatable; ordinary diamond
+ownership checks are unchanged.
+
+The expanded shared-pure-arm-discard native regression passes widths four
+and eight, both branch polarities, all take patterns, several discard
+patterns, zero/multiple iterations, partial live masks and helper masks.
+It checks guarded prefix output separately from final output and returned
+live/side-effect masks. The two-relay bypass and shared-block PHI exercise
+the new join's incoming-value handling. A memory-reading shared tail
+remains rejected. The valid prefix variant fails with the saved unmodified
+optimizer and passes with the fix. During test construction, a generated
+relay-chain variant initially had stale PHI predecessor labels; those
+labels were corrected, and that malformed-input failure is not used as
+the fail-before proof. The temporary baseline optimizer copy was removed.
+
+The actual variant now passes linearization but still fails fresh SIMD
+uniformity. The named capture reports bb84's header condition: its tree
+index depends on ordinary private memory, and parent masking makes that
+previously uniform control divergent. The real CTS initial and verification
+logs report the corresponding branch into .Flow185_crit_edge. This remains
+a Fail, not a CTS repair. General child entry-mask, multiple-exit and
+live-out proofs are needed. Neither a shared-entry/dominance relaxation
+nor treating an index comparison as a proven iteration bound is justified.
+
+Final validation used the cached, assertion-enabled, PCH-free build:
+LIT_OPTS='-j 1' cmake --build build-rel --target feme_vulkan feme-opt
+check-feme --parallel 6. All 4,523 checks pass, with 29 Unsupported,
+in 1,251.09 seconds. Diff-scoped checkout clang-format was applied to
+the C++ changes and changed embedded C harness lines.
+
+Fresh exact CTS comparisons against uniform-prefix-exit-v2 are unchanged:
+original227 = 214 Pass / 13 Fail; broader769 = 757 Pass / 10 Fail /
+2 NotSupported; GraphicsFuzz757 = 747 Pass / 10 Fail; loop72 and focused26
+all Pass. Every selection verified FeMe in its launch environment and did
+not overlap our build/full suite. All 1,118 QPA headers verify vendor
+0x10000 and FeMe CPU Vulkan Device: 241 original, 779 broader, 72 loop
+and 26 focused. The original compute_1024x1024 case initially failed
+and recovered alone, adding one header without changing its baseline Pass.
+The five known timeout exclusions were not rerun or claimed repaired.
+
+The first comparison parser stopped after the complete original run:
+the report's later Flaky section repeats the recovered case as Fail ->
+Pass. Scoping bare-list final statuses to Changed case names avoids counting
+that transition twice. The corrected script reuses the completed original
+artifacts without overwriting or rerunning them, then validates the other
+three selections. This process guidance is recorded in feme/.instructions.md.
+The initial parser failure is retained, separate from the final verified log.
+
+Artifacts under /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-0844/
+include binarysearch-baseline/, shared-tail-check-feme-final.log,
+shared-tail-comparison-verification.log (initial parser failure),
+shared-tail-comparison-verification-v2.log and
+shared-tail-{original,broader,loop-controls,focused}-final/report.txt.
+Session files retain the four captured modules, named variant,
+linearized variant, precise validation/widening diagnostics,
+shared-tail-fail-before.log, shared-tail-native.log and
+run-shared-tail-final.py.
+
+Next work is the private-memory-dependent child control in binary-search,
+not another change to shared-tail ownership checks. The other eight
+original GraphicsFuzz failures, genuine multiphase tessellation-control
+barrier, mandatory features/conformance checks and experimental watchdog
+failure remain open. Broader checked-region/entry-state/live-out proofs,
+real phase scheduling, actual features/certification and watchdog policy
+are still required. Capability advertisements and the repaired-case count
+remain unchanged.
+
+The prior notes are preserved as an exact byte prefix. This append is
+committed separately LAST; unrelated untracked files and the adjacent
+CTS checkout's existing changes are preserved. Nothing was pushed.
