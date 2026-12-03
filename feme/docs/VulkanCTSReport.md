@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **220 cases pass**:
-148 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **221 cases pass**:
+149 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -153,6 +153,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Tainted resource gates around finalized masked child loops | 1 |
 | Predictive entry masks for pure children behind parent resource gates | 1 |
 | Short-circuit uniform resource-dependent body exits with distinct captures | 1 |
+| Short-circuit resource exits containing predicated private-memory checks | 1 |
 | Memory-guarded optional resource exits with per-lane captures and checked work | 1 |
 | Short-circuit resource header exits before finalized child continuations | 1 |
 | Discard-only fragment self-loop retirement | 1 |
@@ -1986,6 +1987,67 @@ checks and one experimental fence-timeout failure also remain. Four finite
 runner timeouts and one intentional device-loss timeout remain excluded and
 were not rerun. Capability advertisements, graphics unrolling and general
 entry-mask/cumulative invocation-mask support are unchanged.
+
+### Short-circuit exits containing private-memory checks
+
+`dEQP-VK.graphicsfuzz.cov-global-loop-counter-exhaust-calling-function-twice`
+now passes. Both inlined calls contain a resource-dependent exit followed
+by another exit check that initializes and reads a private array. The
+existing adjacent-exit normalizer rejected that second block's ordinary
+memory, leaving an unsupported multi-exit loop.
+
+The second check may now contain simple ordinary loads and simple stores
+whose underlying object is a private alloca. Existing mask lowering
+predicates those operations, as well as resource reads, with the first
+check's continuation condition before making entry unconditional. Thus
+skipped lanes neither overwrite private state nor dereference invalid
+addresses. The existing select-based continuation and distinct exit-PHI
+capture handling are unchanged. Uniformity, single-predecessor, empty-relay
+and available-capture proofs remain required; volatile/atomic memory,
+non-private writes and opaque operations remain excluded. Other optional
+resource-check normalization keeps its previous read-only restriction.
+
+Four added native pipelines cover widths four/eight and both exit
+polarities, checking **1,800 dispatch configurations / 64,800 output and
+guard values**. They exercise skipped private stores, null pointers on
+untaken loads, invalid resource descriptors, zero trips, distinct captures,
+finalized children, enclosing divergent masks and partial waves. The
+permanent positive fixture fails the saved 220-pass optimizer. Volatile
+loads and non-private writes remain rejected. The existing PHI-grouping
+regression now uses volatile loads in both later checks so fusion cannot
+remove the exit PHI that regression must exercise; its original assertions
+pass with both baseline and repaired optimizers.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,530 checks / 29 Unsupported** in 321.03 seconds
+(`private-check-full-final.log`). JSON contains only `PASS` and
+`UNSUPPORTED`, with no retry/`FLAKYPASS` needed despite allowing up to two
+retries. The final portable native commands also pass separately.
+
+Exact comparisons against the 220-pass baseline find only this case
+changing Fail to Pass: **221 Pass / 6 Fail** out of 227 finite original
+cases and **764 Pass / 3 Fail / 2 NotSupported** out of 769 broader cases.
+GraphicsFuzz yields 754 Pass / 3 Fail; all 72 loop controls and 26 focused
+controls pass unchanged.
+
+Artifacts are in `cts-followup-20261203-1634/`; accepted reports are
+`private-check-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection confirmed FeMe in its launch environment and did not
+overlap builds/full suites. `private-check-comparison-verification.log`
+verifies all **1,103** accepted nonempty FeMe QPA vendor/device headers:
+233 original, 772 broader, 72 loop and 26 focused.
+`all-private-check-qpa-identities.log` verifies all **1,112** current-request
+QPAs, including the fresh failing baseline and passing four-case probe.
+
+This remains a partial repair, not another full CTS run. The two original
+GraphicsFuzz failures are `cosh-return-inf-unused` and
+`spv-stable-mergesort-flatten-selection-dead-continues`; general
+invocation-mask-changing/nested CFG support remains open. Genuine multiphase
+tessellation-control scheduling, mandatory-feature/conformance checks and
+the experimental fence-timeout case also remain failures. Four finite
+runner timeouts and one intentional device-loss timeout remain excluded
+and were not relaunched. No capability advertisement or conformance claim
+changes.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
