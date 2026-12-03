@@ -730,6 +730,26 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v187 separate-process texture sharing
+
+Twenty-eight required controls launch the same public probe executable as
+an independently selected owned or stock-runtime consumer. Named resource
+handles carry no process-local pointers. Bounded import/release events ensure
+the importer is live before the producer drops its resource, recorded list,
+allocator and exported handle, and ensure the consumer's first read occurs
+after release. Consumer exit status includes its own module selection and,
+on FeMe, compiler provenance and exact lifecycle, heap/residency and native
+copy audits. Both staging allocations retain complete 16,384-byte data/guard
+checks; imported-resource readback executes twice.
+
+Owned-to-owned and stock-to-stock R32_UINT mip chains, 1D/2D arrays and
+volumes pass. Single-mip nonarray R32_UINT and RGBA8_UNORM 1D/2D textures
+and BC1_UNORM 2D textures pass all four producer-consumer combinations.
+The stock-to-FeMe BC1 case exposed the import-permissions bug below.
+All 46 selected old/new sharing controls and the native compiler/DDI fixture
+pass. Multi-subresource cross-UMD compatibility, other formats/planes and
+clean refusal of unknown foreign layouts remain unproven; W2 is not closed.
+
 #### Foreign BC1 allocation permissions
 
 The separate-process stock-to-FeMe BC1 control exposed a real import failure:

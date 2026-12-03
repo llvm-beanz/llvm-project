@@ -1878,6 +1878,13 @@ choice at creation, so every committed mip/array/volume texture currently pays
 the additional 64 KiB. Unknown foreign layouts still require a verified contract
 or clean public refusal; recognizing FeMe metadata is not a sharing-policy
 exception or a claim of cross-UMD compatibility.
+Separate-process execution gates validate the same-UMD metadata contract for
+mip chains, arrays and volumes. Named shared handles and bounded CPU events
+ensure the exporter releases its resource, recording objects and handle before
+the importer reads every subresource twice. Single-subresource R32_UINT and
+RGBA8_UNORM 1D/2D and BC1_UNORM 2D textures additionally pass both cross-UMD
+directions. A stock compressed allocation's permissive UAV binding bit does
+not override the imported format's prohibition on UAV resource states.
 D3D subresource indices map to `(mip = index % mipCount, layer = index /
 mipCount)` against mip-major storage. The stock runtime's SELECT_SUBRESOURCE
 copy layout carries an index in the placement offset; recording resolves it
