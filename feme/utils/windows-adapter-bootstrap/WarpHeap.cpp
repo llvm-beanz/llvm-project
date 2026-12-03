@@ -913,7 +913,8 @@ HRESULT lockAllocation(HeapState *State) {
 
 bool needsSharedTextureLayout(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
   return Desc.ResourceType == D3D12DDI_RT_TEXTURE3D || Desc.MipLevels > 1 ||
-         Desc.DepthOrArraySize > 1;
+         Desc.DepthOrArraySize > 1 ||
+         planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN;
 }
 
 HRESULT validateHeapMapping(const HeapState &State) {

@@ -73,7 +73,10 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
       Args->pAllocationInfo->pPrivateDriverData);
   UINT32 ExpectedSize = State->ExpectedSize;
   if (State->ExpectedDimension == D3D10DDIRESOURCE_TEXTURE3D ||
-      State->ExpectedArraySize > 1 || State->ExpectedMipLevels > 1)
+      State->ExpectedArraySize > 1 || State->ExpectedMipLevels > 1 ||
+      (Info &&
+       (Info->Format == DXGI_FORMAT_NV12 || Info->Format == DXGI_FORMAT_P010 ||
+        Info->Format == DXGI_FORMAT_P016)))
     ExpectedSize += 65536;
   if (!Info || Info->ResourceDimension != State->ExpectedDimension ||
       Info->TotalSize != ExpectedSize ||
@@ -2440,25 +2443,30 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension,
                "shared texture import balances the original allocation");
 }
 
-bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension) {
+bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
+                               DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
+                               bool Array = true) {
+  bool Planar = Format != DXGI_FORMAT_R32_UINT;
   Fixture Producer;
   Producer.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
   Producer.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
   auto &Desc = Producer.ResourceArgs;
   Desc.ResourceType = static_cast<D3D12DDI_RESOURCE_TYPE>(Dimension);
-  Desc.Width = 7;
-  Desc.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : 5;
-  Desc.DepthOrArraySize = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4 : 2;
-  Desc.MipLevels = 2;
-  Desc.Format = DXGI_FORMAT_R32_UINT;
+  Desc.Width = Planar ? 8 : 7;
+  Desc.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : Planar ? 6 : 5;
+  Desc.DepthOrArraySize = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4
+                          : Array                                 ? 2
+                                                                  : 1;
+  Desc.MipLevels = Planar ? 1 : 2;
+  Desc.Format = Format;
   Desc.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
   Producer.Errors.ExpectedDimension = Dimension;
   Producer.Errors.ExpectedHeight = Desc.Height;
   Producer.Errors.ExpectedDepth =
       Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4 : 1;
   Producer.Errors.ExpectedArraySize =
-      Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : 2;
-  Producer.Errors.ExpectedMipLevels = 2;
+      Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
+  Producer.Errors.ExpectedMipLevels = Desc.MipLevels;
   if (!check(Producer.create() == S_OK, "create versioned layout producer"))
     return false;
   auto Info = Producer.Errors.AllocatedInfo;
@@ -2562,19 +2570,22 @@ bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension) {
   }
   {
     feme::probe::WarpBufferAccess Access(&F.State);
-    UINT Layers = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : 2;
-    for (UINT Layer = 0; Layer < Layers; ++Layer)
-      for (UINT Mip = 0; Mip < 2; ++Mip) {
-        D3D12DDI_SUBRESOURCE_INFO Layout{};
-        const auto &Expected = Original.Mips[Mip];
-        Valid &= check(
-            Access.subresource(F.Resource, Layer * 2 + Mip, Layout) == S_OK &&
-                Layout.Offset ==
-                    Expected.Offset + Layer * Expected.SlicePitch &&
-                Layout.RowStride == Expected.RowPitch &&
-                Layout.DepthStride == Expected.SlicePitch,
-            "import uses explicit mip, row and layer strides");
-      }
+    UINT Layers =
+        Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
+    for (UINT Plane = 0; Plane < (Planar ? 2u : 1u); ++Plane)
+      for (UINT Layer = 0; Layer < Layers; ++Layer)
+        for (UINT Mip = 0; Mip < Desc.MipLevels; ++Mip) {
+          D3D12DDI_SUBRESOURCE_INFO Layout{};
+          const auto &Expected = Original.Mips[Plane * Desc.MipLevels + Mip];
+          UINT Index = (Plane * Layers + Layer) * Desc.MipLevels + Mip;
+          Valid &=
+              check(Access.subresource(F.Resource, Index, Layout) == S_OK &&
+                        Layout.Offset ==
+                            Expected.Offset + Layer * Expected.SlicePitch &&
+                        Layout.RowStride == Expected.RowPitch &&
+                        Layout.DepthStride == Expected.SlicePitch,
+                    "import uses explicit mip, row, plane and layer strides");
+        }
     void *Data = nullptr;
     Valid &= check(
         Access.resourceRange(F.Resource, 0, Original.DataSize, Data) == S_OK &&
@@ -2599,6 +2610,18 @@ bool testWarpHeapRangeBounds() {
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D, DXGI_FORMAT_NV12,
+                                   false) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
+                                   DXGI_FORMAT_NV12) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D, DXGI_FORMAT_P010,
+                                   false) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
+                                   DXGI_FORMAT_P010) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D, DXGI_FORMAT_P016,
+                                   false) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
+                                   DXGI_FORMAT_P016) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
          removedResourceOperations();

@@ -1861,7 +1861,7 @@ pitch, total size and mip/array counts; no KMD change is required.
 Shared imports reuse the original runtime-opened KMD allocation. Single-mip
 nonarray 1D/2D imports validate the complete layout from the actual row pitch,
 including alignment, overflow and logical/allocation bounds, without clearing
-the original bytes. FeMe-created mip chains, arrays and volumes additionally
+the original bytes. FeMe-created mip chains, arrays, volumes and planar textures
 reserve 64 KiB after the application-visible heap in the same original KMD
 allocation. A versioned, pointer-free header records the resource description,
 logical heap/data sizes and explicit mip offsets, row pitches and slice pitches.
@@ -1874,7 +1874,7 @@ then checks version, description/bind permissions, layout count, minimum pitches
 sample stride, nonoverlap and overflow-safe complete byte extents before
 publishing any live resource. Failed imports unlock without taking ownership of
 the runtime's allocation. The driver cannot identify the application's sharing
-choice at creation, so every committed mip/array/volume texture currently pays
+choice at creation, so every committed mip/array/volume or NV12/P010/P016 texture pays
 the additional 64 KiB. Unknown foreign layouts still require a verified contract
 or clean public refusal; recognizing FeMe metadata is not a sharing-policy
 exception or a claim of cross-UMD compatibility.
@@ -1885,6 +1885,11 @@ the importer reads every subresource twice. Single-subresource R32_UINT and
 RGBA8_UNORM 1D/2D and BC1_UNORM 2D textures additionally pass both cross-UMD
 directions. A stock compressed allocation's permissive UAV binding bit does
 not override the imported format's prohibition on UAV resource states.
+NV12/P010/P016 scalar and two-layer textures retain both explicit plane
+records in same-process and separate-process owned imports. Stock imported
+planar readback currently removes its device; independent stock source-copy
+controls deliberately read the original exported resource instead and are
+not counted as import parity. No foreign plane offsets are inferred.
 D3D subresource indices map to `(mip = index % mipCount, layer = index /
 mipCount)` against mip-major storage. The stock runtime's SELECT_SUBRESOURCE
 copy layout carries an index in the placement offset; recording resolves it

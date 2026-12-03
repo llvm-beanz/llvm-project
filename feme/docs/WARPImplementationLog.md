@@ -730,6 +730,46 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v188 explicit shared plane layouts
+
+The versioned storage requirement now also includes single-mip nonarray
+NV12, P010 and P016 textures. Their two explicit plane records must be
+transported just as array/mip records are; base pitch is not a plane layout
+contract. The existing metadata reader already validates plane-specific
+minimum pitches, element alignment, slice extents and nonoverlap. Every
+committed texture of these formats now reserves the same extra 64 KiB,
+including nonshared resources because sharing choice is absent at creation.
+The KMD ABI, metadata version, bridge and artifact revisions are unchanged.
+
+Six owned same-process and six owned separate-process controls cover scalar
+and two-layer textures in all three formats. Every plane/layer carries a
+distinct byte pattern, complete staging padding/guards are checked and
+imported readback executes twice after exporter/handle release. Transfer
+footprints use their actual public row pitches (512 bytes for these planar
+controls), not the earlier single-plane fixture's fixed 256-byte pitch.
+Six native planar shapes additionally test 13 malformed metadata variants
+each, exact plane/layer geometry, storage preservation and hidden metadata.
+
+The equivalent stock imported-resource controls remove the device at
+readback (`0x887a0005`). Retaining the exporter does not fix that failure.
+An isolated A/B test with the same shared resource, handle/open operation
+and copy locations passes when reading the original resource instead.
+Debug-layer output contains no invalid-copy diagnostic. The retained
+reproducer is `warp-compiler-harness --reference-shared-texture-layout nv12`
+(also p010/p016, with optional `-array` suffix).
+Six required `reference-shared-texture-source-*` controls explicitly read
+the original resource as an independent transfer oracle, not as evidence
+of stock import parity. No removal diagnostic is counted as clean rejection
+or a new W2 policy exception.
+
+The native compiler/DDI fixture and 89 sharing/planar/bounded-residency
+processes pass (`build-rel\w2-v188-sharing-final.log`). Reference failures and
+the A/B isolation are recorded in `build-rel\w2-v188-sharing-planar.log`,
+`build-rel\w2-v188-reference-planar-debug.log`,
+`build-rel\w2-v188-reference-planar-retained.log` and
+`build-rel\w2-v188-reference-planar-original.log`. Foreign planar layout and
+general multi-subresource cross-UMD interoperability remain W2 blockers.
+
 #### Profile v187 separate-process texture sharing
 
 Twenty-eight required controls launch the same public probe executable as

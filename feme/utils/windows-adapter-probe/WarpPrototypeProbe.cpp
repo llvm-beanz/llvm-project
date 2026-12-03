@@ -762,18 +762,35 @@ struct SharedTextureProcess {
   }
 };
 
+DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
+  if (std::wcsncmp(Shape, L"nv12", 4) == 0)
+    return DXGI_FORMAT_NV12;
+  if (std::wcsncmp(Shape, L"p010", 4) == 0)
+    return DXGI_FORMAT_P010;
+  if (std::wcsncmp(Shape, L"p016", 4) == 0)
+    return DXGI_FORMAT_P016;
+  if (std::wcsncmp(Shape, L"rgba8", 5) == 0)
+    return DXGI_FORMAT_R8G8B8A8_UNORM;
+  if (std::wcscmp(Shape, L"bc1") == 0)
+    return DXGI_FORMAT_BC1_UNORM;
+  return DXGI_FORMAT_R32_UINT;
+}
+
 HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                               bool OneD, const wchar_t *Shape = nullptr,
-                              SharedTextureProcess *Process = nullptr) {
+                              SharedTextureProcess *Process = nullptr,
+                              bool ReadExporter = false) {
   constexpr UINT Bytes = 16384;
+  bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
+                Format == DXGI_FORMAT_P016;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = OneD ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
                         : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-  Desc.Width = Format == DXGI_FORMAT_BC1_UNORM ? 8 : 7;
-  Desc.Height = OneD ? 1 : Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
+  Desc.Width = Planar || Format == DXGI_FORMAT_BC1_UNORM ? 8 : 7;
+  Desc.Height = OneD ? 1 : Planar ? 6 : Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.Format = Format;
   Desc.SampleDesc.Count = 1;
@@ -783,14 +800,15 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
     else if (std::wcscmp(Shape, L"volume") == 0) {
       Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
       Desc.DepthOrArraySize = 4;
-    } else {
+    } else if (std::wcsstr(Shape, L"array")) {
       Desc.DepthOrArraySize = 2;
     }
   }
   const UINT Subresources =
-      Desc.MipLevels * (Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
-                            ? 1
-                            : Desc.DepthOrArraySize);
+      (Planar ? 2 : 1) * Desc.MipLevels *
+      (Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+           ? 1
+           : Desc.DepthOrArraySize);
   ComPtr<ID3D12Resource> Texture, Imported, Upload, Readback;
   HRESULT Result = S_OK;
   if (!Process || !Process->Child)
@@ -830,14 +848,21 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   Expected.fill(0xad);
   for (UINT I = 0; I < Subresources; ++I) {
     const auto &Footprint = Footprints[I];
-    if (!Rows[I] || !RowBytes[I] || Footprint.Footprint.RowPitch != 256 ||
-        Footprint.Offset + UINT64(Footprint.Footprint.Depth) * Rows[I] * 256 >
+    const UINT Pitch = Footprint.Footprint.RowPitch;
+    std::printf("Shared subresource %u: pitch=%u rows=%u rowBytes=%llu "
+                "depth=%u offset=%llu\n",
+                I, Pitch, Rows[I], RowBytes[I], Footprint.Footprint.Depth,
+                Footprint.Offset);
+    if (!Rows[I] || !RowBytes[I] || Pitch < RowBytes[I] ||
+        Pitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
+        Footprint.Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT ||
+        Footprint.Offset + UINT64(Footprint.Footprint.Depth) * Rows[I] * Pitch >
             Bytes)
       return report("Unexpected shared-texture footprint", E_FAIL);
     for (UINT Z = 0; Z < Footprint.Footprint.Depth; ++Z)
       for (UINT Y = 0; Y < Rows[I]; ++Y)
         for (UINT64 X = 0; X < RowBytes[I]; ++X)
-          Expected[Footprint.Offset + (Z * Rows[I] + Y) * 256 + X] =
+          Expected[Footprint.Offset + (Z * Rows[I] + Y) * Pitch + X] =
               static_cast<unsigned char>(71 * I + 43 * Z + 17 * Y + 13 * X + 3);
   }
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
@@ -947,7 +972,8 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   Result = closeSharedTextureHandle(Shared);
   if (FAILED(Result))
     return Result;
-  Texture.Reset();
+  if (!ReadExporter)
+    Texture.Reset();
   if (!Imported || Imported->GetDesc().Dimension != Desc.Dimension ||
       Imported->GetDesc().Width != Desc.Width ||
       Imported->GetDesc().Height != Desc.Height ||
@@ -966,7 +992,7 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   if (FAILED(Result))
     return report("Reset shared-texture readback list", Result);
   Source = {};
-  Source.pResource = Imported.Get();
+  Source.pResource = ReadExporter ? Texture.Get() : Imported.Get();
   Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
   Destination = {};
   Destination.pResource = Readback.Get();
@@ -1002,15 +1028,19 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
       return report("Imported texture data or guard changed", E_FAIL);
   }
   Result = CheckUpload();
-  return FAILED(Result) ? Result
-                        : report("Shared texture lifetime and guarded replay",
-                                 Device->GetDeviceRemovedReason());
+  return FAILED(Result)
+             ? Result
+             : report(ReadExporter
+                          ? "Shared texture source-copy oracle"
+                          : "Shared texture lifetime and guarded replay",
+                      Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseSharedTextureLayout(ID3D12Device *Device,
-                                    const wchar_t *Shape) {
-  return exerciseSharedTexture(Device, DXGI_FORMAT_R32_UINT,
-                               std::wcscmp(Shape, L"1d-array") == 0, Shape);
+HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, const wchar_t *Shape,
+                                    bool ReadExporter = false) {
+  return exerciseSharedTexture(Device, sharedTextureFormat(Shape),
+                               std::wcscmp(Shape, L"1d-array") == 0, Shape,
+                               nullptr, ReadExporter);
 }
 
 HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
@@ -11227,14 +11257,23 @@ int wmain(int Argc, wchar_t **Argv) {
        (std::wcscmp(Argv[3], L"1d") == 0 && std::wcscmp(Argv[2], L"bc1") != 0));
   bool ReferenceSharedTexture =
       SharedTexture && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool SharedPlanarShape =
+      Argc >= 3 && (std::wcscmp(Argv[2], L"nv12") == 0 ||
+                    std::wcscmp(Argv[2], L"nv12-array") == 0 ||
+                    std::wcscmp(Argv[2], L"p010") == 0 ||
+                    std::wcscmp(Argv[2], L"p010-array") == 0 ||
+                    std::wcscmp(Argv[2], L"p016") == 0 ||
+                    std::wcscmp(Argv[2], L"p016-array") == 0);
   bool SharedTextureLayout =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--shared-texture-layout") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-shared-texture-layout") == 0) &&
+       std::wcscmp(Argv[1], L"--reference-shared-texture-layout") == 0 ||
+       (SharedPlanarShape &&
+        std::wcscmp(Argv[1], L"--reference-shared-texture-source") == 0)) &&
       (std::wcscmp(Argv[2], L"mips") == 0 ||
        std::wcscmp(Argv[2], L"array") == 0 ||
        std::wcscmp(Argv[2], L"volume") == 0 ||
-       std::wcscmp(Argv[2], L"1d-array") == 0);
+       std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape);
   bool ReferenceSharedTextureLayout =
       SharedTextureLayout && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool SharedProcess =
@@ -11251,7 +11290,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"rgba8") == 0 ||
        std::wcscmp(Argv[2], L"bc1") == 0 ||
        std::wcscmp(Argv[2], L"uint-1d") == 0 ||
-       std::wcscmp(Argv[2], L"rgba8-1d") == 0);
+       std::wcscmp(Argv[2], L"rgba8-1d") == 0 || SharedPlanarShape);
   bool ReferenceSharedProcess =
       SharedProcess && std::wcsncmp(Argv[1], L"--reference-", 12) == 0;
   SharedTextureProcess TextureProcess;
@@ -11263,6 +11302,13 @@ int wmain(int Argc, wchar_t **Argv) {
     TextureProcess.Shape = Argv[2];
     if (TextureProcess.Child)
       TextureProcess.Name = Argv[3];
+  }
+  UINT SharedTextureSubresources = 1;
+  if (SharedTextureLayout || SharedProcess) {
+    if (std::wcscmp(Argv[2], L"mips") == 0 || std::wcsstr(Argv[2], L"array"))
+      SharedTextureSubresources *= 2;
+    if (SharedPlanarShape)
+      SharedTextureSubresources *= 2;
   }
   bool ReferenceExplicitRemoval =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-explicit-removal") == 0;
@@ -11406,9 +11452,12 @@ int wmain(int Argc, wchar_t **Argv) {
         "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-]shared-texture {uint,rgba8,bc1} [1d]|"
         "--[reference-]shared-texture-layout "
-        "{mips,array,volume,1d-array}|"
+        "{mips,array,volume,1d-array,nv12[-array],p010[-array],p016[-array]}|"
+        "--reference-shared-texture-source "
+        "{nv12[-array],p010[-array],p016[-array]}|"
         "--[reference-]shared-texture-process "
-        "{mips,array,volume,1d-array,uint,rgba8,bc1,uint-1d,rgba8-1d}|"
+        "{mips,array,volume,1d-array,uint,rgba8,bc1,uint-1d,rgba8-1d,"
+        "nv12[-array],p010[-array],p016[-array]}|"
         "--shared-texture-to-reference SHAPE|"
         "--reference-shared-texture-to-owned SHAPE|"
         "--[reference-]placed-buffers|"
@@ -11657,16 +11706,15 @@ int wmain(int Argc, wchar_t **Argv) {
                                             : DXGI_FORMAT_R8G8B8A8_UNORM,
         Argc == 4);
   if (SUCCEEDED(Result) && SharedTextureLayout)
-    Result = exerciseSharedTextureLayout(Device.Get(), Argv[2]);
+    Result = exerciseSharedTextureLayout(
+        Device.Get(), Argv[2],
+        std::wcscmp(Argv[1], L"--reference-shared-texture-source") == 0);
   if (SUCCEEDED(Result) && SharedProcess) {
     bool Layout = std::wcscmp(Argv[2], L"mips") == 0 ||
                   std::wcscmp(Argv[2], L"array") == 0 ||
                   std::wcscmp(Argv[2], L"volume") == 0 ||
-                  std::wcscmp(Argv[2], L"1d-array") == 0;
-    DXGI_FORMAT Format =
-        std::wcsstr(Argv[2], L"rgba8")      ? DXGI_FORMAT_R8G8B8A8_UNORM
-        : std::wcscmp(Argv[2], L"bc1") == 0 ? DXGI_FORMAT_BC1_UNORM
-                                            : DXGI_FORMAT_R32_UINT;
+                  std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape;
+    DXGI_FORMAT Format = sharedTextureFormat(Argv[2]);
     Result = exerciseSharedTexture(Device.Get(), Format,
                                    std::wcsstr(Argv[2], L"1d") != nullptr,
                                    Layout ? Argv[2] : nullptr, &TextureProcess);
@@ -12115,14 +12163,9 @@ int wmain(int Argc, wchar_t **Argv) {
                : Planar                  ? (PlacedPlanar ? 21u : 8u)
                : CrossQueuePlacedBuffers ? 4u
                : SharedTexture           ? 3u
-               : SharedProcess ? (std::wcscmp(Argv[2], L"mips") == 0 ||
-                                          std::wcscmp(Argv[2], L"array") == 0 ||
-                                          std::wcscmp(Argv[2], L"1d-array") == 0
-                                      ? 2u
-                                      : 1u) *
-                                     (TextureProcess.Child ? 2u : 1u)
-               : SharedTextureLayout
-                   ? (std::wcscmp(Argv[2], L"volume") == 0 ? 3u : 6u)
+               : SharedProcess           ? SharedTextureSubresources *
+                                               (TextureProcess.Child ? 2u : 1u)
+               : SharedTextureLayout     ? 3 * SharedTextureSubresources
                : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
                                                                        : 0u);
     }
