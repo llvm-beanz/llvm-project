@@ -143350,3 +143350,64 @@ changed. Refresh the main compiler before the external package after this
 notes commit, verify exact clean-HEAD provenance and matching DLL hashes,
 and retain final native/public checks in
 build-rel\w2-v191-final-provenance.log.
+
+# W2 indexed mixed-record counter acceptance
+
+The shared-planar blocker was rechecked first. Stock NV12 imported-resource
+readback still removes its device with 0x887a0005; identical transfers through
+the original resource pass. Adding an explicit COMMON-to-COPY_SOURCE transition
+does not fix imported execution. That experimental code was removed rather than
+retained as an ineffective workaround. Logs are
+build-rel\w2-v192-reference-planar-baseline.log,
+build-rel\w2-v192-reference-planar-source.log and
+build-rel\w2-v192-reference-planar-explicit-state.log. No sharing exception or
+source-copy-as-import parity claim was introduced.
+
+Commit 6342f3920b8c adds profile v192 and eight positive indexed-record gates,
+reusing the existing mixed-record resource/submission fixture. FeMe selects two
+structured UAVs non-uniformly per lane in both append and consume. Separate
+nonzero payload views share an allocation but have counters at byte offsets
+4096 and 8192. Independent append snapshots must equal eight each before consume;
+both final counts must be zero. Oracles check per-view lane parity, complete
+unordered tag sets, exact uint/uint2/float and array-padding bits, every unused
+allocation byte and unchanged uploads. CPU copies update initially null GPU
+descriptors after recording. Replay and held code/recording lifetime preserve
+the existing resource and GPU-heap ownership contract.
+
+Stock non-uniform record selection increments counter 0 sixteen times and
+counter 1 zero times. The explicit manual diagnostic
+--reference-[ordered-]nonuniform-indexed-record-counters [32] retains that failure.
+Positive reference gates use branch-selected operations with the same scalar
+oracles, as the existing unbounded counter controls do. This is not a runtime
+failure-to-success fallback or a non-uniform stock parity claim. Diagnostic
+logs are build-rel\w2-v192-record-counters-initial.log and
+build-rel\w2-v192-reference-nonuniform-records-rebinding.log.
+
+Review found that identical descriptor order in both GPU heaps would not make
+stale heap binding observable. Commit 2402e8918671 reverses the consume heap's
+descriptor order and compensates its shader index. Incorrect stale binding now
+violates the independent lane-parity oracle even when final counts agree.
+The early regression launch was canceled before this strengthening, and the
+final suites were rerun afterward. All 18 new/existing positive record controls
+pass with this fixture (178.52 seconds at two workers/timeout 180).
+
+The complete cached, assertions-enabled, PCH-disabled main regression passes
+4,474 cases (15 skipped, 10 unsupported) in 1,030.45 seconds. The complete public
+compiler suite passes 6,739/6,739 cases in 2,611.47 seconds. Both suites run
+sequentially with one worker and timeout 900; each launcher verifies FeMe CPU
+Vulkan Device. All 6,718 unique required inventory gates are registered and have
+exact full-run PASS records, including the eight new indexed-record gates.
+All eight accepted sampler diagnostics pass; shared-layout diagnostics remain
+empty. Main/package compiler DLL hashes agree. Commit 1fc9b959c1ef records the
+evidence. Full logs are build-rel\w2-v192-check-feme.log and
+build-rel\w2-v192-public-compiler.log.
+
+W2 remains open. Next steps include mixed-record null/OOB and remaining counter/
+descriptor/binding acceptance, foreign multi-subresource/plane contracts or
+clean public refusal, stock planar import parity, wider resource/state/queue
+coverage and residency-pressure/priority evidence on an authorized isolated
+host. This shared host was not stressed. No additional policy exception,
+feature advertisement, bridge/artifact ABI, KMD, registry, signing or reboot
+setting changed. After this separate notes commit, refresh the main compiler
+before the external package, verify exact clean-HEAD provenance and matching
+DLL hashes, and retain final checks in build-rel\w2-v192-final-provenance.log.
