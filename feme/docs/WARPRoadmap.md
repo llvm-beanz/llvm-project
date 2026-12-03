@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v185 inventory
+The generated v186 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v185 full regression evidence is 4,472 passing `check-feme` tests and
@@ -427,20 +427,22 @@ clean-refusal acceptance gate, not the other W2 gates, and changes no runtime
 behavior. The [implementation log](WARPImplementationLog.md#static-sampler-filter-mode-acceptance-decision-2026-12-02)
 records the decision and supporting investigation.
 
-**W2(c) shared-layout boundary:** the completed single-mip nonarray 1D/2D importer does
-not infer mip/array/volume storage from a base pitch and page-rounded size.
-An attempted versioned per-resource layout blob made shared texture creation
-fail with device removal before export on the current route; it was removed.
-Broader sharing needs a verified layout channel or clean public admission
-restriction, not an unchecked layout guess. Eight isolated public diagnostics
-now confirm that stock WARP admits shared mip chains, 1D/2D arrays and
-volumes, whereas FeMe import removes the device. Returning normal private
-sizes and then `DXGI_ERROR_UNSUPPORTED` from the open callback also removes
-the device; that experiment was removed. These diagnostics do not close this
-gate or extend the accepted static-sampler policy exception. Measured
-DETERMINISTIC allocation-info flags appear during import, not as a selective
-shared-creation hook; an attempted zero-size response did not avoid removal
-and was removed.
+**W2(c) shared-layout boundary:** FeMe-created mip chains, 1D/2D arrays and
+volumes now import using explicit versioned mip/row/slice metadata in an
+additional 64 KiB reserved within the original allocation, outside public
+heap/resource bounds. Eight owned/reference R32_UINT execution gates replace
+the earlier removal diagnostics: every subresource round-trips with full
+transfer guards, exporter/handle release and repeated imported readback.
+Malformed metadata, overlapping/overflowing extents and invalid permissions
+are rejected before publishing ownership; the original allocation is retained
+without clearing its data. Every committed mip/array/volume texture currently
+pays this storage cost because the creation DDI does not expose sharing choice.
+Single-mip nonarray 1D/2D imports retain their actual-pitch contract. No layout
+is inferred from base pitch/page-rounded size. Unknown foreign layouts,
+broader format/plane and cross-process/cross-UMD acceptance remain open.
+The failed per-resource blob, two-allocation, fallible-open and deterministic
+allocation-info experiments are not clean-refusal solutions or new policy
+exceptions.
 
 | Milestone | Status | Summary |
 |---|---|---|

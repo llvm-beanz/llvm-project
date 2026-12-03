@@ -730,6 +730,38 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Versioned storage for shared mip/array/volume layouts
+
+Profile v186 establishes an executable FeMe layout transport without changing
+the 96-byte WARP KMD private-data ABI. A bounded two-allocation experiment
+(original texture plus a standard buffer for metadata) returned E_INVALIDARG
+from allocation for all four owned shapes and removed the device during shared
+creation. The four reference controls passed. That experiment was removed;
+its local log is `build-rel\w2-shared-layout-two-allocations.log`.
+
+An explicitly enlarged original allocation did retain a tag across export/open
+for all four shapes. The implementation now reserves an additional 64 KiB after
+the public heap, writes a pointer-free versioned description and complete
+mip/row/slice layouts there, and validates mapping, metadata and overflow-safe
+resource bounds before publishing imports. This is allocated private storage,
+not inferred padding. Unknown foreign layouts are not assumed to be FeMe.
+Because sharing choice is absent from the creation DDI, all committed
+mip/array/volume textures currently incur the extra storage.
+
+Eight owned/reference execution gates replace the earlier shared-layout removal
+diagnostics. Every R32_UINT mip/layer/depth slice round-trips with complete
+staging padding/guards, exporter and handle release, and repeated readback.
+All eighteen selected texture-sharing controls and the native compute/DDI
+fixture pass. Native cases cover three resource dimensions, thirteen malformed
+header/geometry variants each, balanced failure cleanup, preserved payloads,
+explicit subresource pitches and exclusion of metadata from resource access.
+The local public log is `build-rel\w2-v186-sharing.log`.
+
+This advances shared resources, not W2 closure. Broader format/plane,
+cross-process/cross-UMD and unknown-layout clean-refusal acceptance remain open,
+alongside the other W2 gates. Advertisements and the accepted sampler-only
+exception are unchanged.
+
 #### Profile v185 full regression and inventory validation
 
 The cached, assertions-enabled, PCH-disabled full `check-feme` passes 4,472

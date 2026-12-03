@@ -50,6 +50,7 @@ struct ErrorState {
   UINT ExpectedHeight = 1, ExpectedDepth = 1, ExpectedArraySize = 1,
        ExpectedMipLevels = 1;
   UINT32 ResidentFlags = 0;
+  feme::probe::WarpKmdAllocationInfo AllocatedInfo{};
 };
 
 void APIENTRY setError(D3D12DDI_HRTDEVICE Device, HRESULT Result) {
@@ -70,8 +71,12 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
   }
   auto *Info = static_cast<feme::probe::WarpKmdAllocationInfo *>(
       Args->pAllocationInfo->pPrivateDriverData);
+  UINT32 ExpectedSize = State->ExpectedSize;
+  if (State->ExpectedDimension == D3D10DDIRESOURCE_TEXTURE3D ||
+      State->ExpectedArraySize > 1 || State->ExpectedMipLevels > 1)
+    ExpectedSize += 65536;
   if (!Info || Info->ResourceDimension != State->ExpectedDimension ||
-      Info->TotalSize != State->ExpectedSize ||
+      Info->TotalSize != ExpectedSize ||
       Info->Height != State->ExpectedHeight ||
       Info->Depth != State->ExpectedDepth ||
       Info->ArraySize != State->ExpectedArraySize ||
@@ -83,6 +88,7 @@ HRESULT APIENTRY allocate(D3D12DDI_HRTDEVICE Device,
   }
   if (State->AllocateResult != S_OK)
     return State->AllocateResult;
+  State->AllocatedInfo = *Info;
   DWORD Protection = PAGE_READWRITE;
   if (Info->Flags & feme::probe::WarpAllocationFlagWriteCombine)
     Protection |= PAGE_WRITECOMBINE;
@@ -2410,11 +2416,164 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
                "shared texture import balances the original allocation");
 }
 
+bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension) {
+  Fixture Producer;
+  Producer.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+  Producer.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+  auto &Desc = Producer.ResourceArgs;
+  Desc.ResourceType = static_cast<D3D12DDI_RESOURCE_TYPE>(Dimension);
+  Desc.Width = 7;
+  Desc.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : 5;
+  Desc.DepthOrArraySize = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4 : 2;
+  Desc.MipLevels = 2;
+  Desc.Format = DXGI_FORMAT_R32_UINT;
+  Desc.Flags = D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE;
+  Producer.Errors.ExpectedDimension = Dimension;
+  Producer.Errors.ExpectedHeight = Desc.Height;
+  Producer.Errors.ExpectedDepth =
+      Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4 : 1;
+  Producer.Errors.ExpectedArraySize =
+      Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : 2;
+  Producer.Errors.ExpectedMipLevels = 2;
+  if (!check(Producer.create() == S_OK, "create versioned layout producer"))
+    return false;
+  auto Info = Producer.Errors.AllocatedInfo;
+  std::vector<unsigned char> Bytes(Info.TotalSize);
+  std::memset(Producer.Errors.Memory, 0x5a, Producer.Errors.ExpectedSize);
+  std::memcpy(Bytes.data(), Producer.Errors.Memory, Bytes.size());
+  feme::probe::WarpSharedTextureLayout Original{};
+  std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
+              sizeof(Original));
+  Producer.destroy();
+
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide original versioned layout storage"))
+    return false;
+  std::memcpy(Errors.Memory, Bytes.data(), Bytes.size());
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Open = [&] {
+    HRESULT Result = F.Table.pfnOpenHeapAndResource(
+        F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+    F.Created |= Result == S_OK;
+    return Result;
+  };
+  const UINT32 ArraySize = Info.ArraySize;
+  Info.ArraySize = 65537;
+  bool Valid = check(Open() == E_INVALIDARG && !Errors.Locks,
+                     "oversized imported dimensions never narrow into range");
+  Info.ArraySize = ArraySize;
+  Info.TotalSize += 65536;
+  Valid &=
+      check(Open() == E_INVALIDARG && Errors.Locks == Errors.Unlocks &&
+                !Errors.Deallocations,
+            "truncated mapped allocation is rejected before metadata reads");
+  Info.TotalSize -= 65536;
+  for (UINT Fault = 0; Fault < 13; ++Fault) {
+    auto Layout = Original;
+    switch (Fault) {
+    case 0:
+      ++Layout.Magic;
+      break;
+    case 1:
+      ++Layout.Version;
+      break;
+    case 2:
+      --Layout.Size;
+      break;
+    case 3:
+      --Layout.PayloadSize;
+      break;
+    case 4:
+      Layout.DataSize = Info.TotalSize;
+      break;
+    case 5:
+      ++Layout.Width;
+      break;
+    case 6:
+      Layout.LayoutCount = 17;
+      break;
+    case 7:
+      Layout.Mips[0].Offset = UINT64_MAX;
+      break;
+    case 8:
+      Layout.Mips[1].RowPitch = UINT64_MAX;
+      break;
+    case 9:
+      Layout.Mips[0].SlicePitch = 0;
+      break;
+    case 10:
+      Layout.Mips[1].Offset = 0;
+      break;
+    case 11:
+      Layout.Flags |= D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+      break;
+    case 12:
+      ++Layout.Mips[0].SampleStride;
+      break;
+    }
+    std::memcpy(static_cast<unsigned char *>(Errors.Memory) +
+                    Producer.Errors.ExpectedSize,
+                &Layout, sizeof(Layout));
+    Valid &=
+        check(Open() == E_INVALIDARG && Errors.Locks == Errors.Unlocks &&
+                  !Errors.Deallocations && !F.State.LiveResources &&
+                  !F.State.LiveHeaps,
+              "malformed layout releases mapping without taking ownership");
+  }
+  std::memcpy(Errors.Memory, Bytes.data(), Bytes.size());
+  if (!check(Open() == S_OK, "import explicit mip and layer geometry")) {
+    VirtualFree(Errors.Memory, 0, MEM_RELEASE);
+    return false;
+  }
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    UINT Layers = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : 2;
+    for (UINT Layer = 0; Layer < Layers; ++Layer)
+      for (UINT Mip = 0; Mip < 2; ++Mip) {
+        D3D12DDI_SUBRESOURCE_INFO Layout{};
+        const auto &Expected = Original.Mips[Mip];
+        Valid &= check(
+            Access.subresource(F.Resource, Layer * 2 + Mip, Layout) == S_OK &&
+                Layout.Offset ==
+                    Expected.Offset + Layer * Expected.SlicePitch &&
+                Layout.RowStride == Expected.RowPitch &&
+                Layout.DepthStride == Expected.SlicePitch,
+            "import uses explicit mip, row and layer strides");
+      }
+    void *Data = nullptr;
+    Valid &= check(
+        Access.resourceRange(F.Resource, 0, Original.DataSize, Data) == S_OK &&
+            Data == Errors.Memory &&
+            std::memcmp(Data, Bytes.data(), Original.DataSize) == 0 &&
+            Access.resourceRange(F.Resource, Original.PayloadSize, 1, Data) ==
+                E_INVALIDARG,
+        "import preserves payload and hides private metadata from resource "
+        "access");
+  }
+  F.destroy();
+  return Valid && Producer.Errors.ValidCallbacks && Errors.ValidCallbacks &&
+         Errors.Locks == Errors.Unlocks && Errors.Deallocations == 1;
+}
+
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"placement") &&
          runHeapScenario(L"shared-buffer-import") &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE2D) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
          removedResourceOperations();

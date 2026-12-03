@@ -263,6 +263,7 @@ struct HeapState {
   SIZE_T MapCount = 0;
   SIZE_T ResourceCount = 0;
   WarpCpuPageableRegistration Registration{};
+  SIZE_T AllocationByteSize = 0;
 };
 
 /// Pin registered handles through validation and use.
@@ -910,6 +911,27 @@ HRESULT lockAllocation(HeapState *State) {
   return State->Memory ? S_OK : E_UNEXPECTED;
 }
 
+bool needsSharedTextureLayout(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  return Desc.ResourceType == D3D12DDI_RT_TEXTURE3D || Desc.MipLevels > 1 ||
+         Desc.DepthOrArraySize > 1;
+}
+
+HRESULT validateHeapMapping(const HeapState &State) {
+  MEMORY_BASIC_INFORMATION Mapping{};
+  if (!VirtualQuery(State.Memory, &Mapping, sizeof(Mapping))) {
+    DWORD Error = GetLastError();
+    return Error ? HRESULT_FROM_WIN32(Error) : E_UNEXPECTED;
+  }
+  SIZE_T Offset = reinterpret_cast<UINT_PTR>(State.Memory) -
+                  reinterpret_cast<UINT_PTR>(Mapping.BaseAddress);
+  if (Mapping.State != MEM_COMMIT ||
+      (Mapping.Protect & (0xff | PAGE_GUARD)) != PAGE_READWRITE ||
+      Offset > Mapping.RegionSize ||
+      State.AllocationByteSize > Mapping.RegionSize - Offset)
+    return E_INVALIDARG;
+  return S_OK;
+}
+
 HRESULT allocateHeap(HeapState *State,
                      const D3D12DDIARG_CREATERESOURCE_0003 *Resource,
                      const ResourceGeometry &Geometry) {
@@ -950,6 +972,12 @@ HRESULT allocateHeap(HeapState *State,
         ((Resource->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)
              ? D3D11_DDI_BIND_UNORDERED_ACCESS
              : 0);
+  const bool LayoutStorage = Resource && needsSharedTextureLayout(*Resource);
+  if (LayoutStorage) {
+    if (PrivateInfo.TotalSize > UINT32_MAX - BufferAlignment)
+      return E_OUTOFMEMORY;
+    PrivateInfo.TotalSize += BufferAlignment;
+  }
   // This DDI does not expose the application's sharing choice.
   PrivateInfo.Flags = WarpAllocationFlagInAperture | WarpAllocationFlagShared;
   if (!Resource)
@@ -973,9 +1001,48 @@ HRESULT allocateHeap(HeapState *State,
   if (Result != S_OK)
     return FAILED(Result) ? Result : E_UNEXPECTED;
   State->Allocation = Info.hAllocation;
+  State->AllocationByteSize = PrivateInfo.TotalSize;
   Result = lockAllocation(State);
-  if (SUCCEEDED(Result))
+  if (SUCCEEDED(Result)) {
+    if (LayoutStorage) {
+      Result = validateHeapMapping(*State);
+      if (FAILED(Result))
+        return Result;
+    }
     std::memset(State->Memory, 0, State->ByteSize);
+    if (LayoutStorage) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+      if (Geometry.Mips.size() > WarpSharedTextureLayout::MaxMips)
+        return E_NOTIMPL;
+      WarpSharedTextureLayout Layout{};
+      Layout.Magic = WarpSharedTextureLayout::Signature;
+      Layout.Version = WarpSharedTextureLayout::CurrentVersion;
+      Layout.Size = sizeof(Layout);
+      Layout.PayloadSize = State->ByteSize;
+      Layout.DataSize = Geometry.ByteSize;
+      Layout.ResourceType = Resource->ResourceType;
+      Layout.Width = static_cast<UINT32>(Resource->Width);
+      Layout.Height = Resource->Height;
+      Layout.DepthOrArraySize = Resource->DepthOrArraySize;
+      Layout.MipLevels = Resource->MipLevels;
+      Layout.Format = Resource->Format;
+      Layout.Flags = Resource->Flags;
+      Layout.Layout = Resource->Layout;
+      Layout.LayoutCount = static_cast<UINT32>(Geometry.Mips.size());
+      for (UINT I = 0; I < Layout.LayoutCount; ++I) {
+        const auto &Mip = Geometry.Mips[I];
+        Layout.Mips[I] = {Mip.Offset, Mip.RowPitch, Mip.SlicePitch,
+                          Mip.SampleStride};
+      }
+      auto *Storage =
+          static_cast<unsigned char *>(State->Memory) + State->ByteSize;
+      std::memset(Storage, 0, BufferAlignment);
+      std::memcpy(Storage, &Layout, sizeof(Layout));
+#else
+      return E_NOTIMPL;
+#endif
+    }
+  }
   return Result;
 }
 
@@ -1114,7 +1181,9 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
   if (Info.Flags != RequiredFlags || !Info.TotalSize ||
-      Info.TotalSize % BufferAlignment || Info.Usage ||
+      Info.TotalSize % BufferAlignment || Info.Usage || Info.Depth > 2048 ||
+      Info.ArraySize > 2048 ||
+      Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
       Info.SampleDesc.Count != 1 || Info.SampleDesc.Quality ||
       (Info.BindFlags & ~AllowedBindings))
     return E_INVALIDARG;
@@ -1122,7 +1191,9 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       static_cast<D3D12DDI_RESOURCE_TYPE>(Info.ResourceDimension);
   Desc.Width = Info.Width;
   Desc.Height = Info.Height;
-  Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.DepthOrArraySize = static_cast<UINT16>(
+      Desc.ResourceType == D3D12DDI_RT_TEXTURE3D ? Info.Depth : Info.ArraySize);
+  Desc.MipLevels = static_cast<UINT16>(Info.MipLevels);
   Desc.Format = Info.Format;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
@@ -1134,7 +1205,8 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
            ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
            : 0));
-  if (Info.Depth != 1 || Info.ArraySize != 1 || Info.MipLevels != 1)
+  if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||
+      (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1))
     return E_INVALIDARG;
   if (Desc.ResourceType == D3D12DDI_RT_BUFFER) {
     if (Info.Width > Info.Pitch || Info.Pitch > Info.TotalSize)
@@ -1142,7 +1214,8 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   } else {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     if (Desc.ResourceType != D3D12DDI_RT_TEXTURE1D &&
-        Desc.ResourceType != D3D12DDI_RT_TEXTURE2D)
+        Desc.ResourceType != D3D12DDI_RT_TEXTURE2D &&
+        Desc.ResourceType != D3D12DDI_RT_TEXTURE3D)
       return E_INVALIDARG;
 #else
     return E_NOTIMPL;
@@ -1152,6 +1225,11 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   HRESULT Result = validateResource(&Desc, Size, &Geometry);
   if (FAILED(Result))
     return Result;
+  if (needsSharedTextureLayout(Desc))
+    return Info.TotalSize >= BufferAlignment &&
+                   Geometry.ByteSize <= Info.TotalSize - BufferAlignment
+               ? S_OK
+               : E_INVALIDARG;
   if (Desc.ResourceType != D3D12DDI_RT_BUFFER) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     if (Geometry.Mips.size() != 1)
@@ -1168,6 +1246,75 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
 #endif
   }
   return Geometry.ByteSize <= Info.TotalSize ? S_OK : E_INVALIDARG;
+}
+
+HRESULT readSharedTextureLayout(HeapState &State,
+                                const WarpKmdAllocationInfo &Info,
+                                D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                                ResourceGeometry &Geometry) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  WarpSharedTextureLayout Layout{};
+  std::memcpy(&Layout,
+              static_cast<unsigned char *>(State.Memory) +
+                  State.AllocationByteSize - BufferAlignment,
+              sizeof(Layout));
+  if (Layout.Magic != WarpSharedTextureLayout::Signature ||
+      Layout.Version != WarpSharedTextureLayout::CurrentVersion ||
+      Layout.Size != sizeof(Layout) || Layout.Reserved ||
+      Layout.PayloadSize != State.AllocationByteSize - BufferAlignment ||
+      Layout.PayloadSize % BufferAlignment ||
+      Layout.DataSize > Layout.PayloadSize ||
+      Layout.ResourceType != static_cast<UINT>(Desc.ResourceType) ||
+      Layout.Width != Desc.Width || Layout.Height != Desc.Height ||
+      Layout.DepthOrArraySize != Desc.DepthOrArraySize ||
+      Layout.MipLevels != Desc.MipLevels ||
+      Layout.Format != static_cast<UINT>(Desc.Format) ||
+      Layout.Mips[0].RowPitch != Info.Pitch ||
+      (Layout.Flags & ~D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS) !=
+          static_cast<UINT>(Desc.Flags) ||
+      Layout.LayoutCount > WarpSharedTextureLayout::MaxMips)
+    return E_INVALIDARG;
+  Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(Layout.Flags);
+  Desc.Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(Layout.Layout);
+  UINT64 Required = 0;
+  HRESULT Result = validateResource(&Desc, Required, &Geometry);
+  if (FAILED(Result))
+    return Result;
+  if (Required > Layout.PayloadSize ||
+      Layout.LayoutCount != Geometry.Mips.size())
+    return E_INVALIDARG;
+  bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
+  bool Planar = planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN;
+  UINT64 End = 0;
+  for (UINT I = 0; I < Layout.LayoutCount; ++I) {
+    const auto &Mip = Layout.Mips[I];
+    auto &Target = Geometry.Mips[I];
+    UINT Block = warpTextureBlockExtent(Desc.Format);
+    UINT Height = Planar ? Desc.Height >> I : std::max(1u, Desc.Height >> I);
+    UINT Rows = (Height + Block - 1) / Block;
+    UINT Slices = Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> I)
+                       : Desc.DepthOrArraySize;
+    UINT Element = warpTextureElementSize(
+        Planar ? planeStorageFormat(Desc.Format, I) : Desc.Format);
+    if (!Rows || !Element || Mip.Offset % Element ||
+        Mip.RowPitch < Target.RowPitch || Mip.RowPitch % Element ||
+        Mip.SampleStride != Target.SampleStride ||
+        Mip.RowPitch > Layout.DataSize / Rows ||
+        Mip.SlicePitch < Mip.RowPitch * Rows || Mip.SlicePitch % Element ||
+        Mip.Offset < End || Mip.Offset > Layout.DataSize ||
+        Slices > (Layout.DataSize - Mip.Offset) / Mip.SlicePitch)
+      return E_INVALIDARG;
+    End = Mip.Offset + Mip.SlicePitch * Slices;
+    Target = {Mip.Offset, Mip.RowPitch, Mip.SlicePitch, Mip.SampleStride};
+  }
+  if (End != Layout.DataSize)
+    return E_INVALIDARG;
+  Geometry.ByteSize = Layout.DataSize;
+  State.ByteSize = Layout.PayloadSize;
+  return S_OK;
+#else
+  return E_NOTIMPL;
+#endif
 }
 
 D3D12DDI_HEAP_AND_RESOURCE_SIZES APIENTRY
@@ -1209,22 +1356,12 @@ HRESULT APIENTRY openHeapAndResource(
       HeapState{Owner, RTResource.handle, Info.TotalSize,
                 D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE};
   State->Allocation = Args->pOpenAllocationInfo[0].hAllocation;
+  State->AllocationByteSize = Info.TotalSize;
   Result = lockAllocation(State);
-  if (SUCCEEDED(Result)) {
-    MEMORY_BASIC_INFORMATION Mapping{};
-    if (!VirtualQuery(State->Memory, &Mapping, sizeof(Mapping))) {
-      DWORD Error = GetLastError();
-      Result = Error ? HRESULT_FROM_WIN32(Error) : E_UNEXPECTED;
-    } else {
-      SIZE_T Offset = reinterpret_cast<UINT_PTR>(State->Memory) -
-                      reinterpret_cast<UINT_PTR>(Mapping.BaseAddress);
-      if (Mapping.State != MEM_COMMIT ||
-          (Mapping.Protect & (0xff | PAGE_GUARD)) != PAGE_READWRITE ||
-          Offset > Mapping.RegionSize ||
-          State->ByteSize > Mapping.RegionSize - Offset)
-        Result = E_INVALIDARG;
-    }
-  }
+  if (SUCCEEDED(Result))
+    Result = validateHeapMapping(*State);
+  if (SUCCEEDED(Result) && needsSharedTextureLayout(Desc))
+    Result = readSharedTextureLayout(*State, Info, Desc, Geometry);
   if (FAILED(Result)) {
     // The runtime still owns the open allocation until this DDI succeeds.
     HRESULT Cleanup = unlockAllocation(State);

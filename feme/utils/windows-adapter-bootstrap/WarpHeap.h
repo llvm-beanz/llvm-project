@@ -38,7 +38,8 @@ bool warpTextureCopyFormatsCompatible(DXGI_FORMAT Source,
 
 /// Populate committed and placed resource entries, not a complete device table.
 /// These callbacks use the existing WARP KMD allocation ABI. Shared buffers and
-/// single-mip nonarray 1D/2D textures retain the runtime-opened allocation.
+/// textures retain the runtime-opened allocation. FeMe mip/array/volume layouts
+/// use versioned metadata in explicitly allocated, non-application storage.
 /// Protected heaps and complete texture-format coverage remain unsupported.
 void populateWarpHeapDDIs(D3D12DDI_DEVICE_FUNCS_CORE_0072 &Table);
 

@@ -1861,8 +1861,23 @@ pitch, total size and mip/array counts; no KMD change is required.
 Shared imports reuse the original runtime-opened KMD allocation. Single-mip
 nonarray 1D/2D imports validate the complete layout from the actual row pitch,
 including alignment, overflow and logical/allocation bounds, without clearing
-the original bytes. This does not establish array, mip-chain or volume strides;
-those imports still need a verified layout contract or clean public refusal.
+the original bytes. FeMe-created mip chains, arrays and volumes additionally
+reserve 64 KiB after the application-visible heap in the same original KMD
+allocation. A versioned, pointer-free header records the resource description,
+logical heap/data sizes and explicit mip offsets, row pitches and slice pitches.
+This is explicitly allocated UMD-owned storage, not inferred allocation padding
+or a new WARP KMD private-data format. The existing allocation TotalSize includes
+it; public heap/resource bounds do not.
+
+Import validates the whole mapping before reading a local metadata snapshot,
+then checks version, description/bind permissions, layout count, minimum pitches,
+sample stride, nonoverlap and overflow-safe complete byte extents before
+publishing any live resource. Failed imports unlock without taking ownership of
+the runtime's allocation. The driver cannot identify the application's sharing
+choice at creation, so every committed mip/array/volume texture currently pays
+the additional 64 KiB. Unknown foreign layouts still require a verified contract
+or clean public refusal; recognizing FeMe metadata is not a sharing-policy
+exception or a claim of cross-UMD compatibility.
 D3D subresource indices map to `(mip = index % mipCount, layer = index /
 mipCount)` against mip-major storage. The stock runtime's SELECT_SUBRESOURCE
 copy layout carries an index in the placement offset; recording resolves it

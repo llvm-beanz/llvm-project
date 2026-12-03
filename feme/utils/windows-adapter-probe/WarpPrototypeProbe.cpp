@@ -644,8 +644,8 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
 }
 
 HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
-                              bool OneD) {
-  constexpr UINT Bytes = 4096;
+                              bool OneD, const wchar_t *Shape = nullptr) {
+  constexpr UINT Bytes = 16384;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
@@ -657,6 +657,20 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.Format = Format;
   Desc.SampleDesc.Count = 1;
+  if (Shape) {
+    if (std::wcscmp(Shape, L"mips") == 0)
+      Desc.MipLevels = 2;
+    else if (std::wcscmp(Shape, L"volume") == 0) {
+      Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+      Desc.DepthOrArraySize = 4;
+    } else {
+      Desc.DepthOrArraySize = 2;
+    }
+  }
+  const UINT Subresources =
+      Desc.MipLevels * (Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                            ? 1
+                            : Desc.DepthOrArraySize);
   ComPtr<ID3D12Resource> Texture, Imported, Upload, Readback;
   HRESULT Result =
       report("Create shared texture",
@@ -682,20 +696,28 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
         nullptr, IID_PPV_ARGS(&Readback));
   if (FAILED(Result))
     return report("Create shared-texture staging resources", Result);
-  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprint{};
-  UINT Rows = 0;
-  UINT64 RowBytes = 0, Total = 0;
-  Device->GetCopyableFootprints(&Desc, 0, 1, 512, &Footprint, &Rows, &RowBytes,
-                                &Total);
-  if (!Rows || !RowBytes || Footprint.Offset != 512 ||
-      Footprint.Footprint.RowPitch != 256 || Total > Bytes)
-    return report("Unexpected shared-texture footprint", E_FAIL);
+  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> Footprints(Subresources);
+  std::vector<UINT> Rows(Subresources);
+  std::vector<UINT64> RowBytes(Subresources);
+  UINT64 Total = 0;
+  Device->GetCopyableFootprints(&Desc, 0, Subresources, 512, Footprints.data(),
+                                Rows.data(), RowBytes.data(), &Total);
+  if (Total > Bytes)
+    return report("Oversized shared-texture footprints", E_FAIL);
   std::array<unsigned char, Bytes> Expected;
   Expected.fill(0xad);
-  for (UINT Y = 0; Y < Rows; ++Y)
-    for (UINT64 X = 0; X < RowBytes; ++X)
-      Expected[Footprint.Offset + Y * Footprint.Footprint.RowPitch + X] =
-          static_cast<unsigned char>(17 * Y + 13 * X + 3);
+  for (UINT I = 0; I < Subresources; ++I) {
+    const auto &Footprint = Footprints[I];
+    if (!Rows[I] || !RowBytes[I] || Footprint.Footprint.RowPitch != 256 ||
+        Footprint.Offset + UINT64(Footprint.Footprint.Depth) * Rows[I] * 256 >
+            Bytes)
+      return report("Unexpected shared-texture footprint", E_FAIL);
+    for (UINT Z = 0; Z < Footprint.Footprint.Depth; ++Z)
+      for (UINT Y = 0; Y < Rows[I]; ++Y)
+        for (UINT64 X = 0; X < RowBytes[I]; ++X)
+          Expected[Footprint.Offset + (Z * Rows[I] + Y) * 256 + X] =
+              static_cast<unsigned char>(71 * I + 43 * Z + 17 * Y + 13 * X + 3);
+  }
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
   void *Data = nullptr;
   Result = Upload->Map(0, &None, &Data);
@@ -727,10 +749,13 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
   Source.pResource = Upload.Get();
   Source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-  Source.PlacedFootprint = Footprint;
   Destination.pResource = Texture.Get();
   Destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-  List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  for (UINT I = 0; I < Subresources; ++I) {
+    Source.PlacedFootprint = Footprints[I];
+    Destination.SubresourceIndex = I;
+    List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  }
   auto Submit = [&](UINT64 Value) {
     HRESULT Status = List->Close();
     if (FAILED(Status))
@@ -776,8 +801,11 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   Destination = {};
   Destination.pResource = Readback.Get();
   Destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-  Destination.PlacedFootprint = Footprint;
-  List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  for (UINT I = 0; I < Subresources; ++I) {
+    Source.SubresourceIndex = I;
+    Destination.PlacedFootprint = Footprints[I];
+    List->CopyTextureRegion(&Destination, 0, 0, 0, &Source, nullptr);
+  }
   Result = List->Close();
   if (FAILED(Result))
     return report("Close imported texture readback", Result);
@@ -807,71 +835,10 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                 Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, bool Reference,
+HRESULT exerciseSharedTextureLayout(ID3D12Device *Device,
                                     const wchar_t *Shape) {
-  D3D12_HEAP_PROPERTIES Heap{};
-  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-  D3D12_RESOURCE_DESC Desc{};
-  Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-  Desc.Width = 7;
-  Desc.Height = 5;
-  Desc.DepthOrArraySize = Desc.MipLevels = 1;
-  Desc.Format = DXGI_FORMAT_R32_UINT;
-  Desc.SampleDesc.Count = 1;
-  if (std::wcscmp(Shape, L"mips") == 0)
-    Desc.MipLevels = 2;
-  else if (std::wcscmp(Shape, L"array") == 0)
-    Desc.DepthOrArraySize = 2;
-  else if (std::wcscmp(Shape, L"volume") == 0) {
-    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-    Desc.DepthOrArraySize = 4;
-  } else {
-    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
-    Desc.Height = 1;
-    Desc.DepthOrArraySize = 2;
-  }
-  ComPtr<ID3D12Resource> Texture, Imported;
-  HRESULT Result =
-      report("Create layout admission texture",
-             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
-                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
-                                             nullptr, IID_PPV_ARGS(&Texture)));
-  if (FAILED(Result)) {
-    report("Layout creation removal status", Device->GetDeviceRemovedReason());
-    return Result;
-  }
-  HANDLE Shared = nullptr;
-  Result = report("Export layout admission texture",
-                  Device->CreateSharedHandle(Texture.Get(), nullptr,
-                                             GENERIC_ALL, nullptr, &Shared));
-  if (FAILED(Result))
-    return Result;
-  if (!Shared)
-    return report("Missing layout admission handle", E_FAIL);
-  Result = report("Import layout admission texture",
-                  Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
-  if (!CloseHandle(Shared))
-    return report("Close layout admission handle",
-                  HRESULT_FROM_WIN32(GetLastError()));
-  HRESULT Removed = report("Layout admission removal status",
-                           Device->GetDeviceRemovedReason());
-  if (Result != (Reference ? S_OK : DXGI_ERROR_DEVICE_REMOVED) ||
-      static_cast<bool>(Imported) != Reference ||
-      Removed != (Reference ? S_OK : DXGI_ERROR_DRIVER_INTERNAL_ERROR))
-    return report("Unexpected shared-layout diagnostic result", E_FAIL);
-  if (Reference) {
-    const auto Actual = Imported->GetDesc();
-    if (Actual.Dimension != Desc.Dimension || Actual.Width != Desc.Width ||
-        Actual.Height != Desc.Height ||
-        Actual.DepthOrArraySize != Desc.DepthOrArraySize ||
-        Actual.MipLevels != Desc.MipLevels || Actual.Format != Desc.Format)
-      return report("Shared-layout diagnostic changed the resource shape",
-                    E_FAIL);
-  }
-  return report(Reference
-                    ? "Stock shared layout admitted without data execution"
-                    : "Owned shared layout removes device, not clean refusal",
-                S_OK);
+  return exerciseSharedTexture(Device, DXGI_FORMAT_R32_UINT,
+                               std::wcscmp(Shape, L"1d-array") == 0, Shape);
 }
 
 HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
@@ -11088,9 +11055,8 @@ int wmain(int Argc, wchar_t **Argv) {
       SharedTexture && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool SharedTextureLayout =
       Argc == 3 &&
-      (std::wcscmp(Argv[1], L"--shared-texture-layout-diagnostic") == 0 ||
-       std::wcscmp(Argv[1], L"--reference-shared-texture-layout-diagnostic") ==
-           0) &&
+      (std::wcscmp(Argv[1], L"--shared-texture-layout") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-texture-layout") == 0) &&
       (std::wcscmp(Argv[2], L"mips") == 0 ||
        std::wcscmp(Argv[2], L"array") == 0 ||
        std::wcscmp(Argv[2], L"volume") == 0 ||
@@ -11238,7 +11204,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-]shared-texture {uint,rgba8,bc1} [1d]|"
-        "--[reference-]shared-texture-layout-diagnostic "
+        "--[reference-]shared-texture-layout "
         "{mips,array,volume,1d-array}|"
         "--[reference-]placed-buffers|"
         "--[reference-]cross-queue-placed-buffers [compute]|"
@@ -11486,7 +11452,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                             : DXGI_FORMAT_R8G8B8A8_UNORM,
         Argc == 4);
   if (SUCCEEDED(Result) && SharedTextureLayout)
-    Result = exerciseSharedTextureLayout(Device.Get(), Reference, Argv[2]);
+    Result = exerciseSharedTextureLayout(Device.Get(), Argv[2]);
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
   if (SUCCEEDED(Result) && ComputeRootValidation)
@@ -11779,7 +11745,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : BufferCommands                 ? 4
                            : OwnedSharedBufferImport        ? 6
                            : Planar              ? (PlacedPlanar ? 5 : 6)
-                           : SharedTextureLayout ? 2
+                           : SharedTextureLayout ? 5
                            : SharedBuffer || SharedTexture ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
@@ -11806,7 +11772,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : BufferCommands                 ? 5u
                          : OwnedSharedBufferImport        ? 7u
                          : Planar              ? (PlacedPlanar ? 6u : 7u)
-                         : SharedTextureLayout ? 3u
+                         : SharedTextureLayout ? 6u
                          : SharedBuffer || SharedTexture ? 6u
                          : PlacedResidency               ? 7u
                          : ExplicitRemoval               ? 3 + RemovalQueueCount
@@ -11821,7 +11787,7 @@ int wmain(int Argc, wchar_t **Argv) {
         TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
-        SharedTexture || Fences) {
+        SharedTexture || SharedTextureLayout || Fences) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -11900,7 +11866,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ||
                        ExplicitRemoval || SharedBuffer || SharedTexture ||
-                       Fences
+                       SharedTextureLayout || Fences
                    ? 0u
                : Planar                      ? 2u
                : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
@@ -11929,6 +11895,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : Planar                  ? (PlacedPlanar ? 21u : 8u)
                : CrossQueuePlacedBuffers ? 4u
                : SharedTexture           ? 3u
+               : SharedTextureLayout
+                   ? (std::wcscmp(Argv[2], L"volume") == 0 ? 3u : 6u)
                : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
                                                                        : 0u);
     }

@@ -61,6 +61,35 @@ constexpr UINT32 WarpAllocationFlagWriteCombine = 1u << 11;
 constexpr UINT32 WarpAllocationFlagShared = 1u << 19;
 constexpr UINT32 WarpAllocationFlagCpuVisible = 1u << 21;
 
+/// FeMe-owned storage, outside the public heap, not WARP KMD private data.
+struct WarpSharedTextureLayout {
+  static constexpr UINT64 Signature = 0x46454d454c41594f;
+  static constexpr UINT32 CurrentVersion = 1;
+  static constexpr UINT32 MaxMips = 16;
+  UINT64 Magic;
+  UINT32 Version;
+  UINT32 Size;
+  UINT64 PayloadSize;
+  UINT64 DataSize;
+  UINT32 ResourceType;
+  UINT32 Width;
+  UINT32 Height;
+  UINT32 DepthOrArraySize;
+  UINT32 MipLevels;
+  UINT32 Format;
+  UINT32 Flags;
+  UINT32 Layout;
+  UINT32 LayoutCount;
+  UINT32 Reserved;
+  struct Mip {
+    UINT64 Offset;
+    UINT64 RowPitch;
+    UINT64 SlicePitch;
+    UINT64 SampleStride;
+  } Mips[MaxMips];
+};
+static_assert(sizeof(WarpSharedTextureLayout) == 584);
+
 } // namespace probe
 } // namespace feme
 
