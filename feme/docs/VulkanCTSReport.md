@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **210 cases pass**:
-138 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **211 cases pass**:
+139 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -158,6 +158,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Discard-only fragment self-loop retirement | 1 |
 | Edge-implied repeated loop-exit conditions | 1 |
 | Shared pure loop-body arms with deferred discard flags | 1 |
+| Small proven upper-bound loops with conditional early exits | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -584,12 +585,12 @@ compiler repair above is also needed for the newly passing experimental cases.
 The auxiliary commits are `d6e476a7d` (image inputs), `1d3191d31` (mesh layout)
 and `475a9e91e` (postmortem sources).
 
-**Remaining original problem cases: 17 Fail, four runner timeouts and the
+**Remaining original problem cases: 16 Fail, four runner timeouts and the
 separately bounded intentional device-loss timeout.**
 
 | Remaining family | Count | Blocker |
 | --- | ---: | --- |
-| GraphicsFuzz | 13 | Unsupported divergent/nested loop, reconvergence and discard shapes |
+| GraphicsFuzz | 12 | Unsupported divergent/nested loop, reconvergence and discard shapes |
 | Tessellation shader input/output barrier | 1 | Tessellation-control barrier restriction |
 | Mandatory features and conformance version | 2 | Actual feature gaps and intentionally unclaimed Khronos conformance |
 | Experimental shader timeout | 1 Fail, 4 TimedOut | Finite nested-barrier loops now compile, but larger workloads exceed fence/runner deadlines; a real watchdog/device-loss policy is still needed |
@@ -598,7 +599,7 @@ separately bounded intentional device-loss timeout.**
 No capability or conformance advertisements were changed to suppress failures.
 The device-loss case timed out in both its initial and recovery attempts; it
 was not repeatedly relaunched. The latest 227-case follow-up reports
-210 Pass, 17 Fail, zero InternalError and zero Unrun. It excludes exactly four
+211 Pass, 16 Fail, zero InternalError and zero Unrun. It excludes exactly four
 known large-compute runner timeouts from the preceding 231-case baseline
 (187 Pass, 40 Fail, four TimedOut); these were not rerun or claimed repaired.
 An earlier rebased baseline was 139 Pass and 92 Fail; all 48 new passes were
@@ -652,11 +653,13 @@ Folding edge-implied repeated loop conditions adds one without regressing
 any of those 208 passing cases.
 Normalizing shared pure loop-body arms adds one without regressing any of
 those 209 passing cases.
+Unrolling small proven upper-bound loops adds one without regressing any of
+those 210 passing cases.
 
 Validation used cached, assertions-enabled, PCH-free builds and explicitly
 confirmed the FeMe CPU Vulkan ICD. Final
 `cmake --build build-rel --target check-feme --parallel 6`
-passes 4,515 checks with 29 unsupported. The earlier isolated upstream MLIR
+passes 4,518 checks with 29 unsupported. The earlier isolated upstream MLIR
 regression passes. Earlier broader CTS checks pass all 160 supported mesh
 in/out cases
 (400 NotSupported), 192 tessellation invariance cases, 44 primitive-discard
@@ -1410,6 +1413,95 @@ QPA headers: 244 original, 783 broader, 72 loop and 19 focused. Each
 selection confirmed FeMe in its launch environment, and none overlapped
 our builds or full suites. The five known timeout exclusions are unchanged;
 this is not a full CTS rerun or completion of the broader CFG milestones.
+
+The upper-bound follow-up repairs
+`graphicsfuzz.fragcoord-control-flow`. Its pre-normalization dump
+initially looked like another complex
+masked-CFG problem. Its earlier, pre-canonicalization IR instead exposes
+two ordinary induction loops whose exact counts depend on early exits,
+but whose maximum trip counts ScalarEvolution proves are two. The existing
+graphics unroller considered only exact counts, leaving those loops for
+structurization to obscure behind flow PHIs and poison-valued captures.
+
+Extend that existing vertex/fragment-only unroller, rather than adding an
+optimization pipeline or relaxing CFG ownership checks. Exact counts up
+to 64 retain their existing `llvm.loop.unroll.full` treatment. When the
+exact count is unknown but the proven constant maximum is at most eight,
+use `llvm.loop.unroll.enable`, which lets the existing full unroller
+preserve early exits while removing the bounded backedge. Larger/unknown
+bounds and other shader stages are not newly forced. Add these requests
+only when every loop in the entry has a proven bound and the product of
+bounds along each nesting path is at most eight. Exact counts participate
+in that growth check without changing their prior unrolling policy.
+Partially unrolling an entry can expose new shared regions around surviving
+loops, beyond the current mask-lowering support; individually small nested
+bounds can also multiply code growth.
+
+The regression fails with the original exact-count-only implementation.
+For vertex and fragment entries, it checks zero-trip execution, small
+bounds and the eight-trip boundary, then specializes every possible first
+exit and normal completion to verify all 30 prefix-sum outcomes.
+Larger upper bounds, compute entries, bounded children of runtime-bounded
+parents and nests exceeding the growth budget retain their loops.
+Nested products at the eight-trip boundary still unroll. The existing
+matrix-column-stride/DataLayout regression also passes.
+`upper-bound-fail-before.log` retains the reduced failure and
+`upper-bound-growth-unit.log` the four passing focused tests.
+Fresh actual IR and results are in `upper-bound-{baseline,precanon-baseline,probe}/`;
+`upper-bound-scoped-probe/` confirms the repaired draw and the three
+previously passing regression controls. No missing capability is advertised
+to hide an unsupported test.
+
+The initial broader policy also made
+`cov-global-loop-counter-for-loop-function-call-inside-never-called` and
+`loop-call-discard` pass, but exact original-case comparison caught real
+compiler regressions in `array-idx-multiplied-by-for-loop-idx`,
+`cov-loop-fragcoord-identical-condition` and
+`cov-nested-loops-identical-iterators-compare-same-array-elements`.
+The 4,517-check full suite alone did not catch them.
+`upper-bound-original-final/report.txt` and
+`upper-bound-comparison-verification.log` retain that rejected comparison.
+The entry-wide scope restores all three previous passes; the two other
+apparent gains remain unsupported and are not claimed as repairs.
+The runtime-bounded-parent regression fails without this scope, as
+retained in `upper-bound-scope-fail-before.log`.
+
+The first entry-wide policy still allowed excessive nested growth.
+`upper-bound-scoped-broader-final/report.txt` caught a previously passing
+`cov-dfdx-dfdy-after-nested-loops` exceeding both 60-second attempts:
+individually small bounds amplify across its 39 nested loops. The final
+policy divides a remaining budget along each nested path, avoiding
+overflow and retaining the prior exact-count-only policy when it is
+exceeded. The reduced excessive-growth regression fails before this
+correction (`upper-bound-nesting-fail-before.log`).
+`upper-bound-growth-probe/report.txt` confirms both the restored derivative
+control and the original fragcoord repair. Excluding all nesting was also
+tested and rejected because it loses the fragcoord repair.
+
+The final cached, assertions-enabled, PCH-free `check-feme` passes
+**4,518 checks / 29 Unsupported** in
+`upper-bound-growth-check-feme-confirmation.log`. Intervening runs retained
+the pre-existing compute-reference snapshot failures at seeds 2454, 2377
+and 325, and in `repeat-dispatch.ll`. The two isolated controls and final
+full suite pass without further source or expectation changes
+(`upper-bound-growth-reference-controls.log`). These intermittent
+reference failures are not claimed repaired; their logs were preserved
+rather than skipped or weakened.
+
+The final original selection is **211 Pass / 16 Fail** out of 227; the
+broader selection is **754 Pass / 13 Fail / 2 NotSupported** out of 769,
+including all 757 GraphicsFuzz cases at 744 Pass / 13 Fail. Exact key-set
+and per-case comparisons against the shared-arm baseline find only
+`fragcoord-control-flow` changing Fail to Pass, with no regressions.
+All 72 loop controls and 23 focused controls pass, including the three
+CFG regression controls and deeply nested derivative control.
+Results are in `upper-bound-growth-{original,broader,loop-controls,focused}-final/report.txt`.
+`upper-bound-growth-comparison-verification.log` verifies 1,120 FeMe
+vendor/device QPA headers: 243 original, 782 broader, 72 loop and 23
+focused. Every selection confirmed FeMe in its launch environment and
+none overlapped our builds/full suites. The five known timeout exclusions
+are unchanged. This remains a partial repair, not another full CTS run
+or completion of the broader CFG milestones.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
