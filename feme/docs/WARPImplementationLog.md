@@ -730,6 +730,27 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v189 full regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled main build passes all
+4,472 `check-feme` cases (15 skipped, 10 unsupported) in 959.32 seconds with
+one worker and the 900-second per-test timeout. The complete compiler-backed
+public suite passes 6,667/6,667 processes in 1,755.29 seconds with two workers.
+The suites were sequential, and FeMe CPU Vulkan Device was verified in each
+launching shell. The public package's compiler DLL matched the main build.
+
+All 6,646 unique required inventory gates are registered and have exact
+full-run PASS records, including the 32 new buffer-atomic cases. All eight
+accepted-policy sampler diagnostics pass; shared-layout diagnostics remain
+empty. Logs are `build-rel\w2-v189-check-feme.log` and
+`build-rel\w2-v189-public-compiler.log`.
+
+These regressions do not close W2. Foreign multi-subresource/plane contracts
+or clean public refusal, stock planar import parity, the remaining admitted
+binding/descriptor/counter/resource/state/queue matrices and isolated-host
+residency-pressure/priority evidence remain unresolved. No additional policy
+exception or feature advertisement was introduced.
+
 #### Profile v189 public buffer atomic execution
 
 Thirty-two required gates reuse the native raw/12-byte structured and typed

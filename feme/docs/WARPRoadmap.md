@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v189 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v188 full regression evidence is 4,472 passing `check-feme` tests and
-6,635/6,635 compiler-backed public probes, including every one of the 6,614
+The v189 full regression evidence is 4,472 passing `check-feme` tests and
+6,667/6,667 compiler-backed public probes, including every one of the 6,646
 unique required inventory gates. Passing failure diagnostics do not close
 the remaining acceptance gates.
 Profile v189 adds 32 passing owned/reference buffer-atomic gates using the
