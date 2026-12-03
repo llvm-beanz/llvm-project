@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 193)
+  set(FEME_WARP_PROFILE_VERSION 194)
   set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
@@ -1358,6 +1358,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
                                array1d-srv array2d-srv array1d-uav array2d-uav
                                finite-array1d-uav finite-array2d-uav
                                finite-array1d-srv finite-array2d-srv
+                               cube-srv cube-array-srv
+                               finite-cube-srv finite-cube-array-srv
                                finite-typed finite-structured)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
@@ -1398,6 +1400,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DARRAY1D_SRV=1)
       elseif(view_kind STREQUAL "finite-array2d-srv")
         set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DARRAY2D_SRV=1)
+      elseif(view_kind STREQUAL "cube-srv")
+        set(view_defines -DCUBE_SRV=1)
+      elseif(view_kind STREQUAL "cube-array-srv")
+        set(view_defines -DCUBE_ARRAY_SRV=1)
+      elseif(view_kind STREQUAL "finite-cube-srv")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DCUBE_SRV=1)
+      elseif(view_kind STREQUAL "finite-cube-array-srv")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DCUBE_ARRAY_SRV=1)
       elseif(view_kind STREQUAL "finite-typed")
         set(view_defines -DFINITE_BUFFER_TABLES=1 -DTYPED_BUFFERS=1)
       elseif(view_kind STREQUAL "finite-structured")
@@ -1415,18 +1425,35 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         DEPENDS "${runtime_fixture}")
       add_dependencies(warp-compiler-harness
         warp-${view_kind}-runtime-promise-fixture)
+      if(view_kind MATCHES "^(finite-)?cube(-array)?-srv$")
+        set(reference_fixture
+          "${WARP_COMPILER_OUTPUT_DIR}/reference-${view_kind}-runtime-promises.dxil")
+        set(WARP_DXIL_RUNTIME_${view_kind}_REFERENCE_PROMISE_FIXTURE "${reference_fixture}")
+        add_custom_command(OUTPUT "${reference_fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main -DRUNTIME_ARRAYS=1
+            ${view_defines} -DBRANCH_CUBE_DIMENSIONS=1 -Fo "${reference_fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/RootSignaturePromises.hlsl"
+          DEPENDS RootSignaturePromises.hlsl
+          VERBATIM)
+        add_custom_target(warp-${view_kind}-reference-promise-fixture
+          DEPENDS "${reference_fixture}")
+        add_dependencies(warp-compiler-harness
+          warp-${view_kind}-reference-promise-fixture)
+      endif()
     endforeach()
     foreach(binding IN ITEMS root table table-alias finite-image finite-image1d
                              finite-image3d finite-address-sampling finite-comparison
                              finite-filtered-comparison
                              finite-array1d-uav finite-array2d-uav
                              finite-array1d-srv finite-array2d-srv
+                             finite-cube-srv finite-cube-array-srv
                              finite-typed finite-structured
                              unbounded unbounded-finite-table unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
                              unbounded-comparison unbounded-address-sampling
                              unbounded-filtered-comparison
                              unbounded-array1d-srv unbounded-array2d-srv
+                             unbounded-cube-srv unbounded-cube-array-srv
                              unbounded-array1d-uav unbounded-array2d-uav)
       set(policies legacy default volatile static-execute static)
       set(promise_fixture "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")
@@ -1456,9 +1483,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             set(gate_mode "${mode}")
           endif()
           set(gate "os-routed-warp-compiler-${gate_mode}${binding}-promises-${policy}")
+          set(gate_fixture "${promise_fixture}")
+          if(mode MATCHES "^reference" AND binding MATCHES "cube(-array)?-srv$")
+            string(REGEX REPLACE "^unbounded-" "" reference_kind "${binding}")
+            set(gate_fixture "${WARP_DXIL_RUNTIME_${reference_kind}_REFERENCE_PROMISE_FIXTURE}")
+          endif()
           feme_add_probe_test(NAME "${gate}"
             COMMAND warp-compiler-harness "--${mode}root-promises"
-              "${promise_fixture}" "${binding}" "${policy}")
+              "${gate_fixture}" "${binding}" "${policy}")
           string(APPEND FEME_WARP_ROOT_PROMISE_GATES "    \"${gate}\",\n")
         endforeach()
       endforeach()

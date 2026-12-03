@@ -40,6 +40,10 @@ ConstantBuffer<BiasData> biases[RESOURCE_COUNT] : register(b3, space7);
 Texture1DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
 #elif defined(ARRAY2D_SRV)
 Texture2DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
+#elif defined(CUBE_SRV)
+TextureCube<float> images[RESOURCE_COUNT] : register(t3, space8);
+#elif defined(CUBE_ARRAY_SRV)
+TextureCubeArray<float> images[RESOURCE_COUNT] : register(t3, space8);
 #else
 Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #endif
@@ -110,7 +114,54 @@ RWByteAddressBuffer output : register(u3);
   uint bufferValue = inputs[index].Load(element * 4);
   uint extraValue = extraInputs[index].Load(0);
 #endif
-#ifdef COMPARISON_SAMPLERS
+#if defined(CUBE_SRV) || defined(CUBE_ARRAY_SRV)
+  float3 direction = float3(0, 0, 1);
+  if (id.x < 2)
+    direction = float3(id.x == 0 ? 1 : -1, 0, 0);
+  else if (id.x < 4)
+    direction = float3(0, id.x == 2 ? 1 : -1, 0);
+  uint width, height, levels;
+  uint cubes = 0;
+#ifdef CUBE_ARRAY_SRV
+#define CUBE_DIMENSIONS(slot)                                                  \
+  images[slot].GetDimensions(0, width, height, cubes, levels)
+#else
+#define CUBE_DIMENSIONS(slot)                                                  \
+  images[slot].GetDimensions(0, width, height, levels)
+#endif
+#ifdef BRANCH_CUBE_DIMENSIONS
+  [branch] if (id.x == 0) { CUBE_DIMENSIONS(0); }
+  else if (id.x == 1) {
+    CUBE_DIMENSIONS(67);
+  }
+  else if (id.x == 2) {
+    CUBE_DIMENSIONS(134);
+  }
+  else if (id.x == 3) {
+    CUBE_DIMENSIONS(201);
+  }
+  else {
+    CUBE_DIMENSIONS(299);
+  }
+#else
+  CUBE_DIMENSIONS(index);
+#endif
+  output.Store((firstWord + 5 + id.x) * 4,
+               width | (height << 8) | (levels << 16) | (cubes << 24));
+#ifdef CUBE_ARRAY_SRV
+  uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex],
+                                                float4(direction, 0), 0) +
+                3 * (uint)images[index].SampleLevel(samplers[samplerIndex],
+                                                    float4(-direction, 0), 0) +
+                width + 3 * height + 7 * levels + 11 * cubes;
+#else
+  uint sample =
+      (uint)images[index].SampleLevel(samplers[samplerIndex], direction, 0) +
+      3 * (uint)images[index].SampleLevel(samplers[samplerIndex], -direction,
+                                          0) +
+      width + 3 * height + 7 * levels;
+#endif
+#elif defined(COMPARISON_SAMPLERS)
   uint sample =
 #ifdef FILTERED_COMPARISON
       (uint)(4 *

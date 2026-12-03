@@ -730,6 +730,37 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v194 cube descriptor promises
+
+Forty added original-DXIL controls extend finite/unbounded descriptor promises
+to TextureCube and TextureCubeArray SRVs. Non-uniform resource/sampler indices
+reach 299/2047; views select different physical mips and cube origins.
+Opposite-axis samples cover all six faces. Nonconstant 2x2 texels distinguish
+point from linear filtering, so independent resource/sampler heap rebinding is
+observable. Packed per-lane dimensions independently check view width, height,
+mip count and logical cube count. Nulls, full guards, fresh replay, legal
+static/static-while-set data lifetimes and held ownership reuse the existing
+fixture. Eight owned wrong-class/removal controls retain their original
+sentinel, held-sibling wakeup and skipped-copy contract.
+
+The initial 376-case sweep records 360 passes and sixteen stock-reference
+failures in 311.63 seconds (`build-rel\w2-v194-root-promises.log`).
+Isolated packed dimensions show stock divergent GetDimensions reusing the
+first active lane's extent: the diagnostic reports 65793 (1x1, one mip) where
+66050 (2x2, one mip) is expected. The original owned cube fixtures remain
+manual reference diagnostics; no original failure log was overwritten.
+`build-rel\w2-v194-reference-cube-dimensions.log` preserves that evidence.
+
+Positive stock fixtures explicitly branch-select constant resource slots for
+dimension queries only, retaining non-uniform resource/sampler sampling and
+the identical scalar oracles. This is not a runtime retry, a new policy
+exception or non-uniform dimension-query parity. After making sampler
+rebinding observable and adding packed dimension checks, all 376 promise
+controls pass in 314.27 seconds
+(`build-rel\w2-v194-root-promises-verified.log`). All 6,774 unique required
+profile gates are registered, including all forty new controls. Full
+regressions and remaining W2 acceptance are separate gates; W2 remains open.
+
 #### Profile v193 full regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled main build passes all

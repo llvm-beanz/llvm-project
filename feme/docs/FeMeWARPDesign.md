@@ -2888,9 +2888,33 @@ raw/structured-only root SRV/UAVs, static sampler reduction modes and required
 native heap flags. Invalid signatures return E_INVALIDARG with explicit
 diagnostics; native size queries report the runtime error, and failed pipeline
 creation does not modify private output storage. Root input mutations after
-creation cannot change the snapshot. Existing finite preparation limits and
-unsupported native heap execution remain unchanged. General/unbounded root
-execution and the complete visibility/volatility/validation matrix stay open.
+creation cannot change the snapshot. The complete visibility/volatility/
+validation matrix remains open; current finite/unbounded table execution
+additionally includes the cube controls below.
+
+Profile v194 extends the all-class root-promise fixture to finite/unbounded
+TextureCube and TextureCubeArray SRVs. Non-uniform indices reach resource slot
+299 and sampler slot 2047. Views select different physical mips and, for cube
+arrays, different cube origins. Opposite face-axis samples cover all six faces;
+nonconstant 2x2 texels distinguish point from linear filtering, making resource
+and sampler heap rebinding independently observable. Separate packed dimension
+outputs validate each lane's view width, height, mip count and logical cube
+count. Null views, full source/output guards, fresh replay and held execution
+reuse existing ownership rules. Static read-only data is initialized before
+recording, static-while-set data changes only between completed replays, and
+writable UAV data stays volatile. Sampled upload footprints remain disjoint
+from the companion writable image.
+
+Stock ARM64 WARP reuses the first active lane's cube mip dimensions in divergent
+GetDimensions queries. The original owned cube fixtures remain explicit manual
+reference diagnostics. Positive stock fixtures define BRANCH_CUBE_DIMENSIONS
+and branch-select constant resource slots for those queries only; sampling
+still uses non-uniform resource and sampler indices. All scalar sample and
+dimension oracles are unchanged. This is not a runtime retry, a new policy
+exception or stock non-uniform dimension-query parity. Unbounded owned
+wrong-class and held-sibling removal controls retain their existing contract.
+Cube seams, broader filter/address behavior and complete W2 acceptance remain
+open.
 
 Structured counter views additionally execute mixed 16-byte records containing
 uint, uint2 and float fields. Append/consume pipelines share selected structured

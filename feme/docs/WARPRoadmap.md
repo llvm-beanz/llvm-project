@@ -973,6 +973,19 @@ controls pass. Bounds does not assume opaque Append/Consume overflow storage;
 stock uses branches rather than non-uniform parity. Broader payload layouts
 and complete counter acceptance remain open.
 
+Profile v194 extends finite/unbounded descriptor promises to TextureCube and
+TextureCubeArray SRVs. Resource indices through 299 and sampler indices through
+2047 select different physical mips/cube origins. Exact opposite-face samples
+cover all six axes; nonconstant texels distinguish point from linear filters,
+so both heap rebindings are observable. Separate per-lane dimensions, nulls,
+full guards, fresh replay and held lifetime retain scalar oracles. Finite
+static/static-while-set read-only data remains separate from volatile UAV data.
+Stock divergent cube GetDimensions queries reuse the first active lane's
+extent; explicit diagnostics retain that failure. Positive stock fixtures
+branch-select only dimension queries, keeping non-uniform sampling and the
+same expected values. This is not stock dimension-query parity or complete
+W2(a) acceptance; seams and broader filter/address/root matrices remain open.
+
 | Step | Current boundary and remaining work |
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |
