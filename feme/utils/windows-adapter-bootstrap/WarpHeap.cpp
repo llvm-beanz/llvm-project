@@ -1205,6 +1205,12 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
            ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
            : 0));
+  // Stock allocations can permit UAV binding even for block-compressed data.
+  // Keep the imported resource's format restrictions, not that extra
+  // permission.
+  if (warpTextureBlockExtent(Desc.Format) > 1)
+    Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
+        Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
   if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||
       (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1))
     return E_INVALIDARG;

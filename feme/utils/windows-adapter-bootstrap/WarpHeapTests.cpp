@@ -2341,20 +2341,25 @@ bool testWarpHeapPendingShaderAccess(void *Pipeline) {
          !F.State.LiveHeaps;
 }
 
-bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
+bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension,
+                         bool Compressed = false) {
   Fixture F;
   auto &Errors = F.Errors;
   F.RuntimeResource.handle = &Errors;
   Errors.Resource = F.RuntimeResource.handle;
   feme::probe::WarpKmdAllocationInfo Info{};
   Info.ResourceDimension = Dimension;
-  Info.Width = 7;
-  Info.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : 5;
+  Info.Width = Compressed ? 8 : 7;
+  Info.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1
+                : Compressed                            ? 8
+                                                        : 5;
   Info.Depth = Info.ArraySize = Info.MipLevels = Info.SampleDesc.Count = 1;
-  Info.Format = DXGI_FORMAT_R32_UINT;
-  Info.Pitch = 512;
+  Info.Format = Compressed ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_R32_UINT;
+  Info.Pitch = Compressed ? 16 : 512;
   Info.TotalSize = Errors.ExpectedSize;
   Info.BindFlags = D3D10_DDI_BIND_SHADER_RESOURCE;
+  if (Compressed)
+    Info.BindFlags |= D3D11_DDI_BIND_UNORDERED_ACCESS;
   Info.Flags = feme::probe::WarpAllocationFlagInAperture |
                feme::probe::WarpAllocationFlagShared;
   D3DDDI_OPENALLOCATIONINFO Allocation{};
@@ -2371,7 +2376,8 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
     return Result;
   };
   bool Valid = true;
-  for (UINT Pitch : {27u, 29u, std::numeric_limits<UINT>::max() - 3}) {
+  for (UINT Pitch : {Compressed ? 7u : 27u, Compressed ? 17u : 29u,
+                     std::numeric_limits<UINT>::max() - 3}) {
     Info.Pitch = Pitch;
     auto Sizes =
         F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
@@ -2379,7 +2385,13 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
                        !Errors.Locks && !Errors.Deallocations,
                    "invalid imported texture pitches never acquire storage");
   }
-  Info.Pitch = 512;
+  Info.Pitch = Compressed ? 16 : 512;
+  if (Compressed) {
+    Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                   "compressed imports cannot acquire unordered-access state");
+    Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
+  }
   Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
                                MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
   if (!check(Errors.Memory, "provide original shared texture storage"))
@@ -2396,7 +2408,9 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
     Valid &=
         check(Access.subresource(F.Resource, 0, Layout) == S_OK &&
                   !Layout.Offset && Layout.RowStride == Info.Pitch &&
-                  Layout.DepthStride == UINT64(Info.Pitch) * Info.Height &&
+                  Layout.DepthStride ==
+                      UINT64(Info.Pitch) *
+                          (Compressed ? Info.Height / 4 : Info.Height) &&
                   Access.resourceRange(F.Resource, 0, Layout.DepthStride,
                                        Data) == S_OK &&
                   Data == Errors.Memory &&
@@ -2406,6 +2420,16 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension) {
                                        Data) == E_INVALIDARG &&
                   Access.range(F.Resource, 0, 4, Data) == E_INVALIDARG,
               "import preserves original pitch, data and texture-only bounds");
+    if (Compressed) {
+      D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+      Transition.hResource = F.Resource;
+      Transition.Subresource = 0;
+      Transition.StateBefore = D3D12DDI_RESOURCE_STATE_COMMON;
+      Transition.StateAfter = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+      Valid &= check(
+          Access.validateTransition(Transition) == E_INVALIDARG,
+          "compressed allocation permissions do not enable UAV transitions");
+    }
   }
   F.destroy();
   return Valid &&
@@ -2571,6 +2595,7 @@ bool testWarpHeapRangeBounds() {
          runHeapScenario(L"shared-buffer-import") &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE2D) &&
+         sharedTextureImport(D3D10DDIRESOURCE_TEXTURE2D, true) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D) &&

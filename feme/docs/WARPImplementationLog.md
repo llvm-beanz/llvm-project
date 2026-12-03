@@ -730,6 +730,23 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Foreign BC1 allocation permissions
+
+The separate-process stock-to-FeMe BC1 control exposed a real import failure:
+stock WARP exports an 8x8 BC1_UNORM allocation with pitch 16, size 65,536
+and both SRV/UAV allocation binding bits, even though BC formats cannot be
+UAV resources. Reconstructing the resource's flags literally rejected the
+import and removed the consumer device. Imports now restrict compressed
+formats to their supported resource permissions rather than admitting that
+extra allocation permission. Pitch and mapping validation remain unchanged.
+
+The native fixture covers this exact allocation description, invalid pitches,
+payload preservation, and rejection of initial or transitioned UAV state.
+The native compiler/DDI fixture and all 46 selected same-process, separate-
+process and cross-UMD sharing controls pass, including the formerly failing
+stock-to-FeMe BC1 control. The new public registrations are recorded with
+profile v187 below; this does not establish other foreign layout contracts.
+
 #### Profile v186 final regression and inventory validation
 
 The full `check-feme` passes 4,472 tests (15 skipped, 10 unsupported) in
