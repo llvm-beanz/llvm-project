@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v193 full regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled main build passes all
+4,474 `check-feme` cases (15 skipped, 10 unsupported) in 1,154.32 seconds.
+The complete public compiler suite passes 6,755/6,755 cases in 3,395.98 seconds.
+Both suites run sequentially with one worker and a 900-second per-test timeout;
+each launcher verifies FeMe CPU Vulkan Device. Main/package compiler DLL hashes
+agree. Logs are `build-rel\w2-v193-check-feme.log` and
+`build-rel\w2-v193-public-compiler.log`.
+
+All 6,734 unique required gates match registrations and full-run PASS records,
+including all sixteen new null/bounds record controls. All eight accepted
+sampler diagnostics pass; shared-layout diagnostics remain empty. No additional
+policy exception is introduced. W2 remains open pending its remaining binding,
+descriptor/counter, resource/sharing/residency and state/queue acceptance gates.
+This shared host was not subjected to residency pressure.
+
+The documented v144/v147 shared-open experiments were revisited, not rerun:
+zero private sizes still lead to open, null callbacks are not an opt-out, and
+both `E_NOTIMPL` and `E_INVALIDARG` at open remove the device. Changing the error
+code or fabricating OOM is not a layout contract or clean refusal. Compatibility
+tier zero still promises baseline cross-API sharing, and unsupported cross-node
+sharing does not disable same-adapter handles. These limits are now explicit
+in the development instructions.
+
 #### Profile v193 mixed-record null and bounds controls
 
 Sixteen additional owned/reference normal/held gates extend the existing
@@ -758,10 +783,9 @@ full source/output/counter guards, unchanged uploads, replay and held lifetime.
 All 34 new/existing record gates pass serially in 50.01 seconds with a
 900-second per-test timeout (`build-rel\w2-v193-record-boundaries.log`).
 After adding per-lane ticket witnesses, all 34 controls pass again in
-128.76 seconds (`build-rel\w2-v193-record-tickets.log`). The full main
-`check-feme` suite passes 4,474 cases (15 skipped, 10 unsupported) in
-1,154.32 seconds; the main compiler/runtime is unchanged by the harness
-refinement. The suites run with one worker and a 900-second per-test timeout.
+128.76 seconds (`build-rel\w2-v193-record-tickets.log`). The main
+compiler/runtime is unchanged by the harness refinement. The controls run
+with one worker and a 900-second per-test timeout.
 Profile v193 adds no feature advertisement or runtime fallback. General
 counter/descriptor acceptance, other W2 matrices, foreign layout contracts,
 stock planar import parity and isolated-host residency evidence remain open.
