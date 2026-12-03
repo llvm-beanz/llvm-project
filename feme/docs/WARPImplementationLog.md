@@ -746,11 +746,22 @@ and returns to UINT_MAX after eight decrements. Independent tag-set equality,
 uniqueness, per-view parity and exact field/padding oracles require precisely
 two surviving records per view. Other consumed records must be entirely zero;
 every out-of-view payload byte and every counter guard must remain unchanged.
+Review strengthened the bounds oracle with disjoint output metadata capturing
+all per-lane increment/decrement tickets. Each phase/view must contain UINT_MAX
+and zero through six exactly once. Stored tags must own their increment
+tickets; consumed records must match their decrement ticket's stored record
+or be entirely zero when the captured index is out of view. This prevents
+unordered-set equality from hiding a correct value returned to an OOB lane.
 
 Both workloads retain late descriptor copies, reversed consume-heap binding,
 full source/output/counter guards, unchanged uploads, replay and held lifetime.
 All 34 new/existing record gates pass serially in 50.01 seconds with a
 900-second per-test timeout (`build-rel\w2-v193-record-boundaries.log`).
+After adding per-lane ticket witnesses, all 34 controls pass again in
+128.76 seconds (`build-rel\w2-v193-record-tickets.log`). The full main
+`check-feme` suite passes 4,474 cases (15 skipped, 10 unsupported) in
+1,154.32 seconds; the main compiler/runtime is unchanged by the harness
+refinement. The suites run with one worker and a 900-second per-test timeout.
 Profile v193 adds no feature advertisement or runtime fallback. General
 counter/descriptor acceptance, other W2 matrices, foreign layout contracts,
 stock planar import parity and isolated-host residency evidence remain open.

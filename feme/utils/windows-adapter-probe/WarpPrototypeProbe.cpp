@@ -4376,12 +4376,10 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "#endif\n"
       "#if BOUNDED_RECORDS\n"
       "RWStructuredBuffer<Record> records[2] : register(u0);\n"
-      "#ifdef CONSUME\n"
       "RWByteAddressBuffer output : register(u2);\n"
-      "#endif\n"
-      "#define LOAD_RECORD(view) view[view.DecrementCounter()]\n"
-      "#define STORE_RECORD(view, value) view[view.IncrementCounter()] = "
-      "value\n"
+      "#define LOAD_RECORD(view) view[counterIndex = view.DecrementCounter()]\n"
+      "#define STORE_RECORD(view, value) "
+      "view[counterIndex = view.IncrementCounter()] = value\n"
       "#else\n"
       "#ifdef CONSUME\n"
       "#if INDEXED_RECORDS\n"
@@ -4402,6 +4400,9 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "#define STORE_RECORD(view, value) view.Append(value)\n"
       "#endif\n"
       "[numthreads(4,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
+      "#if BOUNDED_RECORDS\n"
+      "uint counterIndex;\n"
+      "#endif\n"
       "#ifdef CONSUME\n"
       "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
       "Record p;\n"
@@ -4432,6 +4433,13 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "#else\n"
       "STORE_RECORD(SELECTED_RECORDS, p);\n"
       "#endif\n"
+      "#endif\n"
+      "#if BOUNDED_RECORDS\n"
+      "uint ticketOffset = 20 * RECORD_WORDS * 4 + id.x * 4;\n"
+      "#ifdef CONSUME\n"
+      "ticketOffset += 64;\n"
+      "#endif\n"
+      "output.Store(ticketOffset, counterIndex);\n"
       "#endif\n"
       "}\n";
   D3D12_DESCRIPTOR_RANGE Range{};
@@ -4749,6 +4757,23 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       if (Memory) {
         const auto *Data = static_cast<const unsigned char *>(Memory);
         std::array<bool, 16> Seen[2]{};
+        std::array<UINT, 16> Tickets[2]{};
+        if (Bounds) {
+          bool TicketSeen[2][2][8]{};
+          for (UINT Phase = 0; Phase < 2; ++Phase)
+            for (UINT I = 0; I < 16; ++I) {
+              std::memcpy(&Tickets[Phase][I],
+                          Data + PayloadBytes + 20 * Stride +
+                              (Phase * 16 + I) * sizeof(UINT),
+                          sizeof(UINT));
+              UINT Slot = Tickets[Phase][I] + 1;
+              if (Slot >= 8 || TicketSeen[Phase][I % 2][Slot]) {
+                Valid = false;
+                continue;
+              }
+              TicketSeen[Phase][I % 2][Slot] = true;
+            }
+        }
         UINT RecordsPerView = Bounds ? 2 : 8;
         for (UINT Block = 0; Block < 2; ++Block) {
           for (UINT Byte = 0; Byte < PayloadBytes; ++Byte) {
@@ -4758,6 +4783,8 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
                     ? (Index >= 2 && Index < 2 + RecordsPerView) ||
                           (!Null && Index >= 22 && Index < 22 + RecordsPerView)
                     : Index >= 2 && Index < 18;
+            Active |= Bounds && Block == 1 && Byte >= 20 * Stride &&
+                      Byte < 20 * Stride + 32 * sizeof(UINT);
             if (!Active)
               Valid &= Data[Block * PayloadBytes + Byte] == 0xcd;
           }
@@ -4770,18 +4797,26 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
                          ? (I / RecordsPerView) * 20 + I % RecordsPerView
                          : I);
             auto *RecordBytes = Data + Block * PayloadBytes + Index * Stride;
-            if (Block == 1 && (Null || Bounds) &&
-                std::all_of(RecordBytes, RecordBytes + Stride,
-                            [](unsigned char Value) { return Value == 0; })) {
-              Valid &= !Null || I % 2 == 1;
+            if (Block == 1 &&
+                ((Null && I % 2 == 1) || (Bounds && Tickets[1][I] >= 2))) {
+              Valid &=
+                  std::all_of(RecordBytes, RecordBytes + Stride,
+                              [](unsigned char Value) { return Value == 0; });
               continue;
             }
+            if (Bounds && Block == 1)
+              Valid &= std::memcmp(RecordBytes,
+                                   Data + (2 + (I % 2) * 20 + Tickets[1][I]) *
+                                              Stride,
+                                   Stride) == 0;
             std::memcpy(Record, RecordBytes, sizeof(Record));
             if (Record[0] >= Seen[Block].size() || Seen[Block][Record[0]]) {
               Valid = false;
               continue;
             }
             Seen[Block][Record[0]] = true;
+            if (Bounds && Block == 0)
+              Valid &= Tickets[0][Record[0]] == I % RecordsPerView;
             if (Indexed)
               Valid &=
                   Record[0] % 2 == (Block == 0 ? I / RecordsPerView : I % 2);

@@ -2949,9 +2949,13 @@ Bounds uses explicit RWStructuredBuffer IncrementCounter/DecrementCounter and
 the returned structured indices rather than assuming a physical layout for
 opaque Append/Consume overflow. Each two-element view starts at UINT_MAX,
 reaches seven after eight increments, and returns to UINT_MAX after eight
-decrements. Exactly two records per view survive; their unordered input/output
-tag sets must agree, with independent parity, exact field/padding and complete
-zero-record oracles. All out-of-view stores preserve allocation guards.
+decrements. Disjoint output metadata captures every per-lane counter ticket;
+each phase/view must contain UINT_MAX and zero through six exactly once.
+Exactly two records per view survive, and each stored tag must own its captured
+increment ticket. Every consumed record must match the captured decrement
+index's stored record, or be entirely zero when that index is out of view.
+Unordered input/output tag sets, parity and exact field/padding bits must also
+agree. All out-of-view stores preserve allocation guards.
 Both workloads retain late descriptor copies, observably reversed GPU heaps,
 upload/counter guards, replay and held lifetime. Owned uses non-uniform
 selection; stock uses branches, without a non-uniform parity claim.
