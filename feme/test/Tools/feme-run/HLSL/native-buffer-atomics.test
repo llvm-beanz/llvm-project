@@ -21,7 +21,8 @@
 # Native CPU buffer atomics, not owned D3D12 or contention/order evidence.
 # Each lane initializes and owns its two state words on each repeat.
 # Signed/unsigned extrema, high bits, returned old values, successful/failed
-# compare-exchange, inactive lanes and invalid addresses are checked exactly.
+# compare-exchange/compare-store, inactive lanes and invalid addresses are
+# checked exactly.
 # Structured fields retain stride 12 and sub-offsets 4/8. All state/output
 # guards and both repeats are checked; legacy AOT takes a physical heap.
 # HEAP-DAG: call ptr @llvm.dx.resource.getpointer{{.*}}(target("dx.RawBuffer", i8, 1, 0) {{%.*}}, i32 {{.*}})
@@ -43,7 +44,7 @@
 # RAISE-NOT: call {{.*}} @dx.op.{{(atomicBinOp|atomicCompareExchange)}}
 # CHECK: {{(heap\[0\]|binding\[0:0\]\[0\])}}: [[STATE:42 16777217 0 42 16777218 4294967295 42 16777219 0 42 16777220 4294967295 42 16777221 0 42]]{{$}}
 # CHECK-NEXT: {{(heap\[1\]|binding\[0:1\]\[0\])}}: [[STATE]]{{$}}
-# CHECK-NEXT: {{(heap\[2\]|binding\[0:2\]\[0\])}}: [[OLD:42 2147483653 2147483656 8 24 27 4294967289 4294967292 2147483649 16777217 2147483653 7 2147483650 2147483649 4294967295 0 0 0 0 2147483653 2147483656 8 24 27 4294967289 4294967292 2147483649 16777217 2147483653 7 2147483650 2147483649 4294967295 0 0 0 0 42 2147483654 2147483657 9 25 26 4294967289 4294967292 2147483649 16777218 2147483654 7 2147483650 2147483649 42 0 0 0 0 2147483654 2147483657 9 25 26 4294967289 4294967292 2147483649 16777218 2147483654 7 2147483650 2147483649 42 0 0 0 0 42 2147483655 2147483658 10 26 25 4294967289 4294967292 2147483649 16777219 2147483655 7 2147483650 2147483649 4294967295 0 0 0 0 2147483655 2147483658 10 26 25 4294967289 4294967292 2147483649 16777219 2147483655 7 2147483650 2147483649 4294967295 0 0 0 0 42 2147483656 2147483659 11 27 24 4294967289 4294967292 2147483649 16777220 2147483656 7 2147483650 2147483649 42 0 0 0 0 2147483656 2147483659 11 27 24 4294967289 4294967292 2147483649 16777220 2147483656 7 2147483650 2147483649 42 0 0 0 0 42 2147483657 2147483660 12 28 31 4294967289 4294967292 2147483649 16777221 2147483657 7 2147483650 2147483649 4294967295 0 0 0 0 2147483657 2147483660 12 28 31 4294967289 4294967292 2147483649 16777221 2147483657 7 2147483650 2147483649 4294967295 0 0 0 0 42]]{{$}}
+# CHECK-NEXT: {{(heap\[2\]|binding\[0:2\]\[0\])}}: [[OLD:42 2147483653 2147483656 8 24 27 4294967289 4294967292 2147483649 33554433 4294967280 7 2147483650 2147483649 4294967295 0 0 0 0 2147483653 2147483656 8 24 27 4294967289 4294967292 2147483649 33554433 4294967280 7 2147483650 2147483649 4294967295 0 0 0 0 42 2147483654 2147483657 9 25 26 4294967289 4294967292 2147483649 33554434 4294967281 7 2147483650 2147483649 42 0 0 0 0 2147483654 2147483657 9 25 26 4294967289 4294967292 2147483649 33554434 4294967281 7 2147483650 2147483649 42 0 0 0 0 42 2147483655 2147483658 10 26 25 4294967289 4294967292 2147483649 33554435 4294967282 7 2147483650 2147483649 4294967295 0 0 0 0 2147483655 2147483658 10 26 25 4294967289 4294967292 2147483649 33554435 4294967282 7 2147483650 2147483649 4294967295 0 0 0 0 42 2147483656 2147483659 11 27 24 4294967289 4294967292 2147483649 33554436 4294967283 7 2147483650 2147483649 42 0 0 0 0 2147483656 2147483659 11 27 24 4294967289 4294967292 2147483649 33554436 4294967283 7 2147483650 2147483649 42 0 0 0 0 42 2147483657 2147483660 12 28 31 4294967289 4294967292 2147483649 33554437 4294967284 7 2147483650 2147483649 4294967295 0 0 0 0 2147483657 2147483660 12 28 31 4294967289 4294967292 2147483649 33554437 4294967284 7 2147483650 2147483649 4294967295 0 0 0 0 42]]{{$}}
 # CHECK-NEXT: {{(heap\[0\]|binding\[0:0\]\[0\])}}: [[STATE]]{{$}}
 # CHECK-NEXT: {{(heap\[1\]|binding\[0:1\]\[0\])}}: [[STATE]]{{$}}
 # CHECK-NEXT: {{(heap\[2\]|binding\[0:2\]\[0\])}}: [[OLD]]{{$}}
@@ -85,9 +86,16 @@ void RunRaw(RWByteAddressBuffer state, RWByteAddressBuffer result, uint i,
   state.InterlockedCompareExchange(s, asint(0x80000001u),
                                    asint(0x01000001u + i), old);
   result.Store(base + 28, asuint(old));
+  state.InterlockedCompareStore(s, asint(0x01000001u + i),
+                                asint(0x02000001u + i));
+  state.InterlockedCompareStore(s, asint(0x01000001u + i), 123);
   state.InterlockedCompareExchange(s, asint(0x80000001u), 123, old);
   result.Store(base + 32, asuint(old));
+  state.InterlockedCompareStore(s, asint(0x02000001u + i),
+                                asint(0x01000001u + i));
   uint previous;
+  state.InterlockedCompareStore(u, init, 0xfffffff0u + i);
+  state.InterlockedCompareStore(u, init, 123u);
   state.InterlockedMin(u, 7u, previous);
   result.Store(base + 36, previous);
   state.InterlockedMax(u, 0x80000002u, previous);
@@ -108,6 +116,8 @@ void RunRaw(RWByteAddressBuffer state, RWByteAddressBuffer result, uint i,
   result.Store(base + 64, previous);
   state.InterlockedCompareExchange(0xfffffffcu, 0u, 88u, previous);
   result.Store(base + 68, previous);
+  state.InterlockedCompareStore(64, 42u, 99u);
+  state.InterlockedCompareStore(0xfffffffcu, 42u, 99u);
 }
 
 void RunStructured(RWStructuredBuffer<Record> state, RWByteAddressBuffer result,
@@ -133,9 +143,16 @@ void RunStructured(RWStructuredBuffer<Record> state, RWByteAddressBuffer result,
   InterlockedCompareExchange(state[i].Signed, asint(0x80000001u),
                              asint(0x01000001u + i), old);
   result.Store(base + 28, asuint(old));
+  InterlockedCompareStore(state[i].Signed, asint(0x01000001u + i),
+                          asint(0x02000001u + i));
+  InterlockedCompareStore(state[i].Signed, asint(0x01000001u + i), 123);
   InterlockedCompareExchange(state[i].Signed, asint(0x80000001u), 123, old);
   result.Store(base + 32, asuint(old));
+  InterlockedCompareStore(state[i].Signed, asint(0x02000001u + i),
+                          asint(0x01000001u + i));
   uint previous;
+  InterlockedCompareStore(state[i].Unsigned, init, 0xfffffff0u + i);
+  InterlockedCompareStore(state[i].Unsigned, init, 123u);
   InterlockedMin(state[i].Unsigned, 7u, previous);
   result.Store(base + 36, previous);
   InterlockedMax(state[i].Unsigned, 0x80000002u, previous);
@@ -156,6 +173,8 @@ void RunStructured(RWStructuredBuffer<Record> state, RWByteAddressBuffer result,
   result.Store(base + 64, previous);
   InterlockedCompareExchange(state[0xffffffffu].Unsigned, 0u, 88u, previous);
   result.Store(base + 68, previous);
+  InterlockedCompareStore(state[5].Unsigned, 42u, 99u);
+  InterlockedCompareStore(state[0xffffffffu].Unsigned, 42u, 99u);
 }
 
 #ifdef HEAP
