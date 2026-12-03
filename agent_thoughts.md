@@ -147773,3 +147773,130 @@ f0148ace7601b27a80a6ddc5d4ee9577dd2f2289928e5663a63d9aec899fcf3b.
 Commit this append separately LAST. Unrelated untracked files and the
 adjacent CTS checkout's pre-existing subprocess-executor edit are
 untouched. Nothing was pushed.
+
+# CTS short-circuit exits containing private-memory checks
+
+The user again requested repair of run-aoxjq2lj/report.txt. Its unchanged
+3,261,994-case report has 199 Fail, 16 InternalError and 17 Unrun cases.
+Resume from the verified 220-pass baseline at 48b02ecdfdfd, preserving
+five original bounded timeout/device-loss exclusions. This request is
+another bounded repair, not another full CTS run or conformance claim.
+
+Current optimizer traces still reject cosh's invocation-mask-changing
+prefix, the two inlined leaf loops in global-counter-exhaust, and the
+remaining mergesort control flow. Focus on the concrete leaf-loop failure
+in cov-global-loop-counter-exhaust-calling-function-twice rather than
+broadening child prefixes or unrolling. A fresh four-case selection
+reproduced this failure and passed its three existing parent-cycle
+controls. Saved the 220-pass optimizer for independent fail-before proof.
+
+The relevant leaf has a header induction cap followed by two short-circuit
+body exits. The second body check initializes ten private array elements,
+reads a dynamic element, compares it with a resource value, and either
+continues or exits. combineUniformResourceExits already proves uniform
+adjacent checks, one predecessor for the second check, distinct empty
+exit relays and available exit captures, but its resource-only check
+predicate refused ordinary loads and private stores. Generic whole-body
+flattening subsequently diagnosed the unsupported multi-exit shape.
+
+Compiler/design/test repair is 060f12f984b4. The check predicate has a
+local opt-in for simple ordinary loads and simple stores whose underlying
+object is an AllocaInst. Only adjacent resource-exit normalization opts
+in; optional memory-guarded resource checks retain their original
+read-only restriction. Before removing the first conditional entry, call
+existing applyStageMasks with both masks set to FirstContinue. This
+predicates resource reads, ordinary reads and private writes together.
+Keep the existing select-based short-circuit continuation and distinct
+exit-PHI capture values. Volatile/atomic memory, non-private writes and
+opaque operations stay excluded; do not broaden general multi-exit or
+invocation-mask-changing support. Prepare and graphics policy unchanged.
+
+The real captured global-counter shader now verifies. A fresh four-case
+CTS probe passes the target and all three existing controls. The new
+memory variant in short-circuit-resource-exits.ll fails the saved 220-pass
+optimizer with its original unsupported-body diagnostic, and passes the
+repaired optimizer at widths four/eight and both exit polarities. The
+four added pipelines execute 1,800 dispatch configurations, comparing
+64,800 output/guard values. Preserve skipped private stores, null pointers
+on untaken loads, invalid descriptors, zero trips, distinct reason/value
+captures, finalized children, enclosing divergent masks and partial waves.
+Volatile loads and non-private writes reject; the existing opaque and
+volatile controls continue to reject.
+
+The first full check failed only an old PHI-shape assertion in
+loop-nested-exit-check-cond-is-nested-exit-block-phi.ll: the broader legal
+exit fusion now removed the very PHI that reduction intentionally kept
+through an ordinary, non-speculatable load. This is not a verifier/runtime
+regression, but do not simply delete or loosen its PHI assertion. Make
+both later checks volatile so neither header/second-check nor second/
+third-check fusion removes the original PHI-grouping exercise. Changing
+only the first load was insufficient because the remaining adjacent pair
+could still fuse. With both loads volatile, the original exact assertions
+pass with both saved baseline and repaired optimizers. The full source
+change still rejects volatile memory in the new normalization.
+
+Five focused memory/exit-chain/child-prefix files pass in 5.71 seconds.
+The final cached, assertion-enabled, PCH-free build/check-feme passes
+4,530 checks / 29 Unsupported in 321.03 seconds. Runner allowed two retries
+per test; the saved JSON contains exactly PASS/UNSUPPORTED, no FLAKYPASS.
+There were no reference-path flakes in this request's final run. The four
+new native commands were aligned with the file's existing target-layout
+stripping pattern for portability and rechecked with the PHI regression:
+both final files pass in 2.64 seconds. Diff-scoped checkout clang-format,
+the embedded C harness and git diff --check pass. Build uses sccache,
+assertions ON and CMAKE_DISABLE_PRECOMPILE_HEADERS ON.
+
+Artifacts are in
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1634/.
+private-check-native-fail-before.log records the genuine baseline
+rejection. private-check-full.log records the rejected initial PHI-shape
+check; private-check-phi-preservation.log records the one-volatile
+intermediate failure; private-check-phi-preservation-final.log records
+both assertions passing with the two-volatile reduction.
+private-check-full-final.log/private-check-full-final-results.json and
+private-check-final-command-portability.log are accepted native/full-suite
+verification. No temporary compiler diagnostics or unsafe prototype
+branches remain in source.
+
+The final four-group CTS comparison ran after full/native verification,
+without overlapping builds, confirming the FeMe device in every launch
+environment. Compare exact names/statuses against the previous 220-pass
+baseline, not net aggregate counts or duplicate Flaky-section transitions.
+Accepted private-check-{original,broader,loop-controls,focused}-final
+reports give 221 Pass / 6 Fail out of the 227 finite original cases,
+764 Pass / 3 Fail / 2 NotSupported out of 769 broader cases,
+754 Pass / 3 Fail out of 757 GraphicsFuzz cases, and all 72 loop controls
+and 26 focused controls passing unchanged. The ONLY status difference
+is cov-global-loop-counter-exhaust-calling-function-twice: Fail -> Pass.
+There are no previously passing regressions.
+
+private-check-comparison-verification.log verifies 1,103 accepted nonempty
+FeMe QPA vendor/device headers: 233 original, 772 broader, 72 loop and
+26 focused. all-private-check-qpa-identities.log verifies all 1,112
+current-request QPAs, adding five from the fresh failing four-case
+baseline and four from the passing four-case probe. The five original
+timeout/device-loss exclusions were not relaunched.
+
+Verified report and roadmap are a14870912c45. The original problem count
+is now 221/232 passing: 149 LLVM/FeMe repairs and 72 adjacent CTS fixes.
+Six finite failures remain: cosh-return-inf-unused,
+spv-stable-mergesort-flatten-selection-dead-continues, genuine multiphase
+tessellation-control barrier scheduling, the mandatory-feature and
+truthful-nonconformance checks, and experimental compute_2048x2048 fence
+timeout. Four finite runner timeouts and one intentional device-loss
+timeout remain excluded. The broader third GraphicsFuzz failure remains
+the known out-of-original-list timeout control.
+
+Next work is genuine nested/invocation-mask-changing CFG recognition for
+the two original shader failures, broader entry-mask/cumulative exit-mask
+proofs, multiphase barrier scheduling, missing mandatory features, and a
+watchdog/device-loss policy. Do not paper over missing capabilities with
+advertisement changes. Existing checks and exact native/CTS controls must
+remain intact when extending those mechanisms.
+
+Removed the saved baseline optimizer after differential proofs; logs and
+captures remain. Preserve all preceding 9,408,307 note bytes exactly,
+SHA256 4332d5878f614bed13a9050ff76450f083e5aa83b57fc89a90ee571266d61c9b.
+Commit this append separately LAST. Unrelated untracked files and the
+adjacent CTS checkout's pre-existing subprocess-executor edit remain
+untouched. Nothing was pushed.
