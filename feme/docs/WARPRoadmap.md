@@ -393,14 +393,15 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v193 inventory
+The generated v195 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v193 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 6,755/6,755 cases. All 6,734 unique required inventory gates
+The v195 main regression retry passes 4,474 `check-feme` tests, and the complete
+public run passes 6,835/6,835 cases. All 6,814 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with one worker and a 900-second per-test timeout on this shared
-host. The historical v191 timeouts remain documented, not rewritten.
+host. The initial v195 main run ended with an unexplained lit worker crash;
+its failed log and the historical v191 timeouts remain documented, not rewritten.
 Passing failure diagnostics do not close the remaining acceptance gates.
 Profile v189 adds 32 passing owned/reference buffer-atomic gates using the
 same raw, 12-byte structured and R32_SINT/R32_UINT shaders as the native CPU

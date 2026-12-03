@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v195 full regression and inventory validation
+
+The initial assertions-enabled, sccache-backed, PCH-disabled main run ended
+with an abrupt lit worker-process termination after 1,217.67 seconds, despite
+using one worker and a 900-second per-test timeout. It reports no individual
+test failure, and its cause is not established. Preserve
+`build-rel\w2-v195-check-feme.log` as a failed full run.
+
+A separate complete main retry passes all 4,474 cases (15 skipped,
+10 unsupported) in 1,155.73 seconds
+(`build-rel\w2-v195-check-feme-retry.log`). The subsequent complete public
+compiler sweep passes 6,835/6,835 cases in 2,969.13 seconds
+(`build-rel\w2-v195-public-compiler.log`). Both suites run sequentially with
+one worker and a 900-second per-test timeout; each launcher verifies FeMe CPU
+Vulkan Device. Main/package compiler DLL hashes agree.
+
+The generated schema-195 inventory has 6,869 registered tests. All 6,814
+unique required gates match registrations and exact full-run PASS records,
+including all 416 descriptor-promise controls and all eighty new image gates.
+All eight accepted sampler diagnostics pass; shared-layout diagnostics remain
+empty. The successful retry does not explain or erase the initial worker
+crash. W2 remains open on its remaining binding/descriptor, resource/sharing/
+residency and state/queue acceptance. This shared host was not subjected to
+residency pressure, and no additional policy exception is introduced.
+
 #### Profile v195 scalar image descriptor promises
 
 Forty additional finite/unbounded Texture1D/Texture3D SRV gates reuse the
