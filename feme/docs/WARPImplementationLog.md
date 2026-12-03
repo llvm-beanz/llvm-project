@@ -730,6 +730,23 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Waiting for device-removal fence progress
+
+The first v186 full main run passes 4,472 tests (15 skipped, 10 unsupported)
+in 1,041.85 seconds. Its subsequent public run passes 6,588/6,589: a comparison
+sampler held-queue failure control observes the expected removal reason but
+checks the fence removal sentinel immediately after normal queued completion.
+The isolated case passes, exposing the asynchronous ordering assumption rather
+than a shared-layout data mismatch.
+
+Root-promise invalid-access controls now arm completion for UINT64_MAX on both
+the failing queue and a held sibling, instead of treating the normal queued
+value as removal completion. They retain the exact removal reason, sentinel,
+source and skipped-copy guard assertions and the existing timeout. All 52
+invalid-access controls pass; the previously failing case also passes ten
+complete repetitions. No sleeps, relaxed expectations or automatic retries
+were added.
+
 #### Versioned storage for shared mip/array/volume layouts
 
 Profile v186 establishes an executable FeMe layout transport without changing

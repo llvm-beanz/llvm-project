@@ -6163,7 +6163,9 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         Held = false;
       }
       if (Pending) {
-        Status = waitFence(Completion.Get(), Repeat);
+        // Removal can reach the fence after normal queued completion.
+        Status =
+            waitFence(Completion.Get(), InvalidAccess ? UINT64_MAX : Repeat);
         if (FAILED(Status) &&
             (!InvalidAccess || Status != DXGI_ERROR_DEVICE_REMOVED))
           return Status;
@@ -6176,7 +6178,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
             Completion->GetCompletedValue() != UINT64_MAX)
           return report("Invalid access did not remove the device", E_FAIL);
         if (HeldFailureQueue) {
-          Status = waitFence(OtherCompletion.Get(), 1);
+          Status = waitFence(OtherCompletion.Get(), UINT64_MAX);
           if (FAILED(Status) && Status != DXGI_ERROR_DEVICE_REMOVED)
             return Status;
           if (OtherCompletion->GetCompletedValue() != UINT64_MAX)
