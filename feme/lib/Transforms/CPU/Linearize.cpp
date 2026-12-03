@@ -5696,18 +5696,37 @@ bool foldSharedPureArmInCycle(Function &F, CycleInfo &CI, CycleRef C) {
     for (unsigned Side = 0; Side != 2; ++Side) {
       BasicBlock *Shared = Br->getSuccessor(Side);
       BasicBlock *Relay = Br->getSuccessor(1 - Side);
+      BasicBlock *ArmTail = &BB;
+      while (Shared->getSinglePredecessor() == ArmTail &&
+             Shared != CI.getHeader(C) && CI.getCycle(Shared) == C) {
+        auto *Next = dyn_cast<UncondBrInst>(Shared->getTerminator());
+        if (!Next)
+          break;
+        ArmTail = Shared;
+        Shared = Next->getSuccessor(0);
+      }
       auto *SharedBr = dyn_cast<UncondBrInst>(Shared->getTerminator());
-      auto *RelayBr = dyn_cast<UncondBrInst>(Relay->getTerminator());
-      if (Shared == Relay || Shared == &BB || !SharedBr || !RelayBr ||
-          Shared == CI.getHeader(C) || Relay == CI.getHeader(C) ||
-          CI.getCycle(Shared) != C || CI.getCycle(Relay) != C ||
-          !Shared->hasNPredecessors(2) ||
-          Relay->getSinglePredecessor() != &BB || Relay->size() != 1 ||
-          DT.dominates(&BB, Shared) ||
-          SharedBr->getSuccessor(0) != RelayBr->getSuccessor(0))
+      if (Shared == Relay || Shared == &BB || !SharedBr ||
+          Shared == CI.getHeader(C) || CI.getCycle(Shared) != C ||
+          !Shared->hasNPredecessors(2) || DT.dominates(&BB, Shared))
         continue;
       BasicBlock *Merge = SharedBr->getSuccessor(0);
-      if (Merge == &BB || Merge == Shared || Merge == Relay ||
+      SmallVector<BasicBlock *, 4> Relays;
+      BasicBlock *RelayPred = &BB;
+      while (Relay != Merge && Relay->getSinglePredecessor() == RelayPred &&
+             Relay->size() == 1 && Relay != CI.getHeader(C) &&
+             CI.getCycle(Relay) == C) {
+        auto *Next = dyn_cast<UncondBrInst>(Relay->getTerminator());
+        if (!Next)
+          break;
+        Relays.push_back(Relay);
+        RelayPred = Relay;
+        Relay = Next->getSuccessor(0);
+      }
+      if (Relay != Merge || Relays.empty())
+        continue;
+      BasicBlock *RelayTail = Relays.back();
+      if (Merge == &BB || Merge == Shared || Merge == RelayTail ||
           Merge == CI.getHeader(C) || CI.getCycle(Merge) != C ||
           !Merge->hasNPredecessors(2) ||
           llvm::any_of(*Shared,
@@ -5717,28 +5736,58 @@ bool foldSharedPureArmInCycle(Function &F, CycleInfo &CI, CycleRef C) {
                                  !isSafeToSpeculativelyExecute(&I));
                        }) ||
           llvm::any_of(Merge->phis(), [&](PHINode &PN) {
-            return !DT.dominates(PN.getIncomingValueForBlock(Relay), Br) ||
+            return !DT.dominates(PN.getIncomingValueForBlock(RelayTail), Br) ||
                    !DT.dominates(PN.getIncomingValueForBlock(Shared), SharedBr);
           }))
         continue;
+
+      BasicBlock *EntryPred = &BB;
+      Value *TakeArm = nullptr;
+      if (ArmTail != &BB) {
+        // Keep the side-effecting prefix behind its original branch. Only the
+        // shared pure tail may execute on the bypass path.
+        auto *Join =
+            BasicBlock::Create(F.getContext(), "shared.arm.join", &F, Shared);
+        CI.addBlockToCycle(Join, C);
+        auto *TakePrefix = PHINode::Create(Br->getCondition()->getType(), 2,
+                                           "shared.arm.taken", Join);
+        TakePrefix->addIncoming(ConstantInt::getTrue(F.getContext()), ArmTail);
+        TakePrefix->addIncoming(ConstantInt::getFalse(F.getContext()),
+                                RelayTail);
+        for (PHINode &PN : Shared->phis()) {
+          auto *Carried =
+              PHINode::Create(PN.getType(), 2, PN.getName() + ".prefix", Join);
+          Carried->addIncoming(PN.getIncomingValueForBlock(ArmTail), ArmTail);
+          Carried->addIncoming(PoisonValue::get(PN.getType()), RelayTail);
+          PN.setIncomingValueForBlock(ArmTail, Carried);
+          PN.replaceIncomingBlockWith(ArmTail, Join);
+        }
+        UncondBrInst::Create(Shared, Join);
+        ArmTail->getTerminator()->setSuccessor(0, Join);
+        RelayTail->getTerminator()->setSuccessor(0, Join);
+        EntryPred = Join;
+        TakeArm = TakePrefix;
+      }
 
       IRBuilder<> Entry(&Shared->front());
       auto *TakeShared =
           Entry.CreatePHI(Br->getCondition()->getType(), 2, "shared.arm");
       IRBuilder<> BeforeBr(Br);
-      Value *Cond = Br->getCondition();
-      if (Side != 0)
+      Value *Cond = TakeArm ? TakeArm : Br->getCondition();
+      if (!TakeArm && Side != 0)
         Cond = BeforeBr.CreateNot(Cond, "shared.arm.test");
       for (BasicBlock *Pred : predecessors(Shared))
-        TakeShared->addIncoming(Pred == &BB ? Cond : BeforeBr.getTrue(), Pred);
+        TakeShared->addIncoming(Pred == EntryPred ? Cond : BeforeBr.getTrue(),
+                                Pred);
       IRBuilder<> Selects(SharedBr);
       while (!Merge->phis().empty()) {
         PHINode &PN = *Merge->phis().begin();
         auto *Bypass =
             Entry.CreatePHI(PN.getType(), 2, PN.getName() + ".bypass");
         for (BasicBlock *Pred : predecessors(Shared))
-          Bypass->addIncoming(Pred == &BB ? PN.getIncomingValueForBlock(Relay)
-                                          : PoisonValue::get(PN.getType()),
+          Bypass->addIncoming(Pred == EntryPred
+                                  ? PN.getIncomingValueForBlock(RelayTail)
+                                  : PoisonValue::get(PN.getType()),
                               Pred);
         Value *Selected = Selects.CreateSelect(
             TakeShared, PN.getIncomingValueForBlock(Shared), Bypass,
@@ -5746,10 +5795,15 @@ bool foldSharedPureArmInCycle(Function &F, CycleInfo &CI, CycleRef C) {
         PN.replaceAllUsesWith(Selected);
         PN.eraseFromParent();
       }
-      UncondBrInst::Create(Shared, Br->getIterator());
-      Br->eraseFromParent();
-      new UnreachableInst(F.getContext(), RelayBr->getIterator());
-      RelayBr->eraseFromParent();
+      if (!TakeArm) {
+        UncondBrInst::Create(Shared, Br->getIterator());
+        Br->eraseFromParent();
+        for (BasicBlock *Dead : Relays) {
+          Instruction *Term = Dead->getTerminator();
+          new UnreachableInst(F.getContext(), Term->getIterator());
+          Term->eraseFromParent();
+        }
+      }
       return true;
     }
   }

@@ -15,10 +15,26 @@
 ; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/inverted.ll -o %t/i8.ll
 ; RUN: clang -O0 -DWIDTH=8 %t/i8.ll %t/shim8.ll %t/harness.c -o %t/irun8
 ; RUN: %t/irun8 | FileCheck %s
+; RUN: sed -e 's/label %common, label %relay/label %%prefix, label %relay/' -e 's/\[%kill, %decide\]/[%kill, %%prefix]/' -e 's/, %relay\]/, %relay.extra]/g' -e '/^relay:/{n;s/%merge/%relay.extra/;}' -e '/br i1 %%take/r %t/prefix.inc' %t/shader.ll > %t/prefix.ll
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/prefix.ll -o %t/p4.ll
+; RUN: clang -O0 -DWIDTH=4 -DPREFIX=1 %t/p4.ll %t/shim4.ll %t/harness.c -o %t/prun4
+; RUN: %t/prun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/prefix.ll -o %t/p8.ll
+; RUN: clang -O0 -DWIDTH=8 -DPREFIX=1 %t/p8.ll %t/shim8.ll %t/harness.c -o %t/prun8
+; RUN: %t/prun8 | FileCheck %s
+; RUN: sed -e 's/fcmp oge/fcmp olt/' -e 's/label %%prefix, label %relay/label %relay, label %%prefix/' %t/prefix.ll > %t/prefix-inverted.ll
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/prefix-inverted.ll -o %t/pi4.ll
+; RUN: clang -O0 -DWIDTH=4 -DPREFIX=1 %t/pi4.ll %t/shim4.ll %t/harness.c -o %t/pirun4
+; RUN: %t/pirun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/prefix-inverted.ll -o %t/pi8.ll
+; RUN: clang -O0 -DWIDTH=8 -DPREFIX=1 %t/pi8.ll %t/shim8.ll %t/harness.c -o %t/pirun8
+; RUN: %t/pirun8 | FileCheck %s
 ; RUN: sed 's/@llvm.fabs.f32/@effectful/g' %t/shader.ll > %t/effectful.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/effectful.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 ; RUN: sed 's/call float @llvm.fabs.f32(float %addition)/load float, ptr @sink/' %t/shader.ll > %t/memory.ll
 ; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/memory.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed 's/call float @llvm.fabs.f32(float %addition)/load float, ptr @sink/' %t/prefix.ll > %t/prefix-memory.ll
+; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/prefix-memory.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -28,6 +44,8 @@
 ; an outside entry, so the inner branch does not dominate its reconvergence.
 ; Its pure calculation can run speculatively, but the branch condition and
 ; bypass values must first be carried through PHIs in the shared block.
+; The prefix variant must leave its output store predicated while speculating
+; the shared pure tail, including its PHI, across a two-relay bypass.
 ; CHECK: shared-pure-arm-pass
 ; REJECT: error: feme-cpu-linearize:
 ; REJECT-NOT: Instruction does not dominate
@@ -91,10 +109,19 @@ declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
 declare void @feme.stage.discard(i1)
 attributes #0 = { "feme.shader.stage"="fragment" }
 
+;--- prefix.inc
+prefix:
+  %prefix.value = uitofp i32 %i to float
+  call void @feme.stage.output.store.f32(i32 2, i32 0, i32 0, float %prefix.value, i32 0)
+  br label %common
+relay.extra:
+  br label %merge
+
 ;--- shim.ll
 @test_x = external global [WIDTH x float]
 @test_y = external global [WIDTH x float]
 @test_output = external global [WIDTH x float]
+@test_prefix = external global [WIDTH x float]
 @test_count = external global i32
 @test_live = external global i32
 @test_side = external global i32
@@ -128,9 +155,11 @@ define <WIDTH x float> @feme.stage.input.load.vWIDTHf32(
 define void @feme.cpu.masked.stage.output.store.vWIDTHf32(
     i32 %element, <WIDTH x i32> %row, <WIDTH x i32> %component,
     <WIDTH x float> %value, <WIDTH x i32> %vertex, <WIDTH x i1> %mask) {
-  %old = load <WIDTH x float>, ptr @test_output, align 4
+  %prefix = icmp eq i32 %element, 2
+  %target = select i1 %prefix, ptr @test_prefix, ptr @test_output
+  %old = load <WIDTH x float>, ptr %target, align 4
   %v = select <WIDTH x i1> %mask, <WIDTH x float> %value, <WIDTH x float> %old
-  store <WIDTH x float> %v, ptr @test_output, align 4
+  store <WIDTH x float> %v, ptr %target, align 4
   ret void
 }
 define void @feme.cpu.stage.return.masks.vWIDTHi1(
@@ -147,7 +176,11 @@ define void @feme.cpu.stage.return.masks.vWIDTHi1(
 ;--- harness.c
 #include <stdio.h>
 
-float test_x[WIDTH], test_y[WIDTH], test_output[WIDTH];
+#ifndef PREFIX
+#define PREFIX 0
+#endif
+
+float test_x[WIDTH], test_y[WIDTH], test_output[WIDTH], test_prefix[WIDTH];
 int test_count, test_live, test_side;
 void test_run(int, int);
 
@@ -169,6 +202,7 @@ int main(void) {
               test_x[lane] = (take & (1 << lane)) ? 1 : -1;
               test_y[lane] = (kill & (1 << lane)) ? -1 : 1;
               test_output[lane] = -999;
+              test_prefix[lane] = -999;
             }
             test_live = test_side = -1;
             test_run(live, side);
@@ -185,6 +219,17 @@ int main(void) {
                 fprintf(stderr, "output count=%d take=%d kill=%d active=%d lane=%d: %g\n",
                         test_count, take, kill, active, lane, test_output[lane]);
                 return 2;
+              }
+              float prefix_expected =
+                  PREFIX && test_count > 2 && (side & take & (1 << lane))
+                      ? ((kill & (1 << lane)) ? 2 : test_count - 1)
+                      : -999;
+              if (test_prefix[lane] != prefix_expected) {
+                fprintf(
+                    stderr,
+                    "prefix count=%d take=%d kill=%d active=%d lane=%d: %g\n",
+                    test_count, take, kill, active, lane, test_prefix[lane]);
+                return 3;
               }
             }
           }
