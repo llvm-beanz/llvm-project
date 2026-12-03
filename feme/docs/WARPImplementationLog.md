@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v193 mixed-record null and bounds controls
+
+Sixteen additional owned/reference normal/held gates extend the existing
+16/32-byte two-view fixture. Owned selects descriptors non-uniformly; stock
+uses the explicitly documented branch-selected reference path. Null replaces
+one entire UAV: only the eight live even-tagged records remain, null consumes
+return all-zero records, snapshots equal eight/zero and final counts zero/zero.
+This is not access to a non-null UAV missing its associated counter.
+
+Bounds uses explicit RWStructuredBuffer IncrementCounter/DecrementCounter
+indices, avoiding opaque Append/Consume overflow-layout assumptions. Each
+two-element view starts at UINT_MAX, reaches seven after eight increments,
+and returns to UINT_MAX after eight decrements. Independent tag-set equality,
+uniqueness, per-view parity and exact field/padding oracles require precisely
+two surviving records per view. Other consumed records must be entirely zero;
+every out-of-view payload byte and every counter guard must remain unchanged.
+
+Both workloads retain late descriptor copies, reversed consume-heap binding,
+full source/output/counter guards, unchanged uploads, replay and held lifetime.
+All 34 new/existing record gates pass serially in 50.01 seconds with a
+900-second per-test timeout (`build-rel\w2-v193-record-boundaries.log`).
+Profile v193 adds no feature advertisement or runtime fallback. General
+counter/descriptor acceptance, other W2 matrices, foreign layout contracts,
+stock planar import parity and isolated-host residency evidence remain open.
+
 #### Profile v192 full regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled main build passes all

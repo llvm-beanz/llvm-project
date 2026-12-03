@@ -957,8 +957,19 @@ every field/padding bit, full guards and uploads pass with late CPU descriptor
 copies and append-to-consume GPU heap rebinding with reversed descriptor order
 and compensating shader indices. Stock non-uniform selection
 incorrectly increments only counter 0; its explicit diagnostic remains outside
-the positive reference gates, not counted as parity. Broader payload layouts,
-mixed-record null/OOB and complete counter acceptance remain open.
+the positive reference gates, not counted as parity.
+Profile v193 adds sixteen null/bounds controls using the same two-view
+16/32-byte fixture. A null UAV produces no append data and consumes zero
+records, while the live view retains all eight records. Explicit
+RWStructuredBuffer counter indices test two-element views: UINT_MAX seeds
+wrap to seven after eight increments and return to UINT_MAX after eight
+decrements. Exactly two records per view survive with matching unordered
+input/output tag sets; every OOB load is zero and every OOB store preserves
+guards. Both workloads preserve late copies, reversed heap rebinding, exact
+fields/padding, uploads, replay and held lifetime. All 34 original/new record
+controls pass. Bounds does not assume opaque Append/Consume overflow storage;
+stock uses branches rather than non-uniform parity. Broader payload layouts
+and complete counter acceptance remain open.
 
 | Step | Current boundary and remaining work |
 |---|---|

@@ -2936,7 +2936,29 @@ counter 1 zero times. The explicit `--reference-nonuniform-indexed-record-counte
 reproducer (optional `32`, also `--reference-ordered-...`) retains that failure.
 Positive stock controls use branch-selected counter operations and the same
 scalar oracles, as the existing unbounded counter controls do. This is not
-stock non-uniform parity, mixed-record null/OOB or complete counter acceptance.
+stock non-uniform parity or complete counter acceptance.
+
+Sixteen additional controls extend the same 16/32-byte fixture with null and
+bounded views (`--[reference-][ordered-]indexed-record-counters {16|32}
+{null|bounds}`). Null replaces one entire UAV, not a non-null data UAV lacking
+its required counter. Its lanes append no data and consume all-zero records;
+the live view retains all eight even-tagged records. Intermediate counts are
+eight/zero and final counts are zero/zero.
+
+Bounds uses explicit RWStructuredBuffer IncrementCounter/DecrementCounter and
+the returned structured indices rather than assuming a physical layout for
+opaque Append/Consume overflow. Each two-element view starts at UINT_MAX,
+reaches seven after eight increments, and returns to UINT_MAX after eight
+decrements. Exactly two records per view survive; their unordered input/output
+tag sets must agree, with independent parity, exact field/padding and complete
+zero-record oracles. All out-of-view stores preserve allocation guards.
+Both workloads retain late descriptor copies, observably reversed GPU heaps,
+upload/counter guards, replay and held lifetime. Owned uses non-uniform
+selection; stock uses branches, without a non-uniform parity claim.
+The [counter instruction contract](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/imm-atomic-alloc--sm5---asm-)
+defines unclamped wraparound; [structured loads](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld-structured--sm5---asm-)
+define zero for out-of-range element indices. No out-of-record byte offsets
+or undefined opaque append storage assumptions enter these oracles.
 
 Native timestamp query heaps own checked slot storage separately from runtime
 private memory. Recording and submission snapshots each retain it; releasing
