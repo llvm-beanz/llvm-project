@@ -143235,3 +143235,59 @@ pressure and priority ordering require an authorized isolated environment; this
 host is shared and was not stressed. The accepted static-sampler mismatch
 exception remains the only policy exception. No KMD, system driver, registry,
 signing or reboot configuration was changed.
+
+# W2 public buffer atomic validation
+
+The next descriptor acceptance gap was public buffer atomic execution, not
+another append/consume payload count. Existing mixed-record counters already
+cover 16/32/2048-byte strides, and native raw/structured and typed atomic
+fixtures explicitly do not establish owned D3D12 execution.
+
+Commit ffccb403df6d extends those native fixtures with signed and unsigned
+compare-store success/failure and invalid-address stores. Intermediate values
+are independently observed by later compare-exchange/min operations, so omitted
+or unconditional compare-stores cannot pass by restoring the final state.
+The original final-state layout stays unchanged. Both fixtures pass SIMD4,
+SIMD8, scalar and AOT, heap and legacy bindings, with exact guards and repeats.
+Their existing CRLF storage caused staged whitespace failures; normalize edited
+split-file test files to LF and retain that process rule in FeMe instructions.
+
+Commit 60c6e6b579ce adds profile v189 and 32 required public controls. The package
+extracts shader.hlsl from the native fixtures with split-file next to the compiler
+DLL rather than copying shader bodies. Original SM6.0 DXIL and SM5.1 DXBC execute
+on direct and compute queues, owned and reference, with ordinary replay and held
+ordering. Three dispatch phases reset all three 1,024-byte allocations: live
+nonzero views, different view origins and a different shader-visible heap, then
+null state descriptors. Descriptor copies happen after recording. Independent
+old/state oracles check every allocation/output/padding word and unchanged upload
+storage. Five active lanes include a partial final wave. Held owned cases also
+release list/allocator/root/PSO definitions as retention hardening; both routes
+retain resources and shader-visible heaps and reference retains its definitions.
+
+All 32 public controls and both native fixtures pass. The generated inventory
+contains 6,646 unique required gates, all registered, and exactly 32 new buffer
+atomic gates. Logs are build-rel\w2-v189-buffer-atomics-final.log and
+build-rel\w2-v189-native-buffer-atomics.log. These are lane-owned 32-bit atomic
+execution controls, not inter-thread contention, memory-order/barrier,
+64-bit/ROV or complete counter/atomic acceptance. The full regressions and final
+package provenance are recorded below after completion.
+
+W2 remains open. Next steps are contention/order/barrier and remaining
+descriptor/promise/counter acceptance, verified foreign multi-subresource/plane
+sharing contracts or truly clean public refusal, broader admitted resource/view/
+format and state/queue/removal coverage. Residency pressure and priority ordering
+require an authorized isolated environment, not this shared host. No capability
+advertisement, bridge/artifact ABI, product feature level, accepted exception,
+KMD, system driver, registry, signing or reboot configuration was changed.
+
+The full assertions-enabled, sccache-backed, PCH-disabled main regression passes
+4,472 cases (15 skipped, 10 unsupported) in 959.32 seconds with one worker and
+timeout 900. The complete public compiler suite passes 6,667/6,667 processes in
+1,755.29 seconds with two workers. Both launchers verified FeMe CPU Vulkan Device;
+the suites were sequential and the public package compiler matched the main
+build. Every one of the 6,646 unique required gates matches a registration and
+full-run PASS record, as do all eight accepted sampler mismatch diagnostics.
+There are no shared-layout diagnostic gates. Full logs are
+build-rel\w2-v189-check-feme.log and build-rel\w2-v189-public-compiler.log.
+Refresh main compiler provenance before the external package after the final
+notes commit, then check the clean-HEAD revision and both compiler DLL hashes.
