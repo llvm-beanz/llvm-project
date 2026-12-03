@@ -147045,3 +147045,138 @@ remain unchanged.
 The prior notes are preserved as an exact byte prefix. This append is
 committed separately LAST; unrelated untracked files and the adjacent
 CTS checkout's existing changes are preserved. Nothing was pushed.
+
+# CTS memory-controlled child exits and late masked continuations
+
+The repeated run-aoxjq2lj request starts from the guarded-tail baseline:
+214 original problems Pass, 13 Fail, plus five known timeout exclusions.
+The branch is not mid-rebase and its tracked tree is clean at 0acf8b40338e.
+Continue the binary-search child-control blocker rather than relaxing the
+shared-tail dominance/ownership checks repaired in the preceding request.
+
+The actual variant's first private-memory-dependent child header is bb84.
+Parent predication changes its induction loads, so originally uniform
+control is no longer safe to leave as a scalar branch. Broadening generic
+NeedsEnclosingMask to uniform children with internal branches was rejected:
+it exposed stale AtLatch/body-entry mask references after PHI folding and
+still left the natural tail exit divergent. Temporary WeakMaskPair repairs
+for that discarded route are not retained. The final change instead extends
+the existing closed-prefix proof to memory-dependent leaf headers, retaining
+the memory-independent latch and proven continuation requirements. The
+header joins the selected body exit in combined masking. A sole body
+candidate without resource/image calls needs this route too, as later
+private-memory search loops otherwise lack retained entry-mask state.
+
+After this routing, failure advanced through later child headers to
+Flow172. Its constants-only PHI initially has no data dependence on a load.
+Flattening an earlier load-controlled branch turns that PHI into a tainted
+select, but the original candidate snapshot never revisits its consumer.
+Collect batches until no candidates remain; each successful forced flatten
+removes a conditional branch. Keep explicit uniform votes authoritative and
+continue excluding other cycles' already-finalized decisions.
+
+Flow163 then exposed a late dispatch containing finalized insertion/search
+leaves. The late child getter now admits predicated ordinary/resource/image
+memory only when every remaining physical conditional is a direct mask.any
+vote. Retained live/side-effect entry PHIs, exactly one external predecessor,
+a unique exit, fresh uniformity, leaf membership and dispatch dominance are
+still required. Narrow those PHIs instead of rewalking the child interior.
+Late mask-operation discovery must skip those validated, mask-preserving
+interiors too: otherwise their already-predicated resource writes incorrectly
+block the surrounding dispatch. Earlier generic discovery retains its old
+behavior. Opaque calls, unmasked/non-voted memory children, nested children,
+erased entry state and invocation-mask changes remain excluded.
+
+The expanded native regression runs ten pipelines at widths four/eight:
+the existing pure variants, both memory dispatch polarities and private
+memory-header variants. The scalar oracle checks resource writes, carried
+results, bypass sentinels, inactive lanes and partial waves. A wrongly
+admitted bypass lane would loop forever, bounded by the execution guard.
+The memory variant fails with the original optimizer. The base fixture's
+loop backedges now use the existing relay captures (plus a child next-index
+capture), making the input itself pass verify before transformation instead
+of relying on repair of structurally non-dominating values. Opaque and
+non-voted memory controls remain negative cases.
+
+The first full suite caught a tightly coupled empty-arm issue: the new
+iteration discovers Flow6 earlier than the existing late memory cleanup.
+Forced flattening now accepts an empty arm only under the existing
+already-masked-memory/speculation proof, preserving opaque-call rejection.
+With an empty true arm, physical execution must still enter the false arm
+under its own predicate. The existing memory-diamond unit test now checks
+both polarities and both opaque-call modes. The first suite also records
+an intermittent differential-reference mismatch; its isolated rerun passes.
+Do not treat the downstream wrapper/lifetime errors after an earlier
+diagnostic as the original failure, or silence diagnostics to make probes
+appear successful.
+
+An intermediate complete suite passes 4,524 checks / 29 Unsupported, but
+the first broader CTS comparison catches a real regression in
+cov-function-loop-condition-constant-array-always-false. Aggregate broader
+counts stay 757 Pass / 10 Fail / 2 NotSupported: the new binary-search pass
+conceals this opposite transition unless individual case mappings are
+compared. Capture stops in its reference fragment, producing two modules,
+not the four-module successful-reference/variant sequence. After body
+flattening, backedge selects taint the natural bb2 header. Repeated body
+discovery must not claim that already-owned exit as an interior diamond.
+
+Capture natural header/latch exit-check blocks before mutation and pass
+their ownership explicitly to the pre/post-region scans. The new
+tainted-region-preserves-natural-exits.ll fails without that filter and
+passes with it. An independent differential reduction supplies
+memory-control-taint-fixpoint.ll, which fails with just taint iteration
+disabled and passes with the fix. Both retained regressions have valid
+inputs and meaningful memory arguments rather than relying on null loads.
+The final binary-search/constant-array CTS pair is two Pass.
+
+Final cached, assertion-enabled, PCH-free validation:
+LIT_OPTS='-j 1' cmake --build build-rel --target feme_vulkan feme-opt
+check-feme --parallel 6 passes 4,525 checks / 29 Unsupported in 305.68s.
+All 59 Linearize unit tests pass, including the expanded negative controls.
+Checkout clang-format verifies the changed C++ ranges; changed embedded C
+ranges were formatted separately. Compiler/tests/design are committed as
+6953e6721819; verified results and roadmap updates are c701fb4bedeb.
+
+Fresh final exact comparisons against shared-tail show only binary-search
+Fail -> Pass, with no passing-case regressions:
+original227 = 215 Pass / 12 Fail;
+broader769 = 758 Pass / 9 Fail / 2 NotSupported;
+GraphicsFuzz757 = 748 Pass / 9 Fail;
+loop72 and focused26 are all Pass.
+Every selection verified FeMe in its own launch environment, serially and
+without overlapping our builds/full suites. All 1,115 final QPA headers
+verify vendor 0x10000 and FeMe CPU Vulkan Device: 239 original, 778 broader,
+72 loop and 26 focused. A separate complete artifact scan verifies all
+2,138 current-request QPAs, including preliminary captures/comparisons.
+
+Artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-0952/:
+child-memory-owned-{original,broader,loop-controls,focused}-final/report.txt,
+child-memory-owned-comparison-verification.log,
+child-memory-owned-check-feme-final.log,
+all-child-memory-qpa-identities.log and owned-exit-final-pair/report.txt.
+The first comparison, constant-array-regression-capture/, failed initial
+full suite and successful isolated/intermediate suites are preserved too.
+Session files retain the captured/named modules, independent reductions,
+fail-before logs and final comparison script. All five temporary optimizer
+copies have been removed after their reductions and proofs completed.
+
+This is one additional original repair, not another full CTS run or a
+claim that the device is conformant. Eight original GraphicsFuzz cases,
+one genuine multiphase tessellation-control barrier, two mandatory-feature/
+conformance checks and one experimental fence-timeout Fail remain. Four
+finite-compute runner timeouts and the intentional device-loss timeout
+were not rerun or claimed repaired. The broader GraphicsFuzz control set
+also retains its pre-existing failure outside the original problem list.
+No feature advertisements, unroll policy or dominance guards were relaxed.
+
+Next work needs broader, separately proved CFG/entry-state/live-out support
+for those eight cases, actual multiphase barrier scheduling, implementation
+of the missing mandatory features and a real watchdog/device-loss policy.
+Do not extend the leaf proof to memory-dependent latches, nested children,
+arbitrary multi-exit regions or non-voted private-memory control merely
+because the binary-search instance now works.
+
+The preceding 9,366,228 note bytes remain an exact prefix. Commit this append
+separately LAST. Unrelated untracked files and the adjacent CTS checkout's
+existing modifications are preserved. Nothing was pushed.
