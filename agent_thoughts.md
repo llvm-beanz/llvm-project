@@ -147314,3 +147314,167 @@ otherwise prevents.
 The preceding 9,374,568 note bytes remain an exact prefix. Commit this
 append separately LAST. Unrelated untracked files and the adjacent CTS
 checkout's existing modifications are preserved. Nothing was pushed.
+
+# CTS repeated signature inputs and flow-PHI conditions
+
+## Baseline and captured failure
+
+Continued the supplied run-aoxjq2lj report investigation from e6004edf9ae5,
+the verified 216-pass original-list baseline. The tracked tree was clean.
+The preceding 9,381,730 note bytes had SHA256
+`a09cb734beb9783fbd1fc89db935e58707f0a9846ecbf2f9650906402b8b1efe`.
+The original report still has 3,261,994 cases, including 199 Fail,
+16 InternalError and 17 Unrun; these 232 problems are not a fresh full run.
+
+Artifacts for this request are under
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1213/`.
+A new bounded seven-case capture (`seven-baseline/`) reproduced the seven
+remaining original GraphicsFuzz failures on the confirmed FeMe ICD.
+The reference/variant distinction is preserved: cosh, nested-break,
+global-counter-exhaust, large-array and loop-call-discard fail in the
+reference fragment; sample-texture and stable-mergesort reach a variant.
+Named snapshots remain in this session's files directory.
+
+Selected the 240-line reference fragment for
+`cov-function-nested-loops-break-early-never-discard`. The first rejection
+is the child at bb28 with an unsupported body branch at Flow5; the parent
+bb13 prefix and discard diagnostics are secondary. The outer bb13 gate
+tests `FragCoord.y uge 0`; a fresh equivalent signature-input read in bb60
+feeds `FragCoord.y olt 0` into the Flow5 PHI. These predicates are exact
+complements, including NaNs. The earlier helper recognized only branches
+on the identical SSA condition.
+
+An initial common-input/direct-branch prototype did not remove this
+blocker: the inner comparison is a PHI input, not a branch condition.
+A temporary captured-IR substitution of the proved false PHI input made
+Linearize succeed; the named capture was restored afterward. Extending
+the proof to that scalar comparison made Linearize/SIMDize/verify succeed.
+The seven-case prototype then passed nested-break while retaining six
+failures, and all 114 existing Linearize lit tests passed.
+
+## Bounded implementation and regression coverage
+
+Common only identical dominating constant-index canonical InputLoad calls
+within a function. Walk the dominator tree, reject operand-bundled calls
+and dynamic indices, and combine metadata using LLVM's existing CSE helper.
+No global purity/memory attributes are added: signature reads retain their
+invocation context. OutputLoad is mutable and is not included; neither are
+resources, helper queries or the other stage operations.
+
+Keep the original identical-SSA branch proof. New comparison facts require
+scalar i1 results, PHI-only uses, identical operand SSA values, and identical
+or exactly inverse comparison predicates. An earlier branch's specific
+edge, not just its block, must dominate the comparison. Collect proofs
+before rewriting any values/edges. Only affected original branch folds use
+constant-terminator/unreachable-block cleanup; comparison substitution does
+not introduce global CFG simplification or weaken region/ownership proofs.
+
+`repeated-stage-input-loop-condition.ll` adds four native pipelines:
+widths four/eight and both outer-gate polarities. The harness executes
+9,408 combinations covering negative/positive values, NaNs, infinities,
+signed zero, zero-trip parent loops, mixed/inactive/helper lanes, carried
+state, optional output writes and both returned masks. Its reduced shader
+fails with the saved baseline optimizer at the same child/Flow5 boundary.
+Structural controls retain mutable output reads across a write, differing
+component/vertex reads, dynamic rows and non-dominating sibling reads.
+A freeze/range-metadata control checks safe metadata weakening during CSE.
+
+## Rejected broad propagation and retained evidence
+
+The first full check found one real regression, despite all lit controls
+passing: NestedCycleInsideFlattenedDiamondArmInheritsOuterDiamondsMask lost
+its active.live entry PHI after a newly inferred comparison removed an
+exit from a genuinely non-returning child. That run records 4,527 Pass,
+29 Unsupported and one Fail in 309.71 seconds, retained as
+`repeated-input-natural-exit-prototype-check-feme.log`.
+
+Protecting direct exit conditions restored all 59 Linearize units. An
+owning full-check attempt using an intermediate header/latch-only guard
+was cancelled before tightening that guard; its log is retained as
+`repeated-input-header-only-cancelled-check.log`, not counted as success.
+The broader direct-exit guard still was not sufficient.
+
+Exact original comparison then found 217 Pass/10 Fail with just the
+intended improvement, but exact broader comparison caught a regression
+in `do-while-with-always-true-if`. Its aggregate 759 Pass/8 Fail/
+2 NotSupported hid one gained case and one lost case. Those reports are
+retained in `repeated-input-direct-exit-{original,broader}/`, with
+`repeated-input-direct-exit-comparison.log`.
+
+The new capture (`repeated-input-regression-capture/`) shows the reference
+fragment's repeated comparison feeding `select undef, true, comparison`,
+then its loop exit. Direct-user protection missed that expression. Early
+comparison substitution made inactive-lane exit handling disappear and
+the formerly passing CTS case timed out in both bounded attempts.
+
+The final scope substitutes new comparison facts only into PHIs, leaving
+direct and expression-based exits to existing loop mask lowering. The
+new reduced preserve-exit fixture retains its OGT comparison under final
+source, while the saved broad optimizer wrongly removes it. No unrelated
+entry-mask or infinite-loop support was added. Both actual CTS controls
+then passed together in `repeated-input-two-controls/`, and all 59
+Linearize units plus the focused native/structural lit tests passed.
+
+Final full-suite and exact-selection outcomes follow after collection
+completes. All preliminary failures and captures remain evidence, not
+successful final validation.
+
+## Verified final outcomes and remaining work
+
+The final source passes the required cached, assertion-enabled, PCH-free
+build of feme_vulkan, feme-opt and check-feme with LIT_OPTS='-j 1':
+4,528 Pass / 29 Unsupported in 305.86 seconds, no failures. The full log
+is `repeated-input-check-feme-final.log`. The separate final 59/59
+Linearize unit results are in `repeated-input-linearize-units-final.log`.
+Diff-scoped clang-format, formatting of the new embedded C harness,
+input/output IR verification and git whitespace checks passed.
+
+Fresh serial finite comparisons against the preceding
+resource-merge-stable baseline prove identical key sets and exactly one
+status improvement: nested-break Fail -> Pass. No final regression remains:
+
+- Original 227: 217 Pass / 10 Fail.
+- Broader 769: 760 Pass / 7 Fail / 2 NotSupported.
+- GraphicsFuzz 757: 750 Pass / 7 Fail.
+- Loop controls 72 and focused controls 26: all Pass, unchanged.
+
+Final reports are `repeated-input-{original,broader,loop-controls,focused}-
+final/report.txt`; `repeated-input-comparison-verification.log` records
+the exact status comparisons and verifies every final QPA identity:
+237 original, 776 broader, 72 loop and 26 focused, totaling 1,111.
+`all-repeated-input-qpa-identities.log` verifies all 2,156 current-request
+QPAs, including the initial seven captures, broad-prototype comparisons,
+timeout capture and restored two-case controls. Every CTS selection checked
+FeMe in its own launch environment. Builds/full suites did not overlap
+our CTS selections; the final full check ran after all final selections.
+
+Source/test/design commit: e753c6d2d115.
+Verified report/roadmap commit: 5a9783c595b5.
+Both temporary optimizer binaries were removed after their differential
+proofs; captured IR and logs remain. No temporary diagnostics or broad
+comparison/exit-folding experiments remain in source.
+
+Six original GraphicsFuzz cases still fail: cosh-return-inf-unused,
+cov-function-global-loop-counter-sample-texture,
+cov-global-loop-counter-exhaust-calling-function-twice,
+cov-nested-loop-large-array-index-using-vector-components,
+loop-call-discard and spv-stable-mergesort-flatten-selection-dead-continues.
+They still require separate closed-region, entry-state, shared-exit and
+live-out proofs; this change adds none of those broader CFG capabilities.
+The captured sample-texture variant and the smaller reference failures
+remain useful next investigation targets, without weakening dominance,
+child ownership or invocation-mask constraints.
+
+The genuine multiphase tessellation-control barrier, mandatory-feature/
+truthful-nonconformance checks and experimental compute_2048x2048 fence
+timeout also remain failures. Four finite-compute runner timeouts and one
+intentional device-loss timeout remain excluded and were not relaunched.
+Thus 217 of the original 232 problems pass, with ten finite failures and
+five exclusions; no fresh full CTS run or conformance pass is claimed.
+Further work needs genuine CFG support, multiphase scheduling, missing
+mandatory features and a tested watchdog/device-loss policy, not capability
+advertisement changes or broader speculative predicate propagation.
+
+All preceding 9,381,730 note bytes remain an exact prefix. Commit this
+append separately LAST. Unrelated untracked files and the adjacent CTS
+checkout's existing modifications are preserved. Nothing was pushed.
