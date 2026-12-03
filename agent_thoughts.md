@@ -143411,3 +143411,69 @@ feature advertisement, bridge/artifact ABI, KMD, registry, signing or reboot
 setting changed. After this separate notes commit, refresh the main compiler
 before the external package, verify exact clean-HEAD provenance and matching
 DLL hashes, and retain final checks in build-rel\w2-v192-final-provenance.log.
+
+# W2 mixed-record null and bounds acceptance
+
+Profile v193 adds sixteen owned/reference normal/held controls to the existing
+two-view 16/32-byte record fixture. Commit c7b32d0fc0c4 implements the initial
+controls; all 34 original/new record gates pass in 50.01 seconds. Null replaces
+one entire UAV, not a non-null data UAV lacking its required counter. Only the
+eight even-tagged live records survive, null consumes return all-zero records,
+intermediate counters equal eight/zero and final counters return to zero.
+
+Bounds deliberately uses explicit RWStructuredBuffer IncrementCounter and
+DecrementCounter indices rather than asserting an opaque Append/Consume
+overflow layout. The documented instruction contract defines unclamped
+unsigned counter wraparound, and structured element-index OOB loads return
+zero. Two-element views start at UINT_MAX, reach seven after eight increments,
+and return to UINT_MAX after eight decrements. Exactly two records per view
+survive with independent exact field/padding, parity and tag-set oracles.
+All out-of-view payload bytes and all counter guards remain unchanged.
+
+Commit 862dc98b30a3 strengthens the bounds oracle with every lane's actual
+increment/decrement ticket in disjoint output metadata. Each phase/view must
+contain UINT_MAX and zero through six exactly once. Stored tags must own their
+increment tickets; each consumed record must match its decrement ticket's
+stored record or be entirely zero when that index is out of view. Unordered
+tag-set equality alone cannot establish that lane-to-index relationship.
+All 34 controls pass again in 128.76 seconds. Both workloads preserve late CPU
+descriptor copies, reversed consume heaps with compensating indices, complete
+source/output/counter guards, unchanged uploads, replay and held lifetime.
+Owned uses non-uniform indexing; positive stock controls explicitly use
+branches, retaining the existing non-uniform stock diagnostic and its limitation.
+
+The cached, assertions-enabled, PCH-disabled main regression passes 4,474 cases
+(15 skipped, 10 unsupported) in 1,154.32 seconds. The complete compiler-backed
+public suite passes 6,755/6,755 cases in 3,395.98 seconds. Both suites run
+sequentially with one worker and timeout 900; each launcher verifies FeMe CPU
+Vulkan Device. All 6,734 unique required gates match registrations and exact
+full-run PASS records, including all sixteen boundary controls. All eight
+accepted sampler diagnostics pass; shared-layout diagnostics remain empty.
+Main/package compiler DLL hashes agree. Commit 5484c6b997c8 records the full
+evidence. Logs are build-rel\w2-v193-check-feme.log,
+build-rel\w2-v193-public-compiler.log, build-rel\w2-v193-record-boundaries.log
+and build-rel\w2-v193-record-tickets.log.
+
+Review revisited the already documented v144/v147 shared-open experiments,
+not new driver experiments. Zero private sizes still lead to open; null open
+callbacks are not a capability opt-out; both E_NOTIMPL and E_INVALIDARG at
+open remove the device. Compatibility tier zero retains baseline cross-API
+sharing, while unsupported cross-node sharing does not disable same-adapter
+handles. These limits are now explicit in feme\.instructions.md. Do not retry
+them as new clean-refusal fixes or disguise an unknown layout as out of memory.
+
+W2 remains open. Next steps are the remaining binding/promise, descriptor/
+counter/atomic, resource/view/format and state/queue acceptance matrices;
+verified foreign multi-subresource/plane contracts or rejection before the
+creation DDI; stock planar imported-resource parity distinct from source-copy
+oracles; and residency-pressure/priority evidence on an authorized isolated
+host or verified admission constraints. This shared host was not stressed.
+No new policy exception, feature advertisement, bridge/artifact ABI, KMD,
+registry, signing or reboot setting changed.
+
+After this separate notes commit, refresh the main compiler before the external
+package. Verify the final native compiler/DDI fixture and all 34 record controls,
+then require exact clean-HEAD revision in the no-argument package smoke and
+matching compiler DLL SHA256 values. Retain the final checks in
+build-rel\w2-v193-final-native.log, build-rel\w2-v193-final-records.log and
+build-rel\w2-v193-final-provenance.log.
