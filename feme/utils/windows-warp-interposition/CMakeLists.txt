@@ -503,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 194)
+  set(FEME_WARP_PROFILE_VERSION 195)
   set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
@@ -1360,6 +1360,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
                                finite-array1d-srv finite-array2d-srv
                                cube-srv cube-array-srv
                                finite-cube-srv finite-cube-array-srv
+                               image1d-srv image3d-srv
+                               finite-image1d-srv finite-image3d-srv
                                finite-typed finite-structured)
       set(runtime_fixture
         "${WARP_COMPILER_OUTPUT_DIR}/owned-${view_kind}-runtime-promises.dxil")
@@ -1408,6 +1410,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DCUBE_SRV=1)
       elseif(view_kind STREQUAL "finite-cube-array-srv")
         set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DCUBE_ARRAY_SRV=1)
+      elseif(view_kind STREQUAL "image1d-srv")
+        set(view_defines -DIMAGE1D_SRV=1)
+      elseif(view_kind STREQUAL "image3d-srv")
+        set(view_defines -DIMAGE3D_SRV=1)
+      elseif(view_kind STREQUAL "finite-image1d-srv")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DIMAGE1D_SRV=1)
+      elseif(view_kind STREQUAL "finite-image3d-srv")
+        set(view_defines -DFINITE_IMAGE_BUFFERS=1 -DIMAGE3D_SRV=1)
       elseif(view_kind STREQUAL "finite-typed")
         set(view_defines -DFINITE_BUFFER_TABLES=1 -DTYPED_BUFFERS=1)
       elseif(view_kind STREQUAL "finite-structured")
@@ -1447,6 +1457,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
                              finite-array1d-uav finite-array2d-uav
                              finite-array1d-srv finite-array2d-srv
                              finite-cube-srv finite-cube-array-srv
+                             finite-image1d-srv finite-image3d-srv
                              finite-typed finite-structured
                              unbounded unbounded-finite-table unbounded-typed
                              unbounded-structured unbounded-image unbounded-image1d unbounded-image3d
@@ -1454,6 +1465,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
                              unbounded-filtered-comparison
                              unbounded-array1d-srv unbounded-array2d-srv
                              unbounded-cube-srv unbounded-cube-array-srv
+                             unbounded-image1d-srv unbounded-image3d-srv
                              unbounded-array1d-uav unbounded-array2d-uav)
       set(policies legacy default volatile static-execute static)
       set(promise_fixture "${WARP_DXIL_ROOT_PROMISE_FIXTURE}")

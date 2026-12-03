@@ -5233,6 +5233,10 @@ enum class RootPromiseViewKind {
   CubeArraySRV,
   FiniteCubeSRV,
   FiniteCubeArraySRV,
+  Image1DSRV,
+  Image3DSRV,
+  FiniteImage1DSRV,
+  FiniteImage3DSRV,
   TableAlias,
 };
 
@@ -5263,7 +5267,12 @@ UINT sampledPromiseLayers(RootPromiseViewKind Kind) {
 }
 
 UINT sampledPromiseMips(RootPromiseViewKind Kind) {
-  return isCubeSRVPromise(Kind) ? 2 : 1;
+  return isCubeSRVPromise(Kind) || Kind == RootPromiseViewKind::Image1DSRV ||
+                 Kind == RootPromiseViewKind::Image3DSRV ||
+                 Kind == RootPromiseViewKind::FiniteImage1DSRV ||
+                 Kind == RootPromiseViewKind::FiniteImage3DSRV
+             ? 2
+             : 1;
 }
 
 bool isFiniteImagePromise(RootPromiseViewKind Kind) {
@@ -5278,7 +5287,9 @@ bool isFiniteImagePromise(RootPromiseViewKind Kind) {
          Kind == RootPromiseViewKind::FiniteArray1DSRV ||
          Kind == RootPromiseViewKind::FiniteArray2DSRV ||
          Kind == RootPromiseViewKind::FiniteCubeSRV ||
-         Kind == RootPromiseViewKind::FiniteCubeArraySRV;
+         Kind == RootPromiseViewKind::FiniteCubeArraySRV ||
+         Kind == RootPromiseViewKind::FiniteImage1DSRV ||
+         Kind == RootPromiseViewKind::FiniteImage3DSRV;
 }
 
 bool isFiniteBufferPromise(RootPromiseViewKind Kind) {
@@ -6204,15 +6215,20 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       ViewKind == RootPromiseViewKind::FiniteAddressSampling;
   const bool CubeSRV = isCubeSRVPromise(ViewKind);
   const bool CubeArraySRV = isCubeArraySRVPromise(ViewKind);
+  const bool Image1DSRV = ViewKind == RootPromiseViewKind::Image1DSRV ||
+                          ViewKind == RootPromiseViewKind::FiniteImage1DSRV;
+  const bool Image3DSRV = ViewKind == RootPromiseViewKind::Image3DSRV ||
+                          ViewKind == RootPromiseViewKind::FiniteImage3DSRV;
+  const UINT SampledMips = sampledPromiseMips(ViewKind);
   const UINT SampledWidth =
-      AddressSampling || FilteredComparison || CubeSRV ? 2 : 1;
-  const UINT SampledHeight = CubeSRV ? 2 : 1;
+      AddressSampling || FilteredComparison || SampledMips > 1 ? 2 : 1;
+  const UINT SampledHeight = CubeSRV || Image3DSRV ? 2 : 1;
+  const UINT SampledDepth = Image3DSRV ? 2 : 1;
   const UINT ComparisonSamplerCount = FilteredComparison ? 4 : 2;
   const bool Array1DSRV = ViewKind == RootPromiseViewKind::Array1DSRV ||
                           ViewKind == RootPromiseViewKind::FiniteArray1DSRV;
   const bool ArraySRV = isArraySRVPromise(ViewKind);
   const UINT SampledLayers = sampledPromiseLayers(ViewKind);
-  const UINT SampledMips = sampledPromiseMips(ViewKind);
   const bool TableAlias = ViewKind == RootPromiseViewKind::TableAlias;
   const bool Structured = ViewKind == RootPromiseViewKind::Structured ||
                           ViewKind == RootPromiseViewKind::FiniteStructured;
@@ -6378,12 +6394,15 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   constexpr UINT MaxReadbackBytes =
       UAVReadbackStart + UAVArrayLayers * UAVMipCount * FootprintAlignment;
   auto SampledLayerOffset = [&](UINT Subresource) {
-    const UINT ImageOffset = FiniteImage && (ArraySRV || CubeSRV) ? 3072 : 1536;
-    return ImageOffset + Subresource * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+    const UINT ImageOffset =
+        FiniteImage && (ArraySRV || SampledMips > 1) ? 3072 : 1536;
+    return ImageOffset +
+           Subresource * FootprintAlignment * (Image3DSRV ? 2 : 1);
   };
   const UINT SampledSubresources = SampledLayers * SampledMips;
   const UINT UAVSubresources = UAVMipCount * (ArrayUAV ? UAVArrayLayers : 1);
-  const UINT UploadBytes = CubeSRV ? SampledLayerOffset(SampledSubresources)
+  const UINT UploadBytes = SampledMips > 1
+                               ? SampledLayerOffset(SampledSubresources)
                            : FiniteImage && ArraySRV ? 4608
                            : ArrayUAV                ? ArrayUAVUploadBytes
                            : ImageUAV3D              ? 3584
@@ -6468,18 +6487,21 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       for (UINT Layer = 0; Layer < SampledLayers; ++Layer)
         for (UINT Mip = 0; Mip < SampledMips; ++Mip) {
           float LayerTexel = Texel + Layer * 64 + Mip * 1024;
-          for (UINT Y = 0; Y < (SampledHeight >> Mip); ++Y)
-            for (UINT X = 0; X < (SampledWidth >> Mip); ++X) {
-              float Pixel = LayerTexel + (CubeSRV ? X * 8 + Y * 16 : 0);
-              std::memcpy(
-                  &Source[(SampledLayerOffset(Layer * SampledMips + Mip) +
-                           Y * 256) /
-                              sizeof(UINT) +
-                          X],
-                  &Pixel, sizeof(Pixel));
-            }
+          for (UINT Z = 0; Z < std::max(1u, SampledDepth >> Mip); ++Z)
+            for (UINT Y = 0; Y < std::max(1u, SampledHeight >> Mip); ++Y)
+              for (UINT X = 0; X < (SampledWidth >> Mip); ++X) {
+                float Pixel = LayerTexel +
+                              (SampledMips > 1 ? X * 8 + Y * 16 + Z * 32 : 0);
+                std::memcpy(
+                    &Source[(SampledLayerOffset(Layer * SampledMips + Mip) +
+                             (Z * std::max(1u, SampledHeight >> Mip) + Y) *
+                                 256) /
+                                sizeof(UINT) +
+                            X],
+                    &Pixel, sizeof(Pixel));
+              }
         }
-      if (SampledWidth == 2 && !CubeSRV) {
+      if (SampledWidth == 2 && SampledMips == 1) {
         float SecondTexel = FilteredComparison ? 1 - Texel : Texel + 16;
         std::memcpy(&Source[SampledLayerOffset(0) / sizeof(UINT) + 1],
                     &SecondTexel, sizeof(SecondTexel));
@@ -6539,11 +6561,14 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
   }
   if (AllClasses) {
     D3D12_RESOURCE_DESC ImageDesc{};
-    ImageDesc.Dimension = Array1DSRV ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
-                                     : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    ImageDesc.Dimension = Array1DSRV || Image1DSRV
+                              ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
+                          : Image3DSRV ? D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                                       : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     ImageDesc.Width = SampledWidth;
     ImageDesc.Height = SampledHeight;
-    ImageDesc.DepthOrArraySize = static_cast<UINT16>(SampledLayers);
+    ImageDesc.DepthOrArraySize =
+        static_cast<UINT16>(Image3DSRV ? SampledDepth : SampledLayers);
     ImageDesc.MipLevels = static_cast<UINT16>(SampledMips);
     ImageDesc.Format = DXGI_FORMAT_R32_FLOAT;
     ImageDesc.SampleDesc.Count = 1;
@@ -6576,7 +6601,7 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       bool ComparisonFilter = Comparison && I < ComparisonSamplerCount;
       Sampler.Filter = ComparisonFilter
                            ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
-                       : AddressSampling || (CubeSRV && (I & 1))
+                       : AddressSampling || (SampledMips > 1 && (I & 1))
                            ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
                            : D3D12_FILTER_MIN_MAG_MIP_POINT;
       if (FilteredComparison && ComparisonFilter && I >= 2)
@@ -6708,7 +6733,15 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
         ImageView.Format = DXGI_FORMAT_R32_FLOAT;
         ImageView.Shader4ComponentMapping =
             D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        if (CubeArraySRV) {
+        if (Image1DSRV) {
+          ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE1D;
+          ImageView.Texture1D.MostDetailedMip = I == 1 ? 1 : 0;
+          ImageView.Texture1D.MipLevels = 1;
+        } else if (Image3DSRV) {
+          ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+          ImageView.Texture3D.MostDetailedMip = I == 1 ? 1 : 0;
+          ImageView.Texture3D.MipLevels = 1;
+        } else if (CubeArraySRV) {
           ImageView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
           ImageView.TextureCubeArray.MostDetailedMip = I == 1 ? 1 : 0;
           ImageView.TextureCubeArray.MipLevels = 1;
@@ -6823,7 +6856,8 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
       Destination.SubresourceIndex = Subresource;
       Input.PlacedFootprint = {SampledLayerOffset(Subresource),
                                {DXGI_FORMAT_R32_FLOAT, SampledWidth >> Mip,
-                                SampledHeight >> Mip, 1, 256}};
+                                std::max(1u, SampledHeight >> Mip),
+                                std::max(1u, SampledDepth >> Mip), 256}};
       List->CopyTextureRegion(&Destination, 0, 0, 0, &Input, nullptr);
     }
     Transition(Image.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
@@ -7156,6 +7190,15 @@ HRESULT exerciseRootPromises(ID3D12Device *Device, D3D12_SHADER_BYTECODE Shader,
                       ? 0
                       : Extent | (Extent << 8) | (1u << 16) |
                             (CubeArraySRV ? 1u << 24 : 0);
+            } else if (Image1DSRV || Image3DSRV) {
+              const UINT Mip = Second ? 1 : 0;
+              float Value;
+              std::memcpy(&Value,
+                          &Source[SampledLayerOffset(Mip) / sizeof(UINT)],
+                          sizeof(Value));
+              const UINT Corner = Image3DSRV ? 56 : 8;
+              Sample = static_cast<UINT>(Value) +
+                       (Mip == 0 ? (SamplerSecond ? Corner / 2 : Corner) : 0);
             } else if (FilteredComparison) {
               const UINT First = Texel > 0.5f ? 1 : 0;
               if (I == 4)
@@ -10769,6 +10812,10 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[3], L"unbounded-cube-array-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-cube-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-cube-array-srv") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-image1d-srv") == 0 ||
+       std::wcscmp(Argv[3], L"unbounded-image3d-srv") == 0 ||
+       std::wcscmp(Argv[3], L"finite-image1d-srv") == 0 ||
+       std::wcscmp(Argv[3], L"finite-image3d-srv") == 0 ||
        std::wcscmp(Argv[3], L"finite-address-sampling") == 0)) {
     UnboundedPromises = std::wcsncmp(Argv[3], L"unbounded", 9) == 0;
     FinitePromiseRanges = std::wcscmp(Argv[3], L"unbounded-finite-table") == 0;
@@ -10829,6 +10876,14 @@ int wmain(int Argc, wchar_t **Argv) {
             ? RootPromiseViewKind::FiniteCubeSRV
         : std::wcscmp(Argv[3], L"finite-cube-array-srv") == 0
             ? RootPromiseViewKind::FiniteCubeArraySRV
+        : std::wcscmp(Argv[3], L"unbounded-image1d-srv") == 0
+            ? RootPromiseViewKind::Image1DSRV
+        : std::wcscmp(Argv[3], L"unbounded-image3d-srv") == 0
+            ? RootPromiseViewKind::Image3DSRV
+        : std::wcscmp(Argv[3], L"finite-image1d-srv") == 0
+            ? RootPromiseViewKind::FiniteImage1DSRV
+        : std::wcscmp(Argv[3], L"finite-image3d-srv") == 0
+            ? RootPromiseViewKind::FiniteImage3DSRV
         : std::wcscmp(Argv[3], L"table-alias") == 0
             ? RootPromiseViewKind::TableAlias
             : RootPromiseViewKind::Raw;

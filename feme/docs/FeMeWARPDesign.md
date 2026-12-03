@@ -2916,6 +2916,18 @@ wrong-class and held-sibling removal controls retain their existing contract.
 Cube seams, broader filter/address behavior and complete W2 acceptance remain
 open.
 
+Profile v195 extends the same finite/unbounded promises to scalar Texture1D and
+Texture3D SRVs. Both owned and stock routes retain the same non-uniform resource/
+sampler expression. Views select two physical mips with distinct tagged float
+data. Center samples distinguish point from linear filtering across two line
+texels or eight volume texels, making resource and sampler rebinding separately
+observable. Per-mip footprints preserve nonzero dimensions and volume depth;
+sampled uploads remain disjoint from companion UAV initialization. Nulls, full
+upload/output guards, fresh replay, legal static/static-while-set input data,
+volatile writable data and held lifetime retain existing oracles. These controls
+do not add dimension queries or establish complete filter/address/format or W2
+acceptance.
+
 Structured counter views additionally execute mixed 16-byte records containing
 uint, uint2 and float fields. Append/consume pipelines share selected structured
 storage and a separate 4096-byte-aligned counter; explicit buffer transitions and

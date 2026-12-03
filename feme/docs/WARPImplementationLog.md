@@ -730,6 +730,25 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v195 scalar image descriptor promises
+
+Forty additional finite/unbounded Texture1D/Texture3D SRV gates reuse the
+all-class fixture. Both owned and stock routes execute the same non-uniform
+sampling expression through resource/sampler indices 299/2047. Two physical
+mips have distinct tagged float contents. Center samples distinguish exact
+point from linear interpolation across a two-texel line or eight-texel volume,
+making resource/sampler heap rebinding independently observable. Per-mip
+footprints preserve nonzero dimensions/depth and do not overlap companion UAV
+uploads. Nulls, full guards, fresh-data replay, legal static/static-while-set
+inputs, volatile writable data and held lifetime retain the existing contract.
+Eight owned wrong-class controls retain removal and held-sibling wakeup checks.
+
+All eighty scalar/cube image-promise gates pass together in 44.16 seconds
+(`build-rel\w2-v195-image-promises.log`). Cube dimension-query reference
+limitations remain explicit; scalar 1D/3D controls add no dimension queries.
+This closes these representative table-shape/promise gaps, not general
+filter/address/format, root-validation or complete W2 acceptance.
+
 #### Profile v194 cube descriptor promises
 
 Forty added original-DXIL controls extend finite/unbounded descriptor promises

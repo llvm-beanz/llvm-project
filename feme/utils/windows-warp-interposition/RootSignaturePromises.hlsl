@@ -44,6 +44,10 @@ Texture2DArray<float> images[RESOURCE_COUNT] : register(t3, space8);
 TextureCube<float> images[RESOURCE_COUNT] : register(t3, space8);
 #elif defined(CUBE_ARRAY_SRV)
 TextureCubeArray<float> images[RESOURCE_COUNT] : register(t3, space8);
+#elif defined(IMAGE1D_SRV)
+Texture1D<float> images[RESOURCE_COUNT] : register(t3, space8);
+#elif defined(IMAGE3D_SRV)
+Texture3D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #else
 Texture2D<float> images[RESOURCE_COUNT] : register(t3, space8);
 #endif
@@ -169,6 +173,11 @@ RWByteAddressBuffer output : register(u3);
 #else
       (uint)images[index].SampleCmpLevelZero(samplers[samplerIndex], uv, 0.5);
 #endif
+#elif defined(IMAGE1D_SRV)
+  uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex], 0.5, 0);
+#elif defined(IMAGE3D_SRV)
+  uint sample = (uint)images[index].SampleLevel(samplers[samplerIndex],
+                                                float3(0.5, 0.5, 0.5), 0);
 #elif defined(ARRAY2D_SRV)
   uint sample =
       (uint)images[index].SampleLevel(samplers[samplerIndex], float3(uv, 0), 0);
