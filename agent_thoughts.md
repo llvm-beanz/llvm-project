@@ -147900,3 +147900,142 @@ SHA256 4332d5878f614bed13a9050ff76450f083e5aa83b57fc89a90ee571266d61c9b.
 Commit this append separately LAST. Unrelated untracked files and the
 adjacent CTS checkout's pre-existing subprocess-executor edit remain
 untouched. Nothing was pushed.
+
+# CTS stable resource header gates before internal exits
+
+The repeated request concerns the original run-aoxjq2lj report, not a new
+full CTS execution. This follow-up starts from the verified 221/232 repair
+baseline at e1c5a3075811. Fresh isolated controls reproduce cosh and
+spv-stable-mergesort-flatten-selection-dead-continues failures while the
+previously repaired global-counter exhaustion case still passes. Artifacts
+are in /Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1708/.
+
+## Verified implementation
+
+The mergesort shader has four analogous leaf merge cycles. Their headers
+load a uniform resource predicate, optionally execute the actual internal
+induction exit check and checked merge work, or bypass both and continue at
+the latch. The header is not itself an exit check. Existing candidate
+filtering rejected memory-controlled body diamonds and left generic
+uniform-loop masking without the header exit it requires.
+
+Select the sole internal exit only after the existing
+recognizeUniformChainGateMergeBypass proof validates the optional header
+and its shared tail. This extension requires a leaf cycle, no divergent
+exit/check-body branches, no invocation-mask changes, maskable ordinary or
+resource memory and speculatable instructions. The header resource gate
+must remain independent of carried header PHIs and ordinary memory loads,
+including already-masked loads. Keep the existing shared two-predecessor
+merge immediately before the latch, checked/bypass mask and capture
+restoration, and live-lane gate voting. A separate uniform latch exit is
+allowed and makes native bypass tests finite. Reuse the existing ordinary
+memory-region instruction proof rather than duplicating it.
+
+Whole-function diamond flattening could defer a non-exit header gate
+without recording the enclosing entry masks: only recognized loop-control
+boundaries previously populated that cache. The native fixture exposed
+constant-true header entry seeds instead of its enclosing eligibility
+predicate. Record the current masks when the deferred block is the cycle
+header, using the existing first-authoritative-entry cache. This is a
+mask-lifetime repair, not permission to traverse finalized child trees or
+discard the existing invocation-mask restrictions.
+
+The design contract is updated. Source, native regression and design are
+committed as 6a5c3b51c0dd, [FeMe] Lower stable resource header gates before
+internal exits. Verified report/roadmap updates are committed separately
+as ec457cc1e5ad, [FeMe] Record verified optional-header CTS repair.
+
+## Native and compiler validation
+
+headerless-optional-resource-exit.ll executes eight native pipelines:
+widths four/eight and every gate/check polarity combination. Its scalar
+oracle covers 640 configurations per pipeline, 5,120 dispatches total,
+184,320 output/guard values, plus resource read/write counts and checked-work
+sums. Cases include a taken or skipped check, zero checked trips, separate
+internal/latch exits and captures, carried bypass values, private-memory
+updates, resource-controlled body diamonds and writes, mixed/empty entry
+masks, and partial waves. A null private pointer on untaken work protects
+against accidental speculative loads. Negative variants retain a resource
+dependency while adding carried-state, ordinary-load or masked-load gate
+dependencies, and reject volatile memory or invocation-mask changes.
+
+The saved 221-pass optimizer rejects the permanent positive fixture with
+the missing uniform-exit diagnostic; the complete native pipeline exits
+nonzero. Its final differential log is
+optional-header-tight-native-baseline-final.log. The earlier saved real
+mergesort shader likewise failed before the prototype and linearizes and
+verifies after it; real rendering, not compilation alone, establishes the
+CTS repair.
+
+Early native fixture failures remain documented in logs. The initial
+polarity edit used an SSA name beginning with lit's %s substitution token;
+rename it rather than changing runner behavior. An early two-relay fixture
+violated the unique exit-block precondition and was corrected to share the
+actual exit. The whole-function prewalk then exposed its unsupported shared
+merge; adding real checked resource writes makes this the intended deferred
+optional-header shape and tests their predication. The subsequent read-count
+mismatch led to inspecting the generated constant-true entry seed and
+repairing the deferred header's mask capture. No compilation-only or rejected
+native fixture is counted as a passing regression.
+
+The final cached, assertions-enabled, PCH-disabled full build/check command
+passes 4,531 checks / 29 Unsupported in 318.82 seconds. Compiler caching is
+/usr/local/bin/sccache. The command builds feme_vulkan, feme-opt and
+check-feme with six build jobs and one lit worker, allowing two retries.
+optional-header-tight-full-final-results.json contains only PASS and
+UNSUPPORTED; no FLAKYPASS or retry was needed. An earlier complete suite
+also passed 4,531/29 in 311.45 seconds before strengthening the memory-gate
+negative variants. No baseline reference-path flake occurred in either run.
+
+## Exact CTS verification and remaining work
+
+All selections use the explicit build-tree FeMe ICD, creation-error logging,
+the 30-second shader safety net, one worker, batch-size one, recovery size
+one, and 60-second isolated/final timeouts. Every launch environment confirms
+FeMe CPU Vulkan Device with vulkaninfo. Selections do not overlap builds or
+full FeMe suites.
+
+The accepted reports are
+optional-header-tight-{original,broader,loop-controls,focused}-final/report.txt.
+The exact final comparison reads only Changed case names, preserves every
+case key, and compares against the preceding verified private-check reports:
+
+- Original finite problems: 227 cases, 222 Pass / 5 Fail.
+- Broader controls: 769 cases, 765 Pass / 2 Fail / 2 NotSupported.
+- GraphicsFuzz subset: 757 cases, 755 Pass / 2 Fail.
+- Loop controls: all 72 Pass, unchanged.
+- Focused controls: all 26 Pass, unchanged.
+
+The only transition in both overlapping problem/control sets is
+spv-stable-mergesort-flatten-selection-dead-continues, Fail to Pass.
+There are no status regressions. The initial prototype and preceding exact
+comparison have the same gain, but are not substituted for final evidence.
+optional-header-tight-comparison-verification.log validates all 1,101 final
+nonempty QPAs: 232 original, 771 broader, 72 loop and 26 focused. Every QPA
+has vendor 0x10000 and FeMe device identity.
+all-optional-header-qpa-identities.log additionally audits every one of the
+2,211 current-request QPAs, including five baseline, four initial probe and
+1,101 preceding-comparison captures.
+
+The original accounting is now 222/232: 150 LLVM/FeMe repairs and 72
+previously verified adjacent CTS corrections. Five original finite failures
+remain: cosh-return-inf-unused, the genuine multiphase tessellation-control
+barrier, mandatory-feature and truthful-nonconformance checks, and the
+experimental compute_2048x2048 fence timeout. Four original finite runner
+timeouts and one intentional device-loss timeout remain excluded and were
+not relaunched. The broader second GraphicsFuzz failure is the existing
+out-of-original-list timeout control.
+
+Next work requires a separate nested/invocation-mask-changing prefix proof
+for cosh, preserving cumulative live/side-effect masks rather than dropping
+the existing function-wide restriction. General entry-mask/liveness work,
+multiphase tessellation-control scheduling, missing mandatory features and
+watchdog/device-loss behavior remain open. No capability advertisement,
+graphics unrolling, full-CTS completion or conformance claim changes.
+
+The saved baseline optimizer was removed after differential proofs; all
+logs/captures remain. Preserve all preceding 9,416,047 note bytes exactly,
+SHA256 7ef9e480e7280ca0a961680b53f25b92947ed02d767beebe0827d557bac59f9e.
+Commit this append separately LAST. Unrelated untracked files and the
+adjacent CTS checkout's pre-existing subprocess-executor edit remain
+untouched. Nothing was pushed.
