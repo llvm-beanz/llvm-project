@@ -634,6 +634,36 @@ bool raiseAggregateCall(CallInst &CI, const RaisableAggregateOp &RaiseAs) {
   return true;
 }
 
+bool raiseUDivCall(CallInst &CI) {
+  auto *ResultTy = dyn_cast<StructType>(CI.getType());
+  if (CI.arg_size() != 3 || !ResultTy || ResultTy->isOpaque() ||
+      ResultTy->getNumElements() != 2)
+    return false;
+  Type *WordTy = CI.getArgOperand(1)->getType();
+  if (!WordTy->isIntegerTy(32) || CI.getArgOperand(2)->getType() != WordTy ||
+      ResultTy->getElementType(0) != WordTy ||
+      ResultTy->getElementType(1) != WordTy)
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  Value *Dividend = CI.getArgOperand(1);
+  Value *Divisor = CI.getArgOperand(2);
+  Value *Zero = Builder.CreateICmpEQ(Divisor, Builder.getInt32(0));
+  // DXBC defines both results as UINT_MAX for zero, not LLVM poison or a
+  // host divide fault. Guard the divisor before evaluating either operation.
+  Value *SafeDivisor = Builder.CreateSelect(Zero, Builder.getInt32(1), Divisor);
+  Value *Quotient = Builder.CreateUDiv(Dividend, SafeDivisor);
+  Value *Remainder = Builder.CreateURem(Dividend, SafeDivisor);
+  Quotient = Builder.CreateSelect(Zero, Builder.getInt32(-1), Quotient);
+  Remainder = Builder.CreateSelect(Zero, Builder.getInt32(-1), Remainder);
+  Value *Result =
+      Builder.CreateInsertValue(PoisonValue::get(ResultTy), Quotient, 0);
+  Result = Builder.CreateInsertValue(Result, Remainder, 1);
+  CI.replaceAllUsesWith(Result);
+  CI.eraseFromParent();
+  return true;
+}
+
 /// Builds a type of exactly \p SizeInBytes bytes' ABI alloc size to stand in
 /// for the original `StructuredBuffer`/`CBuffer` element/layout struct type,
 /// which DXIL's binding metadata doesn't carry (only that struct's size and,
@@ -2537,6 +2567,11 @@ PreservedAnalyses OpRaisingPass::run(Module &M, ModuleAnalysisManager &AM) {
       if (const RaisableAggregateOp *RaiseAsAggregate =
               lookupRaisableAggregateOp(Opcode)) {
         Changed |= raiseAggregateCall(*CI, *RaiseAsAggregate);
+        continue;
+      }
+
+      if (Opcode == 43) { // UDiv
+        Changed |= raiseUDivCall(*CI);
         continue;
       }
 
