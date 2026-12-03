@@ -503,7 +503,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 191)
+  set(FEME_WARP_PROFILE_VERSION 192)
+  set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
   set(FEME_WARP_SHARED_PLANAR_GATES "")
@@ -828,6 +829,18 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         feme_add_probe_test(
           NAME os-routed-warp-compiler-${ownership}-${ordering}-stride-${stride}-record-counters
           COMMAND warp-compiler-harness "${record_flag}" "${stride}")
+      endforeach()
+      string(REPLACE "record-counters" "indexed-record-counters"
+        indexed_record_flag "${record_flag}")
+      foreach(stride IN ITEMS 16 32)
+        set(indexed_record_args)
+        if(stride STREQUAL "32")
+          set(indexed_record_args 32)
+        endif()
+        set(gate "os-routed-warp-compiler-${ownership}-${ordering}-indexed-${stride}-record-counters")
+        feme_add_probe_test(NAME "${gate}"
+          COMMAND warp-compiler-harness "${indexed_record_flag}" ${indexed_record_args})
+        string(APPEND FEME_WARP_INDEXED_RECORD_COUNTER_GATES "    \"${gate}\",\n")
       endforeach()
       set(statistics_flag "--")
       if(ownership STREQUAL "reference")

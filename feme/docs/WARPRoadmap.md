@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v191 inventory
+The generated v192 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v191 main regression passes 4,474 `check-feme` tests. The complete public
@@ -950,8 +950,15 @@ The shared compiler/runtime and Windows bridge support checked structured
 UAV counter views, per-active-lane increment/decrement and bounded uint append/
 consume. Public mixed-record controls cover 16- and 32-byte payloads on both
 routes and the 2048-byte maximum stride on FeMe; the stock ARM64 JIT crashes
-in the latter control. Broader payload layouts and dynamically indexed counter
-expressions still need coverage.
+in the latter control. Profile v192 adds eight replay/held controls for
+non-uniformly indexed 16/32-byte records on FeMe, with separate branch-selected
+stock references. Independent per-view counters must reach eight after append
+and return to zero after consume. Lane parity, unordered complete record sets,
+every field/padding bit, full guards and uploads pass with late CPU descriptor
+copies and append-to-consume GPU heap rebinding. Stock non-uniform selection
+incorrectly increments only counter 0; its explicit diagnostic remains outside
+the positive reference gates, not counted as parity. Broader payload layouts,
+mixed-record null/OOB and complete counter acceptance remain open.
 
 | Step | Current boundary and remaining work |
 |---|---|

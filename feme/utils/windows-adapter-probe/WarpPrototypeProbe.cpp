@@ -4349,22 +4349,43 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
 }
 
 HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
-                               bool Reference, UINT Stride) {
+                               bool Reference, UINT Stride, bool Indexed,
+                               bool BranchSelection) {
   static const char Source[] =
       "struct Record { uint tag; uint2 coordinates; float weight;\n"
       "#if RECORD_WORDS > 4\n"
       "uint4 padding[(RECORD_WORDS - 4) / 4];\n"
       "#endif\n"
       "};\n"
+      "#if INDEXED_RECORDS\n"
+      "#define SELECTED_RECORDS records[NonUniformResourceIndex(id.x & 1)]\n"
+      "#else\n"
+      "#define SELECTED_RECORDS records\n"
+      "#endif\n"
       "#ifdef CONSUME\n"
+      "#if INDEXED_RECORDS\n"
+      "ConsumeStructuredBuffer<Record> records[2] : register(u0);\n"
+      "RWByteAddressBuffer output : register(u2);\n"
+      "#else\n"
       "ConsumeStructuredBuffer<Record> records : register(u0);\n"
       "RWByteAddressBuffer output : register(u1);\n"
+      "#endif\n"
+      "#else\n"
+      "#if INDEXED_RECORDS\n"
+      "AppendStructuredBuffer<Record> records[2] : register(u0);\n"
       "#else\n"
       "AppendStructuredBuffer<Record> records : register(u0);\n"
       "#endif\n"
+      "#endif\n"
       "[numthreads(4,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
       "#ifdef CONSUME\n"
-      "Record p = records.Consume();\n"
+      "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
+      "Record p;\n"
+      "[branch] if (id.x & 1) p = records[1].Consume();\n"
+      "else p = records[0].Consume();\n"
+      "#else\n"
+      "Record p = SELECTED_RECORDS.Consume();\n"
+      "#endif\n"
       "uint base = 4 * RECORD_WORDS * (2 + id.x);\n"
       "output.Store4(base,\n"
       " uint4(p.tag, p.coordinates, asuint(p.weight)));\n"
@@ -4381,18 +4402,23 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       "p.padding[i] = 0xa0000000u | (id.x * 257 +\n"
       "(uint4(0,1,2,3) + 4 + i * 4) * 17);\n"
       "#endif\n"
-      "records.Append(p);\n"
+      "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
+      "[branch] if (id.x & 1) records[1].Append(p);\n"
+      "else records[0].Append(p);\n"
+      "#else\n"
+      "SELECTED_RECORDS.Append(p);\n"
+      "#endif\n"
       "#endif\n"
       "}\n";
   D3D12_DESCRIPTOR_RANGE Range{};
   Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-  Range.NumDescriptors = 1;
+  Range.NumDescriptors = Indexed ? 2 : 1;
   D3D12_ROOT_PARAMETER Parameters[2]{};
   Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
   Parameters[0].DescriptorTable = {1, &Range};
   Parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-  Parameters[1].Descriptor.ShaderRegister = 1;
+  Parameters[1].Descriptor.ShaderRegister = Indexed ? 2 : 1;
   Parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   D3D12_ROOT_SIGNATURE_DESC RootDesc{};
   RootDesc.NumParameters = 2;
@@ -4400,10 +4426,17 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   ComPtr<ID3D12RootSignature> AppendRoot, ConsumeRoot;
   ComPtr<ID3D12PipelineState> Append, Consume;
   std::string Words = std::to_string(Stride / sizeof(UINT));
-  D3D_SHADER_MACRO AppendDefines[] = {{"RECORD_WORDS", Words.c_str()},
-                                      {nullptr, nullptr}};
+  D3D_SHADER_MACRO AppendDefines[] = {
+      {"RECORD_WORDS", Words.c_str()},
+      {"INDEXED_RECORDS", Indexed ? "1" : "0"},
+      {"BRANCH_COUNTER_SELECTION", BranchSelection ? "1" : "0"},
+      {nullptr, nullptr}};
   D3D_SHADER_MACRO Defines[] = {
-      {"RECORD_WORDS", Words.c_str()}, {"CONSUME", "1"}, {nullptr, nullptr}};
+      {"RECORD_WORDS", Words.c_str()},
+      {"INDEXED_RECORDS", Indexed ? "1" : "0"},
+      {"BRANCH_COUNTER_SELECTION", BranchSelection ? "1" : "0"},
+      {"CONSUME", "1"},
+      {nullptr, nullptr}};
   HRESULT Result = createComputePipeline(Device, Source, sizeof(Source) - 1,
                                          RootDesc, AppendRoot, Append, nullptr,
                                          "cs_5_1", AppendDefines);
@@ -4413,11 +4446,12 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
                               ConsumeRoot, Consume, nullptr, "cs_5_1", Defines);
   if (FAILED(Result))
     return Result;
-  UINT PayloadBytes = std::max(512u, 20 * Stride);
-  constexpr UINT CounterBytes = 8192;
+  UINT PayloadBytes = std::max(512u, (Indexed ? 40 : 20) * Stride);
+  UINT CounterBytes = Indexed ? 12288 : 8192;
   UINT SeedBytes = std::max(PayloadBytes, CounterBytes);
   constexpr UINT CounterOffset = D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT;
-  UINT Bytes = 2 * PayloadBytes + CounterBytes;
+  UINT SnapshotOffset = 2 * PayloadBytes + CounterBytes;
+  UINT Bytes = SnapshotOffset + (Indexed ? 2 * sizeof(UINT) : 0);
   ComPtr<ID3D12Resource> Upload, Readback, Records, Output, Counters;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -4454,6 +4488,8 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
     return Result;
   std::vector<unsigned char> Seed(SeedBytes, 0xcd);
   std::memset(Seed.data() + CounterOffset, 0, sizeof(UINT));
+  if (Indexed)
+    std::memset(Seed.data() + 2 * CounterOffset, 0, sizeof(UINT));
   void *Memory = nullptr;
   D3D12_RANGE NoRead{0, 0}, Written{0, SeedBytes}, Full{0, Bytes};
   Result = report("Map record-counter seed", Upload->Map(0, &NoRead, &Memory));
@@ -4465,25 +4501,53 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   Upload->Unmap(0, &Written);
   if (!Valid)
     return report("Missing record-counter seed", E_FAIL);
-  ComPtr<ID3D12DescriptorHeap> Descriptors;
+  ComPtr<ID3D12DescriptorHeap> Descriptors, ConsumeDescriptors,
+      SourceDescriptors;
   D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
   HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-  HeapDesc.NumDescriptors = 1;
+  HeapDesc.NumDescriptors = Indexed ? 2 : 1;
   HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   Result = report(
       "Create record-counter descriptors",
       Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Descriptors)));
   if (FAILED(Result))
     return Result;
+  if (Indexed) {
+    Result = report("Create consume record-counter descriptors",
+                    Device->CreateDescriptorHeap(
+                        &HeapDesc, IID_PPV_ARGS(&ConsumeDescriptors)));
+    HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+    if (SUCCEEDED(Result))
+      Result = report("Create source record-counter descriptors",
+                      Device->CreateDescriptorHeap(
+                          &HeapDesc, IID_PPV_ARGS(&SourceDescriptors)));
+    if (FAILED(Result))
+      return Result;
+  }
+  UINT DescriptorIncrement =
+      Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
   D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
   View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-  View.Buffer.FirstElement = 2;
   View.Buffer.NumElements = 16;
   View.Buffer.StructureByteStride = Stride;
-  View.Buffer.CounterOffsetInBytes = CounterOffset;
-  Device->CreateUnorderedAccessView(
-      Records.Get(), Counters.Get(), &View,
-      Descriptors->GetCPUDescriptorHandleForHeapStart());
+  for (UINT I = 0; I < Range.NumDescriptors; ++I) {
+    View.Buffer.FirstElement = 2 + 20 * I;
+    View.Buffer.CounterOffsetInBytes = CounterOffset * (1 + I);
+    auto Handle = (Indexed ? SourceDescriptors : Descriptors)
+                      ->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += I * DescriptorIncrement;
+    Device->CreateUnorderedAccessView(Records.Get(), Counters.Get(), &View,
+                                      Handle);
+    if (Indexed)
+      for (auto *DescriptorHeap :
+           {Descriptors.Get(), ConsumeDescriptors.Get()}) {
+        Handle = DescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+        Handle.ptr += I * DescriptorIncrement;
+        auto NullView = View;
+        NullView.Buffer.FirstElement = NullView.Buffer.CounterOffsetInBytes = 0;
+        Device->CreateUnorderedAccessView(nullptr, nullptr, &NullView, Handle);
+      }
+  }
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
@@ -4522,13 +4586,14 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
              D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   ID3D12DescriptorHeap *Heaps[] = {Descriptors.Get()};
   List->SetDescriptorHeaps(1, Heaps);
-  auto Bind = [&](ID3D12RootSignature *Root) {
+  auto Bind = [&](ID3D12RootSignature *Root,
+                  ID3D12DescriptorHeap *DescriptorHeap) {
     List->SetComputeRootSignature(Root);
     List->SetComputeRootDescriptorTable(
-        0, Descriptors->GetGPUDescriptorHandleForHeapStart());
+        0, DescriptorHeap->GetGPUDescriptorHandleForHeapStart());
     List->SetComputeRootUnorderedAccessView(1, Output->GetGPUVirtualAddress());
   };
-  Bind(AppendRoot.Get());
+  Bind(AppendRoot.Get(), Descriptors.Get());
   List->Dispatch(4, 1, 1);
   D3D12_RESOURCE_BARRIER Barrier{};
   Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -4536,8 +4601,27 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   List->ResourceBarrier(1, &Barrier);
   Barrier.UAV.pResource = Counters.Get();
   List->ResourceBarrier(1, &Barrier);
+  if (Indexed) {
+    D3D12_RESOURCE_BARRIER CounterBarrier{};
+    CounterBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    CounterBarrier.Transition = {Counters.Get(),
+                                 D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                 D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(1, &CounterBarrier);
+    for (UINT I = 0; I < 2; ++I)
+      List->CopyBufferRegion(Readback.Get(), SnapshotOffset + I * sizeof(UINT),
+                             Counters.Get(), CounterOffset * (1 + I),
+                             sizeof(UINT));
+    std::swap(CounterBarrier.Transition.StateBefore,
+              CounterBarrier.Transition.StateAfter);
+    List->ResourceBarrier(1, &CounterBarrier);
+    ID3D12DescriptorHeap *ConsumeHeaps[] = {ConsumeDescriptors.Get()};
+    List->SetDescriptorHeaps(1, ConsumeHeaps);
+  }
   List->SetPipelineState(Consume.Get());
-  Bind(ConsumeRoot.Get());
+  Bind(ConsumeRoot.Get(),
+       Indexed ? ConsumeDescriptors.Get() : Descriptors.Get());
   List->Dispatch(4, 1, 1);
   Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
              D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -4549,6 +4633,12 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   Result = report("Close record-counter list", List->Close());
   if (FAILED(Result))
     return Result;
+  if (Indexed)
+    for (auto *DescriptorHeap : {Descriptors.Get(), ConsumeDescriptors.Get()})
+      Device->CopyDescriptorsSimple(
+          2, DescriptorHeap->GetCPUDescriptorHandleForHeapStart(),
+          SourceDescriptors->GetCPUDescriptorHandleForHeapStart(),
+          D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
   ComPtr<ID3D12Fence> Completion, Gate;
   Result = report(
       "Create record-counter completion",
@@ -4625,18 +4715,27 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
         const auto *Data = static_cast<const unsigned char *>(Memory);
         for (UINT Block = 0; Block < 2; ++Block) {
           std::array<bool, 16> Seen{};
-          for (UINT Byte = 0; Byte < PayloadBytes; ++Byte)
-            if (Byte < 2 * Stride || Byte >= 18 * Stride)
+          for (UINT Byte = 0; Byte < PayloadBytes; ++Byte) {
+            UINT Index = Byte / Stride;
+            bool Active =
+                Indexed && Block == 0
+                    ? (Index >= 2 && Index < 10) || (Index >= 22 && Index < 30)
+                    : Index >= 2 && Index < 18;
+            if (!Active)
               Valid &= Data[Block * PayloadBytes + Byte] == 0xcd;
+          }
           for (UINT I = 0; I < 16; ++I) {
             UINT Record[4]{};
-            auto *RecordBytes = Data + Block * PayloadBytes + (2 + I) * Stride;
+            UINT Index = 2 + (Indexed && Block == 0 ? (I / 8) * 20 + I % 8 : I);
+            auto *RecordBytes = Data + Block * PayloadBytes + Index * Stride;
             std::memcpy(Record, RecordBytes, sizeof(Record));
             if (Record[0] >= Seen.size() || Seen[Record[0]]) {
               Valid = false;
               continue;
             }
             Seen[Record[0]] = true;
+            if (Indexed)
+              Valid &= Record[0] % 2 == (Block == 0 ? I / 8 : I % 2);
             float Weight = static_cast<float>(Record[0]) + 0.25f;
             UINT WeightBits = 0;
             std::memcpy(&WeightBits, &Weight, sizeof(WeightBits));
@@ -4653,6 +4752,17 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
         }
         Valid &= std::memcmp(Data + 2 * PayloadBytes, Seed.data(),
                              CounterBytes) == 0;
+        if (Indexed)
+          for (UINT I = 0; I < 2; ++I) {
+            UINT Count = 0;
+            std::memcpy(&Count, Data + SnapshotOffset + I * sizeof(UINT),
+                        sizeof(Count));
+            if (Count != 8)
+              std::printf("Indexed append count mismatch: view=%u got=%u "
+                          "expected=8\n",
+                          I, Count);
+            Valid &= Count == 8;
+          }
       }
       Readback->Unmap(0, &NoRead);
       if (!Valid)
@@ -4687,8 +4797,8 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   std::printf(
       "Mixed append/consume records, selected ranges, exact bits and padding, "
       "unique payloads, counter/byte guards, replay and lifetime PASS "
-      "(stride=%u held=%u)\n",
-      Stride, Ordered);
+      "(stride=%u held=%u indexed=%u branchSelection=%u)\n",
+      Stride, Ordered, Indexed, BranchSelection);
   return S_OK;
 }
 
@@ -11687,10 +11797,27 @@ int wmain(int Argc, wchar_t **Argv) {
       PipelineStatistics && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceStatistics =
       PipelineStatistics && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool NonUniformReferenceRecordCounters =
+      Argc >= 2 &&
+      (std::wcscmp(Argv[1],
+                   L"--reference-nonuniform-indexed-record-counters") == 0 ||
+       std::wcscmp(Argv[1],
+                   L"--reference-ordered-nonuniform-indexed-record-counters") ==
+           0);
+  bool IndexedRecordCounters =
+      NonUniformReferenceRecordCounters ||
+      (Argc >= 2 &&
+       (std::wcscmp(Argv[1], L"--indexed-record-counters") == 0 ||
+        std::wcscmp(Argv[1], L"--ordered-indexed-record-counters") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-indexed-record-counters") == 0 ||
+        std::wcscmp(Argv[1], L"--reference-ordered-indexed-record-counters") ==
+            0));
   bool RecordCounters =
       (Argc == 2 || (Argc == 3 && (std::wcscmp(Argv[2], L"32") == 0 ||
                                    std::wcscmp(Argv[2], L"2048") == 0))) &&
-      (std::wcscmp(Argv[1], L"--record-counters") == 0 ||
+      ((IndexedRecordCounters &&
+        (Argc == 2 || std::wcscmp(Argv[2], L"32") == 0)) ||
+       std::wcscmp(Argv[1], L"--record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--ordered-record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--reference-record-counters") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-record-counters") == 0);
@@ -11962,6 +12089,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]cross-queue-query-predicate|"
         "--[reference-][ordered-]record-counters "
         "[32|2048]|"
+        "--[reference-][ordered-]indexed-record-counters [32]|"
+        "--reference-[ordered-]nonuniform-indexed-record-counters [32]|"
         "--[reference-][ordered-]wide-texture-views FILE|"
         "--[reference-][ordered-]full-wide-texture-views FILE|"
         "--[reference-][ordered-][static-]comparison-sampler-views FILE "
@@ -12257,8 +12386,11 @@ int wmain(int Argc, wchar_t **Argv) {
                                         Reference, CrossQueueStatistics,
                                         IntervalType, QueryPredicate);
   if (SUCCEEDED(Result) && RecordCounters)
-    Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
-                                    Reference, RecordStride);
+    Result =
+        exerciseRecordCounters(Device.Get(), OrderedRecordCounters, Reference,
+                               RecordStride, IndexedRecordCounters,
+                               IndexedRecordCounters && Reference &&
+                                   !NonUniformReferenceRecordCounters);
   if (SUCCEEDED(Result) && BufferAtomics)
     Result = exerciseBufferAtomics(
         Device.Get(), DXIL, Argc == 5, std::wcsncmp(Argv[3], L"typed", 5) == 0,
@@ -12640,7 +12772,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
                                          (OrderedIndirectConstants ? 1u : 3u)
                : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
-               : RecordCounters    ? (OrderedRecordCounters ? 6u : 18u)
+               : RecordCounters    ? (IndexedRecordCounters ? 8u : 6u) *
+                                         (OrderedRecordCounters ? 1u : 3u)
                : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)

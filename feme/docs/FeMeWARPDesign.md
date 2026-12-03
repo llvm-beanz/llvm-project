@@ -2920,6 +2920,22 @@ forms both reproduce it. The CLI reproducer is retained, but this is not a
 positive reference gate or maximum-stride parity claim. No system/vendor driver
 was modified. Other payload shapes and the full atomic/counter matrix stay open.
 
+Additional SM5.1 controls select two 16/32-byte record views non-uniformly on
+FeMe. Disjoint nonzero views share a payload allocation but use independent
+4096-byte-aligned counters. Intermediate append snapshots must equal eight
+each; consume returns both counts to zero. Scalar oracles validate each view's
+lane parity, unordered complete tag sets, exact fields/padding, all unused
+allocation bytes and unchanged uploads. Two GPU descriptor heaps start null
+and receive CPU copies after recording; consume rebinds the second heap.
+Replay and held code/recording lifetime reuse the existing fixture.
+
+The matching stock non-uniform expression updates counter 0 sixteen times and
+counter 1 zero times. The explicit `--reference-nonuniform-indexed-record-counters`
+reproducer (optional `32`, also `--reference-ordered-...`) retains that failure.
+Positive stock controls use branch-selected counter operations and the same
+scalar oracles, as the existing unbounded counter controls do. This is not
+stock non-uniform parity, mixed-record null/OOB or complete counter acceptance.
+
 Native timestamp query heaps own checked slot storage separately from runtime
 private memory. Recording and submission snapshots each retain it; releasing
 a heap does not invalidate queued owned query commands. EndQuery samples QPC

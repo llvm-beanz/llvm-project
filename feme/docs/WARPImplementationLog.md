@@ -730,6 +730,47 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v192 indexed mixed-record counters and planar recheck
+
+Eight additional SM5.1 owned/reference normal/held gates cover 16/32-byte
+records containing uint/uint2/float fields and tagged uint4 padding. Sixteen
+lanes append and consume through two nonzero structured views in one payload
+allocation, with independent counters at byte offsets 4096 and 8192.
+Append snapshots must each equal eight before consume; final counters must
+both return to zero. Per-view lane parity, complete unordered tag sets, exact
+fields/padding and every unused payload/output/counter byte use scalar oracles.
+Uploads remain unchanged through replay and held submission.
+
+Two GPU descriptor heaps begin with null views, receive CPU descriptor copies
+after recording and rebind between append and consume. Resources and GPU heaps
+remain alive through completion. Owned held cases additionally drop root/PSO/
+list/allocator definitions as retained-code hardening; stock controls retain
+those definitions. The existing fixture handles both workloads without another
+resource/submission implementation.
+
+Owned uses the non-uniform index expression. The initial stock counterparts
+fail: counter 0 reaches sixteen and counter 1 stays zero, rather than eight each.
+The explicit diagnostic
+`--reference-[ordered-]nonuniform-indexed-record-counters [32]` retains this
+failure. Positive stock counterparts use branch-selected operations with the
+same independent scalar oracles, matching the existing unbounded counter
+reference strategy. No non-uniform stock parity or failure-to-success runtime
+fallback is claimed. All 18 new/existing positive mixed-record gates pass in
+41.69 seconds (`build-rel\w2-v192-record-counters.log`); initial failures and the
+diagnostic are retained in `build-rel\w2-v192-record-counters-initial.log` and
+`build-rel\w2-v192-reference-nonuniform-records.log`.
+
+The shared-planar blocker was also rechecked before this work. Stock NV12
+imported-resource readback still removes its device (`0x887a0005`), while the
+identical original-resource copy passes. An explicit COMMON-to-COPY_SOURCE
+transition does not fix import execution; that experimental change was removed.
+Logs are `build-rel\w2-v192-reference-planar-baseline.log`,
+`build-rel\w2-v192-reference-planar-source.log` and
+`build-rel\w2-v192-reference-planar-explicit-state.log`. No sharing exception,
+source-copy-as-import claim or system-driver change was introduced. W2 remains
+open pending its other acceptance gates, including the foreign layout contract
+and authorized isolated-host residency evidence.
+
 #### Profile v191 regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled main build passes all
