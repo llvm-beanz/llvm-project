@@ -1643,6 +1643,57 @@ Nine original GraphicsFuzz cases and the existing barrier, feature,
 conformance and watchdog limitations remain open. This is a partial repair,
 not another full CTS run.
 
+### Guarded prefixes before shared pure tails: no additional CTS pass
+
+The binary-search follow-up isolates a shared-entry rejection in
+`dEQP-VK.graphicsfuzz.stable-binarysearch-tree-false-if-discard-loop`.
+Its post-child dispatch guards stores before entering a shared pure
+continuation. General diamond validation correctly rejects that shape;
+relaxing its dominance or shared-entry checks would be unsafe.
+
+The normalization now keeps a straight-line single-entry prefix behind
+its original branch and joins the prefix and empty bypass relay chain
+before the shared pure tail. Taken/bypass PHIs preserve outside-entry
+values, including existing tail PHIs. Only the memory-free, speculatable
+tail is executed on the bypass path. The guarded stores still receive
+ordinary branch masks.
+
+The expanded native regression fails before this change and passes both
+branch polarities at wave widths four and eight. It verifies prefix
+stores, carried output and deferred discard flags with partial live
+masks, helper lanes, zero-trip loops and multiple iterations. A
+memory-reading shared tail remains rejected. The complete cached,
+assertion-enabled, PCH-free `check-feme` passes
+**4,523 checks / 29 Unsupported** in 1,251.09 seconds
+(`shared-tail-check-feme-final.log`).
+
+This is not a repaired CTS case. The real variant now passes the shared
+dispatch normalization but fresh SIMD uniformity rejects its formerly
+uniform, private-memory-dependent child-loop header. Parent masking makes
+that control divergent. Safe child entry-mask, multiple-exit and live-out
+handling remains necessary; no dominance checks or feature advertisements
+were weakened.
+
+Fresh exact comparisons against the uniform-prefix baseline are unchanged:
+**214 Pass / 13 Fail** out of 227 original cases,
+**757 Pass / 10 Fail / 2 NotSupported** out of 769 broader cases, and
+747 Pass / 10 Fail for all 757 GraphicsFuzz cases. All 72 loop controls
+and 26 focused controls pass. Results are in
+`cts-followup-20261203-0844/shared-tail-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection verified FeMe in its launch environment and did not overlap
+our builds/full suites.
+
+`shared-tail-comparison-verification-v2.log` verifies all 1,118 FeMe
+vendor/device QPA headers: 241 original, 779 broader, 72 loop and 26 focused.
+The extra original header records the already-passing experimental
+`compute_1024x1024` case failing initially and recovering alone, not a new
+repair. The first comparison script stopped after the original selection
+because it counted the report's later flaky-transition row twice; the
+corrected parser scopes statuses to `Changed case names:` and reuses the
+completed run without overwriting it. The five known timeout exclusions
+were not rerun. The nine original GraphicsFuzz failures and existing
+barrier, feature, conformance and watchdog limitations remain open.
+
 ## Executed-descriptor validation prerequisite, not CTS
 
 Artifact20 adds optional active-lane cooperative compute descriptor validation,
