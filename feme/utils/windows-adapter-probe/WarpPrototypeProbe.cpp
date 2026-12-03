@@ -3893,6 +3893,325 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
+HRESULT exerciseBufferAtomics(ID3D12Device *Device,
+                              const D3D12_SHADER_BYTECODE &Input, bool Legacy,
+                              bool Typed, D3D12_COMMAND_LIST_TYPE Type,
+                              bool Ordered, bool Reference) {
+  constexpr UINT Bytes = 1024, Phases = 3, ResultBytes = Phases * 3 * Bytes;
+  D3D12_DESCRIPTOR_RANGE Range{};
+  Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+  Range.NumDescriptors = 3;
+  D3D12_ROOT_PARAMETER Parameter{};
+  Parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {1, &Range};
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 1;
+  RootDesc.pParameters = &Parameter;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(
+      Device, static_cast<const char *>(Input.pShaderBytecode),
+      Input.BytecodeLength, RootDesc, Root, Pipeline, Legacy ? nullptr : &Input,
+      "cs_5_1");
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Resource> Upload, Readback, State[2], Output;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  auto CreateBuffer = [&](D3D12_HEAP_TYPE Type, UINT Size,
+                          D3D12_RESOURCE_STATES Initial,
+                          ComPtr<ID3D12Resource> &Buffer) {
+    Heap.Type = Type;
+    Desc.Width = Size;
+    Desc.Flags = Type == D3D12_HEAP_TYPE_DEFAULT
+                     ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                     : D3D12_RESOURCE_FLAG_NONE;
+    return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                           Initial, nullptr,
+                                           IID_PPV_ARGS(&Buffer));
+  };
+  Result = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Bytes,
+                        D3D12_RESOURCE_STATE_GENERIC_READ, Upload);
+  if (SUCCEEDED(Result))
+    Result = CreateBuffer(D3D12_HEAP_TYPE_READBACK, ResultBytes,
+                          D3D12_RESOURCE_STATE_COPY_DEST, Readback);
+  for (UINT Binding = 0; Binding < 3 && SUCCEEDED(Result); ++Binding)
+    Result = CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, Bytes,
+                          D3D12_RESOURCE_STATE_COPY_SOURCE,
+                          Binding == 2 ? Output : State[Binding]);
+  if (FAILED(Result))
+    return report("Create buffer-atomic storage", Result);
+  std::array<UINT, Bytes / sizeof(UINT)> Seed;
+  Seed.fill(42);
+  D3D12_RANGE None{0, 0}, Full{0, Bytes}, All{0, ResultBytes};
+  void *Memory = nullptr;
+  Result = Upload->Map(0, &None, &Memory);
+  if (FAILED(Result))
+    return report("Map buffer-atomic upload", Result);
+  if (Memory)
+    std::memcpy(Memory, Seed.data(), Bytes);
+  Upload->Unmap(0, &Full);
+  if (!Memory)
+    return report("Missing buffer-atomic upload", E_FAIL);
+  ComPtr<ID3D12DescriptorHeap> Sources, Heaps[2];
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapDesc.NumDescriptors = 9;
+  Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Sources));
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  for (UINT I = 0; I < 2 && SUCCEEDED(Result); ++I) {
+    HeapDesc.NumDescriptors = I ? 3 : 6;
+    Result = Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Heaps[I]));
+  }
+  if (FAILED(Result))
+    return report("Create buffer-atomic descriptor heaps", Result);
+  const UINT Increment =
+      Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
+  const UINT Origins[2][2] = {{Typed ? 16u : 48u, Typed ? 16u : 24u},
+                              {256, Typed ? 256u : 240u}};
+  auto SourceHandle = [&](UINT Index) {
+    auto Handle = Sources->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += SIZE_T(Index) * Increment;
+    return Handle;
+  };
+  auto DestinationHandle = [&](UINT Phase) {
+    auto Handle =
+        Heaps[Phase == 1 ? 1 : 0]->GetCPUDescriptorHandleForHeapStart();
+    if (Phase == 2)
+      Handle.ptr += 3 * Increment;
+    return Handle;
+  };
+  for (UINT Phase = 0; Phase < Phases; ++Phase)
+    for (UINT Binding = 0; Binding < 3; ++Binding) {
+      D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+      View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+      bool Raw = Binding == 2 || (!Typed && Binding == 0);
+      View.Format =
+          Raw     ? DXGI_FORMAT_R32_TYPELESS
+          : Typed ? (Binding ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_SINT)
+                  : DXGI_FORMAT_UNKNOWN;
+      View.Buffer.Flags =
+          Raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+      UINT Stride = !Raw && !Typed ? 12 : 4;
+      View.Buffer.StructureByteStride = Stride == 12 ? 12 : 0;
+      View.Buffer.FirstElement =
+          Binding == 2 || Phase == 2 ? 0 : Origins[Phase][Binding] / Stride;
+      View.Buffer.NumElements = Binding == 2 ? Bytes / 4
+                                : Typed      ? 7
+                                : Raw        ? 16
+                                             : 5;
+      ID3D12Resource *Resource = Binding == 2 ? Output.Get()
+                                 : Phase == 2 ? nullptr
+                                              : State[Binding].Get();
+      Device->CreateUnorderedAccessView(Resource, nullptr, &View,
+                                        SourceHandle(Phase * 3 + Binding));
+    }
+  for (UINT Phase = 0; Phase < Phases; ++Phase)
+    Device->CopyDescriptorsSimple(3, DestinationHandle(Phase), SourceHandle(6),
+                                  HeapDesc.Type);
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = Type;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       Pipeline.Get(), IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                 IID_PPV_ARGS(&Completion));
+  if (SUCCEEDED(Result) && Ordered)
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
+  if (FAILED(Result))
+    return report("Create buffer-atomic submission objects", Result);
+  auto Transition = [&](D3D12_RESOURCE_STATES Before,
+                        D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barriers[3]{};
+    UINT I = 0;
+    for (auto *Resource : {State[0].Get(), State[1].Get(), Output.Get()}) {
+      auto &Barrier = Barriers[I++];
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            Before, After};
+    }
+    List->ResourceBarrier(3, Barriers);
+  };
+  for (UINT Phase = 0; Phase < Phases; ++Phase) {
+    Transition(D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+    for (auto *Resource : {State[0].Get(), State[1].Get(), Output.Get()})
+      List->CopyBufferRegion(Resource, 0, Upload.Get(), 0, Bytes);
+    Transition(D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto *Descriptors = Heaps[Phase == 1 ? 1 : 0].Get();
+    List->SetDescriptorHeaps(1, &Descriptors);
+    List->SetComputeRootSignature(Root.Get());
+    auto Handle = Descriptors->GetGPUDescriptorHandleForHeapStart();
+    if (Phase == 2)
+      Handle.ptr += 3 * Increment;
+    List->SetComputeRootDescriptorTable(0, Handle);
+    List->Dispatch(1, 1, 1);
+    Transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    UINT Binding = 0;
+    for (auto *Resource : {State[0].Get(), State[1].Get(), Output.Get()})
+      List->CopyBufferRegion(Readback.Get(), (Phase * 3 + Binding++) * Bytes,
+                             Resource, 0, Bytes);
+  }
+  Result = List->Close();
+  if (FAILED(Result))
+    return report("Close buffer-atomic list", Result);
+  for (UINT Phase = 0; Phase < Phases; ++Phase)
+    Device->CopyDescriptorsSimple(3, DestinationHandle(Phase),
+                                  SourceHandle(Phase * 3), HeapDesc.Type);
+  std::array<UINT, ResultBytes / sizeof(UINT)> Expected;
+  Expected.fill(42);
+  for (UINT Phase = 0; Phase < Phases; ++Phase) {
+    UINT *OutputWords = Expected.data() + (Phase * 3 + 2) * Bytes / 4;
+    for (UINT Lane = 0; Lane < 5; ++Lane) {
+      UINT Init = 0x80000005u + Lane;
+      UINT Old[] = {Init,
+                    Init + 3,
+                    8 + Lane,
+                    24 + Lane,
+                    (24 + Lane) ^ 3u,
+                    UINT(-7),
+                    UINT(-4),
+                    0x80000001u,
+                    0x02000001u + Lane,
+                    0xfffffff0u + Lane,
+                    7,
+                    0x80000002u,
+                    0x80000001u,
+                    Lane % 2 ? 42u : UINT_MAX,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0};
+      if (Phase == 2) {
+        std::fill(std::begin(Old), std::end(Old), 0);
+        Old[13] = Lane % 2 ? 42 : 0;
+      }
+      UINT Base = 1 + Lane * (Typed ? 23 : 37);
+      for (UINT Binding = 0; Binding < (Typed ? 1u : 2u); ++Binding)
+        std::copy_n(Old, Typed ? 22 : 18, OutputWords + Base + Binding * 18);
+      if (Phase == 2)
+        continue;
+      for (UINT Binding = 0; Binding < 2; ++Binding) {
+        UINT *Words = Expected.data() + (Phase * 3 + Binding) * Bytes / 4;
+        UINT Index =
+            Origins[Phase][Binding] / 4 + (Typed ? Lane + 1 : Lane * 3 + 1);
+        Words[Index] =
+            Binding && Typed ? (Lane % 2 ? UINT_MAX : 0) : 0x01000001u + Lane;
+        if (!Typed)
+          Words[Index + 1] = Lane % 2 ? UINT_MAX : 0;
+      }
+    }
+  }
+  bool Held = false;
+  UINT Pending = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Iteration = 1; Iteration <= (Ordered ? 1u : 3u); ++Iteration) {
+      HRESULT Status = Readback->Map(0, &None, &Memory);
+      if (FAILED(Status))
+        return report("Map buffer-atomic readback guards", Status);
+      bool Valid = Memory != nullptr;
+      if (Memory)
+        std::fill_n(static_cast<UINT *>(Memory), Expected.size(), 42);
+      Readback->Unmap(0, &All);
+      if (!Valid)
+        return report("Missing buffer-atomic readback", E_FAIL);
+      if (Ordered) {
+        Status = Queue->Wait(Gate.Get(), 1);
+        if (FAILED(Status))
+          return report("Hold buffer-atomic queue", Status);
+        Held = true;
+      }
+      ID3D12CommandList *Commands[] = {List.Get()};
+      Queue->ExecuteCommandLists(1, Commands);
+      Status = Queue->Signal(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return report("Signal buffer-atomic completion", Status);
+      Pending = Iteration;
+      if (Ordered) {
+        Status = Readback->Map(0, &All, &Memory);
+        if (FAILED(Status))
+          return report("Map held buffer-atomic results", Status);
+        Valid = Memory != nullptr;
+        if (Memory)
+          for (UINT I = 0; I < Expected.size(); ++I)
+            Valid &= static_cast<const UINT *>(Memory)[I] == 42;
+        Readback->Unmap(0, &None);
+        if (!Valid || Completion->GetCompletedValue() != 0)
+          return report("Buffer atomics executed before release", E_FAIL);
+        if (!Reference) {
+          List.Reset();
+          Allocator.Reset();
+          Root.Reset();
+          Pipeline.Reset();
+        }
+        Status = Gate->Signal(1);
+        if (FAILED(Status))
+          return report("Release buffer-atomic queue", Status);
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Iteration);
+      if (FAILED(Status))
+        return Status;
+      Pending = 0;
+      Status = Readback->Map(0, &All, &Memory);
+      if (FAILED(Status))
+        return report("Map buffer-atomic results", Status);
+      Valid = Memory && std::memcmp(Memory, Expected.data(), ResultBytes) == 0;
+      if (!Valid && Memory)
+        for (UINT I = 0; I < Expected.size(); ++I)
+          if (static_cast<const UINT *>(Memory)[I] != Expected[I]) {
+            std::printf("Buffer-atomic word %u: expected=%08x actual=%08x\n", I,
+                        Expected[I], static_cast<const UINT *>(Memory)[I]);
+            break;
+          }
+      Readback->Unmap(0, &None);
+      if (!Valid)
+        return report("Buffer-atomic result or guard mismatch", E_FAIL);
+    }
+    return Device->GetDeviceRemovedReason();
+  }();
+  if (Held) {
+    HRESULT Cleanup = Gate->Signal(1);
+    if (FAILED(Cleanup))
+      return report("Release failed buffer-atomic queue", Cleanup);
+  }
+  if (Pending) {
+    HRESULT Cleanup = waitFence(Completion.Get(), Pending);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (FAILED(Result))
+    return Result;
+  Result = Upload->Map(0, &Full, &Memory);
+  if (FAILED(Result))
+    return report("Map buffer-atomic seed verification", Result);
+  bool Valid = Memory && std::memcmp(Memory, Seed.data(), Bytes) == 0;
+  Upload->Unmap(0, &None);
+  return report(
+      "Buffer atomic values, views, nulls, guards, replay and lifetime",
+      Valid ? S_OK : E_FAIL);
+}
+
 HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
                                bool Reference, UINT Stride) {
   static const char Source[] =
@@ -9965,6 +10284,24 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
+  bool BufferAtomics =
+      (Argc == 4 || Argc == 5) &&
+      (std::wcscmp(Argv[1], L"--buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--compute-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--ordered-compute-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-compute-buffer-atomics") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-ordered-compute-buffer-atomics") ==
+           0) &&
+      (std::wcscmp(Argv[3], L"raw-structured") == 0 ||
+       std::wcscmp(Argv[3], L"typed") == 0) &&
+      (Argc == 4 || std::wcscmp(Argv[4], L"legacy") == 0);
+  bool ReferenceBufferAtomics =
+      BufferAtomics && std::wcsstr(Argv[1], L"reference") != nullptr;
+  bool OrderedBufferAtomics =
+      BufferAtomics && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool RootPromises = false, TablePromises = false, LegacyPromises = false;
   bool UnboundedPromises = false;
   bool FinitePromiseRanges = false;
@@ -11392,20 +11729,20 @@ int wmain(int Argc, wchar_t **Argv) {
       (ReferenceTypedUAVClear && TypedUAVClear) ||
       (StructuredUAVClear && std::wcsstr(Argv[1], L"reference") != nullptr);
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
-  bool Reference = ReferenceRootPromises || ReferenceStaticSamplerBudget ||
-                   ReferenceResidency || ReferencePlanar ||
-                   ReferenceRecordCounters || ReferenceStatistics ||
-                   ReferenceImmediateWrites || ReferenceAtomicCopies ||
-                   ReferenceIndirectConstants || ReferenceTimestampQueries ||
-                   ReferenceViews || ReferenceTables || ReferenceConstants ||
-                   ReferenceCBV || ReferenceIndirect || ReferencePredication ||
-                   ReferenceBufferCommands || ReferencePlacedBuffers ||
-                   ReferenceFootprints || ReferenceTextureViews ||
-                   ReferenceFences || ReferenceExplicitRemoval ||
-                   ReferenceComputeRootValidation || ReferenceSharedBuffer ||
-                   ReferenceSharedTexture || ReferenceSharedTextureLayout ||
-                   ReferenceSharedProcess || (ReferenceUAVClear && UAVClear) ||
-                   (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
+  bool Reference =
+      ReferenceBufferAtomics || ReferenceRootPromises ||
+      ReferenceStaticSamplerBudget || ReferenceResidency || ReferencePlanar ||
+      ReferenceRecordCounters || ReferenceStatistics ||
+      ReferenceImmediateWrites || ReferenceAtomicCopies ||
+      ReferenceIndirectConstants || ReferenceTimestampQueries ||
+      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
+      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
+      ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
+      ReferenceFences || ReferenceExplicitRemoval ||
+      ReferenceComputeRootValidation || ReferenceSharedBuffer ||
+      ReferenceSharedTexture || ReferenceSharedTextureLayout ||
+      ReferenceSharedProcess || (ReferenceUAVClear && UAVClear) ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
       OrderedIndirect || OrderedPredication ||
@@ -11433,7 +11770,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
-      !SharedTextureLayout && !SharedProcess && !UAVClear) {
+      !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -11441,6 +11778,9 @@ int wmain(int Argc, wchar_t **Argv) {
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
+        "--[reference-][ordered-][compute-]buffer-atomics FILE "
+        "{raw-structured,typed} "
+        "[legacy]|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
@@ -11579,7 +11919,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
 #endif
   if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants ||
-      RootPromises) {
+      RootPromises || BufferAtomics) {
     FILE *Input = nullptr;
     if (_wfopen_s(&Input, Argv[2], L"rb") || !Input) {
       report("Open original DXC shader", E_FAIL);
@@ -11779,6 +12119,12 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && RecordCounters)
     Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
                                     Reference, RecordStride);
+  if (SUCCEEDED(Result) && BufferAtomics)
+    Result = exerciseBufferAtomics(
+        Device.Get(), DXIL, Argc == 5, std::wcscmp(Argv[3], L"typed") == 0,
+        std::wcsstr(Argv[1], L"compute") ? D3D12_COMMAND_LIST_TYPE_COMPUTE
+                                         : D3D12_COMMAND_LIST_TYPE_DIRECT,
+        OrderedBufferAtomics, Reference);
   if (SUCCEEDED(Result) && ImmediateWrites)
     Result = exerciseImmediateWrites(Device.Get(), ImmediateType,
                                      OrderedImmediateWrites, Reference);
@@ -11789,8 +12135,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseIndirectConstants(Device.Get(), DXIL,
                                        OrderedIndirectConstants, Reference,
                                        IndirectMode, StructuredRootStride);
-  if (SUCCEEDED(Result) &&
-      (Commands || TextureViews || IndirectConstants || RootPromises))
+  if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants ||
+                            RootPromises || BufferAtomics))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
@@ -11929,7 +12275,7 @@ int wmain(int Argc, wchar_t **Argv) {
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises ||
-                                     Planar || RawLoadClear
+                                     Planar || RawLoadClear || BufferAtomics
                                  ? 3
                                  : 2;
       ValidOwned &=
@@ -11999,7 +12345,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : IndirectBuffers                           ? 6
                            : AtomicCopies || IndirectConstants         ? 5
                            : UAVClear                                  ? 4
-                           : RecordCounters                            ? 6
+                           : RecordCounters || BufferAtomics           ? 6
                            : PredicateSnapshots || ImmediateWrites ||
                                    PipelineStatistics || RootPromises
                                ? 4
@@ -12027,7 +12373,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : IndirectBuffers                           ? 7u
                          : AtomicCopies || IndirectConstants         ? 6u
                          : UAVClear                                  ? 5u
-                         : RecordCounters                            ? 7u
+                         : RecordCounters || BufferAtomics           ? 7u
                          : PredicateSnapshots || ImmediateWrites ||
                                  PipelineStatistics || RootPromises
                              ? 5u
@@ -12055,7 +12401,8 @@ int wmain(int Argc, wchar_t **Argv) {
         TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
-        SharedTexture || SharedTextureLayout || SharedProcess || Fences) {
+        SharedTexture || SharedTextureLayout || SharedProcess || Fences ||
+        BufferAtomics) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -12131,6 +12478,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                     (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
+               : BufferAtomics      ? (OrderedBufferAtomics ? 3u : 9u)
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ||
                        ExplicitRemoval || SharedBuffer || SharedTexture ||
@@ -12149,6 +12497,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                          (OrderedIndirectConstants ? 1u : 3u)
                : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
                : RecordCounters    ? (OrderedRecordCounters ? 6u : 18u)
+               : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)
                : ImmediateWrites         ? ImmediateCopiesExpected

@@ -145,7 +145,7 @@ The original compute-only compiler baseline is no longer current:
   native CPU copy/bounds evidence, not general FP32 arithmetic conformance,
   broader legacy admission or owned-device execution.
   Native raw/structured i32 atomics also check add/and/or/xor, signed/
-  unsigned min/max, exchange and successful/failed compare-exchange
+  unsigned min/max, exchange and successful/failed compare-exchange/store
   across the same SM6.6/SM6.0 CPU modes. Existing getpointer/atomicrmw/
   cmpxchg and CPU helpers retain stride 12 and field offsets 4/8.
   Five lanes own independently initialized state; exact old values,
@@ -156,13 +156,23 @@ The original compute-only compiler baseline is no longer current:
   materialization. Runtime/SPIR-V code and ABI remain unchanged.
   Native typed R32_SINT/R32_UINT atomics additionally check all nine
   binary operations across the two formats, successful/failed compare-
-  exchange, exact old values, wraparound, divergent increments and
+  exchange/store, exact old values, wraparound, divergent increments and
   element-index bounds across the same CPU modes. Modern scalar/legacy
   atomic-only four-component fallback handles retain signedness; atomic
   exchange initializes lane-owned state. Guarded 28-byte state/464-byte
   output words pass twice. Legacy width inference is unchanged. This is not
   contention/order/barrier, other-format/image/int64 atomic or owned-
   device closure; runtime/SPIR-V code and ABI remain unchanged.
+  Separate public stock-runtime controls now reuse both native shader
+  sources in SM5.1 DXBC and original SM6.0 DXIL on direct and compute
+  queues. Independent scalar oracles verify exact old values and final
+  raw/structured/R32 signed/unsigned states, bounded nonzero views, null
+  replacement, post-record descriptor copies, heap rebinding, complete
+  allocation guards, unchanged uploads and three-submit replay.
+  Held owned controls release list/allocator/root/PSO definitions as
+  retention hardening; reference cases retain them, and both routes retain
+  resources and shader-visible heaps. This adds owned public evidence for
+  lane-owned 32-bit atomics, not contention/order/barrier or full W2 closure.
   Full-mask typed-store raising now closes the scalar-store gap found
   by that probe. Mask-15 i32/FP32 payloads through narrower handles
   retain all four channels in canonical vector stores, avoiding scalar

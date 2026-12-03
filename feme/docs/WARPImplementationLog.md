@@ -730,6 +730,39 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v189 public buffer atomic execution
+
+Thirty-two required gates reuse the native raw/12-byte structured and typed
+R32_SINT/R32_UINT workloads through stock D3D12 on FeMe and reference WARP.
+The package finds `split-file` beside the compiler DLL, extracts each existing
+fixture's shader and compiles original SM6.0 DXIL; SM5.1 DXBC is compiled from
+the same source through the public probe. No shader body is duplicated.
+
+The source fixtures additionally exercise signed and unsigned compare-store
+success/failure with observable intermediate values, plus invalid-address
+compare-store guards. Both native split-file tests pass across SIMD4/SIMD8,
+scalar and AOT, heap and legacy bindings, with exact old/state values and two
+repeats. This remains native evidence independently of the public controls.
+
+Public direct and compute queues execute three phases: one nonzero view origin,
+a second origin on a different shader-visible heap, then null state views.
+Descriptors are copied after recording. Every phase reseeds all three 1,024-byte
+allocations and verifies every state/output/padding word against an independent
+scalar oracle; the upload is unchanged. Five lanes include a partial final wave.
+Ordinary cases replay the same list three times. Held cases verify untouched
+readback and an unsignaled completion fence before gate release; owned cases
+also drop list/allocator/root/PSO definitions while pending as retention
+hardening. Reference cases retain those definitions, and both routes retain
+resource and shader-visible heap storage through completion.
+
+All 32 public cases and both native fixtures pass. Logs are
+`build-rel\w2-v189-buffer-atomics-final.log` and
+`build-rel\w2-v189-native-buffer-atomics.log`. This establishes public
+lane-owned 32-bit execution, not inter-thread contention, memory-order/barrier,
+64-bit/ROV or complete W2(b) acceptance. Public feature advertisements,
+bridge22/artifact20, the null product feature level and the accepted policy
+exception are unchanged. W2 remains open.
+
 #### Profile v188 full regression and inventory validation
 
 The complete assertions-enabled, cached, PCH-disabled `check-feme` run passes

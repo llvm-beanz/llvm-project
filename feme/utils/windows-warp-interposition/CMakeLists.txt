@@ -503,7 +503,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 188)
+  set(FEME_WARP_PROFILE_VERSION 189)
+  set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
   set(FEME_WARP_SHARED_PLANAR_GATES "")
   set(FEME_WARP_ROOT_PROMISE_GATES "")
@@ -1093,6 +1094,55 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     DOC "DXC for original owned-DXIL execution fixtures")
   if(FEME_DXC_EXECUTABLE)
     set(FEME_WARP_PROFILE_DXC_EVIDENCE true)
+    get_filename_component(FEME_COMPILER_DIRECTORY
+      "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
+    find_program(FEME_SPLIT_FILE_EXECUTABLE NAMES split-file
+      HINTS "${FEME_COMPILER_DIRECTORY}" REQUIRED)
+    foreach(kind IN ITEMS raw-structured typed)
+      set(native_test native-buffer-atomics.test)
+      if(kind STREQUAL "typed")
+        set(native_test native-typed-buffer-atomics.test)
+      endif()
+      set(native_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/feme-run/HLSL/${native_test}")
+      set(source_dir "${WARP_COMPILER_OUTPUT_DIR}/buffer-atomics-${kind}")
+      set(source "${source_dir}/shader.hlsl")
+      set(fixture "${source_dir}/shader.dxil")
+      add_custom_command(OUTPUT "${source}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${source_dir}"
+        COMMAND "${FEME_SPLIT_FILE_EXECUTABLE}" "${native_test}" "${source_dir}"
+        DEPENDS "${native_test}"
+        BYPRODUCTS "${source_dir}/heap.yaml" "${source_dir}/bindings.yaml"
+        VERBATIM)
+      add_custom_command(OUTPUT "${fixture}"
+        COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+          -Fo "${fixture}" "${source}"
+        DEPENDS "${source}"
+        VERBATIM)
+      add_custom_target(warp-buffer-atomics-${kind}-fixture
+        DEPENDS "${fixture}")
+      add_dependencies(warp-compiler-harness warp-buffer-atomics-${kind}-fixture)
+      foreach(mode IN ITEMS "" ordered- compute- ordered-compute-
+          reference- reference-ordered- reference-compute- reference-ordered-compute-)
+        set(owner "owned-${mode}")
+        if(mode MATCHES "^reference")
+          set(owner "${mode}")
+        endif()
+        foreach(ir IN ITEMS dxil dxbc)
+          set(input "${fixture}")
+          set(extra)
+          if(ir STREQUAL "dxbc")
+            set(input "${source}")
+            set(extra legacy)
+          endif()
+          set(gate "os-routed-warp-compiler-${owner}buffer-atomics-${kind}-${ir}")
+          feme_add_probe_test(NAME "${gate}"
+            COMMAND warp-compiler-harness "--${mode}buffer-atomics"
+              "${input}" "${kind}" ${extra})
+          string(APPEND FEME_WARP_BUFFER_ATOMIC_GATES "    \"${gate}\",\n")
+        endforeach()
+      endforeach()
+    endforeach()
     set(WARP_DXIL_COUNTER_FIXTURES)
     foreach(operation IN ITEMS increment decrement append consume)
       set(counter_define)
