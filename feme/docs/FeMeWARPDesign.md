@@ -2807,6 +2807,21 @@ inside that batch scope. Rules follow the public
 stock-runtime native controls retain their existing independent oracles.
 Private bridge12/artifact17 and the existing WARP KMD ABI remain unchanged.
 
+Profile v196 adds 64 public owned/reference texture-state controls using the
+existing guarded mipmapped volume/array copy fixture. Copy-queue uploads hand
+off by a GPU fence to direct, compute or copy consumers. Separate
+ExecuteCommandLists calls exercise ordinary explicit COPY_SOURCE persistence
+and simultaneous-access implicit write/read promotion and decay. Normal replay
+changes every upload byte, requiring promoted source reads to decay before
+the next copy-queue upload; independent byte oracles preserve all readback
+padding. Direct/compute split controls begin transitions per subresource and
+end each only immediately before its read, leaving independent mips/layers
+pending across submissions. Held controls release all three lists and
+allocators while the producer gate blocks both queues. All 190 new/existing
+footprint and texture-copy controls pass together. Shader/UAV/alias/plane state
+histories and complete W2 acceptance remain separate gates; no runtime, ABI,
+feature advertisement or KMD changes accompany this fixture extension.
+
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
 and before actual buffer/image/counter accesses inside a group. A failed poll

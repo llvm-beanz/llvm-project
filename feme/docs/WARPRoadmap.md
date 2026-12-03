@@ -996,6 +996,19 @@ static-while-set read-only data remains separate from volatile UAV data.
 All eighty v194/v195 image-promise controls pass together; remaining format,
 filter/address, root validation and other W2 acceptance are still open.
 
+Profile v196 adds 64 owned/reference texture-state controls. Copy-queue
+uploads hand off by a GPU fence to direct/compute/copy consumers of mipmapped
+volumes and arrays. Separate submissions check ordinary explicit read-state
+persistence and simultaneous-access implicit write/read promotion and decay.
+Per-subresource split begins survive submission boundaries; ends occur only
+immediately before each mip/layer read, while independent splits remain
+pending. Three normal executions change all upload bytes and preserve exact
+copied-byte/padding oracles; held execution releases all three lists and
+allocators before the producer gate opens. All 190 new/existing footprint and
+texture-copy controls pass. Remaining state work includes shader/UAV/alias/
+plane histories, broader queue/query/predication/removal combinations and the
+other W2 acceptance gates; this does not establish complete W2(d) acceptance.
+
 | Step | Current boundary and remaining work |
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |

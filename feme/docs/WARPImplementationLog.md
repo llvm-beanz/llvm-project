@@ -730,6 +730,35 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v196 public texture-state histories
+
+Sixty-four owned/reference controls extend the existing uncompressed
+mipmapped volume/array copy fixture. A copy-queue upload signals a GPU fence;
+direct, compute and copy consumers then submit whole-texture copies and
+guarded readback in distinct ExecuteCommandLists calls.
+
+Ordinary textures retain explicit per-subresource COPY_SOURCE transitions
+across submissions. Simultaneous-access textures instead use implicit
+COPY_DEST/COPY_SOURCE promotion and batch decay, with no texture transition
+barriers. Direct/compute split controls begin each subresource separately and
+end only the mip/layer about to be read, while independent subresources remain
+pending. Later reads of the same subresource do not duplicate its split end.
+Normal execution replays all three lists with different bytes in every upload
+location; independent scalar expectations distinguish copied output from
+untouched padding and verify the entire upload remains unchanged. Held
+execution releases all three lists and allocators before opening the producer
+gate, which blocks both the upload and consumer queues.
+
+All 190 new/existing footprint and texture-copy controls pass in 24.56 seconds
+(`build-rel\w2-v196-state-history-verified.log`), including all 64 new state
+gates and the existing typed/typeless BC copies. The initial version also
+passed all 190 cases in 51.60 seconds
+(`build-rel\w2-v196-state-history.log`); the final version strengthens
+independent-subresource coverage by interleaving split ends and reads.
+Production state tracking, compiler behavior, bridge22/artifact20, public
+feature advertisements and the WARP KMD are unchanged. Broader shader/UAV/
+alias/plane state histories and other W2 acceptance remain open.
+
 #### Profile v195 full regression and inventory validation
 
 The initial assertions-enabled, sccache-backed, PCH-disabled main run ended

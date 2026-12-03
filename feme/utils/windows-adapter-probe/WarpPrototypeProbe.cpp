@@ -2734,14 +2734,20 @@ enum class BufferCounterOperation {
   Consume
 };
 
+enum class TextureCopyStateMode { Baseline, Ordinary, Simultaneous, Split };
+
 HRESULT
-exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
-                        bool ArrayTexture,
-                        DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UINT,
-                        DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN,
-                        bool SmallPlaced = false) {
+exerciseFootprintCopies(
+    ID3D12Device *Device, bool Ordered, bool TextureStorage, bool ArrayTexture,
+    DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UINT,
+    DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN, bool SmallPlaced = false,
+    TextureCopyStateMode StateMode = TextureCopyStateMode::Baseline,
+    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT) {
   constexpr UINT Bytes = 20480, SourceOffset = 512, DestinationOffset = 1024;
   constexpr UINT DestinationPitch = 512;
+  const bool StateHistory = StateMode != TextureCopyStateMode::Baseline;
+  const bool Simultaneous = StateMode == TextureCopyStateMode::Simultaneous;
+  const bool Split = StateMode == TextureCopyStateMode::Split;
   bool Compressed = Format != DXGI_FORMAT_R8G8B8A8_UINT;
   const UINT Block = Compressed ? 4 : 1;
   const UINT16 MipCount = Compressed ? 5 : 3;
@@ -2759,7 +2765,8 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
   const UINT SourceSlicePitch = SourcePitch * (SourceHeight / Block);
   const UINT DestinationSlicePitch =
       DestinationPitch * (DestinationHeight / Block);
-  std::vector<unsigned char> SourceData(Bytes, 0xa5), Expected(Bytes, 0xcd);
+  std::vector<unsigned char> SourceData(Bytes, 0xa5), Expected(Bytes, 0xcd),
+      Written(Bytes, 0);
   for (UINT Z = 0; Z < 2; ++Z)
     for (UINT Y = 0; Y < SourceHeight / Block; ++Y)
       for (UINT X = 0; X < SourceWidth / Block; ++X)
@@ -2805,6 +2812,10 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     Desc.MipLevels = MipCount;
     Desc.Format = StorageFormat == DXGI_FORMAT_UNKNOWN ? Format : StorageFormat;
     Desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    if (Simultaneous)
+      Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    const auto InitialState = StateHistory ? D3D12_RESOURCE_STATE_COMMON
+                                           : D3D12_RESOURCE_STATE_COPY_DEST;
     if (SmallPlaced) {
       Desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
       auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
@@ -2828,17 +2839,15 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
       if (FAILED(Result))
         return report("Create small placed texture pair", Result);
     } else {
-      Result = report(
-          "Create mipmapped copy texture",
-          Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-                                          D3D12_RESOURCE_STATE_COPY_DEST,
-                                          nullptr, IID_PPV_ARGS(&Texture)));
+      Result = report("Create mipmapped copy texture",
+                      Device->CreateCommittedResource(
+                          &Heap, D3D12_HEAP_FLAG_NONE, &Desc, InitialState,
+                          nullptr, IID_PPV_ARGS(&Texture)));
       if (SUCCEEDED(Result))
         Result = report("Create whole texture copy destination",
                         Device->CreateCommittedResource(
-                            &Heap, D3D12_HEAP_FLAG_NONE, &Desc,
-                            D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                            IID_PPV_ARGS(&TextureCopy)));
+                            &Heap, D3D12_HEAP_FLAG_NONE, &Desc, InitialState,
+                            nullptr, IID_PPV_ARGS(&TextureCopy)));
     }
     if (FAILED(Result))
       return Result;
@@ -2884,24 +2893,60 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     if (!Memory)
       return report("Missing footprint seed mapping", E_FAIL);
   }
-  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandQueue> Queue, Producer;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
+  std::array<ComPtr<ID3D12CommandAllocator>, 2> StageAllocators;
+  std::array<ComPtr<ID3D12GraphicsCommandList>, 2> StageLists;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = QueueType;
   Result = report("Create footprint queue",
                   Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (StateHistory && SUCCEEDED(Result)) {
+    QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    Result =
+        report("Create state-history upload queue",
+               Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Producer)));
+  }
+  if (SUCCEEDED(Result))
+    Result = report("Create footprint allocator",
+                    Device->CreateCommandAllocator(QueueDesc.Type,
+                                                   IID_PPV_ARGS(&Allocator)));
   if (SUCCEEDED(Result))
     Result =
-        report("Create footprint allocator",
-               Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                              IID_PPV_ARGS(&Allocator)));
-  if (SUCCEEDED(Result))
-    Result = report("Create footprint list",
-                    Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                              Allocator.Get(), nullptr,
-                                              IID_PPV_ARGS(&List)));
+        report("Create footprint list",
+               Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&List)));
   if (FAILED(Result))
     return Result;
+  auto FinishStage = [&](UINT Index) {
+    HRESULT Status = List->Close();
+    if (FAILED(Status))
+      return report("Close state-history stage", Status);
+    StageLists[Index] = std::move(List);
+    StageAllocators[Index] = std::move(Allocator);
+    Status =
+        Device->CreateCommandAllocator(QueueType, IID_PPV_ARGS(&Allocator));
+    if (SUCCEEDED(Status))
+      Status = Device->CreateCommandList(0, QueueType, Allocator.Get(), nullptr,
+                                         IID_PPV_ARGS(&List));
+    return report("Create next state-history stage", Status);
+  };
+  auto TransitionCopy = [&](D3D12_RESOURCE_STATES Before,
+                            D3D12_RESOURCE_STATES After,
+                            D3D12_RESOURCE_BARRIER_FLAGS Flags) {
+    const UINT Count = MipCount * (ArrayTexture ? 2 : 1);
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Flags = Flags;
+    Barrier.Transition.pResource = TextureCopy.Get();
+    Barrier.Transition.StateBefore = Before;
+    Barrier.Transition.StateAfter = After;
+    for (UINT I = 0; I < Count; ++I) {
+      Barrier.Transition.Subresource = I;
+      List->ResourceBarrier(1, &Barrier);
+    }
+  };
   D3D12_TEXTURE_COPY_LOCATION Source{}, Destination{};
   Source.pResource = Upload.Get();
   Destination.pResource = Readback.Get();
@@ -2953,37 +2998,73 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    List->ResourceBarrier(1, &Barrier);
+    if (StateHistory) {
+      Result = FinishStage(0);
+      if (FAILED(Result))
+        return Result;
+    } else
+      List->ResourceBarrier(1, &Barrier);
     List->CopyResource(TextureCopy.Get(), Texture.Get());
     Barrier.Transition.pResource = TextureCopy.Get();
-    List->ResourceBarrier(1, &Barrier);
+    if (StateHistory) {
+      if (!Simultaneous)
+        TransitionCopy(D3D12_RESOURCE_STATE_COPY_DEST,
+                       D3D12_RESOURCE_STATE_COPY_SOURCE,
+                       Split ? D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY
+                             : D3D12_RESOURCE_BARRIER_FLAG_NONE);
+      Result = FinishStage(1);
+      if (FAILED(Result))
+        return Result;
+    } else
+      List->ResourceBarrier(1, &Barrier);
     Source = {};
     Source.pResource = TextureCopy.Get();
     Source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
   }
+  std::vector<bool> SplitEnded(MipCount * (ArrayTexture ? 2 : 1), false);
+  auto EndSourceSplit = [&] {
+    if (!Split || SplitEnded[Source.SubresourceIndex])
+      return;
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+    Barrier.Transition = {TextureCopy.Get(), Source.SubresourceIndex,
+                          D3D12_RESOURCE_STATE_COPY_DEST,
+                          D3D12_RESOURCE_STATE_COPY_SOURCE};
+    List->ResourceBarrier(1, &Barrier);
+    SplitEnded[Source.SubresourceIndex] = true;
+  };
   auto UpdateExpected = [&](UINT X, UINT Y, UINT Z, const D3D12_BOX &Box) {
     for (UINT Slice = Box.front; Slice < Box.back; ++Slice)
       for (UINT Row = Box.top / Block; Row < (Box.bottom + Block - 1) / Block;
-           ++Row)
-        std::memcpy(Expected.data() + DestinationOffset +
-                        (Z + Slice - Box.front) * DestinationSlicePitch +
-                        (Y / Block + Row - Box.top / Block) * DestinationPitch +
-                        X / Block * UnitBytes,
+           ++Row) {
+        const UINT Offset =
+            DestinationOffset +
+            (Z + Slice - Box.front) * DestinationSlicePitch +
+            (Y / Block + Row - Box.top / Block) * DestinationPitch +
+            X / Block * UnitBytes;
+        const UINT Size =
+            (Box.right - Box.left + Block - 1) / Block * UnitBytes;
+        std::memcpy(Expected.data() + Offset,
                     SourceData.data() + SourceOffset +
                         Slice * SourceSlicePitch + Row * SourcePitch +
                         Box.left / Block * UnitBytes,
-                    (Box.right - Box.left + Block - 1) / Block * UnitBytes);
+                    Size);
+        std::fill_n(Written.data() + Offset, Size, 1);
+      }
   };
   const UINT FullX = Compressed ? 4 : 2, FullY = Compressed ? 4 : 3;
   if (ArrayTexture)
     for (UINT Layer = 0; Layer < 2; ++Layer) {
       Source.SubresourceIndex = Layer * MipCount;
+      EndSourceSplit();
       List->CopyTextureRegion(&Destination, FullX, FullY, Layer, &Source,
                               nullptr);
       UpdateExpected(FullX, FullY, Layer,
                      {0, 0, Layer, SourceWidth, SourceHeight, Layer + 1});
     }
   else {
+    EndSourceSplit();
     List->CopyTextureRegion(&Destination, FullX, FullY, 0, &Source, nullptr);
     UpdateExpected(FullX, FullY, 0, {0, 0, 0, SourceWidth, SourceHeight, 2});
   }
@@ -2996,6 +3077,7 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
     Box.back = 1;
   }
   const UINT RegionX = Compressed ? 8 : 3, RegionY = Compressed ? 12 : 5;
+  EndSourceSplit();
   List->CopyTextureRegion(&Destination, RegionX, RegionY, 0, &Source, &Box);
   UpdateExpected(RegionX, RegionY, 0, ExpectedBox);
   if (TextureStorage)
@@ -3006,6 +3088,7 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
         UINT MipY = Compressed ? 12 + Mip * 4 : 2 + Mip * 2;
         UINT SourceRow =
             Compressed ? std::min(Mip * 2, SourceHeight / Block - 1) : Mip * 2;
+        EndSourceSplit();
         List->CopyTextureRegion(&Destination, MipX, MipY,
                                 ArrayTexture ? Layer : 1, &Source, nullptr);
         UpdateExpected(
@@ -3017,6 +3100,10 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
                      Block,
              Layer + 1});
       }
+  if (StateHistory && !Simultaneous)
+    TransitionCopy(D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_COMMON,
+                   D3D12_RESOURCE_BARRIER_FLAG_NONE);
   Box = {};
   Source.PlacedFootprint.Footprint = {};
   Destination.PlacedFootprint.Footprint = {};
@@ -3033,62 +3120,108 @@ exerciseFootprintCopies(ID3D12Device *Device, bool Ordered, bool TextureStorage,
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate)));
   if (FAILED(Result))
     return Result;
-  if (Ordered) {
-    Result = report("Hold footprint queue", Queue->Wait(Gate.Get(), 1));
+  for (UINT Repeat = 0; Repeat < (StateHistory && !Ordered ? 3u : 1u);
+       ++Repeat) {
+    const unsigned char Salt = static_cast<unsigned char>(Repeat * 0x3d);
+    if (Repeat)
+      for (auto *Resource : {Upload.Get(), Readback.Get()}) {
+        Result = report("Map state-history replay seed",
+                        Resource->Map(0, &NoRead, &Memory));
+        if (FAILED(Result))
+          return Result;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            static_cast<unsigned char *>(Memory)[I] =
+                Resource == Upload.Get() ? SourceData[I] ^ Salt : 0xcd;
+        Resource->Unmap(0, &Full);
+        if (!Memory)
+          return report("Missing state-history replay seed mapping", E_FAIL);
+      }
+    if (Ordered) {
+      auto *Held = StateHistory ? Producer.Get() : Queue.Get();
+      Result = report("Hold footprint queue", Held->Wait(Gate.Get(), 1));
+      if (FAILED(Result))
+        return Result;
+    }
+    const UINT64 CompletionValue = StateHistory ? 2 * Repeat + 2 : 1;
+    if (StateHistory) {
+      ID3D12CommandList *UploadLists[] = {StageLists[0].Get()};
+      Producer->ExecuteCommandLists(1, UploadLists);
+      Result = report("Signal state-history upload",
+                      Producer->Signal(Completion.Get(), CompletionValue - 1));
+      if (SUCCEEDED(Result))
+        Result = report("Wait for state-history upload",
+                        Queue->Wait(Completion.Get(), CompletionValue - 1));
+      if (FAILED(Result)) {
+        if (Ordered)
+          report("Release failed state-history gate", Gate->Signal(1));
+        return Result;
+      }
+      ID3D12CommandList *CopyLists[] = {StageLists[1].Get()};
+      Queue->ExecuteCommandLists(1, CopyLists);
+    }
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Lists);
+    Result = report("Signal footprint completion",
+                    Queue->Signal(Completion.Get(), CompletionValue));
+    if (Ordered) {
+      HRESULT MapResult =
+          report("Map held footprint output", Readback->Map(0, &Full, &Memory));
+      bool Untouched = SUCCEEDED(MapResult) && Memory;
+      if (Untouched)
+        for (UINT I = 0; I < Bytes; ++I)
+          Untouched &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+      if (SUCCEEDED(MapResult))
+        Readback->Unmap(0, &NoRead);
+      List.Reset();
+      Allocator.Reset();
+      for (auto &Stage : StageLists)
+        Stage.Reset();
+      for (auto &Stage : StageAllocators)
+        Stage.Reset();
+      HRESULT Released = report("Release footprint gate", Gate->Signal(1));
+      if (FAILED(Released))
+        return Released;
+      if (FAILED(MapResult))
+        return MapResult;
+      if (!Untouched)
+        return report("Footprint copy ran before its queue gate", E_FAIL);
+    }
     if (FAILED(Result))
       return Result;
-  }
-  ID3D12CommandList *Lists[] = {List.Get()};
-  Queue->ExecuteCommandLists(1, Lists);
-  Result =
-      report("Signal footprint completion", Queue->Signal(Completion.Get(), 1));
-  if (Ordered) {
-    HRESULT MapResult =
-        report("Map held footprint output", Readback->Map(0, &Full, &Memory));
-    bool Untouched = SUCCEEDED(MapResult) && Memory;
-    if (Untouched)
+    Result = waitFence(Completion.Get(), CompletionValue);
+    if (SUCCEEDED(Result))
+      Result =
+          report("Footprint removal status", Device->GetDeviceRemovedReason());
+    if (SUCCEEDED(Result))
+      Result = report("Map footprint output", Readback->Map(0, &Full, &Memory));
+    if (FAILED(Result))
+      return Result;
+    bool Valid = Memory != nullptr;
+    if (Memory)
       for (UINT I = 0; I < Bytes; ++I)
-        Untouched &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
-    if (SUCCEEDED(MapResult))
-      Readback->Unmap(0, &NoRead);
-    List.Reset();
-    Allocator.Reset();
-    HRESULT Released = report("Release footprint gate", Gate->Signal(1));
-    if (FAILED(Released))
-      return Released;
-    if (FAILED(MapResult))
-      return MapResult;
-    if (!Untouched)
-      return report("Footprint copy ran before its queue gate", E_FAIL);
-  }
-  if (FAILED(Result))
-    return Result;
-  Result = waitFence(Completion.Get(), 1);
-  if (SUCCEEDED(Result))
-    Result =
-        report("Footprint removal status", Device->GetDeviceRemovedReason());
-  if (SUCCEEDED(Result))
-    Result = report("Map footprint output", Readback->Map(0, &Full, &Memory));
-  if (FAILED(Result))
-    return Result;
-  bool Valid = Memory && std::memcmp(Memory, Expected.data(), Bytes) == 0;
-  Readback->Unmap(0, &NoRead);
-  if (!Valid)
-    return report("Pitched footprint bytes or guards mismatch", E_FAIL);
-  if (Upload) {
+        Valid &= static_cast<const unsigned char *>(Memory)[I] ==
+                 (Expected[I] ^ (Written[I] ? Salt : 0));
+    Readback->Unmap(0, &NoRead);
+    if (!Valid)
+      return report("Pitched footprint bytes or guards mismatch", E_FAIL);
     Result =
         report("Map footprint source check", Upload->Map(0, &Full, &Memory));
     if (FAILED(Result))
       return Result;
-    Valid = Memory && std::memcmp(Memory, SourceData.data(), Bytes) == 0;
+    Valid = Memory != nullptr;
+    if (Memory)
+      for (UINT I = 0; I < Bytes; ++I)
+        Valid &= static_cast<const unsigned char *>(Memory)[I] ==
+                 (SourceData[I] ^ Salt);
     Upload->Unmap(0, &NoRead);
     if (!Valid)
       return report("Pitched footprint copy modified source storage", E_FAIL);
   }
   std::printf(
       "Pitched footprint rows/slices, regions, guards and lifetime PASS "
-      "(texture=%u array=%u)\n",
-      TextureStorage, ArrayTexture);
+      "(texture=%u array=%u state-history=%u simultaneous=%u split=%u)\n",
+      TextureStorage, ArrayTexture, StateHistory, Simultaneous, Split);
   return S_OK;
 }
 
@@ -11338,8 +11471,40 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 &&
       (!std::wcscmp(Argv[1], L"--small-placed-texture-copies") ||
        !std::wcscmp(Argv[1], L"--reference-small-placed-texture-copies"));
+  bool StateHistoryCopies = false;
+  if (Argc == 5)
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      StateHistoryCopies |=
+          std::wstring(L"--") + Prefix + L"state-history-texture-copies" ==
+          Argv[1];
+  auto CopyStateMode = TextureCopyStateMode::Baseline;
+  auto CopyQueueType = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  if (StateHistoryCopies) {
+    bool ValidQueue = true;
+    if (!std::wcscmp(Argv[2], L"compute"))
+      CopyQueueType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    else if (!std::wcscmp(Argv[2], L"copy"))
+      CopyQueueType = D3D12_COMMAND_LIST_TYPE_COPY;
+    else
+      ValidQueue = !std::wcscmp(Argv[2], L"direct");
+    if (!std::wcscmp(Argv[4], L"ordinary"))
+      CopyStateMode = TextureCopyStateMode::Ordinary;
+    else if (!std::wcscmp(Argv[4], L"simultaneous"))
+      CopyStateMode = TextureCopyStateMode::Simultaneous;
+    else if (!std::wcscmp(Argv[4], L"split"))
+      CopyStateMode = TextureCopyStateMode::Split;
+    if (!ValidQueue ||
+        (std::wcscmp(Argv[3], L"volume") && std::wcscmp(Argv[3], L"array")) ||
+        CopyStateMode == TextureCopyStateMode::Baseline ||
+        (CopyStateMode == TextureCopyStateMode::Split &&
+         CopyQueueType == D3D12_COMMAND_LIST_TYPE_COPY)) {
+      report("Invalid state-history copy queue, shape or mode", E_INVALIDARG);
+      return 2;
+    }
+  }
   bool ArrayTexture =
       BCCopies || SmallPlacedTextures ||
+      (StateHistoryCopies && !std::wcscmp(Argv[3], L"array")) ||
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--texture-array-copies") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
@@ -11347,7 +11512,7 @@ int wmain(int Argc, wchar_t **Argv) {
            std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") ==
                0);
   bool TextureCopies =
-      ArrayTexture ||
+      StateHistoryCopies || ArrayTexture ||
       Argc == 2 &&
           (std::wcscmp(Argv[1], L"--texture-copies") == 0 ||
            std::wcscmp(Argv[1], L"--ordered-texture-copies") == 0 ||
@@ -11370,8 +11535,10 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--ordered-texture-array-copies") == 0 ||
        std::wcscmp(Argv[1], L"--reference-ordered-texture-array-copies") == 0);
   ReferenceFootprints |=
-      (BCCopies || SmallPlacedTextures) && std::wcsstr(Argv[1], L"reference");
-  OrderedFootprints |= BCCopies && std::wcsstr(Argv[1], L"ordered");
+      (BCCopies || SmallPlacedTextures || StateHistoryCopies) &&
+      std::wcsstr(Argv[1], L"reference");
+  OrderedFootprints |=
+      (BCCopies || StateHistoryCopies) && std::wcsstr(Argv[1], L"ordered");
   bool Footprints =
       TextureCopies || ReferenceFootprints || OrderedFootprints ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--footprint-copies") == 0);
@@ -12352,6 +12519,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]split-texture-views FILE|"
         "--[reference-][ordered-]cross-list-split-texture-views FILE|"
         "--[reference-][ordered-]batch-split-texture-views FILE [compute]|"
+        "--[reference-][ordered-]state-history-texture-copies "
+        "direct|compute|copy volume|array ordinary|simultaneous|split|"
         "--[reference-][ordered-]texture-atomics FILE uint|sint "
         "[1d|1d-array|2d-array|3d]|"
         "--timestamp-queries|--compute-timestamp-queries|"
@@ -12552,7 +12721,7 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
         BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage,
-        SmallPlacedTextures);
+        SmallPlacedTextures, CopyStateMode, CopyQueueType);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && Fences)
@@ -13031,12 +13200,14 @@ int wmain(int Argc, wchar_t **Argv) {
                : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)
-               : ImmediateWrites         ? ImmediateCopiesExpected
-               : TimestampQueries        ? TimestampCopiesExpected
-               : TextureViews            ? TextureCopiesExpected
-               : BCCopies                ? 31u
-               : ArrayTexture            ? 19u
-               : TextureCopies           ? 10u
+               : ImmediateWrites  ? ImmediateCopiesExpected
+               : TimestampQueries ? TimestampCopiesExpected
+               : TextureViews     ? TextureCopiesExpected
+               : BCCopies         ? 31u
+               : ArrayTexture
+                   ? 19u * (StateHistoryCopies && !OrderedFootprints ? 3u : 1u)
+               : TextureCopies
+                   ? 10u * (StateHistoryCopies && !OrderedFootprints ? 3u : 1u)
                : CounterDelta            ? 10u
                : Indirect || Predication ? 7u
                : BufferCommands          ? 4u
