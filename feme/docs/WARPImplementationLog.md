@@ -730,6 +730,39 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v191 regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled main build passes all
+4,474 `check-feme` cases (15 skipped, 10 unsupported) in 894.54 seconds with
+one worker and a 900-second per-test timeout. Main and public suites were
+sequential; both launchers verified FeMe CPU Vulkan Device. Main/package
+compiler DLL hashes agreed before the public run.
+
+The complete public run records 6,729 passes and two timeouts in 3,009.26
+seconds with two workers and the original 180-second timeout. The existing
+`owned-mirror-float-bc3-srgb-sampler-views` and
+`owned-mirror-float-bc6-sfloat-sampler-views` controls stopped during shader
+creation, with no numerical failure or removal diagnostic. Both pass an
+isolated serial retry in 9.48 seconds total, then five consecutive parallel
+retries at the original 180-second timeout (ten more successful processes).
+The timeout did not reproduce; its cause is not established. The original
+failed full-run log is preserved. These retries are not reported as a clean
+6,731/6,731 full run.
+
+Every one of the 6,710 unique required inventory gates is registered and has a
+PASS record across the full run and targeted retry. All eight accepted-policy
+sampler diagnostics pass; shared-layout diagnostics remain empty. Logs are
+`build-rel\w2-v191-check-feme.log`,
+`build-rel\w2-v191-public-compiler.log`,
+`build-rel\w2-v191-public-timeout-retry.log` and
+`build-rel\w2-v191-public-timeout-parallel-retries.log`.
+
+W2 remains open. Foreign multi-subresource/plane contracts or clean public
+refusal, stock planar import parity, the remaining admitted binding/descriptor/
+counter/resource/state/queue matrices and isolated-host residency-pressure/
+priority evidence remain unresolved. No additional policy exception was
+introduced, and the shared host was not subjected to memory pressure.
+
 #### Profile v191 cross-wave buffer and groupshared publication
 
 Thirty-two additional owned/reference DXBC/DXIL direct/compute gates use two
