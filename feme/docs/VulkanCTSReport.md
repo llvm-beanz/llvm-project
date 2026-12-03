@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **215 cases pass**:
-143 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **216 cases pass**:
+144 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -163,6 +163,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Nested child-loop exit dispatch preservation | 1 |
 | Uniform resource-prefix exits and closed memory-prefix exit prediction | 1 |
 | Memory-controlled child exits and late predicated continuations | 1 |
+| Uniform resource diamonds retaining child reconvergence | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -1759,6 +1760,57 @@ two mandatory-feature/conformance checks and one experimental fence-timeout
 failure remain. The four finite-compute runner timeouts and one intentional
 device-loss timeout were not rerun or claimed repaired. No dominance checks
 or capability advertisements were relaxed.
+
+### Uniform resource diamonds retaining child reconvergence
+
+`dEQP-VK.graphicsfuzz.cov-function-nested-loops-limit-uniform-xor-uniform`
+now passes. Relay peeling had removed a currently uniform resource diamond's
+merge around a finalized child. Its later body-flattening probe then found
+the outer loop exit as reconvergence, which the branch did not dominate.
+The safeguard previously protected only already-divergent branches.
+
+The sibling-diamond probe now also protects parent-owned resource-controlled
+diamonds when the successful pre-peel region crosses a unique-exit child.
+Dominating in-cycle entry checks must remain uniform and independent of
+resource/image reads and parent-header PHIs. Resource-controlled headers,
+resource-gated header state and ordinary exit chains keep their existing
+peeling; no dominance or ownership proof is weakened.
+
+A native regression checks both branch polarities at widths four/eight,
+mixed child exits, bypasses, partial waves, carried results and exact masked
+resource-read counts. It fails on the saved original optimizer. A reduced
+stateful-header control independently fails with the over-broad prototype,
+but passes with the final entry-state restrictions.
+
+The initial targeted suite caught three exit-chain regressions, resolved by
+requiring the protected region to cross a child. The first original-list
+comparison then caught regressions in the register-coalescer/discard and
+two-iteration-loop controls. Their captures established the additional entry
+restrictions; the final comparisons below restore both. Initial logs and
+captures are retained, not counted as successful final results.
+
+The complete cached, assertion-enabled, PCH-free `check-feme` passes
+**4,527 checks / 29 Unsupported** in 309.45 seconds
+(`resource-merge-stable-check-feme-final.log`). Fresh exact comparisons against
+the memory-controlled-child baseline find only uniform-XOR changing Fail to
+Pass: **216 Pass / 11 Fail** out of 227 original cases and
+**759 Pass / 8 Fail / 2 NotSupported** out of 769 broader cases.
+The 757 GraphicsFuzz cases yield 749 Pass / 8 Fail; all 72 loop controls and
+26 focused controls pass.
+
+Artifacts are in `cts-followup-20261203-1124/`, with final reports in
+`resource-merge-stable-{original,broader,loop-controls,focused}-final/report.txt`.
+Each selection verified FeMe in its launch environment and did not overlap
+our builds/full suites. `resource-merge-stable-comparison-verification.log`
+verifies all **1,113** final vendor/device QPA headers: 238 original,
+777 broader, 72 loop and 26 focused. `all-resource-merge-qpa-identities.log`
+also verifies the preliminary runs, covering **1,360** current-request QPAs.
+
+This is a partial repair, not another full CTS run. Seven original GraphicsFuzz
+failures, one genuine multiphase tessellation-control barrier, two mandatory-
+feature/conformance checks and one experimental fence-timeout failure remain.
+The four finite-compute runner timeouts and one intentional device-loss timeout
+were not rerun or claimed repaired. Capability advertisements are unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
