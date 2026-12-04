@@ -148531,3 +148531,114 @@ Verify that prefix against the preceding committed note blob before this
 append is committed separately LAST. Preserve all unrelated untracked work
 and the adjacent CTS checkout's pre-existing subprocess-executor edit.
 Nothing was pushed.
+
+# CTS full-range uint32 indexed-draw capability verification
+
+The repeated run-aoxjq2lj repair request now has a verified mandatory-feature
+follow-up. The previous request repaired the final finite tessellation
+failure, reaching 225/232 original problem cases. This request does not
+inflate that count: the original mandatory-feature aggregate still fails
+for other capabilities, and the conformance version remains truthful.
+
+## Verified capability and native baseline
+
+The shared graphics executor already reads uint32 indices without truncation,
+adds the signed base-vertex offset through int64 arithmetic, and stores the
+result's complete 32 bits in each invocation's VertexID. Vertex-stage
+allocations use invocation count rather than the largest index. Restart
+recognition checks the raw index only when restart is enabled; uint32
+attribute-fetch offsets use 64-bit arithmetic. Direct and indexed-indirect
+commands share this execution path.
+
+PhysicalDeviceInfo nevertheless left fullDrawIndexUint32 false and reported
+only the conservative 24-bit maximum. A newly added native device-request
+regression reproduced VK_ERROR_FEATURE_NOT_PRESENT (-8) before the
+advertisement change. This is retained in index-native-baseline.log.
+The correction exposes the existing proven capability and raises
+maxDrawIndexedIndexValue to UINT32_MAX; no compiler/executor semantic change
+was necessary. Device-feature validation itself is not bypassed.
+
+The new end-to-end test explicitly requests fullDrawIndexUint32 and
+vertexPipelineStoresAndAtomics. Eight index/base-offset scenarios run
+through both direct and indexed-indirect draws. They exercise values above
+24 bits, the signed 32-bit boundary, UINT32_MAX as ordinary index data with
+restart disabled, signed-boundary carry, and positive/negative base offsets
+including a small-index control. All 16 draws render all 16 target pixels.
+Guarded storage-buffer readback checks 48 complete VertexIndex values and
+32 guards, so preserving only low position-selection bits cannot pass.
+The buffers remain tiny; this proof does not allocate by a high index.
+
+The API regression now accepts both legacy and chained fullDrawIndexUint32
+requests. Existing unsupported-feature rejection tests now probe the still
+unsupported shaderInt16 feature rather than deleting the rejection oracle.
+The existing physical-device feature-policy test remains consistent.
+
+## Accepted validation
+
+All 33 focused native tests pass, covering the new full-range execution/API
+proofs, feature rejection, physical-device policy, indexed draws and robust
+index accesses. The full cached, assertion-enabled, PCH-free check-feme
+passes 4,539 PASS / 29 UNSUPPORTED in 341.24 seconds. The accepted result
+JSON contains only PASS and UNSUPPORTED, with no FLAKYPASS. All four changed
+C++ files were diff-formatted with the build-tree clang-format; a subsequent
+format check produced no changes.
+
+CTS selections were serial, bounded single-case batches with recovery size
+one, one worker and 60-second runner timeouts. Every selection independently
+confirmed FeMe in the same launching environment; none overlapped a build,
+full suite or other CTS selection. The FeMe ICD, creation-error diagnostics
+and 30-second execution safety net were explicitly selected.
+
+Exact final-status comparisons show:
+- Original finite problems: 227 cases, 225 Pass / 2 Fail, unchanged from the
+  preceding tessellation repair.
+- Targeted controls: 310 cases, 241 Pass / 69 NotSupported, unchanged from
+  the original report's final Changed case names statuses.
+- Controls comprise 203 indexed draws, 35 indexed-indirect draws, 24
+  draw-parameter cases, 44 uint32 primitive-restart cases, and four core
+  feature/property/request checks.
+- Mandatory-feature diagnostics remove exactly fullDrawIndexUint32, with
+  every other missing-feature diagnostic and multiplicity unchanged.
+- All 539 request QPAs are nonempty FeMe vendor 0x10000/device results:
+  229 original-problem and 310 control QPAs.
+
+Artifacts are under
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1959/:
+index-native-baseline.log, index-native-final.log,
+index-full.log/index-full-results.json,
+index-original-final/report.txt, index-controls-final/report.txt,
+index-controls-original-statuses.json and
+index-comparison-verification.log. The comparison/launch script and derived
+control list are retained in this session's files directory.
+
+## Persistence, remaining work and next steps
+
+Implementation/native proof/design commit:
+96751ba04cfb [FeMe] Expose verified full-range uint32 Vulkan indices.
+Verified results/roadmap commit:
+38f272388ff9 [FeMe] Record verified full-range uint32 index CTS coverage.
+This append is committed separately LAST.
+
+The 225 repaired original problems remain 153 LLVM/FeMe and 72 adjacent CTS
+repairs. The two finite failures remain truthful nonconformance version
+and the mandatory-feature aggregate. Fourteen other unique mandatory
+features are still reported unsupported: robustImageAccess, vulkanMemoryModel,
+vulkanMemoryModelDeviceScope, bufferDeviceAddress, four dynamic descriptor
+array-indexing classes, shaderInt16, samplerYcbcrConversion,
+storageBuffer16BitAccess, shaderInt8, storageBuffer8BitAccess and
+shaderFloatControls2. Each still needs implementation or separate complete
+end-to-end proof before advertising it; this request does not establish
+support for any of them.
+
+The same five original timeout cases remain excluded and were not relaunched:
+four larger finite experimental compute sizes and the intentional
+device-loss/infinite shader case. Genuine remaining feature coverage,
+broader barrier/CFG proofs, finite throughput and device-loss/watchdog policy
+remain separate work. There is no full CTS rerun or conformance claim, no
+certification-version change, and no timeout-policy change.
+
+Preserve all preceding 9,452,019 note bytes exactly, SHA256
+8b192a9bc01836fee0c35efa730c0750d90bf866d79fad574ba85961be5e0128,
+verified against f163b55cbe5a before this append and again before committing.
+Preserve unrelated untracked work and the adjacent CTS checkout's pre-existing
+subprocess-executor edit. Nothing was pushed.
