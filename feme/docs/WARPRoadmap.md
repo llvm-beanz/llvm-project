@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v199 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v198 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 7,123/7,123 cases. All 7,102 unique required inventory gates
+The v199 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 7,187/7,187 cases. All 7,166 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
 host. The initial v195 main run ended with an unexplained lit worker crash;
@@ -1044,6 +1044,8 @@ ticket, complete guard and unchanged-upload oracles are retained. All 98
 new/existing record controls pass together. Stock indexed controls retain
 explicit branch selection and their known 2048-byte limitation; neither
 stock non-uniform parity nor complete counter/W2 acceptance is claimed.
+Full regressions pass 4,474 main and 7,187 public compiler cases, including
+all 7,166 required inventory gates; no v198 controls are lost.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each

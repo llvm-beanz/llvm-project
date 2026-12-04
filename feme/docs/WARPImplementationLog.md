@@ -730,6 +730,32 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v199 full regression and inventory validation
+
+The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`
+target passes 4,474 cases (15 skipped, 10 unsupported) in 1,039.50 seconds
+(`build-rel\w2-v199-check-feme.log`). After refreshing the standalone compiler
+package, the complete public compiler sweep passes 7,187/7,187 cases in
+2,336.76 seconds (`build-rel\w2-v199-public-compiler.log`). Both original full
+runs pass sequentially with two workers and a 900-second per-test timeout;
+each launcher verifies FeMe CPU Vulkan Device.
+
+All 7,166 unique schema199 required gates are registered and have exact
+full-run PASS names among 7,221 registrations. Comparing complete v198/v199
+PASS sets finds exactly 64 new original-DXIL record gates and no lost
+controls. All eight accepted sampler diagnostics pass; shared-layout
+diagnostics remain empty. Main/package compiler DLL hashes agree
+(`build-rel\w2-v199-inventory.log`). Checkout clang-format verifies both new
+shader/template files after LF normalization, and staged whitespace checks
+pass. These results validate implementation commit 7a31f98a4f24.
+
+This is not complete W2 acceptance or an all-target prototype-shim build
+claim. The separate prototype warning, historical worker loss and intermittent
+differential-reference mismatch remain documented. The passing inventory
+still excludes the eight measured cross-UMD sharing failures. Foreign layout
+acceptance, other admitted-operation matrices and isolated-host residency/
+priority evidence remain open; no new exception or pressure test was added.
+
 #### Profile v199 original-DXIL mixed-record counters
 
 Sixty-four new owned/reference controls execute original DXIL shader pairs

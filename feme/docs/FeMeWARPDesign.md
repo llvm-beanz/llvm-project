@@ -2863,6 +2863,8 @@ new/existing record controls pass together. Stock indexed selection remains
 explicitly branched; known stock non-uniform and maximum-stride failures are
 not relabeled as parity. This closes the missing original-DXIL/public-direct
 evidence for these bounded workloads, not complete counter or W2 acceptance.
+Full regressions pass 4,474 main and 7,187 public compiler cases, including
+all 7,166 required gates and every previously passing v198 control.
 
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
