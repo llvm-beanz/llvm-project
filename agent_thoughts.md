@@ -149012,3 +149012,80 @@ c0d42a301b44363941aa64874605c834272d54e37f1859b6d7e3fdc42d3a6935.
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Verify core descriptor indexing from run-evlf9zif
+
+The four core descriptor-array dynamic-indexing fields were still false
+despite existing runtime index preservation through SPIR-V resource access
+chains and class-specific CPU heap lowering. Updated the existing inventory
+test first and reproduced four failing expectations, then enabled only
+shaderUniformBufferArrayDynamicIndexing,
+shaderSampledImageArrayDynamicIndexing,
+shaderStorageBufferArrayDynamicIndexing and
+shaderStorageImageArrayDynamicIndexing. No importer, optimizer or runtime
+behavior changed. Descriptor indexes remain separate from buffer-data
+offsets and image-array layers; existing heap bounds and overflow checks
+remain intact. Non-uniform indexing, descriptor-indexing extensions and
+mutable-descriptor support were not enabled.
+
+The initial 1599-case selection completed with 865 Pass, 732 NotSupported
+and the two existing capability/conformance failures. All 300 original
+passing controls remained passing; 565 formerly skipped cases passed.
+The expanded selection includes this initial probe and completes 23211
+distinct cases: 12643 Pass, 10566 NotSupported, two existing Fail, zero
+Unrun. Neither report has a flaky section. Exact original transitions:
+5136 Pass -> Pass, 7490 NotSupported -> Pass, 10566 NotSupported ->
+NotSupported, 17 previously repaired Fail -> Pass, two Fail -> Fail.
+All 301 nonempty QPAs across both selections identify vendor 0x10000 and
+FeMe CPU Vulkan Device.
+
+Complete opaque indexing: 372 cases, 360 Pass / 12 NotSupported, with 180
+new passes. The 12 skips exceed the per-stage storage-buffer limit.
+Randomized layouts: 7441 cases, 3338 Pass / 4103 NotSupported, with 2310
+new passes. Includes all original low-limit supported-stage permutations
+and initial unsupported-stage controls, not high-limit stress layouts.
+Monolithic sampled-image matrix: 14240 cases, 8672 Pass / 5568
+NotSupported, with 5000 new passes. Covers every original unprotected
+allocation/sampler/view/format/count combination in graphics and compute
+at one size, plus all unprotected sizes for four representative formats.
+This is not a full monolithic image or pipeline-construction rerun.
+
+All 870 selected mutable-array/miscellaneous cases remain independently
+gated by unsupported mutable-descriptor extensions. All 13 unused-invalid
+cases still require unsupported VK_EXT_descriptor_indexing. Their skips
+are not runtime behavioral proof for either extension or for handling
+unused invalid descriptors, and no runtime repair is claimed.
+
+After enabling the four fields, all 70 physical-device inventory and
+feature/property tests pass. Full retry-free cached assertions-enabled,
+PCH-disabled check-feme passes 4544 tests / 29 Unsupported in 303.14
+seconds. JSON contains only PASS and UNSUPPORTED. Diff-scoped repository
+clang-format and git diff --check pass.
+
+The mandatory-feature aggregate still fails, but the missing list shrinks
+from 13 to nine: vulkanMemoryModel, vulkanMemoryModelDeviceScope,
+bufferDeviceAddress, shaderInt16, samplerYcbcrConversion,
+storageBuffer16BitAccess, shaderInt8, storageBuffer8BitAccess and
+shaderFloatControls2. Conformance reporting and infinite-shader recovery
+remain unresolved. Original problem-case accounting remains 21/24 with
+passing evidence: 17 compiler repairs and four finite stress passes with
+explicit larger wait budgets, not 21 default-budget compiler fixes.
+
+Implementation/design commit: eeb4dec080d5.
+CTS report/roadmap commit: 852e9f50ba00.
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1435/
+contains baseline/fixed inventory logs, initial/expanded CTS selections
+and QPAs, streamed original outcomes, verified-indexing-comparison.json,
+and full check-feme-final.log/json.
+
+Next work is implementation and behavioral proof of the nine remaining
+mandatory features, plus separately tested cooperative cancellation,
+device-loss propagation and safe queue teardown for infinite shaders.
+Keep conformance reporting truthful and preserve finite-stress budgets.
+
+Preserve all preceding 9,528,965 note bytes exactly, SHA256
+e9548de93c3e48b5f9ed088fe7d30c8e544a418071c8f6e26fabc118920567f7.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
