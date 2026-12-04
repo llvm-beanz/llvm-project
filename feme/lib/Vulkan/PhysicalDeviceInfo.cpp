@@ -592,6 +592,12 @@ PhysicalDeviceInfo feme::vulkan::computePhysicalDeviceInfo() {
   // direct/indirect draws, including UINT32_MAX as data, have native readback
   // coverage in FullRangeIndexDrawTest.
   Info.Features.fullDrawIndexUint32 = VK_TRUE;
+  // Resource-array access chains retain the runtime descriptor index through
+  // handle lowering and resolve it against the bound class-specific heap range.
+  Info.Features.shaderUniformBufferArrayDynamicIndexing = VK_TRUE;
+  Info.Features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+  Info.Features.shaderStorageBufferArrayDynamicIndexing = VK_TRUE;
+  Info.Features.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
   Info.Features.dualSrcBlend = VK_TRUE;
   Info.Features.wideLines = VK_TRUE;
   Info.Features.largePoints = VK_TRUE;

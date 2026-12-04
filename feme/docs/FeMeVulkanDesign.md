@@ -563,6 +563,12 @@ In particular:
 - Descriptor limits reflect the maximum safely representable heap and the
   allocation-overflow checks in the runtime, while still meeting every minimum
   required by the advertised core version.
+- The four core descriptor-array dynamic-indexing features are advertised for
+  uniform buffers, sampled images, storage buffers and storage images.
+  SPIR-V access chains preserve the runtime descriptor index independently
+  of buffer-data offsets or image-array layers. CPU resource lowering resolves
+  it against the bound class-specific heap range with bounds and overflow
+  checks. These core features do not imply non-uniform indexing support.
 - `maxPushConstantsSize` meets the core-required minimum. The driver is not
   considered core-complete until SPIR-V push constants and the CPU root
   constant path implement that advertised range; `feme::cpu`'s root constant
