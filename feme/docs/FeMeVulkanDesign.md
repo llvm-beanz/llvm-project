@@ -572,6 +572,13 @@ In particular:
   enforces the Vulkan-required behavior for every supported buffer operation.
   Advertising it false does *not* relax bounds enforcement; see "Error Handling
   and Security".
+- `robustImageAccess` is advertised consistently through the dedicated image
+  robustness and aggregate Vulkan 1.3 feature queries. The CPU image helpers
+  check view-relative mip, coordinate, layer and sample bounds before access,
+  producing defined out-of-range read/atomic results and discarding invalid
+  writes.
+  This matches the already-advertised default pipeline image robustness;
+  it does not advertise the stronger robustness2 feature set.
 - Features involving images, atomics, subgroup operations, 8/16/64-bit types,
   variable pointers, or physical storage buffer addresses are independently
   gated by importer and CPU-lowering coverage.

@@ -1520,12 +1520,10 @@ void fillFeatures2Chain(void *pNext) {
     // own consistency check (`vkDeviceFeatures2.inl`), which deliberately
     // pre-fills the struct with two different non-zero/zero byte patterns
     // across two back-to-back queries and asserts both agree. Every field
-    // below is written explicitly, matching its already-`VK_FALSE`
-    // counterpart in the aggregate struct case further down (or, for
-    // `shaderFloat16`/`shaderFloat16Int8Features` below, the aggregate's
-    // already-`VK_TRUE` value) -- none of these fourteen represent a real,
-    // newly-discovered capability; this only fixes the missing explicit
-    // write, not what is or isn't supported.
+    // below is written explicitly, matching its counterpart in the
+    // aggregate struct case further down. Supported capabilities are
+    // documented at their assignments; neither true nor false fields may
+    // retain the caller's fill pattern.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDevice16BitStorageFeatures *>(Base);
@@ -1554,7 +1552,9 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceImageRobustnessFeatures *>(Base);
-      Features->robustImageAccess = VK_FALSE;
+      // Image runtime loads/atomics check view mip/coordinate/layer/sample
+      // bounds; stores discard out-of-range writes.
+      Features->robustImageAccess = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES: {
@@ -1894,14 +1894,12 @@ void fillFeatures2Chain(void *pNext) {
     // (roadmap E1) The aggregate `VkPhysicalDeviceVulkan13Features` struct:
     // every member is written explicitly, true or false, for the same
     // guard-pattern reason `VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_
-    // FEATURES` above documents. `dynamicRendering` is the one bit this ICD
-    // genuinely implements (RenderPass.cpp/GraphicsPipeline.cpp) -- see the
-    // dedicated `VK_KHR_dynamic_rendering` struct case below, which this
-    // must agree with; every other 1.3 bit remains unimplemented.
+    // FEATURES` above documents. Each value must agree with its dedicated
+    // feature struct, including the image runtime's robust access above.
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceVulkan13Features *>(Base);
-      Features->robustImageAccess = VK_FALSE;
+      Features->robustImageAccess = VK_TRUE;
       // (roadmap E14) `Descriptor.{h,cpp}`'s byte-blob descriptor storage
       // implements `VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK`, so this bit
       // -- like `dynamicRendering` above -- must agree with the dedicated

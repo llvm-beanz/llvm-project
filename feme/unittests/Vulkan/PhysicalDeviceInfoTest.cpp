@@ -977,7 +977,7 @@ TEST_F(PhysicalDeviceProperties2Test,
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
 
   EXPECT_EQ(Features13.dynamicRendering, VK_TRUE);
-  EXPECT_EQ(Features13.robustImageAccess, VK_FALSE);
+  EXPECT_EQ(Features13.robustImageAccess, VK_TRUE);
   // Roadmap E14: now genuinely implemented (Descriptor.{h,cpp}'s byte-blob
   // descriptor storage), and must agree with the dedicated
   // `VK_EXT_inline_uniform_block` struct case below.
@@ -2304,7 +2304,7 @@ TEST_F(PhysicalDeviceProperties2Test,
   Features2.pNext = &ImageRobustness;
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
 
-  EXPECT_EQ(ImageRobustness.robustImageAccess, VK_FALSE);
+  EXPECT_EQ(ImageRobustness.robustImageAccess, VK_TRUE);
   EXPECT_EQ(ASTCHDR.textureCompressionASTC_HDR, VK_FALSE);
   EXPECT_EQ(FloatControls2.shaderFloatControls2, VK_FALSE);
   EXPECT_EQ(Features13.robustImageAccess, ImageRobustness.robustImageAccess);
