@@ -1,5 +1,59 @@
 # Vulkan CTS status
 
+## Verified image-robustness capability
+
+The mandatory-feature diagnostic incorrectly included `robustImageAccess`:
+the CPU image runtime already enforces view-relative mip, coordinate,
+layer and sample bounds, and the pipeline properties already advertise
+default robust image access. Both the dedicated image-robustness and
+aggregate Vulkan 1.3 feature queries now expose that implemented behavior.
+No robustness2, ray-tracing or 64-bit image-atomic capability was enabled.
+
+Verification completed **12,423 distinct CTS cases**, with **6,895 Pass,
+5,526 NotSupported, two existing Fail results and zero Unrun**:
+
+| Selection | Completed | Pass | NotSupported | Fail |
+| --- | ---: | ---: | ---: | ---: |
+| Complete `dEQP-VK.robustness.image_robustness` family | 11,880 | 6,480 | 5,400 | 0 |
+| Previous atomic/GraphicsFuzz repairs, passing controls and capability diagnostics | 275 | 273 | 0 | 2 |
+| Dependent pipeline-robustness, OOB and feature-query controls | 268 | 142 | 126 | 0 |
+
+This enables **6,576 previously NotSupported cases to pass**: all 6,480
+passing main-family cases and 96 dependent cases. All 46 previously
+passing dependent controls and all 273 earlier repaired/passing cases
+remain passing. The main family's remaining NotSupported results require
+ray-tracing pipelines (3,240 cases) or 64-bit image atomics (2,160 cases),
+not the image-robustness feature. All 875 nonempty QPAs across the initial
+matrix, final selections and isolated repeats identify vendor `0x10000`,
+`FeMe CPU Vulkan Device`.
+
+The initial 462-case probe had one thirty-second fence timeout that passed
+its automatic solo rerun; this is retained as a flaky observation, not clean
+acceptance. The final complete-family and dependent selections have no flaky
+sections or unrun cases. That same case also passes 20/20 consecutive
+isolated executions with the unchanged thirty-second cap, taking
+0.187-0.315 seconds each.
+
+Both updated feature-query regressions fail before the change. Afterwards,
+all 50 physical-device feature/property tests and all 266 native
+image-runtime tests pass, including existing invalid-coordinate, mip,
+layer, sample and guarded storage checks.
+Full retry-free `check-feme` passes **4,544 tests with 29 Unsupported**
+in 325.18 seconds, with no failures or flaky passes.
+
+The mandatory-feature aggregate **still fails**, but its missing-capability
+list drops from 14 distinct features to **13**. Conformance reporting and
+intentional-infinite-shader recovery are also still unresolved. The
+original problem-case accounting remains **21/24 with passing evidence**,
+including the four configuration-dependent finite passes below; newly
+enabled skipped cases are not miscounted as repaired original failures.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1357/`.
+`all-image-and-controls/report.txt`, `image-dependent-controls/report.txt`
+and `verified-image-comparison.json` record exact outcomes and retained
+controls. Baseline/fixed query and native-runtime proof logs are separate.
+
 ## Finite-workload timeout follow-up
 
 All four remaining finite experimental compute stress cases **pass unchanged
@@ -103,7 +157,7 @@ long-budget verification above; the other three remain unresolved.
 | Remaining cases | Evidence and required work |
 | --- | --- |
 | `dEQP-VK.api.driver_properties.conformance_version` | Fresh Fail; the driver still reports its truthful nonconformance version. Certification is not claimed. |
-| `dEQP-VK.info.device_mandatory_features` | Fresh Fail; the diagnostic still reports 14 distinct missing advertised capabilities. Implement and prove support before enabling those advertisements. |
+| `dEQP-VK.info.device_mandatory_features` | Still Fail; the image-robustness follow-up above reduces the original 14 distinct missing capabilities to 13. Implement and prove the remaining support before enabling those advertisements. |
 | `dEQP-VK-experimental.postmortem.shader_timeout.compute_{4096x4096,8192x8192}` | Original Fail; both pass with longer wait budgets as documented above, without compiler changes. |
 | `dEQP-VK-experimental.postmortem.shader_timeout.compute_{16384x16384,32768x32768}` | Original TimedOut; both complete and pass with longer driver and process budgets above. |
 | `dEQP-VK-experimental.postmortem.device_loss.maintenance5` | Original TimedOut; the bounded probe above still cannot exit. Actual execution cancellation, device-loss propagation and safe destruction remain open. |

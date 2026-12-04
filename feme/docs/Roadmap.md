@@ -10,6 +10,11 @@ An additional isolated follow-up verifies all four finite experimental
 stress cases passing unchanged with larger driver wait and process budgets.
 Thus 21/24 original problem cases have passing targeted evidence, but only
 17 were compiler repairs; the four stress passes require explicit settings.
+The image-robustness follow-up additionally enables 6,576 formerly skipped
+cases to pass after validating all 11,880 main-family cases and dependent
+controls. Its dedicated/core feature queries now match the implemented
+image bounds checks and default pipeline robustness. This removes one
+missing mandatory capability, but does not make the aggregate pass.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 
 | Item | Verified work | Priority |
@@ -17,9 +22,10 @@ See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 | ~~CTS-TaskPayload-AtomicDivergence~~ | ~~Preserve per-invocation atomic RMW/compare-exchange results after stage masking. All 16 signed/unsigned task-payload failures and 176 passing atomic siblings pass; native unique-slot and single-winner checks cover multiple waves at widths four and eight.~~ | P1 |
 | ~~CTS-CFG-NestedCounterCaptures~~ | ~~Build folded-header exit captures after installing the latch edge, but before simplifying active-mask PHIs. The nested-counter GraphicsFuzz timeout and all 80 selected passing nested/global-counter controls pass.~~ | P1 |
 | ~~CTS-FiniteWorkload-Triage~~ | ~~Verify the four larger finite postmortem compute cases without changing shader results or default timeout policy. All pass with explicit 5/20/60-minute wait budgets; measured runtime reaches 2820 seconds for 1024 workgroups of 32768-squared barrier iterations.~~ | P1 |
+| ~~CTS-Features-ImageRobustness~~ | ~~Expose implemented image robustness consistently in dedicated/core feature queries. All 11,880 main-family cases complete (6,480 Pass/5,400 independently NotSupported); dependent controls add 96 newly passing cases and retain all 46 old passes. Native image tests and both query regressions verify the existing bounds guarantees.~~ | P1 |
 
 The two capability/conformance diagnostics still fail freshly. Implement and
-prove the 14 reported missing advertised capabilities under `CTS-Features`
+prove the 13 remaining missing advertised capabilities under `CTS-Features`
 before changing feature bits; retain truthful conformance reporting until
 certification. Only the intentional infinite experimental case remains
 unresolved under `CTS-DeviceLoss`. Its fresh bounded probe still cannot
@@ -59,7 +65,7 @@ work remains; the general control-flow/barrier milestones are not complete.
 | CTS-Barriers | Generalize multiphase tessellation scheduling to resource-sharing, cyclic and broader barrier control flow; specialized branch-arm spilling and dynamic continuation storage remain open. Original tessellation, multi-wave compute barrier and line-continuity helper failures now pass. | P1 |
 | CTS-DeviceLoss | Implement and prove cooperative execution cancellation, retained device-loss propagation and safe queue destruction for intentional infinite shaders. The fresh bounded infinite-shader probe still cannot exit. All finite nested-barrier sizes through 32768x32768 pass with device-owned parallel scheduling and explicit larger wait/process budgets; default fences, barriers and timeout policies are unchanged. Neither finite throughput nor timing out a host wait implements watchdog recovery. | P1 |
 | ~~CTS-Features-Uint32Indices~~ | ~~Verify full-range uint32 indexed execution and expose the existing direct/indirect capability with the matching UINT32_MAX limit. High-bit/max-index native rendering/readback passes, and CTS removes exactly this missing-feature diagnostic.~~ | P1 |
-| CTS-Features | Fourteen other unique mandatory features remain reported unsupported; implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
+| CTS-Features | Thirteen unique mandatory features remain reported unsupported after verified uint32-index and image-robustness exposure; implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
 
 ## What this document is
 
