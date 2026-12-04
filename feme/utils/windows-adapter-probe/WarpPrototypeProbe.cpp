@@ -4168,14 +4168,15 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
-HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
-                                const D3D12_SHADER_BYTECODE &Input, bool Legacy,
-                                D3D12_COMMAND_LIST_TYPE ProducerType,
-                                D3D12_COMMAND_LIST_TYPE ConsumerType,
-                                bool GlobalUAV, bool GlobalAlias, bool Ordered,
-                                bool Reference) {
-  constexpr UINT DataBytes = 256, OutputBytes = 512;
-  constexpr UINT Bytes = DataBytes + OutputBytes;
+HRESULT exerciseUAVHistory(ID3D12Device *Device,
+                           const D3D12_SHADER_BYTECODE &Input, bool Legacy,
+                           D3D12_COMMAND_LIST_TYPE ProducerType,
+                           D3D12_COMMAND_LIST_TYPE ConsumerType, bool GlobalUAV,
+                           bool GlobalAlias, bool Ordered, bool Texture,
+                           bool Reference) {
+  const UINT DataBytes = Texture ? 8192u : 256u;
+  constexpr UINT OutputBytes = 512;
+  const UINT Bytes = DataBytes + OutputBytes;
   constexpr UINT DataOrigin = 16, OutputOrigin = 32;
   D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 0};
   D3D12_ROOT_PARAMETER Parameters[2]{};
@@ -4187,10 +4188,12 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
                                      D3D12_ROOT_SIGNATURE_FLAG_NONE};
   ComPtr<ID3D12RootSignature> Root;
   ComPtr<ID3D12PipelineState> Pipeline;
+  const D3D_SHADER_MACRO Defines[] = {{"TEXTURE", Texture ? "1" : "0"},
+                                      {nullptr, nullptr}};
   HRESULT Result = createComputePipeline(
       Device, static_cast<const char *>(Input.pShaderBytecode),
       Input.BytecodeLength, RootDesc, Root, Pipeline, Legacy ? nullptr : &Input,
-      "cs_5_1");
+      "cs_5_1", Defines);
   if (FAILED(Result))
     return Result;
   D3D12_HEAP_PROPERTIES Properties{};
@@ -4203,21 +4206,57 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT Footprints[4]{};
+  if (Texture) {
+    Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    Desc.Width = Desc.Height = 8;
+    Desc.DepthOrArraySize = Desc.MipLevels = 2;
+    Desc.Format = DXGI_FORMAT_R32_UINT;
+    Desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    UINT64 Total = 0;
+    Device->GetCopyableFootprints(&Desc, 0, 4, 0, Footprints, nullptr, nullptr,
+                                  &Total);
+    if (!Total || Total > DataBytes)
+      return report("Invalid UAV history texture footprints", E_FAIL);
+    for (UINT I = 0; I < 4; ++I) {
+      const auto &Footprint = Footprints[I].Footprint;
+      const UINT Width = I & 1 ? 4u : 8u;
+      if (Footprint.Format != DXGI_FORMAT_R32_UINT ||
+          Footprint.Width != Width || Footprint.Height != Width ||
+          Footprint.Depth != 1 || Footprint.RowPitch < Width * sizeof(UINT) ||
+          Footprint.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT ||
+          Footprints[I].Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT ||
+          (I && Footprints[I].Offset <
+                    Footprints[I - 1].Offset +
+                        UINT64(Footprints[I - 1].Footprint.RowPitch) *
+                            Footprints[I - 1].Footprint.Height) ||
+          Footprints[I].Offset + UINT64(Footprint.RowPitch) * Width > DataBytes)
+        return report("Unexpected UAV history texture footprint", E_FAIL);
+    }
+  }
   auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
   if (!Info.SizeInBytes || Info.SizeInBytes == UINT64_MAX ||
       Info.Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT ||
       Info.SizeInBytes != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
     return report("Invalid UAV alias allocation footprint", E_FAIL);
   D3D12_HEAP_DESC HeapDesc{Info.SizeInBytes, Properties, Info.Alignment,
-                           D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS};
+                           Texture
+                               ? D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES
+                               : D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS};
   ComPtr<ID3D12Heap> Backing;
   ComPtr<ID3D12Resource> Data[2], Output, Upload, Readback;
   Result = Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Backing));
-  for (auto &Alias : Data)
+  for (UINT I = 0; I < (Texture ? 1u : 2u); ++I)
     if (SUCCEEDED(Result))
       Result = Device->CreatePlacedResource(Backing.Get(), 0, &Desc,
                                             D3D12_RESOURCE_STATE_COMMON,
-                                            nullptr, IID_PPV_ARGS(&Alias));
+                                            nullptr, IID_PPV_ARGS(&Data[I]));
+  if (Texture)
+    Data[1] = Data[0];
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.Format = DXGI_FORMAT_UNKNOWN;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   Desc.Width = OutputBytes;
   if (SUCCEEDED(Result))
     Result = Device->CreateCommittedResource(&Properties, D3D12_HEAP_FLAG_NONE,
@@ -4237,8 +4276,9 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Readback));
   if (FAILED(Result))
     return report("Create UAV alias storage", Result);
-  if (!Data[0]->GetGPUVirtualAddress() ||
-      Data[0]->GetGPUVirtualAddress() != Data[1]->GetGPUVirtualAddress())
+  if (!Texture &&
+      (!Data[0]->GetGPUVirtualAddress() ||
+       Data[0]->GetGPUVirtualAddress() != Data[1]->GetGPUVirtualAddress()))
     return report("UAV placements do not alias", E_FAIL);
   ComPtr<ID3D12DescriptorHeap> Sources, Views;
   D3D12_DESCRIPTOR_HEAP_DESC ViewDesc{};
@@ -4260,11 +4300,20 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
     View.Buffer.FirstElement = (I & 1 ? OutputOrigin : DataOrigin) / 4;
     View.Buffer.NumElements =
         (I & 1 ? OutputBytes - OutputOrigin : DataBytes - DataOrigin) / 4;
+    if (Texture && !(I & 1)) {
+      View = {};
+      View.Format = DXGI_FORMAT_R32_UINT;
+      View.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+      View.Texture2DArray = {1, 1, 1, 0};
+    }
     auto Handle = Sources->GetCPUDescriptorHandleForHeapStart();
     Handle.ptr += I * Increment;
     Device->CreateUnorderedAccessView(I & 1 ? Output.Get() : Data[I / 2].Get(),
                                       nullptr, &View, Handle);
-    View.Buffer.FirstElement = 0;
+    if (Texture && !(I & 1))
+      View.Texture2DArray = {0, 0, 1, 0};
+    else
+      View.Buffer.FirstElement = 0;
     Handle = Views->GetCPUDescriptorHandleForHeapStart();
     Handle.ptr += I * Increment;
     Device->CreateUnorderedAccessView(nullptr, nullptr, &View, Handle);
@@ -4304,17 +4353,35 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
   };
   auto AliasBarrier = [&](ID3D12GraphicsCommandList *List,
                           ID3D12Resource *Before, ID3D12Resource *After) {
+    if (Texture)
+      return;
     D3D12_RESOURCE_BARRIER Barrier{};
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
     Barrier.Aliasing = {GlobalAlias ? nullptr : Before,
                         GlobalAlias ? nullptr : After};
     List->ResourceBarrier(1, &Barrier);
   };
+  auto CopyTexture = [&](ID3D12GraphicsCommandList *List, bool Read) {
+    for (UINT I = 0; I < 4; ++I) {
+      D3D12_TEXTURE_COPY_LOCATION Image{}, Buffer{};
+      Image.pResource = Data[0].Get();
+      Image.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      Image.SubresourceIndex = I;
+      Buffer.pResource = Read ? Readback.Get() : Upload.Get();
+      Buffer.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+      Buffer.PlacedFootprint = Footprints[I];
+      List->CopyTextureRegion(Read ? &Buffer : &Image, 0, 0, 0,
+                              Read ? &Image : &Buffer, nullptr);
+    }
+  };
   for (UINT I = 0; I < 2; ++I) {
     auto *List = Lists[I].Get();
     AliasBarrier(List, I ? Data[0].Get() : nullptr, Data[I].Get());
     if (!I) {
-      List->CopyBufferRegion(Data[0].Get(), 0, Upload.Get(), 0, DataBytes);
+      if (Texture)
+        CopyTexture(List, false);
+      else
+        List->CopyBufferRegion(Data[0].Get(), 0, Upload.Get(), 0, DataBytes);
       List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), DataBytes,
                              OutputBytes);
     }
@@ -4338,11 +4405,19 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
       Barrier.UAV.pResource = GlobalUAV ? nullptr : Data[I].Get();
       List->ResourceBarrier(1, &Barrier);
     }
+    if (!I && Texture)
+      Transition(List, Data[0].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_COMMON);
     if (I) {
       for (auto *Resource : {Data[1].Get(), Output.Get()})
         Transition(List, Resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_COPY_SOURCE);
-      List->CopyBufferRegion(Readback.Get(), 0, Data[1].Get(), 0, DataBytes);
+      if (Texture) {
+        CopyTexture(List, true);
+        Transition(List, Data[0].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_COMMON);
+      } else
+        List->CopyBufferRegion(Readback.Get(), 0, Data[1].Get(), 0, DataBytes);
       List->CopyBufferRegion(Readback.Get(), DataBytes, Output.Get(), 0,
                              OutputBytes);
       AliasBarrier(List, Data[1].Get(), Data[0].Get());
@@ -4356,13 +4431,13 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
                                 ViewDesc.Type);
   Sources.Reset();
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
-  std::array<UINT, Bytes / sizeof(UINT)> Seed, Expected;
+  std::vector<UINT> Seed(Bytes / sizeof(UINT)), Expected(Seed.size());
   void *Memory = nullptr;
   bool Held = false;
   UINT64 Pending = 0;
   Result = [&]() -> HRESULT {
     for (UINT Repeat = 0; Repeat < (Ordered ? 1u : 3u); ++Repeat) {
-      Seed.fill(0xcdcdcdcdu);
+      std::fill(Seed.begin(), Seed.end(), 0xcdcdcdcdu);
       for (UINT I = 0; I < DataBytes / sizeof(UINT); ++I)
         Seed[I] = 0x12340000u + Repeat * 31 + I * 17;
       HRESULT Status = Upload->Map(0, &None, &Memory);
@@ -4435,14 +4510,31 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
       if (FAILED(Status))
         return report("UAV alias device status", Status);
       Expected = Seed;
+      if (Texture) {
+        std::fill_n(Expected.begin(), DataBytes / sizeof(UINT), 0xa5a5a5a5u);
+        for (const auto &Placement : Footprints)
+          for (UINT Y = 0; Y < Placement.Footprint.Height; ++Y) {
+            const UINT64 Offset =
+                (Placement.Offset + UINT64(Y) * Placement.Footprint.RowPitch) /
+                sizeof(UINT);
+            std::copy_n(Seed.begin() + Offset, Placement.Footprint.Width,
+                        Expected.begin() + Offset);
+          }
+      }
       for (UINT Lane = 0; Lane < 10; ++Lane) {
-        UINT ResultValue = Seed[DataOrigin / 4 + Lane];
+        const UINT64 Index =
+            Texture ? (Footprints[3].Offset +
+                       UINT64(Lane / 4) * Footprints[3].Footprint.RowPitch) /
+                              sizeof(UINT) +
+                          Lane % 4
+                    : DataOrigin / 4 + Lane;
+        UINT ResultValue = Seed[Index];
         for (UINT Phase = 0; Phase < 4; ++Phase) {
           ResultValue = ResultValue * 3 + Phase + 1;
           Expected[(DataBytes + OutputOrigin) / 4 + Phase * 16 + Lane] =
               ResultValue;
         }
-        Expected[DataOrigin / 4 + Lane] = ResultValue;
+        Expected[Index] = ResultValue;
       }
       Status = Readback->Map(0, &Full, &Memory);
       if (FAILED(Status))
@@ -4472,10 +4564,9 @@ HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
       return Cleanup;
   }
   if (SUCCEEDED(Result))
-    std::printf(
-        "Shader UAV/alias history, queue handoff, replay and guards PASS "
-        "(global-uav=%u global-alias=%u held=%u)\n",
-        GlobalUAV, GlobalAlias, Ordered);
+    std::printf("Shader UAV history, queue handoff, replay and guards PASS "
+                "(texture=%u global-uav=%u global-alias=%u held=%u)\n",
+                Texture, GlobalUAV, GlobalAlias, Ordered);
   return Result;
 }
 
@@ -11251,16 +11342,26 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
-  bool UAVAliasHistory = false;
+  bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;
   auto UAVProducerType = D3D12_COMMAND_LIST_TYPE_DIRECT;
   auto UAVConsumerType = D3D12_COMMAND_LIST_TYPE_DIRECT;
   bool GlobalHistoryUAV = false, GlobalHistoryAlias = false;
   bool OrderedUAVHistory = false, ReferenceUAVHistory = false;
-  if (Argc == 7 || Argc == 8) {
-    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
-      UAVAliasHistory |=
-          std::wstring(L"--") + Prefix + L"uav-alias-history" == Argv[1];
-    if (UAVAliasHistory) {
+  if (Argc >= 6 && Argc <= 8) {
+    for (auto Prefix :
+         {L"", L"ordered-", L"reference-", L"reference-ordered-"}) {
+      const auto Option = std::wstring(L"--") + Prefix;
+      TextureUAVHistory |= Option + L"texture-uav-history" == Argv[1];
+      UAVHistory |= Option + L"uav-alias-history" == Argv[1];
+    }
+    UAVHistory |= TextureUAVHistory;
+    if (UAVHistory) {
+      const int ShaderModeIndex = TextureUAVHistory ? 6 : 7;
+      if (Argc != ShaderModeIndex && Argc != ShaderModeIndex + 1) {
+        report("Invalid UAV history argument count", E_INVALIDARG);
+        return 2;
+      }
+      LegacyUAVHistory = Argc == ShaderModeIndex + 1;
       const bool ValidQueues = (!std::wcscmp(Argv[3], L"direct") ||
                                 !std::wcscmp(Argv[3], L"compute")) &&
                                (!std::wcscmp(Argv[4], L"direct") ||
@@ -11268,10 +11369,11 @@ int wmain(int Argc, wchar_t **Argv) {
       const bool ValidBarriers =
           (!std::wcscmp(Argv[5], L"resource") ||
            !std::wcscmp(Argv[5], L"global")) &&
-          (!std::wcscmp(Argv[6], L"named") || !std::wcscmp(Argv[6], L"global"));
+          (TextureUAVHistory || !std::wcscmp(Argv[6], L"named") ||
+           !std::wcscmp(Argv[6], L"global"));
       if (!ValidQueues || !ValidBarriers ||
-          (Argc == 8 && std::wcscmp(Argv[7], L"legacy"))) {
-        report("Invalid UAV alias history queue, barrier or shader mode",
+          (LegacyUAVHistory && std::wcscmp(Argv[ShaderModeIndex], L"legacy"))) {
+        report("Invalid UAV history queue, barrier or shader mode",
                E_INVALIDARG);
         return 2;
       }
@@ -11280,7 +11382,8 @@ int wmain(int Argc, wchar_t **Argv) {
       if (!std::wcscmp(Argv[4], L"compute"))
         UAVConsumerType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
       GlobalHistoryUAV = !std::wcscmp(Argv[5], L"global");
-      GlobalHistoryAlias = !std::wcscmp(Argv[6], L"global");
+      GlobalHistoryAlias =
+          !TextureUAVHistory && !std::wcscmp(Argv[6], L"global");
       OrderedUAVHistory = std::wcsstr(Argv[1], L"ordered") != nullptr;
       ReferenceUAVHistory = std::wcsstr(Argv[1], L"reference") != nullptr;
     }
@@ -12930,7 +13033,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
-      !UAVAliasHistory) {
+      !UAVHistory) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -12944,6 +13047,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]uav-alias-history FILE "
         "{direct,compute} {direct,compute} {resource,global} {named,global} "
         "[legacy]|"
+        "--[reference-][ordered-]texture-uav-history FILE "
+        "{direct,compute} {direct,compute} {resource,global} [legacy]|"
         "--[reference-][ordered-]dxil-record-counters APPEND CONSUME "
         "{direct,compute} {16,32} {single,indexed,null,bounds}|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
@@ -13093,7 +13198,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
 #endif
   if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants ||
-      RootPromises || BufferAtomics || UAVAliasHistory || DXILRecordCounters) {
+      RootPromises || BufferAtomics || UAVHistory || DXILRecordCounters) {
     if (FAILED(readOriginalShader(Argv[2], DXILBytes, DXIL)))
       return 1;
     if (DXILRecordCounters) {
@@ -13286,10 +13391,11 @@ int wmain(int Argc, wchar_t **Argv) {
                                         !NonUniformReferenceRecordCounters,
                                     DXILRecordCounters ? RecordDXIL : nullptr,
                                     RecordQueueType);
-  if (SUCCEEDED(Result) && UAVAliasHistory)
-    Result = exerciseUAVAliasHistory(
-        Device.Get(), DXIL, Argc == 8, UAVProducerType, UAVConsumerType,
-        GlobalHistoryUAV, GlobalHistoryAlias, OrderedUAVHistory, Reference);
+  if (SUCCEEDED(Result) && UAVHistory)
+    Result = exerciseUAVHistory(
+        Device.Get(), DXIL, LegacyUAVHistory, UAVProducerType, UAVConsumerType,
+        GlobalHistoryUAV, GlobalHistoryAlias, OrderedUAVHistory,
+        TextureUAVHistory, Reference);
   if (SUCCEEDED(Result) && BufferAtomics)
     Result = exerciseBufferAtomics(
         Device.Get(), DXIL, Argc == 5, std::wcsncmp(Argv[3], L"typed", 5) == 0,
@@ -13311,7 +13417,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                        OrderedIndirectConstants, Reference,
                                        IndirectMode, StructuredRootStride);
   if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants ||
-                            RootPromises || BufferAtomics || UAVAliasHistory))
+                            RootPromises || BufferAtomics || UAVHistory))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
@@ -13451,7 +13557,7 @@ int wmain(int Argc, wchar_t **Argv) {
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises ||
                                      Planar || RawLoadClear || BufferAtomics ||
-                                     UAVAliasHistory
+                                     UAVHistory
                                  ? 3
                                  : 2;
       ValidOwned &=
@@ -13520,7 +13626,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : UnboundedPromises || FiniteBufferPromises ? 5
                            : IndirectBuffers                           ? 6
                            : AtomicCopies || IndirectConstants         ? 5
-                           : UAVAliasHistory                           ? 5
+                           : UAVHistory                                ? 5
                            : UAVClear                                  ? 4
                            : RecordCounters || BufferAtomics           ? 6
                            : PredicateSnapshots || ImmediateWrites ||
@@ -13549,7 +13655,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : UnboundedPromises || FiniteBufferPromises ? 6u
                          : IndirectBuffers                           ? 7u
                          : AtomicCopies || IndirectConstants         ? 6u
-                         : UAVAliasHistory                           ? 6u
+                         : UAVHistory                                ? 6u
                          : UAVClear                                  ? 5u
                          : RecordCounters || BufferAtomics           ? 7u
                          : PredicateSnapshots || ImmediateWrites ||
@@ -13580,7 +13686,7 @@ int wmain(int Argc, wchar_t **Argv) {
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
         SharedTexture || SharedTextureLayout || SharedProcess || Fences ||
-        BufferAtomics || UAVAliasHistory) {
+        BufferAtomics || UAVHistory) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -13657,7 +13763,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                     (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
-               : UAVAliasHistory    ? (OrderedUAVHistory ? 4u : 12u)
+               : UAVHistory         ? (OrderedUAVHistory ? 4u : 12u)
                : BufferAtomics      ? (OrderedBufferAtomics ? 3u : 9u)
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ||
@@ -13678,7 +13784,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
                : RecordCounters    ? (IndexedRecordCounters ? 8u : 6u) *
                                          (OrderedRecordCounters ? 1u : 3u)
-               : UAVAliasHistory   ? (OrderedUAVHistory ? 4u : 12u)
+               : UAVHistory        ? (TextureUAVHistory ? 10u : 4u) *
+                                         (OrderedUAVHistory ? 1u : 3u)
                : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)

@@ -730,6 +730,49 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v200 cross-queue image UAV histories
+
+Extended the existing four-phase UAV/alias fixture with a texture mode, not
+a duplicated shader/oracle or inferred texture-alias contract. The 64 new
+original-DXIL/SM5.1-DXBC owned/reference gates cover all direct/compute queue
+pairs, resource/global UAV barriers, fresh tagged replay and held teardown.
+A placed R32_UINT 2D array has two mips and two layers; late-copied UAVs select
+mip1/layer1. Each pair of dispatches depends on the preceding UAV values.
+Producer UAV-to-COMMON and consumer COMMON-to-UAV transitions surround a GPU
+signal/wait handoff; the final copy transitions back to COMMON for replay.
+The non-simultaneous texture does not rely on buffer decay.
+
+The independent scalar recurrence checks all four phase outputs and final
+texels. All four source subresources are initialized and read back; untouched
+texels/subresources, every transfer/output guard and unchanged uploads are
+checked. Held controls verify untouched readback, release both command lists
+and allocators, and additionally release owned root/pipeline definitions
+before opening the producer gate. Image controls use one placed resource,
+not two aliases. The existing 128 buffer alias controls retain their original
+two placements and named/global barriers.
+
+All 192 new/existing UAV histories pass together in 20.59 seconds
+(`build-rel\w2-v200-uav-histories.log`). The assertions-enabled, sccache-backed,
+PCH-disabled compiler harness builds with /W4 /WX
+(`build-rel\w2-v200-uav-history-build.log`). The shared prototype harness object
+also compiles without rebuilding its previously documented unrelated failing
+shim (`build-rel\w2-v200-prototype-object.log`).
+
+Schema200 registers all 7,230 unique required gates among 7,285 tests.
+All 64 new gates have exact focused PASS names. Six invalid queue/barrier/
+shader-mode/arity controls report E_INVALIDARG and exit2 before accessing
+files or devices (`build-rel\w2-v200-registration.log`). The first audit
+incorrectly expected the harness report helper on stderr; its stdout
+diagnostic and correct exit2 were already present. The corrected audit follows
+the existing helper, not a product change; original output remains in
+`build-rel\w2-v200-registration-first.log`.
+
+This closes bounded 2D-array UAV publication/state evidence, not image
+aliasing, other image dimensions/formats or complete W2(d). No production
+compiler/runtime, bridge, KMD, public admission or exception policy changed.
+The eight measured cross-UMD sharing failures and isolated-host residency/
+priority prerequisites remain blockers.
+
 #### Profile v199 full regression and inventory validation
 
 The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`

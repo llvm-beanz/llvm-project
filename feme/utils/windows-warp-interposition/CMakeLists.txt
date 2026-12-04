@@ -513,10 +513,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 199)
+  set(FEME_WARP_PROFILE_VERSION 200)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
+  set(FEME_WARP_TEXTURE_UAV_HISTORY_GATES "")
   set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
   set(FEME_WARP_DXIL_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
@@ -1233,13 +1234,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     add_dependencies(warp-compiler-harness warp-dxil-record-counter-fixtures)
     set(uav_history_source "${CMAKE_CURRENT_SOURCE_DIR}/UAVAliasHistory.hlsl")
     set(uav_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/uav-alias-history.dxil")
+    set(texture_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/texture-uav-history.dxil")
     add_custom_command(OUTPUT "${uav_history_fixture}"
       COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
         -Fo "${uav_history_fixture}" "${uav_history_source}"
       DEPENDS "${uav_history_source}"
       VERBATIM)
+    add_custom_command(OUTPUT "${texture_history_fixture}"
+      COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main -DTEXTURE=1
+        -Fo "${texture_history_fixture}" "${uav_history_source}"
+      DEPENDS "${uav_history_source}"
+      VERBATIM)
     add_custom_target(warp-uav-alias-history-fixture
-      DEPENDS "${uav_history_fixture}")
+      DEPENDS "${uav_history_fixture}" "${texture_history_fixture}")
     add_dependencies(warp-compiler-harness warp-uav-alias-history-fixture)
     foreach(mode IN ITEMS "" ordered- reference- reference-ordered-)
       set(owner "owned-${mode}")
@@ -1249,6 +1256,19 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       foreach(producer IN ITEMS direct compute)
         foreach(consumer IN ITEMS direct compute)
           foreach(uav IN ITEMS resource global)
+            foreach(ir IN ITEMS dxil dxbc)
+              set(input "${texture_history_fixture}")
+              set(extra)
+              if(ir STREQUAL "dxbc")
+                set(input "${uav_history_source}")
+                set(extra legacy)
+              endif()
+              set(gate "os-routed-warp-compiler-${owner}${producer}-to-${consumer}-${uav}-texture-uav-history-${ir}")
+              feme_add_probe_test(NAME "${gate}"
+                COMMAND warp-compiler-harness "--${mode}texture-uav-history"
+                  "${input}" "${producer}" "${consumer}" "${uav}" ${extra})
+              string(APPEND FEME_WARP_TEXTURE_UAV_HISTORY_GATES "    \"${gate}\",\n")
+            endforeach()
             foreach(alias IN ITEMS named global)
               foreach(ir IN ITEMS dxil dxbc)
                 set(input "${uav_history_fixture}")

@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v199 inventory
+The generated v200 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v199 main regression passes 4,474 `check-feme` tests, and the complete
@@ -1046,6 +1046,19 @@ explicit branch selection and their known 2048-byte limitation; neither
 stock non-uniform parity nor complete counter/W2 acceptance is claimed.
 Full regressions pass 4,474 main and 7,187 public compiler cases, including
 all 7,166 required inventory gates; no v198 controls are lost.
+
+Profile v200 adds 64 owned/reference original-DXIL and SM5.1-DXBC texture
+UAV histories across every direct/compute producer-consumer queue pair.
+Four dependent shader phases update mip1/layer1 of a placed R32_UINT 2D
+array through resource/global UAV barriers and a GPU signal/wait handoff.
+Explicit UAV-to-COMMON and COMMON-to-UAV transitions preserve the
+non-simultaneous texture state contract; buffer decay is not assumed.
+The scalar recurrence checks all phase results and final texels, every
+other subresource/texel, output and transfer guards, and unchanged uploads.
+Fresh tagged replay and held list/allocator teardown pass, with owned
+root/pipeline definitions also released while pending. All 192 new image
+and existing buffer UAV/alias controls pass together. Image aliasing,
+other image dimensions/formats and complete W2(d) acceptance remain open.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each
