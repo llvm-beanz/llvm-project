@@ -1,5 +1,61 @@
 # Vulkan CTS status
 
+## Finite-workload timeout follow-up
+
+All four remaining finite experimental compute stress cases **pass unchanged
+with explicit larger wait budgets**. Together with the 17 compiler repairs
+below, 21 of the newer report's 24 problem cases have a verified passing run.
+This is not 21 compiler fixes: the four additional passes require the
+documented runtime configuration, and the original timeout outcomes remain
+valid under their shorter budgets. No compiler, runtime, feature or
+conformance advertisement changed in this follow-up.
+
+| `dEQP-VK-experimental.postmortem.shader_timeout` case | Original result | Fresh result | Elapsed seconds | `FEME_VULKAN_SAFETY_NET_TIMEOUT_MS` |
+| --- | --- | --- | ---: | ---: |
+| `compute_4096x4096` | Fail | Pass | 41.80 | 300000 |
+| `compute_8192x8192` | Fail | Pass | 177.91 | 300000 |
+| `compute_16384x16384` | TimedOut | Pass | 727.19 | 1200000 |
+| `compute_32768x32768` | TimedOut | Pass | 2820.26 | 3600000 |
+
+These are 1024 single-invocation workgroups, **not NxN dispatches**. Each
+workgroup performs NxN storage-buffer increments with device-memory and
+workgroup barriers. Total work ranges from 17,179,869,184 to
+1,099,511,627,776 iterations. CTS still checks every final buffer element
+against its initial value plus NxN; all four completed QPAs report
+`Pass: Test succeeded without device loss` on vendor `0x10000`,
+`FeMe CPU Vulkan Device`.
+
+A fresh 4096 baseline with the thirty-second fence cap reproduces
+`VK_TIMEOUT`, although the process finishes after 41.61 seconds. Extending
+only the outer runner timeout cannot avoid this shorter driver wait cap.
+Use these longer settings only for isolated finite stress selections, not
+for an entire CTS sweep containing intentional infinite shaders. Direct
+single-case processes were bounded at 330, 1230 and 3630 seconds for the
+respective budgets above. With `run_vulkan_cts.py`, increase both
+`--batch-timeout` and `--final-timeout` accordingly and retain
+`--batch-size 1 --recovery-batch-sizes 1 --workers 1`.
+
+The intentional infinite case
+`dEQP-VK-experimental.postmortem.device_loss.maintenance5` is **not fixed**.
+A twelve-second bounded probe with a one-second wait cap reaches post-SIMD
+LLVM IR but never exits; its process was killed and has no completed CTS
+result. The shader resets its counter to four on overflow while testing
+against zero. Vulkan does not enable the CPU target's optional cooperative
+guard, so a host timeout does not cancel native execution or make worker
+destruction safe. This still needs actual watchdog/cancellation and
+device-loss propagation. The two capability/conformance diagnostics below
+also remain failures; feature bits and certification were not fabricated.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1020/`.
+`verified-finite-statuses.json` audits the four completed passing cases and
+device identities; `long-wait-results.json` and
+`larger-long-wait-results.json` retain exact durations. The baseline and
+bounded infinite probe have separate logs and QPAs.
+The complete retry-free `check-feme` was rerun afterwards: **4,544 Pass,
+29 Unsupported**, no failures or flaky passes, in 300.14 seconds, recorded
+in this directory's `check-feme-final.json`.
+
 ## Repair of the run-evlf9zif failures
 
 The newer supplied report completed all 3,261,994 cases with **21 Fail and
@@ -40,14 +96,17 @@ The complete retry-free `check-feme` passes **4,544 tests with 29
 Unsupported**, with no failures or flaky passes, using the cached,
 assertions-enabled, PCH-disabled build.
 
-The following seven original problems are **not repaired**:
+The two compiler fixes did not repair the following seven original
+problems. The four finite stress cases now have the passing, explicitly
+long-budget verification above; the other three remain unresolved.
 
 | Remaining cases | Evidence and required work |
 | --- | --- |
 | `dEQP-VK.api.driver_properties.conformance_version` | Fresh Fail; the driver still reports its truthful nonconformance version. Certification is not claimed. |
 | `dEQP-VK.info.device_mandatory_features` | Fresh Fail; the diagnostic still reports 14 distinct missing advertised capabilities. Implement and prove support before enabling those advertisements. |
-| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{4096x4096,8192x8192}` | Original Fail; not rerun. Larger finite-workload execution and timeout handling remain open. |
-| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{16384x16384,32768x32768}` and `dEQP-VK-experimental.postmortem.device_loss.maintenance5` | Original TimedOut; not rerun. Bounded execution/device-loss and destruction behavior still require separate implementation and proof. |
+| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{4096x4096,8192x8192}` | Original Fail; both pass with longer wait budgets as documented above, without compiler changes. |
+| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{16384x16384,32768x32768}` | Original TimedOut; both complete and pass with longer driver and process budgets above. |
+| `dEQP-VK-experimental.postmortem.device_loss.maintenance5` | Original TimedOut; the bounded probe above still cannot exit. Actual execution cancellation, device-loss propagation and safe destruction remain open. |
 
 No Vulkan feature, conformance or timeout advertisement was changed.
 Every selection confirmed `FeMe CPU Vulkan Device` before launching.

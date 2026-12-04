@@ -6,19 +6,26 @@ Seventeen of the newer report's 24 problems are verified repaired, separate
 from the older run-aoxjq2lj totals below. The final targeted selection has
 273 Pass/2 Fail across 275 completed cases, including 256 previously passing
 controls. Full retry-free FeMe passes 4,544 tests with 29 Unsupported.
+An additional isolated follow-up verifies all four finite experimental
+stress cases passing unchanged with larger driver wait and process budgets.
+Thus 21/24 original problem cases have passing targeted evidence, but only
+17 were compiler repairs; the four stress passes require explicit settings.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 
 | Item | Verified work | Priority |
 | --- | --- | --- |
 | ~~CTS-TaskPayload-AtomicDivergence~~ | ~~Preserve per-invocation atomic RMW/compare-exchange results after stage masking. All 16 signed/unsigned task-payload failures and 176 passing atomic siblings pass; native unique-slot and single-winner checks cover multiple waves at widths four and eight.~~ | P1 |
 | ~~CTS-CFG-NestedCounterCaptures~~ | ~~Build folded-header exit captures after installing the latch edge, but before simplifying active-mask PHIs. The nested-counter GraphicsFuzz timeout and all 80 selected passing nested/global-counter controls pass.~~ | P1 |
+| ~~CTS-FiniteWorkload-Triage~~ | ~~Verify the four larger finite postmortem compute cases without changing shader results or default timeout policy. All pass with explicit 5/20/60-minute wait budgets; measured runtime reaches 2820 seconds for 1024 workgroups of 32768-squared barrier iterations.~~ | P1 |
 
 The two capability/conformance diagnostics still fail freshly. Implement and
 prove the 14 reported missing advertised capabilities under `CTS-Features`
 before changing feature bits; retain truthful conformance reporting until
-certification. The five experimental device-loss/large-workload problems
-remain under `CTS-DeviceLoss`: they were not rerun and retain their original
-two Fail/three TimedOut outcomes in this follow-up's accounting.
+certification. Only the intentional infinite experimental case remains
+unresolved under `CTS-DeviceLoss`. Its fresh bounded probe still cannot
+exit after a host timeout; enabling and proving cooperative cancellation,
+device-loss propagation and safe queue destruction remains necessary.
+The four finite passes do not constitute a watchdog implementation.
 
 ## Remaining work from the run-aoxjq2lj CTS repair
 
@@ -50,7 +57,7 @@ work remains; the general control-flow/barrier milestones are not complete.
 | CTS-CFG-LateChildren | Late out-of-cycle captured dispatch supports dominated, single-entry/exit, finalized leaf children with retained mask PHIs. Memory children require predicated ordinary/resource/image operations and direct mask.any control at every physical conditional; pure children retain uniform-branch support. Unmasked or non-voted memory children, nested children, opaque calls, invocation-mask changes and erased entry-mask state still require separate proofs and regression coverage. | P1 |
 | ~~CTS-Barriers-PatchLocal~~ | ~~Serialize bounded patch-local tessellation-control invocations at every unconditional workgroup barrier, preserving mutable shared outputs and private SSA/local state. The original six-barrier tessellation case now passes; zero-/one-barrier execution and existing ABIs are preserved.~~ | P1 |
 | CTS-Barriers | Generalize multiphase tessellation scheduling to resource-sharing, cyclic and broader barrier control flow; specialized branch-arm spilling and dynamic continuation storage remain open. Original tessellation, multi-wave compute barrier and line-continuity helper failures now pass. | P1 |
-| CTS-DeviceLoss | Support intentional infinite shaders in linearization and implement a tested device-loss/watchdog policy without leaving execution or destruction hung. Finite nested-barrier compute sizes through 2048x2048 now pass with bounded device-owned parallel group scheduling; fences, barriers and timeout policies are unchanged. Four larger original runner timeouts and one intentional device-loss timeout remain excluded; parallel throughput is not a watchdog/device-loss implementation. | P1 |
+| CTS-DeviceLoss | Implement and prove cooperative execution cancellation, retained device-loss propagation and safe queue destruction for intentional infinite shaders. The fresh bounded infinite-shader probe still cannot exit. All finite nested-barrier sizes through 32768x32768 pass with device-owned parallel scheduling and explicit larger wait/process budgets; default fences, barriers and timeout policies are unchanged. Neither finite throughput nor timing out a host wait implements watchdog recovery. | P1 |
 | ~~CTS-Features-Uint32Indices~~ | ~~Verify full-range uint32 indexed execution and expose the existing direct/indirect capability with the matching UINT32_MAX limit. High-bit/max-index native rendering/readback passes, and CTS removes exactly this missing-feature diagnostic.~~ | P1 |
 | CTS-Features | Fourteen other unique mandatory features remain reported unsupported; implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
 

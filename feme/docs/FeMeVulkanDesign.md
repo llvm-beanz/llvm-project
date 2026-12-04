@@ -2061,13 +2061,24 @@ correct per the Vulkan spec (`vkWaitSemaphores`'s `UINT64_MAX` timeout means
 practice this driver clamps every such wait -- now including a binary
 semaphore's own wait and a fence's own host-visible wait, not only a timeline
 semaphore's -- to a bounded internal safety-net timeout regardless of the
-caller's own requested timeout, so that some other, unrelated bug that never
-actually signals the awaited value fails that one call with an ordinary,
-spec-legal `VK_TIMEOUT`/latched `VK_ERROR_DEVICE_LOST` instead of hanging the
-calling process (and, transitively, any test harness or CI job driving many
-cases through one process) forever. This is this software driver's analogue of
-a real GPU driver's hardware TDR (timeout-detection-and-recovery), not a claim
-that a real dependency should ever take that long to resolve.
+caller's own requested timeout. This development safety policy can return
+`VK_TIMEOUT` or latch `VK_ERROR_DEVICE_LOST` when the internal bound expires;
+returning a timeout before the caller's requested deadline is a deviation
+from Vulkan wait semantics, not proof that the submitted work is incorrect.
+`FEME_VULKAN_SAFETY_NET_TIMEOUT_MS` overrides the default five-second bound.
+Finite CPU workloads can legitimately exceed it: the experimental CTS
+4096/8192 nested-loop stress cases pass unchanged with a five-minute bound,
+but the 4096 case fails with a thirty-second bound.
+
+The safety net bounds synchronization waits, **not native shader execution**.
+It is not a GPU-style TDR (timeout-detection-and-recovery) implementation:
+timing out a fence or latching device loss does not interrupt an executing
+CPU shader. An intentional infinite shader can therefore still prevent
+queue/device destruction from joining its worker. Vulkan compute pipelines
+do not currently enable the CPU target's optional cooperative-execution
+guard. A real watchdog requires guarded execution, retained failure
+propagation and tested queue teardown; increasing finite-workload budgets
+does not implement that recovery.
 `QueueExecutor::waitIdle` (backing `vkQueueWaitIdle`/`vkDeviceWaitIdle`) uses a
 deliberately longer bound (`QueueIdleSafetyNetTimeoutNs`, four times a single
 task's own internal safety net) so it always comfortably outlasts any one
