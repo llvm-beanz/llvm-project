@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **222 cases pass**:
-150 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **223 cases pass**:
+151 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -169,6 +169,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Edge-implied repeated signature-input comparisons feeding flow PHIs | 1 |
 | Closed cycle-local data/output prefixes before loop exit checks | 1 |
 | Closed exit-check prefixes containing finalized conditional-header children | 2 |
+| Cumulative invocation masks through closed prefixes and finalized children | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -2111,6 +2112,72 @@ checks and the experimental fence-timeout case also remain failures.
 Four finite runner timeouts and one intentional device-loss timeout remain
 excluded and were not relaunched. No capability advertisement, graphics
 unrolling or conformance claim changes.
+
+### Cumulative invocation masks through closed prefixes and finalized children
+
+`dEQP-VK.graphicsfuzz.cosh-return-inf-unused` now passes. Its outer closed
+prefix contains finalized children, including a non-leaf child that discards
+after a grandchild exits. The function-wide invocation-mask prohibition
+prevented traversal; simply removing it would lose cumulative invocation
+state and resurrect discarded lanes.
+
+Snapshot mask-changing cycles before child lowering erases their stage calls.
+Retain cumulative live/side-effect accumulator PHIs and outgoing masks only
+when all mask-changing direct children also have valid retained state.
+Narrow accumulator entry seeds alongside active-mask seeds when the parent
+serializes a child, and resume with the child's outgoing invocation state.
+Closed-prefix lowering separately accumulates invocation retirement using
+the masks before and after the prefix, not natural loop-exit masks.
+Check/continuation invocation changes, optional bypasses and children without
+the retained proof remain outside this extension.
+
+Fresh exact dominator-tree reachability establishes that the rewritten latch
+is the only reachable exit predecessor. The previous bounded reachability
+query conservatively treated an orphan relay in the actual shader as
+reachable, preventing the otherwise valid child-state export.
+
+Ten new native pipelines at widths four/eight verify **258,146 dispatch
+configurations / 5,089,878 output and guard values**, plus cumulative return
+masks and resource-read counts. They cover prefix and nested-child
+discard/demote, helper/mixed/empty/tail waves, natural exits, and exceptional
+floating values. All five new positive shader variants fail the saved
+222-pass optimizer. Unsupported mask-changing-grandchild controls still
+reject. An existing precheck-discard rejection became obsolete: replace it
+with native scalar-output checks at both widths, proving prior child writes
+survive while discarded lanes perform no later writes.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,531 checks / 29 Unsupported** in 309.41 seconds
+(`cumulative-prefix-full-accepted.log`). JSON contains only `PASS` and
+`UNSUPPORTED`, with no retry/`FLAKYPASS`. The preceding full-suite log is
+retained with its single obsolete precheck-discard rejection failure; it is
+not the accepted result.
+
+Exact comparisons against the 222-pass baseline find only
+`cosh-return-inf-unused` changing Fail to Pass: **223 Pass / 4 Fail** out of
+227 finite original cases and **766 Pass / 1 Fail / 2 NotSupported** out of
+769 broader cases. GraphicsFuzz yields 756 Pass / 1 Fail; all original
+GraphicsFuzz problems now pass. All 72 loop controls and 26 focused controls
+pass unchanged. The broader failure remains the pre-existing
+`cov-nested-loops-global-loop-counter-fragcoord-negative-always-false`
+timeout outside the original repair list.
+
+Artifacts are in `cts-followup-20261203-1750/`; accepted reports are
+`cumulative-prefix-{original,broader,loop-controls,focused}-final/report.txt`.
+`cumulative-prefix-comparison-verification.log` verifies exact keys/statuses
+and **1,099** final nonempty FeMe QPAs (231 original, 770 broader, 72 loop and
+26 focused). `all-cumulative-prefix-qpa-identities.log` verifies all **1,106**
+current-request QPAs, including baseline/prototype captures. Every selection
+confirmed FeMe in its launch environment and did not overlap builds/full
+suites.
+
+This remains a partial repair, not another full CTS run or a conformance
+claim. Four original finite failures remain: truthful conformance version,
+missing mandatory features, genuine multiphase tessellation-control barriers
+and the experimental `compute_2048x2048` fence timeout. Four original runner
+timeouts and one intentional device-loss timeout remain excluded and were
+not relaunched. General entry-mask/control-flow, barrier, feature and watchdog
+work remains open; no advertisements or graphics unrolling policy changed.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
