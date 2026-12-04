@@ -148642,3 +148642,60 @@ Preserve all preceding 9,452,019 note bytes exactly, SHA256
 verified against f163b55cbe5a before this append and again before committing.
 Preserve unrelated untracked work and the adjacent CTS checkout's pre-existing
 subprocess-executor edit. Nothing was pushed.
+
+# Completed local rebase preserving CTS and WARP changes
+
+Resumed the user-started rebase of cbieneman/feme onto
+447e9c4ddd9a8723de91244ff116882941ed4e46. The original branch tip was
+e0b7cfda2ff116a2ae33ad44d2c6dbc8902c90ac; the completed rebased tip before
+this separate notes commit is 2112a97731251145a6ea64e6e0fdd156eb2d8e7d.
+The existing worktree owned the detached in-progress rebase. No replacement
+rebase, branch switch, stash, remote update or push was performed.
+
+The initial conflict was between independent append-only work-log additions.
+Verified the shared 9,198,333-byte note base against all three Git stages,
+the original branch tip and upstream. Retained the entire 9,247,785-byte
+upstream note file, then the original branch's complete 259,839-byte suffix,
+yielding exactly 9,507,624 bytes before this append. The merge preserves both
+histories rather than choosing a side. A bounded bulk resolver checked
+append-only stage relationships and exact conflict-side reconstruction;
+it stopped rather than resolving the next non-note conflict automatically.
+
+The only other conflict was in feme/.instructions.md. Retained upstream's
+Windows LF guidance for both LLVM IR and split-file shader tests, together
+with the incoming macOS llvm-reduce absolute-Python-interpreter guidance.
+No compiler/runtime source required manual resolution. All remaining picks
+continued successfully without skipping or dropping any commit.
+
+Verified all 148 original commits are replayed in the same order, retaining
+messages, authors and author dates. Range-diff reports only two changed
+patch contexts: commit 9 (merged notes) and commit 66 (combined platform
+instructions). All 102 patches outside those two files are unchanged.
+The merged work log exactly matches upstream notes plus the complete original
+branch suffix. No conflict markers, unmerged paths or active rebase remain.
+All pre-existing unrelated untracked files and the adjacent CTS checkout's
+modified subprocess executor and untracked run directory are preserved.
+
+Rebuilt feme_vulkan, feme-opt and check-feme using the configured sccache,
+enabled assertions, disabled precompiled headers, six build jobs and one lit
+worker. The FeMe Vulkan device was confirmed in the launching environment.
+The full suite passes 4,541 PASS / 29 UNSUPPORTED in 325.08 seconds; result
+JSON contains only PASS and UNSUPPORTED, with no FLAKYPASS. This verifies the
+rebased macOS build; it is not a new Windows qualification or CTS run.
+
+Evidence and original metadata snapshots are in this session's
+files/rebase-20261203-2016/ directory: snapshot.json,
+completed-snapshot.json, resolved-notes.json, continue.log, range-diff.txt,
+range-diff-without-conflict-files.txt, check-feme.log and
+check-feme-results.json. Original/shared/upstream note snapshots and the
+initial conflicted file are retained there for exact preservation checks.
+Recent CTS commit mappings are 96751ba04cfb to a624324c8583 (uint32 indices),
+38f272388ff9 to 9aaa6d281b4f (verified results), and e0b7cfda2ff1 to
+2112a9773125 (notes). Previously documented CTS limitations remain unchanged.
+
+Before this append, the merged 9,507,624-byte notes prefix has SHA256
+bc1bd79a0812c1e19439d6df92ae63c6ec8b878a918c4572d3b811e35dba2ad6.
+Preserve that prefix exactly and commit this append separately LAST.
+Historical prefix counts/hashes in older entries describe their original
+pre-rebase histories; those entries were retained rather than rewritten.
+No follow-up repair is needed for this rebase. Nothing was pushed.
