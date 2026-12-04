@@ -2,7 +2,7 @@
 
 ## Remaining work from the run-aoxjq2lj CTS repair
 
-The targeted repair makes 223 of the 232 reported problem cases pass, including
+The targeted repair makes 224 of the 232 reported problem cases pass, including
 all 17 previously unrun crashes. See [VulkanCTSReport.md](VulkanCTSReport.md)
 for verified results, auxiliary CTS corrections and artifacts. The following
 work remains; the general control-flow/barrier milestones are not complete.
@@ -29,7 +29,7 @@ work remains; the general control-flow/barrier milestones are not complete.
 | CTS-CFG-MaskedChildren | In-cycle tainted resource gates around dominated, single-entry/exit, finalized direct leaf children with retained mask PHIs and predicated memory/resource/image calls are supported. Initially uniform pure header-bounded leaves retain entry masks when one arm of a dominating uniform parent resource/image gate controls entry. Nested children, broader entry-state prediction, erased entry-mask state and invocation-mask changes still require separate proofs and regression coverage. | P1 |
 | CTS-CFG-LateChildren | Late out-of-cycle captured dispatch supports dominated, single-entry/exit, finalized leaf children with retained mask PHIs. Memory children require predicated ordinary/resource/image operations and direct mask.any control at every physical conditional; pure children retain uniform-branch support. Unmasked or non-voted memory children, nested children, opaque calls, invocation-mask changes and erased entry-mask state still require separate proofs and regression coverage. | P1 |
 | CTS-Barriers | Implement genuine multiphase tessellation-control barriers (one core failure remains); specialized branch-arm spilling and dynamic continuation storage also remain open, while original multi-wave compute barrier and line-continuity helper failures now pass | P1 |
-| CTS-DeviceLoss | Support intentional infinite shaders in linearization and implement a tested device-loss/watchdog policy without leaving execution or destruction hung (11 finite nested-barrier compute sizes now pass; one experimental fence-timeout failure, four runner timeouts and one bounded intentional device-loss timeout remain) | P1 |
+| CTS-DeviceLoss | Support intentional infinite shaders in linearization and implement a tested device-loss/watchdog policy without leaving execution or destruction hung. Finite nested-barrier compute sizes through 2048x2048 now pass with bounded device-owned parallel group scheduling; fences, barriers and timeout policies are unchanged. Four larger original runner timeouts and one intentional device-loss timeout remain excluded; parallel throughput is not a watchdog/device-loss implementation. | P1 |
 | CTS-Features | Implement the missing mandatory features before advertising completeness; retain the truthful nonconformance version until certification | P1 |
 
 ## What this document is

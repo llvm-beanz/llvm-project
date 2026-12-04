@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **223 cases pass**:
-151 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **224 cases pass**:
+152 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -170,6 +170,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Closed cycle-local data/output prefixes before loop exit checks | 1 |
 | Closed exit-check prefixes containing finalized conditional-header children | 2 |
 | Cumulative invocation masks through closed prefixes and finalized children | 1 |
+| Bounded parallel scheduling of finite nested-barrier compute groups | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -2178,6 +2179,70 @@ and the experimental `compute_2048x2048` fence timeout. Four original runner
 timeouts and one intentional device-loss timeout remain excluded and were
 not relaunched. General entry-mask/control-flow, barrier, feature and watchdog
 work remains open; no advertisements or graphics unrolling policy changed.
+
+### Bounded parallel scheduling of finite nested-barrier compute groups
+
+`dEQP-VK-experimental.postmortem.shader_timeout.compute_2048x2048` now
+passes without changing its shader, fence timeout or the driver's safety
+net. The fresh serial baseline passes `1024x1024` in 10.56 seconds but
+fails `2048x2048` twice, taking 42.09/42.04 seconds. This is finite work:
+1,024 independent groups each perform 4,194,304 buffer increments with
+their original memory/control barriers. Vulkan previously ran those
+groups serially despite the CPU JIT already supporting parallel dispatch.
+
+Extract shared prepared-grid scheduling from `JITEngine`, including
+nonzero group-ID bases. Each Vulkan device owns a lazily started pool
+capped at four workers, shared across its queues. Command buffers borrow
+that pool through their command pool. Queues drain before the worker pool
+and compiled artifacts are destroyed. Each dispatch joins only its own
+task group before subsequent commands, fences or query updates.
+
+Partition the grid into at most one task per worker, each owning reusable
+private groupshared scratch. Neither queued tasks nor scratch allocations
+grow with group count. Preserve direct/base/indirect counts and IDs,
+descriptor/push-constant lifetimes and invocation error propagation.
+Zero-sized grids do nothing, single groups run on the calling thread,
+and unrepresentable group-count products fail explicitly. Standalone
+command buffers without a device pool retain serial execution.
+
+Three new native checks cover simultaneous kernel entries, private 32-KiB
+scratch, all 16 groups of a 3D base-offset grid exactly once, unchanged
+group counts, zero-sized dispatches, invocation errors and count overflow.
+Restoring only serial scheduling fails the permanent overlap oracle
+(`dispatch-serial-counterfactual.log`); the final 38 focused Vulkan and
+nine JIT checks pass. No barrier or memory-scope lowering is weakened.
+
+The final cached, assertion-enabled, PCH-free `check-feme` passes
+**4,534 checks / 29 Unsupported** in 336.85 seconds
+(`dispatch-full-final.log`). JSON contains only `PASS` and `UNSUPPORTED`,
+with no retry/`FLAKYPASS`.
+
+Exact comparisons against the 223-pass baseline find only `2048x2048`
+changing Fail to Pass: **224 Pass / 3 Fail** out of 227 finite original
+cases. The accepted target run passes in **10.89 seconds**, following an
+11.63-second passing prototype. Broader controls remain **766 Pass /
+1 Fail / 2 NotSupported** out of 769, including GraphicsFuzz 756 Pass /
+1 Fail. All 72 loop controls and 26 focused controls pass unchanged.
+An additional **111 originally passing controls** also pass: 55 basic
+compute, 32 compute atomic-operation and 24 sampled compute memory-model
+cases. Their original final statuses were verified, not inferred from
+recovery transitions.
+
+Artifacts are in `cts-followup-20261203-1823/`; accepted reports are
+`dispatch-{original,broader,loop-controls,focused,compute-controls}-final/report.txt`.
+`dispatch-comparison-verification.log` verifies exact keys/statuses and
+**1,209** final nonempty FeMe QPAs (230 original, 770 broader, 72 loop,
+26 focused and 111 compute controls). `all-dispatch-qpa-identities.log`
+verifies all **1,214** current-request QPAs, including three baseline and
+two prototype captures. Each selection confirmed FeMe in its launch
+environment and did not overlap builds/full suites.
+
+This is a performance/scheduling repair, not watchdog support, another full
+CTS run or a conformance claim. Three original finite failures remain:
+truthful conformance version, missing mandatory features and genuine
+multiphase tessellation-control barriers. Four larger original runner
+timeouts and one intentional device-loss timeout remain excluded and were
+not relaunched. No capability advertisement or timeout policy changed.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
