@@ -143765,3 +143765,61 @@ matching compiler DLL hashes. Retain the final checks in
 build-rel\w2-v197-final-native.log,
 build-rel\w2-v197-final-planar.log and
 build-rel\w2-v197-final-provenance.log.
+
+# W2 public shader UAV and placed-buffer alias histories
+
+Added profile198's 128 public owned/reference histories using original DXIL
+and SM5.1 DXBC. Every direct/compute producer-consumer queue pair runs with
+resource-specific/global UAV barriers and named/global alias barriers. Two
+identical placed buffers share one allocation and GPUVA. Four dependent shader
+phases cross the explicit queue signal/wait and alias handoff; the consumer
+reactivates the first placement for the next execution.
+
+The fixture uses late-copied descriptors, nonzero raw UAV origins, ten active
+lanes across two groups and independent scalar recurrence/guard oracles.
+Normal execution replays both lists three times with fresh source tags and
+checks unchanged uploads. Held execution verifies untouched readback, releases
+both lists and allocators before unblocking the producer, and additionally
+releases owned root/pipeline definitions. Resources and GPU descriptors retain
+their public application lifetimes.
+
+The first focused run passed the shader/guard oracle but failed an incorrect
+new fixture heap count. Four new application allocations plus the harness's
+initial upload require five balanced heaps and six residency callbacks. The
+original failed log remains build-rel\w2-v198-uav-alias-history.log; all 128
+controls subsequently pass in 19.93 seconds in
+build-rel\w2-v198-uav-alias-history-verified.log. This was an audit correction,
+not a production runtime fix. The /W4 /WX harness builds with assertions,
+sccache and no PCH. Implementation commit: 5904d307b43b.
+
+The actual check-feme target passes 4,474 tests (15 skipped, 10 unsupported)
+in 988.55 seconds, followed sequentially by 7,123/7,123 public compiler cases
+in 2,362.16 seconds. Both original full runs pass with two workers and a
+900-second per-test timeout; every launcher verifies FeMe CPU Vulkan Device.
+Logs: build-rel\w2-v198-check-feme.log and
+build-rel\w2-v198-public-compiler.log.
+
+The exact-name inventory audit finds all 7,102 unique required gates among
+7,157 registrations and full-run PASS records for every requirement. Comparing
+v197/v198 full PASS sets finds exactly 128 additions and zero losses. All eight
+accepted sampler diagnostics pass; shared-layout diagnostics remain empty.
+Main/package compiler SHA256 values match. The audit is retained in
+build-rel\w2-v198-inventory.log. Historical worker loss and the intermittent
+differential-reference mismatch remain unresolved, not erased by these passes.
+
+W2 remains open. Foreign multi-subresource/plane imports still need verified
+interoperability or clean public refusal, broader admitted binding/resource/
+descriptor/state/query/removal matrices remain incomplete, and residency
+pressure/priority evidence needs an authorized isolated host or verified
+public admission constraints. No pressure tests were run on this shared host,
+no additional exception was introduced, and bridge22/artifact20, public
+admission and KMD behavior are unchanged. Continue bounded remaining matrices;
+obtain the foreign-layout contract and isolated-host evidence before closure.
+
+After committing evidence and these separate notes, refresh the main compiler
+and native fixture before the standalone package. Verify the native compiler
+fixture, all 128 new controls, exact clean HEAD in the no-argument package
+smoke and matching main/package compiler hashes. Preserve the final checks in
+build-rel\w2-v198-final-native.log,
+build-rel\w2-v198-final-uav-alias.log and
+build-rel\w2-v198-final-provenance.log.
