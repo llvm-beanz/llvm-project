@@ -143685,3 +143685,83 @@ unexpected exit from executor cleanup killing sibling workers. Investigate
 the differential reference mismatch independently using the preserved
 failure, without relaxing its assertions or conflating it with a worker
 crash. W2 remains unchanged and incomplete.
+
+# W2 public planar copy-to-shader state histories
+
+Reviewed the current WARP roadmap and accepted option-2 boundary before
+resuming W2 work. Unknown foreign multi-subresource/plane layouts still have
+neither a verified interoperable contract nor clean public refusal. Residency
+pressure and eviction-priority evidence still require an isolated host, not
+this shared machine. Neither blocker authorizes a new validation exception
+or a claim that the milestone is complete.
+
+Profile197 extends the existing planar fixture rather than adding production
+state machinery. Its 96 owned/reference gates cover NV12/P010/P016, committed
+scalar textures and three-layer placed arrays, direct/compute consumers,
+ordinary transitions or per-plane/layer splits, and normal/held execution.
+A copy queue uploads the source, preserving the existing bounded first-use
+residency handoff for placed arrays. The first consumer list copies all
+planes and establishes ordinary COPY_SOURCE states or independent split
+begins. A separate submission consumes planes in reverse order, ending only
+the split about to be read while others remain pending. Normalized/integer
+SRV and typed-null dispatches follow NON_PIXEL_SHADER_RESOURCE transitions.
+
+Normal controls restore output UAV and texture copy-destination states and
+replay all three lists three times. High-byte texel tags change while legal
+P010 low bits remain intact. Exact scalar expectations verify all copied
+planes, the boxed chroma replacement, numeric shader results, nulls and
+complete readback padding. Full upload comparisons independently reject
+accidental source modification. Held controls verify untouched readback and
+release all three lists and allocators before opening the copy-queue gate.
+The existing stock array-chroma deviation remains explicit: reference array
+shader checks use luma, while byte copies still verify every plane.
+
+The public harness builds with /W4 /WX and assertions after resolving a
+local Split-parameter name collision. Diff-scoped checkout clang-format and
+git diff --check pass. All 115 planar controls, including the 96 new gates,
+pass in 20.65 seconds (build-rel\w2-v197-planar-history.log). Commit
+6324caa3eebd contains the fixture, generated gate inventory and scoped
+roadmap/design evidence. Schema197 registers all 6,974 unique required gates
+among 7,029 tests, without missing names or duplicate requirements.
+
+The assertions-enabled, sccache-backed, PCH-disabled actual check-feme target
+passes 4,474 tests (15 skipped, 10 unsupported) in 583.58 seconds, with two
+workers and a 900-second per-test timeout. Its original log is
+build-rel\w2-v197-check-feme.log. There was no worker crash or differential
+mismatch in this run; that does not resolve or erase either historical
+intermittent failure. The subsequent complete public compiler sweep passes
+6,995/6,995 in 1,590.21 seconds, sequentially with the same worker/timeout
+bounds (build-rel\w2-v197-public-compiler.log). Both original v197 full runs
+pass. Each launcher verifies FeMe CPU Vulkan Device; no concurrent suites
+or pressure tests are used.
+
+Every one of the 6,974 unique required gates has an exact full-run PASS
+record. Comparing the complete v196/v197 PASS sets finds exactly 96 additions,
+all new planar histories, and no lost controls. All eight accepted sampler
+diagnostics pass; shared-layout diagnostics remain empty. The audit is
+preserved in build-rel\w2-v197-inventory.log. Main and standalone package
+compiler DLL SHA256 values agree. Production runtime behavior, compiler
+bridge22/artifact20, public capability admission and WARP KMD are unchanged.
+
+While validating runner output, confirmed through lit's argument parser that
+adding -v does not override cached -sv: -v only enables failed-test command
+output, while -s still restricts printed result names to failures. Explicit
+--print-result-after=all is required to show successful names through the
+build target. Corrected feme\.instructions.md accordingly, without changing
+lit or claiming this explains native worker loss.
+
+W2 remains incomplete on foreign multi-subresource/plane contracts or clean
+public refusal, remaining admitted binding/descriptor/resource and shader/
+UAV/alias/state/queue matrices, and isolated-host residency/priority evidence
+or verified public admission constraints. Do not waive these gates or run
+pressure tests on this shared host. Continue with bounded shader/UAV/alias
+histories and the remaining admitted operation/format matrices; obtain the
+missing foreign-layout contract and isolated-host evidence before closure.
+
+After the separate notes commit, refresh the main compiler before the
+standalone package, verify the native compiler/DDI fixture and the 115 planar
+controls, and require exact HEAD in the no-argument package smoke with
+matching compiler DLL hashes. Retain the final checks in
+build-rel\w2-v197-final-native.log,
+build-rel\w2-v197-final-planar.log and
+build-rel\w2-v197-final-provenance.log.
