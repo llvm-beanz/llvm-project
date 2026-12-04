@@ -28,6 +28,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace llvm {
@@ -68,6 +69,7 @@ public:
 
   /// Validates the invocation ABI. Cooperative execution failures are retained
   /// by the borrowed guard's RecordFailure callback, not this Error result.
+  /// Reference stages serialize calls because their invocation IDs are globals.
   llvm::Error invokeGroup(const PreparedDispatch &Prepared,
                           std::array<uint32_t, 3> GroupID,
                           llvm::MutableArrayRef<uint8_t> GroupShared) const;
@@ -88,7 +90,7 @@ public:
                 GroupSharedRequirements GroupSharedReqs,
                 uint32_t SideEffectFlags, std::vector<uint8_t> Signature,
                 bool SupportsExecutionGuard = false,
-                bool SupportsRuntimeBindings = false);
+                bool SupportsRuntimeBindings = false, bool Reference = false);
 
   std::unique_ptr<llvm::orc::LLJIT> JIT;
   void *EntryFn;
@@ -101,6 +103,7 @@ public:
   std::vector<uint8_t> Signature;
   bool SupportsExecutionGuard = false;
   bool SupportsRuntimeBindings = false;
+  std::unique_ptr<std::mutex> ReferenceInvocationMutex;
 };
 
 } // namespace feme::cpu

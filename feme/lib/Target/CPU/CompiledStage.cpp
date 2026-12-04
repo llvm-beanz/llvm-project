@@ -415,10 +415,11 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
   if (!EntryAddr)
     return EntryAddr.takeError();
 
-  return std::unique_ptr<CompiledStage>(new CompiledStage(
-      std::move(JIT), EntryAddr->toPtr<void *>(), Stage,
-      std::move(ResolvedInfo), WaveSize, GroupSize, GroupSharedReqs,
-      SideEffectFlags, std::move(Signature), Cooperative, RuntimeBindings));
+  return std::unique_ptr<CompiledStage>(
+      new CompiledStage(std::move(JIT), EntryAddr->toPtr<void *>(), Stage,
+                        std::move(ResolvedInfo), WaveSize, GroupSize,
+                        GroupSharedReqs, SideEffectFlags, std::move(Signature),
+                        Cooperative, RuntimeBindings, Reference));
 }
 
 } // namespace
@@ -444,13 +445,15 @@ CompiledStage::CompiledStage(
     ResourceInfo Info, unsigned WaveSize, std::array<uint32_t, 3> GroupSize,
     GroupSharedRequirements GroupSharedReqs, uint32_t SideEffectFlags,
     std::vector<uint8_t> Signature, bool SupportsExecutionGuard,
-    bool SupportsRuntimeBindings)
+    bool SupportsRuntimeBindings, bool Reference)
     : JIT(std::move(JIT)), EntryFn(EntryFn), Stage(Stage),
       Info(std::move(Info)), WaveSize(WaveSize), GroupSize(GroupSize),
       GroupSharedReqs(GroupSharedReqs), SideEffectFlags(SideEffectFlags),
       Signature(std::move(Signature)),
       SupportsExecutionGuard(SupportsExecutionGuard),
-      SupportsRuntimeBindings(SupportsRuntimeBindings) {}
+      SupportsRuntimeBindings(SupportsRuntimeBindings),
+      ReferenceInvocationMutex(Reference ? std::make_unique<std::mutex>()
+                                         : nullptr) {}
 
 CompiledStage::~CompiledStage() = default;
 CompiledStage::CompiledStage(CompiledStage &&) noexcept = default;
@@ -501,6 +504,9 @@ Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,
       return createStringError(inconvertibleErrorCode(),
                                "execution guard requires both callbacks");
   }
+  std::unique_lock<std::mutex> ReferenceLock;
+  if (ReferenceInvocationMutex)
+    ReferenceLock = std::unique_lock<std::mutex>(*ReferenceInvocationMutex);
   feme::cpu::invokeGroup(reinterpret_cast<EntryPointFn>(EntryFn), Prepared,
                          GroupID, GroupShared);
   return Error::success();

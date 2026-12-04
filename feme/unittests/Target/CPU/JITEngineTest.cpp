@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cmath>
+#include <future>
 #include <vector>
 
 using namespace feme;
@@ -208,6 +209,80 @@ TEST(JITEngineTest, ReferenceModeRunsTheSameShaderUnwidened) {
   ASSERT_THAT_ERROR((*Engine)->dispatch(Resources, {1, 1, 1}), Succeeded());
 
   EXPECT_EQ(Buffer, (std::vector<int32_t>{0, 1, 2, 3}));
+}
+
+TEST(JITEngineTest,
+     ReferenceModeRetainsIdsAcrossGroupsAndConcurrentDispatches) {
+  constexpr char AccumulateIR[] = R"(
+    define void @main() #0 {
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %offset = mul i32 %tid, 4
+      %loaded = call {i32, i1} @llvm.dx.resource.load.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison)
+      %old = extractvalue {i32, i1} %loaded, 0
+      %increment = add i32 %tid, 1
+      %next = add i32 %old, %increment
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison, i32 %next)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="3,1,1" }
+  )";
+  constexpr uint32_t Groups = 32;
+  constexpr uint32_t Threads = Groups * 3;
+  constexpr unsigned Dispatches = 4;
+  constexpr unsigned Repeats = 16;
+  for (unsigned Workers : {0u, 1u, 4u}) {
+    SCOPED_TRACE(Workers);
+    Context Ctx;
+    SMDiagnostic Err;
+    auto M = parseAssemblyString(AccumulateIR, Err, Ctx.getLLVMContext());
+    ASSERT_TRUE(M) << Err.getMessage().str();
+    JITOptions Opts;
+    Opts.Reference = true;
+    Opts.NumThreads = Workers;
+    auto Engine =
+        JITEngine::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+    ASSERT_THAT_EXPECTED(Engine, Succeeded());
+
+    std::array<std::vector<int32_t>, Dispatches> Buffers;
+    std::array<std::future<Error>, Dispatches> Results;
+    for (unsigned I = 0; I != Dispatches; ++I) {
+      Buffers[I].assign(Threads + 2, 0);
+      Buffers[I].front() = 123456789;
+      Buffers[I].back() = 987654321;
+      Results[I] = std::async(std::launch::async, [&, I]() -> Error {
+        FemeDescriptor Desc = makeRawDescriptor(Buffers[I]);
+        Desc.Data = Buffers[I].data() + 1;
+        Desc.SizeInBytes = Threads * sizeof(int32_t);
+        DispatchResources Resources;
+        Resources.ResourceHeap = ArrayRef<FemeDescriptor>(&Desc, 1);
+        for (unsigned Repeat = 0; Repeat != Repeats; ++Repeat)
+          if (Error E = (*Engine)->dispatch(Resources, {Groups, 1, 1}))
+            return E;
+        return Error::success();
+      });
+    }
+    for (auto &Result : Results)
+      EXPECT_THAT_ERROR(Result.get(), Succeeded());
+    for (const auto &Buffer : Buffers) {
+      std::vector<int32_t> Expected(Threads + 2);
+      Expected.front() = 123456789;
+      Expected.back() = 987654321;
+      for (uint32_t I = 0; I != Threads; ++I)
+        Expected[I + 1] = Repeats * (I + 1);
+      EXPECT_EQ(Buffer, Expected);
+    }
+  }
 }
 
 // A minimal raised SPIR-V-sourced compute shader: reads a float from a

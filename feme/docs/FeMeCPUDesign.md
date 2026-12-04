@@ -4525,8 +4525,14 @@ Notes and constraints:
   descriptor/push-constant state can expire; invocation errors propagate
   after joining. Vulkan uses a device-owned pool capped at four workers,
   shared across that device's queues and destroyed after they drain.
-- **Concurrent dispatches**: `dispatch()` is `const` and holds no per-run
-  state on the engine, so a host may run several dispatches concurrently
+  Reference stages are the exception to independent entry execution: their
+  scalar builtin lowering stores the current group/thread IDs in module
+  globals. `CompiledStage::invokeGroup` holds a per-stage lock across the
+  reference entry call, protecting both parallel groups and concurrent host
+  dispatches. Distinct reference stages retain independent locks; normal
+  SIMD stages have no such lock or serialization.
+- **Concurrent dispatches**: `dispatch()` is `const`; each call owns its
+  prepared resources, so a host may run several dispatches concurrently
   against different descriptor heaps. Whether *those* dispatches conflict on
   the resources they were handed is the host's problem, exactly as on a GPU.
   Each invocation uses its own `llvm::ThreadPoolTaskGroup` and waits only for
