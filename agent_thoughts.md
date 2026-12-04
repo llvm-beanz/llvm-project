@@ -143856,3 +143856,61 @@ contract, or a supported public early-refusal mechanism measured without
 removal. Remaining admitted-operation matrices and authorized isolated-host
 residency/priority evidence are still required. The accepted sampler decision
 remains the only exception; no new policy decision was assumed.
+
+# W2 original-DXIL mixed-record counter acceptance
+
+Extended the existing mixed-record fixture rather than duplicating its
+payload, counter and lifetime logic. Profile199 adds 64 original-DXIL
+owned/reference controls for direct and compute queues, 16/32-byte records,
+single/indexed/null/explicit counter-index bounds workloads, replay and held
+lifetimes. One canonical HLSL source now supplies both DXC shader pairs and
+the embedded legacy SM5.1 source. The existing independent exact-field,
+padding, unique-tag, parity, counter snapshot/ticket, full-guard and unchanged-
+upload oracles remain unchanged. Stock indexed selection remains branched;
+no new non-uniform or maximum-stride parity claim was made.
+
+All 98 new/existing record controls pass in 92.69 seconds
+(build-rel\w2-v199-record-counters.log). The compiler-route harness builds
+with /W4 /WX, assertions, sccache and no PCH. Requesting the older prototype
+shim in an initial combined build exposed pre-existing unused-parameter
+warnings in readSharedTextureLayout's non-compiler configuration. The
+untouched shim was not fixed or claimed as passing; the shared prototype
+harness object compiles successfully on its own. Relevant logs:
+build-rel\w2-v199-record-build.log and
+build-rel\w2-v199-prototype-object.log.
+
+The staged whitespace check caught CRLF retained inside the new header
+template's raw string after Windows clang-format. Normalized both new files
+to LF and codified that formatting behavior in feme\.instructions.md.
+Checkout clang-format dry-run and staged whitespace checks pass.
+Implementation commit: 7a31f98a4f24.
+
+The actual check-feme target passes 4,474 cases (15 skipped, 10 unsupported)
+in 1,039.50 seconds. The subsequent complete public compiler sweep passes
+7,187/7,187 in 2,336.76 seconds. Both original full runs pass sequentially
+with two workers and a 900-second per-test timeout; each launcher verifies
+FeMe CPU Vulkan Device. Logs: build-rel\w2-v199-check-feme.log and
+build-rel\w2-v199-public-compiler.log.
+
+All 7,166 unique required gates exactly match registrations and full-run
+PASS names among 7,221 registered tests. Comparing v198/v199 PASS sets finds
+exactly 64 additions and zero losses. All eight accepted sampler diagnostics
+pass, shared-layout diagnostics remain empty, and main/package compiler DLL
+hashes match (build-rel\w2-v199-inventory.log).
+
+Production compiler/runtime, bridge22/artifact20, public admission and KMD
+behavior are unchanged. W2 remains blocked on foreign import/export layout
+acceptance or verified clean refusal, remaining admitted-operation matrices
+and authorized isolated-host residency/priority evidence. The eight measured
+cross-UMD failures and historical intermittent runner/reference failures are
+not erased by these passing regressions. No pressure testing or new policy
+exception was introduced. Continue remaining bounded matrices, but obtain
+the foreign layout/refusal contract and isolated-host evidence before closure.
+
+After committing evidence and these separate notes, refresh the main compiler
+and native fixture before the standalone package. Verify the native compiler
+fixture, all 98 record controls, exact clean HEAD in the no-argument smoke and
+matching compiler DLL hashes. Preserve final evidence in
+build-rel\w2-v199-final-native.log,
+build-rel\w2-v199-final-record-counters.log and
+build-rel\w2-v199-final-provenance.log.
