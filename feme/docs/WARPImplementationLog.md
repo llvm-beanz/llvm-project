@@ -730,6 +730,42 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v199 original-DXIL mixed-record counters
+
+Sixty-four new owned/reference controls execute original DXIL shader pairs
+on direct and compute queues. Mixed 16/32-byte uint/uint2/float records use
+the existing single/indexed/null/explicit counter-index bounds workloads,
+normal three-execution replay and held lifetimes. The independent oracles
+retain exact fields and padding, unordered unique tags, lane parity, append
+counter snapshots, final counter state, per-lane counter tickets, complete
+allocation guards and unchanged uploads. Late descriptor copies and reversed
+consume-heap rebinding remain observable.
+
+The previously embedded SM5.1 source is extracted into one canonical HLSL
+file. CMake embeds that same file in both public harnesses and tracks source
+changes for regeneration; DXC builds original append/consume bytecodes from
+it. A shared bounded shader-file reader preserves the existing loader's
+validation and error reporting. Legacy command syntax and behavior are
+unchanged. Stock indexed DXIL retains explicit branch selection, not a new
+non-uniform parity claim; known maximum-stride stock failures remain separate.
+
+All 98 new/existing record controls pass in 92.69 seconds
+(`build-rel\w2-v199-record-counters.log`). The compiler-route harness builds
+with /W4 /WX, assertions, sccache and no PCH
+(`build-rel\w2-v199-record-build.log`). The shared prototype harness object
+also compiles with those strict settings
+(`build-rel\w2-v199-prototype-object.log`).
+An initial combined build additionally requested the older prototype shim
+and exposed pre-existing C4100 warnings for State/Info/Desc/Geometry in
+`readSharedTextureLayout` without FEME_BOOTSTRAP_WARP_COMPILER. That untouched
+shim is not claimed to build successfully; no unrelated warning suppression
+or heap change accompanies this slice.
+
+Profile199 registers these new gates without changing production compiler,
+runtime, bridge22/artifact20, public admission or KMD behavior. Foreign
+multi-subresource interoperability/clean refusal, remaining admitted-operation
+matrices and isolated-host residency/priority evidence still prevent W2 closure.
+
 #### Foreign shared-resource acceptance recheck, 2026-12-03
 
 Rechecked the existing public separate-process probes at clean commit

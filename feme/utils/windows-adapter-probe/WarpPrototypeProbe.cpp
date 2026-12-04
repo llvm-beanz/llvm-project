@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "..\windows-adapter-bootstrap\BootstrapAudit.h"
+#include "RecordCounterShader.h"
 
 #include <windows.h>
 #include <winternl.h>
@@ -33,6 +34,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -1041,6 +1043,29 @@ HRESULT exerciseSharedTextureLayout(ID3D12Device *Device, const wchar_t *Shape,
   return exerciseSharedTexture(Device, sharedTextureFormat(Shape),
                                std::wcscmp(Shape, L"1d-array") == 0, Shape,
                                nullptr, ReadExporter);
+}
+
+HRESULT readOriginalShader(const wchar_t *Path,
+                           std::vector<unsigned char> &Storage,
+                           D3D12_SHADER_BYTECODE &Shader) {
+  FILE *Input = nullptr;
+  if (_wfopen_s(&Input, Path, L"rb") || !Input)
+    return report("Open original DXC shader", E_FAIL);
+  bool Valid = std::fseek(Input, 0, SEEK_END) == 0;
+  long Size = Valid ? std::ftell(Input) : -1;
+  Valid = Valid && Size > 0 && Size <= 32 * 1024 * 1024;
+  if (Valid)
+    Valid = std::fseek(Input, 0, SEEK_SET) == 0;
+  if (Valid) {
+    Storage.resize(static_cast<SIZE_T>(Size));
+    Valid =
+        std::fread(Storage.data(), 1, Storage.size(), Input) == Storage.size();
+  }
+  Valid &= std::fclose(Input) == 0;
+  if (!Valid)
+    return report("Read original DXC shader", E_FAIL);
+  Shader = {Storage.data(), Storage.size()};
+  return S_OK;
 }
 
 HRESULT createComputePipeline(ID3D12Device *Device, const char *Source,
@@ -4911,98 +4936,14 @@ HRESULT exerciseBufferAtomics(ID3D12Device *Device,
 
 enum class RecordCounterWorkload { Single, Indexed, Null, Bounds };
 
-HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
-                               bool Reference, UINT Stride,
-                               RecordCounterWorkload Workload,
-                               bool BranchSelection) {
+HRESULT exerciseRecordCounters(
+    ID3D12Device *Device, bool Ordered, bool Reference, UINT Stride,
+    RecordCounterWorkload Workload, bool BranchSelection,
+    const D3D12_SHADER_BYTECODE *DXIL = nullptr,
+    D3D12_COMMAND_LIST_TYPE Type = D3D12_COMMAND_LIST_TYPE_COMPUTE) {
   bool Indexed = Workload != RecordCounterWorkload::Single;
   bool Null = Workload == RecordCounterWorkload::Null;
   bool Bounds = Workload == RecordCounterWorkload::Bounds;
-  static const char Source[] =
-      "struct Record { uint tag; uint2 coordinates; float weight;\n"
-      "#if RECORD_WORDS > 4\n"
-      "uint4 padding[(RECORD_WORDS - 4) / 4];\n"
-      "#endif\n"
-      "};\n"
-      "#if INDEXED_RECORDS\n"
-      "#ifdef CONSUME\n"
-      "#define SELECTED_INDEX ((id.x & 1) ^ 1)\n"
-      "#else\n"
-      "#define SELECTED_INDEX (id.x & 1)\n"
-      "#endif\n"
-      "#define SELECTED_RECORDS "
-      "records[NonUniformResourceIndex(SELECTED_INDEX)]\n"
-      "#else\n"
-      "#define SELECTED_RECORDS records\n"
-      "#endif\n"
-      "#if BOUNDED_RECORDS\n"
-      "RWStructuredBuffer<Record> records[2] : register(u0);\n"
-      "RWByteAddressBuffer output : register(u2);\n"
-      "#define LOAD_RECORD(view) view[counterIndex = view.DecrementCounter()]\n"
-      "#define STORE_RECORD(view, value) "
-      "view[counterIndex = view.IncrementCounter()] = value\n"
-      "#else\n"
-      "#ifdef CONSUME\n"
-      "#if INDEXED_RECORDS\n"
-      "ConsumeStructuredBuffer<Record> records[2] : register(u0);\n"
-      "RWByteAddressBuffer output : register(u2);\n"
-      "#else\n"
-      "ConsumeStructuredBuffer<Record> records : register(u0);\n"
-      "RWByteAddressBuffer output : register(u1);\n"
-      "#endif\n"
-      "#else\n"
-      "#if INDEXED_RECORDS\n"
-      "AppendStructuredBuffer<Record> records[2] : register(u0);\n"
-      "#else\n"
-      "AppendStructuredBuffer<Record> records : register(u0);\n"
-      "#endif\n"
-      "#endif\n"
-      "#define LOAD_RECORD(view) view.Consume()\n"
-      "#define STORE_RECORD(view, value) view.Append(value)\n"
-      "#endif\n"
-      "[numthreads(4,1,1)] void main(uint3 id : SV_DispatchThreadID) {\n"
-      "#if BOUNDED_RECORDS\n"
-      "uint counterIndex;\n"
-      "#endif\n"
-      "#ifdef CONSUME\n"
-      "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
-      "Record p;\n"
-      "[branch] if (id.x & 1) p = LOAD_RECORD(records[0]);\n"
-      "else p = LOAD_RECORD(records[1]);\n"
-      "#else\n"
-      "Record p = LOAD_RECORD(SELECTED_RECORDS);\n"
-      "#endif\n"
-      "uint base = 4 * RECORD_WORDS * (2 + id.x);\n"
-      "output.Store4(base,\n"
-      " uint4(p.tag, p.coordinates, asuint(p.weight)));\n"
-      "#if RECORD_WORDS > 4\n"
-      "[unroll] for (uint i = 0; i < (RECORD_WORDS - 4) / 4; ++i)\n"
-      "output.Store4(base + 16 + i * 16, p.padding[i]);\n"
-      "#endif\n"
-      "#else\n"
-      "Record p; p.tag = id.x;\n"
-      "p.coordinates = uint2(0x80000000u | id.x, 0xf0000000u + 17 * id.x);\n"
-      "p.weight = float(id.x) + 0.25;\n"
-      "#if RECORD_WORDS > 4\n"
-      "[unroll] for (uint i = 0; i < (RECORD_WORDS - 4) / 4; ++i)\n"
-      "p.padding[i] = 0xa0000000u | (id.x * 257 +\n"
-      "(uint4(0,1,2,3) + 4 + i * 4) * 17);\n"
-      "#endif\n"
-      "#if INDEXED_RECORDS && BRANCH_COUNTER_SELECTION\n"
-      "[branch] if (id.x & 1) STORE_RECORD(records[1], p);\n"
-      "else STORE_RECORD(records[0], p);\n"
-      "#else\n"
-      "STORE_RECORD(SELECTED_RECORDS, p);\n"
-      "#endif\n"
-      "#endif\n"
-      "#if BOUNDED_RECORDS\n"
-      "uint ticketOffset = 20 * RECORD_WORDS * 4 + id.x * 4;\n"
-      "#ifdef CONSUME\n"
-      "ticketOffset += 64;\n"
-      "#endif\n"
-      "output.Store(ticketOffset, counterIndex);\n"
-      "#endif\n"
-      "}\n";
   D3D12_DESCRIPTOR_RANGE Range{};
   Range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
   Range.NumDescriptors = Indexed ? 2 : 1;
@@ -5032,13 +4973,13 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
       {"BRANCH_COUNTER_SELECTION", BranchSelection ? "1" : "0"},
       {"CONSUME", "1"},
       {nullptr, nullptr}};
-  HRESULT Result = createComputePipeline(Device, Source, sizeof(Source) - 1,
-                                         RootDesc, AppendRoot, Append, nullptr,
-                                         "cs_5_1", AppendDefines);
+  HRESULT Result = createComputePipeline(
+      Device, RecordCounterSource, sizeof(RecordCounterSource) - 1, RootDesc,
+      AppendRoot, Append, DXIL ? &DXIL[0] : nullptr, "cs_5_1", AppendDefines);
   if (SUCCEEDED(Result))
-    Result =
-        createComputePipeline(Device, Source, sizeof(Source) - 1, RootDesc,
-                              ConsumeRoot, Consume, nullptr, "cs_5_1", Defines);
+    Result = createComputePipeline(
+        Device, RecordCounterSource, sizeof(RecordCounterSource) - 1, RootDesc,
+        ConsumeRoot, Consume, DXIL ? &DXIL[1] : nullptr, "cs_5_1", Defines);
   if (FAILED(Result))
     return Result;
   UINT PayloadBytes = std::max(512u, (Indexed ? 40 : 20) * Stride);
@@ -5150,7 +5091,7 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
-  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  QueueDesc.Type = Type;
   Result = report("Create record-counter queue",
                   Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
   if (SUCCEEDED(Result))
@@ -5448,8 +5389,10 @@ HRESULT exerciseRecordCounters(ID3D12Device *Device, bool Ordered,
   std::printf(
       "Mixed record counters, selected ranges, exact bits and padding, "
       "unique payloads, counter/byte guards, replay and lifetime PASS "
-      "(stride=%u held=%u indexed=%u branchSelection=%u null=%u bounds=%u)\n",
-      Stride, Ordered, Indexed, BranchSelection, Null, Bounds);
+      "(stride=%u held=%u indexed=%u branchSelection=%u null=%u bounds=%u "
+      "dxil=%u queue=%u)\n",
+      Stride, Ordered, Indexed, BranchSelection, Null, Bounds, DXIL != nullptr,
+      Type);
   return S_OK;
 }
 
@@ -12741,6 +12684,38 @@ int wmain(int Argc, wchar_t **Argv) {
       : Argc == 4 && std::wcscmp(Argv[3], L"bounds") == 0
           ? RecordCounterWorkload::Bounds
           : RecordCounterWorkload::Indexed;
+  bool DXILRecordCounters = false;
+  auto RecordQueueType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  if (Argc == 7) {
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      DXILRecordCounters |=
+          std::wstring(L"--") + Prefix + L"dxil-record-counters" == Argv[1];
+    if (DXILRecordCounters) {
+      bool ValidQueue =
+          !std::wcscmp(Argv[4], L"direct") || !std::wcscmp(Argv[4], L"compute");
+      bool ValidStride =
+          !std::wcscmp(Argv[5], L"16") || !std::wcscmp(Argv[5], L"32");
+      bool ValidWorkload = false;
+      for (auto Entry : {std::pair{L"single", RecordCounterWorkload::Single},
+                         std::pair{L"indexed", RecordCounterWorkload::Indexed},
+                         std::pair{L"null", RecordCounterWorkload::Null},
+                         std::pair{L"bounds", RecordCounterWorkload::Bounds}})
+        if (!std::wcscmp(Argv[6], Entry.first)) {
+          RecordWorkload = Entry.second;
+          ValidWorkload = true;
+        }
+      if (!ValidQueue || !ValidStride || !ValidWorkload) {
+        report("Invalid DXIL record-counter queue, stride or workload",
+               E_INVALIDARG);
+        return 2;
+      }
+      RecordCounters = true;
+      IndexedRecordCounters = RecordWorkload != RecordCounterWorkload::Single;
+      RecordStride = !std::wcscmp(Argv[5], L"32") ? 32u : 16u;
+      if (!std::wcscmp(Argv[4], L"direct"))
+        RecordQueueType = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    }
+  }
   bool OrderedRecordCounters =
       RecordCounters && std::wcsstr(Argv[1], L"ordered") != nullptr;
   bool ReferenceRecordCounters =
@@ -12969,6 +12944,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]uav-alias-history FILE "
         "{direct,compute} {direct,compute} {resource,global} {named,global} "
         "[legacy]|"
+        "--[reference-][ordered-]dxil-record-counters APPEND CONSUME "
+        "{direct,compute} {16,32} {single,indexed,null,bounds}|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-{buffer,texture}|"
         "--reject-msaa-texture|"
@@ -13105,6 +13082,8 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   std::vector<unsigned char> DXILBytes;
   D3D12_SHADER_BYTECODE DXIL{};
+  std::vector<unsigned char> RecordConsumeBytes;
+  D3D12_SHADER_BYTECODE RecordDXIL[2]{};
 #ifdef FEME_WARP_COEXIST
   if (Coexist) {
     if (FAILED(Coexistence.initialize(Argv[2], Argv[3])))
@@ -13114,28 +13093,15 @@ int wmain(int Argc, wchar_t **Argv) {
   }
 #endif
   if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants ||
-      RootPromises || BufferAtomics || UAVAliasHistory) {
-    FILE *Input = nullptr;
-    if (_wfopen_s(&Input, Argv[2], L"rb") || !Input) {
-      report("Open original DXC shader", E_FAIL);
+      RootPromises || BufferAtomics || UAVAliasHistory || DXILRecordCounters) {
+    if (FAILED(readOriginalShader(Argv[2], DXILBytes, DXIL)))
       return 1;
+    if (DXILRecordCounters) {
+      RecordDXIL[0] = DXIL;
+      if (FAILED(
+              readOriginalShader(Argv[3], RecordConsumeBytes, RecordDXIL[1])))
+        return 1;
     }
-    bool Valid = std::fseek(Input, 0, SEEK_END) == 0;
-    long Size = Valid ? std::ftell(Input) : -1;
-    Valid = Valid && Size > 0 && Size <= 32 * 1024 * 1024;
-    if (Valid)
-      Valid = std::fseek(Input, 0, SEEK_SET) == 0;
-    if (Valid) {
-      DXILBytes.resize(static_cast<SIZE_T>(Size));
-      Valid = std::fread(DXILBytes.data(), 1, DXILBytes.size(), Input) ==
-              DXILBytes.size();
-    }
-    Valid &= std::fclose(Input) == 0;
-    if (!Valid) {
-      report("Read original DXC shader", E_FAIL);
-      return 1;
-    }
-    DXIL = {DXILBytes.data(), DXILBytes.size()};
   }
   wchar_t Path[32768];
   DWORD Length = Reference ? GetSystemDirectoryW(Path, ARRAYSIZE(Path))
@@ -13317,7 +13283,9 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseRecordCounters(Device.Get(), OrderedRecordCounters,
                                     Reference, RecordStride, RecordWorkload,
                                     IndexedRecordCounters && Reference &&
-                                        !NonUniformReferenceRecordCounters);
+                                        !NonUniformReferenceRecordCounters,
+                                    DXILRecordCounters ? RecordDXIL : nullptr,
+                                    RecordQueueType);
   if (SUCCEEDED(Result) && UAVAliasHistory)
     Result = exerciseUAVAliasHistory(
         Device.Get(), DXIL, Argc == 8, UAVProducerType, UAVConsumerType,

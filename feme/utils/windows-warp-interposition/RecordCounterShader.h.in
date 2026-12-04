@@ -1,0 +1,12 @@
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+#ifndef FEME_UTILS_WINDOWS_WARP_INTERPOSITION_RECORDCOUNTERSHADER_H
+#define FEME_UTILS_WINDOWS_WARP_INTERPOSITION_RECORDCOUNTERSHADER_H
+
+static constexpr char RecordCounterSource[] = R"hlsl(
+@FEME_RECORD_COUNTER_SOURCE@
+)hlsl";
+
+#endif

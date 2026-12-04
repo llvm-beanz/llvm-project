@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v198 inventory
+The generated v199 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v198 main regression passes 4,474 `check-feme` tests, and the complete
@@ -1034,6 +1034,16 @@ All 128 controls pass together; full regressions pass 4,474 main and 7,123
 public cases, including all 7,102 required gates. This closes that bounded
 buffer-history slice, not image aliasing, general shader publication or
 complete W2(d).
+
+Profile v199 adds 64 original-DXIL mixed-record append/consume controls on
+direct and compute queues. Owned and stock routes cover 16/32-byte records,
+single/indexed/null/explicit counter-index bounds workloads, normal replay
+and held lifetimes. One canonical HLSL source also supplies the existing
+SM5.1 controls. The original independent field/padding/tag, counter snapshot,
+ticket, complete guard and unchanged-upload oracles are retained. All 98
+new/existing record controls pass together. Stock indexed controls retain
+explicit branch selection and their known 2048-byte limitation; neither
+stock non-uniform parity nor complete counter/W2 acceptance is claimed.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each

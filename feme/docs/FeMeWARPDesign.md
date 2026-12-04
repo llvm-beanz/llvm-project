@@ -2853,6 +2853,17 @@ evidence, not image aliasing, general shader publication or complete W2 state
 acceptance. No production runtime, compiler, bridge or KMD changes accompany
 this fixture.
 
+Profile v199 adds 64 original-DXIL mixed-record counter controls for direct
+and compute queues. Single/indexed/null/explicit counter-index bounds cases
+use 16/32-byte records with owned/reference replay and held lifetimes. Both
+original DXIL and the existing legacy path use one canonical embedded HLSL
+source and the existing independent exact-field, padding, unique-tag, parity,
+counter snapshot/ticket, full-guard and unchanged-upload oracles. All 98
+new/existing record controls pass together. Stock indexed selection remains
+explicitly branched; known stock non-uniform and maximum-stride failures are
+not relabeled as parity. This closes the missing original-DXIL/public-direct
+evidence for these bounded workloads, not complete counter or W2 acceptance.
+
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
 and before actual buffer/image/counter accesses inside a group. A failed poll

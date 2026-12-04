@@ -454,8 +454,16 @@ set_target_properties(warp-prototype-shim PROPERTIES
   OUTPUT_NAME d3d10warp
   RUNTIME_OUTPUT_DIRECTORY "${WARP_PROTOTYPE_OUTPUT_DIR}"
   ARCHIVE_OUTPUT_DIRECTORY "${WARP_PROTOTYPE_OUTPUT_DIR}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/RecordCounters.hlsl")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/RecordCounters.hlsl"
+  FEME_RECORD_COUNTER_SOURCE)
+configure_file(RecordCounterShader.h.in
+  "${CMAKE_CURRENT_BINARY_DIR}/RecordCounterShader.h" @ONLY)
 add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp)
+target_include_directories(warp-prototype-harness PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(warp-prototype-harness PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${WARP_PROTOTYPE_OUTPUT_DIR}")
 target_link_libraries(warp-prototype-harness PRIVATE d3d12 dxgi d3dcompiler)
@@ -500,14 +508,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/feme_warp_compiler.dll")
   add_executable(warp-compiler-harness
     ../windows-adapter-probe/WarpPrototypeProbe.cpp)
+  target_include_directories(warp-compiler-harness PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}")
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 198)
+  set(FEME_WARP_PROFILE_VERSION 199)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
   set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
+  set(FEME_WARP_DXIL_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
   set(FEME_WARP_SHARED_PLANAR_GATES "")
@@ -1157,6 +1168,69 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
     find_program(FEME_SPLIT_FILE_EXECUTABLE NAMES split-file
       HINTS "${FEME_COMPILER_DIRECTORY}" REQUIRED)
+    set(record_source "${CMAKE_CURRENT_SOURCE_DIR}/RecordCounters.hlsl")
+    set(record_fixtures)
+    foreach(kind IN ITEMS single indexed bounds)
+      set(indexed 1)
+      set(bounded 0)
+      set(record_workloads "${kind}")
+      if(kind STREQUAL "single")
+        set(indexed 0)
+      elseif(kind STREQUAL "indexed")
+        list(APPEND record_workloads null)
+      else()
+        set(bounded 1)
+      endif()
+      foreach(stride IN ITEMS 16 32)
+        math(EXPR words "${stride} / 4")
+        foreach(ownership IN ITEMS owned reference)
+          set(branch 0)
+          if(ownership STREQUAL "reference" AND indexed)
+            set(branch 1)
+          endif()
+          foreach(phase IN ITEMS append consume)
+            set(record_${phase}_fixture
+              "${WARP_COMPILER_OUTPUT_DIR}/record-counters-${ownership}-${kind}-${stride}-${phase}.dxil")
+            set(phase_define)
+            if(phase STREQUAL "consume")
+              set(phase_define -DCONSUME=1)
+            endif()
+            add_custom_command(OUTPUT "${record_${phase}_fixture}"
+              COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+                -DRECORD_WORDS=${words} -DINDEXED_RECORDS=${indexed}
+                -DBOUNDED_RECORDS=${bounded}
+                -DBRANCH_COUNTER_SELECTION=${branch} ${phase_define}
+                -Fo "${record_${phase}_fixture}" "${record_source}"
+              DEPENDS "${record_source}"
+              VERBATIM)
+            list(APPEND record_fixtures "${record_${phase}_fixture}")
+          endforeach()
+          foreach(ordering IN ITEMS normal ordered)
+            set(record_flag "--")
+            if(ownership STREQUAL "reference")
+              string(APPEND record_flag "reference-")
+            endif()
+            if(ordering STREQUAL "ordered")
+              string(APPEND record_flag "ordered-")
+            endif()
+            string(APPEND record_flag "dxil-record-counters")
+            foreach(queue IN ITEMS direct compute)
+              foreach(workload IN LISTS record_workloads)
+                set(gate "os-routed-warp-compiler-${ownership}-${queue}-${ordering}-${stride}-${workload}-dxil-record-counters")
+                feme_add_probe_test(NAME "${gate}"
+                  COMMAND warp-compiler-harness "${record_flag}"
+                    "${record_append_fixture}" "${record_consume_fixture}"
+                    "${queue}" "${stride}" "${workload}")
+                string(APPEND FEME_WARP_DXIL_RECORD_COUNTER_GATES "    \"${gate}\",\n")
+              endforeach()
+            endforeach()
+          endforeach()
+        endforeach()
+      endforeach()
+    endforeach()
+    add_custom_target(warp-dxil-record-counter-fixtures
+      DEPENDS ${record_fixtures})
+    add_dependencies(warp-compiler-harness warp-dxil-record-counter-fixtures)
     set(uav_history_source "${CMAKE_CURRENT_SOURCE_DIR}/UAVAliasHistory.hlsl")
     set(uav_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/uav-alias-history.dxil")
     add_custom_command(OUTPUT "${uav_history_fixture}"
