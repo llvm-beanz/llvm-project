@@ -2839,6 +2839,15 @@ the real underlying error via `FEME_VULKAN_LOG_CREATION_ERRORS=1`.
 
 ### Draw commands and vertex data
 
+`fullDrawIndexUint32` is supported, with `maxDrawIndexedIndexValue` set to
+`UINT32_MAX`. The shared direct/indexed-indirect executor retains all index
+bits, adds the signed base-vertex offset, and allocates vertex-stage storage
+by invocation count rather than the largest index. `UINT32_MAX` is ordinary
+index data when primitive restart is disabled. Native rendering and guarded
+storage-buffer readback cover the upper 24-bit boundary, the signed 32-bit
+boundary, the maximum index, and positive/negative base-vertex offsets
+without requiring a giant vertex buffer.
+
 The command set from "Command Buffers" grows by:
 
 - Bind graphics pipeline, vertex buffers, and index buffer.

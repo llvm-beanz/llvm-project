@@ -181,6 +181,44 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 }
 )mlir";
 
+// Low bits select distinct triangle corners and readback slots; the stored
+// value retains all 32 bits, so truncating an index cannot silently pass.
+constexpr llvm::StringLiteral FullRangeVertexIndexSource = R"mlir(
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.GlobalVariable @vid built_in("VertexIndex") : !spirv.ptr<i32, Input>
+  spirv.GlobalVariable @pos built_in("Position") : !spirv.ptr<vector<4xf32>, Output>
+  spirv.GlobalVariable @buf bind(0, 0) : !spirv.ptr<!spirv.struct<(!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>
+  spirv.func @main() -> () "None" {
+    %vidp = spirv.mlir.addressof @vid : !spirv.ptr<i32, Input>
+    %raw = spirv.Load "Input" %vidp : i32
+    %c0 = spirv.Constant 0 : i32
+    %c1 = spirv.Constant 1 : i32
+    %c3 = spirv.Constant 3 : i32
+    %low = spirv.BitwiseAnd %raw, %c3 : i32
+    %v = spirv.ISub %c3, %low : i32
+    %is0 = spirv.IEqual %v, %c0 : i32
+    %is1 = spirv.IEqual %v, %c1 : i32
+    %neg1 = spirv.Constant -1.0 : f32
+    %three = spirv.Constant 3.0 : f32
+    %xb = spirv.Select %is1, %three, %neg1 : i1, f32
+    %x = spirv.Select %is0, %neg1, %xb : i1, f32
+    %yb = spirv.Select %is1, %neg1, %three : i1, f32
+    %y = spirv.Select %is0, %neg1, %yb : i1, f32
+    %z = spirv.Constant 0.0 : f32
+    %w = spirv.Constant 1.0 : f32
+    %p = spirv.CompositeConstruct %x, %y, %z, %w : (f32, f32, f32, f32) -> vector<4xf32>
+    %posp = spirv.mlir.addressof @pos : !spirv.ptr<vector<4xf32>, Output>
+    spirv.Store "Output" %posp, %p : vector<4xf32>
+    %bufp = spirv.mlir.addressof @buf : !spirv.ptr<!spirv.struct<(!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>
+    %slot = spirv.IAdd %v, %c1 : i32
+    %ac = spirv.AccessChain %bufp[%c0, %slot] : !spirv.ptr<!spirv.struct<(!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>, i32, i32 -> !spirv.ptr<i32, StorageBuffer>
+    spirv.Store "StorageBuffer" %ac, %raw : i32
+    spirv.Return
+  }
+  spirv.EntryPoint "Vertex" @main, @vid, @pos, @buf
+}
+)mlir";
+
 /// (roadmap K6c) A vertex stage reading `gl_DrawID` (SPIR-V's `DrawIndex`
 /// built-in) and storing `(gl_DrawID + 1) * 11` into `buf[gl_DrawID]`,
 /// modeled directly on `VertexStorageBufferSource`'s own
@@ -987,6 +1025,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 class DrawTest : public ::testing::Test {
 protected:
   static constexpr uint32_t Extent = 4;
+  VkPhysicalDeviceFeatures RequestedFeatures{};
 
   void SetUp() override {
     VkInstanceCreateInfo InstInfo{};
@@ -1006,6 +1045,7 @@ protected:
     VkDeviceCreateInfo DevInfo{};
     DevInfo.queueCreateInfoCount = 1;
     DevInfo.pQueueCreateInfos = &QueueInfo;
+    DevInfo.pEnabledFeatures = &RequestedFeatures;
     ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
     vkGetDeviceQueue(Device, 0, 0, &Queue);
 
@@ -2235,6 +2275,143 @@ TEST_F(DrawTest, RendersIndexedDraw) {
   vkDestroyPipeline(Device, Pipe, nullptr);
   vkDestroyShaderModule(Device, Fragment, nullptr);
   vkDestroyShaderModule(Device, Vertex, nullptr);
+}
+
+class FullRangeIndexDrawTest : public DrawTest {
+protected:
+  void SetUp() override {
+    RequestedFeatures.fullDrawIndexUint32 = VK_TRUE;
+    RequestedFeatures.vertexPipelineStoresAndAtomics = VK_TRUE;
+    DrawTest::SetUp();
+  }
+};
+
+TEST_F(FullRangeIndexDrawTest, PreservesIndexBitsInDirectAndIndirectDraws) {
+  VkDescriptorSetLayoutBinding Binding{};
+  Binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Binding.descriptorCount = 1;
+  Binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+  VkDescriptorSetLayoutCreateInfo SetLayoutInfo{};
+  SetLayoutInfo.bindingCount = 1;
+  SetLayoutInfo.pBindings = &Binding;
+  VkDescriptorSetLayout SetLayout = VK_NULL_HANDLE;
+  ASSERT_EQ(
+      vkCreateDescriptorSetLayout(Device, &SetLayoutInfo, nullptr, &SetLayout),
+      VK_SUCCESS);
+  VkPipelineLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.setLayoutCount = 1;
+  LayoutInfo.pSetLayouts = &SetLayout;
+  VkPipelineLayout StorageLayout = VK_NULL_HANDLE;
+  ASSERT_EQ(
+      vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &StorageLayout),
+      VK_SUCCESS);
+
+  VkDeviceMemory OutputMemory = VK_NULL_HANDLE;
+  VkBuffer Output = createBuffer(5 * sizeof(uint32_t), OutputMemory,
+                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  void *Mapped = nullptr;
+  ASSERT_EQ(vkMapMemory(Device, OutputMemory, 0, VK_WHOLE_SIZE, 0, &Mapped),
+            VK_SUCCESS);
+  VkDescriptorPoolSize PoolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+  VkDescriptorPoolCreateInfo PoolInfo{};
+  PoolInfo.maxSets = 1;
+  PoolInfo.poolSizeCount = 1;
+  PoolInfo.pPoolSizes = &PoolSize;
+  VkDescriptorPool DescPool = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateDescriptorPool(Device, &PoolInfo, nullptr, &DescPool),
+            VK_SUCCESS);
+  VkDescriptorSetAllocateInfo SetAlloc{};
+  SetAlloc.descriptorPool = DescPool;
+  SetAlloc.descriptorSetCount = 1;
+  SetAlloc.pSetLayouts = &SetLayout;
+  VkDescriptorSet Set = VK_NULL_HANDLE;
+  ASSERT_EQ(vkAllocateDescriptorSets(Device, &SetAlloc, &Set), VK_SUCCESS);
+  VkDescriptorBufferInfo BufferInfo{Output, 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet Write{};
+  Write.dstSet = Set;
+  Write.descriptorCount = 1;
+  Write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  Write.pBufferInfo = &BufferInfo;
+  vkUpdateDescriptorSets(Device, 1, &Write, 0, nullptr);
+
+  VkShaderModule Vertex = createModule(FullRangeVertexIndexSource);
+  VkShaderModule Fragment = createModule(RedFragmentSource);
+  VkPipeline Pipe = createPipeline(Vertex, Fragment, nullptr, StorageLayout);
+  ASSERT_NE(Pipe, VK_NULL_HANDLE);
+  VkDeviceMemory IndexMemory = VK_NULL_HANDLE;
+  VkBuffer Indices = createBuffer(3 * sizeof(uint32_t), IndexMemory,
+                                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+  VkDeviceMemory IndirectMemory = VK_NULL_HANDLE;
+  VkBuffer Indirect =
+      createBuffer(sizeof(VkDrawIndexedIndirectCommand), IndirectMemory,
+                   VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+
+  struct TestCase {
+    uint32_t First;
+    int32_t BaseVertex;
+  };
+  const TestCase Cases[] = {
+      {0x01000003u, 0},  {0x80000003u, 0}, {0xFFFFFFFFu, 0},  {0x7FFFFFFBu, 8},
+      {0xFFFFFFFFu, -4}, {0xFFFFFFF7u, 8}, {0x80000007u, -4}, {7, -4},
+  };
+  for (bool IsIndirect : {false, true}) {
+    for (const TestCase &Case : Cases) {
+      SCOPED_TRACE(::testing::Message() << "first index=" << Case.First
+                                        << ", base vertex=" << Case.BaseVertex
+                                        << ", indirect=" << IsIndirect);
+      uint32_t RawIndices[] = {Case.First, Case.First - 1, Case.First - 2};
+      std::memcpy(fromHandle<Buffer>(Indices)->data(), RawIndices,
+                  sizeof(RawIndices));
+      VkDrawIndexedIndirectCommand Draw{3, 1, 0, Case.BaseVertex, 0};
+      std::memcpy(fromHandle<Buffer>(Indirect)->data(), &Draw, sizeof(Draw));
+      std::memset(Mapped, 0xEE, 5 * sizeof(uint32_t));
+
+      beginRenderPass(VkClearColorValue{{0.0f, 0.0f, 0.0f, 1.0f}});
+      vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, Pipe);
+      vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              StorageLayout, 0, 1, &Set, 0, nullptr);
+      vkCmdBindIndexBuffer(Cmd, Indices, 0, VK_INDEX_TYPE_UINT32);
+      if (IsIndirect)
+        vkCmdDrawIndexedIndirect(Cmd, Indirect, 0, 1, sizeof(Draw));
+      else
+        vkCmdDrawIndexed(Cmd, 3, 1, 0, Case.BaseVertex, 0);
+      vkCmdEndRenderPass(Cmd);
+      ASSERT_EQ(vkEndCommandBuffer(Cmd), VK_SUCCESS);
+      ASSERT_EQ(submit(), VK_SUCCESS);
+
+      const auto *Values = static_cast<const uint32_t *>(Mapped);
+      EXPECT_EQ(Values[0], 0xEEEEEEEEu);
+      for (uint32_t I = 0; I != 3; ++I)
+        EXPECT_EQ(Values[I + 1],
+                  static_cast<uint32_t>(static_cast<int64_t>(RawIndices[I]) +
+                                        Case.BaseVertex));
+      EXPECT_EQ(Values[4], 0xEEEEEEEEu);
+      for (uint32_t Y = 0; Y != Extent; ++Y)
+        for (uint32_t X = 0; X != Extent; ++X)
+          EXPECT_EQ(texel(X, Y), (std::array<uint8_t, 4>{255, 0, 0, 255}));
+
+      vkFreeCommandBuffers(Device, Pool, 1, &Cmd);
+      VkCommandBufferAllocateInfo AllocInfo{};
+      AllocInfo.commandPool = Pool;
+      AllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+      AllocInfo.commandBufferCount = 1;
+      ASSERT_EQ(vkAllocateCommandBuffers(Device, &AllocInfo, &Cmd), VK_SUCCESS);
+    }
+  }
+
+  vkUnmapMemory(Device, OutputMemory);
+  vkDestroyBuffer(Device, Indirect, nullptr);
+  vkFreeMemory(Device, IndirectMemory, nullptr);
+  vkDestroyBuffer(Device, Indices, nullptr);
+  vkFreeMemory(Device, IndexMemory, nullptr);
+  vkDestroyPipeline(Device, Pipe, nullptr);
+  vkDestroyShaderModule(Device, Fragment, nullptr);
+  vkDestroyShaderModule(Device, Vertex, nullptr);
+  vkDestroyDescriptorPool(Device, DescPool, nullptr);
+  vkDestroyPipelineLayout(Device, StorageLayout, nullptr);
+  vkDestroyDescriptorSetLayout(Device, SetLayout, nullptr);
+  vkDestroyBuffer(Device, Output, nullptr);
+  vkFreeMemory(Device, OutputMemory, nullptr);
 }
 
 /// Roadmap F7 (`VK_KHR_index_type_uint8`): the same indexed draw as above,

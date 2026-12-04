@@ -397,7 +397,7 @@ PhysicalDeviceInfo feme::vulkan::computePhysicalDeviceInfo() {
   // this group's 16 remaining NPOT failures now passes.
   Limits.subTexelPrecisionBits = 8;
   Limits.mipmapPrecisionBits = 8;
-  Limits.maxDrawIndexedIndexValue = (1u << 24) - 1;
+  Limits.maxDrawIndexedIndexValue = std::numeric_limits<uint32_t>::max();
   // Roadmap H7a: `multiDrawIndirect` is now advertised `VK_TRUE` (below) --
   // `CommandBuffer.cpp`'s `readIndirectDraws`/`readIndirectMeshDraws`
   // already loop over an arbitrary `DrawCount` read from the indirect
@@ -587,6 +587,11 @@ PhysicalDeviceInfo feme::vulkan::computePhysicalDeviceInfo() {
   // `lineWidthRange`/`pointSizeRange` above raised to match.
   Info.Features = VkPhysicalDeviceFeatures{};
   Info.Features.robustBufferAccess = VK_TRUE;
+  // The executor preserves uint32 index bits and applies signed base-vertex
+  // offsets without sizing vertex storage by the largest index. Full-range
+  // direct/indirect draws, including UINT32_MAX as data, have native readback
+  // coverage in FullRangeIndexDrawTest.
+  Info.Features.fullDrawIndexUint32 = VK_TRUE;
   Info.Features.dualSrcBlend = VK_TRUE;
   Info.Features.wideLines = VK_TRUE;
   Info.Features.largePoints = VK_TRUE;

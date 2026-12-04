@@ -719,7 +719,7 @@ TEST_F(EntryPointsTest, GetDeviceGroupPeerMemoryFeaturesReportsNone) {
 /// extension feature structure) silently succeeded instead of failing
 /// with `VK_ERROR_FEATURE_NOT_PRESENT` per spec -- found by a VK-GL-CTS
 /// `dEQP-VK.api.device_init.create_device_unsupported_features.*` spot
-/// check. `fullDrawIndexUint32` is never set `VK_TRUE`
+/// check. `shaderInt16` is never set `VK_TRUE`
 /// (`PhysicalDeviceInfo.cpp`), making it a stable "known unsupported"
 /// probe bit for the plain `VkPhysicalDeviceFeatures` structure.
 TEST_F(EntryPointsTest, CreateDeviceRejectsUnsupportedLegacyPEnabledFeatures) {
@@ -729,7 +729,7 @@ TEST_F(EntryPointsTest, CreateDeviceRejectsUnsupportedLegacyPEnabledFeatures) {
   QueueInfo.queueCount = 1;
   QueueInfo.pQueuePriorities = &Priority;
   VkPhysicalDeviceFeatures Requested{};
-  Requested.fullDrawIndexUint32 = VK_TRUE;
+  Requested.shaderInt16 = VK_TRUE;
   VkDeviceCreateInfo DevInfo{};
   DevInfo.queueCreateInfoCount = 1;
   DevInfo.pQueueCreateInfos = &QueueInfo;
@@ -750,7 +750,7 @@ TEST_F(EntryPointsTest, CreateDeviceRejectsUnsupportedChainedFeatures2) {
   QueueInfo.pQueuePriorities = &Priority;
   VkPhysicalDeviceFeatures2 Requested{};
   Requested.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-  Requested.features.fullDrawIndexUint32 = VK_TRUE;
+  Requested.features.shaderInt16 = VK_TRUE;
   VkDeviceCreateInfo DevInfo{};
   DevInfo.queueCreateInfoCount = 1;
   DevInfo.pQueueCreateInfos = &QueueInfo;
@@ -758,6 +758,30 @@ TEST_F(EntryPointsTest, CreateDeviceRejectsUnsupportedChainedFeatures2) {
   VkDevice Device = VK_NULL_HANDLE;
   EXPECT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device),
             VK_ERROR_FEATURE_NOT_PRESENT);
+}
+
+TEST_F(EntryPointsTest, CreateDeviceAcceptsFullUint32Indices) {
+  float Priority = 1.0f;
+  VkDeviceQueueCreateInfo QueueInfo{};
+  QueueInfo.queueFamilyIndex = 0;
+  QueueInfo.queueCount = 1;
+  QueueInfo.pQueuePriorities = &Priority;
+  VkPhysicalDeviceFeatures2 Requested{};
+  Requested.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  Requested.features.fullDrawIndexUint32 = VK_TRUE;
+  for (bool Chained : {false, true}) {
+    SCOPED_TRACE(Chained);
+    VkDeviceCreateInfo DevInfo{};
+    DevInfo.queueCreateInfoCount = 1;
+    DevInfo.pQueueCreateInfos = &QueueInfo;
+    if (Chained)
+      DevInfo.pNext = &Requested;
+    else
+      DevInfo.pEnabledFeatures = &Requested.features;
+    VkDevice Device = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
+    vkDestroyDevice(Device, nullptr);
+  }
 }
 
 /// `storageBuffer16BitAccess` stays `VK_FALSE` in

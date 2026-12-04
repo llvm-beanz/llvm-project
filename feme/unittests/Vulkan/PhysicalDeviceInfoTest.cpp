@@ -195,6 +195,7 @@ TEST(PhysicalDeviceInfo,
   // impact" in VulkanCTSReport.md for the full reproduction).
   PhysicalDeviceInfo Info = computePhysicalDeviceInfo();
   EXPECT_EQ(Info.Features.robustBufferAccess, VK_TRUE);
+  EXPECT_EQ(Info.Features.fullDrawIndexUint32, VK_TRUE);
   EXPECT_EQ(Info.Features.dualSrcBlend, VK_TRUE);
   EXPECT_EQ(Info.Features.textureCompressionASTC_LDR, VK_TRUE);
   // (Roadmap H8o) `textureCompressionBC`: flips to `VK_TRUE` alongside
@@ -272,6 +273,7 @@ TEST(PhysicalDeviceInfo,
 
   VkPhysicalDeviceFeatures Cleared = Info.Features;
   Cleared.robustBufferAccess = VK_FALSE;
+  Cleared.fullDrawIndexUint32 = VK_FALSE;
   Cleared.dualSrcBlend = VK_FALSE;
   Cleared.textureCompressionASTC_LDR = VK_FALSE;
   Cleared.textureCompressionBC = VK_FALSE;
