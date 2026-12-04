@@ -2514,8 +2514,9 @@ static Value clampShiftAmountToOperandWidth(Location loc, Type dstType,
 
 /// Converts SPIR-V shift ops to LLVM shift ops. Since LLVM dialect
 /// puts a restriction on `Shift` and `Base` to have the same bit width,
-/// `Shift` is zero or sign extended to match this specification. Cases when
-/// `Shift` bit width > `Base` bit width are considered to be illegal.
+/// `Shift` is extended or truncated to match this specification. Truncation
+/// preserves every in-range amount; larger amounts already have undefined
+/// results in SPIR-V and are clamped below to avoid LLVM poison.
 ///
 /// Per the SPIR-V spec (`OpShiftRightLogical`/`OpShiftLeftLogical`/
 /// `OpShiftRightArithmetic`): "Shift is consumed as an unsigned integer. ...
@@ -2578,7 +2579,8 @@ public:
       } else if (op2TypeWidth == dstTypeWidth) {
         shiftAmount = adaptor.getOperand2();
       } else {
-        return failure();
+        shiftAmount = LLVM::TruncOp::create(rewriter, loc, dstType,
+                                            adaptor.getOperand2());
       }
     }
 
