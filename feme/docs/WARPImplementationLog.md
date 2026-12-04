@@ -730,6 +730,28 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v200 full regression and inventory validation
+
+The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`
+target passes 4,474 cases (15 skipped, 10 unsupported) in 600.79 seconds
+(`build-rel\w2-v200-check-feme.log`). After refreshing the standalone compiler
+package, the complete public compiler sweep passes 7,251/7,251 cases in
+1,249.92 seconds (`build-rel\w2-v200-public-compiler.log`). Both original full
+runs pass sequentially with two workers and a 900-second per-test timeout;
+each launcher verifies FeMe CPU Vulkan Device.
+
+All 7,230 unique schema200 required gates are registered and have exact
+full-run PASS names among 7,285 registrations. Comparing complete v199/v200
+PASS sets finds exactly 64 new image UAV histories and no lost controls.
+All eight accepted sampler diagnostics pass; shared-layout diagnostics
+remain empty. Main/package compiler DLL hashes agree
+(`build-rel\w2-v200-inventory.log`). These results validate implementation
+commit 932b002b7237. Historical worker/reference intermittency and the
+unrelated prototype-shim warning remain unresolved, not fixed by these runs.
+The inventory still excludes the eight measured cross-UMD sharing failures;
+broader admitted-operation matrices and authorized isolated-host residency/
+priority evidence remain prerequisites to complete W2 acceptance.
+
 #### Profile v200 cross-queue image UAV histories
 
 Extended the existing four-phase UAV/alias fixture with a texture mode, not

@@ -2873,14 +2873,17 @@ direct/compute producer-consumer queue pair uses resource/global UAV barriers
 and an explicit GPU signal/wait, with texture UAV-to-COMMON and COMMON-to-UAV
 transitions rather than assuming buffer-style decay. The independent scalar
 recurrence checks all four output phases and ten selected texels across two
-partial workgroups, every other subresource/texel, transfer padding, output
-guards and unchanged uploads. Three-submit replay uses fresh tagged seeds.
+workgroups with a partial tail, every other subresource/texel, transfer padding,
+output guards and unchanged uploads. Three-submit replay uses fresh tagged seeds.
 Held controls release both lists/allocators before unblocking the producer,
 also releasing owned root/pipeline definitions. All 192 new image and
 existing buffer UAV/alias controls pass together. The image controls use one
 resource, not two aliases; image aliasing and complete W2 state acceptance
 remain open. Production runtime/compiler, bridge22/artifact20 and KMD behavior
 are unchanged.
+
+Full regressions pass 4,474 main and 7,251 public compiler cases, including
+all 7,230 required gates and every previously passing v199 control.
 
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there

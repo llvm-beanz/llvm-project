@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v200 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v199 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 7,187/7,187 cases. All 7,166 unique required inventory gates
+The v200 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 7,251/7,251 cases. All 7,230 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
 host. The initial v195 main run ended with an unexplained lit worker crash;
@@ -1059,6 +1059,8 @@ Fresh tagged replay and held list/allocator teardown pass, with owned
 root/pipeline definitions also released while pending. All 192 new image
 and existing buffer UAV/alias controls pass together. Image aliasing,
 other image dimensions/formats and complete W2(d) acceptance remain open.
+Full regressions pass 4,474 main and 7,251 public compiler cases, including
+all 7,230 required inventory gates; no v199 controls are lost.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each
