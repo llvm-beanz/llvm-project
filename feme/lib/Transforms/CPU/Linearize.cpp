@@ -10785,14 +10785,6 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     }
     applyStageMasks(*Latch, *MasksAtLatch);
 
-    freezeLoopCarriedValues(
-        Header, Latch, MasksAtLatch->Live,
-        {cast<PHINode>(Masks.Live), cast<PHINode>(Masks.SideEffect)},
-        [&](const BasicBlock *BB) { return CI.contains(C, BB); },
-        SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
-                                  RelayCapturedHeaderPhis.end()),
-        ExitBlock);
-    addLatchIncoming(Masks, *MasksAtLatch);
     if (FoldHeaderExitIntoMask) {
       // Roadmap ENV6(c)(2)(r): `Header`'s own real exit edge is gone now
       // (folded above) -- `Latch` must become the loop's real,
@@ -10883,6 +10875,16 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       applyStageMasks(*ExitBlock, Masks);
       rethreadNestedEntryMasks(ExitBlock, Masks);
     }
+    // Exit-value PHIs must see the final predecessor list, including the
+    // new latch edge when the header exit was folded into the active mask.
+    freezeLoopCarriedValues(
+        Header, Latch, MasksAtLatch->Live,
+        {cast<PHINode>(Masks.Live), cast<PHINode>(Masks.SideEffect)},
+        [&](const BasicBlock *BB) { return CI.contains(C, BB); },
+        SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
+                                  RelayCapturedHeaderPhis.end()),
+        ExitBlock);
+    addLatchIncoming(Masks, *MasksAtLatch);
     // Roadmap L282: see the identical comment at the other two success
     // paths' own `return true`.
     HeaderActiveMasks[Header] = Masks;

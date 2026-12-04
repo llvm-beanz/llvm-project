@@ -2141,6 +2141,12 @@ shadows of constant exit tags can make an enclosing dispatch spuriously
 divergent. Equal raw header/check captures still need the natural header
 value on lanes that never take the check exit.
 
+For folded header exits, install the new latch-to-exit edge before building
+exit-value PHIs, so those captures include every final predecessor. Freeze
+captured values before completing and simplifying the active-mask PHIs.
+Otherwise an inner loop's final counter can disappear when its old header
+exit relay becomes unreachable, corrupting an enclosing loop's induction.
+
 The cycle traversal retains its original cycle information and uniformity
 snapshot. After new captures and the current cycle's mask backedges are
 complete, a separate dominator tree and freshly computed cycle information
