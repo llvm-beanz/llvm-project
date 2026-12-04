@@ -148926,3 +148926,89 @@ Preserve all preceding 9,519,806 note bytes exactly, SHA256
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Verify robust image capability from run-evlf9zif
+
+Continued the repeated CTS repair request without rerunning the expensive
+finite compute stress cases or changing their documented wait policy.
+The prior 17 compiler repairs and four configuration-dependent finite
+passes remain separate from this follow-up's newly enabled skipped cases.
+
+The mandatory-feature diagnostic still listed robustImageAccess even
+though CPU image helpers already check view-relative mip, coordinate,
+layer and sample bounds, and Vulkan pipeline properties already advertise
+default ROBUST_IMAGE_ACCESS. Dedicated image-robustness and aggregate
+Vulkan 1.3 feature queries both incorrectly returned false.
+
+Updated the two existing property/query regressions first. Both fail
+against the old query implementation, as recorded in image-feature-baseline.log.
+Changed both query assignments to true, retaining every unrelated feature
+bit. Updated directly relevant comments and the Vulkan design contract.
+No image-runtime implementation, execution budget, comparison, shader
+bound or advertised robustness2/ray-tracing/image-int64 capability changed.
+
+Before retaining the advertisement, verified:
+
+- All 50 PhysicalDeviceProperties2Test cases pass.
+- All 266 ImageSamplingTest native image-runtime cases pass, including
+  existing invalid coordinate/mip/layer/sample and storage-guard tests.
+- All 11880 reported image_robustness cases complete: 6480 Pass and
+  5400 NotSupported. Remaining skips require ray-tracing pipelines (3240)
+  or 64-bit image atomics (2160), not robustImageAccess.
+- The previous 275-case atomic/GraphicsFuzz/capability selection remains
+  273 Pass and the same two known capability/conformance Fail results.
+- All 268 dependent pipeline robustness, OOB and feature-query cases
+  complete: 142 Pass / 126 NotSupported. All 46 originally passing cases
+  remain passing; 96 formerly skipped cases now pass.
+
+Final unique selection: 12423 completed, 6895 Pass / 5526 NotSupported /
+two existing Fail, zero Unrun and no flaky sections. Thus 6576 originally
+NotSupported cases newly pass, but no additional original failing
+aggregate is claimed repaired. The original problem-case count remains
+21/24 with passing evidence, including the four long-budget finite passes.
+
+The initial 462-case exploratory matrix had one fence timeout, for
+rgba32i sampled-image 3D vertex robustness. It passed the runner's solo
+rerun; this probe is retained as flaky evidence rather than clean acceptance.
+The completed full-family and dependent selections have no flaky sections.
+Additionally ran that exact case 20 consecutive times, each with a fresh
+FeMe device check, unchanged 30000ms fence cap and 60-second process bound:
+20/20 completed Pass, 0.187-0.315 seconds each. No timeout cause beyond the
+observed VK_TIMEOUT is claimed.
+
+Every selection confirmed FeMe first. Audited all 875 nonempty QPAs across
+the initial matrix, final selections and repeats: vendor 0x10000 and
+FeMe CPU Vulkan Device throughout. Original reports and CTS comparisons
+were not modified. The supplied report still distinguishes its original
+Fail/TimedOut outcomes from these fresh results.
+
+The fresh mandatory-feature diagnostic now has 13 unique missing
+capabilities, down from 14; robustImageAccess is absent. The aggregate
+still fails. Conformance reporting and intentional infinite-shader
+cancellation/cleanup also remain unresolved. Do not inflate this work
+into full conformance or advertise the remaining capabilities unproved.
+
+Full retry-free cached assertions-enabled, PCH-disabled check-feme:
+4544 Pass / 29 Unsupported, 325.18 seconds. Inspected JSON and asserted
+only PASS/UNSUPPORTED, with no failures or flaky passes. Diff-scoped
+repository clang-format and git diff --check pass.
+
+Implementation/design commit: cebfd1fb902f.
+CTS report/roadmap commit: 4176cc207704.
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1357/
+includes query baseline/fixed logs, native image proof, complete/dependent
+CTS selections and QPAs, isolated-repeat evidence, exact retained-control
+and missing-feature accounting in verified-image-comparison.json, and
+check-feme-final.json.
+
+Next work is implementation/proof of the remaining 13 mandatory
+capabilities and separately tested Vulkan cooperative cancellation,
+device-loss propagation and safe queue teardown. Keep conformance
+reporting truthful and the existing explicit finite-workload budgets.
+
+Preserve all preceding 9,524,241 note bytes exactly, SHA256
+c0d42a301b44363941aa64874605c834272d54e37f1859b6d7e3fdc42d3a6935.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
