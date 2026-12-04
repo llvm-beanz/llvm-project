@@ -143979,3 +143979,64 @@ smoke and matching main/package compiler DLL hashes. Preserve final evidence
 in build-rel\w2-v200-final-native.log,
 build-rel\w2-v200-final-uav-histories.log and
 build-rel\w2-v200-final-provenance.log.
+
+# W2 foreign import payload failure localization
+
+Reviewed the current W2 closure conditions instead of adding another
+passing matrix. Query/descriptor/signature access and destruction paths
+already consult owner/live registries in the investigated callbacks; no
+speculative production-handle fix was introduced. The closure-critical
+foreign import probe still only reported an undifferentiated payload/guard
+failure, so added bounded first-byte diagnostics before readback unmapping.
+The full 16 KiB comparison, upload verification, replay and failure status
+remain unchanged. Diagnostics identify replay, transfer offset, expected/
+actual byte, public subresource/mip/layer/plane and transfer row/depth/byte,
+distinguishing payload, row padding and outside-footprint guards.
+
+The 18-process recheck confirms actual outbound payload corruption. Mips
+fail first at subresource1/mip1, arrays at subresource1/layer1 (both transfer
+offset2048, expected4a/actual00). The 1D array first fails at offset1024,
+subresource1/layer1, expected4a/actual00. Volume first fails at offset1792,
+subresource0/depth1, expected2e/actual00. All first failures are row0/byte0
+payload and all preceding transfer bytes match. These public transfer
+positions do not establish native foreign pitches or placements.
+
+All four inbound cases still return 0x887a0005. Both same-UMD routes pass
+all four shapes and both cross-UMD uint controls pass: eight genuine
+failure exits and ten positive controls, not eighteen acceptance passes.
+Preserved original and final bounded-scanner runs separately:
+build-rel\w2-foreign-import-diagnostics-20261204.log and
+build-rel\w2-foreign-import-diagnostics-20261204-final.log, with corresponding
+-audit.log files. The final audit checks all exit results and exact payload
+coordinates/values. No error-code experiment was repeated, OOM fabricated
+or layout inferred from the observed zeros.
+
+The strict compiler-route harness and shared prototype object compile with
+assertions, sccache and no PCH
+(build-rel\w2-foreign-import-diagnostics-build.log). The unrelated prototype
+shim is not rebuilt or claimed as passing. All 64 affected registered public
+shared-texture controls pass in 5.88s
+(build-rel\w2-foreign-import-diagnostics-positive.log). The actual check-feme
+target passes 4,474 (15 skipped/10 unsupported) in 596.18s after implementation
+commit506984d820dd, with two workers/900s timeout and FeMe Vulkan identity
+verification. Logs: build-rel\w2-foreign-import-diagnostics-check-feme.log and
+build-rel\w2-foreign-import-diagnostics-positive-audit.log. A complete public
+sweep was not repeated for this failure-printing-only change; the original
+profile200 evidence remains separately preserved.
+
+Schema200, bridge22/artifact20, public admission and all production
+compiler/runtime/KMD behavior remain unchanged. No gate was added, waived,
+reclassified as passing or struck through. W2 still needs verified foreign
+layout interoperability or clean public refusal, remaining admitted-operation
+matrices and authorized isolated-host residency/priority evidence. Only the
+accepted static-sampler option2 exception remains authorized. Use these exact
+payload coordinates to verify a genuine interoperability fix when a verified
+layout/refusal contract is available, not as evidence for guessing one.
+
+After committing full evidence and these separate notes, refresh main/native
+before the standalone package. Verify the native compiler fixture, all64
+affected public sharing controls, exact clean HEAD in the no-argument smoke,
+matching DLL hashes, and unchanged required inventory. Preserve final evidence
+in build-rel\w2-foreign-import-diagnostics-final-native.log,
+build-rel\w2-foreign-import-diagnostics-final-positive.log and
+build-rel\w2-foreign-import-diagnostics-final-provenance.log.
