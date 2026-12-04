@@ -148209,3 +148209,188 @@ Verify that prefix against git's preceding committed note blob before
 committing this append separately LAST. Unrelated untracked files and the
 adjacent CTS checkout's pre-existing subprocess-executor edit remain
 untouched. Nothing was pushed.
+
+# CTS finite compute fence timeout and bounded device-owned group scheduling
+
+The repeated request refers to the same original run-aoxjq2lj report:
+199 Fail, 16 InternalError and 17 Unrun among 3,261,994 cases. The preceding
+completed repair had 223/232 original problem cases passing, including all
+original GraphicsFuzz problems. This follow-up targets the finite
+experimental compute_2048x2048 fence-timeout failure. Do not equate this
+performance repair with watchdog/device-loss support or change the five
+original timeout exclusions.
+
+Implementation/native/design changes are commit 0e2f5abd9895. Verified
+report/roadmap updates are commit 76e8b3e3593d. This append is committed
+separately LAST. Artifacts are under:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1823/
+
+## Remaining-failure triage and fresh baseline
+
+Read the current remaining diagnostics rather than inventing a capability
+advertisement fix. device_mandatory_features still identifies genuinely
+missing features; conformance_version must remain truthful. The remaining
+tessellation shader has real communication between output-control-point
+and patch-output writes/reads across six barriers, not a pure loop or
+selection whose barriers can safely be collapsed. CanonicalizeStage still
+requires a genuine multiphase extension for that case.
+
+The experimental compute shader is finite, not an intentional infinite
+shader. It dispatches 1,024 one-invocation workgroups. Each workgroup
+executes two resource-bounded loops, performs a buffer read/increment/write,
+and retains its original memoryBarrierBuffer/barrier calls. At bounds
+2048/2048 this is 4,194,304 increments per group, or 4,294,967,296 total.
+CTS checks all 1,024 final buffer values against initial + bounds product.
+
+The fresh bounded, serial baseline confirms 1024x1024 Pass in 10.563020
+seconds and 2048x2048 Fail in 42.091098 seconds, then Fail again in
+42.036864 seconds. The failure is VK_TIMEOUT from the unchanged fence
+wait, not compilation or wrong arithmetic. Vulkan's runDispatch iterates
+every group on one thread even though JITEngine already has parallel
+group scheduling. This is a real throughput limitation with an existing
+shared implementation to reuse, not a reason to lengthen waits.
+
+## Shared scheduler and device lifetime
+
+Extract dispatchGroups from JITEngine, accepting a prepared dispatch,
+nonzero group-ID base, group count and borrowed ThreadPoolInterface.
+JITEngine keeps its existing validation/preparation and pool ownership,
+then calls that helper with a zero base. Vulkan uses the same helper for
+direct, base and indirect dispatches, preserving the prepared count and
+adding Base only to actual group IDs.
+
+Bound tasks by worker count instead of queueing one future per group.
+Split the flattened grid into balanced contiguous ranges; each task owns
+one reusable private groupshared allocation and reconstructs XYZ for its
+range. This avoids grid-sized task queues and allocations, and avoids
+sharing scratch between simultaneously executing groups. A null pool
+retains serial execution, a single group runs on the calling thread, and
+a zero-sized grid is a valid no-op. Check the 64-bit group-count product
+and return an explicit error on overflow.
+
+Every invocation error is consumed and the first diagnostic is retained
+under a mutex. Join all of the current dispatch's tasks before reporting
+that error or allowing descriptor/push-constant storage to expire.
+Separate ThreadPoolTaskGroups retain independent concurrent-dispatch
+joins rather than waiting on all work queued to the pool. Queue order,
+subsequent commands, query accumulation and fence signaling remain after
+the dispatch's join.
+
+A Vulkan device owns a DefaultThreadPool capped at four workers, which
+starts threads lazily when tasks arrive. Command pools and command
+buffers borrow that pool; secondary execution uses the primary device's
+pool alongside the existing inherited execution state. Queues are
+declared last and therefore drain before the worker pool and implicit
+compiled-artifact cache are destroyed. Do not put an unbounded pool on
+every cached pipeline, create fresh workers per dispatch, or introduce a
+process-global FeMe runtime pool.
+
+No fence timeout, safety-net setting, shader loop, barrier, memory scope,
+capability advertisement or CTS source changes. The scheduler completes
+the actual work; it neither substitutes a closed-form result nor pretends
+a timed-out dispatch completed.
+
+## Native regression and fail-before evidence
+
+Three new CommandBufferTest checks cover:
+
+- A native compute ABI probe requires simultaneous kernel entries, checks
+  private 32-KiB scratch, all 16 groups of a 4x2x2 grid exactly once,
+  XYZ base offsets 3/5/7, original group counts and a preceding zero grid.
+- Parallel invocation failures return the exact existing compute-stage
+  ABI diagnostic after joining.
+- A group-count product that cannot fit in 64 bits fails explicitly.
+
+The overlap probe uses a bounded condition-variable rendezvous, not a
+wall-clock speed threshold. Scratch writes/read-back are synchronized in
+the probe, so incorrect aliasing is detected without introducing a host
+data race. Thread-disabled builds skip only the explicit overlap proof.
+The actual finite shader independently verifies real lowered execution.
+
+Temporarily pass a null pool only at Vulkan's scheduling call, restoring
+the original serial policy. The permanent overlap test fails exactly at
+Probe.Concurrent after 9.038 seconds:
+dispatch-serial-counterfactual.log. Restore the device pool, rebuild the
+driver and tests, and rerun. Final focused results are 38 Vulkan checks
+and nine JITEngine checks passing, including dispatch-base, indirect,
+statistics, descriptor, push-constant and resource behavior covered by
+the selected suites. The initial prototype had 37 Vulkan checks before
+the explicit overflow regression was added; do not confuse those counts.
+
+The two-case actual prototype passes both sizes: 1024x1024 in 2.916964
+seconds and 2048x2048 in 11.630743 seconds. All baseline/prototype logs
+and QPAs remain preserved; no saved baseline binary was needed.
+
+## Accepted full suite and exact comparisons
+
+Use the existing cached, assertion-enabled, PCH-free build:
+LLVM_ENABLE_ASSERTIONS=On, CMAKE_DISABLE_PRECOMPILE_HEADERS=ON, and the
+configured sccache launcher. The required complete check-feme passes
+4534 PASS / 29 UNSUPPORTED in 336.85 seconds. Accepted evidence is
+dispatch-full-final.log and dispatch-full-final-results.json. JSON
+contains only PASS and UNSUPPORTED, with no FLAKYPASS/retry despite
+allowing two retries. The only intentionally failing native run is the
+separately identified serial counterfactual, not a failed accepted suite.
+
+After the full suite, execute the finite selections serially with one
+worker, batch-size/recovery-batch-sizes one and 60-second batch/final
+bounds. Every launch confirms FeMe CPU Vulkan Device and sets both ICD
+variables, creation diagnostics and the unchanged 30000-ms safety net.
+No selection overlaps a build or full suite.
+
+Compare exact case keys and final Changed case names statuses against
+the preceding cumulative-prefix reports:
+
+- Original finite problems: 227 cases, 224 Pass / 3 Fail.
+- Broader controls: 769 cases, 766 Pass / 1 Fail / 2 NotSupported.
+- GraphicsFuzz subset: 757 cases, 756 Pass / 1 Fail, unchanged.
+- Loop controls: all 72 Pass, unchanged.
+- Focused controls: all 26 Pass, unchanged.
+
+Only compute_2048x2048 changes Fail to Pass, in the original selection.
+The accepted final target completes in 10.885261 seconds and passes its
+unchanged output verification. Broader, loop and focused status maps are
+identical to baseline; there are no regressions.
+
+Also run 111 originally passing controls sensitive to scheduling:
+all 55 basic compute cases, all 32 compute/compute-shared atomic cases,
+and 24 evenly sampled compute memory-model cases. All 111 pass.
+Verify each selected name was Pass in the original report's final
+Changed case names section, not merely in a later recovery transition.
+The generated list is dispatch-parallel-controls.txt in session files.
+
+Accepted report paths are
+dispatch-{original,broader,loop-controls,focused,compute-controls}-final/report.txt.
+dispatch-comparison-verification.log verifies exact statuses and all
+1,209 final nonempty FeMe QPAs: 230 original, 770 broader, 72 loop,
+26 focused and 111 compute controls. all-dispatch-qpa-identities.log
+additionally verifies all 1,214 current-request QPAs, including three
+baseline and two prototype captures. Each has vendor 0x10000 and FeMe
+device identity. The broader remaining GraphicsFuzz failure is the
+pre-existing timeout outside the original repair list.
+
+## Remaining work and preservation
+
+The original accounting is now 224/232: 152 LLVM/FeMe repairs and 72
+previously verified adjacent CTS corrections. Three finite original
+failures remain: api.driver_properties.conformance_version,
+info.device_mandatory_features and tessellation.shader_input_output.barrier.
+Four larger original runner timeouts and one intentional device-loss
+timeout remain excluded and were not relaunched. No full CTS rerun,
+conformance or watchdog/device-loss claim follows from parallel speedup.
+
+Next steps remain genuine multiphase tessellation-control scheduling and
+cross-phase state/output visibility, mandatory-feature implementations
+before advertising completeness, and a tested execution/device-loss
+watchdog. Larger finite workloads may still exceed existing wait/runner
+limits; four workers are a bounded scheduling policy, not a guarantee of
+arbitrary-workload completion. General CFG/entry-mask proofs tracked on
+the roadmap remain separate work. Do not hide missing features by
+changing advertisements or accept unsupported barrier shapes silently.
+
+Preserve all preceding 9,433,493 note bytes exactly, SHA256
+d7aca5d29be6e09e6cf6091649f994860d7f5fbaf421d8f846ef81e19ad839f6.
+Verify that prefix against git's preceding committed note blob before
+committing this append separately LAST. Unrelated untracked files and the
+adjacent CTS checkout's pre-existing subprocess-executor edit remain
+untouched. Nothing was pushed.
