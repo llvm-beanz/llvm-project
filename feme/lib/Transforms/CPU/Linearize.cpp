@@ -2309,10 +2309,11 @@ public:
   /// narrows any other already-linearized child cycle reached via
   /// `applyStageMasks` -- see that method's own comment for why this
   /// narrowing matters at all (a lane the enclosing walk already masked
-  /// off must not still enter the child "live"). A no-op default (never
+  /// off must not still enter the child "live"). Returns the masks after
+  /// any invocation-state changes in that child. A no-op default (never
   /// supplied as null) when \p GetAlreadyLinearizedCycleExit is also null.
   using NarrowChildEntryMasksFn =
-      llvm::function_ref<void(BasicBlock *, const MaskPair &)>;
+      llvm::function_ref<MaskPair(BasicBlock *, const MaskPair &)>;
 
   /// Roadmap L447: true only for the single instance `run()`'s own
   /// whole-function-pass caller constructs (see that call site's own
@@ -4064,7 +4065,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
       if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(
               Cur, isConditionalChildPrefix(Cur))) {
         if (NarrowChildEntryMasks)
-          NarrowChildEntryMasks(Cur, Masks);
+          Masks = NarrowChildEntryMasks(Cur, Masks);
         Cur = ExitBB;
         continue;
       }
@@ -4129,7 +4130,7 @@ MaskPair DiamondFlattener::flatten(BasicBlock *Cur, BasicBlock *End,
       if (GetAlreadyLinearizedCycleExit) {
         if (BasicBlock *ExitBB = GetAlreadyLinearizedCycleExit(Cur, false)) {
           if (NarrowChildEntryMasks)
-            NarrowChildEntryMasks(Cur, Masks);
+            Masks = NarrowChildEntryMasks(Cur, Masks);
           Cur = ExitBB;
           continue;
         }
@@ -4581,9 +4582,13 @@ public:
       SmallPtrSetImpl<BasicBlock *> &ResolvedBlocks)
       : F(F), DT(DT), PDT(PDT), CI(CI), MergeVisited(MergeVisited),
         ResolvedBlocks(ResolvedBlocks), UI(UI),
-        DiamondFlattenedEntryMasks(DiamondFlattenedEntryMasks),
-        HasInvocationMaskOps(llvm::any_of(
-            F, [](BasicBlock &BB) { return hasInvocationMaskOps(&BB); })) {}
+        DiamondFlattenedEntryMasks(DiamondFlattenedEntryMasks) {
+    for (BasicBlock &BB : F)
+      if (hasInvocationMaskOps(&BB))
+        for (CycleRef C = CI.getCycle(&BB); C.isValid();
+             C = CI.getParentCycle(C))
+          MaskChangingCycleHeaders.insert(CI.getHeader(C));
+  }
 
   /// Validates and linearizes every leaf cycle in \p F matching the shape
   /// this pass supports. Returns whether \p F was changed.
@@ -5326,7 +5331,22 @@ private:
   const DenseMap<BasicBlock *, WeakMaskPair> &DiamondFlattenedEntryMasks;
 
   // Capture before child lowering erases discard/demote/helper operations.
-  const bool HasInvocationMaskOps;
+  SmallPtrSet<BasicBlock *, 8> MaskChangingCycleHeaders;
+  // Both entry seeds and outgoing invocation state must survive later
+  // parent-mask narrowing. Natural loop exits do not retire invocations.
+  struct ChildExitMaskState {
+    WeakMaskPair Accumulators;
+    WeakMaskPair Outgoing;
+  };
+  DenseMap<BasicBlock *, ChildExitMaskState> ChildExitMasks;
+
+  MaskPair rethreadChildMasks(BasicBlock *Header, const MaskPair &Masks) {
+    rethreadNestedEntryMasks(Header, Masks);
+    auto It = ChildExitMasks.find(Header);
+    return It != ChildExitMasks.end() && It->second.Outgoing.isValid()
+               ? It->second.Outgoing.get()
+               : Masks;
+  }
 
   /// Roadmap L282/L283: \p BB was just handed \p Masks by the caller's own
   /// `applyStageMasks(*BB, Masks)` (an enclosing, currently-being-
@@ -5444,6 +5464,14 @@ private:
       Narrow(PN, Masks.Live);
     if (auto *PN = dyn_cast_if_present<PHINode>(Child.SideEffect))
       Narrow(PN, Masks.SideEffect);
+    // Accumulator seeds are independent of the child's active-mask PHIs.
+    if (auto Exit = ChildExitMasks.find(BB); Exit != ChildExitMasks.end()) {
+      MaskPair Acc = Exit->second.Accumulators.get();
+      if (auto *PN = dyn_cast_if_present<PHINode>(Acc.Live))
+        Narrow(PN, Masks.Live);
+      if (auto *PN = dyn_cast_if_present<PHINode>(Acc.SideEffect))
+        Narrow(PN, Masks.SideEffect);
+    }
   }
 };
 
@@ -7573,6 +7601,7 @@ bool LoopLinearizer::flattenTaintedBranchesInRegion(
       auto NarrowChildEntry = [&](BasicBlock *ChildHeader,
                                   const MaskPair &Entry) {
         rethreadNestedEntryMasks(ChildHeader, Entry);
+        return Entry;
       };
       DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
                           GetMaskedChildExit, NarrowChildEntry);
@@ -7613,9 +7642,11 @@ void LoopLinearizer::accumulateExitMasks(BasicBlock *Header, BasicBlock *Latch,
   // A stale relay predecessor stays listed until the caller's
   // `EliminateUnreachableBlocks` runs; only another live predecessor would
   // make `Latch`'s accumulated masks wrong for `ExitBlock`.
-  BasicBlock &Entry = Header->getParent()->getEntryBlock();
+  // A bounded reachability query can conservatively accept an orphan relay
+  // in a large function. Recompute exact reachability after the exit rewrite.
+  DominatorTree ExitDT(*Header->getParent());
   for (BasicBlock *Pred : predecessors(ExitBlock))
-    if (Pred != Latch && isPotentiallyReachable(&Entry, Pred))
+    if (Pred != Latch && ExitDT.isReachableFromEntry(Pred))
       return;
   Type *I1Ty = Type::getInt1Ty(Header->getContext());
   PHINode *AccLive = PHINode::Create(I1Ty, 2, "exit.acc.live");
@@ -7644,6 +7675,17 @@ void LoopLinearizer::accumulateExitMasks(BasicBlock *Header, BasicBlock *Latch,
   MaskPair ExitMasks{NextLive, NextSideEffect};
   applyStageMasks(*ExitBlock, ExitMasks);
   rethreadNestedEntryMasks(ExitBlock, ExitMasks);
+  CycleRef C = CI.getCycle(Header);
+  if (MaskChangingCycleHeaders.contains(Header) &&
+      llvm::all_of(CI.children(C), [&](CycleRef Child) {
+        BasicBlock *ChildHeader = CI.getHeader(Child);
+        auto It = ChildExitMasks.find(ChildHeader);
+        return !MaskChangingCycleHeaders.contains(ChildHeader) ||
+               (It != ChildExitMasks.end() &&
+                It->second.Accumulators.isValid() &&
+                It->second.Outgoing.isValid());
+      }))
+    ChildExitMasks[Header] = {MaskPair{AccLive, AccSideEffect}, ExitMasks};
 }
 
 Value *LoopLinearizer::closeLatch(BasicBlock *Latch, BasicBlock *Header,
@@ -9649,9 +9691,13 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
                                   bool) -> BasicBlock * {
       CycleRef Child = CI.getCycle(ChildHeader);
       auto It = HeaderActiveMasks.find(ChildHeader);
-      if (HasInvocationMaskOps || !Child.isValid() ||
-          CI.getParentCycle(Child) != C || CI.getHeader(Child) != ChildHeader ||
-          It == HeaderActiveMasks.end() ||
+      auto ExitState = ChildExitMasks.find(ChildHeader);
+      bool ChangesMasks = MaskChangingCycleHeaders.contains(ChildHeader);
+      if ((ChangesMasks && (ExitState == ChildExitMasks.end() ||
+                            !ExitState->second.Accumulators.isValid() ||
+                            !ExitState->second.Outgoing.isValid())) ||
+          !Child.isValid() || CI.getParentCycle(Child) != C ||
+          CI.getHeader(Child) != ChildHeader || It == HeaderActiveMasks.end() ||
           !DT.dominates(PreRegionStart, ChildHeader))
         return nullptr;
       MaskPair Entry = It->second.get();
@@ -9675,12 +9721,16 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     };
     auto NarrowPrefixChild = [&](BasicBlock *ChildHeader,
                                  const MaskPair &Entry) {
-      rethreadNestedEntryMasks(ChildHeader, Entry);
+      return rethreadChildMasks(ChildHeader, Entry);
     };
     // Serialize closed nested diamonds without re-entering finalized children.
-    // Invocation-mask changes need separate exit-mask accumulation; only
-    // invocation-mask-free shaders can take the new child-prefix path.
-    if (!PreRegion && PostRegion && !ChainGateMergeBlock && HeaderDivergent) {
+    // Mask-changing children need retained cumulative exit masks.
+    if (!PreRegion && PostRegion && !ChainGateMergeBlock && HeaderDivergent &&
+        !hasInvocationMaskOps(CheckBlock) &&
+        llvm::none_of(*PostRegion, [&](BasicBlock *BB) {
+          return hasInvocationMaskOps(BB) ||
+                 MaskChangingCycleHeaders.contains(BB);
+        })) {
       SmallPtrSet<BasicBlock *, 16> ProbeVisited, ProbeResolved;
       SmallPtrSet<BasicBlock *, 8> Blocks;
       DiamondFlattener Probe(F, DT, PDT, CI, UI, ProbeVisited, ProbeResolved,
@@ -9688,8 +9738,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
       if (Probe.probeValidate(PreRegionStart, CheckBlock,
                               /*AllowCycleBoundaries=*/false, &Blocks) &&
           llvm::all_of(Blocks, [&](BasicBlock *BB) {
-            return CI.getCycle(BB) == C && BB != Header && BB != Latch &&
-                   !hasInvocationMaskOps(BB);
+            return CI.getCycle(BB) == C && BB != Header && BB != Latch;
           })) {
         for (BasicBlock &BB : F)
           if (llvm::any_of(PrefixChildren, [&](BasicBlock *ChildHeader) {
@@ -9836,6 +9885,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
           UniformResourceExits.push_back(*Exit);
       }
     }
+    MaskPair PrefixEntryMasks = Masks;
     if (FlattenClosedPrefix) {
       DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
                           GetPrefixChildExit, NarrowPrefixChild);
@@ -10351,6 +10401,9 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
         SmallVector<PHINode *, 4>(RelayCapturedHeaderPhis.begin(),
                                   RelayCapturedHeaderPhis.end()),
         ExitBlock);
+    if (FlattenClosedPrefix)
+      accumulateExitMasks(Header, Latch, ExitBlock, EntryMasks,
+                          PrefixEntryMasks, Masks);
     addLatchIncoming(EntryMasks, EffectiveMasksAfterCheck);
     if (!ChangedCaptures.empty()) {
       // A capture can make an enclosing dispatch divergent, but a uniform
@@ -10713,8 +10766,8 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
     // destroyed first since it is declared second) keeps it alive for the
     // whole of `DF`'s lifetime.
     auto NarrowChildEntryMasks = [&](BasicBlock *ChildHeader,
-                                      const MaskPair &ChildMasks) {
-      rethreadNestedEntryMasks(ChildHeader, ChildMasks);
+                                     const MaskPair &ChildMasks) {
+      return rethreadChildMasks(ChildHeader, ChildMasks);
     };
     DiamondFlattener DF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
                         GetAlreadyLinearizedCycleExit, NarrowChildEntryMasks,
@@ -11142,7 +11195,7 @@ bool LoopLinearizer::linearizeCycle(CycleRef C) {
   };
   auto NarrowChildEntryMasksForBody = [&](BasicBlock *ChildHeader,
                                           const MaskPair &ChildMasks) {
-    rethreadNestedEntryMasks(ChildHeader, ChildMasks);
+    return rethreadChildMasks(ChildHeader, ChildMasks);
   };
   DiamondFlattener BodyDF(F, DT, PDT, CI, UI, MergeVisited, ResolvedBlocks,
                          GetAlreadyLinearizedCycleExitForBody,
@@ -11794,6 +11847,7 @@ PreservedAnalyses LinearizePass::run(Module &M, ModuleAnalysisManager &) {
       };
       auto NarrowCycleEntry = [&](BasicBlock *Header, const MaskPair &Masks) {
         LL.narrowLateCycleEntryMasks(Header, Masks);
+        return Masks;
       };
       DiamondFlattener FinalizedChildDF(F, DT3, PDT3, CI3, UI3, MergeVisited,
                                         ResolvedBlocks, GetFinalizedCycleExit,

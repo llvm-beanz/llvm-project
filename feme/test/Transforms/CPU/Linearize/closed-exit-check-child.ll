@@ -27,10 +27,25 @@
 ; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/fallback.ll -o %t/f8.ll
 ; RUN: clang -O0 -DWIDTH=8 %t/f8.ll %t/shim8.ll %t/fallback.c -o %t/frun8
 ; RUN: %t/frun8 | FileCheck %s --check-prefix=FALLBACK
-; RUN: sed 's/; CHILD_MASK_CHANGE/call void @feme.stage.discard(i1 %kill)/' %t/shader.ll > %t/discard.ll
-; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/discard.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
-; RUN: sed 's/; CHILD_MASK_CHANGE/call void @feme.stage.demote(i1 %kill)/' %t/shader.ll > %t/demote.ll
-; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/demote.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed -f %t/header.sed %t/shader.ll > %t/maskable-child.ll
+; RUN: sed 's/; CHILD_EXIT_MASK_CHANGE/call void @feme.stage.discard(i1 %kill)/' %t/maskable-child.ll > %t/discard.ll
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/discard.ll -o %t/d4.ll
+; RUN: clang -O0 -DWIDTH=4 -DMASK_CHANGE=1 %t/d4.ll %t/shim4.ll %t/harness.c -o %t/drun4
+; RUN: %t/drun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/discard.ll -o %t/d8.ll
+; RUN: clang -O0 -DWIDTH=8 -DMASK_CHANGE=1 %t/d8.ll %t/shim8.ll %t/harness.c -o %t/drun8
+; RUN: %t/drun8 | FileCheck %s
+; RUN: sed 's/; CHILD_EXIT_MASK_CHANGE/call void @feme.stage.demote(i1 %kill)/' %t/maskable-child.ll > %t/demote.ll
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/demote.ll -o %t/m4.ll
+; RUN: clang -O0 -DWIDTH=4 -DMASK_CHANGE=2 %t/m4.ll %t/shim4.ll %t/harness.c -o %t/mrun4
+; RUN: %t/mrun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/demote.ll -o %t/m8.ll
+; RUN: clang -O0 -DWIDTH=8 -DMASK_CHANGE=2 %t/m8.ll %t/shim8.ll %t/harness.c -o %t/mrun8
+; RUN: %t/mrun8 | FileCheck %s
+; RUN: sed 's/; CHILD_MASK_CHANGE/call void @feme.stage.discard(i1 %kill)/' %t/shader.ll > %t/unsupported-discard.ll
+; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/unsupported-discard.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: sed 's/; CHILD_MASK_CHANGE/call void @feme.stage.demote(i1 %kill)/' %t/shader.ll > %t/unsupported-demote.ll
+; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/unsupported-demote.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -38,7 +53,7 @@
 
 ; A divergent prefix contains a finalized, non-leaf child whose header starts
 ; with a uniform bounds diamond. Narrow the child's surviving entry masks,
-; preserve its live-outs, and do not reinterpret its interior as parent CFG.
+; preserve its live-outs and cumulative masks without re-entering its interior.
 ; CHECK: closed-child-pass
 ; FALLBACK: child-entry-fallback-pass
 ; REJECT: only a uniform pass-through region to/from the exit check
@@ -98,6 +113,7 @@ grand.body:
   br label %grand.header
 grand.exit:
   %sum = phi i32 [%partial, %grand.header]
+  ; CHILD_EXIT_MASK_CHANGE
   br label %child.back
 child.back:
   %next.j = add i32 %j, 1
@@ -150,6 +166,10 @@ declare void @feme.stage.discard(i1)
 declare void @feme.stage.demote(i1)
 declare i32 @feme.cpu.resource.load.raw.i32(ptr, i32, i32, i64, i1)
 attributes #0 = { "feme.shader.stage"="fragment" }
+
+;--- header.sed
+/^  %inbounds =/,/^child.check:/d
+s/%limit = phi.*/%limit = add i32 0, 2/
 
 ;--- fallback.ll
 ; A promoted uniform child latch can leave no entry PHIs to narrow.
@@ -286,6 +306,9 @@ define void @feme.cpu.stage.return.masks.vWIDTHi1(
 #ifndef ONLY_HEADER_EXIT
 #define ONLY_HEADER_EXIT 0
 #endif
+#ifndef MASK_CHANGE
+#define MASK_CHANGE 0
+#endif
 
 float test_x[WIDTH], test_output[3][WIDTH];
 int test_bound[WIDTH], test_config[6], test_reads[2], test_live, test_side;
@@ -321,6 +344,7 @@ int main(void) {
                 test_live = test_side = -1;
                 test_run(live, side, size);
                 int reads[2] = {};
+                int expected_live = live, expected_side = side;
                 for (int lane = 0; lane < WIDTH; ++lane) {
                   int bit = 1 << lane;
                   int alive = !!(live & bit), effect = !!(side & bit);
@@ -328,14 +352,23 @@ int main(void) {
                   float output[] = {-999, -999, -999};
                   for (int i = 0; alive && i < test_bound[lane]; ++i) {
                     if (test_x[lane] < 0) {
-                      int limit = size ? test_root : 0;
-                      for (int j = 0; j < limit && j < test_bound[lane]; ++j)
-                        for (int k = 0; k < 2; ++k) {
+                      int limit = MASK_CHANGE ? 2 : (size ? test_root : 0);
+                      for (int j = 0;
+                           alive && j < limit && j < test_bound[lane]; ++j) {
+                        for (int k = 0; alive && k < 2; ++k) {
                           ++reads[1];
                           value += bias + 1;
                           if (effect)
                             output[0] = value;
                         }
+                        if (MASK_CHANGE && test_x[lane] < -1) {
+                          effect = 0;
+                          if (MASK_CHANGE == 1)
+                            alive = 0;
+                        }
+                      }
+                      if (!alive)
+                        break;
                       value += 2;
                     } else {
                       value += 5;
@@ -351,6 +384,10 @@ int main(void) {
                     output[1] = value;
                     output[2] = iterations;
                   }
+                  if (!alive)
+                    expected_live &= ~bit;
+                  if (!effect)
+                    expected_side &= ~bit;
                   for (int c = 0; c < 3; ++c)
                     if (test_output[c][lane] != output[c]) {
                       fprintf(stderr,
@@ -361,15 +398,15 @@ int main(void) {
                       return 1;
                     }
                 }
-                if (test_live != live || test_side != side ||
+                if (test_live != expected_live || test_side != expected_side ||
                     test_reads[0] != reads[0] || test_reads[1] != reads[1]) {
                   fprintf(stderr,
                           "root=%d bounds=%d flags=%d pattern=%d bias=%d "
                           "masks=%d,%d expected=%d,%d reads=%d,%d "
                           "expected=%d,%d\n",
                           root, bounds, flags, pattern, bias, test_live,
-                          test_side, live, side, test_reads[0], test_reads[1],
-                          reads[0], reads[1]);
+                          test_side, expected_live, expected_side,
+                          test_reads[0], test_reads[1], reads[0], reads[1]);
                   return 2;
                 }
               }

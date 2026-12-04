@@ -666,21 +666,32 @@ where it's discussed, and summarized here:
   When a divergent header and a separate body exit already use combined
   exit lowering, an otherwise unsupported prefix may be serialized by the
   ordinary loop-body flattener. Require a closed region wholly inside the
-  same cycle, without its header/latch, unrecognized child-cycle boundaries,
-  invocation-mask operations or an optional-check bypass, and retain the
+  same cycle, without its header/latch, unrecognized child-cycle boundaries
+  or an optional-check bypass, and retain the
   existing pass-through continuation. Preserve conditional values and
   output masks, using the prefix's resulting masks at the check. Refresh
-  the check's condition after its PHIs become selects. Discard/demote
-  require separate cumulative exit-mask handling and remain excluded.
+  the check's condition after its PHIs become selects. For discard/demote
+  in this closed prefix, accumulate invocation state separately from
+  natural loop exits. Update only lanes that entered the prefix this
+  iteration and preserve the other lanes' previously captured state.
+  Apply the accumulated masks at the unique physical exit. Invocation-mask
+  changes in the check or continuation remain outside this extension.
   Existing uniform prefixes and simple independent diamonds retain their
   lowering paths.
-  An invocation-mask-free function may also traverse finalized direct
-  children dominated by the prefix start, with one outside entry predecessor,
+  The prefix may also traverse finalized direct children dominated by the
+  prefix start, with one outside entry predecessor,
   one exit inside the parent (not its header/latch), and surviving live and
   side-effect entry PHIs. Skip each child's entire tree and narrow those
   entry PHIs with the current arm's masks; include the skipped blocks only
-  for parent-region coverage, never for re-flattening. Snapshot the presence
-  of discard/demote/helper operations before child lowering erases them.
+  for parent-region coverage, never for re-flattening. Snapshot which cycles
+  contain discard/demote/helper operations before child lowering erases them.
+  A mask-changing child additionally requires retained cumulative exit
+  accumulators and outgoing masks, with every mask-changing direct child
+  satisfying the same proof. Narrow accumulator entry seeds alongside active
+  entry masks, then resume the caller with the child's outgoing invocation
+  state. Reject children without that retained state. Verify that the latch
+  is the only reachable exit predecessor using fresh exact reachability;
+  orphan relay predecessors do not prevent accumulation.
   Child traversal must recognize the actual header before interpreting its
   terminator: a header can start with a conditional bounds-check prefix
   rather than its own loop-exit check. Validation and flattening agree on

@@ -17,7 +17,14 @@
 ; RUN: clang -O0 %t/u8.o %t/harness.c -o %t/urun8
 ; RUN: %t/urun8 | FileCheck %s
 ; RUN: sed -e '/^declare i32 @llvm.dx.thread.id(i32)/p' -e 's/^declare i32 @llvm.dx.thread.id(i32)/declare void @feme.stage.discard(i1)/' -e 's/^output:/output: call void @feme.stage.discard(i1 true)/' %t/shader.ll > %t/discard.ll
-; RUN: not feme-opt --llvm -passes=feme-cpu-linearize -S %t/discard.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=4 -S %t/discard.ll -o %t/d4.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/d4.ll | clang -O0 -x ir - -c -o %t/d4.o
+; RUN: clang -O0 -DDISCARD=1 %t/d4.o %t/harness.c -o %t/drun4
+; RUN: %t/drun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,feme-cpu-wrap-entry,verify -feme-cpu-wave-size=8 -S %t/discard.ll -o %t/d8.ll
+; RUN: grep -v -e '^target datalayout' -e '^target triple' %t/d8.ll | clang -O0 -x ir - -c -o %t/d8.o
+; RUN: clang -O0 -DDISCARD=1 %t/d8.o %t/harness.c -o %t/drun8
+; RUN: %t/drun8 | FileCheck %s
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -28,7 +35,6 @@
 ; Keep child carries, early-exit reasons, existing store predicates and
 ; partial waves intact. Reduced from cov-loop-fragcoord-identical-condition.
 ; CHECK: precheck-output-pass
-; REJECT: only a uniform pass-through region
 
 ;--- shader.ll
 define void @main(ptr %resource_heap, i32 %resource_heap_count,
@@ -117,6 +123,10 @@ declare void @feme.cpu.resource.store.raw.i32(ptr, i32, i32, i64, i32, i1)
 attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
 
 ;--- harness.c
+#ifndef DISCARD
+#define DISCARD 0
+#endif
+
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
@@ -188,6 +198,10 @@ int main(void) {
           for (i32 i = 0; i < Bound; ++i) {
             if (id % 3)
               child = 100 * i + id % 3 - 1;
+            if (DISCARD && id % 2 == 0) {
+              reason = -99;
+              break;
+            }
             if (id % 2 == 0 && i % 2 == 0)
               stamp = i + 10 + 5 * (id % 3);
             if (i >= Limit + (i32)(id % 3) - 1 + (id % 2 != 0)) {

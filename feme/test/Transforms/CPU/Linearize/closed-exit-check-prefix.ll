@@ -15,9 +15,19 @@
 ; RUN: clang -O0 -DWIDTH=8 %t/i8.ll %t/shim8.ll %t/harness.c -o %t/irun8
 ; RUN: %t/irun8 | FileCheck %s
 ; RUN: sed 's/; PREFIX_MASK_CHANGE/call void @feme.stage.discard(i1 true)/' %t/shader.ll > %t/discard.ll
-; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/discard.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/discard.ll -o %t/d4.ll
+; RUN: clang -O0 -DWIDTH=4 -DMASK_CHANGE=1 %t/d4.ll %t/shim4.ll %t/harness.c -o %t/drun4
+; RUN: %t/drun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/discard.ll -o %t/d8.ll
+; RUN: clang -O0 -DWIDTH=8 -DMASK_CHANGE=1 %t/d8.ll %t/shim8.ll %t/harness.c -o %t/drun8
+; RUN: %t/drun8 | FileCheck %s
 ; RUN: sed 's/; PREFIX_MASK_CHANGE/call void @feme.stage.demote(i1 true)/' %t/shader.ll > %t/demote.ll
-; RUN: not feme-opt --llvm -passes=verify,feme-cpu-linearize,verify -S %t/demote.ll -o /dev/null 2>&1 | FileCheck %s --check-prefix=REJECT
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=4 -S %t/demote.ll -o %t/m4.ll
+; RUN: clang -O0 -DWIDTH=4 -DMASK_CHANGE=2 %t/m4.ll %t/shim4.ll %t/harness.c -o %t/mrun4
+; RUN: %t/mrun4 | FileCheck %s
+; RUN: feme-opt --llvm -passes=verify,feme-cpu-linearize,feme-cpu-simdize,feme-cpu-lower-wave,verify -feme-cpu-wave-size=8 -S %t/demote.ll -o %t/m8.ll
+; RUN: clang -O0 -DWIDTH=8 -DMASK_CHANGE=2 %t/m8.ll %t/shim8.ll %t/harness.c -o %t/mrun8
+; RUN: %t/mrun8 | FileCheck %s
 
 ; Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 ; See https://llvm.org/LICENSE.txt for license information.
@@ -25,9 +35,8 @@
 
 ; A cycle-local prefix contains nested output/data diamonds before a separate
 ; resource-dependent exit. Preserve conditional values, helper lanes, loop
-; live-outs and read masks without admitting invocation-mask changes.
+; live-outs, reads and cumulative discard/demote masks through loop exit.
 ; CHECK: closed-prefix-pass
-; REJECT: only a uniform pass-through region to/from the exit check
 
 ;--- shader.ll
 define void @shade() #0 {
@@ -189,6 +198,10 @@ define void @feme.cpu.stage.return.masks.vWIDTHi1(
 #include <math.h>
 #include <stdio.h>
 
+#ifndef MASK_CHANGE
+#define MASK_CHANGE 0
+#endif
+
 float test_x[WIDTH], test_output[3][WIDTH];
 int test_bound[WIDTH], test_config[6], test_reads[2], test_live, test_side;
 void test_run(int, int);
@@ -231,6 +244,13 @@ int main(void) {
                                             : 5 + bias;
                   if (effect)
                     output[0] = value;
+                  if (MASK_CHANGE && test_x[lane] < 0) {
+                    effect = 0;
+                    if (MASK_CHANGE == 1) {
+                      alive = 0;
+                      break;
+                    }
+                  }
                   ++reads[0];
                   iterations = i + 1;
                   if (!test_config[i])
