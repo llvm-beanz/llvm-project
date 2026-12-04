@@ -148039,3 +148039,173 @@ SHA256 7ef9e480e7280ca0a961680b53f25b92947ed02d767beebe0827d557bac59f9e.
 Commit this append separately LAST. Unrelated untracked files and the
 adjacent CTS checkout's pre-existing subprocess-executor edit remain
 untouched. Nothing was pushed.
+
+# CTS cumulative invocation masks through closed prefixes and finalized children
+
+The repeated request still refers to the original run-aoxjq2lj report:
+199 Fail, 16 InternalError and 17 Unrun among 3,261,994 cases. The preceding
+completed repair had 222/232 original problem cases passing. This follow-up
+targets the final original GraphicsFuzz failure, cosh-return-inf-unused,
+without changing capability advertisements, graphics unrolling policy or
+the five original timeout exclusions.
+
+The implementation/native/design change is commit 6e49894390d8. Verified
+report/roadmap updates are commit 0261e4d07d89. This append is committed
+separately LAST. Current artifacts are under:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261203-1750/
+
+## Diagnosis and bounded implementation
+
+A fresh three-case baseline reproduced cosh Fail while the preceding
+mergesort and global-counter repairs remained Pass. The cosh outer bb1
+loop has a closed prefix before Flow23 containing finalized bb19 and bb59
+children. The latter is non-leaf and discards after its bb78 grandchild
+exits. The existing function-wide invocation-mask prohibition rejected
+this prefix. Removing that restriction alone is not safe: parent walks
+must preserve cumulative invocation retirement through children, not
+silently resume with their incoming masks.
+
+Replace the function-wide flag with a snapshot of mask-changing cycle
+headers and their ancestors, taken before stage operations are erased by
+child lowering. Retain child exit accumulator PHIs and outgoing masks
+only when every originally mask-changing direct child has retained valid
+cumulative state. Existing shape, dominance, direct-child, unique-exit,
+outside-entry and surviving-entry-PHI checks still apply.
+
+The flattener's child-entry callback now returns the masks to use after
+the finalized child. Relevant parent body/prefix callbacks narrow the
+child's entry masks and resume with its retained outgoing invocation
+state. Other callbacks preserve their previous incoming-mask behavior.
+Accumulator entry seeds must be narrowed alongside active entry PHIs:
+they copied the original incoming values and otherwise resurrect lanes
+that a serialized parent arm never admitted.
+
+Closed-prefix lowering now accumulates live and side-effect state using
+the masks before and after the prefix, separately from natural loop
+exits. Update only lanes admitted to this iteration's prefix and retain
+previously captured state for other lanes. Discard clears both masks;
+demote clears only side effects. Header/check exits must not themselves
+retire invocations. Check/continuation invocation changes and optional
+bypasses are outside this extension; children without retained state
+remain conservatively unsupported.
+
+The actual shader initially still lacked bb59's export. Investigation
+showed the existing bounded isPotentiallyReachable query conservatively
+classified orphan .Flow14_crit_edge as reachable in the large function.
+Use a fresh exact dominator tree after the exit rewrite to require the
+latch to be the only reachable exit predecessor. Do not ignore genuinely
+reachable extra predecessors. This permits the proven accumulation and
+the actual cosh shader then compiles, verifies and renders Pass.
+
+## Native proofs and corrected fixture expectations
+
+Extend the existing closed-exit-check-prefix and closed-exit-check-child
+native regressions with discard/demote variants at widths four/eight.
+Scalar oracles verify per-lane outputs, resource-read counts and final
+live/side-effect masks across mixed/empty/tail waves, helpers, natural
+header/check exits and exceptional floating values.
+
+The supported nested-child variants use a direct divergent natural
+header, a uniform grandchild, and conditional discard/demote inside the
+child after that grandchild exits. The original mask-changing-grandchild
+variants still lack the required cumulative proof and remain negative
+controls. Do not weaken the implementation to accept them.
+
+Initial fixture attempts used the unsupported mask-changing grandchild,
+and therefore failed rather than demonstrating the supported shape.
+They were corrected to match the actual cosh child's post-grandchild
+retirement. An attempted additional check-block rejection was not a
+reliable unsupported proof and was not retained as a new assertion.
+The saved 222-pass optimizer rejects all four new permanent positive
+prefix/child variants in their native compilation pipelines.
+
+The first full suite produced 4530 PASS / 29 UNSUPPORTED / 1 FAIL in
+319.63 seconds. Its sole failure was an existing precheck-output-diamond
+negative assertion expecting discard rejection, which the new closed
+prefix support intentionally makes obsolete. Do not count that run as
+passing, or simply delete the meaningful assertion.
+
+Replace that rejection with native width-four/eight scalar-output
+checks. They prove child writes before the discard remain visible,
+discarded lanes perform no later output/reason writes, and other lanes'
+iterations, captures and guard values are unchanged. The saved 222-pass
+optimizer rejects this fifth new positive shader variant as well, with
+the original unsupported-prefix diagnostic. Its proof is retained in
+cumulative-prefix-precheck-baseline.log.
+
+Ten new native pipelines together check 258,146 dispatch configurations
+and 5,089,878 output/guard values, plus final masks and resource-read
+counts. The eight prefix/child pipelines account for 258,048 dispatches
+and 5,087,232 values; the two precheck-discard pipelines add 98 dispatches
+and 2,646 values. The final targeted three-test run passes in 3.90 seconds:
+cumulative-prefix-native-complete.log. Initial, corrected and formatted
+native/prototype logs remain as investigation evidence.
+
+## Final full suite and exact CTS comparisons
+
+The final cached, assertion-enabled, PCH-free build/check-feme passes:
+4531 PASS / 29 UNSUPPORTED in 309.41 seconds.
+cumulative-prefix-full-accepted.log and
+cumulative-prefix-full-accepted-results.json are the accepted evidence.
+JSON contains only PASS and UNSUPPORTED; no FLAKYPASS/retry was needed
+despite allowing two retries. The earlier failed full-suite log remains
+preserved and is not substituted for this accepted result.
+
+After the full suite completed, run the four disjoint-in-time finite CTS
+selections. Each launch environment confirms FeMe CPU Vulkan Device and
+sets both ICD variables, creation diagnostics and the 30000-ms safety
+net. The runner uses one worker, batch-size/recovery-batch-sizes one and
+60-second bounded batch/final timeouts. No selection overlaps a build or
+full suite; the five original exclusions were not relaunched.
+
+Compare exact case keys and final statuses from Changed case names
+against the preceding optional-header-tight reports:
+
+- Original finite problems: 227 cases, 223 Pass / 4 Fail.
+- Broader controls: 769 cases, 766 Pass / 1 Fail / 2 NotSupported.
+- GraphicsFuzz subset: 757 cases, 756 Pass / 1 Fail.
+- Loop controls: all 72 Pass, unchanged.
+- Focused controls: all 26 Pass, unchanged.
+
+The only transition in both overlapping original/broader sets is
+cosh-return-inf-unused, Fail to Pass. There are no status regressions.
+All original GraphicsFuzz problems now pass. The broader remaining
+cov-nested-loops-global-loop-counter-fragcoord-negative-always-false
+failure is the pre-existing timeout outside the original repair list.
+
+Accepted report paths are
+cumulative-prefix-{original,broader,loop-controls,focused}-final/report.txt.
+cumulative-prefix-comparison-verification.log verifies exact statuses
+and all 1,099 final nonempty FeMe QPAs: 231 original, 770 broader,
+72 loop and 26 focused. all-cumulative-prefix-qpa-identities.log verifies
+all 1,106 current-request QPAs, including four baseline and three
+prototype captures. Every QPA has vendor 0x10000 and FeMe device identity.
+
+## Remaining work and preservation
+
+The original accounting is now 223/232: 151 LLVM/FeMe repairs and 72
+previously verified adjacent CTS corrections. Four finite failures remain:
+dEQP-VK.api.driver_properties.conformance_version,
+dEQP-VK.info.device_mandatory_features,
+dEQP-VK.tessellation.shader_input_output.barrier, and
+dEQP-VK-experimental.postmortem.shader_timeout.compute_2048x2048.
+Four original runner timeouts and one intentional device-loss timeout
+remain excluded. This is a partial repair, not another full CTS run or
+a conformance claim.
+
+Next steps require genuine multiphase tessellation-control scheduling,
+implementation of mandatory features before advertising completeness,
+and tested fence/watchdog/device-loss handling. Keep truthful
+nonconformance reporting. General shared/check/continuation CFG shapes,
+children lacking retained cumulative state and the independently reduced
+uniform-child entry-mask probe remain separate proof/implementation work.
+Do not broaden this feature or claim those capabilities from a cosh pass.
+
+The saved 222-pass optimizer was removed after all five fail-before
+proofs; diagnostic/native logs and captures remain. Preserve all preceding
+9,424,123 note bytes exactly, SHA256
+00dd75f0a8ef5524ba6ce5084c0a4fc3d9765c526842dd7d0911b6ef4db0daed.
+Verify that prefix against git's preceding committed note blob before
+committing this append separately LAST. Unrelated untracked files and the
+adjacent CTS checkout's pre-existing subprocess-executor edit remain
+untouched. Nothing was pushed.
