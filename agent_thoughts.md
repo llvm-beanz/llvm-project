@@ -143553,3 +143553,71 @@ package smoke to report exact HEAD and the main/package DLL SHA256 values
 to match. Retain the final checks in build-rel\w2-v195-final-native.log,
 build-rel\w2-v195-final-images.log and
 build-rel\w2-v195-final-provenance.log.
+
+# W2 public texture-state history acceptance
+
+Profile v196 extends the existing footprint/texture-copy fixture rather than
+adding another resource or command execution path. Commit b884c3673a3a adds
+64 owned/reference controls for three-mip volumes and two-layer arrays.
+Copy-queue uploads start from COMMON, signal a GPU fence, and hand off to
+direct, compute or copy consumers. Whole-texture copies and guarded readback
+use separate ExecuteCommandLists calls, preserving actual batch boundaries.
+
+Ordinary textures transition each copied subresource to COPY_SOURCE before
+the readback submission and restore COMMON afterward. Simultaneous-access
+textures use implicit write/read promotion and decay without texture barriers.
+The next fresh copy-queue upload also requires promoted source reads to decay.
+Direct/compute split controls begin each copied subresource independently.
+The readback list ends only the split for the mip/layer about to be consumed,
+so successful reads coexist with independent pending subresources. Repeated
+reads of an already-ended subresource do not emit a duplicate END.
+
+Normal controls replay all three lists three times with a different XOR salt
+applied to every upload byte. An independent CPU copy oracle marks destination
+bytes that were actually written, distinguishing salted payload from untouched
+padding even when original data equals a guard byte. Complete upload checks
+detect source modification. Held controls block the producer, queue the
+consumer's GPU wait, release all three lists and allocators, check untouched
+readback, and only then open the gate. Native provenance still checks exact
+dispatch/copy counts, balanced heaps/maps and clean device teardown.
+
+All 190 affected footprint and texture-copy controls pass, including all
+64 new state histories and the original typed/typeless BC controls. The
+initial whole-END variant passes in 51.60 seconds
+(build-rel\w2-v196-state-history.log); the final stronger interleaved-END
+variant passes in 24.56 seconds
+(build-rel\w2-v196-state-history-verified.log). No production state-tracking,
+compiler behavior, bridge22/artifact20, public feature or KMD changes.
+
+The cached, assertions-enabled, PCH-disabled main regression passes all
+4,474 cases (15 skipped, 10 unsupported) in 1,070.75 seconds. The complete
+public compiler sweep passes 6,899/6,899 cases in 2,805.29 seconds. Both
+original full runs pass sequentially with one worker and timeout 900;
+each launcher verifies FeMe CPU Vulkan Device. All 6,878 unique required
+gates exactly match registrations and full-run PASS names among 6,933
+registered tests, including all 64 state histories. Eight accepted sampler
+diagnostics pass and shared-layout diagnostics remain empty. Main/package
+compiler DLL hashes agree before the final metadata refresh. Commit
+5084916c1cbf records the full evidence; logs are
+build-rel\w2-v196-check-feme.log and
+build-rel\w2-v196-public-compiler.log.
+
+Public Microsoft OpenHeapAndResource and private-open sizing references
+document callback signatures and success/size results, not a clean
+unsupported-layout failure contract. They do not establish another refusal
+path. Existing v144/v147 zero-sizing/null-callback/E_NOTIMPL/E_INVALIDARG
+failures were not repeated or disguised as OOM. W2 remains open on verified
+foreign multi-subresource/plane contracts or clean refusal, remaining admitted
+binding/descriptor/resource and shader/UAV/alias/plane/state/queue matrices,
+and isolated-host residency/priority evidence or verified public admission
+constraints. This shared host was not subjected to pressure. No new policy
+exception was introduced; registry, signing, reboot and driver settings were
+unchanged.
+
+After this separate notes commit, refresh the main compiler before the
+standalone package. Verify the native compiler/DDI fixture and all 190 affected
+public copy controls at clean HEAD, then require exact HEAD in the no-argument
+package smoke and matching compiler DLL SHA256 values. Retain the final
+checks in build-rel\w2-v196-final-native.log,
+build-rel\w2-v196-final-copies.log and
+build-rel\w2-v196-final-provenance.log.
