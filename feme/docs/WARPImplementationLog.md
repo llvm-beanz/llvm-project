@@ -730,6 +730,43 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Foreign-sharing payload failure localization
+
+The shared-texture probe now reports the first mismatching readback byte,
+replay, expected/actual value, logical subresource/mip/layer/plane and
+transfer row/depth/byte position. It distinguishes payload, row padding
+and outside-footprint guards while leaving the complete 16 KiB comparison,
+upload verification, replay and failure HRESULT/exit behavior unchanged.
+This is diagnostic-only; schema200, required gates, public admission and
+production compiler/runtime/KMD behavior are unchanged.
+
+The current 18-process recheck confirms four actual outbound payload
+failures, not guard-only differences. `mips` and `array` first fail at
+readback offset 2048, `1d-array` at 1024 (expected4a, actual00); `volume`
+first fails at 1792 in depth slice1 (expected2e, actual00). The first failing
+byte is row0/byte0 of mip1, layer1 or depth1 respectively; all preceding
+bytes match. Transfer coordinates do not define native foreign layout.
+The four inbound cases still remove the device with 0x887a0005. Both
+same-UMD routes pass all four shapes and both cross-UMD directions pass
+the single-subresource `uint` control.
+
+Original and bounded-scanner rechecks remain separately preserved:
+`build-rel\w2-foreign-import-diagnostics-20261204.log` and
+`build-rel\w2-foreign-import-diagnostics-20261204-final.log`, with corresponding
+`-audit.log` files. The final audit checks all 18 exit results and the exact
+four failing payload coordinates/values. An exit0 from that expected-failure
+audit is not W2 acceptance: eight public processes still fail.
+
+All 64 registered shared-texture controls pass in 5.88 seconds
+(`build-rel\w2-foreign-import-diagnostics-positive.log`). The compiler-route
+harness and shared prototype harness object build with /W4 /WX, assertions,
+sccache and no PCH (`build-rel\w2-foreign-import-diagnostics-build.log`).
+The unrelated older prototype shim is not rebuilt or claimed as passing.
+No foreign layout was guessed, error-code experiment repeated or OOM
+manufactured. Verified interoperability or clean public refusal remains
+necessary before W2 closure, alongside other admitted-operation matrices
+and authorized isolated-host residency/priority evidence.
+
 #### Profile v200 full regression and inventory validation
 
 The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`

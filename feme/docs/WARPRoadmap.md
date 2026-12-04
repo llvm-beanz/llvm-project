@@ -1082,6 +1082,26 @@ with `warp-compiler-harness --shared-texture-to-reference SHAPE` and
 The generated passing-gate inventory does not include these unresolved
 cross-UMD cases and is not sufficient evidence for W2 closure.
 
+The 2026-12-04 recheck adds first-byte diagnostics without changing the
+complete readback oracle or failure status. FeMe-to-stock imports fail on
+actual payload bytes, not just guards. All preceding transfer bytes match:
+
+| Shape | First readback offset | Logical location | Expected / actual byte |
+|---|---|---|---|
+| `mips` | 2048 | Subresource1, mip1, layer0, row0 | 4a / 00 |
+| `array` | 2048 | Subresource1, mip0, layer1, row0 | 4a / 00 |
+| `1d-array` | 1024 | Subresource1, mip0, layer1, row0 | 4a / 00 |
+| `volume` | 1792 | Subresource0, mip0, depth1, row0 | 2e / 00 |
+
+These are offsets within the public transfer buffer, not inferred native
+allocation offsets. They do not establish Microsoft's mip/slice layout.
+All four inbound cases still return 0x887a0005; the ten same-UMD/single-
+subresource controls and all 64 registered shared-texture controls pass.
+The exact 18-process failure/positive audit is preserved in
+`build-rel\w2-foreign-import-diagnostics-20261204-final.log` and
+`build-rel\w2-foreign-import-diagnostics-20261204-final-audit.log`.
+No gate was waived, added to the passing inventory or relabeled as passing.
+
 Close the outbound gate with a verified stock-compatible export layout and
 independent imported-resource readback. Close the inbound gate with a
 verified foreign layout contract or public rejection without device removal.

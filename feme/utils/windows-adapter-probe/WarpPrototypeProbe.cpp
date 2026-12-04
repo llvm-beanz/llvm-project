@@ -1025,6 +1025,47 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
     if (FAILED(Result))
       return report("Map imported texture data", Result);
     bool Valid = Data && std::memcmp(Data, Expected.data(), Bytes) == 0;
+    if (Data && !Valid) {
+      const auto *Actual = static_cast<const unsigned char *>(Data);
+      for (UINT Offset = 0; Offset < Bytes; ++Offset) {
+        if (Actual[Offset] == Expected[Offset])
+          continue;
+        std::printf(
+            "Imported texture mismatch: replay=%llu offset=%u expected=%02x "
+            "actual=%02x\n",
+            Value - 1, Offset, unsigned(Expected[Offset]),
+            unsigned(Actual[Offset]));
+        bool InFootprint = false;
+        for (UINT I = 0; I < Subresources; ++I) {
+          const auto &Footprint = Footprints[I];
+          const UINT64 SliceBytes =
+              UINT64(Rows[I]) * Footprint.Footprint.RowPitch;
+          if (Offset < Footprint.Offset ||
+              Offset - Footprint.Offset >=
+                  SliceBytes * Footprint.Footprint.Depth)
+            continue;
+          const UINT64 Local = Offset - Footprint.Offset;
+          const UINT64 X = Local % Footprint.Footprint.RowPitch;
+          const UINT Layers =
+              Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                  ? 1u
+                  : Desc.DepthOrArraySize;
+          std::printf("Imported texture byte: %s subresource=%u mip=%u "
+                      "layer=%u plane=%u "
+                      "row=%llu depth=%llu byte-in-row=%llu\n",
+                      X < RowBytes[I] ? "payload" : "row-padding", I,
+                      I % Desc.MipLevels, (I / Desc.MipLevels) % Layers,
+                      I / (Desc.MipLevels * Layers),
+                      Local % SliceBytes / Footprint.Footprint.RowPitch,
+                      Local / SliceBytes, X);
+          InFootprint = true;
+          break;
+        }
+        if (!InFootprint)
+          std::printf("Imported texture byte: outside-footprint guard\n");
+        break;
+      }
+    }
     Readback->Unmap(0, &None);
     if (!Valid)
       return report("Imported texture data or guard changed", E_FAIL);
