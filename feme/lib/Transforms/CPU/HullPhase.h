@@ -26,6 +26,9 @@
 // attributes) -- see `HullWrapper.cpp`'s scope. So a hull-stage function
 // is the patch-constant phase exactly when its attached `EntrySignature`
 // contains a `PatchOutput` element, and the control-point phase otherwise.
+// A serialized whole-patch program is also explicitly marked by
+// `feme.tessellation.patch_program`, including programs with only per-vertex
+// outputs and no `PatchOutput` element.
 //
 // This is a structural discriminator, not a linkage from a real hull
 // entry point to its separately-declared patch-constant function (e.g.

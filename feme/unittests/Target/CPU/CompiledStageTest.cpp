@@ -19,8 +19,10 @@
 #include "feme/Core/Context.h"
 #include "feme/Core/Module.h"
 #include "feme/Core/Signature.h"
+#include "feme/Graphics/StageStorage.h"
 #include "feme/Target/CPU/JITEngine.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
+#include "feme/Transforms/Graphics/CanonicalizeStage.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -8641,6 +8643,168 @@ TEST(CompiledStageTest, InvokePatchConstantRunsStageAwarePath) {
   StageArtifactInfo Artifact = (*Stage)->getArtifactInfo();
   EXPECT_EQ(Artifact.Stage, ShaderStage::Hull);
   EXPECT_FALSE(Artifact.Signature.empty());
+}
+
+TEST(CompiledStageTest,
+     TessellationPatchProgramCommitsExplicitIndexWithoutPatchConstants) {
+  Context Ctx;
+  EntrySignature Sig;
+  Sig.Elements = {makeFloatOutput(0)};
+  auto Stage = compileGraphicsStage(Ctx, R"(
+    define void @pc_main() #0 {
+      call void @feme.stage.output.store.f32(i32 0, i32 0, i32 0, float 12.0, i32 3)
+      ret void
+    }
+    declare void @feme.stage.output.store.f32(i32, i32, i32, float, i32)
+    attributes #0 = { "feme.shader.stage"="hull"
+                      "feme.tessellation.patch_program" }
+  )",
+                                    "pc_main", Sig, ShaderStage::Hull, 4);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  auto Output = graphics::buildStageStorage(Sig, SignatureDirection::Output, 6);
+  ASSERT_THAT_EXPECTED(Output, Succeeded());
+  for (unsigned I = 0; I != 6; ++I)
+    Output->writeFloat(0, 0, I, -999.0f);
+  auto Layout = Output->layout();
+  PatchConstantResources Resources;
+  Resources.PerVertexOutputLayout = &Layout;
+  Resources.PerVertexOutputs = Output->Data.data();
+  Resources.OutputControlPointCount = 5;
+  auto Prepared = PreparedPatchConstantBatch::create(
+      (*Stage)->getResourceInfo(), Resources);
+  ASSERT_THAT_ERROR((*Stage)->invokePatchConstant(Prepared), Succeeded());
+  for (unsigned I = 0; I != 6; ++I)
+    EXPECT_EQ(Output->readFloat(0, 0, I), I == 3 ? 12.0f : -999.0f);
+}
+
+TEST(CompiledStageTest, TessellationPatchProgramPreservesSixBarrierPhases) {
+  for (unsigned Width : {4u, 8u}) {
+    SCOPED_TRACE(Width);
+    Context Ctx;
+    SMDiagnostic Err;
+    auto M = parseAssemblyString(R"(
+      @id = external addrspace(7) constant i32, !spirv.Decorations !0
+      @input = external addrspace(7) constant [32 x float], !spirv.Decorations !2
+      @output = external addrspace(8) global [32 x float], !spirv.Decorations !2
+      @patch = external addrspace(8) global float, !spirv.Decorations !4
+      define void @main() #0 {
+      entry:
+        %local = alloca float
+        %id = load i32, ptr addrspace(7) @id
+        %in = getelementptr [32 x float], ptr addrspace(7) @input, i32 0, i32 %id
+        %out = getelementptr [32 x float], ptr addrspace(8) @output, i32 0, i32 %id
+        %v = load float, ptr addrspace(7) %in
+        store float %v, ptr addrspace(8) %out
+        store float 0.0, ptr addrspace(8) @patch
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %writer = icmp eq i32 %id, 5
+        br i1 %writer, label %first.write, label %second
+      first.write:
+        store float 0.5, ptr addrspace(8) @patch
+        br label %second
+      second:
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %shared = load float, ptr addrspace(8) @patch
+        %own = load float, ptr addrspace(8) %out
+        %temp = fadd float %shared, %own
+        store float %temp, ptr %local
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %last = icmp eq i32 %id, 31
+        br i1 %last, label %last.write, label %fourth
+      last.write:
+        store float 31.0, ptr addrspace(8) @patch
+        br label %fourth
+      fourth:
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %saved = load float, ptr %local
+        store float %saved, ptr addrspace(8) %out
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %next = add i32 %id, 1
+        %neighbor = urem i32 %next, 32
+        %other = getelementptr [32 x float], ptr addrspace(8) @output, i32 0, i32 %neighbor
+        %read = load float, ptr addrspace(8) %other
+        %sum = fadd float %temp, %read
+        store float %sum, ptr %local
+        call void @llvm.spv.all.memory.barrier.with.group.sync()
+        %final = load float, ptr %local
+        %scaled = fmul float %final, 0.25
+        store float %scaled, ptr addrspace(8) %out
+        ret void
+      }
+      declare void @llvm.spv.all.memory.barrier.with.group.sync()
+      attributes #0 = { "feme.shader.stage"="hull"
+                        "feme.entry.name"="control"
+                        "feme.tessellation.output_control_points"="32" }
+      !0 = !{!1}
+      !1 = !{i32 11, i32 8}
+      !2 = !{!3}
+      !3 = !{i32 30, i32 0}
+      !4 = !{!5, !6}
+      !5 = !{i32 15}
+      !6 = !{i32 30, i32 1}
+    )",
+                                 Err, Ctx.getLLVMContext());
+    ASSERT_TRUE(M) << Err.getMessage().str();
+    ModuleAnalysisManager MAM;
+    graphics::CanonicalizeStagePass().run(*M, MAM);
+    auto Sig = dxil::getEntrySignature(*M->getFunction("main.patchconstant"));
+    ASSERT_TRUE(Sig);
+    StageCompileOptions Opts;
+    Opts.Stage = ShaderStage::Hull;
+    Opts.EntryPoint = "control.patchconstant";
+    Opts.WaveSize = Width;
+    auto Stage = CompiledStage::create(
+        Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+    auto Inputs =
+        graphics::buildStageStorage(*Sig, SignatureDirection::Input, 32);
+    auto Outputs =
+        graphics::buildStageStorage(*Sig, SignatureDirection::Output, 34);
+    auto Patch =
+        graphics::buildStageStorage(*Sig, SignatureDirection::PatchOutput, 1);
+    ASSERT_THAT_EXPECTED(Inputs, Succeeded());
+    ASSERT_THAT_EXPECTED(Outputs, Succeeded());
+    ASSERT_THAT_EXPECTED(Patch, Succeeded());
+    const SignatureElement *In =
+        graphics::findElementByLocation(*Sig, SignatureDirection::Input, 0);
+    const SignatureElement *Out =
+        graphics::findElementByLocation(*Sig, SignatureDirection::Output, 0);
+    const SignatureElement *PC = graphics::findElementByLocation(
+        *Sig, SignatureDirection::PatchOutput, 1);
+    ASSERT_NE(In, nullptr);
+    ASSERT_NE(Out, nullptr);
+    ASSERT_NE(PC, nullptr);
+    auto InLayout = Inputs->layout();
+    auto OutLayout = Outputs->layout();
+    auto PatchLayout = Patch->layout();
+    PatchConstantResources Resources;
+    Resources.InputPatchLayout = &InLayout;
+    Resources.InputPatch = Inputs->Data.data();
+    Resources.InputPatchControlPointCount = 32;
+    Resources.OutputLayout = &PatchLayout;
+    Resources.Outputs = Patch->Data.data();
+    Resources.PerVertexOutputLayout = &OutLayout;
+    Resources.PerVertexOutputs = Outputs->Data.data();
+    Resources.OutputControlPointCount = 32;
+    auto Prepared = PreparedPatchConstantBatch::create(
+        (*Stage)->getResourceInfo(), Resources);
+    for (unsigned Round = 0; Round != 3; ++Round) {
+      SCOPED_TRACE(Round);
+      for (unsigned I = 0; I != 32; ++I)
+        Inputs->writeFloat(In->ElementID, 0, I, float(I + Round * 4));
+      for (unsigned I = 0; I != 34; ++I)
+        Outputs->writeFloat(Out->ElementID, 0, I, -999.0f);
+      ASSERT_THAT_ERROR((*Stage)->invokePatchConstant(Prepared), Succeeded());
+      EXPECT_EQ(Patch->readFloat(PC->ElementID, 0, 0), 31.0f);
+      for (unsigned I = 0; I != 32; ++I) {
+        SCOPED_TRACE(I);
+        float Expected = 0.25f * (1 + I + (I + 1) % 32 + Round * 8);
+        EXPECT_EQ(Outputs->readFloat(Out->ElementID, 0, I), Expected);
+      }
+      EXPECT_EQ(Outputs->readFloat(Out->ElementID, 0, 32), -999.0f);
+      EXPECT_EQ(Outputs->readFloat(Out->ElementID, 0, 33), -999.0f);
+    }
+  }
 }
 
 TEST(CompiledStageTest,

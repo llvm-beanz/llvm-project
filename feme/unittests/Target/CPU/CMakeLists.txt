@@ -21,6 +21,7 @@ add_feme_unittest(FeMeTargetCPUTests
 target_link_libraries(FeMeTargetCPUTests
   PRIVATE
   FeMeCore
+  FeMeGraphics
   FeMeOptimizer
   FeMeTarget
   FeMeTargetCPU

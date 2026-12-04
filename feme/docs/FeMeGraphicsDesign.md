@@ -1015,7 +1015,49 @@ divergent read, `NeverUniform`). `Linearize.cpp`/`ReferenceLowering.cpp`
 needed no change: neither lists `InputLoad` either, confirming a plain
 value-producing stage-IO load is already handled generically by both.
 
-#### Status (roadmap L344 item 2 / L346): scoping a multiple-group-sync-barrier tessellation-control entry
+#### Bounded patch-local multiphase tessellation-control programs
+
+The compiler now accepts multiple unconditional workgroup barriers when the
+entry declares 1 through `MaxPatchControlPoints` output control points and
+accesses only stage I/O and static invocation-local allocations. The existing
+zero-/one-barrier split remains unchanged. Barriers inside cycles, conditional
+barriers, subgroup-dependent operations, external mutable memory, volatile or
+atomic accesses, dynamic allocations, and uninlined calls remain diagnosed.
+This is a conservative execution subset, not a feature-advertisement change.
+
+`buildTessellationPatchProgram` creates one clone per output invocation,
+substitutes its constant invocation ID, and weaves the clones' phase edges:
+all invocations complete phase K before any enters phase K+1. Every invocation
+retains its own SSA definitions and local allocations across all boundaries.
+All clones share activation-local allocations for control-point and patch
+outputs, so neighbor reads and mutable patch values observe the actual preceding
+phase's writes. Stage-output pointers become private frame pointers during
+cloning; retaining their stage address space would incorrectly classify them as
+uniform during SIMD lowering. The original outputs are committed only after the
+last phase. Code expansion is bounded by the existing 32-control-point limit.
+
+The generated `<entry>.patchconstant` carries the internal
+`feme.tessellation.patch_program` attribute. Both hull-wrapper selection and the
+patch-constant wrapper honor it even if no `PatchOutput` element exists. The
+wrapper invokes this entire program once per patch, with only lane 0 active,
+and commits per-vertex stores using their explicit control-point operand rather
+than the physical lane's own invocation index. The original control-point entry
+becomes empty; existing `InputPatch`, per-vertex-output, and patch-output
+linkage/ABIs still carry the real inputs and completed outputs. No runtime
+phase-list ABI or temporary pointer escape is introduced.
+
+The native six-barrier regression verifies 32 control points at widths 4 and 8,
+with shared patch writers, neighbor reads, both SSA and allocation-backed values
+surviving boundaries, repeated patches with different inputs, and output guards.
+The actual `dEQP-VK.tessellation.shader_input_output.barrier` also passes. General
+resource-sharing or cyclic multiphase execution still needs broader scheduling;
+the historical phase-list survey below remains an alternative for that work,
+not the implementation of this bounded subset.
+
+#### Historical scoping (roadmap L344 item 2 / L346): multiple-group-sync-barrier tessellation-control entries
+
+The following survey describes the former two-phase limitation, before the
+bounded patch-program lowering above.
 
 `splitTessellationControlEntry` (above) requires *exactly* one group-sync
 barrier, diagnosing (`F.getContext().emitError`) any entry with more than

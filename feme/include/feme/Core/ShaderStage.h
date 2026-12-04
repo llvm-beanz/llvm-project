@@ -73,6 +73,10 @@ enum class ShaderStage : uint8_t {
 /// value.
 llvm::StringRef getShaderStageAttrName();
 
+/// Marks a serialized whole-patch hull program, invoked once per patch and
+/// committing explicitly indexed control-point outputs.
+llvm::StringRef getTessellationPatchProgramAttrName();
+
 /// The canonical spelling of \p Stage, used by the `feme.shader.stage`
 /// attribute, reflection and diagnostics.
 llvm::StringRef getShaderStageName(ShaderStage Stage);

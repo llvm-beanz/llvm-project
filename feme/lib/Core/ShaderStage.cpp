@@ -17,6 +17,10 @@ using namespace llvm;
 
 StringRef feme::getShaderStageAttrName() { return "feme.shader.stage"; }
 
+StringRef feme::getTessellationPatchProgramAttrName() {
+  return "feme.tessellation.patch_program";
+}
+
 StringRef feme::getShaderStageName(ShaderStage Stage) {
   switch (Stage) {
   case ShaderStage::Vertex:

@@ -459,9 +459,13 @@ void lowerPatchConstantOutputStore(CallInst &CI, const SignatureElement &Elt,
     if (MaskConst && MaskConst->isZero())
       continue;
 
-    Value *InvocationIndex =
-        PerVertex ? getFlatInvocationIndex(Builder, WEnv, WaveSize, Lane)
-                  : Builder.getInt32(0);
+    Value *InvocationIndex = Builder.getInt32(0);
+    if (PerVertex)
+      InvocationIndex =
+          CI.getFunction()->hasFnAttribute(
+              getTessellationPatchProgramAttrName())
+              ? extractLaneOrScalar(Builder, CI.getArgOperand(4), Lane)
+              : getFlatInvocationIndex(Builder, WEnv, WaveSize, Lane);
     Value *Row = extractLaneOrScalar(Builder, CI.getArgOperand(1), Lane);
     Value *Component = extractLaneOrScalar(Builder, CI.getArgOperand(2), Lane);
     Value *Addr = computeStageStorageAddress(Builder, OutputLayout, Outputs,
@@ -813,7 +817,8 @@ Function *buildWrapper(Function &Body) {
   // file's own top comment), only a true `Output`-direction one does.
   std::optional<EntrySignature> Sig = feme::dxil::getEntrySignature(Body);
   bool HasPerVertexOutput =
-      Sig && any_of(Sig->Elements, [](const SignatureElement &Elt) {
+      !Body.hasFnAttribute(getTessellationPatchProgramAttrName()) && Sig &&
+      any_of(Sig->Elements, [](const SignatureElement &Elt) {
         return Elt.Direction == SignatureDirection::Output;
       });
 

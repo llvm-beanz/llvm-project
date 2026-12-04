@@ -10,6 +10,7 @@
 
 #include "feme/Core/Signature.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
+#include "llvm/IR/Function.h"
 
 using namespace llvm;
 using namespace feme;
@@ -17,6 +18,8 @@ using namespace feme;
 namespace feme::cpu {
 
 bool isPatchConstantPhase(const Function &F) {
+  if (F.hasFnAttribute(getTessellationPatchProgramAttrName()))
+    return true;
   std::optional<EntrySignature> Sig = feme::dxil::getEntrySignature(F);
   if (!Sig)
     return false;

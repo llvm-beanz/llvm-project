@@ -17,6 +17,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DIBuilder.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
@@ -4356,6 +4357,111 @@ TEST(CanonicalizeStageTest, SplitsHullEntryAtGroupSyncBarrier) {
   EXPECT_EQ(PCSig->Elements[0].Direction, SignatureDirection::PatchOutput);
   EXPECT_EQ(PCSig->Elements[0].SystemValue,
             SignatureSystemValue::TessFactorEdge);
+}
+
+TEST(CanonicalizeStageTest, GuardsBoundedPatchLocalMultiphasePrograms) {
+  for (unsigned Mode = 0; Mode != 13; ++Mode) {
+    SCOPED_TRACE(Mode);
+    LLVMContext Ctx;
+    bool SawError = false;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *DI, void *Context) {
+          if (DI->getSeverity() == DS_Error)
+            *static_cast<bool *>(Context) = true;
+        },
+        &SawError);
+    StringRef Count = Mode == 5   ? "0"
+                      : Mode == 6 ? "33"
+                      : Mode == 8 ? "5"
+                                  : "4";
+    StringRef CountAttr =
+        Mode == 7 ? "" : "\"feme.tessellation.output_control_points\"=\"";
+    std::string Assembly =
+        (Twine(R"(
+      @id = external addrspace(7) constant i32, !spirv.Decorations !0
+      @subgroup = external addrspace(7) constant i32, !spirv.Decorations !4
+      @member_id = external addrspace(7) constant {i32}, !feme.spirv.MemberDecorations !6
+      @out = external addrspace(8) global [4 x float], !spirv.Decorations !2
+      @external = external global i32
+      define void @main() #0 {
+      entry:
+        %id = load i32, ptr addrspace(7) @id
+        %cond = icmp eq i32 %id, 0
+        %out = getelementptr [4 x float], ptr addrspace(8) @out, i32 0, i32 %id
+        store float 1.0, ptr addrspace(8) %out
+        call void @_Z22__spirv_ControlBarrieriii(i32 2, i32 2, i32 4104)
+    )") +
+         (Mode == 1    ? "br i1 %cond, label %done, label %second\n"
+          : Mode == 11 ? "br i1 %cond, label %left, label %right\n"
+                         "left:\nbr label %second\n"
+                         "right:\nbr label %second\n"
+                       : "br label %second\n") +
+         "second:\n" + (Mode == 3 ? "store i32 1, ptr @external\n" : "") +
+         (Mode == 4 ? "%sg = load i32, ptr addrspace(7) @subgroup\n" : "") +
+         (Mode == 10 ? "%size = call i32 @llvm.spv.subgroup.size()\n" : "") +
+         (Mode == 12 ? "%member = load i32, ptr addrspace(7) @member_id\n"
+                     : "") +
+         "call void @_Z22__spirv_ControlBarrieriii(i32 " +
+         (Mode == 9 ? "3" : "2") + R"(, i32 2, i32 4104)
+        store float 2.0, ptr addrspace(8) %out
+    )" +
+         (Mode == 2    ? "br i1 %cond, label %second, label %done\n"
+          : Mode == 11 ? "switch i32 %id, label %done "
+                         "[i32 0, label %left i32 1, label %right]\n"
+                       : "br label %done\n") +
+         R"(
+      done:
+        ret void
+      }
+      declare void @_Z22__spirv_ControlBarrieriii(i32, i32, i32)
+      declare i32 @llvm.spv.subgroup.size()
+      attributes #0 = { "feme.shader.stage"="hull"
+    )" + CountAttr +
+         (Mode == 7 ? "" : Count) + (Mode == 7 ? "" : "\"") + R"( }
+      !0 = !{!1}
+      !1 = !{i32 11, i32 8}
+      !2 = !{!3}
+      !3 = !{i32 30, i32 0}
+      !4 = !{!5}
+      !5 = !{i32 11, i32 36}
+      !6 = !{!7}
+      !7 = !{i32 0, !0}
+    )")
+            .str();
+    auto M = parseIR(Ctx, Assembly);
+    ASSERT_TRUE(M);
+    if (Mode == 0) {
+      DIBuilder Debug(*M);
+      auto *File = Debug.createFile("patch.glsl", ".");
+      Debug.createCompileUnit(dwarf::DW_LANG_C99, File, "FeMe", false, "", 0);
+      auto *SP = Debug.createFunction(
+          File, "main", "main", File, 1,
+          Debug.createSubroutineType(Debug.getOrCreateTypeArray({})), 1,
+          DINode::FlagZero, DISubprogram::SPFlagDefinition);
+      M->getFunction("main")->setSubprogram(SP);
+      for (Instruction &I : instructions(M->getFunction("main")))
+        I.setDebugLoc(DILocation::get(Ctx, 1, 1, SP));
+      Debug.finalize();
+    }
+    run(*M);
+    EXPECT_EQ(SawError, Mode != 0);
+    Function *Program = M->getFunction("main.patchconstant");
+    EXPECT_EQ(Program != nullptr, Mode == 0);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+    if (Mode == 0) {
+      ASSERT_NE(Program, nullptr);
+      EXPECT_TRUE(
+          Program->hasFnAttribute(getTessellationPatchProgramAttrName()));
+      auto Sig = dxil::getEntrySignature(*Program);
+      ASSERT_TRUE(Sig);
+      EXPECT_TRUE(none_of(Sig->Elements, [](const SignatureElement &Elt) {
+        return Elt.Direction == SignatureDirection::PatchOutput;
+      }));
+      EXPECT_EQ(M->getFunction("main")->getInstructionCount(), 1u);
+      EXPECT_FALSE(run(*M));
+      EXPECT_FALSE(verifyModule(*M, &errs()));
+    }
+  }
 }
 
 TEST(CanonicalizeStageTest, HoistsMatchingHullSelectionBarriers) {

@@ -11,6 +11,7 @@
 #include "feme/Core/ShaderStage.h"
 #include "feme/Core/Signature.h"
 #include "feme/Core/StageOps.h"
+#include "feme/Graphics/Patch.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 #include "feme/Transforms/Graphics/StageIOGlobal.h"
 
@@ -27,7 +28,9 @@
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/CycleInfo.h"
 #include "llvm/IR/DataLayout.h"
+#include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
@@ -40,6 +43,7 @@
 #include "llvm/IR/IntrinsicsSPIRV.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ReplaceConstant.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
@@ -3868,6 +3872,261 @@ void hoistCommonTessellationControlBarriers(Function &F) {
   }
 }
 
+/// Serialize a bounded patch's invocations between unconditional barriers.
+/// Each clone retains its own SSA values and local storage, while all clones
+/// share the patch's output storage. Weaving their phase edges preserves real
+/// cross-invocation communication without spilling pointers into dead frames.
+bool buildTessellationPatchProgram(Function &F,
+                                   SmallVectorImpl<CallInst *> &Barriers,
+                                   Function *&PatchConstantPhase) {
+  unsigned Count = 0;
+  Attribute CountAttr =
+      F.getFnAttribute("feme.tessellation.output_control_points");
+  if (!CountAttr.isStringAttribute() ||
+      CountAttr.getValueAsString().getAsInteger(10, Count) || !F.arg_empty() ||
+      !F.getReturnType()->isVoidTy() || Count == 0 ||
+      Count > MaxPatchControlPoints ||
+      F.getParent()->getFunction((F.getName() + ".patchconstant").str()))
+    return false;
+  DominatorTree DT(F);
+  PostDominatorTree PDT(F);
+  CycleInfo Cycles;
+  Cycles.compute(F);
+  for (CallInst *Barrier : Barriers) {
+    if (Cycles.getCycle(Barrier->getParent()) ||
+        !PDT.dominates(Barrier->getParent(), &F.getEntryBlock()))
+      return false;
+    if (Barrier->getCalledFunction()->getIntrinsicID() ==
+            Intrinsic::not_intrinsic &&
+        (Barrier->arg_size() != 3 ||
+         getConstInt(Barrier->getArgOperand(0)) != 2))
+      return false;
+  }
+  llvm::sort(Barriers, [&](CallInst *A, CallInst *B) {
+    return A != B && DT.dominates(A, B);
+  });
+  for (unsigned I = 1; I != Barriers.size(); ++I)
+    if (!DT.dominates(Barriers[I - 1], Barriers[I]))
+      return false;
+
+  SmallVector<GlobalVariable *> Outputs;
+  SmallPtrSet<GlobalVariable *, 8> SeenOutputs;
+  SmallVector<LoadInst *> InvocationIDs;
+  auto IsForwardedBuiltin = [](SignatureSystemValue Sys) {
+    switch (Sys) {
+    case SignatureSystemValue::PatchVertices:
+    case SignatureSystemValue::PrimitiveID:
+    case SignatureSystemValue::ViewIndex:
+    case SignatureSystemValue::Position:
+    case SignatureSystemValue::PointSize:
+    case SignatureSystemValue::ClipDistance:
+    case SignatureSystemValue::CullDistance:
+      return true;
+    default:
+      return false;
+    }
+  };
+  for (Instruction &I : instructions(F)) {
+    if (auto *AI = dyn_cast<AllocaInst>(&I); AI && !AI->isStaticAlloca())
+      return false;
+    if (auto *CI = dyn_cast<CallInst>(&I)) {
+      if (isSPIRVGroupSyncBarrier(*CI))
+        continue;
+      Function *Callee = CI->getCalledFunction();
+      if (!Callee || !Callee->isIntrinsic() || CI->isConvergent() ||
+          (!isa<LifetimeIntrinsic>(CI) &&
+           (!Callee->hasFnAttribute(Attribute::Speculatable) ||
+            CI->mayReadOrWriteMemory())))
+        return false;
+    }
+    Value *Pointer = nullptr;
+    if (auto *Load = dyn_cast<LoadInst>(&I)) {
+      if (!Load->isSimple())
+        return false;
+      Pointer = Load->getPointerOperand();
+    } else if (auto *Store = dyn_cast<StoreInst>(&I)) {
+      if (!Store->isSimple())
+        return false;
+      Pointer = Store->getPointerOperand();
+    } else if (I.mayReadOrWriteMemory() && !isa<LifetimeIntrinsic>(I) &&
+               !isa<AllocaInst>(I)) {
+      return false;
+    }
+    if (!Pointer)
+      continue;
+    Value *Root = getUnderlyingObject(Pointer);
+    if (isa<AllocaInst>(Root))
+      continue;
+    auto *GV = dyn_cast<GlobalVariable>(Root);
+    unsigned AS = 0;
+    if (!isSPIRVStageIOGlobal(GV, AS))
+      return false;
+    auto D = parseSPIRVDecorations(GV->getMetadata("spirv.Decorations"));
+    if (AS == 7) {
+      if (!isa<LoadInst>(I))
+        return false;
+      if (D.BuiltIn) {
+        SignatureSystemValue Sys = getSystemValueForBuiltIn(*D.BuiltIn);
+        if (Sys == SignatureSystemValue::OutputControlPointID) {
+          if (!I.getType()->isIntegerTy(32) || Pointer != GV)
+            return false;
+          InvocationIDs.push_back(cast<LoadInst>(&I));
+        } else if (!IsForwardedBuiltin(Sys)) {
+          return false;
+        }
+      }
+      for (const auto &KV : parseSPIRVMemberDecorations(
+               GV->getMetadata("feme.spirv.MemberDecorations")))
+        if (KV.second.BuiltIn &&
+            !IsForwardedBuiltin(getSystemValueForBuiltIn(*KV.second.BuiltIn)))
+          return false;
+    } else if (AS == 8) {
+      if (!isPatchOutputDecoration(D)) {
+        auto *AT = dyn_cast<ArrayType>(GV->getValueType());
+        if (!AT || AT->getNumElements() < Count)
+          return false;
+      }
+      if (SeenOutputs.insert(GV).second)
+        Outputs.push_back(GV);
+    } else {
+      return false;
+    }
+  }
+  if (Outputs.empty())
+    return false;
+
+  // From here on all candidate checks have succeeded. Materialize constant
+  // GEPs before remapping their global roots to activation-local allocations.
+  SmallVector<Constant *> OutputConstants(Outputs.begin(), Outputs.end());
+  convertUsersOfConstantsToInstructions(OutputConstants, &F);
+  SmallVector<BasicBlock *> PhaseStarts{&F.getEntryBlock()};
+  for (CallInst *Barrier : Barriers)
+    PhaseStarts.push_back(Barrier->getParent()->splitBasicBlock(
+        std::next(Barrier->getIterator()), "patch.phase"));
+
+  Module &M = *F.getParent();
+  Function *Program = Function::Create(F.getFunctionType(), F.getLinkage(),
+                                       F.getName() + ".patchconstant", M);
+  BasicBlock *Entry = BasicBlock::Create(F.getContext(), "entry", Program);
+  IRBuilder<> B(Entry);
+  DenseMap<GlobalVariable *, AllocaInst *> Storage;
+  ValueToValueMapTy Shared;
+  for (GlobalVariable *GV : Outputs) {
+    AllocaInst *Local =
+        B.CreateAlloca(GV->getValueType(), nullptr, GV->getName() + ".patch");
+    Storage[GV] = Local;
+    if (GV->hasInitializer())
+      B.CreateStore(GV->getInitializer(), Local);
+    Shared[GV] = Local;
+  }
+
+  // These are now private frame pointers, not uniform stage-output pointers.
+  struct OutputPointerRemapper final : ValueMapTypeRemapper {
+    Type *remapType(Type *Ty) override {
+      if (auto *PT = dyn_cast<PointerType>(Ty);
+          PT && PT->getAddressSpace() == 8)
+        return PointerType::get(Ty->getContext(), 0);
+      return Ty;
+    }
+  } PointerTypes;
+  SmallVector<SmallVector<BasicBlock *>> Starts;
+  SmallVector<SmallVector<CallInst *>> ClonedBarriers;
+  SmallVector<SmallVector<ReturnInst *>> Returns;
+  for (unsigned Invocation = 0; Invocation != Count; ++Invocation) {
+    ValueToValueMapTy Map;
+    for (auto KV : Shared)
+      Map[KV.first] = KV.second;
+    SmallVector<ReturnInst *> Rets;
+    std::string Suffix = (".invocation." + Twine(Invocation)).str();
+    if (Invocation == 0) {
+      CloneFunctionInto(Program, &F, Map,
+                        CloneFunctionChangeType::GlobalChanges, Rets,
+                        Suffix.c_str(), nullptr, &PointerTypes);
+    } else {
+      if (DISubprogram *SP = F.getSubprogram())
+        Map.MD()[SP].reset(Program->getSubprogram());
+      CloneFunctionBodyInto(*Program, F, Map, RF_None, Rets, Suffix.c_str(),
+                            nullptr, &PointerTypes);
+    }
+    SmallVector<BasicBlock *> InvocationStarts;
+    for (BasicBlock *Start : PhaseStarts)
+      InvocationStarts.push_back(cast<BasicBlock>(Map[Start]));
+    Starts.push_back(std::move(InvocationStarts));
+    SmallVector<CallInst *> Calls;
+    for (CallInst *Barrier : Barriers)
+      Calls.push_back(cast<CallInst>(Map[Barrier]));
+    ClonedBarriers.push_back(std::move(Calls));
+    Returns.push_back(std::move(Rets));
+    for (LoadInst *ID : InvocationIDs) {
+      auto *Clone = cast<LoadInst>(Map[ID]);
+      Clone->replaceAllUsesWith(B.getInt32(Invocation));
+      Clone->eraseFromParent();
+    }
+  }
+
+  BasicBlock *Commit = BasicBlock::Create(F.getContext(), "commit", Program);
+  for (unsigned Invocation = 0; Invocation != Count; ++Invocation) {
+    for (unsigned Phase = 0; Phase != Barriers.size(); ++Phase) {
+      CallInst *Barrier = ClonedBarriers[Invocation][Phase];
+      BasicBlock *Next = Invocation + 1 == Count
+                             ? Starts[0][Phase + 1]
+                             : Starts[Invocation + 1][Phase];
+      Barrier->getParent()->getTerminator()->setSuccessor(0, Next);
+      Barrier->eraseFromParent();
+    }
+    for (ReturnInst *Ret : Returns[Invocation]) {
+      IRBuilder<> AtRet(Ret);
+      AtRet.CreateBr(Invocation + 1 == Count ? Commit
+                                             : Starts[Invocation + 1].back());
+      Ret->eraseFromParent();
+    }
+  }
+  for (Instruction &I : make_early_inc_range(instructions(Program)))
+    if (auto *AI = dyn_cast<AllocaInst>(&I); AI && AI->getParent() != Entry)
+      AI->moveBefore(*Entry, Entry->end());
+  B.SetInsertPoint(Entry);
+  B.CreateBr(Starts[0][0]);
+
+  BasicBlock *Copy =
+      BasicBlock::Create(F.getContext(), "copy.outputs", Program);
+  BasicBlock *Exit = BasicBlock::Create(F.getContext(), "exit", Program);
+  B.SetInsertPoint(Commit);
+  B.CreateBr(Copy);
+  B.SetInsertPoint(Copy);
+  PHINode *Index = B.CreatePHI(B.getInt32Ty(), 2, "control.point");
+  Index->addIncoming(B.getInt32(0), Commit);
+  for (GlobalVariable *GV : Outputs) {
+    auto D = parseSPIRVDecorations(GV->getMetadata("spirv.Decorations"));
+    if (isPatchOutputDecoration(D))
+      continue;
+    Type *Ty = GV->getValueType();
+    Value *Src = B.CreateInBoundsGEP(Ty, Storage[GV], {B.getInt32(0), Index});
+    // Keep the control-point array dimension for stage-IO canonicalization.
+    Value *Dst = B.Insert(
+        GetElementPtrInst::CreateInBounds(Ty, GV, {B.getInt32(0), Index}));
+    B.CreateStore(B.CreateLoad(cast<ArrayType>(Ty)->getElementType(), Src),
+                  Dst);
+  }
+  Value *Next = B.CreateAdd(Index, B.getInt32(1));
+  Index->addIncoming(Next, Copy);
+  B.CreateCondBr(B.CreateICmpULT(Next, B.getInt32(Count)), Copy, Exit);
+  B.SetInsertPoint(Exit);
+  for (GlobalVariable *GV : Outputs) {
+    auto D = parseSPIRVDecorations(GV->getMetadata("spirv.Decorations"));
+    if (isPatchOutputDecoration(D))
+      B.CreateStore(B.CreateLoad(GV->getValueType(), Storage[GV]), GV);
+  }
+  B.CreateRetVoid();
+  Program->addFnAttr(getTessellationPatchProgramAttrName());
+  Program->addFnAttr("feme.entry.name",
+                     (getEntryPointName(F) + ".patchconstant").str());
+  F.deleteBody();
+  BasicBlock *Empty = BasicBlock::Create(F.getContext(), "entry", &F);
+  IRBuilder<>(Empty).CreateRetVoid();
+  PatchConstantPhase = Program;
+  return true;
+}
+
 bool splitTessellationControlEntry(Function &F, Function *&PatchConstantPhase) {
   PatchConstantPhase = nullptr;
   hoistPureTessellationControlLoopBarriers(F);
@@ -3879,9 +4138,12 @@ bool splitTessellationControlEntry(Function &F, Function *&PatchConstantPhase) {
   if (Barriers.empty())
     return splitBarrierlessTessellationControlEntry(F, PatchConstantPhase);
   if (Barriers.size() != 1) {
+    if (buildTessellationPatchProgram(F, Barriers, PatchConstantPhase))
+      return true;
     F.getContext().emitError(
         "feme-canonicalize-stage: tessellation-control SPIR-V entry points "
-        "currently support exactly one group-sync barrier");
+        "require one group-sync barrier or a bounded unconditional "
+        "patch-local multiphase program");
     return false;
   }
 
