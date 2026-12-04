@@ -120,8 +120,8 @@ acceptance and W2 remain open; no CTS run or advertisement change is claimed.
 
 The supplied 3,261,994-case report contained 199 Fail, 16 InternalError and
 17 Unrun results. A fresh, serial, single-case baseline reproduced all 232
-problem cases exactly. After the repairs below, **224 cases pass**:
-152 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
+problem cases exactly. After the repairs below, **225 cases pass**:
+153 repaired in LLVM/FeMe and 72 repaired in the adjacent CTS checkout.
 This is a rerun of the reported problems, not another full CTS run.
 
 | Repaired family | Passing formerly broken cases |
@@ -171,6 +171,7 @@ This is a rerun of the reported problems, not another full CTS run.
 | Closed exit-check prefixes containing finalized conditional-header children | 2 |
 | Cumulative invocation masks through closed prefixes and finalized children | 1 |
 | Bounded parallel scheduling of finite nested-barrier compute groups | 1 |
+| Genuine bounded patch-local multiphase tessellation-control barriers | 1 |
 | Divergent closed non-returning arms and output trees | 3 |
 | Returning-path reconvergence around a nested non-returning arm | 1 |
 | CTS mesh interface host std430 layout | 58 |
@@ -2243,6 +2244,63 @@ truthful conformance version, missing mandatory features and genuine
 multiphase tessellation-control barriers. Four larger original runner
 timeouts and one intentional device-loss timeout remain excluded and were
 not relaunched. No capability advertisement or timeout policy changed.
+
+### Genuine bounded patch-local multiphase tessellation-control barriers
+
+`dEQP-VK.tessellation.shader_input_output.barrier` now passes. A fresh
+baseline reproduces pipeline-creation failure: its shader communicates
+between 32 invocations across six barriers, requiring seven real phases.
+Dropping barriers or weakening feature advertisements is not a repair.
+
+The compiler serializes bounded patch-local programs by weaving one clone
+per control-point invocation at each unconditional workgroup barrier.
+Every invocation completes a phase before any enters the next. Shared
+control-point/patch outputs live in one activation; SSA values and local
+allocations remain private to their source invocation. Output pointers
+become private-frame pointers rather than retaining the stage address
+space. The final once-per-patch wrapper commits explicit control-point
+indices through the existing per-vertex/patch-output ABI. Existing
+zero-/one-barrier lowering is unchanged. Conditional/cyclic barriers,
+subgroup-dependent operations and external mutable memory remain
+conservatively diagnosed.
+
+New native tests verify 32 communicating invocations at widths 4 and 8,
+six barriers, shared patch writers, neighbor reads, retained SSA/local
+values, repeated patches with different inputs, output guards, and
+explicitly indexed output without any patch constants. Compiler checks
+also cover debug metadata, repeat-pass stability and twelve unsupported
+shapes, including irreducible barrier cycles.
+
+The accepted cached, assertion-enabled, PCH-free `check-feme` passes
+**4,537 checks / 29 Unsupported** in **321.91 seconds**. Its JSON contains
+only `PASS` and `UNSUPPORTED`, with no retry/`FLAKYPASS`. An earlier full
+run had a differential-harness retry and is not the accepted result.
+
+Exact comparisons against the 224-pass baseline find only this tessellation
+case changing Fail to Pass: **225 Pass / 2 Fail** out of 227 finite
+original cases. Broader controls remain **766 Pass / 1 Fail /
+2 NotSupported** out of 769, including GraphicsFuzz 756 Pass / 1 Fail.
+All 72 loop controls and 26 focused controls pass unchanged. An additional
+**282 originally passing tessellation/barrier controls** pass: 27 shader
+I/O, 85 miscellaneous draws, 168 tessellation I/O and two SPIR-V graphics
+barrier cases. Their original final statuses were verified.
+
+Artifacts are in `cts-followup-20261203-1910/`; accepted reports are
+`tess-{original,broader,loop-controls,focused,tess-controls}-final/report.txt`.
+`tess-full-guards.log`/`tess-full-guards-results.json` contain the accepted
+full suite. `tess-comparison-verification.log` verifies exact keys/statuses
+and **1,379** final nonempty FeMe QPAs (229 original, 770 broader,
+72 loop, 26 focused and 282 tessellation controls), and all **1,390**
+current-request QPAs including baseline/prototypes. Every selection
+confirmed FeMe in its launch environment and did not overlap builds/full
+suites.
+
+This is not another full CTS run or a conformance claim. Two original
+finite failures remain: truthful conformance version and missing mandatory
+features. Four larger original runner timeouts and one intentional
+device-loss timeout remain excluded and were not relaunched. General
+resource-sharing/cyclic barriers, feature completeness and watchdog work
+remain open; capability advertisements and timeout policies are unchanged.
 
 ## Executed-descriptor validation prerequisite, not CTS
 
