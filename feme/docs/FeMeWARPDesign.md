@@ -2822,6 +2822,20 @@ footprint and texture-copy controls pass together. Shader/UAV/alias/plane state
 histories and complete W2 acceptance remain separate gates; no runtime, ABI,
 feature advertisement or KMD changes accompany this fixture extension.
 
+Profile v197 extends the existing NV12/P010/P016 plane fixture with 96
+owned/reference controls. Copy uploads hand off to direct/compute queues;
+ordinary per-plane/layer COPY_SOURCE states or independently pending splits
+survive separate consumer submissions. Split ends interleave reversed-order
+plane readbacks, followed by normalized/integer shader views and typed nulls.
+Normal execution replays all three lists with freshly tagged texels and exact
+byte/numeric/padding oracles, including unchanged upload storage. Held execution
+releases all three lists and allocators while the producer gate blocks both
+queues. Placed arrays retain bounded first-use residency, and stock array
+shader controls retain their documented luma-only restriction. All 115
+new/existing planar controls pass together. Foreign shared-plane contracts,
+other shader/UAV/alias histories, pressure/priority evidence and complete W2
+acceptance remain open; runtime and ABI behavior are unchanged.
+
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
 and before actual buffer/image/counter accesses inside a group. A failed poll

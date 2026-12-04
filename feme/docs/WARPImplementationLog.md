@@ -730,6 +730,36 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v197 public planar state histories
+
+Ninety-six owned/reference controls extend the existing NV12/P010/P016
+fixture, using committed scalar textures and three-layer placed arrays.
+Copy-queue uploads signal a GPU fence before direct or compute consumers.
+The first consumer list copies all planes and establishes explicit
+COPY_SOURCE states or independent per-plane/layer split begins. A separate
+submission reads the planes in reverse order, ending only the split about
+to be consumed while other subresources remain pending, then transitions
+to NON_PIXEL_SHADER_RESOURCE for normalized and integer shader reads.
+
+Normal controls restore copy/UAV states and replay all three lists three
+times with new texel tags. Independent scalar oracles check complete copied
+planes, boxed chroma replacement, numeric shader results, typed nulls,
+readback padding and unchanged upload storage. Held controls check untouched
+readback and release all three command lists and allocators before opening
+the producer gate. Placed arrays retain the existing bounded nonresident
+heap's first-use residency handoff. Stock array shader controls retain the
+documented luma-only restriction; all routes still check every copied plane.
+
+All 115 new/existing planar controls pass in 20.65 seconds
+(`build-rel\w2-v197-planar-history.log`), including all 96 new state histories.
+The harness builds with /W4 /WX and assertions. No production state tracking,
+compiler behavior, bridge22/artifact20, public feature advertisement or KMD
+changes accompany this fixture extension. Foreign shared-plane contracts,
+remaining admitted binding/descriptor/resource and shader/UAV/alias/state/
+queue matrices, and isolated-host residency/priority evidence or verified
+public admission constraints still prevent W2 closure. No additional policy
+exception or shared-host pressure test was introduced.
+
 #### Profile v196 full regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled main build passes all

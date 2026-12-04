@@ -1745,7 +1745,9 @@ HRESULT exerciseReservedResourceRejection(ID3D12Device *Device, bool Texture) {
 
 HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                               bool PlacedArray, bool Reference,
-                              bool CopyHandoff) {
+                              bool CopyHandoff, bool StateHistory, bool Ordered,
+                              bool SplitHistory,
+                              D3D12_COMMAND_LIST_TYPE ConsumerType) {
   const UINT16 Layers = PlacedArray ? 3 : 1;
   const UINT Subresources = 2 * Layers;
   const bool Wide = PlanarFormat != DXGI_FORMAT_NV12;
@@ -1867,6 +1869,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     return report("Create planar shader output", Result);
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
   void *Memory = nullptr;
+  UINT Salt = 0;
   auto WriteTexels = [&](unsigned char *Data) {
     for (UINT I = 0; I < Subresources; ++I)
       for (UINT Row = 0; Row < Rows[I]; ++Row)
@@ -1875,7 +1878,7 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
                X] = Wide && !(X % 2)
                         ? static_cast<unsigned char>(LowByte)
                         : static_cast<unsigned char>(I * 41 + Row * 11 +
-                                                     (Wide ? X / 2 : X));
+                                                     (Wide ? X / 2 : X) + Salt);
   };
   auto Seed = [&](ID3D12Resource *Resource, unsigned char Value,
                   bool Pattern) -> HRESULT {
@@ -2025,9 +2028,11 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   ComPtr<ID3D12CommandQueue> Queue;
   ComPtr<ID3D12CommandAllocator> Allocator;
   ComPtr<ID3D12GraphicsCommandList> List;
-  ComPtr<ID3D12Fence> Fence;
+  ComPtr<ID3D12CommandAllocator> StateAllocator;
+  ComPtr<ID3D12GraphicsCommandList> StateList;
+  ComPtr<ID3D12Fence> Fence, Gate;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
-  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  QueueDesc.Type = ConsumerType;
   Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
   if (SUCCEEDED(Result))
     Result = Device->CreateCommandAllocator(QueueDesc.Type,
@@ -2038,6 +2043,8 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   if (SUCCEEDED(Result))
     Result =
         Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (SUCCEEDED(Result) && Ordered)
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
   if (FAILED(Result))
     return report("Create planar command objects", Result);
   ComPtr<ID3D12CommandQueue> CopyQueue;
@@ -2115,6 +2122,29 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       List->ResourceBarrier(1, &Barrier);
     }
   List->CopyResource(Texture.Get(), CopySource.Get());
+  if (StateHistory) {
+    for (UINT I = 0; I < Subresources; ++I) {
+      D3D12_RESOURCE_BARRIER Barrier{};
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Barrier.Flags = SplitHistory ? D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY
+                                   : D3D12_RESOURCE_BARRIER_FLAG_NONE;
+      Barrier.Transition = {Texture.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE};
+      List->ResourceBarrier(1, &Barrier);
+    }
+    Result = List->Close();
+    if (FAILED(Result))
+      return report("Close planar state-history preparation", Result);
+    StateList = std::move(List);
+    StateAllocator = std::move(Allocator);
+    Result =
+        Device->CreateCommandAllocator(ConsumerType, IID_PPV_ARGS(&Allocator));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandList(0, ConsumerType, Allocator.Get(),
+                                         nullptr, IID_PPV_ARGS(&List));
+    if (FAILED(Result))
+      return report("Create planar state-history consumer", Result);
+  }
   Tex.pResource = Texture.Get();
   Staging.pResource = Readback.Get();
   for (UINT I = Subresources; I-- != 0;) {
@@ -2122,10 +2152,14 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
     Staging.PlacedFootprint = Footprints[I];
     D3D12_RESOURCE_BARRIER Barrier{};
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Flags = SplitHistory ? D3D12_RESOURCE_BARRIER_FLAG_END_ONLY
+                                 : D3D12_RESOURCE_BARRIER_FLAG_NONE;
     Barrier.Transition = {Texture.Get(), I, D3D12_RESOURCE_STATE_COPY_DEST,
                           D3D12_RESOURCE_STATE_COPY_SOURCE};
-    List->ResourceBarrier(1, &Barrier);
+    if (!StateHistory || SplitHistory)
+      List->ResourceBarrier(1, &Barrier);
     List->CopyTextureRegion(&Staging, 0, 0, 0, &Tex, nullptr);
+    Barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
     Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     Barrier.Transition.StateAfter =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -2157,6 +2191,17 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
   List->CopyBufferRegion(Readback.Get(), OutputOffset + NullOffset,
                          Output.Get(), NullOffset,
                          NormalizedBytes + IntegerBytes);
+  if (StateHistory) {
+    Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    List->ResourceBarrier(1, &Barrier);
+    for (UINT I = 0; I < Subresources; ++I) {
+      Barrier.Transition = {Texture.Get(), I,
+                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                            D3D12_RESOURCE_STATE_COPY_DEST};
+      List->ResourceBarrier(1, &Barrier);
+    }
+  }
   Result = List->Close();
   if (FAILED(Result))
     return report("Close planar copy list", Result);
@@ -2184,77 +2229,149 @@ HRESULT exercisePlanarTexture(ID3D12Device *Device, DXGI_FORMAT PlanarFormat,
       if (FAILED(Result))
         return report("Queue planar heap first-use residency", Result);
     }
-    ID3D12CommandList *Producer[] = {CopyList.Get()};
-    CopyQueue->ExecuteCommandLists(1, Producer);
-    Result = report("Signal planar copy producer",
-                    CopyQueue->Signal(Fence.Get(), 1));
-    if (FAILED(Result))
-      return Result;
-    Result =
-        report("Wait for planar copy producer", Queue->Wait(Fence.Get(), 1));
-    if (FAILED(Result)) {
-      HRESULT Cleanup = waitFence(Fence.Get(), 1);
-      return FAILED(Cleanup) ? Cleanup : Result;
+  }
+  for (UINT Repeat = 0; Repeat < (StateHistory && !Ordered ? 3u : 1u);
+       ++Repeat) {
+    Salt = Repeat * 13;
+    if (Repeat) {
+      Result = Seed(Upload.Get(), 0xab, true);
+      if (SUCCEEDED(Result))
+        Result = Seed(Readback.Get(), 0xcd, false);
+      if (FAILED(Result))
+        return report("Seed planar state-history replay", Result);
     }
-  }
-  ID3D12CommandList *Commands[] = {List.Get()};
-  Queue->ExecuteCommandLists(1, Commands);
-  Result = waitQueue(Queue.Get(), Fence.Get(), PlacedArray ? 2 : 1);
-  if (SUCCEEDED(Result) && ResidencyFence &&
-      ResidencyFence->GetCompletedValue() != 1)
-    return report("Planar heap residency fence value mismatch", E_FAIL);
-  if (SUCCEEDED(Result))
-    Result = Device->GetDeviceRemovedReason();
-  if (FAILED(Result))
-    return report("Execute planar commands", Result);
-  std::array<unsigned char, Bytes> Expected;
-  Expected.fill(0xcd);
-  WriteTexels(Expected.data());
-  if (PlacedArray) {
-    size_t TexelBytes = Wide ? 4 : 2;
-    const auto &From = Footprints[Layers];
-    std::memcpy(Expected.data() + Footprints[Subresources - 1].Offset,
-                Expected.data() + From.Offset + From.Footprint.RowPitch +
-                    2 * TexelBytes,
-                TexelBytes);
-  }
-  auto Sample = [&](UINT Byte) { return Wide ? (Byte << 8) | LowByte : Byte; };
-  const UINT Sampled[] = {8,
-                          6,
-                          4,
-                          3,
-                          Sample(PlacedArray ? 79u : 38u),
-                          Sample(PlacedArray ? 220u : 56u),
-                          Sample(PlacedArray ? 221u : 57u),
-                          0,
-                          2,
-                          2,
-                          Sample(138),
-                          Sample(139)};
-  const UINT Luma[] = {8, 6, 2, Sample(79)};
-  std::memcpy(Expected.data() + OutputOffset, LumaOnly ? Luma : Sampled,
-              NormalizedBytes);
-  const UINT IntegerValues[] = {Sampled[4], Sampled[5],  Sampled[6],
-                                Sampled[7], Sampled[10], Sampled[11]};
-  std::memcpy(Expected.data() + OutputOffset + NormalizedBytes, IntegerValues,
-              IntegerBytes);
-  std::memset(Expected.data() + OutputOffset + NullOffset, 0,
-              NormalizedBytes + IntegerBytes);
-  Result = Readback->Map(0, &Full, &Memory);
-  if (FAILED(Result))
-    return report("Map planar readback", Result);
-  bool Valid = false;
-  if (Memory) {
-    auto Mismatch = std::mismatch(Expected.begin(), Expected.end(),
-                                  static_cast<const unsigned char *>(Memory));
-    Valid = Mismatch.first == Expected.end();
+    if (Ordered) {
+      Result = CopyQueue->Wait(Gate.Get(), 1);
+      if (FAILED(Result))
+        return report("Hold planar state-history producer", Result);
+    }
+    const UINT64 CompletionValue = StateHistory  ? 2 * Repeat + 2
+                                   : PlacedArray ? 2
+                                                 : 1;
+    if (CopyHandoff) {
+      ID3D12CommandList *Producer[] = {CopyList.Get()};
+      CopyQueue->ExecuteCommandLists(1, Producer);
+      Result = report("Signal planar copy producer",
+                      CopyQueue->Signal(Fence.Get(), CompletionValue - 1));
+      if (FAILED(Result)) {
+        if (Ordered)
+          report("Release failed planar producer gate", Gate->Signal(1));
+        return Result;
+      }
+      Result = report("Wait for planar copy producer",
+                      Queue->Wait(Fence.Get(), CompletionValue - 1));
+      if (FAILED(Result)) {
+        if (Ordered)
+          report("Release failed planar producer gate", Gate->Signal(1));
+        HRESULT Cleanup = waitFence(Fence.Get(), CompletionValue - 1);
+        return FAILED(Cleanup) ? Cleanup : Result;
+      }
+    }
+    if (StateHistory) {
+      ID3D12CommandList *Prepare[] = {StateList.Get()};
+      Queue->ExecuteCommandLists(1, Prepare);
+    }
+    ID3D12CommandList *Commands[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Commands);
+    Result = Queue->Signal(Fence.Get(), CompletionValue);
+    if (Ordered) {
+      HRESULT MapResult = Readback->Map(0, &Full, &Memory);
+      bool Untouched = SUCCEEDED(MapResult) && Memory;
+      if (Untouched)
+        for (UINT I = 0; I < Bytes; ++I)
+          Untouched &= static_cast<const unsigned char *>(Memory)[I] == 0xcd;
+      if (SUCCEEDED(MapResult))
+        Readback->Unmap(0, &None);
+      List.Reset();
+      Allocator.Reset();
+      StateList.Reset();
+      StateAllocator.Reset();
+      CopyList.Reset();
+      CopyAllocator.Reset();
+      HRESULT Released =
+          report("Release planar producer gate", Gate->Signal(1));
+      if (FAILED(Released))
+        return Released;
+      if (FAILED(MapResult))
+        return report("Map held planar readback", MapResult);
+      if (!Untouched)
+        return report("Planar commands ran before their producer gate", E_FAIL);
+    }
+    if (SUCCEEDED(Result))
+      Result = waitFence(Fence.Get(), CompletionValue);
+    if (SUCCEEDED(Result) && ResidencyFence &&
+        ResidencyFence->GetCompletedValue() != 1)
+      return report("Planar heap residency fence value mismatch", E_FAIL);
+    if (SUCCEEDED(Result))
+      Result = Device->GetDeviceRemovedReason();
+    if (FAILED(Result))
+      return report("Execute planar commands", Result);
+    std::array<unsigned char, Bytes> Expected;
+    Expected.fill(0xcd);
+    WriteTexels(Expected.data());
+    if (PlacedArray) {
+      size_t TexelBytes = Wide ? 4 : 2;
+      const auto &From = Footprints[Layers];
+      std::memcpy(Expected.data() + Footprints[Subresources - 1].Offset,
+                  Expected.data() + From.Offset + From.Footprint.RowPitch +
+                      2 * TexelBytes,
+                  TexelBytes);
+    }
+    auto Sample = [&](UINT Byte) {
+      Byte = (Byte + Salt) & 255;
+      return Wide ? (Byte << 8) | LowByte : Byte;
+    };
+    const UINT Sampled[] = {8,
+                            6,
+                            4,
+                            3,
+                            Sample(PlacedArray ? 79u : 38u),
+                            Sample(PlacedArray ? 220u : 56u),
+                            Sample(PlacedArray ? 221u : 57u),
+                            0,
+                            2,
+                            2,
+                            Sample(138),
+                            Sample(139)};
+    const UINT Luma[] = {8, 6, 2, Sample(79)};
+    std::memcpy(Expected.data() + OutputOffset, LumaOnly ? Luma : Sampled,
+                NormalizedBytes);
+    const UINT IntegerValues[] = {Sampled[4], Sampled[5],  Sampled[6],
+                                  Sampled[7], Sampled[10], Sampled[11]};
+    std::memcpy(Expected.data() + OutputOffset + NormalizedBytes, IntegerValues,
+                IntegerBytes);
+    std::memset(Expected.data() + OutputOffset + NullOffset, 0,
+                NormalizedBytes + IntegerBytes);
+    Result = Readback->Map(0, &Full, &Memory);
+    if (FAILED(Result))
+      return report("Map planar readback", Result);
+    bool Valid = false;
+    if (Memory) {
+      auto Mismatch = std::mismatch(Expected.begin(), Expected.end(),
+                                    static_cast<const unsigned char *>(Memory));
+      Valid = Mismatch.first == Expected.end();
+      if (!Valid)
+        std::fprintf(stderr, "Planar byte %zu: expected %u, got %u\n",
+                     static_cast<size_t>(Mismatch.first - Expected.begin()),
+                     unsigned(*Mismatch.first), unsigned(*Mismatch.second));
+    }
+    Readback->Unmap(0, &None);
     if (!Valid)
-      std::fprintf(stderr, "Planar byte %zu: expected %u, got %u\n",
-                   static_cast<size_t>(Mismatch.first - Expected.begin()),
-                   unsigned(*Mismatch.first), unsigned(*Mismatch.second));
+      return report("Planar storage or padding mismatch", E_FAIL);
+    Expected.fill(0xab);
+    WriteTexels(Expected.data());
+    Result = Upload->Map(0, &Full, &Memory);
+    if (FAILED(Result))
+      return report("Map planar upload verification", Result);
+    Valid = Memory && !std::memcmp(Memory, Expected.data(), Expected.size());
+    Upload->Unmap(0, &None);
+    if (!Valid)
+      return report("Planar commands modified upload storage", E_FAIL);
   }
-  Readback->Unmap(0, &None);
-  return Valid ? S_OK : report("Planar storage or padding mismatch", E_FAIL);
+  std::printf("Planar copies, shader reads, guards and lifetime PASS "
+              "(state-history=%u split=%u ordered=%u)\n",
+              StateHistory, SplitHistory, Ordered);
+  return S_OK;
 }
 
 HRESULT exerciseMultisampleTextureRejection(ID3D12Device *Device) {
@@ -11394,6 +11511,40 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--reject-planar-formats") == 0;
   DXGI_FORMAT PlanarFormat = DXGI_FORMAT_UNKNOWN;
   bool ReferencePlanar = false, PlacedPlanar = false, PlanarCopyHandoff = false;
+  bool PlanarStateHistory = false, OrderedPlanar = false, SplitPlanar = false;
+  auto PlanarQueueType = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  if (Argc == 6) {
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      PlanarStateHistory |=
+          std::wstring(L"--") + Prefix + L"planar-state-history" == Argv[1];
+    if (PlanarStateHistory) {
+      if (!std::wcscmp(Argv[2], L"nv12"))
+        PlanarFormat = DXGI_FORMAT_NV12;
+      else if (!std::wcscmp(Argv[2], L"p010"))
+        PlanarFormat = DXGI_FORMAT_P010;
+      else if (!std::wcscmp(Argv[2], L"p016"))
+        PlanarFormat = DXGI_FORMAT_P016;
+      const bool ValidShape =
+          !std::wcscmp(Argv[3], L"scalar") || !std::wcscmp(Argv[3], L"array");
+      const bool ValidQueue =
+          !std::wcscmp(Argv[4], L"direct") || !std::wcscmp(Argv[4], L"compute");
+      const bool ValidState =
+          !std::wcscmp(Argv[5], L"ordinary") || !std::wcscmp(Argv[5], L"split");
+      if (PlanarFormat == DXGI_FORMAT_UNKNOWN || !ValidShape || !ValidQueue ||
+          !ValidState) {
+        report("Invalid planar state-history format, shape, queue or mode",
+               E_INVALIDARG);
+        return 2;
+      }
+      ReferencePlanar = std::wcsstr(Argv[1], L"reference") != nullptr;
+      OrderedPlanar = std::wcsstr(Argv[1], L"ordered") != nullptr;
+      PlacedPlanar = !std::wcscmp(Argv[3], L"array");
+      PlanarCopyHandoff = true;
+      SplitPlanar = !std::wcscmp(Argv[5], L"split");
+      if (!std::wcscmp(Argv[4], L"compute"))
+        PlanarQueueType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    }
+  }
   if (Argc == 2) {
     std::wstring Mode = Argv[1];
     bool Ref = Mode.compare(0, 12, L"--reference-") == 0;
@@ -11424,6 +11575,7 @@ int wmain(int Argc, wchar_t **Argv) {
     PlanarCopyHandoff = Handoff && PlacedPlanar;
   }
   bool Planar = PlanarFormat != DXGI_FORMAT_UNKNOWN;
+  const UINT PlanarExecutions = PlanarStateHistory && !OrderedPlanar ? 3 : 1;
   bool ReferenceResidency =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-budgeted-residency") == 0;
   bool BudgetedResidency =
@@ -12474,6 +12626,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]planar-{nv12,p010,p016}[-array]|"
         "--reject-planar-formats|"
         "--[reference-]copy-handoff-planar-{nv12,p010,p016}-array|"
+        "--[reference-][ordered-]planar-state-history "
+        "{nv12,p010,p016} {scalar,array} {direct,compute} {ordinary,split}|"
         "--[reference-]budgeted-residency|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
@@ -12716,7 +12870,9 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseUnsupportedPlanarFormats(Device.Get());
   if (SUCCEEDED(Result) && Planar)
     Result = exercisePlanarTexture(Device.Get(), PlanarFormat, PlacedPlanar,
-                                   ReferencePlanar, PlanarCopyHandoff);
+                                   ReferencePlanar, PlanarCopyHandoff,
+                                   PlanarStateHistory, OrderedPlanar,
+                                   SplitPlanar, PlanarQueueType);
   if (SUCCEEDED(Result) && Footprints)
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
@@ -13183,7 +13339,7 @@ int wmain(int Argc, wchar_t **Argv) {
                        ExplicitRemoval || SharedBuffer || SharedTexture ||
                        SharedTextureLayout || SharedProcess || Fences
                    ? 0u
-               : Planar                      ? 2u
+               : Planar                      ? 2u * PlanarExecutions
                : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
                : Predication                 ? 11u
                : Indirect                    ? 10u
@@ -13211,7 +13367,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : CounterDelta            ? 10u
                : Indirect || Predication ? 7u
                : BufferCommands          ? 4u
-               : Planar                  ? (PlacedPlanar ? 21u : 8u)
+               : Planar ? (PlacedPlanar ? 21u : 8u) * PlanarExecutions
                : CrossQueuePlacedBuffers ? 4u
                : SharedTexture           ? 3u
                : SharedProcess           ? SharedTextureSubresources *

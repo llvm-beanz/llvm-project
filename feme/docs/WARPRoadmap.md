@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v196 inventory
+The generated v197 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v196 main regression passes 4,474 `check-feme` tests, and the complete
@@ -1009,6 +1009,18 @@ texture-copy controls pass. Remaining state work includes shader/UAV/alias/
 plane histories, broader queue/query/predication/removal combinations and the
 other W2 acceptance gates; this does not establish complete W2(d) acceptance.
 
+Profile v197 adds 96 owned/reference NV12/P010/P016 state-history controls.
+Committed scalar textures and three-layer placed arrays upload on a copy
+queue, then use direct or compute consumers. Independent plane/layer
+COPY_SOURCE states or pending split transitions survive a separate submission;
+split ends interleave reversed-order readbacks while other subresources remain
+pending. Later normalized/integer shader reads, null views, fresh-data replay,
+complete staging guards and queue-held three-list teardown pass. All 115
+new/existing planar controls pass together. Stock array shader controls retain
+the documented luma-only restriction; byte copies still check every plane.
+Other shader/UAV/alias histories, foreign sharing and broader W2 acceptance
+remain open.
+
 | Step | Current boundary and remaining work |
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |
@@ -1025,7 +1037,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | The accepted 2026-12-02 option 2 decision excludes static-sampler filter-mode mismatches from the clean-refusal guarantee; retain their diagnostics without counting device removal as clean rejection or mismatched execution support. Correct execution of supported matching configurations remains required. Compute admission now checks SRV/UAV array register/range/space/class/visibility, CBV compatibility, typed buffer/texture root eligibility, and static or descriptor-table regular/comparison sampler bindings. Extend retained-shader checks beyond this passing matrix. Representative 1D/2D/3D, 1D/2D-array, cube and cube-array SRV tables now execute; finish remaining admitted format/filter/address and sampler-mode coverage. Finite image tables cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand remaining view-kind and sampler combinations. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copy and normalized SRV controls; remaining planar formats and state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Separate-process controls cover both same-UMD routes for the single-plane textures and both cross-UMD directions for the five admitted single-subresource shapes. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish broader format/plane and multi-subresource cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copies, normalized/integer SRVs, independent plane/layer state histories, fresh replay and queue-held teardown; other admitted plane/state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Separate-process controls cover both same-UMD routes for the single-plane textures and both cross-UMD directions for the five admitted single-subresource shapes. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish broader format/plane and multi-subresource cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Exercise residency pressure and priority ordering beyond the passing budgeted upload-buffer and bounded reservation path, or explicitly constrain public admission. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
