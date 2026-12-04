@@ -1,5 +1,25 @@
 #FeMe Roadmap : Finishing the Design, and Growing End - to - End Coverage
 
+## Follow-up from the run-evlf9zif CTS report
+
+Seventeen of the newer report's 24 problems are verified repaired, separate
+from the older run-aoxjq2lj totals below. The final targeted selection has
+273 Pass/2 Fail across 275 completed cases, including 256 previously passing
+controls. Full retry-free FeMe passes 4,544 tests with 29 Unsupported.
+See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
+
+| Item | Verified work | Priority |
+| --- | --- | --- |
+| ~~CTS-TaskPayload-AtomicDivergence~~ | ~~Preserve per-invocation atomic RMW/compare-exchange results after stage masking. All 16 signed/unsigned task-payload failures and 176 passing atomic siblings pass; native unique-slot and single-winner checks cover multiple waves at widths four and eight.~~ | P1 |
+| ~~CTS-CFG-NestedCounterCaptures~~ | ~~Build folded-header exit captures after installing the latch edge, but before simplifying active-mask PHIs. The nested-counter GraphicsFuzz timeout and all 80 selected passing nested/global-counter controls pass.~~ | P1 |
+
+The two capability/conformance diagnostics still fail freshly. Implement and
+prove the 14 reported missing advertised capabilities under `CTS-Features`
+before changing feature bits; retain truthful conformance reporting until
+certification. The five experimental device-loss/large-workload problems
+remain under `CTS-DeviceLoss`: they were not rerun and retain their original
+two Fail/three TimedOut outcomes in this follow-up's accounting.
+
 ## Remaining work from the run-aoxjq2lj CTS repair
 
 The targeted repair makes 225 of the 232 reported problem cases pass, including
@@ -9,7 +29,7 @@ work remains; the general control-flow/barrier milestones are not complete.
 
 | Item | Required work | Priority |
 | --- | --- | --- |
-| CTS-CFG | Extend and verify nested/divergent loop, reconvergence and discard handling (all original GraphicsFuzz problems pass; one pre-existing timeout outside the repair list remains. Uniform non-reconverging CFGs, closed non-returning arms/output trees and enclosing returning-path reconvergence, resource-bound pure/dual-exit child loops, resource-dependent body exits beside uniform diamonds, short-circuit exits containing predicated private-memory checks, stable resource header gates before internal exits, optional uniform checks followed by checked diamonds, sole uniform exits before validated finalized-child continuations with live-voted resource gates and predictive child-header masking, closed divergent output regions after exit checks, local pre-check output diamonds and closed same-cycle nested data/output prefixes with proven cumulative invocation state through finalized children, pure gated leaf entries with bypass-value/return-flag preservation, child-aware relay-peel preservation of parent diamonds, sole parent-cycle resource exits beside child checks, enclosing masks on predicated outputs/resource/image operations, masked-memory maze diamonds, safe inactive integer division and original nonlinear compute barriers are supported) | P1 |
+| CTS-CFG | Extend and verify nested/divergent loop, reconvergence and discard handling (all original GraphicsFuzz problems and the later nested-counter timeout pass. Uniform non-reconverging CFGs, closed non-returning arms/output trees and enclosing returning-path reconvergence, resource-bound pure/dual-exit child loops, resource-dependent body exits beside uniform diamonds, short-circuit exits containing predicated private-memory checks, stable resource header gates before internal exits, optional uniform checks followed by checked diamonds, sole uniform exits before validated finalized-child continuations with live-voted resource gates and predictive child-header masking, closed divergent output regions after exit checks, local pre-check output diamonds and closed same-cycle nested data/output prefixes with proven cumulative invocation state through finalized children, pure gated leaf entries with bypass-value/return-flag preservation, child-aware relay-peel preservation of parent diamonds, sole parent-cycle resource exits beside child checks, enclosing masks on predicated outputs/resource/image operations, masked-memory maze diamonds, safe inactive integer division and original nonlinear compute barriers are supported) | P1 |
 | CTS-CFG-ResourceDiamonds | Uniform resource-controlled parent diamonds retain their merges when the closed pre-peel region crosses a unique-exit child and dominating entry checks are independent of resource reads and header PHIs; uniform-XOR passes. Resource-controlled headers, resource-gated header state and ordinary exit chains retain their existing peeling. Broader entry-state and shared-region support remain open. | P1 |
 | CTS-CFG-ResourcePrefixes | Proven uniform resource-derived prefix exits vote over live lanes and preserve prior divergent-exit captures, including constant tags. Leaf memory-dependent prefixes require closed-region and uniform-continuation proofs and memory-independent latch checks; a memory-dependent header joins combined exit masking. Broader multi-exit, nested memory-region and invocation-mask-changing shapes remain open. | P1 |
 | CTS-CFG-ClosedPrefixes | Combined exit lowering serializes closed nested data/output prefixes with a divergent masked header and pass-through continuation; large-array indexing, sample-texture, loop-call-discard and cosh-return-inf-unused pass. Dominated finalized direct children require one outside entry predecessor, one in-parent exit and retained mask PHIs. Mask-changing children additionally require cumulative live/side-effect accumulators and outgoing state, with accumulator seeds narrowed alongside active entries. Closed-prefix discard/demote accumulates separately from natural loop exits. Conditional-header prefix shortcuts require retained entry PHIs; folded entries retain the original walk and ordinary loop-control relay shortcuts are unchanged. Header/latch/unrecognized child boundaries, optional bypasses, general shared regions, check/continuation invocation changes and children without retained cumulative state still need separate proofs. | P1 |

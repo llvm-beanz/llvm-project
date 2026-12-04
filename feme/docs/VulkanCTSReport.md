@@ -1,5 +1,65 @@
 # Vulkan CTS status
 
+## Repair of the run-evlf9zif failures
+
+The newer supplied report completed all 3,261,994 cases with **21 Fail and
+3 TimedOut** results. Fresh serial, single-case runs reproduced all 19
+nonexperimental failures. After two compiler repairs, **17 of the 24
+reported problems now pass**. This is targeted verification, not another
+full CTS run; the older run-aoxjq2lj accounting below is separate.
+
+| Repaired family | Passing formerly broken cases |
+| --- | ---: |
+| Signed/unsigned task-payload add, and, compare-swap, exchange, max, min, or and xor atomics | 16 |
+| GraphicsFuzz nested-loop global counter with negative FragCoord checks | 1 |
+
+Task-payload atomic results were correctly divergent before stage masking,
+but their `feme.cpu.masked.task.payload.atomicrmw.*` and `.cmpxchg.*`
+forms lacked the same uniformity classification. With uniform operands,
+SIMD widening broadcast one invocation's returned slot index to the wave.
+Both masked forms now remain divergence sources. Analysis regressions and
+a native 32-invocation, multi-wave payload test fail before the fix and
+pass afterwards at wave sizes four and eight, checking unique slots,
+exactly one compare-exchange winner and untouched guards.
+
+The GraphicsFuzz case
+`cov-nested-loops-global-loop-counter-fragcoord-negative-always-false`
+reproduced a 30-second fence timeout. Folding an inner loop's header exit
+into its active mask built an exit-value PHI before installing the new
+latch-to-exit edge. Removing the old unreachable relay then replaced the
+captured counter with poison, corrupting the enclosing loop's induction.
+Captures now use the final exit predecessor list and are still frozen
+before active-mask PHIs can simplify. A reduced regression checks the
+parent's retained child counter and the uniformly true mask path.
+
+Final serial CTS verification completed **275/275 cases: 273 Pass and
+2 Fail**, with no unrun cases. This includes all 17 repairs, all 176
+originally passing atomic siblings, all 80 originally passing nested-loop/
+global-counter GraphicsFuzz controls and both capability diagnostics.
+The complete retry-free `check-feme` passes **4,544 tests with 29
+Unsupported**, with no failures or flaky passes, using the cached,
+assertions-enabled, PCH-disabled build.
+
+The following seven original problems are **not repaired**:
+
+| Remaining cases | Evidence and required work |
+| --- | --- |
+| `dEQP-VK.api.driver_properties.conformance_version` | Fresh Fail; the driver still reports its truthful nonconformance version. Certification is not claimed. |
+| `dEQP-VK.info.device_mandatory_features` | Fresh Fail; the diagnostic still reports 14 distinct missing advertised capabilities. Implement and prove support before enabling those advertisements. |
+| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{4096x4096,8192x8192}` | Original Fail; not rerun. Larger finite-workload execution and timeout handling remain open. |
+| `dEQP-VK-experimental.postmortem.shader_timeout.compute_{16384x16384,32768x32768}` and `dEQP-VK-experimental.postmortem.device_loss.maintenance5` | Original TimedOut; not rerun. Bounded execution/device-loss and destruction behavior still require separate implementation and proof. |
+
+No Vulkan feature, conformance or timeout advertisement was changed.
+Every selection confirmed `FeMe CPU Vulkan Device` before launching.
+All 704 nonempty QPAs audited across the baseline and accepted selections
+identify vendor `0x10000` and that device.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-0938/`.
+`original-problem-statuses.json` preserves the 24 original outcomes;
+`all-final/report.txt` and `verified-comparison.json` record exact final
+transitions; `check-feme-final.json` records the full FeMe results.
+
 ## Executed WARP missing-counter validation, not CTS
 
 Profile106 invokes counter-access guards for actual operations on non-null
