@@ -1,5 +1,70 @@
 # Vulkan CTS status
 
+## Verified core descriptor-array dynamic indexing
+
+The four core dynamic-indexing feature fields were false despite the
+implemented SPIR-V resource-array and CPU heap-index lowering. They now
+advertise uniform-buffer, sampled-image, storage-buffer and storage-image
+descriptor arrays. Runtime descriptor indexes remain separate from
+buffer-data offsets and image-array layers, and heap resolution retains
+its existing bounds and overflow checks. No non-uniform indexing,
+descriptor-indexing extension or mutable-descriptor feature was enabled.
+
+Verification completed **23,211 distinct CTS cases**, with **12,643 Pass,
+10,566 NotSupported, two existing Fail results and zero Unrun**:
+
+| Selection | Completed | Pass | NotSupported | Fail |
+| --- | ---: | ---: | ---: | ---: |
+| Complete opaque-type indexing family | 372 | 360 | 12 | 0 |
+| Low-limit randomized descriptor layouts and initial unsupported-stage controls | 7,441 | 3,338 | 4,103 | 0 |
+| Sampled-image pipeline format/view/count matrix | 14,240 | 8,672 | 5,568 | 0 |
+| Mutable-descriptor array/miscellaneous and unused-invalid descriptor gates | 883 | 0 | 883 | 0 |
+| Previous atomic/GraphicsFuzz repairs, passing controls and capability diagnostics | 275 | 273 | 0 | 2 |
+
+This enables **7,490 originally NotSupported cases to pass**: 180 opaque
+indexing cases, 2,310 randomized layouts and 5,000 sampled-image pipeline
+cases. All **5,136 original passing controls** remain passing, alongside
+the 17 previously repaired original failures. The expanded run includes
+the initial 1,599-case probe; neither report has a flaky section.
+All 301 nonempty QPAs across both runs identify vendor `0x10000`,
+`FeMe CPU Vulkan Device`.
+
+The randomized selection includes all original low-limit compute,
+fragment, vertex, task and mesh cases across registered set counts and
+indexing modes, plus the initial unsupported-stage controls. It excludes
+high-limit stress permutations. The monolithic image selection covers
+every registered allocation/sampler/view/format/image-count combination
+in both graphics and compute, choosing one unprotected size per
+combination. Four representative formats additionally retain every
+unprotected size. This is not a complete rerun of the 122,912-case
+monolithic image family or of other pipeline-construction families.
+
+The opaque family's 12 skips exceed the advertised per-stage storage-buffer
+descriptor limit. Mutable arrays remain gated by the unsupported mutable
+descriptor extensions, and the unused-invalid family still requires
+`VK_EXT_descriptor_indexing`; their skips are not behavioral proof for
+either extension. Other independently gated cases remain NotSupported.
+The inventory regression fails at all four fields before the change;
+afterwards all 70 physical-device inventory and feature/property tests pass.
+Full retry-free `check-feme` passes **4,544 tests with 29 Unsupported**
+in 303.14 seconds, with no failures or flaky passes.
+
+The mandatory-feature aggregate **still fails**, now with **nine** distinct
+missing capabilities rather than 13: `vulkanMemoryModel`,
+`vulkanMemoryModelDeviceScope`, `bufferDeviceAddress`, `shaderInt16`,
+`samplerYcbcrConversion`, `storageBuffer16BitAccess`, `shaderInt8`,
+`storageBuffer8BitAccess` and `shaderFloatControls2`.
+Conformance reporting and intentional-infinite-shader recovery remain
+unresolved. Original problem-case accounting remains **21/24 with passing
+evidence**, including four explicitly budget-dependent finite passes.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1435/`.
+`indexing-expanded/report.txt` and `verified-indexing-comparison.json`
+record exact outcomes, original transitions and QPA identity checks.
+`indexing-feature-baseline.log` and `indexing-feature-fixed.log` retain the
+failing-before and passing-after inventory evidence.
+
 ## Verified image-robustness capability
 
 The mandatory-feature diagnostic incorrectly included `robustImageAccess`:
