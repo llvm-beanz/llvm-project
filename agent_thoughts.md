@@ -143621,3 +143621,67 @@ package smoke and matching compiler DLL SHA256 values. Retain the final
 checks in build-rel\w2-v196-final-native.log,
 build-rel\w2-v196-final-copies.log and
 build-rel\w2-v196-final-provenance.log.
+
+# Investigating unexplained check-feme termination
+
+The current request is runner diagnosis, not another W2 acceptance expansion.
+The preserved build-rel\w2-v195-check-feme.log ends after 1,217.67 seconds
+with BrokenProcessPool / "a worker process crashed", 1,405 passes and
+1,421 skipped cases. It used one worker. This establishes loss of a Python
+worker or its result channel, not an ordinary named compiler-test failure.
+It does not establish an OOM, a concurrency limit, or the responsible test.
+The configured -sv reports progress without successful test names; pending
+and batched tests prevent identifying the culprit from the last completion.
+
+The runner uses ProcessPoolExecutor even with one worker. Worker Python
+exceptions normally become UNRESOLVED test results; an abrupt native exit,
+external termination, or a broken result channel bypasses that reporting.
+The broken-pool handler preserves only the generic exception message.
+The cached Python is Store CPython 3.12.10, an AMD64 build on this ARM64 host.
+That is an environment fact, not a demonstrated emulation defect.
+
+A session-only diagnostic launcher enables faulthandler and records flushed
+START/END records, test names and worker PIDs, with exit statuses on runner
+exceptions. A complete default-eight-worker run passes 4,474 tests with
+15 skipped and 10 unsupported in 413.39 seconds. Its output is preserved
+in build-rel\check-feme-worker-diagnostics.log; per-worker records and the
+launcher remain in this session's files\check-feme-diagnostics directory
+and files\check_feme_diagnostics.py respectively. There is no captured
+native worker fault from this successful run.
+
+Windows lit's internal recursive directory removal calls SHFileOperationW
+inside the Python worker. This is a possible native fault boundary, not a
+diagnosed cause. An isolated probe created and removed 64 precisely scoped
+directories through that builtin successfully. No speculative shell API
+replacement or multiprocessing redesign was made. Application crash and
+resource-exhaustion event queries returned no matching recent records;
+that does not rule those causes out.
+
+The actual cmake --build build-rel --target check-feme -j 2 target was also
+run, with its normal cached -sv/default eight workers, Python fault reporting
+and unbuffered Python output. It completed in 444.28 seconds without losing
+a worker, but failed a named differential-harness.test: seed 325, groups
+2,1,1, all four wave sizes disagree with the scalar reference. The reference
+heap contains zeros in words 1-3 while all four normal results agree.
+This is distinct from the abrupt runner termination; its underlying cause
+is not established. All other 4,473 tests passed, with 15 skipped and
+10 unsupported. The original failed target log is preserved in
+build-rel\check-feme-target-investigation.log. A separate serial isolated
+rerun passes in 11.68 seconds
+(build-rel\check-feme-differential-isolated.log); it does not erase the
+failure or establish a fix. No runtime/compiler behavior was changed.
+
+Both full launchers verified FeMe CPU Vulkan Device in the same shell.
+The existing sccache, assertions and disabled-PCH settings were retained.
+No overlapping suites, residency pressure, registry or driver changes were
+used. Commit 941caf864880 records persistent reproduction guidance in
+feme\.instructions.md and explicitly distinguishes retries from fixes.
+
+The worker-exit root cause remains unresolved because neither complete run
+reproduced it and the original failure has no native fault or active-test
+record. Next capture that failure with per-worker START/END tracing,
+faulthandler and the full exception cause chain; distinguish the first
+unexpected exit from executor cleanup killing sibling workers. Investigate
+the differential reference mismatch independently using the preserved
+failure, without relaxing its assertions or conflating it with a worker
+crash. W2 remains unchanged and incomplete.
