@@ -2302,6 +2302,48 @@ device-loss timeout remain excluded and were not relaunched. General
 resource-sharing/cyclic barriers, feature completeness and watchdog work
 remain open; capability advertisements and timeout policies are unchanged.
 
+### Verified full-range uint32 indexed draws
+
+`fullDrawIndexUint32` is now advertised with a matching
+`maxDrawIndexedIndexValue == UINT32_MAX`. This corrects conservative
+underreporting of the existing executor, not a bypass of feature checks:
+an isolated native baseline returned `VK_ERROR_FEATURE_NOT_PRESENT` for
+the feature request. Legacy and chained requests now succeed, while the
+unsupported-feature rejection tests still reject `shaderInt16`.
+
+The shared direct/indexed-indirect path retains index bits, applies signed
+base-vertex offsets, and allocates vertex storage by invocation count.
+Native proof runs eight boundary/offset scenarios through both commands:
+above 24 bits, the signed 32-bit boundary, `UINT32_MAX` with restart disabled,
+and positive/negative base offsets. All 16 draws render the full target;
+guarded shader readback verifies 48 complete index values and 32 guards
+without giant vertex buffers. No compiler/executor change was needed.
+
+All **33 focused native tests** pass. The cached, assertion-enabled,
+PCH-free full `check-feme` passes **4,539 checks / 29 Unsupported** in
+**341.24 seconds**, with only `PASS`/`UNSUPPORTED` in its result JSON.
+
+Exact CTS comparisons preserve **225 Pass / 2 Fail** across the 227 finite
+original problem cases. **310 targeted controls** preserve their original
+**241 Pass / 69 NotSupported** statuses: 203 indexed draws, 35 indexed
+indirect draws, 24 draw-parameter cases, 44 uint32 primitive-restart cases,
+and four core feature/property/request checks. The mandatory-feature QPA
+removes exactly `fullDrawIndexUint32`; fourteen other unique features are
+still reported unsupported. Neither aggregate failure is hidden.
+
+Artifacts are in `cts-followup-20261203-1959/`: `index-native-baseline.log`,
+`index-native-final.log`, `index-full.log`/`index-full-results.json`,
+`index-{original,controls}-final/report.txt`, and
+`index-comparison-verification.log`. The comparison verifies exact statuses
+and **539 nonempty FeMe QPAs**, including vendor/device identity. Each
+selection independently confirmed FeMe and ran without overlapping a build
+or the full suite.
+
+The original repair count remains **225/232**. Truthful nonconformance and
+other mandatory features remain the two finite failures; four larger runner
+timeouts and one intentional device-loss timeout remain excluded and were
+not relaunched. This is not a full CTS rerun or a conformance claim.
+
 ## Executed-descriptor validation prerequisite, not CTS
 
 Artifact20 adds optional active-lane cooperative compute descriptor validation,

@@ -31,7 +31,8 @@ work remains; the general control-flow/barrier milestones are not complete.
 | ~~CTS-Barriers-PatchLocal~~ | ~~Serialize bounded patch-local tessellation-control invocations at every unconditional workgroup barrier, preserving mutable shared outputs and private SSA/local state. The original six-barrier tessellation case now passes; zero-/one-barrier execution and existing ABIs are preserved.~~ | P1 |
 | CTS-Barriers | Generalize multiphase tessellation scheduling to resource-sharing, cyclic and broader barrier control flow; specialized branch-arm spilling and dynamic continuation storage remain open. Original tessellation, multi-wave compute barrier and line-continuity helper failures now pass. | P1 |
 | CTS-DeviceLoss | Support intentional infinite shaders in linearization and implement a tested device-loss/watchdog policy without leaving execution or destruction hung. Finite nested-barrier compute sizes through 2048x2048 now pass with bounded device-owned parallel group scheduling; fences, barriers and timeout policies are unchanged. Four larger original runner timeouts and one intentional device-loss timeout remain excluded; parallel throughput is not a watchdog/device-loss implementation. | P1 |
-| CTS-Features | Implement the missing mandatory features before advertising completeness; retain the truthful nonconformance version until certification | P1 |
+| ~~CTS-Features-Uint32Indices~~ | ~~Verify full-range uint32 indexed execution and expose the existing direct/indirect capability with the matching UINT32_MAX limit. High-bit/max-index native rendering/readback passes, and CTS removes exactly this missing-feature diagnostic.~~ | P1 |
+| CTS-Features | Fourteen other unique mandatory features remain reported unsupported; implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
 
 ## What this document is
 
