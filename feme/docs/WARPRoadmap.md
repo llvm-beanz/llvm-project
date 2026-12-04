@@ -393,7 +393,7 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v197 inventory
+The generated v198 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
 The v197 main regression passes 4,474 `check-feme` tests, and the complete
@@ -1021,6 +1021,17 @@ new/existing planar controls pass together. Stock array shader controls retain
 the documented luma-only restriction; byte copies still check every plane.
 Other shader/UAV/alias histories, foreign sharing and broader W2 acceptance
 remain open.
+
+Profile v198 adds 128 owned/reference shader-dependent buffer UAV/alias
+histories using original DXIL and SM5.1 DXBC. All four direct/compute queue
+pairs, resource/global UAV barriers and named/global placed-buffer alias
+barriers pass. Four dependent shader phases cross a GPU-fenced alias handoff;
+normal controls replay both lists three times with fresh source tags, while
+held controls release both lists and allocators before unblocking execution.
+Late descriptor copies, nonzero view origins, partial workgroups, exact
+scalar recurrence, full allocation guards and unchanged uploads are checked.
+All 128 controls pass together. This closes that bounded buffer-history
+slice, not image aliasing, general shader publication or complete W2(d).
 
 | Step | Current boundary and remaining work |
 |---|---|

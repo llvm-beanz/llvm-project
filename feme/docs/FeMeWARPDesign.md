@@ -2838,6 +2838,19 @@ Foreign shared-plane contracts,
 other shader/UAV/alias histories, pressure/priority evidence and complete W2
 acceptance remain open; runtime and ABI behavior are unchanged.
 
+Profile v198 adds 128 original-DXIL/SM5.1-DXBC owned/reference buffer-history
+controls. Four dependent shader phases cross two identical overlapping placed
+buffers through a GPU-fenced direct/compute queue handoff. Every queue pair
+uses resource-specific/global UAV barriers and named/global alias barriers.
+Late-copied descriptors select nonzero raw UAV origins; an independent scalar
+recurrence checks partial workgroups, all phase results, final data and full
+allocation guards. Normal controls replay both lists three times with fresh
+source tags; held controls release both lists and allocators before opening
+the producer gate, additionally releasing owned pipeline/root definitions.
+All 128 controls pass. This is bounded buffer UAV/alias evidence, not image
+aliasing, general shader publication or complete W2 state acceptance. No
+production runtime, compiler, bridge or KMD changes accompany this fixture.
+
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
 and before actual buffer/image/counter accesses inside a group. A failed poll

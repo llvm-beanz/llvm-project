@@ -4143,6 +4143,317 @@ HRESULT exercisePipelineStatistics(ID3D12Device *Device, bool Ordered,
   return S_OK;
 }
 
+HRESULT exerciseUAVAliasHistory(ID3D12Device *Device,
+                                const D3D12_SHADER_BYTECODE &Input, bool Legacy,
+                                D3D12_COMMAND_LIST_TYPE ProducerType,
+                                D3D12_COMMAND_LIST_TYPE ConsumerType,
+                                bool GlobalUAV, bool GlobalAlias, bool Ordered,
+                                bool Reference) {
+  constexpr UINT DataBytes = 256, OutputBytes = 512;
+  constexpr UINT Bytes = DataBytes + OutputBytes;
+  constexpr UINT DataOrigin = 16, OutputOrigin = 32;
+  D3D12_DESCRIPTOR_RANGE Range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 0};
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {1, &Range};
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[1].Constants = {0, 0, 4};
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{2, Parameters, 0, nullptr,
+                                     D3D12_ROOT_SIGNATURE_FLAG_NONE};
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(
+      Device, static_cast<const char *>(Input.pShaderBytecode),
+      Input.BytecodeLength, RootDesc, Root, Pipeline, Legacy ? nullptr : &Input,
+      "cs_5_1");
+  if (FAILED(Result))
+    return Result;
+  D3D12_HEAP_PROPERTIES Properties{};
+  Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Properties.CreationNodeMask = Properties.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = DataBytes;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  auto Info = Device->GetResourceAllocationInfo(0, 1, &Desc);
+  if (!Info.SizeInBytes || Info.SizeInBytes == UINT64_MAX ||
+      Info.Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT ||
+      Info.SizeInBytes != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
+    return report("Invalid UAV alias allocation footprint", E_FAIL);
+  D3D12_HEAP_DESC HeapDesc{Info.SizeInBytes, Properties, Info.Alignment,
+                           D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS};
+  ComPtr<ID3D12Heap> Backing;
+  ComPtr<ID3D12Resource> Data[2], Output, Upload, Readback;
+  Result = Device->CreateHeap(&HeapDesc, IID_PPV_ARGS(&Backing));
+  for (auto &Alias : Data)
+    if (SUCCEEDED(Result))
+      Result = Device->CreatePlacedResource(Backing.Get(), 0, &Desc,
+                                            D3D12_RESOURCE_STATE_COMMON,
+                                            nullptr, IID_PPV_ARGS(&Alias));
+  Desc.Width = OutputBytes;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(&Properties, D3D12_HEAP_FLAG_NONE,
+                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Output));
+  Desc.Width = Bytes;
+  Desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+  Properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Properties, D3D12_HEAP_FLAG_NONE, &Desc,
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Upload));
+  Properties.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Properties, D3D12_HEAP_FLAG_NONE, &Desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Readback));
+  if (FAILED(Result))
+    return report("Create UAV alias storage", Result);
+  if (!Data[0]->GetGPUVirtualAddress() ||
+      Data[0]->GetGPUVirtualAddress() != Data[1]->GetGPUVirtualAddress())
+    return report("UAV placements do not alias", E_FAIL);
+  ComPtr<ID3D12DescriptorHeap> Sources, Views;
+  D3D12_DESCRIPTOR_HEAP_DESC ViewDesc{};
+  ViewDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  ViewDesc.NumDescriptors = 4;
+  Result = Device->CreateDescriptorHeap(&ViewDesc, IID_PPV_ARGS(&Sources));
+  ViewDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateDescriptorHeap(&ViewDesc, IID_PPV_ARGS(&Views));
+  if (FAILED(Result))
+    return report("Create UAV alias descriptors", Result);
+  const UINT Increment =
+      Device->GetDescriptorHandleIncrementSize(ViewDesc.Type);
+  for (UINT I = 0; I < 4; ++I) {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC View{};
+    View.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    View.Format = DXGI_FORMAT_R32_TYPELESS;
+    View.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    View.Buffer.FirstElement = (I & 1 ? OutputOrigin : DataOrigin) / 4;
+    View.Buffer.NumElements =
+        (I & 1 ? OutputBytes - OutputOrigin : DataBytes - DataOrigin) / 4;
+    auto Handle = Sources->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += I * Increment;
+    Device->CreateUnorderedAccessView(I & 1 ? Output.Get() : Data[I / 2].Get(),
+                                      nullptr, &View, Handle);
+    View.Buffer.FirstElement = 0;
+    Handle = Views->GetCPUDescriptorHandleForHeapStart();
+    Handle.ptr += I * Increment;
+    Device->CreateUnorderedAccessView(nullptr, nullptr, &View, Handle);
+  }
+  ComPtr<ID3D12CommandQueue> Queues[2];
+  ComPtr<ID3D12CommandAllocator> Allocators[2];
+  ComPtr<ID3D12GraphicsCommandList> Lists[2];
+  ComPtr<ID3D12Fence> Completion, Gate;
+  const D3D12_COMMAND_LIST_TYPE Types[] = {ProducerType, ConsumerType};
+  for (UINT I = 0; I < 2 && SUCCEEDED(Result); ++I) {
+    D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+    QueueDesc.Type = Types[I];
+    Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queues[I]));
+    if (SUCCEEDED(Result))
+      Result = Device->CreateCommandAllocator(Types[I],
+                                              IID_PPV_ARGS(&Allocators[I]));
+    if (SUCCEEDED(Result))
+      Result =
+          Device->CreateCommandList(0, Types[I], Allocators[I].Get(),
+                                    Pipeline.Get(), IID_PPV_ARGS(&Lists[I]));
+  }
+  if (SUCCEEDED(Result))
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                 IID_PPV_ARGS(&Completion));
+  if (SUCCEEDED(Result) && Ordered)
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
+  if (FAILED(Result))
+    return report("Create UAV alias command objects", Result);
+  auto Transition = [](ID3D12GraphicsCommandList *List,
+                       ID3D12Resource *Resource, D3D12_RESOURCE_STATES Before,
+                       D3D12_RESOURCE_STATES After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          Before, After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  auto AliasBarrier = [&](ID3D12GraphicsCommandList *List,
+                          ID3D12Resource *Before, ID3D12Resource *After) {
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    Barrier.Aliasing = {GlobalAlias ? nullptr : Before,
+                        GlobalAlias ? nullptr : After};
+    List->ResourceBarrier(1, &Barrier);
+  };
+  for (UINT I = 0; I < 2; ++I) {
+    auto *List = Lists[I].Get();
+    AliasBarrier(List, I ? Data[0].Get() : nullptr, Data[I].Get());
+    if (!I) {
+      List->CopyBufferRegion(Data[0].Get(), 0, Upload.Get(), 0, DataBytes);
+      List->CopyBufferRegion(Output.Get(), 0, Upload.Get(), DataBytes,
+                             OutputBytes);
+    }
+    Transition(List, Data[I].Get(),
+               I ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Transition(List, Output.Get(),
+               I ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto *Heap = Views.Get();
+    List->SetDescriptorHeaps(1, &Heap);
+    List->SetComputeRootSignature(Root.Get());
+    auto Handle = Views->GetGPUDescriptorHandleForHeapStart();
+    Handle.ptr += I * 2 * Increment;
+    List->SetComputeRootDescriptorTable(0, Handle);
+    for (UINT Phase = 2 * I; Phase < 2 * I + 2; ++Phase) {
+      List->SetComputeRoot32BitConstant(1, Phase, 0);
+      List->Dispatch(2, 1, 1);
+      D3D12_RESOURCE_BARRIER Barrier{};
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+      Barrier.UAV.pResource = GlobalUAV ? nullptr : Data[I].Get();
+      List->ResourceBarrier(1, &Barrier);
+    }
+    if (I) {
+      for (auto *Resource : {Data[1].Get(), Output.Get()})
+        Transition(List, Resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+      List->CopyBufferRegion(Readback.Get(), 0, Data[1].Get(), 0, DataBytes);
+      List->CopyBufferRegion(Readback.Get(), DataBytes, Output.Get(), 0,
+                             OutputBytes);
+      AliasBarrier(List, Data[1].Get(), Data[0].Get());
+    }
+    Result = List->Close();
+    if (FAILED(Result))
+      return report("Close UAV alias history list", Result);
+  }
+  Device->CopyDescriptorsSimple(4, Views->GetCPUDescriptorHandleForHeapStart(),
+                                Sources->GetCPUDescriptorHandleForHeapStart(),
+                                ViewDesc.Type);
+  Sources.Reset();
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  std::array<UINT, Bytes / sizeof(UINT)> Seed, Expected;
+  void *Memory = nullptr;
+  bool Held = false;
+  UINT64 Pending = 0;
+  Result = [&]() -> HRESULT {
+    for (UINT Repeat = 0; Repeat < (Ordered ? 1u : 3u); ++Repeat) {
+      Seed.fill(0xcdcdcdcdu);
+      for (UINT I = 0; I < DataBytes / sizeof(UINT); ++I)
+        Seed[I] = 0x12340000u + Repeat * 31 + I * 17;
+      HRESULT Status = Upload->Map(0, &None, &Memory);
+      if (FAILED(Status))
+        return report("Map UAV alias upload", Status);
+      if (Memory)
+        std::memcpy(Memory, Seed.data(), Bytes);
+      Upload->Unmap(0, &Full);
+      if (!Memory)
+        return report("Missing UAV alias upload mapping", E_FAIL);
+      Status = Readback->Map(0, &None, &Memory);
+      if (FAILED(Status))
+        return report("Map UAV alias readback seed", Status);
+      if (Memory)
+        std::memset(Memory, 0xa5, Bytes);
+      Readback->Unmap(0, &Full);
+      if (!Memory)
+        return report("Missing UAV alias readback mapping", E_FAIL);
+      if (Ordered) {
+        Status = Queues[0]->Wait(Gate.Get(), 1);
+        if (FAILED(Status))
+          return report("Hold UAV alias producer", Status);
+        Held = true;
+      }
+      const UINT64 Value = 2 * Repeat + 2;
+      ID3D12CommandList *Producer[] = {Lists[0].Get()};
+      Queues[0]->ExecuteCommandLists(1, Producer);
+      Status = Queues[0]->Signal(Completion.Get(), Value - 1);
+      if (SUCCEEDED(Status)) {
+        Pending = Value - 1;
+        Status = Queues[1]->Wait(Completion.Get(), Value - 1);
+      }
+      if (FAILED(Status))
+        return report("Hand off UAV alias producer", Status);
+      ID3D12CommandList *Consumer[] = {Lists[1].Get()};
+      Queues[1]->ExecuteCommandLists(1, Consumer);
+      Status = Queues[1]->Signal(Completion.Get(), Value);
+      if (FAILED(Status))
+        return report("Signal UAV alias completion", Status);
+      Pending = Value;
+      if (Ordered) {
+        Status = Readback->Map(0, &Full, &Memory);
+        if (FAILED(Status))
+          return report("Map held UAV alias readback", Status);
+        bool Untouched = Memory && Completion->GetCompletedValue() == 0;
+        if (Memory)
+          for (UINT I = 0; I < Bytes; ++I)
+            Untouched &= static_cast<const unsigned char *>(Memory)[I] == 0xa5;
+        Readback->Unmap(0, &None);
+        if (!Untouched)
+          return report("UAV alias commands ran before their gate", E_FAIL);
+        for (auto &List : Lists)
+          List.Reset();
+        for (auto &Allocator : Allocators)
+          Allocator.Reset();
+        if (!Reference) {
+          Pipeline.Reset();
+          Root.Reset();
+        }
+        Status = Gate->Signal(1);
+        if (FAILED(Status))
+          return report("Release UAV alias gate", Status);
+        Held = false;
+      }
+      Status = waitFence(Completion.Get(), Value);
+      if (FAILED(Status))
+        return Status;
+      Pending = 0;
+      Status = Device->GetDeviceRemovedReason();
+      if (FAILED(Status))
+        return report("UAV alias device status", Status);
+      Expected = Seed;
+      for (UINT Lane = 0; Lane < 10; ++Lane) {
+        UINT ResultValue = Seed[DataOrigin / 4 + Lane];
+        for (UINT Phase = 0; Phase < 4; ++Phase) {
+          ResultValue = ResultValue * 3 + Phase + 1;
+          Expected[(DataBytes + OutputOrigin) / 4 + Phase * 16 + Lane] =
+              ResultValue;
+        }
+        Expected[DataOrigin / 4 + Lane] = ResultValue;
+      }
+      Status = Readback->Map(0, &Full, &Memory);
+      if (FAILED(Status))
+        return report("Map UAV alias results", Status);
+      bool Valid = Memory && !std::memcmp(Memory, Expected.data(), Bytes);
+      Readback->Unmap(0, &None);
+      if (!Valid)
+        return report("UAV alias payload or guard mismatch", E_FAIL);
+      Status = Upload->Map(0, &Full, &Memory);
+      if (FAILED(Status))
+        return report("Map UAV alias source verification", Status);
+      Valid = Memory && !std::memcmp(Memory, Seed.data(), Bytes);
+      Upload->Unmap(0, &None);
+      if (!Valid)
+        return report("UAV alias commands modified upload storage", E_FAIL);
+    }
+    return S_OK;
+  }();
+  if (Held) {
+    HRESULT Cleanup = report("Release failed UAV alias gate", Gate->Signal(1));
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (Pending) {
+    HRESULT Cleanup = waitFence(Completion.Get(), Pending);
+    if (FAILED(Cleanup))
+      return Cleanup;
+  }
+  if (SUCCEEDED(Result))
+    std::printf(
+        "Shader UAV/alias history, queue handoff, replay and guards PASS "
+        "(global-uav=%u global-alias=%u held=%u)\n",
+        GlobalUAV, GlobalAlias, Ordered);
+  return Result;
+}
+
 enum class BufferAtomicWorkload { LaneOwned, Contention, Publication };
 
 HRESULT exerciseBufferAtomics(ID3D12Device *Device,
@@ -10997,6 +11308,40 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
+  bool UAVAliasHistory = false;
+  auto UAVProducerType = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  auto UAVConsumerType = D3D12_COMMAND_LIST_TYPE_DIRECT;
+  bool GlobalHistoryUAV = false, GlobalHistoryAlias = false;
+  bool OrderedUAVHistory = false, ReferenceUAVHistory = false;
+  if (Argc == 7 || Argc == 8) {
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      UAVAliasHistory |=
+          std::wstring(L"--") + Prefix + L"uav-alias-history" == Argv[1];
+    if (UAVAliasHistory) {
+      const bool ValidQueues = (!std::wcscmp(Argv[3], L"direct") ||
+                                !std::wcscmp(Argv[3], L"compute")) &&
+                               (!std::wcscmp(Argv[4], L"direct") ||
+                                !std::wcscmp(Argv[4], L"compute"));
+      const bool ValidBarriers =
+          (!std::wcscmp(Argv[5], L"resource") ||
+           !std::wcscmp(Argv[5], L"global")) &&
+          (!std::wcscmp(Argv[6], L"named") || !std::wcscmp(Argv[6], L"global"));
+      if (!ValidQueues || !ValidBarriers ||
+          (Argc == 8 && std::wcscmp(Argv[7], L"legacy"))) {
+        report("Invalid UAV alias history queue, barrier or shader mode",
+               E_INVALIDARG);
+        return 2;
+      }
+      if (!std::wcscmp(Argv[3], L"compute"))
+        UAVProducerType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+      if (!std::wcscmp(Argv[4], L"compute"))
+        UAVConsumerType = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+      GlobalHistoryUAV = !std::wcscmp(Argv[5], L"global");
+      GlobalHistoryAlias = !std::wcscmp(Argv[6], L"global");
+      OrderedUAVHistory = std::wcsstr(Argv[1], L"ordered") != nullptr;
+      ReferenceUAVHistory = std::wcsstr(Argv[1], L"reference") != nullptr;
+    }
+  }
   bool BufferAtomics =
       (Argc == 4 || Argc == 5) &&
       (std::wcscmp(Argv[1], L"--buffer-atomics") == 0 ||
@@ -12569,7 +12914,7 @@ int wmain(int Argc, wchar_t **Argv) {
       (StructuredUAVClear && std::wcsstr(Argv[1], L"reference") != nullptr);
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference =
-      ReferenceBufferAtomics || ReferenceRootPromises ||
+      ReferenceUAVHistory || ReferenceBufferAtomics || ReferenceRootPromises ||
       ReferenceStaticSamplerBudget || ReferenceResidency || ReferencePlanar ||
       ReferenceRecordCounters || ReferenceStatistics ||
       ReferenceImmediateWrites || ReferenceAtomicCopies ||
@@ -12609,7 +12954,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
-      !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics) {
+      !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
+      !UAVAliasHistory) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -12619,6 +12965,9 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]explicit-removal|"
         "--[reference-][ordered-][compute-]buffer-atomics FILE "
         "{raw-structured,typed} "
+        "[legacy]|"
+        "--[reference-][ordered-]uav-alias-history FILE "
+        "{direct,compute} {direct,compute} {resource,global} {named,global} "
         "[legacy]|"
         "--[reference-]static-sampler-budget 1.0|1.1|"
         "--reject-reserved-{buffer,texture}|"
@@ -12765,7 +13114,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
 #endif
   if (DXILCommands || DXILBufferCommands || TextureViews || IndirectConstants ||
-      RootPromises || BufferAtomics) {
+      RootPromises || BufferAtomics || UAVAliasHistory) {
     FILE *Input = nullptr;
     if (_wfopen_s(&Input, Argv[2], L"rb") || !Input) {
       report("Open original DXC shader", E_FAIL);
@@ -12969,6 +13318,10 @@ int wmain(int Argc, wchar_t **Argv) {
                                     Reference, RecordStride, RecordWorkload,
                                     IndexedRecordCounters && Reference &&
                                         !NonUniformReferenceRecordCounters);
+  if (SUCCEEDED(Result) && UAVAliasHistory)
+    Result = exerciseUAVAliasHistory(
+        Device.Get(), DXIL, Argc == 8, UAVProducerType, UAVConsumerType,
+        GlobalHistoryUAV, GlobalHistoryAlias, OrderedUAVHistory, Reference);
   if (SUCCEEDED(Result) && BufferAtomics)
     Result = exerciseBufferAtomics(
         Device.Get(), DXIL, Argc == 5, std::wcsncmp(Argv[3], L"typed", 5) == 0,
@@ -12990,7 +13343,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                        OrderedIndirectConstants, Reference,
                                        IndirectMode, StructuredRootStride);
   if (SUCCEEDED(Result) && (Commands || TextureViews || IndirectConstants ||
-                            RootPromises || BufferAtomics))
+                            RootPromises || BufferAtomics || UAVAliasHistory))
     if (!Reference)
       Result = queryWavePolicy(Device.Get());
   if (SUCCEEDED(Result) && RootPromises)
@@ -13129,7 +13482,8 @@ int wmain(int Argc, wchar_t **Argv) {
                              : BufferCommands || RecordCounters ? 4
                              : Commands || TextureViews || PipelineStatistics ||
                                      IndirectConstants || RootPromises ||
-                                     Planar || RawLoadClear || BufferAtomics
+                                     Planar || RawLoadClear || BufferAtomics ||
+                                     UAVAliasHistory
                                  ? 3
                                  : 2;
       ValidOwned &=
@@ -13198,6 +13552,7 @@ int wmain(int Argc, wchar_t **Argv) {
                            : UnboundedPromises || FiniteBufferPromises ? 5
                            : IndirectBuffers                           ? 6
                            : AtomicCopies || IndirectConstants         ? 5
+                           : UAVAliasHistory                           ? 5
                            : UAVClear                                  ? 4
                            : RecordCounters || BufferAtomics           ? 6
                            : PredicateSnapshots || ImmediateWrites ||
@@ -13226,6 +13581,7 @@ int wmain(int Argc, wchar_t **Argv) {
                          : UnboundedPromises || FiniteBufferPromises ? 6u
                          : IndirectBuffers                           ? 7u
                          : AtomicCopies || IndirectConstants         ? 6u
+                         : UAVAliasHistory                           ? 6u
                          : UAVClear                                  ? 5u
                          : RecordCounters || BufferAtomics           ? 7u
                          : PredicateSnapshots || ImmediateWrites ||
@@ -13256,7 +13612,7 @@ int wmain(int Argc, wchar_t **Argv) {
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
         SharedTexture || SharedTextureLayout || SharedProcess || Fences ||
-        BufferAtomics) {
+        BufferAtomics || UAVAliasHistory) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -13333,6 +13689,7 @@ int wmain(int Argc, wchar_t **Argv) {
                                     (OrderedRootPromises ? 1u : 3u)
                : IndirectConstants  ? (OrderedIndirectConstants ? 4u : 7u)
                : RecordCounters     ? (OrderedRecordCounters ? 2u : 6u)
+               : UAVAliasHistory    ? (OrderedUAVHistory ? 4u : 12u)
                : BufferAtomics      ? (OrderedBufferAtomics ? 3u : 9u)
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ||
@@ -13353,6 +13710,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
                : RecordCounters    ? (IndexedRecordCounters ? 8u : 6u) *
                                          (OrderedRecordCounters ? 1u : 3u)
+               : UAVAliasHistory   ? (OrderedUAVHistory ? 4u : 12u)
                : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)

@@ -503,9 +503,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 197)
+  set(FEME_WARP_PROFILE_VERSION 198)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
+  set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
   set(FEME_WARP_INDEXED_RECORD_COUNTER_GATES "")
   set(FEME_WARP_BUFFER_ATOMIC_GATES "")
   set(FEME_WARP_SHARED_PROCESS_GATES "")
@@ -1156,6 +1157,43 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
     find_program(FEME_SPLIT_FILE_EXECUTABLE NAMES split-file
       HINTS "${FEME_COMPILER_DIRECTORY}" REQUIRED)
+    set(uav_history_source "${CMAKE_CURRENT_SOURCE_DIR}/UAVAliasHistory.hlsl")
+    set(uav_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/uav-alias-history.dxil")
+    add_custom_command(OUTPUT "${uav_history_fixture}"
+      COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main
+        -Fo "${uav_history_fixture}" "${uav_history_source}"
+      DEPENDS "${uav_history_source}"
+      VERBATIM)
+    add_custom_target(warp-uav-alias-history-fixture
+      DEPENDS "${uav_history_fixture}")
+    add_dependencies(warp-compiler-harness warp-uav-alias-history-fixture)
+    foreach(mode IN ITEMS "" ordered- reference- reference-ordered-)
+      set(owner "owned-${mode}")
+      if(mode MATCHES "^reference")
+        set(owner "${mode}")
+      endif()
+      foreach(producer IN ITEMS direct compute)
+        foreach(consumer IN ITEMS direct compute)
+          foreach(uav IN ITEMS resource global)
+            foreach(alias IN ITEMS named global)
+              foreach(ir IN ITEMS dxil dxbc)
+                set(input "${uav_history_fixture}")
+                set(extra)
+                if(ir STREQUAL "dxbc")
+                  set(input "${uav_history_source}")
+                  set(extra legacy)
+                endif()
+                set(gate "os-routed-warp-compiler-${owner}${producer}-to-${consumer}-${uav}-uav-${alias}-alias-history-${ir}")
+                feme_add_probe_test(NAME "${gate}"
+                  COMMAND warp-compiler-harness "--${mode}uav-alias-history"
+                    "${input}" "${producer}" "${consumer}" "${uav}" "${alias}" ${extra})
+                string(APPEND FEME_WARP_UAV_ALIAS_HISTORY_GATES "    \"${gate}\",\n")
+              endforeach()
+            endforeach()
+          endforeach()
+        endforeach()
+      endforeach()
+    endforeach()
     foreach(kind IN ITEMS raw-structured typed
         raw-structured-contention typed-contention
         raw-structured-publication typed-publication)

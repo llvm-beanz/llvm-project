@@ -730,6 +730,36 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v198 public shader UAV/alias histories
+
+The new original-DXIL/SM5.1-DXBC fixture adds 128 owned/reference controls:
+four direct/compute producer-consumer queue pairs, resource-specific/global
+UAV barriers, named/global alias barriers and normal/held lifetimes. Two
+identical placed buffers share a nonzero GPUVA. Four dependent shader phases
+span the producer's first alias and the GPU-fenced consumer's second alias;
+the consumer reactivates the first placement for replay. Late descriptor
+copies select nonzero raw UAV origins, and ten active lanes span two groups.
+
+Normal controls execute both lists three times with new source tags. An
+independent scalar recurrence checks every phase result, final data, complete
+allocation guards and unchanged uploads. Held controls verify untouched
+readback and release both lists and allocators before opening the gate;
+owned controls additionally release pipeline/root definitions. Native audits
+require 12 dispatches/copies, or four for held execution, three balanced
+shader/pipeline lifetimes and five balanced application heaps, including
+the harness's initial upload allocation.
+
+All 128 controls pass in 19.93 seconds
+(`build-rel\w2-v198-uav-alias-history-verified.log`). The initial log is retained
+at `build-rel\w2-v198-uav-alias-history.log`: its first control passed the
+shader/guard oracle but failed an incorrect fixture expectation of four
+heaps. Counting the harness's initial allocation fixes the audit to five
+heaps and six residency callbacks; no production implementation changed.
+The harness builds with /W4 /WX, assertions and no PCH. Bridge22/artifact20,
+public feature advertisement and KMD behavior are unchanged. Broader
+state/query/predication/removal matrices, foreign shared-layout contracts
+and isolated-host residency/priority evidence still prevent W2 closure.
+
 #### Profile v197 full regression and inventory validation
 
 The assertions-enabled, sccache-backed, PCH-disabled actual `check-feme`
