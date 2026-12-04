@@ -730,6 +730,34 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v196 full regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled main build passes all
+4,474 `check-feme` cases (15 skipped, 10 unsupported) in 1,070.75 seconds
+(`build-rel\w2-v196-check-feme.log`). The subsequent complete public compiler
+sweep passes 6,899/6,899 cases in 2,805.29 seconds
+(`build-rel\w2-v196-public-compiler.log`). Both suites run sequentially with
+one worker and a 900-second per-test timeout; each launcher verifies FeMe CPU
+Vulkan Device. Both original full runs pass; the historical v195
+worker crash and v191 timeouts retain their separate failed logs.
+
+All 6,878 unique required gates in the schema-196 inventory match registrations
+and exact full-run PASS names among 6,933 registered tests. This includes all
+64 new state-history controls. All eight accepted sampler diagnostics pass;
+shared-layout diagnostics remain empty. Main/package compiler DLL hashes
+agree. These results validate the copy-state slice, not complete W2 acceptance.
+
+Review of the public
+[OpenHeapAndResource](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_openheapandresource_0043)
+and
+[CalcPrivateOpenedHeapAndResourceSizes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_calcprivateopenedheapandresourcesizes_0043)
+references establishes their callback signatures and success/size results,
+not a clean unsupported-layout rejection contract. No new refusal path was
+verified, and the already measured v144/v147 failures were not repeated.
+Foreign multi-subresource/plane contracts or clean refusal, broader acceptance
+matrices and isolated-host residency/priority evidence remain unresolved.
+No new policy exception or shared-host pressure test was introduced.
+
 #### Profile v196 public texture-state histories
 
 Sixty-four owned/reference controls extend the existing uncompressed
