@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v198 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v197 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 6,995/6,995 cases. All 6,974 unique required inventory gates
+The v198 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 7,123/7,123 cases. All 7,102 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
 host. The initial v195 main run ended with an unexplained lit worker crash;
@@ -1030,8 +1030,10 @@ normal controls replay both lists three times with fresh source tags, while
 held controls release both lists and allocators before unblocking execution.
 Late descriptor copies, nonzero view origins, partial workgroups, exact
 scalar recurrence, full allocation guards and unchanged uploads are checked.
-All 128 controls pass together. This closes that bounded buffer-history
-slice, not image aliasing, general shader publication or complete W2(d).
+All 128 controls pass together; full regressions pass 4,474 main and 7,123
+public cases, including all 7,102 required gates. This closes that bounded
+buffer-history slice, not image aliasing, general shader publication or
+complete W2(d).
 
 | Step | Current boundary and remaining work |
 |---|---|

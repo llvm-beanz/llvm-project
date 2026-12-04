@@ -2847,9 +2847,11 @@ recurrence checks partial workgroups, all phase results, final data and full
 allocation guards. Normal controls replay both lists three times with fresh
 source tags; held controls release both lists and allocators before opening
 the producer gate, additionally releasing owned pipeline/root definitions.
-All 128 controls pass. This is bounded buffer UAV/alias evidence, not image
-aliasing, general shader publication or complete W2 state acceptance. No
-production runtime, compiler, bridge or KMD changes accompany this fixture.
+All 128 controls pass; full regressions pass 4,474 main and 7,123 public cases,
+including all 7,102 required inventory gates. This is bounded buffer UAV/alias
+evidence, not image aliasing, general shader publication or complete W2 state
+acceptance. No production runtime, compiler, bridge or KMD changes accompany
+this fixture.
 
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there

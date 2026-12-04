@@ -730,6 +730,26 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v198 full regression and inventory validation
+
+The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`
+target passes 4,474 cases (15 skipped, 10 unsupported) in 988.55 seconds
+(`build-rel\w2-v198-check-feme.log`). After refreshing the standalone package,
+the complete public compiler sweep passes 7,123/7,123 cases in 2,362.16
+seconds (`build-rel\w2-v198-public-compiler.log`). Both original full runs
+pass sequentially with two workers and a 900-second per-test timeout;
+each launcher verifies FeMe CPU Vulkan Device.
+
+All 7,102 unique schema198 required gates are registered and have exact
+full-run PASS names among 7,157 registrations. Comparing complete v197/v198
+PASS sets finds exactly 128 new UAV/alias histories and no lost controls.
+All eight accepted sampler diagnostics pass, shared-layout diagnostics
+remain empty, and main/package compiler DLL hashes agree
+(`build-rel\w2-v198-inventory.log`). These results validate implementation
+commit 5904d307b43b, not complete W2 acceptance. They do not explain or erase
+the historical lit worker-pool loss or intermittent differential-reference
+mismatch. No pressure testing or new acceptance exception was introduced.
+
 #### Profile v198 public shader UAV/alias histories
 
 The new original-DXIL/SM5.1-DXBC fixture adds 128 owned/reference controls:
