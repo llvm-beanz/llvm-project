@@ -148760,3 +148760,91 @@ No further repair is needed for this failure. A future parallel reference
 backend must replace the module-global invocation IDs with per-call state
 before removing serialization. Unrelated untracked work is preserved.
 Nothing was pushed.
+
+# Repair task-payload atomics and nested counters from run-evlf9zif
+
+Analyzed the newer supplied full CTS report, not the older run-aoxjq2lj
+report. It completed 3,261,994 cases with 21 Fail, three TimedOut and no
+Unrun results. Preserved all 24 original problem names and final statuses.
+Fresh serial single-case runs reproduced the 16 task-payload atomic
+failures, the GraphicsFuzz fence timeout and both capability diagnostics.
+The five experimental large-workload/device-loss problems were excluded
+from fresh execution rather than casually relaunching known timeout cases.
+
+The task-payload atomics already canonicalized correctly. Their stage
+operations were divergence sources, but the masked atomicrmw/cmpxchg call
+forms lost that classification when uniformity was recomputed before SIMD
+widening. Captured IR showed each four-lane wave extracting one atomic
+result and broadcasting its derived slot offset. WaveUniformity now keeps
+both masked forms divergent even with uniform offsets, operands and masks.
+The analysis regression and native unique-slot/single-winner regression
+fail before this repair and pass afterward. The native test checks 32
+invocations across multiple waves at widths four and eight, with guards.
+
+The remaining GraphicsFuzz case was
+cov-nested-loops-global-loop-counter-fragcoord-negative-always-false.
+Its baseline QPA records a 30.038632-second fence timeout. A bounded,
+20-second compiler-dump run and an offline exact-IR reproducer isolated
+the corrupt counter without repeatedly executing the infinite shader.
+When folding an inner loop's header exit into its active mask, the
+linearizer materialized an exit-value PHI before creating the new latch
+predecessor. That PHI omitted the new edge; cleanup removed the orphaned
+header relay and replaced the counter with poison, breaking the parent
+loop's induction.
+
+Exit-value freezing now follows final exit-edge installation but still
+precedes active-mask PHI completion/simplification. The ordering is
+important: an intermediate attempt that moved only freezing after mask
+simplification triggered 19 assertions in the 80-case GraphicsFuzz control
+selection. Those logs remain as rejected development evidence. Moving
+freezing and mask completion together preserves the required PHI types
+and eliminates every regression. The reduced test covers the retained
+child counter and the uniformly true mask case.
+
+Accepted final validation:
+- Serial CTS selection completed all 275 cases: 273 Pass and two Fail,
+  with no Unrun cases. All 17 repaired original problems pass.
+- All 176 originally passing atomic siblings and all 80 originally
+  passing nested-loop/global-counter GraphicsFuzz controls pass unchanged.
+- The final retry-free check-feme has 4,544 PASS and 29 UNSUPPORTED in
+  292.31 seconds. The JSON contains no other result codes or flaky passes.
+  The earlier atomic-only full check also passed 4,543/29.
+- Used the existing sccache-backed, assertions-enabled, PCH-disabled build.
+  Diff-scoped clang-format and git whitespace checks pass.
+- Confirmed FeMe CPU Vulkan Device in every CTS launch environment.
+  Audited all 704 nonempty QPAs across the baseline and accepted selections:
+  all identify vendor 0x10000 and FeMe CPU Vulkan Device.
+
+Seven original problems are not repaired. Conformance-version and
+device-mandatory-features checks still fail freshly; the latter reports
+14 distinct missing advertised capabilities. Those capabilities were not
+enabled without implementation/proof, and certification was not claimed.
+The five experimental problems retain their original two Fail/three
+TimedOut outcomes in the accounting and were not rerun. No feature,
+timeout or conformance advertisement was changed. The 17/24 repair total
+is distinct from the older report's 225/232 total and is not a full CTS rerun.
+
+Implementation/design/test commits:
+- 38c88654af4d: preserve masked task-payload atomic divergence.
+- ddebd1afdbc0: capture loop exit values after wiring the latch.
+- 79269d9c0da3: record verified new-report results and remaining roadmap.
+
+Evidence is retained in
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-0938/:
+original-problem-statuses.json, native-atomic-baseline.log,
+uniformity-baseline.log, graphicsfuzz-cycle-states.log,
+graphicsfuzz-regression-baseline.log, all-final/report.txt,
+verified-comparison.json and check-feme-final.json.
+No temporary compiler tracing remains in the source.
+
+Next work is the existing mandatory-capability implementation/proof and a
+separately bounded finite-workload/watchdog/device-loss effort, including
+non-hanging teardown. Do not mask these gaps by weakening CTS checks,
+advertising unproved features or treating runner exit zero as all-pass;
+compiler aborts can leave cases Unrun even with zero unexpected failures.
+
+Preserve all preceding 9,514,724 note bytes exactly, SHA256
+91bf29c66cbef84788165b36b4d1799874b3773410a8af5d182b3fc3ce61a449.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
