@@ -22,6 +22,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/SourceMgr.h"
 #include "gtest/gtest.h"
 
@@ -401,6 +402,59 @@ TEST(SPIRVResourceLoweringTest, SkipsRawStoreOfPoisonAlignmentGapMember) {
       }
   EXPECT_EQ(NumF32Stores, 2u);
   EXPECT_EQ(NumI8Stores, 0u);
+}
+
+TEST(SPIRVResourceLoweringTest, LowersByteVectorsToScalarByteAccesses) {
+  for (unsigned Width : {2u, 3u, 4u}) {
+    SCOPED_TRACE(Width);
+    LLVMContext Ctx;
+    std::string Assembly = formatv(R"(
+      define <{0} x i8> @main(<{0} x i8> %v) {{
+        %h = call target("spirv.VulkanBuffer", [0 x <{0} x i8>], 12, 1)
+            @llvm.spv.resource.handlefrombinding(i32 0, i32 1, i32 1, i32 0, ptr null)
+        %base = call ptr
+            @llvm.spv.resource.getpointer(target("spirv.VulkanBuffer", [0 x <{0} x i8>], 12, 1) %h, i32 0)
+        %ptr = getelementptr i8, ptr %base, i64 5
+        store <{0} x i8> %v, ptr %ptr
+        %out = load <{0} x i8>, ptr %ptr
+        ret <{0} x i8> %out
+      }
+      declare target("spirv.VulkanBuffer", [0 x <{0} x i8>], 12, 1)
+          @llvm.spv.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+      declare ptr @llvm.spv.resource.getpointer(target("spirv.VulkanBuffer", [0 x <{0} x i8>], 12, 1), i32)
+    )",
+                                   Width)
+                               .str();
+    std::unique_ptr<Module> M = parseIR(Ctx, Assembly);
+    ASSERT_TRUE(M);
+    runPass(*M);
+    EXPECT_FALSE(verifyModule(*M, &errs()));
+
+    Function *F = M->getFunction("main");
+    ASSERT_TRUE(F);
+    unsigned Loads = 0, Stores = 0;
+    for (Instruction &I : instructions(*F)) {
+      auto *CI = dyn_cast<CallInst>(&I);
+      if (!CI || !CI->getCalledFunction())
+        continue;
+      StringRef Name = CI->getCalledFunction()->getName();
+      unsigned Element;
+      if (Name.starts_with("feme.cpu.resource.load.raw")) {
+        EXPECT_EQ(Name, "feme.cpu.resource.load.raw.i8");
+        Element = Loads++;
+      } else if (Name.starts_with("feme.cpu.resource.store.raw")) {
+        EXPECT_EQ(Name, "feme.cpu.resource.store.raw.i8");
+        Element = Stores++;
+      } else {
+        continue;
+      }
+      auto *Offset = dyn_cast<ConstantInt>(CI->getArgOperand(3));
+      ASSERT_TRUE(Offset);
+      EXPECT_EQ(Offset->getZExtValue(), 5 + Element);
+    }
+    EXPECT_EQ(Loads, Width);
+    EXPECT_EQ(Stores, Width);
+  }
 }
 
 // Roadmap H138: `<4 x i64>` (32 bytes) exceeds this target's 16-byte

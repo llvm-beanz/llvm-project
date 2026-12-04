@@ -3738,12 +3738,15 @@ Value *lowerRawLoad(IRBuilderBase &Builder, const ResourceCallEnv &Env,
   if (auto *VecTy = dyn_cast<FixedVectorType>(Ty)) {
     Type *ElemTy = VecTy->getElementType();
     unsigned NumElts = VecTy->getNumElements();
-    if (ElemTy->isIntegerTy(64) && NumElts > 2) {
+    // Byte vectors have no runtime entry points. Scalar byte accesses also
+    // avoid widening reads past a descriptor's byte range.
+    bool IsByteVector = ElemTy->isIntegerTy(8);
+    if (IsByteVector || (ElemTy->isIntegerTy(64) && NumElts > 2)) {
       uint64_t ElemSize = DL.getTypeAllocSize(ElemTy);
       Type *V2Ty = FixedVectorType::get(ElemTy, 2);
       Value *Result = PoisonValue::get(VecTy);
       for (unsigned Base = 0; Base != NumElts;) {
-        unsigned ChunkElts = NumElts - Base >= 2 ? 2 : 1;
+        unsigned ChunkElts = !IsByteVector && NumElts - Base >= 2 ? 2 : 1;
         Value *ChunkOffset = Builder.CreateAdd(
             Offset, ConstantInt::get(Offset->getType(), Base * ElemSize));
         Value *Chunk =
@@ -3834,10 +3837,11 @@ void lowerRawStore(IRBuilderBase &Builder, const ResourceCallEnv &Env,
   if (auto *VecTy = dyn_cast<FixedVectorType>(Val->getType())) {
     Type *ElemTy = VecTy->getElementType();
     unsigned NumElts = VecTy->getNumElements();
-    if (ElemTy->isIntegerTy(64) && NumElts > 2) {
+    bool IsByteVector = ElemTy->isIntegerTy(8);
+    if (IsByteVector || (ElemTy->isIntegerTy(64) && NumElts > 2)) {
       uint64_t ElemSize = DL.getTypeAllocSize(ElemTy);
       for (unsigned Base = 0; Base != NumElts;) {
-        unsigned ChunkElts = NumElts - Base >= 2 ? 2 : 1;
+        unsigned ChunkElts = !IsByteVector && NumElts - Base >= 2 ? 2 : 1;
         Value *ChunkOffset = Builder.CreateAdd(
             Offset, ConstantInt::get(Offset->getType(), Base * ElemSize));
         Value *Chunk;
