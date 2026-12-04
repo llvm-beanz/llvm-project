@@ -2832,7 +2832,9 @@ byte/numeric/padding oracles, including unchanged upload storage. Held execution
 releases all three lists and allocators while the producer gate blocks both
 queues. Placed arrays retain bounded first-use residency, and stock array
 shader controls retain their documented luma-only restriction. All 115
-new/existing planar controls pass together. Foreign shared-plane contracts,
+new/existing planar controls pass together; full regressions pass 4,474 main
+and 6,995 public cases, including all 6,974 required inventory gates.
+Foreign shared-plane contracts,
 other shader/UAV/alias histories, pressure/priority evidence and complete W2
 acceptance remain open; runtime and ABI behavior are unchanged.
 

@@ -730,6 +730,31 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v197 full regression and inventory validation
+
+The assertions-enabled, sccache-backed, PCH-disabled actual `check-feme`
+target passes all 4,474 cases (15 skipped, 10 unsupported) in 583.58 seconds
+(`build-rel\w2-v197-check-feme.log`). The subsequent complete public compiler
+sweep passes 6,995/6,995 cases in 1,590.21 seconds
+(`build-rel\w2-v197-public-compiler.log`). Both original profile-v197 full
+runs pass sequentially with two workers and a 900-second per-test timeout;
+each launcher verifies FeMe CPU Vulkan Device.
+
+All 6,974 unique required gates in schema197 match registrations and exact
+full-run PASS names among 7,029 registered tests. Comparing the complete
+v196/v197 PASS sets finds exactly the 96 new planar histories and no lost
+old controls (`build-rel\w2-v197-inventory.log`). All eight accepted sampler
+diagnostics pass, shared-layout diagnostics remain empty, and main/package
+compiler DLL hashes agree. These results validate code commit 6324caa3eebd,
+not complete W2 acceptance.
+
+The passing run does not explain or erase the historical worker-pool loss
+or the separately observed intermittent differential-reference mismatch.
+Runner investigation also confirms that `-v` alone does not override cached
+`-sv`: `--print-result-after=all` is needed to show successful test names
+through the build target. Persistent diagnostic guidance now records this
+distinction; no lit or production runtime behavior was changed.
+
 #### Profile v197 public planar state histories
 
 Ninety-six owned/reference controls extend the existing NV12/P010/P016
