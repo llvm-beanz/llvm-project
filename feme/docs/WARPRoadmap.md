@@ -1101,6 +1101,8 @@ The exact 18-process failure/positive audit is preserved in
 `build-rel\w2-foreign-import-diagnostics-20261204-final.log` and
 `build-rel\w2-foreign-import-diagnostics-20261204-final-audit.log`.
 No gate was waived, added to the passing inventory or relabeled as passing.
+The diagnostic-only change also passes the actual 4,474-case `check-feme`
+target; it does not resolve any of these eight sharing failures.
 
 Close the outbound gate with a verified stock-compatible export layout and
 independent imported-resource readback. Close the inbound gate with a

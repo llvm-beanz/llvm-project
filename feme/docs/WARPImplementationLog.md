@@ -762,6 +762,16 @@ All 64 registered shared-texture controls pass in 5.88 seconds
 harness and shared prototype harness object build with /W4 /WX, assertions,
 sccache and no PCH (`build-rel\w2-foreign-import-diagnostics-build.log`).
 The unrelated older prototype shim is not rebuilt or claimed as passing.
+The actual `check-feme` target passes 4,474 cases (15 skipped, 10 unsupported)
+in 596.18 seconds after implementation commit 506984d820dd, with two workers
+and a 900-second per-test timeout
+(`build-rel\w2-foreign-import-diagnostics-check-feme.log`). The launcher
+verifies FeMe CPU Vulkan Device; the positive-result audit checks both main
+and affected public runs for named failures
+(`build-rel\w2-foreign-import-diagnostics-positive-audit.log`).
+The diagnostic-only change uses the affected 64 public controls rather
+than a fresh complete public sweep; the complete profile200 public run
+below remains its original, separately identified evidence.
 No foreign layout was guessed, error-code experiment repeated or OOM
 manufactured. Verified interoperability or clean public refusal remains
 necessary before W2 closure, alongside other admitted-operation matrices
