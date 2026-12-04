@@ -1035,6 +1035,36 @@ public cases, including all 7,102 required gates. This closes that bounded
 buffer-history slice, not image aliasing, general shader publication or
 complete W2(d).
 
+The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
+an interoperability failure, not merely missing test registration. For each
+of `mips`, `array`, `1d-array` and `volume`, the existing separate-process
+probe measures these boundaries:
+
+| Producer to consumer | Measured result |
+|---|---|
+| FeMe to stock WARP | Import succeeds, but imported readback fails the payload/guard oracle. |
+| Stock WARP to FeMe | Import returns DXGI_ERROR_DEVICE_REMOVED (0x887a0005), not clean refusal. |
+| FeMe to FeMe | All four shapes pass release and guarded replay. |
+| Stock WARP to stock WARP | All four shapes pass release and guarded replay. |
+
+Both cross-UMD directions also pass the single-subresource `uint` control.
+The eight failing cases and ten passing controls are preserved in
+`build-rel\w2-foreign-import-20261203.log`. Reproduce the failing directions
+with `warp-compiler-harness --shared-texture-to-reference SHAPE` and
+`warp-compiler-harness --reference-shared-texture-to-owned SHAPE`.
+The generated passing-gate inventory does not include these unresolved
+cross-UMD cases and is not sufficient evidence for W2 closure.
+
+Close the outbound gate with a verified stock-compatible export layout and
+independent imported-resource readback. Close the inbound gate with a
+verified foreign layout contract or public rejection without device removal.
+FeMe's versioned layout trailer does not define Microsoft's foreign layout.
+The pinned creation descriptors expose no selective application-sharing bit;
+prior E_INVALIDARG and DXGI_ERROR_UNSUPPORTED open-DDI experiments already
+produced public device removal. Repeating those returns, guessing pitches
+from allocation size, or fabricating an OOM result cannot close either gate.
+No new acceptance exception is authorized.
+
 | Step | Current boundary and remaining work |
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |

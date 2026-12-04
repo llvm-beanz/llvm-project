@@ -730,6 +730,45 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Foreign shared-resource acceptance recheck, 2026-12-03
+
+Rechecked the existing public separate-process probes at clean commit
+1b5d9b10fb6b, without modifying production code or test expectations.
+For each R32_UINT `mips`, `array`, `1d-array` and `volume` shape:
+
+- `--shared-texture-to-reference` successfully imports the FeMe allocation
+  into stock WARP, then fails the imported payload/guard readback oracle.
+- `--reference-shared-texture-to-owned` fails import with
+  DXGI_ERROR_DEVICE_REMOVED (0x887a0005).
+- `--shared-texture-process` and `--reference-shared-texture-process` both
+  pass exporter release, full guarded readback and replay.
+
+Both cross-UMD directions pass the single-subresource `uint` control. All
+18 original runs are preserved, including all eight failures and ten passing
+controls, in `build-rel\w2-foreign-import-20261203.log`. FeMe CPU Vulkan Device
+was verified in each launcher; no suites ran concurrently and no pressure
+tests were performed.
+
+The code/SDK review confirms that `describeOpenedResource` can reconstruct
+the public shape from WARP allocation metadata, but `readSharedTextureLayout`
+requires FeMe's separately allocated versioned trailer for multi-subresource
+storage. That trailer is not a foreign layout contract. The pinned
+CREATEHEAP_0001 and CREATERESOURCE_0003 inputs do not expose the application's
+sharing choice. Existing documented experiments already show that returning
+E_INVALIDARG or DXGI_ERROR_UNSUPPORTED from the open DDI becomes public device
+removal, not a clean unsupported-layout result. Microsoft's
+[open-DDI reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_openheapandresource_0043)
+does not supply a foreign per-subresource layout contract or a documented
+unsupported-layout refusal mechanism.
+
+No error-code experiment was repeated, no layout was inferred from base pitch
+or allocation size, and no fabricated OOM or new acceptance exception was
+introduced. Profile198 and its successful full regressions are unchanged;
+their passing inventory does not include these eight unresolved cross-UMD
+cases. W2 remains blocked on verified outbound and inbound layout compatibility
+or a valid clean-refusal path, as well as the other acceptance gates. These
+measurements are not a runtime fix or milestone completion.
+
 #### Profile v198 full regression and inventory validation
 
 The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`
