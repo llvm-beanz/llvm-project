@@ -148394,3 +148394,140 @@ Verify that prefix against git's preceding committed note blob before
 committing this append separately LAST. Unrelated untracked files and the
 adjacent CTS checkout's pre-existing subprocess-executor edit remain
 untouched. Nothing was pushed.
+
+# CTS bounded patch-local multiphase tessellation-control scheduling
+
+The repeated run-aoxjq2lj repair request now repairs the genuine six-barrier
+tessellation-control failure. Implementation/test/design commit:
+994fb059f718. Verified report/roadmap commit: 097582d3e924. This append is
+the separate LAST notes commit. No changes were pushed.
+
+The original report contains 199 Fail, 16 InternalError and 17 Unrun cases.
+The preceding accepted repair was 224/232. A fresh single-case baseline
+again fails dEQP-VK.tessellation.shader_input_output.barrier during pipeline
+creation: its 32 invocations communicate through mutable shared patch
+outputs and neighbor control-point outputs across six genuine barriers.
+The existing one-barrier control-point/patch-constant split cannot execute
+that seven-phase program correctly by merely deleting its barrier-count
+diagnostic or dropping the barriers.
+
+The implemented bounded path retains one patch activation and clones the
+source invocation body once per declared output control point, up to the
+existing MaxPatchControlPoints=32 limit. It substitutes each invocation's
+constant ID and weaves phase edges so every invocation completes phase K
+before any starts K+1. Invocation-local SSA and static local allocations
+remain distinct and alive across all boundaries. All clones share private
+activation-local storage for actual control-point/patch outputs. Final
+commits use the existing stage-output ABI; the original hull entry becomes
+empty and the patch-constant entry runs the complete program exactly once.
+No runtime phase-list ABI or temporary stack-pointer capture is introduced.
+
+The internal feme.tessellation.patch_program attribute selects the
+patch-constant wrapper even for an output-only signature without any
+PatchOutput element. Its per-vertex commits honor the explicit control-point
+operand instead of physical lane identity. Only lane 0 executes the whole
+patch program. Existing zero-/one-barrier execution remains unchanged.
+The design document distinguishes this bounded scalar fallback from the
+historical, still-possible generalized runtime phase-list design.
+
+Conservative candidate validation rejects conditional barriers, barriers
+inside reducible or irreducible cycles, missing/zero/oversized control-point
+counts, insufficient output arrays, external mutable memory, non-simple
+loads/stores, dynamic allocations, opaque calls and subgroup-dependent
+operations. Supported calls are speculatable memory-free intrinsics or
+allocation lifetime markers, apart from the recognized barriers themselves.
+Indirect/member invocation-ID inputs are rejected rather than silently
+substituting physical lane 0. Debug scopes are mapped into one program
+subprogram rather than copying function metadata for every invocation.
+
+Prototype evidence is retained, not counted as final success:
+- The first prototype copied the original entry-name attribute and failed
+  to expose main.patchconstant. The final entry uses the original exported
+  entry name plus .patchconstant, independently of its LLVM symbol.
+- A folded byte-stride output GEP escaped structural stage-IO recognition.
+  Final commits preserve the explicit control-point array dimension.
+- Retaining address space 8 through an address-space cast made frame
+  pointers uniform during SIMD lowering. The native oracle then returned
+  0.25 for outputs that should depend on changing inputs. Final cloning
+  remaps those pointer types into private address space 0; this is essential
+  lane isolation, not a feature-advertisement or expected-output workaround.
+- After that correction the unchanged real CTS shader passed. Subsequent
+  guard/debug refinements retained both native and original CTS success.
+
+Permanent focused tests:
+- The six-barrier native test uses 32 invocations at widths 4 and 8, distinct
+  patch writers, neighbor reads, both SSA and allocation-backed values
+  spanning phases, three different input rounds and two guard outputs.
+  It verifies 192 control-point outputs, six patch outputs and 12 guards.
+- A separate native output-only program commits only control point 3,
+  retaining all five other output/guard slots. This verifies wrapper
+  selection and explicit indexing without patch constants.
+- Compiler tests include a positive four-invocation output-only program
+  with debug information and repeat-pass stability, plus 12 rejection
+  shapes including a non-convergent subgroup-size query and an irreducible
+  barrier cycle.
+- Final focused selections pass 17 canonicalization checks, 19 existing
+  hull/patch-constant wrapper checks and six native patch/domain checks.
+
+The required cached, assertions-enabled, PCH-free full check-feme passes
+4537 PASS / 29 UNSUPPORTED in 321.91 seconds, with JSON containing only
+PASS and UNSUPPORTED. Accepted files are tess-full-guards.log and
+tess-full-guards-results.json. An earlier full run returned 4536 PASS,
+one differential-harness FLAKYPASS and 29 UNSUPPORTED; it is retained as
+non-final evidence, not silently counted as a clean full result. The final
+run also includes the completed member-input and irreducible-cycle guards.
+
+All current-request artifacts are under the adjacent CTS checkout:
+run/feme/cts-followup-20261203-1910/.
+Accepted final reports use
+tess-{original,broader,loop-controls,focused,tess-controls}-final/report.txt.
+The comparison harness and case lists are retained in this session's files/
+directory, including run-tessellation-multiphase-final.py.
+
+Exact final status/key comparisons against cts-followup-20261203-1823:
+- Original finite 227: 225 Pass / 2 Fail; only the tessellation barrier case
+  changes Fail to Pass.
+- Broader 769: unchanged 766 Pass / 1 Fail / 2 NotSupported.
+  GraphicsFuzz 757 remains 756 Pass / 1 Fail; its known timeout is outside
+  the original repair list.
+- Loop controls 72 and focused controls 26: all Pass, unchanged.
+- Additional 282 originally passing controls: all Pass. These comprise
+  27 tessellation shader-I/O, 85 miscellaneous draw, 168 tessellation-I/O
+  and two SPIR-V graphics-barrier cases. Their original final statuses were
+  read from Changed case names, not inferred from recovery transitions.
+
+tess-comparison-verification.log audits all 1379 final nonempty FeMe QPAs:
+229 original, 770 broader, 72 loop, 26 focused and 282 tessellation controls.
+It also verifies every one of the 1390 current-request QPAs, including the
+baseline and failed/passing prototypes. Every selection independently
+confirmed FeMe CPU Vulkan Device in the same launch environment, with
+vendorID 0x10000 and nonempty case results. Selections ran serially and did
+not overlap builds/full suites. Final statuses come only from the report's
+Changed case names section, with exact key-set equality and no regressions.
+
+Cumulative original accounting is now 225/232: 153 LLVM/FeMe repairs and
+72 previously verified adjacent CTS corrections. The two finite failures
+are api.driver_properties.conformance_version and
+info.device_mandatory_features. The conformance version remains truthful.
+The mandatory-feature QPA still reports robustImageAccess, Vulkan memory
+model/device scope, bufferDeviceAddress, fullDrawIndexUint32, four dynamic
+descriptor-array-indexing classes, shaderInt16, samplerYcbcrConversion,
+storageBuffer16BitAccess, shaderInt8, storageBuffer8BitAccess and
+shaderFloatControls2 as unsupported. These need implementation or separate
+end-to-end proof before any advertisement change, not a blanket flag flip.
+
+The same five original timeout cases remain excluded and were not relaunched:
+four larger finite experimental compute sizes and the intentional
+device-loss/infinite shader case. This is not a full CTS rerun, conformance
+certification, general cyclic/resource-sharing barrier implementation or
+watchdog/device-loss completion. Future work remains genuine feature
+coverage, execution/device-loss policy, broader barrier scheduling and the
+separately tracked CFG/entry-mask proofs. No timeout policy or capability
+advertisement changed.
+
+Preserve all preceding 9,443,648 note bytes exactly, SHA256
+1e13ed4d614167f9227598de22ba2cd54d5f727861499510308e42e01ef93bb3.
+Verify that prefix against the preceding committed note blob before this
+append is committed separately LAST. Preserve all unrelated untracked work
+and the adjacent CTS checkout's pre-existing subprocess-executor edit.
+Nothing was pushed.
