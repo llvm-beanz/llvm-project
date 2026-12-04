@@ -148848,3 +148848,81 @@ Preserve all preceding 9,514,724 note bytes exactly, SHA256
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Validate finite postmortem stress budgets from run-evlf9zif
+
+Continued the repeated request for the run-evlf9zif CTS report after the
+17 previously committed compiler repairs. No new compiler/runtime changes
+were made; this follow-up distinguishes correct but expensive finite work
+from the intentional infinite shader and the existing capability gaps.
+
+The shader-timeout source dispatches 1024 single-invocation workgroups.
+Each executes N-squared resource increments with device-memory and
+workgroup barriers. The case suffix describes loop bounds, not dispatch
+dimensions. The four larger sizes execute 17,179,869,184 through
+1,099,511,627,776 iterations. CTS verifies all 1024 exact final values.
+
+Fresh 4096 baseline, with the prior 30000ms fence safety-net cap:
+Fail, VK_TIMEOUT; process completed in 41.61 seconds.
+The same unchanged shader passes with the larger driver wait budget.
+All four larger finite cases now have completed, audited CTS Pass results:
+
+- 4096: 41.80 seconds; fence budget 300000ms; process bound 330s.
+- 8192: 177.91 seconds; fence budget 300000ms; process bound 330s.
+- 16384: 727.19 seconds; fence budget 1200000ms; process bound 1230s.
+- 32768: 2820.26 seconds; fence budget 3600000ms; process bound 3630s.
+
+Confirmed FeMe before every selection. Every accepted QPA identifies vendor
+0x10000 and FeMe CPU Vulkan Device, contains exactly the requested completed
+case and reports Pass: Test succeeded without device loss. No comparisons,
+shader bounds, barriers, advertised capabilities or default timeout policy
+were weakened. The original report was not edited.
+
+Combined accounting: 17 compiler repairs plus four configuration-dependent
+passes gives passing targeted evidence for 21/24 original problem cases.
+Do not call these 21 compiler fixes or claim a full CTS rerun. The four
+stress passes require explicit longer driver AND outer process budgets.
+Do not apply hour-long waits globally to intentional infinite cases.
+
+Three original problems remain unresolved: conformance_version, the
+mandatory-feature aggregate (14 missing advertised capabilities), and
+experimental device_loss.maintenance5. Certification and unsupported
+feature bits remain truthful. The infinite shader starts at four, compares
+against zero and resets to four when its counter wraps. A 12-second probe
+with a one-second wait cap reaches post-SIMD LLVM IR but cannot exit; the
+exact child was terminated and no completed CTS status is claimed.
+A later stack-sampling attempt itself timed out; its exact CTS child was
+also killed and reaped in finally. No successful stack trace is claimed.
+
+The Vulkan compute creation path does not enable the existing optional CPU
+cooperative execution guard. Host wait caps do not interrupt native shader
+execution or guarantee safe worker joining. Corrected the Vulkan design's
+misleading hardware-TDR/spec-legal-timeout description and the instructions'
+per-dispatch-timeout wording. Documented the workload shape, measured budgets,
+configuration-dependent accounting and remaining cancellation work in the
+CTS report and roadmap. Documentation commit: fb0c8c2ddb5a.
+
+After the finite CTS selections finished, reran full retry-free check-feme
+with cached objects, assertions enabled, PCH disabled and one lit worker.
+Result: 4544 Pass / 29 Unsupported, 300.14 seconds. Inspected JSON and
+asserted exactly PASS/UNSUPPORTED, with no flaky passes. All documentation
+diffs pass git diff --check.
+
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1020/
+contains separate baseline/long-wait QPAs and logs, exact timing JSON,
+verified-finite-statuses.json, verified-comparison.json, bounded infinite
+probes and check-feme-final.json. Prior 17-repair evidence remains in the
+separate cts-followup-20261204-0938 directory.
+
+Next work requires a separately implemented and tested Vulkan cooperative
+cancellation/device-loss policy, including failure retention across groups,
+no post-cancellation side effects and non-hanging queue destruction.
+Implement/prove the 14 mandatory capabilities separately; do not fabricate
+feature support or certification to suppress their diagnostics.
+
+Preserve all preceding 9,519,806 note bytes exactly, SHA256
+1e953fe449371ef479155acb88a44fe7b35ac591dcca111be099412b00bcc5bb.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
