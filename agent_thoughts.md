@@ -148699,3 +148699,64 @@ Preserve that prefix exactly and commit this append separately LAST.
 Historical prefix counts/hashes in older entries describe their original
 pre-rebase histories; those entries were retained rather than rewritten.
 No follow-up repair is needed for this rebase. Nothing was pushed.
+
+# Fix reference repeat-dispatch invocation-state races
+
+Investigated the locally failing Tools/feme-run/repeat-dispatch.ll rather
+than treating it as an acceptable flaky test. One initial run passed, but
+repeating the exact lit test reproduced a failure on iteration 57. The
+--reference command printed 11 22 33 44 55 60 instead of ending in 66;
+subsequent dispatches retained the missing increment. The original test
+and its expected results were not weakened or changed.
+
+ReferenceLowering and ReferenceEntryWrapper communicate group/thread IDs
+through mutable module globals. JITEngine schedules groups in parallel,
+and concurrent calls to dispatch can also invoke the same compiled stage.
+Those entries raced on the reference globals. Disabling only the reference
+worker pool would miss simultaneous host dispatches with NumThreads == 1.
+
+CompiledStage now owns a mutex only when compiled in reference mode.
+invokeGroup holds it across the reference entry call, after ABI validation,
+so both parallel groups and independent host dispatches are covered. The
+mutex moves with its compiled stage; different stages have independent
+locks. Normal SIMD stages allocate/acquire no invocation mutex and retain
+their existing parallel scheduling. No runtime ABI or shader transformation
+needed changing; the CPU design documents the reference serialization.
+
+The new JITEngine regression retains accumulation across 16 dispatches,
+uses four concurrent host calls with distinct heaps, and covers default,
+one-worker and four-worker scheduling. Each dispatch has 32 groups of
+three invocations. It verifies all 96 output values and two guards per heap.
+This test fails before the fix, including the single-worker configuration,
+and passes afterward. This distinguishes the per-stage solution from merely
+serializing a particular dispatch's worker pool.
+
+Accepted validation:
+- All ten JITEngine tests pass, including the normal real-worker-pool test.
+- The exact reported lit test passes 200 consecutive runs without retries.
+- The full cached, assertion-enabled, PCH-free FeMe build/check-feme passes
+  4,542 PASS / 29 UNSUPPORTED in 319.35 seconds. Its result JSON contains
+  only PASS and UNSUPPORTED, with no FLAKYPASS.
+- The FeMe Vulkan device was confirmed before the full suite in its launch
+  environment. No CTS or Windows qualification run is claimed.
+
+The first full-suite invocation supplied explicit --max-retries-per-test 0;
+lit rejected the argument before running any tests. Its log is retained,
+and the accepted run omits the option, with no retry allowance. This lit
+also rejects --repeat, so the exact-test stress used a bounded external loop.
+Both verified command constraints are recorded in feme/.instructions.md.
+An unrelated pre-existing feme-run X8_D24_UNORM switch warning was not changed.
+
+Implementation, regression, design and process guidance are committed in
+71f764a60ab9 [FeMe][CPU] Serialize reference-stage invocation state.
+Evidence is in this session's files/repeat-dispatch-20261203-2036/:
+native-baseline.log, native-final.log, lit-stress.log,
+check-feme-invalid-retry-option.log, check-feme.log and
+check-feme-results.json. This notes-only append is committed separately LAST.
+
+Preserve all preceding 9,511,149 note bytes exactly, SHA256
+593267010fa999eb6846b88e185b859e2db539863557c0a11dab1877de882825.
+No further repair is needed for this failure. A future parallel reference
+backend must replace the module-global invocation IDs with per-call state
+before removing serialization. Unrelated untracked work is preserved.
+Nothing was pushed.
