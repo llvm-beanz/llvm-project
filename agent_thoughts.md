@@ -143823,3 +143823,36 @@ smoke and matching main/package compiler hashes. Preserve the final checks in
 build-rel\w2-v198-final-native.log,
 build-rel\w2-v198-final-uav-alias.log and
 build-rel\w2-v198-final-provenance.log.
+
+# W2 foreign sharing acceptance recheck
+
+Prioritized the actual foreign-layout acceptance blocker rather than adding
+another passing coverage slice. Reviewed the roadmap, existing open/refusal
+experiments, current heap open/layout implementation, WARP allocation metadata
+and pinned SDK creation/open inputs. The official open-DDI reference does not
+provide a foreign mip/array/volume layout contract or an unsupported-layout
+refusal path. No new verified selective pre-open admission mechanism was found.
+
+Ran the unchanged package at clean source revision 1b5d9b10fb6b. For each
+R32_UINT mip chain, 2D array, 1D array and volume, FeMe-to-stock import succeeds
+but fails the imported payload/guard oracle; stock-to-FeMe import returns
+0x887a0005. All four FeMe-to-FeMe and all four stock-to-stock controls pass
+release and guarded replay. Both cross-UMD single-subresource uint controls
+also pass. The original eight failures and ten passing controls are retained
+together in build-rel\w2-foreign-import-20261203.log. Each launcher verifies
+FeMe CPU Vulkan Device. No concurrent suites or pressure tests were run.
+
+Documented separate outbound and inbound closure requirements and explicit
+reproduction commands in the roadmap and implementation log. The current
+all-passing generated inventory excludes these unresolved cross-UMD cases;
+its 7,102 required passes do not establish W2 completion. No production code,
+schema, admission policy, error return or test expectation changed.
+
+W2 cannot honestly be closed by repeating prior E_INVALIDARG/unsupported-open
+experiments, manufacturing OOM, assuming stock recognizes FeMe's private
+trailer, or guessing multi-subresource pitches from the base pitch/size.
+Needed next: a verified stock-compatible export and foreign-import layout
+contract, or a supported public early-refusal mechanism measured without
+removal. Remaining admitted-operation matrices and authorized isolated-host
+residency/priority evidence are still required. The accepted sampler decision
+remains the only exception; no new policy decision was assumed.
