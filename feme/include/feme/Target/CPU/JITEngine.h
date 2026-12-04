@@ -121,6 +121,15 @@ struct JITOptions {
   bool UseRootSignatureForConstants = false;
 };
 
+/// Runs a prepared grid, joining only its own tasks when a pool is supplied.
+/// Each worker owns its groupshared scratch; Base offsets invocation IDs,
+/// while Prepared retains the dispatch's original group counts.
+llvm::Error dispatchGroups(const CompiledStage &Stage,
+                           const PreparedDispatch &Prepared,
+                           std::array<uint32_t, 3> Base,
+                           std::array<uint32_t, 3> GroupCount,
+                           llvm::ThreadPoolInterface *Pool);
+
 /// A convenience wrapper around `CompiledStage` (CompiledStage.h) that adds
 /// dispatch-wide group scheduling: compiling a shader and running whole
 /// dispatches against it in one type, for `feme-run` and every existing

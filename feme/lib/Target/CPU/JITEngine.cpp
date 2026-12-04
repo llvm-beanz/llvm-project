@@ -10,11 +10,14 @@
 
 #include "feme/Core/Module.h"
 
+#include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ThreadPool.h"
 #include "llvm/Support/Threading.h"
 
+#include <algorithm>
 #include <mutex>
+#include <vector>
 
 using namespace llvm;
 using namespace feme::cpu;
@@ -57,43 +60,65 @@ Error JITEngine::dispatch(const DispatchResources &Resources,
     return PreparedOrErr.takeError();
   const PreparedDispatch &Prepared = *PreparedOrErr;
 
-  if (!Pool) {
+  return dispatchGroups(*Stage, Prepared, {0, 0, 0}, GroupCount, Pool.get());
+}
+
+Error feme::cpu::dispatchGroups(const CompiledStage &Stage,
+                                const PreparedDispatch &Prepared,
+                                std::array<uint32_t, 3> Base,
+                                std::array<uint32_t, 3> GroupCount,
+                                ThreadPoolInterface *Pool) {
+  if (!GroupCount[0] || !GroupCount[1] || !GroupCount[2])
+    return Error::success();
+  auto Total = checkedMulUnsigned(uint64_t(GroupCount[0]) * GroupCount[1],
+                                  uint64_t(GroupCount[2]));
+  if (!Total)
+    return createStringError(inconvertibleErrorCode(),
+                             "dispatch group count product overflows");
+  uint32_t SharedSize = Stage.getArtifactInfo().GroupSharedSize;
+  if (!Pool || *Total == 1) {
+    std::vector<uint8_t> Shared(SharedSize);
     for (uint32_t Z = 0; Z != GroupCount[2]; ++Z)
       for (uint32_t Y = 0; Y != GroupCount[1]; ++Y)
         for (uint32_t X = 0; X != GroupCount[0]; ++X)
-          if (Error E = Stage->invokeGroup(Prepared, {X, Y, Z},
-                                           /*GroupShared=*/{}))
+          if (Error E = Stage.invokeGroup(
+                  Prepared, {Base[0] + X, Base[1] + Y, Base[2] + Z}, Shared))
             return E;
     return Error::success();
   }
 
-  // Groups are independent by definition, so scheduling them across the
-  // shared pool needs no synchronization beyond this join; each `dispatch`
-  // call gets its own `ThreadPoolTaskGroup` so concurrent dispatches
-  // against the same `JITEngine` wait only for their own groups rather than
-  // for unrelated work already queued on the shared pool (see "Concurrent
-  // dispatches" in feme/docs/FeMeCPUDesign.md's "JIT Flow" section).
+  // Bound queued tasks and scratch allocations by worker count, not grid size.
+  // Separate task groups keep concurrent dispatch joins independent.
   ThreadPoolTaskGroup Group(*Pool);
 
   std::mutex ErrorMutex;
   bool HadError = false;
   std::string FirstErrorMessage;
 
-  for (uint32_t Z = 0; Z != GroupCount[2]; ++Z)
-    for (uint32_t Y = 0; Y != GroupCount[1]; ++Y)
-      for (uint32_t X = 0; X != GroupCount[0]; ++X)
-        Group.async([&, X, Y, Z] {
-          Error E = Stage->invokeGroup(Prepared, {X, Y, Z},
-                                       /*GroupShared=*/{});
-          if (!E)
-            return;
+  unsigned Tasks = static_cast<unsigned>(
+      std::min<uint64_t>(Pool->getMaxConcurrency(), *Total));
+  for (unsigned Task = 0; Task != Tasks; ++Task)
+    Group.async([&, Task] {
+      std::vector<uint8_t> Shared(SharedSize);
+      uint64_t Begin =
+          (*Total / Tasks) * Task + std::min<uint64_t>(Task, *Total % Tasks);
+      uint64_t End = Begin + *Total / Tasks + (Task < *Total % Tasks);
+      for (uint64_t I = Begin; I != End; ++I) {
+        uint32_t X = I % GroupCount[0];
+        uint32_t Y = I / GroupCount[0] % GroupCount[1];
+        uint32_t Z = I / (uint64_t(GroupCount[0]) * GroupCount[1]);
+        if (Error E = Stage.invokeGroup(
+                Prepared, {Base[0] + X, Base[1] + Y, Base[2] + Z}, Shared)) {
           std::string Message = toString(std::move(E));
           std::lock_guard<std::mutex> Lock(ErrorMutex);
           if (!HadError) {
             HadError = true;
             FirstErrorMessage = std::move(Message);
           }
-        });
+          return;
+        }
+      }
+    });
   Group.wait();
 
   if (HadError)

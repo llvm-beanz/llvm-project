@@ -24,6 +24,7 @@
 #include "Sync.h"
 
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Support/ThreadPool.h"
 
 #include <atomic>
 #include <memory>
@@ -79,6 +80,7 @@ public:
 
   PhysicalDevice &getPhysicalDevice() const { return Owner; }
   const Allocator &getAllocator() const { return Alloc; }
+  llvm::ThreadPoolInterface &getComputePool() { return ComputePool; }
 
   /// Creates the device's queues eagerly at `vkCreateDevice` time, matching
   /// every other Vulkan implementation's convention that `vkGetDeviceQueue`
@@ -174,6 +176,7 @@ private:
                               ImplicitPipelineCacheMaxEntries};
   // (Roadmap L236) See `enableExtension`/`getEnabledExtensions` above.
   llvm::StringSet<> EnabledExtensions;
+  llvm::DefaultThreadPool ComputePool{llvm::hardware_concurrency(4)};
   // Declared last: destroyed first, so every `QueueExecutor`'s worker
   // thread (which may still be running a task that touches `Lost`/
   // `ImplicitCache` above) is always stopped and joined before those

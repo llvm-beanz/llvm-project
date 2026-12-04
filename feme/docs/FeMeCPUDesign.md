@@ -4516,6 +4516,15 @@ Notes and constraints:
   than to `Context` so that two shaders compiled from one context do not
   contend for one pool, and so that engine destruction is the only join
   point that matters.
+  The shared `dispatchGroups` scheduler also accepts a nonzero group-ID
+  base and a borrowed pool for API runtimes. It partitions the grid into
+  at most one task per worker, with separate reusable groupshared scratch
+  per task, rather than queueing one task per group. Zero-sized grids do
+  nothing, single groups use the calling thread, and an unrepresentable
+  group-count product returns an error. Every task joins before borrowed
+  descriptor/push-constant state can expire; invocation errors propagate
+  after joining. Vulkan uses a device-owned pool capped at four workers,
+  shared across that device's queues and destroyed after they drain.
 - **Concurrent dispatches**: `dispatch()` is `const` and holds no per-run
   state on the engine, so a host may run several dispatches concurrently
   against different descriptor heaps. Whether *those* dispatches conflict on

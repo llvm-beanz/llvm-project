@@ -3523,14 +3523,16 @@ implementing headers' own file comments:
   already in its final state by the time `vkGetFenceStatus`/
   `vkWaitForFences`/`vkQueueWaitIdle`/`vkDeviceWaitIdle` could observe it.
 - Dispatch execution (`feme::vulkan::executeCommandBuffer`,
-  CommandBuffer.cpp) calls `feme::cpu::CompiledStage::invokeGroup`
-  directly, one group at a time on the calling thread, rather than going
-  through `feme::cpu::JITEngine::dispatch`: `JITEngine` always starts a
-  dispatch's `GroupID`s at `{0,0,0}`, which cannot express
-  `vkCmdDispatchBase`'s offset or `vkCmdDispatchIndirect`'s
-  runtime-read group count without bypassing it anyway. Parallelizing
-  independent groups across a worker pool the way `JITEngine` does is a
-  later performance enhancement, not a V1 correctness requirement.
+  CommandBuffer.cpp) now shares `feme::cpu::dispatchGroups` scheduling with
+  `JITEngine`. A device-owned pool lazily starts at most four workers and
+  is shared across its queues; queues drain before the pool is destroyed.
+  Each dispatch joins only its own task group before subsequent commands,
+  fences or query updates. At most one task per worker owns reusable private
+  groupshared scratch, so queued tasks and scratch allocations do not grow
+  with grid size. Base offsets, indirect runtime counts, descriptor heaps
+  and snapshotted push constants retain their existing semantics.
+  Zero-sized grids do nothing and single groups use the calling thread.
+  Standalone command buffers without a device pool retain serial execution.
 - `VkPipelineLayout` accepts only `setLayoutCount == 0` and
   `pushConstantRangeCount == 0` (descriptor sets are V2, push constants
   are V3), matching "compile and execute a resource-free SPIR-V compute

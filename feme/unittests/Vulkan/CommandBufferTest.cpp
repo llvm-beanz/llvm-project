@@ -13,6 +13,10 @@
 #include "EntryPoints.h"
 #include "Icd.h"
 #include "Objects.h"
+#include "Pipeline.h"
+
+#include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/JITEngine.h"
 
 #include "mlir/Dialect/SPIRV/IR/SPIRVDialect.h"
 #include "mlir/Dialect/SPIRV/IR/SPIRVOps.h"
@@ -21,12 +25,17 @@
 #include "mlir/Parser/Parser.h"
 #include "mlir/Target/SPIRV/Serialization.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Testing/Support/Error.h"
 
 #include "gtest/gtest.h"
 
+#include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 
 using namespace feme::vulkan;
 
@@ -516,6 +525,91 @@ TEST_F(CommandBufferTest, RecordAndExecuteDispatch) {
   auto *Recorded = fromHandle<CommandBuffer>(CmdBuf);
   ASSERT_EQ(Recorded->commands().size(), 2u);
   ASSERT_THAT_ERROR(executeCommandBuffer(*Recorded), llvm::Succeeded());
+}
+
+struct ParallelDispatchProbe {
+  std::mutex Mutex;
+  std::condition_variable Ready;
+  unsigned Arrived = 0;
+  bool Concurrent = true;
+  bool PrivateShared = true;
+  bool ValidGrid = true;
+  std::array<unsigned, 16> Visits{};
+};
+
+void probeParallelDispatch(const feme::cpu::FemeDispatchArgs *Args) {
+  ParallelDispatchProbe *Probe;
+  std::memcpy(&Probe, Args->Resources.RootConstants, sizeof(Probe));
+  std::unique_lock<std::mutex> Lock(Probe->Mutex);
+  uint32_t X = Args->GroupID[0] - 3;
+  uint32_t Y = Args->GroupID[1] - 5;
+  uint32_t Z = Args->GroupID[2] - 7;
+  if (X >= 4 || Y >= 2 || Z >= 2 || Args->GroupCount[0] != 4 ||
+      Args->GroupCount[1] != 2 || Args->GroupCount[2] != 2) {
+    Probe->ValidGrid = false;
+    return;
+  }
+  unsigned Index = X + 4 * (Y + 2 * Z);
+  ++Probe->Visits[Index];
+  if (!Args->GroupShared) {
+    Probe->PrivateShared = false;
+    return;
+  }
+  auto *Shared = static_cast<uint32_t *>(Args->GroupShared);
+  *Shared = Index;
+  ++Probe->Arrived;
+  Probe->Ready.notify_all();
+  Probe->Concurrent &= Probe->Ready.wait_for(
+      Lock, std::chrono::seconds(3), [&] { return Probe->Arrived >= 4; });
+  Probe->PrivateShared &= *Shared == Index;
+}
+
+TEST_F(CommandBufferTest, DispatchGroupsOverlapWithPrivateScratchAndBaseIDs) {
+  if (!LLVM_ENABLE_THREADS)
+    GTEST_SKIP() << "requires worker threads";
+  auto &Stage = fromHandle<ComputePipeline>(Pipeline)->getStage();
+  Stage.EntryFn = reinterpret_cast<void *>(&probeParallelDispatch);
+  Stage.GroupSharedReqs = {32768, 16};
+  ParallelDispatchProbe Probe;
+  auto *ProbePtr = &Probe;
+  std::vector<uint8_t> Constants(sizeof(ProbePtr));
+  std::memcpy(Constants.data(), &ProbePtr, sizeof(ProbePtr));
+  auto *Recorded = fromHandle<CommandBuffer>(allocateCommandBuffer());
+  Recorded->begin();
+  Recorded->bindPipeline(fromHandle<ComputePipeline>(Pipeline));
+  Recorded->pushConstants(0, std::move(Constants), VK_SHADER_STAGE_COMPUTE_BIT);
+  Recorded->dispatch({0, 2, 2});
+  Recorded->dispatchBase({3, 5, 7}, {4, 2, 2});
+  Recorded->end();
+  ASSERT_THAT_ERROR(executeCommandBuffer(*Recorded), llvm::Succeeded());
+  EXPECT_TRUE(Probe.Concurrent);
+  EXPECT_TRUE(Probe.PrivateShared);
+  EXPECT_TRUE(Probe.ValidGrid);
+  EXPECT_EQ(Probe.Arrived, 16u);
+  for (unsigned Visits : Probe.Visits)
+    EXPECT_EQ(Visits, 1u);
+}
+
+TEST_F(CommandBufferTest, ParallelDispatchPropagatesInvocationErrors) {
+  auto &Stage = fromHandle<ComputePipeline>(Pipeline)->getStage();
+  Stage.Stage = feme::ShaderStage::Hull;
+  auto *Recorded = fromHandle<CommandBuffer>(allocateCommandBuffer());
+  Recorded->begin();
+  Recorded->bindPipeline(fromHandle<ComputePipeline>(Pipeline));
+  Recorded->dispatch({4, 2, 2});
+  Recorded->end();
+  EXPECT_EQ(llvm::toString(executeCommandBuffer(*Recorded)),
+            "invokeGroup is only legal for compute stages");
+}
+
+TEST_F(CommandBufferTest, DispatchSchedulerRejectsGroupCountOverflow) {
+  auto &Stage = fromHandle<ComputePipeline>(Pipeline)->getStage();
+  std::array<uint32_t, 3> Count{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  auto Prepared = feme::cpu::PreparedDispatch::create(
+      Stage.getResourceInfo(), feme::cpu::DispatchResources{}, Count);
+  EXPECT_EQ(llvm::toString(feme::cpu::dispatchGroups(Stage, Prepared, {0, 0, 0},
+                                                     Count, nullptr)),
+            "dispatch group count product overflows");
 }
 
 // Roadmap L412: each of these commands is promoted to core at or before

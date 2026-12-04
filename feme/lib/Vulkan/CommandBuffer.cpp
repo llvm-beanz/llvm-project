@@ -31,6 +31,7 @@
 #include "feme/Graphics/Pipeline.h"
 #include "feme/Graphics/PreparedDraw.h"
 #include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/JITEngine.h"
 #include "feme/Target/CPU/ResourceHeap.h"
 #include "feme/Target/CPU/ResourceInfo.h"
 #include "feme/Target/CPU/RuntimeABI.h"
@@ -1099,17 +1100,14 @@ void accumulatePipelineStats(
 /// physical resource heap (see "Descriptor Model"), allocates private
 /// groupshared storage per group (see "Implement ... private groupshared
 /// allocation"), and calls `CompiledStage::invokeGroup` once per group in
-/// `[Base, Base+Count)`, sequentially. Parallelizing independent groups
-/// across a worker pool is a later performance enhancement (see
-/// feme::cpu::JITEngine, which this ICD deliberately bypasses for direct
-/// control over `GroupID` offsetting and indirect argument reads -- see
-/// "Command Buffers"'s Deviation note in FeMeVulkanDesign.md's V1 status).
-Error runDispatch(ComputePipeline &Pipeline, std::array<uint32_t, 3> Base,
-                  std::array<uint32_t, 3> Count,
-                  llvm::ArrayRef<BoundSetState> BoundSets,
-                  llvm::ArrayRef<uint8_t> PushConstants,
-                  llvm::ArrayRef<ActivePipelineStatsQuery>
-                      ActivePipelineStatsQueries = {}) {
+/// `[Base, Base+Count)`. Reuse the CPU dispatch scheduler with a bounded,
+/// device-owned worker pool while preserving base offsets and indirect counts.
+Error runDispatch(
+    ComputePipeline &Pipeline, std::array<uint32_t, 3> Base,
+    std::array<uint32_t, 3> Count, ThreadPoolInterface *ComputePool,
+    llvm::ArrayRef<BoundSetState> BoundSets,
+    llvm::ArrayRef<uint8_t> PushConstants,
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries = {}) {
   feme::cpu::CompiledStage &Stage = Pipeline.getStage();
   feme::cpu::StageArtifactInfo Artifact = Stage.getArtifactInfo();
 
@@ -1128,14 +1126,9 @@ Error runDispatch(ComputePipeline &Pipeline, std::array<uint32_t, 3> Base,
   feme::cpu::PreparedDispatch Prepared = feme::cpu::PreparedDispatch::create(
       Stage.getResourceInfo(), Resources, Count);
 
-  std::vector<uint8_t> GroupShared(Artifact.GroupSharedSize);
-  for (uint32_t Z = 0; Z != Count[2]; ++Z)
-    for (uint32_t Y = 0; Y != Count[1]; ++Y)
-      for (uint32_t X = 0; X != Count[0]; ++X) {
-        std::array<uint32_t, 3> GroupID{Base[0] + X, Base[1] + Y, Base[2] + Z};
-        if (Error E = Stage.invokeGroup(Prepared, GroupID, GroupShared))
-          return E;
-      }
+  if (Error E =
+          feme::cpu::dispatchGroups(Stage, Prepared, Base, Count, ComputePool))
+    return E;
   // (roadmap H9) `COMPUTE_SHADER_INVOCATIONS_BIT`: unlike every other
   // statistic, this one is dispatch-scoped rather than draw-scoped (no
   // `feme::graphics::PreparedDraw` involved at all), so it accumulates
@@ -3021,9 +3014,9 @@ Expected<uint32_t> readIndirectByteCountVertices(Buffer *Buf, uint64_t Offset,
 /// null, if never set) `PhysicalDeviceInfo`.
 Error executeCommandsInto(
     llvm::ArrayRef<RecordedCommand> Commands,
-    const PhysicalDeviceInfo *DeviceInfo, ComputePipeline *&BoundPipeline,
-    GraphicsPipeline *&BoundGraphicsPipeline, GraphicsState &Gfx,
-    std::vector<BoundSetState> &BoundGraphicsSets,
+    const PhysicalDeviceInfo *DeviceInfo, ThreadPoolInterface *ComputePool,
+    ComputePipeline *&BoundPipeline, GraphicsPipeline *&BoundGraphicsPipeline,
+    GraphicsState &Gfx, std::vector<BoundSetState> &BoundGraphicsSets,
     std::vector<BoundSetState> &BoundComputeSets,
     std::vector<uint8_t> &PushConstantsGraphics,
     std::vector<uint8_t> &PushConstantsCompute,
@@ -3087,9 +3080,10 @@ Error executeCommandsInto(
                                  "dispatch with no bound compute pipeline");
       if (Error E = validateGroupCount(DeviceInfo, Cmd.Count))
         return E;
-      if (Error E = runDispatch(*BoundPipeline, Cmd.Base, Cmd.Count,
-                                BoundComputeSets, PushConstantsCompute,
-                                ActivePipelineStatsQueries))
+      if (Error E =
+              runDispatch(*BoundPipeline, Cmd.Base, Cmd.Count, ComputePool,
+                          BoundComputeSets, PushConstantsCompute,
+                          ActivePipelineStatsQueries))
         return E;
       break;
     }
@@ -3116,7 +3110,7 @@ Error executeCommandsInto(
       std::memcpy(Count.data(), IndirectData, sizeof(Count));
       if (Error E = validateGroupCount(DeviceInfo, Count))
         return E;
-      if (Error E = runDispatch(*BoundPipeline, {0, 0, 0}, Count,
+      if (Error E = runDispatch(*BoundPipeline, {0, 0, 0}, Count, ComputePool,
                                 BoundComputeSets, PushConstantsCompute,
                                 ActivePipelineStatsQueries))
         return E;
@@ -3262,14 +3256,11 @@ Error executeCommandsInto(
       break;
     case RecordedCommand::Kind::ExecuteCommands:
       for (const CommandBuffer *Secondary : Cmd.SecondaryBuffers)
-        if (Error E = executeCommandsInto(Secondary->commands(), DeviceInfo,
-                                          BoundPipeline, BoundGraphicsPipeline,
-                                          Gfx, BoundGraphicsSets,
-                                          BoundComputeSets,
-                                          PushConstantsGraphics,
-                                          PushConstantsCompute,
-                                          ActiveOcclusionQueries,
-                                          ActivePipelineStatsQueries))
+        if (Error E = executeCommandsInto(
+                Secondary->commands(), DeviceInfo, ComputePool, BoundPipeline,
+                BoundGraphicsPipeline, Gfx, BoundGraphicsSets, BoundComputeSets,
+                PushConstantsGraphics, PushConstantsCompute,
+                ActiveOcclusionQueries, ActivePipelineStatsQueries))
           return E;
       break;
     case RecordedCommand::Kind::CopyBufferToImage: {
@@ -3923,11 +3914,11 @@ llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf) {
       DeviceInfo ? DeviceInfo->Properties.limits.maxPushConstantsSize : 0, 0);
   std::vector<ActiveOcclusionQuery> ActiveOcclusionQueries;
   std::vector<ActivePipelineStatsQuery> ActivePipelineStatsQueries;
-  return executeCommandsInto(CmdBuf.commands(), DeviceInfo, BoundPipeline,
-                             BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
-                             BoundComputeSets, PushConstantsGraphics,
-                             PushConstantsCompute, ActiveOcclusionQueries,
-                             ActivePipelineStatsQueries);
+  return executeCommandsInto(
+      CmdBuf.commands(), DeviceInfo, CmdBuf.getComputePool(), BoundPipeline,
+      BoundGraphicsPipeline, Gfx, BoundGraphicsSets, BoundComputeSets,
+      PushConstantsGraphics, PushConstantsCompute, ActiveOcclusionQueries,
+      ActivePipelineStatsQueries);
 }
 
 namespace feme::vulkan {
@@ -3989,7 +3980,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateCommandPool(
       fromHandle<Device>(device)->getPhysicalDevice().getInfo();
   Allocator Alloc(pAllocator);
   vulkan::CommandPool *Obj = Alloc.create<vulkan::CommandPool>(
-      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT, Info);
+      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT, Info,
+      &fromHandle<Device>(device)->getComputePool());
   if (!Obj)
     return VK_ERROR_OUT_OF_HOST_MEMORY;
   *pCommandPool = toHandle<VkCommandPool>(Obj);

@@ -41,6 +41,10 @@
 #include <optional>
 #include <vector>
 
+namespace llvm {
+class ThreadPoolInterface;
+}
+
 namespace feme::vulkan {
 
 class Buffer;
@@ -1129,6 +1133,8 @@ public:
     this->Info = Info;
   }
   const PhysicalDeviceInfo *getPhysicalDeviceInfo() const { return Info; }
+  void setComputePool(llvm::ThreadPoolInterface *Pool) { ComputePool = Pool; }
+  llvm::ThreadPoolInterface *getComputePool() const { return ComputePool; }
 
 private:
   /// (roadmap F12) Returns a new push descriptor set snapshot for slot
@@ -1182,6 +1188,7 @@ private:
   std::map<uint32_t, const DescriptorSetLayout *> CurrentPushDescriptorSetLayouts;
   bool Recording = false;
   const PhysicalDeviceInfo *Info = nullptr;
+  llvm::ThreadPoolInterface *ComputePool = nullptr;
   VkCommandBufferLevel Level;
 };
 
@@ -1190,12 +1197,15 @@ private:
 /// allocated from it, matching Vulkan's pool-owns-its-buffers lifetime.
 class CommandPool {
 public:
-  explicit CommandPool(const PhysicalDeviceInfo &Info) : Info(&Info) {}
+  explicit CommandPool(const PhysicalDeviceInfo &Info,
+                       llvm::ThreadPoolInterface *ComputePool = nullptr)
+      : Info(&Info), ComputePool(ComputePool) {}
   ~CommandPool();
 
   CommandBuffer *allocate(VkCommandBufferLevel Level) {
     auto Buf = std::make_unique<CommandBuffer>(Level);
     Buf->setPhysicalDeviceInfo(Info);
+    Buf->setComputePool(ComputePool);
     CommandBuffer *Result = Buf.get();
     Buffers.push_back(std::move(Buf));
     return Result;
@@ -1217,6 +1227,7 @@ public:
 
 private:
   const PhysicalDeviceInfo *Info;
+  llvm::ThreadPoolInterface *ComputePool;
   std::vector<std::unique_ptr<CommandBuffer>> Buffers;
 };
 
