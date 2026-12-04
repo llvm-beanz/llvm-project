@@ -9800,6 +9800,57 @@ TEST(CompiledStageTest, InvokeTaskWritesPayloadStore) {
            (std::vector<uint8_t>{0, 0, 0, 0}));
 }
 
+TEST(CompiledStageTest, TaskPayloadAtomicResultsRemainPerInvocation) {
+  constexpr char IR[] = R"(
+    define void @as_main() #0 {
+      %ticket = call i32 @feme.stage.task.payload.atomicrmw.i32.i32(i32 0, i32 1, i32 1)
+      %byte = mul i32 %ticket, 4
+      %offset = add i32 %byte, 16
+      %value = add i32 %ticket, 100
+      call void @feme.stage.task.payload.store.i32(i32 %offset, i32 %value)
+      %old = call i32 @feme.stage.task.payload.cmpxchg.i32.i32(i32 4, i32 0, i32 1)
+      %won = icmp eq i32 %old, 0
+      br i1 %won, label %winner, label %exit
+    winner:
+      %count = call i32 @feme.stage.task.payload.atomicrmw.i32.i32(i32 8, i32 1, i32 1)
+      br label %exit
+    exit:
+      ret void
+    }
+    declare i32 @feme.stage.task.payload.atomicrmw.i32.i32(i32, i32, i32)
+    declare i32 @feme.stage.task.payload.cmpxchg.i32.i32(i32, i32, i32)
+    declare void @feme.stage.task.payload.store.i32(i32, i32)
+    attributes #0 = { "hlsl.shader"="amplification" "hlsl.numthreads"="32,1,1" }
+  )";
+
+  for (unsigned WaveSize : {4u, 8u}) {
+    SCOPED_TRACE(WaveSize);
+    Context Ctx;
+    Expected<std::unique_ptr<CompiledStage>> Stage =
+        compileStage(Ctx, IR, ShaderStage::Amplification, WaveSize);
+    ASSERT_THAT_EXPECTED(Stage, Succeeded());
+
+    std::vector<uint32_t> Payload(37, 0xcdcdcdcdu);
+    std::fill_n(Payload.begin(), 3, 0);
+    TaskResources Resources;
+    Resources.GroupCount = {1, 1, 1};
+    Resources.Payload =
+        MutableArrayRef<uint8_t>(reinterpret_cast<uint8_t *>(Payload.data()),
+                                 Payload.size() * sizeof(uint32_t));
+    PreparedTaskBatch Prepared =
+        PreparedTaskBatch::create((*Stage)->getResourceInfo(), Resources);
+
+    ASSERT_THAT_ERROR((*Stage)->invokeTask(Prepared), Succeeded());
+    EXPECT_EQ(Payload[0], 32u);
+    EXPECT_EQ(Payload[1], 1u);
+    EXPECT_EQ(Payload[2], 1u);
+    EXPECT_EQ(Payload[3], 0xcdcdcdcdu);
+    for (unsigned I = 0; I != 32; ++I)
+      EXPECT_EQ(Payload[4 + I], 100u + I) << "ticket " << I;
+    EXPECT_EQ(Payload[36], 0xcdcdcdcdu);
+  }
+}
+
 TEST(CompiledStageTest, InvokeTaskRejectsANonTaskStage) {
   Context Ctx;
   Expected<std::unique_ptr<CompiledStage>> Stage =

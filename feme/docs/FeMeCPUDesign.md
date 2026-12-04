@@ -2060,6 +2060,14 @@ leaving a real consumer branch unwidened and silently reading `poison`
 (roadmap milestone L41's JIT-link crash) or left entirely unflattened by
 `DiamondFlattener` (roadmap milestone L43).
 
+Task-payload atomic read-modify-write and compare-exchange results are also
+divergence sources, both as `feme.stage.task.payload.*` calls and after
+linearization rewrites them to `feme.cpu.masked.task.payload.atomicrmw.*` or
+`feme.cpu.masked.task.payload.cmpxchg.*`. Uniform offsets, operands and masks
+do not make their results uniform. Phase 4 must preserve each invocation's
+returned value when deriving an output slot or deciding which invocation
+won a compare-exchange.
+
 This result guides Phase 3 but is not retained across that pass: CFG
 linearization replaces phis, creates masks and rewrites calls, invalidating
 an ordinary `UniformityInfo`. Phase 4 recomputes uniformity over the

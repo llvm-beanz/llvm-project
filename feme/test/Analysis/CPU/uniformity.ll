@@ -242,6 +242,35 @@ exit:
 @g = global i32 0
 declare i32 @feme.cpu.masked.atomicrmw.i32(i32, ptr, i32, i32, i1)
 
+; Masking task-payload atomics must preserve their per-invocation results,
+; including when all operands are uniform.
+; CHECK-LABEL: WaveUniformityInfo for function 'masked_task_payload_atomicrmw_is_divergent':
+define void @masked_task_payload_atomicrmw_is_divergent() {
+  ; CHECK: DIVERGENT:{{.*}}%old = call i32 @feme.cpu.masked.task.payload.atomicrmw.i32.i32
+  %old = call i32 @feme.cpu.masked.task.payload.atomicrmw.i32.i32(i32 0, i32 1, i32 1, i1 true)
+  ; CHECK: DIVERGENT:{{.*}}%offset = mul i32 %old, 4
+  %offset = mul i32 %old, 4
+  ret void
+}
+declare i32 @feme.cpu.masked.task.payload.atomicrmw.i32.i32(i32, i32, i32, i1)
+
+; CHECK-LABEL: WaveUniformityInfo for function 'masked_task_payload_cmpxchg_is_divergent':
+define void @masked_task_payload_cmpxchg_is_divergent() {
+  ; CHECK: DIVERGENT:{{.*}}%old = call i32 @feme.cpu.masked.task.payload.cmpxchg.i32.i32
+  %old = call i32 @feme.cpu.masked.task.payload.cmpxchg.i32.i32(i32 0, i32 0, i32 1, i1 true)
+  ; CHECK: DIVERGENT:{{.*}}%won = icmp eq i32 %old, 0
+  %won = icmp eq i32 %old, 0
+  ; CHECK: DIVERGENT:{{.*}}br i1 %won
+  br i1 %won, label %winner, label %exit
+
+winner:
+  br label %exit
+
+exit:
+  ret void
+}
+declare i32 @feme.cpu.masked.task.payload.cmpxchg.i32.i32(i32, i32, i32, i1)
+
 ; Roadmap L43: a plain, real (not-yet-lowered) `atomicrmw` -- the shape
 ; `feme::cpu::UniformityInfo` actually sees, since it is computed once, up
 ; front, in `feme::cpu::LinearizePass::run`, strictly before

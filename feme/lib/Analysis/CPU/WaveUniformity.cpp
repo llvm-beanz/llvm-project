@@ -68,8 +68,14 @@ ValueUniformity WaveTTIImpl::getValueUniformity(const Value *V) const {
     // which one of this pipeline's own middle-end passes (`IPSCCPPass`)
     // then legitimately folds down to `unreachable`, producing a compiled
     // stage with no code at all (roadmap milestone L41's JIT-link crash).
+    // Task-payload atomics retain the same divergence after stage masking,
+    // including compare-exchange with uniform compare/replacement values.
     if (Callee &&
-        Callee->getName().starts_with("feme.cpu.masked.atomicrmw."))
+        (Callee->getName().starts_with("feme.cpu.masked.atomicrmw.") ||
+         Callee->getName().starts_with(
+             "feme.cpu.masked.task.payload.atomicrmw.") ||
+         Callee->getName().starts_with(
+             "feme.cpu.masked.task.payload.cmpxchg.")))
       return ValueUniformity::NeverUniform;
 
     // (Roadmap H152) The resource-heap atomic runtime-call family
