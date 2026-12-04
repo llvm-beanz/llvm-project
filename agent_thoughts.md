@@ -143914,3 +143914,68 @@ matching compiler DLL hashes. Preserve final evidence in
 build-rel\w2-v199-final-native.log,
 build-rel\w2-v199-final-record-counters.log and
 build-rel\w2-v199-final-provenance.log.
+
+# W2 cross-queue image UAV state acceptance
+
+Profile200 extends the existing four-phase UAV/alias fixture with one
+placed R32_UINT 2D array, two mips and two layers. The 64 new owned/reference
+DXBC/DXIL controls cover every direct/compute producer-consumer queue pair,
+resource/global UAV barriers, fresh tagged replay and held teardown. Live
+copied UAVs select mip1/layer1. Explicit producer UAV-to-COMMON and consumer
+COMMON-to-UAV transitions surround a GPU signal/wait; the non-simultaneous
+texture does not rely on buffer decay. The final readback restores COMMON.
+Image controls use one resource, not aliases; the 128 original buffer
+controls retain both overlapping placements and named/global barriers.
+
+The independent scalar recurrence checks all four phase outputs and final
+texels for ten active lanes across two workgroups with a partial tail.
+Copy initialization/readback covers all four subresources and every
+untouched texel, transfer/output guard and upload byte. Footprints must
+have the expected dimensions/format, valid alignment, disjoint rows and
+bounded spans. Held controls release both lists/allocators and owned root/
+pipeline definitions before opening the producer gate. Native dispatch/
+copy and balanced heap/residency/lifecycle audits remain required.
+
+The strict compiler-route harness and shared prototype harness object
+compile with assertions, sccache and no PCH. The unrelated older prototype
+shim is not rebuilt or claimed as passing. Logs:
+build-rel\w2-v200-uav-history-build.log and
+build-rel\w2-v200-prototype-object.log. All 192 new image/existing buffer
+UAV histories pass together in 20.59s
+(build-rel\w2-v200-uav-histories.log). Six invalid queue/barrier/mode/arity
+controls explicitly report E_INVALIDARG and exit2 before file/device access.
+The first audit incorrectly asserted the report helper used stderr; the
+correct stdout diagnostic and exit2 were already present. The corrected
+audit follows repository behavior, not a product change. Both attempts
+remain in build-rel\w2-v200-registration-first.log and
+build-rel\w2-v200-registration.log. Implementation commit: 932b002b7237.
+
+The actual check-feme target passes 4,474 (15 skipped/10 unsupported)
+in 600.79s. The subsequent complete public compiler run passes 7,251/7,251
+in 1,249.92s. Both original full runs pass sequentially with two workers,
+900s per-test timeouts and FeMe Vulkan identity verification before each.
+Logs: build-rel\w2-v200-check-feme.log and
+build-rel\w2-v200-public-compiler.log. All 7,230 required gates exactly match
+unique registrations and full-run PASS names among 7,285 tests. Comparing
+v199/v200 PASS sets finds exactly 64 new image histories and zero losses;
+all eight accepted sampler diagnostics pass, shared-layout diagnostics
+remain empty and compiler DLL hashes agree
+(build-rel\w2-v200-inventory.log).
+
+Production compiler/runtime, bridge22/artifact20, public admission and KMD
+behavior remain unchanged. W2 remains blocked on foreign import/export
+layout interoperability or verified clean refusal, broader admitted-operation
+matrices and authorized isolated-host residency/priority evidence. No
+pressure tests or additional exception were introduced. The eight measured
+cross-UMD sharing failures and historical intermittent runner/reference
+failures remain authoritative. Extend remaining image alias/dimension/
+format and other admitted-operation coverage, but obtain the verified
+foreign-layout/refusal contract and isolated-host evidence before closure.
+
+After committing full evidence and these separate notes, refresh the main
+compiler and native fixture before the standalone package. Verify the native
+compiler fixture, all 192 UAV histories, exact clean HEAD in the no-argument
+smoke and matching main/package compiler DLL hashes. Preserve final evidence
+in build-rel\w2-v200-final-native.log,
+build-rel\w2-v200-final-uav-histories.log and
+build-rel\w2-v200-final-provenance.log.
