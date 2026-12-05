@@ -1,5 +1,94 @@
 # Vulkan CTS status
 
+## Verified Vulkan memory-model and device-scope features
+
+The memory-model follow-up exposes `vulkanMemoryModel` and
+`vulkanMemoryModelDeviceScope` consistently in dedicated and Vulkan 1.2
+aggregate queries. `vulkanMemoryModelAvailabilityVisibilityChains` remains
+false, and no extension names were enabled.
+
+An initial 1,360-case compute probe found 164 newly reachable failures:
+160 image pipeline-creation failures and four atomic message-passing
+failures. Resource lowering had discarded LLVM atomic load/store semantics.
+Scalar 32-bit raw-buffer, texel-buffer and image atomic accesses now reuse
+the existing sequentially consistent OR-zero/exchange runtime helpers,
+preserving atomicity and per-invocation results. Image reads/writes now
+accept checked visibility/availability scope operands and emit conservative
+system fences. Multisample indexes remain separate from scope arguments.
+
+Complete-family coverage exposed two additional shared 8-bit layout
+failures. No-offset nested struct remapping mistook a real byte-array member
+for synthetic padding, causing a scalar write to overlap its sibling.
+Remapping now recognizes the declared array before skipping padding. All
+**166 failures observed in this follow-up pass** in final verification.
+These were newly exercised failures, not 166 failures in the original report.
+
+Final verification completes **19,377 distinct CTS cases**, with
+**3,192 Pass, 16,183 independently NotSupported, two existing Fail results
+and zero Unrun**:
+
+| Selection | Completed | Pass | NotSupported | Fail |
+| --- | ---: | ---: | ---: | ---: |
+| Complete memory-model family | 17,300 | 1,412 | 15,888 | 0 |
+| Previous repairs, passing/layout controls and diagnostics | 1,373 | 1,371 | 0 | 2 |
+| Complete dependent device-scope image family | 390 | 362 | 28 | 0 |
+| Dependent volatile-operation and helper-invocation cases | 314 | 47 | 267 | 0 |
+
+Exactly **1,566 originally NotSupported cases now pass**; all **1,609
+original passing controls** and the 17 previously repaired original
+failures remain passing. Of those newly passing cases, **1,490** are enabled
+by the two memory-model fields: 1,121 in the memory-model family and 369
+dependent cases. The other 76 comprise 70 shared 8-bit cases previously
+gated by narrow-integer support and six earlier scalar-layout repairs.
+The 18,673-case main selection includes 1,092 additional original passing
+layout controls. Its separate 704-case dependent selection has 409 Pass
+and 295 NotSupported. Neither final report has a flaky section; all 197
+nonempty QPAs identify vendor `0x10000`, `FeMe CPU Vulkan Device`.
+
+Independent skips include buffer-device-address, shader-int64,
+shader-atomic-float, unsupported memory types/stages and optional
+availability/visibility chains. The helper-invocation cases remain gated
+by unsupported subgroup quad operations; their skips are not behavioral
+proof. Device-generated-command, physical-pointer and cooperative-matrix
+callers also retain independent unsupported feature gates. This is a
+targeted follow-up, not a full CTS rerun or a conformance claim.
+The selected volatile cases exercise atomic or ordinary memory operations,
+not `VolatileTexel`; that image modifier remains unsupported by conversion
+and needs separate lowering and behavioral verification.
+
+Focused verification passes all 254 CPU resource-lowering tests, 149 FeMe
+SPIR-V-to-LLVM lit tests, 67 conversion unit tests and 75 native
+inventory/property/device-creation tests. Final retry-free `check-feme`
+passes **4,549 tests with 29 Unsupported**, including all 149 conversion
+lit and 67 conversion unit tests, with no failures or flaky passes, in
+346.59 seconds. Builds retain assertions, sccache and disabled PCH.
+All **111 true fields out of 150** agree with the explicit live Vulkan 1.4
+feature query, manifest and generated contiguous feature table. Historical
+inventory prose remains intact; the pre-existing combined-checker
+footer/registry drift is not claimed resolved.
+
+The mandatory-feature diagnostic **still fails**, now reporting **three**
+distinct missing capabilities: `bufferDeviceAddress`,
+`samplerYcbcrConversion` and `shaderFloatControls2`.
+`dEQP-VK.api.driver_properties.conformance_version` also remains failing.
+Truthful conformance reporting and intentional-infinite-shader recovery
+are unchanged. Original problem-case accounting remains **21/24 with
+passing evidence**, including four explicitly budget-dependent finite
+passes, not 21 compiler fixes.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-2010/`.
+`initial/report.txt` and `expanded/report.txt` retain failing probes;
+`final/report.txt`, `dependent/report.txt`,
+`verified-memory-model-comparison.json` and
+`verified-memory-model-case-statuses.json` retain final statuses,
+original transitions, repair checks and device identities.
+`atomic-baseline.log`, `image-baseline.log` and
+`shared-byte-array-baseline.log` retain focused failing-before evidence.
+`live-feature-manifest-audit.json` and
+`feature-inventory-verification.json` retain complete feature audits.
+`check-feme-final.log/json` are the final committed-code suite.
+
 ## Verified narrow integer and buffer features
 
 The narrow-integer follow-up exposes `shaderInt16`, `shaderInt8`,
@@ -55,11 +144,11 @@ pre-existing historical-footer and CTS-registry drift; its EOF table
 assumption does not justify deleting historical prose or unrelated
 extension rows. That combined check is not claimed passing.
 
-The mandatory-feature diagnostic **still fails**, with **five** distinct
-missing capabilities rather than nine: `vulkanMemoryModel`,
+At that follow-up the mandatory-feature diagnostic **still failed**, with
+**five** distinct missing capabilities rather than nine: `vulkanMemoryModel`,
 `vulkanMemoryModelDeviceScope`, `bufferDeviceAddress`,
 `samplerYcbcrConversion` and `shaderFloatControls2`.
-`dEQP-VK.api.driver_properties.conformance_version` also remains failing;
+`dEQP-VK.api.driver_properties.conformance_version` also remained failing;
 truthful conformance reporting and intentional-infinite-shader recovery
 are unchanged. Original problem-case accounting remains **21/24 with
 passing evidence**, including four explicitly budget-dependent finite
