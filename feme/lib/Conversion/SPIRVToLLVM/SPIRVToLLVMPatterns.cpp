@@ -7986,10 +7986,11 @@ unsigned getStructMemberPhysicalIndexInRealType(
     // (layOutStructIfOffsetsMatch's own non-offset branch,
     // padUndersizedMembersIfNeeded, ...) is always built the same way, a
     // plain `!llvm.array<N x i8>` (see layOutStructIfOffsetsMatch's own
-    // `Laid.push_back(... IntegerType::get(..., 8) ...)` calls) -- never a
-    // real SPIR-V struct member's own converted type, substituted or not.
-    // Walking \p RealStructTy's own body in order, skipping every such
-    // pad, and returning the physical slot where the \p DeclaredIndex-th
+    // `Laid.push_back(... IntegerType::get(..., 8) ...)` calls). A real
+    // byte-array member has the same shape, so first compare against the
+    // next declared member's converted type before skipping a candidate.
+    // Walking \p RealStructTy's own body in order, skipping synthetic
+    // pads, and returning the physical slot where the \p DeclaredIndex-th
     // *real* (non-pad) member is found therefore recovers \p
     // RealStructTy's own true declared-to-physical mapping directly from
     // reality, exactly the way the offset-decorated walk below does from
@@ -8014,7 +8015,13 @@ unsigned getStructMemberPhysicalIndexInRealType(
           PadArrayTy
               ? mlir::dyn_cast<mlir::IntegerType>(PadArrayTy.getElementType())
               : nullptr;
-      bool IsSyntheticPad = PadElementTy && PadElementTy.getWidth() == 8;
+      bool IsDeclaredArray =
+          Declared < Struct.getNumElements() &&
+          mlir::isa<mlir::spirv::ArrayType>(Struct.getElementType(Declared)) &&
+          Converter.convertType(Struct.getElementType(Declared)) ==
+              Body[Physical];
+      bool IsSyntheticPad =
+          PadElementTy && PadElementTy.getWidth() == 8 && !IsDeclaredArray;
       if (IsSyntheticPad)
         continue;
       if (Declared == DeclaredIndex)
