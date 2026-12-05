@@ -9402,6 +9402,26 @@ bool hasExactImageOperands(
   return mlir::spirv::bitEnumClear(*ImageOperands, DiscardedImageOperandBits) == Required;
 }
 
+bool getImageAccessOperands(std::optional<mlir::spirv::ImageOperands> Operands,
+                            mlir::ValueRange Arguments,
+                            mlir::spirv::ImageOperands MemoryBit,
+                            bool &HasSample, bool &NeedsFence) {
+  using mlir::spirv::ImageOperands;
+  ImageOperands Bits = Operands.value_or(ImageOperands::None);
+  ImageOperands Supported = DiscardedImageOperandBits | ImageOperands::Sample;
+  if (MemoryBit != ImageOperands::None)
+    Supported = Supported | MemoryBit | ImageOperands::NonPrivateTexel;
+  if (mlir::spirv::bitEnumContainsAny(Bits, ~Supported))
+    return false;
+  HasSample = mlir::spirv::bitEnumContainsAny(Bits, ImageOperands::Sample);
+  NeedsFence = MemoryBit != ImageOperands::None &&
+               mlir::spirv::bitEnumContainsAny(Bits, MemoryBit);
+  if (Arguments.size() != unsigned(HasSample) + unsigned(NeedsFence))
+    return false;
+  return !NeedsFence || (mlir::spirv::bitEnumContainsAny(
+                             Bits, ImageOperands::NonPrivateTexel) &&
+                         Arguments.back().getType().isInteger(32));
+}
 
 /// Converts `spirv.ImageRead` or `spirv.ImageFetch` into a load through the
 /// read location. The two ops are otherwise handled identically here: LLVM's
@@ -9443,8 +9463,15 @@ public:
                   mlir::ConversionPatternRewriter &Rewriter) const override {
     std::optional<mlir::spirv::ImageOperands> ImageOperands =
         Op.getImageOperands();
-    bool HasSample = hasExactImageOperands(ImageOperands,
-                                           mlir::spirv::ImageOperands::Sample);
+    bool HasSample, NeedsFence;
+    constexpr auto MemoryBit =
+        std::is_same_v<ImageOpTy, mlir::spirv::ImageReadOp>
+            ? mlir::spirv::ImageOperands::MakeTexelVisible
+            : mlir::spirv::ImageOperands::None;
+    if (!getImageAccessOperands(ImageOperands, Adaptor.getOperandArguments(),
+                                MemoryBit, HasSample, NeedsFence))
+      return Rewriter.notifyMatchFailure(
+          Op, "unsupported image operands or missing sample/scope argument");
     if (HasSample) {
       auto ImageType =
           mlir::dyn_cast<mlir::spirv::ImageType>(Op.getImage().getType());
@@ -9452,17 +9479,17 @@ public:
         return Rewriter.notifyMatchFailure(
             Op, "Sample image operand only supported for a multisampled "
                 "2D image");
-      if (Adaptor.getOperandArguments().size() != 1)
-        return Rewriter.notifyMatchFailure(
-            Op, "Sample image operand needs exactly one operand argument");
     }
-    if (hasImageOperands(ImageOperands) && !HasSample)
-      return Rewriter.notifyMatchFailure(Op, "image operands are unsupported");
 
     mlir::Type ResultType = this->getTypeConverter()->convertType(Op.getType());
     if (!ResultType)
       return Rewriter.notifyMatchFailure(Op, "type conversion failed");
 
+    // The CPU has one coherent address space; a system fence conservatively
+    // covers every SPIR-V visibility scope before the texel is read.
+    if (NeedsFence)
+      mlir::LLVM::FenceOp::create(Rewriter, Op.getLoc(),
+                                  mlir::LLVM::AtomicOrdering::seq_cst);
     mlir::Value Coordinate = Adaptor.getCoordinate();
     if (HasSample)
       Coordinate = appendVectorLane(Rewriter, Op.getLoc(), Coordinate,
@@ -10124,8 +10151,12 @@ public:
                   mlir::ConversionPatternRewriter &Rewriter) const override {
     std::optional<mlir::spirv::ImageOperands> ImageOperands =
         Op.getImageOperands();
-    bool HasSample =
-        hasExactImageOperands(ImageOperands, mlir::spirv::ImageOperands::Sample);
+    bool HasSample, NeedsFence;
+    if (!getImageAccessOperands(ImageOperands, Adaptor.getOperandArguments(),
+                                mlir::spirv::ImageOperands::MakeTexelAvailable,
+                                HasSample, NeedsFence))
+      return Rewriter.notifyMatchFailure(
+          Op, "unsupported image operands or missing sample/scope argument");
     if (HasSample) {
       auto ImageType =
           mlir::dyn_cast<mlir::spirv::ImageType>(Op.getImage().getType());
@@ -10133,12 +10164,7 @@ public:
         return Rewriter.notifyMatchFailure(
             Op, "Sample image operand only supported for a "
                 "multisampled 2D storage image");
-      if (Adaptor.getOperandArguments().size() != 1)
-        return Rewriter.notifyMatchFailure(
-            Op, "Sample image operand needs exactly one operand argument");
     }
-    if (hasImageOperands(ImageOperands) && !HasSample)
-      return Rewriter.notifyMatchFailure(Op, "image operands are unsupported");
 
     mlir::Value Coordinate = Adaptor.getCoordinate();
     if (HasSample)
@@ -10147,8 +10173,12 @@ public:
 
     mlir::Value Pointer = createResourcePointer(Rewriter, Op.getLoc(),
                                                 Adaptor.getImage(), Coordinate);
-    Rewriter.replaceOpWithNewOp<mlir::LLVM::StoreOp>(Op, Adaptor.getTexel(),
-                                                     Pointer);
+    mlir::LLVM::StoreOp::create(Rewriter, Op.getLoc(), Adaptor.getTexel(),
+                                Pointer);
+    if (NeedsFence)
+      mlir::LLVM::FenceOp::create(Rewriter, Op.getLoc(),
+                                  mlir::LLVM::AtomicOrdering::seq_cst);
+    Rewriter.eraseOp(Op);
     return mlir::success();
   }
 };
