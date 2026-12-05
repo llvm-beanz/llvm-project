@@ -4,10 +4,16 @@
 
 
 import os.path
+import pathlib
 import platform
+import stat
+import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import lit.discovery
+import lit.InprocBuiltins
 import lit.LitConfig
 import lit.Test as Test
 from lit.TestRunner import (
@@ -380,6 +386,67 @@ class TestApplySubtitutions(unittest.TestCase):
                 self.fail("applySubstitutions should have raised an exception")
             except AssertionError:
                 pass
+
+
+class TestBuiltinRm(unittest.TestCase):
+    def run_rm(self, root, *args):
+        return lit.InprocBuiltins.executeBuiltinRm(
+            SimpleNamespace(args=["rm", *args]),
+            SimpleNamespace(cwd=str(root)),
+        )
+
+    def test_directory_requires_recursive(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = pathlib.Path(root) / "target"
+            target.mkdir()
+            (target / "input.txt").write_text("preserve this file")
+            result = self.run_rm(root, str(target))
+            self.assertEqual(result.exitCode, 1)
+            self.assertIn("is a directory", result.stderr)
+            self.assertTrue(target.exists())
+            self.assertEqual((target / "input.txt").read_text(), "preserve this file")
+
+    @unittest.skipUnless(platform.system() == "Windows", "Windows long paths")
+    def test_recursive_long_path(self):
+        with tempfile.TemporaryDirectory(
+            dir=lit.util.get_windows_extended_path(tempfile.gettempdir())
+        ) as root:
+            target = pathlib.Path(root) / ("a" * 80) / ("b" * 80) / ("c" * 80)
+            for arg in (str(target)[4:], str(target)):
+                with self.subTest(path=arg):
+                    target.mkdir(parents=True)
+                    (target / "input.txt").write_text("remove this file")
+                    result = self.run_rm(root, "-r", arg)
+                    self.assertEqual(result.exitCode, 0, result.stderr)
+                    self.assertFalse(target.exists())
+
+    @unittest.skipUnless(platform.system() == "Windows", "Windows read-only files")
+    def test_force_recursive_readonly(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = pathlib.Path(root) / "target"
+            target.mkdir()
+            file = target / "input.txt"
+            file.write_text("remove this read-only file")
+            file.chmod(stat.S_IREAD)
+            result = self.run_rm(root, "-rf", str(target))
+            self.assertEqual(result.exitCode, 0, result.stderr)
+            self.assertFalse(target.exists())
+
+    def test_force_recursive_scan_error(self):
+        def deny_access(path, onerror):
+            error = PermissionError("directory scan denied")
+            onerror(os.scandir, path, (PermissionError, error, None))
+
+        with tempfile.TemporaryDirectory() as root:
+            target = pathlib.Path(root) / "target"
+            target.mkdir()
+            with mock.patch(
+                "lit.InprocBuiltins.shutil.rmtree", side_effect=deny_access
+            ):
+                result = self.run_rm(root, "-rf", str(target))
+            self.assertEqual(result.exitCode, 1)
+            self.assertIn("directory scan denied", result.stderr)
+            self.assertTrue(target.exists())
 
 
 if __name__ == "__main__":

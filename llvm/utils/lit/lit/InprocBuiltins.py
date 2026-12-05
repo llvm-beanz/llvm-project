@@ -2,7 +2,6 @@ import codecs
 import getopt
 import os
 import pathlib
-import platform
 import shutil
 import stat
 import subprocess
@@ -225,10 +224,12 @@ def executeBuiltinRm(cmd, cmd_shenv):
         raise InternalShellError(cmd, "Error: 'rm' is missing an operand")
 
     def on_rm_error(func, path, exc_info):
+        if func not in (os.remove, os.unlink, os.rmdir):
+            raise exc_info[1]
         # path contains the path of the file that couldn't be removed
         # let's just assume that it's read-only and remove it.
         os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWRITE)
-        os.remove(path)
+        func(path)
 
     stderr = StringIO()
     exitCode = 0
@@ -236,6 +237,7 @@ def executeBuiltinRm(cmd, cmd_shenv):
         cwd = cmd_shenv.cwd
         if not os.path.isabs(path):
             path = lit.util.abs_path_preserve_drive(os.path.join(cwd, path))
+        path = lit.util.get_windows_extended_path(path)
         if force and not os.path.exists(path):
             continue
         try:
@@ -245,67 +247,9 @@ def executeBuiltinRm(cmd, cmd_shenv):
                 if not recursive:
                     stderr.write("Error: %s is a directory\n" % path)
                     exitCode = 1
-                if platform.system() == "Windows":
-                    # NOTE: use ctypes to access `SHFileOperationsW` on Windows to
-                    # use the NT style path to get access to long file paths which
-                    # cannot be removed otherwise.
-                    from ctypes import (
-                        POINTER,
-                        Structure,
-                        WinError,
-                        addressof,
-                        byref,
-                        c_void_p,
-                        create_unicode_buffer,
-                        windll,
-                    )
-                    from ctypes.wintypes import BOOL, HWND, LPCWSTR, UINT, WORD
-
-                    class SHFILEOPSTRUCTW(Structure):
-                        _fields_ = [
-                            ("hWnd", HWND),
-                            ("wFunc", UINT),
-                            ("pFrom", LPCWSTR),
-                            ("pTo", LPCWSTR),
-                            ("fFlags", WORD),
-                            ("fAnyOperationsAborted", BOOL),
-                            ("hNameMappings", c_void_p),
-                            ("lpszProgressTitle", LPCWSTR),
-                        ]
-
-                    FO_MOVE, FO_COPY, FO_DELETE, FO_RENAME = range(1, 5)
-
-                    FOF_SILENT = 4
-                    FOF_NOCONFIRMATION = 16
-                    FOF_NOCONFIRMMKDIR = 512
-                    FOF_NOERRORUI = 1024
-
-                    FOF_NO_UI = (
-                        FOF_SILENT
-                        | FOF_NOCONFIRMATION
-                        | FOF_NOERRORUI
-                        | FOF_NOCONFIRMMKDIR
-                    )
-
-                    SHFileOperationW = windll.shell32.SHFileOperationW
-                    SHFileOperationW.argtypes = [POINTER(SHFILEOPSTRUCTW)]
-
-                    path = os.path.abspath(path)
-
-                    pFrom = create_unicode_buffer(path, len(path) + 2)
-                    pFrom[len(path)] = pFrom[len(path) + 1] = "\0"
-                    operation = SHFILEOPSTRUCTW(
-                        wFunc=UINT(FO_DELETE),
-                        pFrom=LPCWSTR(addressof(pFrom)),
-                        fFlags=FOF_NO_UI,
-                    )
-                    result = SHFileOperationW(byref(operation))
-                    if result:
-                        raise WinError(result)
-                else:
-                    shutil.rmtree(path, onerror=on_rm_error if force else None)
+                    continue
+                shutil.rmtree(path, onerror=on_rm_error if force else None)
             else:
-                path = lit.util.get_windows_extended_path(path)
                 if force and not os.access(path, os.W_OK):
                     os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWRITE)
                 os.remove(path)

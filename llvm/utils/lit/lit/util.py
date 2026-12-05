@@ -494,6 +494,8 @@ def get_windows_extended_path(path: str) -> str:
     """
     if not platform.system() == "Windows":
         return path
+    if path.startswith("\\\\?\\"):
+        return path
     path = os.path.abspath(path)
     if path.startswith("\\\\"):
         return "\\\\?\\UNC\\{0}".format(path[2:])
