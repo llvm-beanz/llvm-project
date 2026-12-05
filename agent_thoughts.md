@@ -149089,3 +149089,129 @@ e9548de93c3e48b5f9ed088fe7d30c8e544a418071c8f6e26fabc118920567f7.
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Verify narrow integer buffer features from run-evlf9zif
+
+The supplied full report still had four mandatory narrow-integer/buffer
+fields disabled. Failing-before native query expectations establish that
+gap. Enabling shaderInt16, shaderInt8, storageBuffer16BitAccess and
+storageBuffer8BitAccess exposed actual missing lowering rather than
+providing behavioral proof on its own. Also enable the dedicated/core
+uniformAndStorageBuffer16BitAccess and uniformAndStorageBuffer8BitAccess
+fields so arithmetic and uniform-buffer cases can exercise the features.
+Keep both narrow push-constant flags false and add no extension names.
+
+Byte-vector resource accesses requested absent .v2i8/.v3i8/.v4i8 runtime
+symbols. Reuse exact-byte scalar helpers rather than adding redundant
+runtime vector ABIs. Native width-two/three/four tests access byte offset
+five; all 253 resource-lowering tests pass.
+
+Arithmetic then exposed 96 shift legalization failures. SPIR-V permits
+wider integer shift counts, whereas LLVM requires matching operand
+types. Truncate the count before the existing poison-avoiding clamp.
+Scalar/vector tests cover all three shifts; all 26 upstream conversion
+tests pass. Keep this MLIR fix isolated outside FeMe.
+
+Expanded CTS exposed six buffer-layout failures: four pipeline-creation
+errors and two data mismatches. Resource-normalization diagnostics traced
+the opaque handle results back to rejected block conversion, not the
+generic typed-handle bystanders. Packed scalar layouts can legally have
+an explicitly padded but naturally unaligned member. Apply the strict
+natural-alignment check only to strict retries, retaining overlap checks.
+Runtime struct elements exceeding their declared ArrayStride must use
+the existing tight nested representation, preserve member offsets, and
+still fail conversion if the tightened result remains too large.
+The 60-byte scalar matrix/vector struct and 12-byte bvec3 runtime struct
+demonstrated incorrect 64-/16-byte element strides before repair.
+
+Reject the tempting broad early raw-layout retry: it changed nine
+established conversion representations. Remove that heuristic and fix
+the tightly coupled matrix stride instead. Tightening a sibling runtime
+member could turn naturally 16-byte vec3 matrix columns into 12-byte
+markers. Use existing padded identified tight-vector column markers so
+both declared column strides and logical scalar-component remapping
+survive. Literal padded row structs did not preserve that indexing ABI.
+The nested-reorder regression still uses distinct outer/inner physical
+indexes five/four; adjust its explicit scalar gaps rather than weakening
+its independent-remapping coverage.
+
+All six isolated layout failures now pass:
+dEQP-VK.ssbo.layout.random.16bit.scalar.23
+dEQP-VK.ssbo.layout.random.16bit.scalar.3
+dEQP-VK.ssbo.layout.random.16bit.scalar.84
+dEQP-VK.ssbo.layout.random.8bit.all_per_block_buffers.5
+dEQP-VK.ssbo.layout.random.8bit.scalar.35
+dEQP-VK.ubo.random.16bit.scalar.38
+
+Final CTS completes 29,234 distinct cases: 11,418 Pass, 17,814
+NotSupported, two existing Fail, zero Unrun. Exact original transitions:
+9,251 NotSupported->Pass, all 2,150 Pass->Pass, all 17 prior repairs
+Fail->Pass, two Fail->Fail, and 17,814 NotSupported->NotSupported.
+No final flaky section or regression. The complete arithmetic family is
+13,854 cases, 4,662 Pass/9,192 independently NotSupported. Added 1,092
+original passing random UBO/SSBO and transform-feedback layout controls.
+All 301 nonempty QPAs across final expanded and isolated runs identify
+vendor 0x10000 and FeMe CPU Vulkan Device. Do not extrapolate this targeted
+selection to a complete CTS pass.
+
+The final committed-code check-feme rebuilt its dependencies with sccache,
+assertions enabled and PCH disabled. Same-shell Vulkan summary identifies
+FeMe. Retry-free JSON has exactly 4,546 PASS and 29 UNSUPPORTED, no other
+codes, in 466.31 seconds. It contains all 147 FeMe conversion lit tests
+and all 67 conversion unit tests passing. All 75 focused inventory,
+property and device-creation tests also have passing evidence.
+An initial JSON audit accidentally included both conversion suites in
+the lit-only count; distinguish FEME (147) from FeMe-Unit (67), rather
+than treating that audit assertion as a test failure.
+Rename the earlier pre-final-matrix suite to check-feme-layout-interim
+so it is not confused with final committed-code verification.
+
+Reconcile the manifest with six previously implemented but omitted core
+fields as well as the six newly exposed fields. Generated contiguous
+tables and an explicit Vulkan 1.4 loader feature chain exactly agree on
+109 true fields out of 150. Installed vulkaninfo omitted promoted
+structs in text mode and crashed in JSON mode; retain the partial crash
+artifact without attributing an unproven driver cause. Omitted tool
+output is not evidence that a feature is false.
+The combined manifest checker still has unrelated historical-footer
+and pinned-registry drift. Preserve the historical prose and the two
+existing extension rows absent from this CTS registry. Record this
+limitation rather than deleting history or claiming that checker passed.
+Codify the inventory/tooling constraints in feme/.instructions.md.
+
+Current missing mandatory fields are vulkanMemoryModel,
+vulkanMemoryModelDeviceScope, bufferDeviceAddress,
+samplerYcbcrConversion and shaderFloatControls2: nine drops to five.
+The mandatory-feature and conformance-version diagnostics still fail.
+Original problem accounting remains 21/24 with passing evidence,
+including four explicit-budget finite passes, not 21 compiler fixes.
+Intentional infinite-shader cancellation/device-loss/queue destruction
+remains unresolved and outside this selection.
+
+Implementation commits:
+7db9b38414e2 [mlir][SPIRV] Lower shifts with wider integer amounts
+4d8ed4e2caf2 [FeMe][CPU] Scalarize byte-vector resource accesses
+a2b311d3e579 [FeMe][SPIRV] Preserve scalar buffer and matrix strides
+2249db4b5041 [FeMe][Vulkan] Expose verified narrow integer buffer features
+Report/roadmap commit:
+ed431c6dbbcb [FeMe] Publish verified narrow integer buffer CTS coverage
+
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1700/
+contains width-final/report.txt, verified-width-comparison.json,
+width-layout-fixed-final/, baseline/fixed lowering and query logs,
+live-feature-manifest-audit.json, feature-inventory-verification.json,
+the retained combined-check drift and final check-feme-final.log/json.
+
+Suggested next steps: implement and behaviorally prove the five remaining
+mandatory capabilities before changing their fields. Separately prove
+cooperative cancellation, device-loss propagation and safe teardown for
+intentional infinite shaders. Preserve truthful conformance reporting
+and finite-stress budgets; do not treat independent CTS gates as evidence
+for unsupported push-constant or extension features.
+
+Preserve all preceding 9,533,281 note bytes exactly, SHA256
+0a1fb1b90b87527a87576ed030d82ce4c7191371c11d71642ec95b167727d981.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
