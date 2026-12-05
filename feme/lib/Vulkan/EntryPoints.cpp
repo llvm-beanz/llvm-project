@@ -1615,7 +1615,7 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES: {
       auto *Features = reinterpret_cast<
           VkPhysicalDeviceShaderFloatControls2Features *>(Base);
-      Features->shaderFloatControls2 = VK_FALSE;
+      Features->shaderFloatControls2 = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXTURE_COMPRESSION_ASTC_HDR_FEATURES: {
@@ -2018,7 +2018,7 @@ void fillFeatures2Chain(void *pNext) {
       // `VkPhysicalDeviceShaderSubgroupRotateFeatures` struct case below.
       Features->shaderSubgroupRotate = VK_TRUE;
       Features->shaderSubgroupRotateClustered = VK_TRUE;
-      Features->shaderFloatControls2 = VK_FALSE;
+      Features->shaderFloatControls2 = VK_TRUE;
       // (roadmap F4) `spirv.KHR.AssumeTrue`/`spirv.KHR.Expect` now convert
       // directly to `llvm.assume`/`llvm.expect` (SPIRVToLLVMPatterns.cpp's
       // `AssumeTrueConversionPattern`/`ExpectConversionPattern`), so this

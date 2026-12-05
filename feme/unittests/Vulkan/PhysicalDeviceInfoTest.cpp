@@ -1488,7 +1488,7 @@ TEST_F(PhysicalDeviceProperties2Test,
   // `VkPhysicalDeviceShaderSubgroupRotateFeatures` struct case below.
   EXPECT_EQ(Features14.shaderSubgroupRotate, VK_TRUE);
   EXPECT_EQ(Features14.shaderSubgroupRotateClustered, VK_TRUE);
-  EXPECT_EQ(Features14.shaderFloatControls2, VK_FALSE);
+  EXPECT_EQ(Features14.shaderFloatControls2, VK_TRUE);
   // Roadmap F4: `spirv.KHR.AssumeTrue`/`spirv.KHR.Expect` now convert
   // (SPIRVToLLVMPatterns.cpp's `AssumeTrueConversionPattern`/
   // `ExpectConversionPattern`), and must agree with the dedicated
@@ -2287,8 +2287,8 @@ TEST_F(PhysicalDeviceProperties2Test,
   // the two tests above -- `VkPhysicalDeviceImageRobustnessFeatures` and
   // `VkPhysicalDeviceTextureCompressionASTCHDRFeatures` (both promoted into
   // core 1.3) and `VkPhysicalDeviceShaderFloatControls2Features` (a
-  // `VK_KHR_shader_float_controls2` extension struct, no aggregate
-  // `VkPhysicalDeviceVulkan1xFeatures` equivalent exists for it).
+  // `VK_KHR_shader_float_controls2` extension struct, promoted into
+  // the Vulkan 1.4 aggregate).
   VkPhysicalDeviceImageRobustnessFeatures ImageRobustness{};
   std::memset(&ImageRobustness, 0xFF, sizeof(ImageRobustness));
   ImageRobustness.sType =
@@ -2306,7 +2306,11 @@ TEST_F(PhysicalDeviceProperties2Test,
   VkPhysicalDeviceVulkan13Features Features13{};
   std::memset(&Features13, 0xFF, sizeof(Features13));
   Features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-  Features13.pNext = nullptr;
+  VkPhysicalDeviceVulkan14Features Features14{};
+  std::memset(&Features14, 0xFF, sizeof(Features14));
+  Features14.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES;
+  Features14.pNext = nullptr;
+  Features13.pNext = &Features14;
   FloatControls2.pNext = &Features13;
 
   VkPhysicalDeviceFeatures2 Features2{};
@@ -2316,7 +2320,9 @@ TEST_F(PhysicalDeviceProperties2Test,
 
   EXPECT_EQ(ImageRobustness.robustImageAccess, VK_TRUE);
   EXPECT_EQ(ASTCHDR.textureCompressionASTC_HDR, VK_FALSE);
-  EXPECT_EQ(FloatControls2.shaderFloatControls2, VK_FALSE);
+  EXPECT_EQ(FloatControls2.shaderFloatControls2, VK_TRUE);
+  EXPECT_EQ(Features14.shaderFloatControls2,
+            FloatControls2.shaderFloatControls2);
   EXPECT_EQ(Features13.robustImageAccess, ImageRobustness.robustImageAccess);
   EXPECT_EQ(Features13.textureCompressionASTC_HDR,
             ASTCHDR.textureCompressionASTC_HDR);

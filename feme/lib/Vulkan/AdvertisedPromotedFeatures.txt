@@ -254,6 +254,9 @@ shaderSubgroupRotateClustered
 # AssumeTrueConversionPattern/ExpectConversionPattern), lowering directly
 # to llvm.assume/llvm.expect.
 shaderExpectAssume
+# Complete float-controls2 compute/graphics coverage verifies strict defaults,
+# per-result and function-parameter permissions, and nonfinite math results.
+shaderFloatControls2
 # rectangularLines/bresenhamLines/smoothLines and their stippled*
 # counterparts: roadmap F5 -- VkPipelineRasterizationLineStateCreateInfoKHR
 # translation (GraphicsPipeline.cpp) and vkCmdSetLineStippleKHR

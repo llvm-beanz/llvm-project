@@ -552,8 +552,8 @@ advertisement, so this table is unaffected.
 | 1.1 | 8 of 12 | n/a | 9 of 23 |
 | 1.2 | 30 of 47 | n/a | 16 of 24 |
 | 1.3 | 13 of 15 | 45 | 19 of 23 |
-| 1.4 | 20 of 21 | 25 | 15 of 16 |
-| **Total** | **111 of 150** | **70** | **59 of 86** |
+| 1.4 | 21 of 21 | 25 | 15 of 16 |
+| **Total** | **112 of 150** | **70** | **59 of 86** |
 
 The refreshed input manifests restore already-implemented variable pointers,
 indirect draw counts, sampler min/max reduction and scalar block layout.
@@ -572,6 +572,12 @@ The subsequent memory-model follow-up exposes `vulkanMemoryModel` and
 `vulkanMemoryModelDeviceScope` after repairing atomic resource accesses
 and scoped image availability/visibility conversion. Availability/visibility
 chains remain unadvertised; no extension names changed.
+
+The float-controls2 follow-up exposes `shaderFloatControls2` after all
+reachable cases in the complete compute/graphics family pass. Dedicated
+and Vulkan 1.4 aggregate queries agree. Independent float64, denormal and
+rounding-mode properties retain their existing gates; no extension names
+changed.
 
 Regenerate after changing feature or promoted-extension support:
 
@@ -848,7 +854,7 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_4 | `globalPriorityQuery` | yes | roadmap F1: reported through both the aggregate VkPhysicalDeviceVulkan14Features struct and the dedicated VkPhysicalDeviceGlobalPriorityQueryFeatures struct |
 | feature | VK_VERSION_1_4 | `shaderSubgroupRotate` | yes |  |
 | feature | VK_VERSION_1_4 | `shaderSubgroupRotateClustered` | yes |  |
-| feature | VK_VERSION_1_4 | `shaderFloatControls2` | no |  |
+| feature | VK_VERSION_1_4 | `shaderFloatControls2` | yes |  |
 | feature | VK_VERSION_1_4 | `shaderExpectAssume` | yes |  |
 | feature | VK_VERSION_1_4 | `rectangularLines` | yes |  |
 | feature | VK_VERSION_1_4 | `bresenhamLines` | yes |  |

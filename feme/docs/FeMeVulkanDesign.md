@@ -585,6 +585,17 @@ In particular:
   fences follow writes; scope arguments remain separate from sample indexes.
   Nested byte-array members remain data, not synthetic layout padding.
   Availability/visibility chains remain unadvertised.
+- `shaderFloatControls2` is advertised consistently in dedicated and Vulkan
+  1.4 aggregate queries after complete compute/graphics family verification.
+  Default strict arithmetic and per-result fast-math permissions retain
+  signed-zero, infinity and NaN behavior. Function-parameter permissions
+  survive SPIR-V import and binary round trips; lowering may conservatively
+  omit optional optimization permissions. Modf preserves fractional signs
+  and returns signed zero for infinite inputs; asinh preserves negative
+  infinity. Numeric extrema choose the numeric operand for signaling as
+  well as quiet NaNs. Packed half-vector accesses through scalar stage
+  slots preserve the declared slot width instead of adding components.
+  Float64, denormal and rounding-mode properties remain independently gated.
 - `maxPushConstantsSize` meets the core-required minimum. The driver is not
   considered core-complete until SPIR-V push constants and the CPU root
   constant path implement that advertised range; `feme::cpu`'s root constant
