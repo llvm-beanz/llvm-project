@@ -149372,3 +149372,133 @@ Preserve all preceding 9,540,439 note bytes exactly, SHA256
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Verify float-controls2 from run-evlf9zif
+
+Continue the user's CTS repair request against the newer run-evlf9zif report.
+The completed memory-model follow-up left shaderFloatControls2 among the
+mandatory capabilities. Probe the existing implementation before accepting
+its dedicated and Vulkan 1.4 feature fields; do not treat feature exposure
+or a passing query as behavioral proof.
+
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1003/
+The complete float-controls2 family contains 5,931 cases: 1,977 compute and
+3,954 graphics. Two dedicated queries and 275 previous repairs/controls/
+diagnostics make a disjoint 6,208-case selection. Initial final/report.txt
+is a failing probe, not final repaired evidence: 3,703 Pass, 1,713
+NotSupported, 792 Fail. Two are known diagnostics; 790 are newly reachable
+shader failures. Preserve that distinction from the original report.
+
+Packed scalar stage accesses:
+InstCombine can push same-size vector/scalar bitcasts through opaque-pointer
+memory. Actual graphics IR accesses a declared scalar i32 stage slot with
+vector<2xhalf>. Existing decomposition manufactured component one for a
+one-component signature. Reconcile fixed-vector accesses to the declared
+scalar slot only when element count/signature width/total bit width agree;
+load/store one scalar and bitcast symmetrically. Genuine vector interfaces
+retain their prior behavior. Failing-before graphics-baseline.log and
+graphics-dump.log/qpa retain the bad signature. All 141 canonicalization
+unit tests and an authentic failing graphics case pass after repair.
+Commit: 4e9dc5bf9052.
+
+Signed nonfinite math:
+Both upstream Modf variants share corrected fraction construction. Infinite
+inputs select zero instead of the inf-minus-inf difference; copysign restores
+the input sign after cancellation, preserving negative zero. LLVM IsFPClass's
+infinity mask is 0x204 (516). Its MLIR printer uses quoted generic syntax,
+not the bare custom intrinsic spelling; do not count a check-oracle mismatch
+as failing-before compiler evidence.
+Upstream commit: c7a7d19e4596.
+FeMe has a separately padded ModfStruct implementation; preserve the same
+semantics there without exporting an otherwise unnecessary layout helper.
+Asinh evaluates log(abs(x)+sqrt(abs(x)^2+1)) and restores x's sign, avoiding
+-inf+inf and negative-input cancellation. Acosh/atanh remain unchanged.
+Large finite x*x overflow is pre-existing, not separately repaired or
+claimed generally conformant by this targeted nonfinite follow-up.
+All 24 initially failing compute Modf/asinh cases pass in math-fixed/.
+FeMe commit: 2e82e4f111ea.
+
+Signaling-NaN extrema:
+The actual CTS fp16 NaN is 0x7cf0, signaling, whereas its quieted result is
+0x7ef0. Several temporary quiet-NaN native/JIT reproducers passed but tested
+the wrong hypothesis. No LLVM backend defect was established. The temporary
+JIT test was removed, its absence checked in final suite JSON, and the three
+named half-minnum source/executable artifacts were deleted.
+LLVM minnum/maxnum legitimately propagate signaling NaNs. GLSL NMin/NMax/
+NClamp instead choose the numeric operand for either NaN kind. Guard the
+existing extrema result with unordered comparisons/selects for each operand,
+preserving existing finite/signed-zero behavior and scalar/vector shapes.
+Both-NaN results remain NaN. FMin/FMax/FClamp and LLVM semantics are unchanged.
+nan-minmax-baseline.log retains genuine failing-before lowering checks.
+All six initially failing half compute extrema cases now pass.
+Commit: 8f6663fd7c63.
+
+Function-parameter permissions:
+Ret_val per-decoration failures were SPIR-V import failures, not corrupted
+helper results: "unhandled decoration 'fp_fast_math_mode' on function
+argument" before pipeline creation. Add the shared canonical attribute name,
+preserve the existing typed decoder value, verify FPFastMathModeAttr, and
+serialize through the existing decoration encoder. Roundtrip both scalar
+None and vector NotInf|NSZ argument permissions; optional optimizations may
+conservatively be omitted rather than silently losing binary metadata.
+parameter-fastmath-baseline.log retains failing-before evidence.
+All six initially failing decorated compute identity cases now pass.
+All eight parameter fixture modules also pass independent spirv-val.
+Commit: 588f5b3d202a.
+
+Complete final behavioral proof:
+verified/report.txt completes all 6,208 cases with 4,493 Pass, 1,713
+independently NotSupported, two existing Fail and zero Unrun.
+Compute: 1,406 Pass/571 NotSupported. Graphics: 2,812 Pass/1,142
+NotSupported. Queries: two Pass. Earlier controls/repairs: 273 Pass/two Fail.
+All 790 initial shader failures and all 3,703 initial passes now Pass.
+Exactly 4,218 original skips now Pass; all 258 original passing controls/
+queries and all 17 original repairs remain Pass. Skips comprise 1,653
+shaderFloat64 and 60 float-controls-property cases. No final flaky section.
+All 65 nonempty QPAs identify FeMe vendor 0x10000 and CPU Vulkan Device.
+verified-float-controls2-comparison.json and case-statuses JSON retain exact
+original transitions, initial transitions, scope counts, diagnostics and
+device checks. The session verification script streams only the original
+report's Changed case names section and does not double-count recovery.
+
+Feature acceptance and validation:
+Only after complete coverage, accept both shaderFloatControls2 fields and
+update the manifest, generated contiguous table and design contract.
+All 112 true fields out of 150 match an explicit live Vulkan 1.4
+Vulkan11/12/13/14 feature chain. Vulkan 1.4's row is now 21/21.
+No extension names, shaderFloat64, denormal or rounding-mode properties
+were enabled. All 75 native feature/property/device-creation tests pass.
+Feature commit: 1c670126230b.
+The initial inventory comparator mistakenly included the immediately adjacent
+historical heading by splitting on blank lines. Correct comparison stops at
+the first non-table line; the complete contiguous generated table matches.
+Historical footer prose is preserved; combined-checker footer/registry drift
+is not claimed fixed.
+
+Assertions, sccache and disabled PCH remain verified in build-rel.
+All 179 combined conversion/target lit tests pass (26 upstream conversion,
+150 FeMe conversion, three target roundtrips), plus 67 conversion units.
+Retry-free, serial check-feme on committed implementation passes exactly
+4,551 with 29 Unsupported and no failures/flaky passes in 323.05 seconds.
+check-feme-final.log/json retain evidence and exclude the removed JIT probe.
+No build/full-suite/CTS overlap; every Vulkan run uses same-shell FeMe
+vulkaninfo preflight and explicit ICD selection.
+
+Update report/roadmap and document retaining real signaling-NaN input bits.
+Documentation/process commit: 885831a4879c.
+Mandatory diagnostics still fail for bufferDeviceAddress and
+samplerYcbcrConversion. Conformance-version diagnostics remain failing.
+Original accounting stays 21/24 with passing evidence: 17 compiler repairs
+plus four explicitly budget-dependent finite stress passes. Intentional
+infinite-shader cancellation/device-loss propagation/safe queue destruction
+remains unresolved; a host timeout does not constitute watchdog recovery.
+Optional memory-model chains and VolatileTexel remain unadvertised/unproved.
+Next steps: independently implement and prove the two missing mandatory
+capabilities, VolatileTexel and safe cooperative infinite-shader recovery.
+Retain truthful conformance reporting and independent capability gates.
+
+Preserve all preceding 9,549,153 note bytes exactly, SHA256
+43bdd376aba2ba33673b81d4d2633f1f60ae6dce242a9364f619621d8ed116b6.
+This is a separate LAST notes-only commit. Unrelated untracked files and
+the adjacent CTS subprocess edit remain intact. Nothing was pushed.
