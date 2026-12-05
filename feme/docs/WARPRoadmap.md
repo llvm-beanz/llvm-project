@@ -1137,6 +1137,49 @@ produced public device removal. Repeating those returns, guessing pitches
 from allocation size, or fabricating an OOM result cannot close either gate.
 No new acceptance exception is authorized.
 
+### W2 closure-critical prerequisites (2026-12-05)
+
+The clean profile201 build at 3ad68575ad21 still reproduces all eight
+cross-UMD failures: four outbound payload corruptions and four inbound
+resource-import removals. The exact 18-process audit retains ten passing
+same-UMD/single-subresource controls and the same first-byte coordinates
+listed above (`build-rel\w2-closure-foreign-20261205.log` and
+`build-rel\w2-closure-foreign-20261205-audit.log`). Named-handle lookup
+itself succeeds in the inbound cases; opening the resource through
+`OpenSharedHandle` returns 0x887a0005. This is not clean public refusal.
+All 64 registered sharing controls pass; that passing subset excludes
+these eight acceptance failures.
+
+This review also captures a Windows lit worker access violation inside
+recursive `rm`'s `SHFileOperationW` call. Separate outside-FeMe commit
+89a9b93b2b37 removes that Shell call and fixes long-path/non-recursive
+deletion behavior. The subsequent actual `check-feme` run passes 4,474
+cases; the original crash log is preserved. This infrastructure fix
+does not close resource interoperability or explain every historic
+worker loss.
+
+The newer [GUID texture-layout specification](https://microsoft.github.io/DirectX-Specs/d3d/D3D12GUIDTextureLayout.html)
+does not supply a legacy WARP `UNKNOWN`-layout decoder. Its explicit-layout
+creation/query APIs use ID3D12Device16 and DDI0118, beyond the current
+0072 implementation. `GetRowMajorTextureLayoutInfo` requires a valid
+GUID layout and one mip; non-GUID resources report a null layout GUID.
+The initial public row-major GUID also requires a 2D texture with one mip
+and one array slice, excluding all four failing shapes. This may provide
+a separately negotiated future explicit-layout path, not a fix for these
+existing legacy resources. No SDK/DDI upgrade or admission change is made.
+[GetCopyableFootprints](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-getcopyablefootprints)
+describes adapter-agnostic transfer storage, not this missing native layout.
+
+| Prerequisite | Evidence needed before W2 closure |
+|---|---|
+| Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
+| Residency and priority | Authorized isolated-host pressure/priority evidence, or an explicitly approved and tested public admission constraint. Do not run pressure tests on this shared machine or silently narrow the contract. |
+| Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
+
+Further passing profile controls cannot substitute for these prerequisites.
+W2 remains in progress; the static-sampler option2 decision remains the only
+authorized clean-refusal exception.
+
 | Step | Current boundary and remaining work |
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |

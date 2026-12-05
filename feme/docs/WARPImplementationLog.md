@@ -730,6 +730,87 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Captured Windows lit worker crash and filesystem fix
+
+The fresh actual `check-feme` run at 3ad68575ad21 reproduced worker loss
+after 6825.66 seconds, with 1,523 passes and 1,392 skipped results before
+the pool stopped. Unlike the earlier unexplained runs, faulthandler captures
+a Windows access violation in `executeBuiltinRm`, line302, calling
+`SHFileOperationW` (`build-rel\w2-closure-check-feme.log`). The current
+thread is in lit's internal shell, not a shader execution or individual
+test failure. The last completed test is not the active crashing test.
+
+An isolated 309-character directory deletion returns exit0 while leaving
+the directory (`build-rel\w2-closure-lit-rm-before.log`). Focused tests
+also reproduce directory deletion without `-r`. Separate outside-FeMe
+commit 89a9b93b2b37 replaces Windows Shell deletion with `shutil.rmtree`,
+normalizes extended-length paths before existence/type checks, preserves
+already-extended paths, retries read-only deletion operations without
+swallowing scan errors, and leaves directories intact without `-r`.
+The same 309-character reproducer now actually removes its directory
+(`build-rel\w2-closure-lit-rm-after.log`).
+
+All 24 TestRunner unit tests pass; targeted lit integration tests pass4
+with one unsupported Windows symlink fixture
+(`build-rel\w2-closure-lit-rm-tests-after.log` and
+`build-rel\w2-closure-lit-shell-tests-final.log`). The earlier missing-
+FileCheck launch is retained separately; rerunning with the existing
+build-tree FileCheck on PATH passes. The standalone suite warns that
+psutil is unavailable under its cleared Python environment; no dependency
+or timeout support is claimed beyond that configuration.
+The captured Shell crash site is removed, but neither the long-path
+reproducer nor a passing retry proves every historical worker loss had
+this cause. FeMe production/compiler/KMD behavior and W2 admission are
+unchanged.
+
+After the separate lit commit, the actual `check-feme` target passes
+4,474 cases (15 skipped, 10 unsupported) in 1964.01 seconds with two
+workers and a 900-second per-test timeout
+(`build-rel\w2-closure-check-feme-after-rm.log`). The launcher verifies
+FeMe CPU Vulkan Device. The original fatal-exception log remains intact;
+this is a distinct successful post-fix run, not a rewritten result.
+No complete public compiler sweep is claimed for this infrastructure/
+documentation change; the profile201 full sweep remains its original
+evidence, with the affected 64 sharing controls independently rechecked.
+
+#### W2 closure-contract recheck (2026-12-05)
+
+Rechecked the closure-critical foreign-sharing boundary at clean
+3ad68575ad21 instead of adding another passing profile matrix. All four
+FeMe-to-stock mip/array/1D-array/volume imports still corrupt payload
+bytes at the exact previously recorded coordinates. All four stock-to-FeMe
+resource imports still return 0x887a0005. Named-handle lookup succeeds;
+the resource-open operation removes the device. Both same-UMD routes pass
+all four shapes, and both cross-UMD `uint` controls pass: eight genuine
+acceptance failures and ten positive controls, not eighteen acceptance passes.
+The raw and exact-result logs are
+`build-rel\w2-closure-foreign-20261205.log` and
+`build-rel\w2-closure-foreign-20261205-audit.log`.
+
+An initial audit incorrectly expected removal on named-handle lookup,
+rather than resource import. The corrected assertion checks the actual
+`Import shared texture: 0x887a0005` result; no native behavior is changed.
+All 64 registered sharing controls pass in 9.07 seconds
+(`build-rel\w2-closure-sharing-positive.log`). These controls do not include
+the eight unresolved foreign failures.
+
+Reviewed Microsoft's newer
+[GUID texture-layout specification](https://microsoft.github.io/DirectX-Specs/d3d/D3D12GUIDTextureLayout.html).
+It introduces explicit GUID-created resources through ID3D12Device16 and
+DDI0118, not a decoder for legacy WARP `UNKNOWN` allocations. The row-major
+layout query requires a valid GUID and one mip; the initial public GUID
+requires 2D, one mip and one array slice. None of the four failing shapes
+fits that public layout. Legacy resources report a null layout GUID.
+The current 0072 implementation, private layout trailer, public admission,
+schema201, bridge22/artifact20 and FeMe production code are unchanged.
+
+No verified legacy layout or clean-refusal contract was found in these
+references. No native pitch was guessed, error-code experiment repeated,
+OOM fabricated or new exception assumed. W2 still requires verified
+foreign interoperability/refusal, remaining admitted-operation matrices
+and authorized isolated-host residency/priority evidence. The roadmap now
+separates these closure prerequisites from the passing profile inventory.
+
 #### Profile v201 full regression and inventory validation
 
 After implementation commit 25a1617a5d72, the actual `check-feme` target
