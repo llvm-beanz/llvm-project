@@ -15342,8 +15342,10 @@ public:
       Rewriter.replaceOpWithNewOp<mlir::LLVM::FMulOp>(Op, DstType, Half, Log);
       return mlir::success();
     } else {
-      // asinh(x) = log(x + sqrt(x^2 + 1))
+      // asinh(x) = copysign(log(abs(x) + sqrt(x^2 + 1)), x)
       // acosh(x) = log(x + sqrt(x^2 - 1))
+      if constexpr (Kind == InverseHyperbolicKind::Asinh)
+        X = mlir::LLVM::FAbsOp::create(Rewriter, Loc, DstType, X);
       mlir::Value XSq = mlir::LLVM::FMulOp::create(Rewriter, Loc, DstType, X, X);
       mlir::Value Radicand =
           Kind == InverseHyperbolicKind::Asinh
@@ -15355,7 +15357,12 @@ public:
           mlir::LLVM::SqrtOp::create(Rewriter, Loc, DstType, Radicand);
       mlir::Value Sum =
           mlir::LLVM::FAddOp::create(Rewriter, Loc, DstType, X, Sqrt);
-      Rewriter.replaceOpWithNewOp<mlir::LLVM::LogOp>(Op, DstType, Sum);
+      mlir::Value Result =
+          mlir::LLVM::LogOp::create(Rewriter, Loc, DstType, Sum);
+      if constexpr (Kind == InverseHyperbolicKind::Asinh)
+        Result = mlir::LLVM::CopySignOp::create(Rewriter, Loc, DstType, Result,
+                                                Adaptor.getOperand());
+      Rewriter.replaceOp(Op, Result);
       return mlir::success();
     }
   }
@@ -16846,6 +16853,15 @@ public:
         Rewriter, Loc, OperandType, Adaptor.getOperand());
     mlir::Value Fraction = mlir::LLVM::FSubOp::create(
         Rewriter, Loc, OperandType, Adaptor.getOperand(), Integer);
+    mlir::Value Infinite = mlir::LLVM::IsFPClass::create(
+        Rewriter, Loc, getBoolTypeLike(OperandType), Adaptor.getOperand(),
+        0x204);
+    mlir::Value Zero = mlir::LLVM::ConstantOp::create(
+        Rewriter, Loc, OperandType, Rewriter.getZeroAttr(OperandType));
+    Fraction = mlir::LLVM::SelectOp::create(Rewriter, Loc, OperandType,
+                                            Infinite, Zero, Fraction);
+    Fraction = mlir::LLVM::CopySignOp::create(Rewriter, Loc, OperandType,
+                                              Fraction, Adaptor.getOperand());
 
     mlir::Value TightResult =
         mlir::LLVM::PoisonOp::create(Rewriter, Loc, TightType);

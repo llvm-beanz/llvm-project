@@ -32,7 +32,11 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 
 // CHECK-LABEL: llvm.func @modf_st
 // CHECK: %[[INT:.*]] = llvm.intr.trunc(%arg0) : (f32) -> f32
-// CHECK: %[[FRAC:.*]] = llvm.fsub %arg0, %[[INT]] : f32
+// CHECK: %[[DIFF:.*]] = llvm.fsub %arg0, %[[INT]] : f32
+// CHECK: %[[INF:.*]] = "llvm.intr.is.fpclass"{{.*}}bit = 516
+// CHECK: %[[ZERO:.*]] = llvm.mlir.constant
+// CHECK: %[[FINITE:.*]] = llvm.select %[[INF]], %[[ZERO]], %[[DIFF]]
+// CHECK: %[[FRAC:.*]] = llvm.intr.copysign(%[[FINITE]], %arg0)
 // CHECK: %[[POISON:.*]] = llvm.mlir.poison : !llvm.struct<packed (f32, f32)>
 // CHECK: %[[S0:.*]] = llvm.insertvalue %[[FRAC]], %[[POISON]][0] : !llvm.struct<packed (f32, f32)>
 // CHECK: %[[S1:.*]] = llvm.insertvalue %[[INT]], %[[S0]][1] : !llvm.struct<packed (f32, f32)>
@@ -57,7 +61,11 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 // CHECK-LABEL: llvm.func @modf
 // CHECK: %[[PTR:.*]] = llvm.alloca {{.*}} x f32
 // CHECK: %[[INT:.*]] = llvm.intr.trunc(%arg0) : (f32) -> f32
-// CHECK: %[[FRAC:.*]] = llvm.fsub %arg0, %[[INT]] : f32
+// CHECK: %[[DIFF:.*]] = llvm.fsub %arg0, %[[INT]] : f32
+// CHECK: %[[INF:.*]] = "llvm.intr.is.fpclass"{{.*}}bit = 516
+// CHECK: %[[ZERO:.*]] = llvm.mlir.constant
+// CHECK: %[[FINITE:.*]] = llvm.select %[[INF]], %[[ZERO]], %[[DIFF]]
+// CHECK: %[[FRAC:.*]] = llvm.intr.copysign(%[[FINITE]], %arg0)
 // CHECK: llvm.store %[[INT]], %[[PTR]]
 // CHECK: llvm.return %[[FRAC]]
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
