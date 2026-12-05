@@ -730,6 +730,35 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v201 shared-heap image alias inheritance
+
+The four-phase UAV history fixture now supports two identical placed
+R32_UINT mipmapped arrays at the same offset in one shared non-RT/DS heap.
+Both resource descriptions, placement methods and null optimized clear
+values match; both resources are COMMON at every inheritance switch.
+Named/global alias barriers switch resources between the two dependent
+dispatches in each producer and consumer list. This uses the documented
+advanced model: the simple active/inactive model does not permit data
+inheritance. All direct/compute queue pairs, resource/global UAV barriers,
+explicit GPU-fenced handoff, late-copied UAVs, fresh tagged replay and held
+list/allocator/owned-code teardown retain the existing independent scalar,
+all-subresource, full-transfer/output-guard and unchanged-upload oracles.
+
+All 128 new original-DXIL/SM5.1-DXBC owned/reference controls and all 192
+prior image/buffer histories pass together in 41.62 seconds
+(`build-rel\w2-v201-uav-histories.log`). The compiler-route harness and
+shared prototype harness object compile with strict warnings, sccache,
+assertions and no PCH (`build-rel\w2-v201-image-alias-build.log` and
+`build-rel\w2-v201-prototype-object.log`). The unrelated older prototype
+shim is not rebuilt or claimed as passing. Profile201 remains an internal
+headless subset: this closes bounded same-UMD shared-heap inheritance,
+not foreign sharing, other dimensions/formats or complete W2 acceptance.
+
+Contract references:
+[memory aliasing and data inheritance](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
+and [CreatePlacedResource advanced model](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource).
+No foreign layout, new clean-refusal exception or production behavior is added.
+
 #### Foreign-sharing payload failure localization
 
 The shared-texture probe now reports the first mismatching readback byte,

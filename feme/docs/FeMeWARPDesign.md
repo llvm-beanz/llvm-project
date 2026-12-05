@@ -2885,6 +2885,22 @@ are unchanged.
 Full regressions pass 4,474 main and 7,251 public compiler cases, including
 all 7,230 required gates and every previously passing v199 control.
 
+Profile v201 adds 128 original-DXIL/SM5.1-DXBC owned/reference controls for
+identical placed R32_UINT arrays at the same offset in a shared non-RT/DS heap.
+Resource descriptions, creation methods and null optimized clear values
+match; all corresponding subresources are COMMON at each inheritance switch.
+This follows the documented advanced aliasing model, not the simple
+active/inactive model, which does not permit data inheritance. Each list
+switches aliases between dependent shader phases, exercising named or
+null global alias barriers within one ExecuteCommandLists batch. The existing
+direct/compute queue-pair, UAV barrier, late-copy, fresh replay, held-lifetime,
+scalar recurrence and full-guard oracles are preserved. All 320 new and
+existing UAV histories pass together. This does not establish foreign
+shared-resource interoperability or complete image/state acceptance.
+Production runtime/compiler, bridge22/artifact20 and KMD behavior are unchanged.
+See [data inheritance](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
+and [CreatePlacedResource's advanced model](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource).
+
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there
 and before actual buffer/image/counter accesses inside a group. A failed poll

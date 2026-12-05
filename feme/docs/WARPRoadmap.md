@@ -393,10 +393,10 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v200 inventory
+The generated v201 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v200 main regression passes 4,474 `check-feme` tests, and the complete
+The last complete v200 main regression passes 4,474 `check-feme` tests, and the complete
 public run passes 7,251/7,251 cases. All 7,230 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
@@ -1061,6 +1061,26 @@ and existing buffer UAV/alias controls pass together. Image aliasing,
 other image dimensions/formats and complete W2(d) acceptance remain open.
 Full regressions pass 4,474 main and 7,251 public compiler cases, including
 all 7,230 required inventory gates; no v199 controls are lost.
+
+Profile v201 adds 128 owned/reference original-DXIL and SM5.1-DXBC
+shared-heap texture-alias histories. Two identical R32_UINT mipmapped
+arrays occupy the same heap offset with identical placement methods and
+null optimized clear values. The documented advanced aliasing model permits
+data inheritance for these identical shared-heap textures; both resources
+are COMMON at each switch. Each producer and consumer list switches aliases
+between its two dependent shader phases through named/global alias barriers.
+All direct/compute queue pairs, resource/global UAV barriers, explicit
+GPU-fenced handoff, late descriptor copies, fresh tagged replay and held
+list/allocator/owned-code teardown execute. The existing independent scalar
+oracle checks inherited texels, every other subresource, complete transfer/
+output guards and unchanged uploads. All 320 new and existing UAV histories
+pass together in 41.62 seconds. Compiler-route and shared prototype harness
+object builds pass with strict warnings. This closes bounded same-UMD
+shared-heap image inheritance, not foreign shared-resource interoperability,
+other image dimensions/formats, general publication or complete W2(d).
+The [data-inheritance contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
+and [advanced aliasing model](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource)
+define this workload; public transfer coordinates do not expose foreign layouts.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each
