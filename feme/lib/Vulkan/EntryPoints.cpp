@@ -1634,8 +1634,8 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceVulkanMemoryModelFeatures *>(Base);
-      Features->vulkanMemoryModel = VK_FALSE;
-      Features->vulkanMemoryModelDeviceScope = VK_FALSE;
+      Features->vulkanMemoryModel = VK_TRUE;
+      Features->vulkanMemoryModelDeviceScope = VK_TRUE;
       Features->vulkanMemoryModelAvailabilityVisibilityChains = VK_FALSE;
       break;
     }
@@ -1837,8 +1837,8 @@ void fillFeatures2Chain(void *pNext) {
       Features->bufferDeviceAddress = VK_FALSE;
       Features->bufferDeviceAddressCaptureReplay = VK_FALSE;
       Features->bufferDeviceAddressMultiDevice = VK_FALSE;
-      Features->vulkanMemoryModel = VK_FALSE;
-      Features->vulkanMemoryModelDeviceScope = VK_FALSE;
+      Features->vulkanMemoryModel = VK_TRUE;
+      Features->vulkanMemoryModelDeviceScope = VK_TRUE;
       Features->vulkanMemoryModelAvailabilityVisibilityChains = VK_FALSE;
       // Roadmap H3: `VK_EXT_shader_viewport_index_layer`'s core-1.2-promoted
       // feature pair -- gates whether a non-geometry shader stage (e.g. the

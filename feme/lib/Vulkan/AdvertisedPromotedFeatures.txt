@@ -138,6 +138,10 @@ subgroupBroadcastDynamicId
 hostQueryReset
 # timelineSemaphore: V3's Sync.{h,cpp} timeline semaphores.
 timelineSemaphore
+# Coherent CPU memory, sequentially consistent resource atomics and scoped
+# barrier/image fences; availability/visibility chains remain unsupported.
+vulkanMemoryModel
+vulkanMemoryModelDeviceScope
 # shaderOutputViewportIndex/shaderOutputLayer: roadmap H3 (in lockstep
 # with H2's own gl_Layer) -- both gl_ViewportIndex and gl_Layer are real
 # vertex-stage outputs (Executor.cpp's VSViewportOut/VSLayerOut), and

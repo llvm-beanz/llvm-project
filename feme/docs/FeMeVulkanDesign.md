@@ -577,6 +577,14 @@ In particular:
   structs ending in vec3.
   Wider integer shift amounts are truncated to the operand width before
   the existing poison-avoiding clamp.
+- `vulkanMemoryModel` and `vulkanMemoryModelDeviceScope` use the CPU's
+  coherent address space, existing workgroup scheduling and scoped fences.
+  Scalar 32-bit atomic resource loads/stores retain atomicity through the
+  sequentially consistent runtime RMW helpers rather than ordinary access
+  helpers. Storage-image visibility fences precede reads and availability
+  fences follow writes; scope arguments remain separate from sample indexes.
+  Nested byte-array members remain data, not synthetic layout padding.
+  Availability/visibility chains remain unadvertised.
 - `maxPushConstantsSize` meets the core-required minimum. The driver is not
   considered core-complete until SPIR-V push constants and the CPU root
   constant path implement that advertised range; `feme::cpu`'s root constant

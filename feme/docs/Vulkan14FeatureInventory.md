@@ -550,10 +550,10 @@ advertisement, so this table is unaffected.
 |---|---:|---:|---:|
 | 1.0 | 40 of 55 | n/a | n/a |
 | 1.1 | 8 of 12 | n/a | 9 of 23 |
-| 1.2 | 28 of 47 | n/a | 16 of 24 |
+| 1.2 | 30 of 47 | n/a | 16 of 24 |
 | 1.3 | 13 of 15 | 45 | 19 of 23 |
 | 1.4 | 20 of 21 | 25 | 15 of 16 |
-| **Total** | **109 of 150** | **70** | **59 of 86** |
+| **Total** | **111 of 150** | **70** | **59 of 86** |
 
 The refreshed input manifests restore already-implemented variable pointers,
 indirect draw counts, sampler min/max reduction and scalar block layout.
@@ -567,6 +567,11 @@ descriptor-array indexing fields and robust image access with the live
 feature queries. No additional feature is enabled by that reconciliation.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for behavioral evidence and
 the remaining mandatory-feature failures.
+
+The subsequent memory-model follow-up exposes `vulkanMemoryModel` and
+`vulkanMemoryModelDeviceScope` after repairing atomic resource accesses
+and scoped image availability/visibility conversion. Availability/visibility
+chains remain unadvertised; no extension names changed.
 
 Regenerate after changing feature or promoted-extension support:
 
@@ -727,8 +732,8 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_2 | `bufferDeviceAddress` | no |  |
 | feature | VK_VERSION_1_2 | `bufferDeviceAddressCaptureReplay` | no |  |
 | feature | VK_VERSION_1_2 | `bufferDeviceAddressMultiDevice` | no |  |
-| feature | VK_VERSION_1_2 | `vulkanMemoryModel` | no |  |
-| feature | VK_VERSION_1_2 | `vulkanMemoryModelDeviceScope` | no |  |
+| feature | VK_VERSION_1_2 | `vulkanMemoryModel` | yes |  |
+| feature | VK_VERSION_1_2 | `vulkanMemoryModelDeviceScope` | yes |  |
 | feature | VK_VERSION_1_2 | `vulkanMemoryModelAvailabilityVisibilityChains` | no |  |
 | feature | VK_VERSION_1_2 | `shaderOutputViewportIndex` | yes |  |
 | feature | VK_VERSION_1_2 | `shaderOutputLayer` | yes |  |

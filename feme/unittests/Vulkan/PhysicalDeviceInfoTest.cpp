@@ -2251,8 +2251,8 @@ TEST_F(PhysicalDeviceProperties2Test,
   EXPECT_EQ(BufferDeviceAddress.bufferDeviceAddress, VK_FALSE);
   EXPECT_EQ(BufferDeviceAddress.bufferDeviceAddressCaptureReplay, VK_FALSE);
   EXPECT_EQ(BufferDeviceAddress.bufferDeviceAddressMultiDevice, VK_FALSE);
-  EXPECT_EQ(MemoryModel.vulkanMemoryModel, VK_FALSE);
-  EXPECT_EQ(MemoryModel.vulkanMemoryModelDeviceScope, VK_FALSE);
+  EXPECT_EQ(MemoryModel.vulkanMemoryModel, VK_TRUE);
+  EXPECT_EQ(MemoryModel.vulkanMemoryModelDeviceScope, VK_TRUE);
   EXPECT_EQ(MemoryModel.vulkanMemoryModelAvailabilityVisibilityChains,
             VK_FALSE);
 
