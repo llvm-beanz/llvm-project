@@ -128,6 +128,46 @@ TEST(SPIRVResourceLoweringTest, LowersScalarBindingToResourceLoad) {
   EXPECT_FALSE(M->getFunction("llvm.spv.resource.handlefrombinding"));
 }
 
+TEST(SPIRVResourceLoweringTest, PreservesAtomicLoadsAndStores) {
+  struct Case {
+    StringRef HandleType;
+    StringRef CoordinateType;
+    StringRef AtomicPrefix;
+  };
+  for (const Case &C :
+       {Case{R"(target("spirv.VulkanBuffer", [0 x i32], 12, 1))", "i32",
+             "feme.cpu.resource.atomic."},
+        Case{R"(target("spirv.Image", i32, 5, 0, 0, 0, 2, 33))", "i32",
+             "feme.cpu.resource.atomic."},
+        Case{R"(target("spirv.Image", i32, 1, 0, 0, 0, 2, 33))", "<2 x i32>",
+             "feme.cpu.image.atomic."}}) {
+    SCOPED_TRACE(C.HandleType);
+    LLVMContext Ctx;
+    auto M = parseIR(Ctx, formatv(R"(
+      define i32 @main({1} %coord) {{
+        %h = call {0} @llvm.spv.resource.handlefrombinding(
+            i32 0, i32 1, i32 1, i32 0, ptr null)
+        %p = call ptr @llvm.spv.resource.getpointer({0} %h, {1} %coord)
+        %v = load atomic i32, ptr %p acquire, align 4
+        store atomic i32 %v, ptr %p release, align 4
+        ret i32 %v
+      }
+      declare {0} @llvm.spv.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+      declare ptr @llvm.spv.resource.getpointer({0}, {1})
+    )",
+                                  C.HandleType, C.CoordinateType)
+                              .str());
+    ASSERT_TRUE(M);
+    runPass(*M);
+    ASSERT_FALSE(verifyModule(*M, &errs()));
+    Function *F = M->getFunction("main");
+    ASSERT_TRUE(F);
+    EXPECT_TRUE(hasResourceTypedCall(*F, (C.AtomicPrefix + "or.").str()));
+    EXPECT_TRUE(hasResourceTypedCall(*F, (C.AtomicPrefix + "exchange.").str()));
+    EXPECT_FALSE(M->getFunction("llvm.spv.resource.handlefrombinding"));
+  }
+}
+
 // Regression test for roadmap H3a: addResourceEnvParams() replaces a
 // function that has any bound resource handle with a brand-new Function via
 // Function::Create()+copyAttributesFrom(), but GlobalObject::

@@ -2531,6 +2531,8 @@ bool hasOnlySupportedStorageImageUses(const CallInst &Handle, bool IsInteger,
       return false;
     for (const User *PU : CI->users()) {
       if (const auto *LI = dyn_cast<LoadInst>(PU)) {
+        if (LI->isAtomic() && (!IsInteger || !LI->getType()->isIntegerTy(32)))
+          return false;
         // Roadmap L76(a): a Load's own result may be any width
         // `storageImageTexelWidth` accepts (1-4), not only the full
         // 4-wide vector -- `lowerImageAccesses` below narrows the fetch's
@@ -2540,6 +2542,9 @@ bool hasOnlySupportedStorageImageUses(const CallInst &Handle, bool IsInteger,
         continue;
       }
       if (const auto *SI = dyn_cast<StoreInst>(PU)) {
+        if (SI->isAtomic() &&
+            (!IsInteger || !SI->getValueOperand()->getType()->isIntegerTy(32)))
+          return false;
         if (SI->getPointerOperand() != CI)
           return false;
         // Roadmap L76(a): same width widening as the Load case above,
@@ -2765,6 +2770,11 @@ bool hasOnlySupportedPointerUses(const Value &Ptr, bool Writable, bool IsTexel,
     return true;
   for (const User *U : Ptr.users()) {
     if (const auto *LI = dyn_cast<LoadInst>(U)) {
+      if (LI->isAtomic() && (!Writable || !LI->getType()->isIntegerTy(32))) {
+        logNormalizationRejection("atomic load requires writable scalar i32",
+                                  LI);
+        return false;
+      }
       if (IsTexel ? !isSupportedTexelElementType(LI->getType())
                   : !isSupportedRawElementType(LI->getType())) {
         logNormalizationRejection("load of unsupported element type", LI);
@@ -2774,6 +2784,11 @@ bool hasOnlySupportedPointerUses(const Value &Ptr, bool Writable, bool IsTexel,
     }
     if (Writable)
       if (const auto *SI = dyn_cast<StoreInst>(U)) {
+        if (SI->isAtomic() &&
+            !SI->getValueOperand()->getType()->isIntegerTy(32)) {
+          logNormalizationRejection("atomic store requires scalar i32", SI);
+          return false;
+        }
         if (SI->getPointerOperand() != &Ptr) {
           // (Roadmap K6r) `Ptr` is \p SI's own *value* operand, not its
           // pointer operand -- normally unsupported (a handle-derived
@@ -4006,6 +4021,31 @@ struct PointerCompareState {
 };
 using PointerCompareMap = DenseMap<Instruction *, PointerCompareState>;
 
+// Reuse the sequentially consistent runtime RMW helpers rather than letting
+// atomic loads/stores fall through to the ordinary resource access helpers.
+void normalizeAtomicPointerUses(Value *Ptr) {
+  for (User *U : llvm::make_early_inc_range(Ptr->users())) {
+    if (auto *LI = dyn_cast<LoadInst>(U); LI && LI->isAtomic()) {
+      assert(LI->getType()->isIntegerTy(32));
+      IRBuilder<> Builder(LI);
+      auto *RMW = Builder.CreateAtomicRMW(
+          AtomicRMWInst::Or, Ptr, ConstantInt::get(LI->getType(), 0),
+          LI->getAlign(), AtomicOrdering::SequentiallyConsistent);
+      RMW->takeName(LI);
+      LI->replaceAllUsesWith(RMW);
+      LI->eraseFromParent();
+    } else if (auto *SI = dyn_cast<StoreInst>(U); SI && SI->isAtomic()) {
+      assert(SI->getPointerOperand() == Ptr &&
+             SI->getValueOperand()->getType()->isIntegerTy(32));
+      IRBuilder<> Builder(SI);
+      Builder.CreateAtomicRMW(AtomicRMWInst::Xchg, Ptr, SI->getValueOperand(),
+                              SI->getAlign(),
+                              AtomicOrdering::SequentiallyConsistent);
+      SI->eraseFromParent();
+    }
+  }
+}
+
 void lowerRawPointerUses(Value *Ptr, const ResourceCallEnv &Env,
                          Value *DescriptorIndex, Value *Offset,
                          const DataLayout &DL, PointerMergeMap &Merges,
@@ -4602,6 +4642,7 @@ void lowerRawPointerUses(Value *Ptr, const ResourceCallEnv &Env,
                          const DataLayout &DL, PointerMergeMap &Merges,
                          PointerCompareMap &Compares) {
   Value *Mask = ConstantInt::getTrue(Ptr->getContext());
+  normalizeAtomicPointerUses(Ptr);
   for (User *U : llvm::make_early_inc_range(Ptr->users())) {
     if (auto *LI = dyn_cast<LoadInst>(U)) {
       IRBuilder<> Builder(LI);
@@ -4910,6 +4951,7 @@ void lowerHandleAccesses(Value *Handle, const BoundHandle &BH,
     }
 
     if (IsTexel) {
+      normalizeAtomicPointerUses(GetPtr);
       for (User *PU : llvm::make_early_inc_range(GetPtr->users())) {
         if (auto *LI = dyn_cast<LoadInst>(PU)) {
           IRBuilder<> Builder(LI);
@@ -6897,6 +6939,7 @@ void lowerImageAccesses(
       Value *C3 = Shape == ImageShape::Array2DMS
                       ? Builder.CreateExtractElement(Coord, uint64_t{3})
                       : nullptr;
+      normalizeAtomicPointerUses(CI);
       for (User *PU : llvm::make_early_inc_range(CI->users())) {
         // `HandleKind::StorageImage2D` (roadmap H19a/H19b/H19c) accepts a
         // `StoreInst` user here too -- `hasOnlySupportedStorageImageUses`
