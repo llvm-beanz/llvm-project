@@ -396,8 +396,8 @@ per route, including UAV arrays and ordinary/comparison sampler tables.
 The generated v201 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The last complete v200 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 7,251/7,251 cases. All 7,230 unique required inventory gates
+The v201 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 7,379/7,379 cases. All 7,358 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
 host. The initial v195 main run ended with an unexplained lit worker crash;
@@ -1081,6 +1081,9 @@ other image dimensions/formats, general publication or complete W2(d).
 The [data-inheritance contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
 and [advanced aliasing model](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource)
 define this workload; public transfer coordinates do not expose foreign layouts.
+Full regressions pass 4,474 main and 7,379 public compiler cases, including
+all 7,358 required gates among 7,413 registrations. Exactly 128 controls
+are added and no v200 controls are lost. W2 remains in progress.
 
 The 2026-12-03 foreign-sharing recheck at commit 1b5d9b10fb6b confirms
 an interoperability failure, not merely missing test registration. For each

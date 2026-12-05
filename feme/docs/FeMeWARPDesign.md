@@ -2900,6 +2900,8 @@ shared-resource interoperability or complete image/state acceptance.
 Production runtime/compiler, bridge22/artifact20 and KMD behavior are unchanged.
 See [data inheritance](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
 and [CreatePlacedResource's advanced model](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-createplacedresource).
+Full regressions pass 4,474 main and 7,379 public compiler cases, including
+all 7,358 required gates and every previously passing v200 control.
 
 Bridge13 appends optional borrowed execution-status polling before and after
 each workgroup. Native dispatch polls the retained device removal status there

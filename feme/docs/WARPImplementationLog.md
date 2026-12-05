@@ -730,6 +730,36 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v201 full regression and inventory validation
+
+After implementation commit 25a1617a5d72, the actual `check-feme` target
+passes 4,474 cases (15 skipped, 10 unsupported) in 1561.74 seconds.
+The subsequent complete public compiler run passes 7,379 cases in
+1510.04 seconds. Both run sequentially with two workers and a 900-second
+per-test timeout, after verifying FeMe CPU Vulkan Device. Original logs:
+`build-rel\w2-v201-check-feme.log`, `build-rel\w2-v201-public-build.log`
+and `build-rel\w2-v201-public-compiler.log`.
+
+The exact inventory audit finds all 7,358 unique required gates registered
+among 7,413 tests and passing in the full public run. Exactly 128 new
+shared-heap texture-alias controls are added; no v200 public controls are
+lost. All eight accepted static-sampler mismatch diagnostics pass;
+shared-layout diagnostics remain empty. Main/package compiler DLL hashes
+match (`build-rel\w2-v201-inventory.log`). Neither full run has a named
+failure; historical worker loss, timeouts and foreign-sharing failures
+remain separately preserved.
+
+Six invalid new CLI arity/queue/barrier/mode controls report E_INVALIDARG
+and exit2 before file/device access. Excess argc9 retains the existing
+generic usage/exit1 behavior. The initial audit wrongly expected exit2
+for that excess-arity case; its failed assertion remains in
+`build-rel\w2-v201-registration-first.log`, and the corrected audit is
+`build-rel\w2-v201-registration.log`. No unrelated parser change is made.
+Schema201 remains W2 in progress with a null complete product feature level.
+Foreign layout interoperability or verified clean public refusal, remaining
+admitted-operation matrices and authorized isolated-host residency/priority
+evidence remain necessary; no new exception is authorized.
+
 #### Profile v201 shared-heap image alias inheritance
 
 The four-phase UAV history fixture now supports two identical placed
