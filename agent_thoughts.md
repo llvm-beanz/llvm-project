@@ -144105,3 +144105,83 @@ inventory semantics. Preserve final evidence in
 build-rel\w2-v201-final-native.log,
 build-rel\w2-v201-final-uav-histories.log and
 build-rel\w2-v201-final-provenance.log.
+
+# W2 closure-contract review and captured lit worker fix
+
+Reviewed the actual W2 exit conditions rather than adding another passing
+profile matrix. At clean3ad68575ad21 the exact18-process foreign-sharing
+recheck still has four outbound mip/array/1D-array/volume payload corruptions
+and four inbound resource-import removals0x887a0005. Ten same-UMD and
+single-subresource controls pass. Outbound first-byte coordinates and values
+match the earlier audit. Named-handle lookup succeeds even in inbound
+failures; resource import fails. The initial audit asserted against the
+wrong stage, then the corrected run persisted every raw process result
+before checking it. No native behavior or rejection expectation changed.
+Evidence: build-rel\w2-closure-foreign-20261205.log,
+build-rel\w2-closure-foreign-20261205-audit.log and
+build-rel\w2-closure-foreign-audit-output.log. All64 registered sharing
+controls pass in9.07s (build-rel\w2-closure-sharing-positive.log); these
+registered positives do not include the eight acceptance failures.
+
+Microsoft's newer GUID texture-layout specification provides explicit
+layout creation/query through ID3D12Device16 and DDI0118, not a decoder
+for legacy WARP UNKNOWN resources on the current0072 path. Non-GUID
+resources report a null GUID; the row-major layout query requires a
+valid GUID and one mip. The initial public GUID only admits2D with one
+mip and one array slice, excluding all four failing shapes. This is a
+potential future explicit-layout negotiation path, not a legacy W2
+workaround. GetCopyableFootprints remains an adapter-agnostic transfer
+layout. No foreign pitch was guessed, SDK/DDI upgrade made, error-code
+experiment repeated, OOM manufactured or new exception assumed.
+
+The fresh actual check-feme run reproduced worker loss after6825.66s,
+with1523 passes/1392 skipped results before stopping. Faulthandler now
+captures Windows fatal access violation inside InprocBuiltins.py line302
+at SHFileOperationW, unlike the previous unexplained worker losses.
+Preserved build-rel\w2-closure-check-feme.log. The last completed test
+does not establish which test was active; the stack establishes the
+native Shell deletion call, not shader execution.
+
+An isolated309-character directory deletion returns0 while leaving its
+directory. Regression tests also expose deletion without-r. Separate
+outside-FeMe commit89a9b93b2b37 replaces Shell deletion with extended-path
+shutil.rmtree, normalizes before classification, preserves already-extended
+paths, retries read-only deletion operations, reports scan errors and
+requires-r for directories. The original long-path reproducer now really
+deletes its directory. All24 TestRunner unit cases and four targeted lit
+integration cases pass; one Windows symlink fixture remains unsupported.
+Preserved before/after logs in build-rel\w2-closure-lit-rm-before.log,
+build-rel\w2-closure-lit-rm-after.log,
+build-rel\w2-closure-lit-rm-tests-before.log,
+build-rel\w2-closure-lit-rm-tests-after.log and
+build-rel\w2-closure-lit-shell-tests-final.log. The initial missing-FileCheck
+launch remains in build-rel\w2-closure-lit-shell-tests-missing-filecheck.log;
+the existing build-tree tool on PATH resolves it. The standalone suite's
+psutil warning/unsupported timeout capability is not represented as passing.
+Cleaned the exact test-created temporary directories, source-tree output/
+timing files and inspected literal-SystemDrive Shell cache directories.
+
+The post-fix actual check-feme target passes4474 cases (15 skipped,
+10 unsupported) in1964.01s with two workers/900s timeout and verified
+FeMe CPU Vulkan identity. Log: build-rel\w2-closure-check-feme-after-rm.log.
+The captured crashing call is gone, but do not infer that every historical
+worker loss had this cause. FeMe evidence/instructions commit2c93df5bee71
+records both failed and passing runs separately.
+
+Schema201,7358 required gates/7413 registrations, bridge22/artifact20
+and FeMe production/compiler/KMD admission are unchanged. The complete
+public7379 sweep remains its original profile201 evidence; no new full
+public sweep is claimed for this infrastructure/documentation review.
+W2 still needs verified legacy foreign interoperability or clean public
+refusal, the remaining admitted-operation matrices, and authorized isolated-
+host residency/priority evidence or an explicitly approved tested admission
+constraint. The static-sampler option2 exception is the only authorized
+one. These are the concrete next prerequisites, not more passing-gate counts.
+
+After committing these separate notes, refresh main/native before the
+standalone compiler package. Verify the native fixture, all64 affected
+sharing controls, exact clean HEAD in the owned smoke and matching DLL
+hashes/inventory semantics. Persist final checks in
+build-rel\w2-closure-final-native.log,
+build-rel\w2-closure-final-sharing.log and
+build-rel\w2-closure-final-provenance.log.
