@@ -1,5 +1,80 @@
 # Vulkan CTS status
 
+## Verified narrow integer and buffer features
+
+The narrow-integer follow-up exposes `shaderInt16`, `shaderInt8`,
+`storageBuffer16BitAccess`, `uniformAndStorageBuffer16BitAccess`,
+`storageBuffer8BitAccess` and `uniformAndStorageBuffer8BitAccess` consistently
+in dedicated and aggregate queries. Narrow push-constant features remain
+false, and no extension names were enabled.
+
+Newly reachable CTS cases exposed three lowering defects. Byte-vector
+resource loads/stores requested absent runtime symbols; they now use the
+existing exact-byte scalar helpers. SPIR-V shifts with wider integer counts
+failed legalization; upstream MLIR lowering now truncates counts before the
+existing poison-avoiding clamp. Scalar buffer layouts rejected legal
+unaligned gaps or rounded runtime vec3 structs to oversized strides. Packed
+layouts now permit the legal gaps and tighten oversized runtime elements
+without discarding declared member offsets. Matrix columns retain their
+explicit stride through padded tight-vector markers, including when a
+sibling runtime member needs scalar packing.
+
+Final verification completes **29,234 distinct CTS cases**, with
+**11,418 Pass, 17,814 NotSupported, two existing Fail results and zero Unrun**.
+Exactly **9,251 originally NotSupported cases now pass**; all **2,150
+original passing controls** and all 17 previously repaired original
+failures remain passing. No final flaky section or regression is present.
+All 301 nonempty QPAs across the final expanded and isolated runs identify
+vendor `0x10000`, `FeMe CPU Vulkan Device`.
+
+Coverage includes the complete 13,854-case arithmetic family (**4,662 Pass,
+9,192 independently NotSupported**), narrow compute/storage/layout cases,
+dependent subgroup and feature-query gates, the earlier repair controls,
+and 1,092 additional original passing random-buffer/transform-feedback
+layout controls. This is a targeted follow-up, not a full CTS rerun.
+The six newly exposed layout failures all pass in final isolated runs:
+
+| Case suffix | Family |
+| --- | --- |
+| `16bit.scalar.23`, `16bit.scalar.3`, `16bit.scalar.84` | `dEQP-VK.ssbo.layout.random` |
+| `8bit.all_per_block_buffers.5`, `8bit.scalar.35` | `dEQP-VK.ssbo.layout.random` |
+| `16bit.scalar.38` | `dEQP-VK.ubo.random` |
+
+Focused verification passes all 253 CPU resource-lowering tests, 67 FeMe
+conversion unit tests, 75 native inventory/property/device-creation tests
+and 26 upstream SPIR-V-to-LLVM conversion tests. The final retry-free
+`check-feme` passes **4,546 tests with 29 Unsupported**, including the
+complete 147-test FeMe SPIR-V-to-LLVM conversion directory, with no
+failures or flaky passes, in 466.31 seconds.
+
+The live Vulkan 1.4 feature chain and generated feature table agree with all
+**109 true fields out of 150**. Installed `vulkaninfo` omits promoted
+structs in text mode and crashed in JSON mode, so an explicit loader query
+supplies the complete audit. The combined manifest checker still reports
+pre-existing historical-footer and CTS-registry drift; its EOF table
+assumption does not justify deleting historical prose or unrelated
+extension rows. That combined check is not claimed passing.
+
+The mandatory-feature diagnostic **still fails**, with **five** distinct
+missing capabilities rather than nine: `vulkanMemoryModel`,
+`vulkanMemoryModelDeviceScope`, `bufferDeviceAddress`,
+`samplerYcbcrConversion` and `shaderFloatControls2`.
+`dEQP-VK.api.driver_properties.conformance_version` also remains failing;
+truthful conformance reporting and intentional-infinite-shader recovery
+are unchanged. Original problem-case accounting remains **21/24 with
+passing evidence**, including four explicitly budget-dependent finite
+passes, not 21 compiler fixes.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261204-1700/`.
+`width-final/report.txt`, `verified-width-comparison.json` and
+`width-layout-fixed-final/` retain exact statuses, original transitions,
+identity checks and isolated repairs. `live-feature-manifest-audit.json`
+and `feature-inventory-verification.json` retain the complete query/table
+audits. `check-feme-final.log/json` are the final committed-code suite;
+`check-feme-layout-interim.log/json` retain the earlier intermediate run
+separately.
+
 ## Verified core descriptor-array dynamic indexing
 
 The four core dynamic-indexing feature fields were false despite the
@@ -49,8 +124,8 @@ afterwards all 70 physical-device inventory and feature/property tests pass.
 Full retry-free `check-feme` passes **4,544 tests with 29 Unsupported**
 in 303.14 seconds, with no failures or flaky passes.
 
-The mandatory-feature aggregate **still fails**, now with **nine** distinct
-missing capabilities rather than 13: `vulkanMemoryModel`,
+At this follow-up the mandatory-feature aggregate **still failed**, with
+**nine** distinct missing capabilities rather than 13: `vulkanMemoryModel`,
 `vulkanMemoryModelDeviceScope`, `bufferDeviceAddress`, `shaderInt16`,
 `samplerYcbcrConversion`, `storageBuffer16BitAccess`, `shaderInt8`,
 `storageBuffer8BitAccess` and `shaderFloatControls2`.

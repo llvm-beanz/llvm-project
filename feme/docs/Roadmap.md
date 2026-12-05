@@ -21,6 +21,14 @@ all 5,136 original passing controls remain passing, and the earlier 17 repairs
 remain passing. These fields now match the implemented runtime descriptor
 index lowering; non-uniform, mutable-descriptor and descriptor-indexing
 extension capabilities were not enabled.
+The latest narrow-integer/buffer follow-up repairs byte-vector resource
+access, wider shift counts and scalar buffer/runtime matrix strides, and
+verifies six newly advertised integer/buffer fields against 29,234 completed
+cases: 11,418 Pass/17,814 independently NotSupported/two existing Fail.
+Exactly 9,251 formerly skipped cases now pass; all 2,150 original passing
+controls and the earlier 17 repairs remain passing. The complete arithmetic
+family has 4,662 Pass/9,192 independently NotSupported. Final retry-free
+FeMe passes 4,546 tests with 29 Unsupported, with no failures or flaky passes.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 
 | Item | Verified work | Priority |
@@ -30,9 +38,11 @@ See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 | ~~CTS-FiniteWorkload-Triage~~ | ~~Verify the four larger finite postmortem compute cases without changing shader results or default timeout policy. All pass with explicit 5/20/60-minute wait budgets; measured runtime reaches 2820 seconds for 1024 workgroups of 32768-squared barrier iterations.~~ | P1 |
 | ~~CTS-Features-ImageRobustness~~ | ~~Expose implemented image robustness consistently in dedicated/core feature queries. All 11,880 main-family cases complete (6,480 Pass/5,400 independently NotSupported); dependent controls add 96 newly passing cases and retain all 46 old passes. Native image tests and both query regressions verify the existing bounds guarantees.~~ | P1 |
 | ~~CTS-Features-CoreArrayDynamicIndexing~~ | ~~Expose verified uniform-buffer, sampled-image, storage-buffer and storage-image descriptor-array dynamic indexing. Complete opaque indexing, low-limit randomized layouts, sampled-image format/view/count coverage and earlier repair controls complete with 12,643 Pass/10,566 independently NotSupported/two existing Fail results.~~ | P1 |
+| ~~CTS-Lowering-NarrowIntegerBuffers~~ | ~~Use exact-byte scalar resource helpers for byte vectors, legalize wider shift counts, accept legal packed scalar gaps and preserve runtime struct and matrix-column strides. All six newly exposed buffer-layout failures pass; unit/lit regressions retain independent nested member remapping.~~ | P1 |
+| ~~CTS-Features-NarrowIntegerBuffers~~ | ~~Expose shaderInt16/shaderInt8 and 16-/8-bit storage/uniform-buffer access consistently in dedicated/core queries after 29,234-case verification. Narrow push constants and extension names remain unadvertised; all 109 true core/promoted fields match the live Vulkan 1.4 chain and generated inventory.~~ | P1 |
 
 The two capability/conformance diagnostics still fail freshly. Implement and
-prove the nine remaining missing advertised capabilities under `CTS-Features`
+prove the five remaining missing mandatory capabilities under `CTS-Features`
 before changing feature bits; retain truthful conformance reporting until
 certification. Only the intentional infinite experimental case remains
 unresolved under `CTS-DeviceLoss`. Its fresh bounded probe still cannot
@@ -72,7 +82,7 @@ work remains; the general control-flow/barrier milestones are not complete.
 | CTS-Barriers | Generalize multiphase tessellation scheduling to resource-sharing, cyclic and broader barrier control flow; specialized branch-arm spilling and dynamic continuation storage remain open. Original tessellation, multi-wave compute barrier and line-continuity helper failures now pass. | P1 |
 | CTS-DeviceLoss | Implement and prove cooperative execution cancellation, retained device-loss propagation and safe queue destruction for intentional infinite shaders. The fresh bounded infinite-shader probe still cannot exit. All finite nested-barrier sizes through 32768x32768 pass with device-owned parallel scheduling and explicit larger wait/process budgets; default fences, barriers and timeout policies are unchanged. Neither finite throughput nor timing out a host wait implements watchdog recovery. | P1 |
 | ~~CTS-Features-Uint32Indices~~ | ~~Verify full-range uint32 indexed execution and expose the existing direct/indirect capability with the matching UINT32_MAX limit. High-bit/max-index native rendering/readback passes, and CTS removes exactly this missing-feature diagnostic.~~ | P1 |
-| CTS-Features | Nine unique mandatory features remain reported unsupported after verified uint32-index, image-robustness and core descriptor-array dynamic-indexing exposure; implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
+| CTS-Features | Five unique mandatory features remain reported unsupported after verified uint32-index, image-robustness, core descriptor-array dynamic-indexing and narrow integer/buffer exposure: vulkanMemoryModel, vulkanMemoryModelDeviceScope, bufferDeviceAddress, samplerYcbcrConversion and shaderFloatControls2. Implement and prove them before advertising completeness. The original mandatory-feature aggregate still fails, and the truthful nonconformance version remains until certification. | P1 |
 
 ## What this document is
 
