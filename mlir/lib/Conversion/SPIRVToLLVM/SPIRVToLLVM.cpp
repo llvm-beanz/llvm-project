@@ -1114,6 +1114,23 @@ public:
 using UMulExtendedPattern = MulExtendedPattern<spirv::UMulExtendedOp, false>;
 using SMulExtendedPattern = MulExtendedPattern<spirv::SMulExtendedOp, true>;
 
+/// Infinite inputs have a zero fraction; cancellation retains the input sign.
+Value buildModfFraction(ConversionPatternRewriter &rewriter, Location loc,
+                        Value x, Value integer) {
+  Type type = x.getType();
+  Type predicateType = rewriter.getI1Type();
+  if (auto vectorType = dyn_cast<VectorType>(type))
+    predicateType = VectorType::get(vectorType.getShape(), predicateType);
+  Value difference = LLVM::FSubOp::create(rewriter, loc, type, x, integer);
+  Value infinite =
+      LLVM::IsFPClass::create(rewriter, loc, predicateType, x, 0x204);
+  Value zero =
+      LLVM::ConstantOp::create(rewriter, loc, type, rewriter.getZeroAttr(type));
+  Value fraction =
+      LLVM::SelectOp::create(rewriter, loc, type, infinite, zero, difference);
+  return LLVM::CopySignOp::create(rewriter, loc, type, fraction, x);
+}
+
 /// Converts the GLSL.std.450 `ModfStruct` instruction (`spirv.GL.ModfStruct`),
 /// which splits its operand into an integer part and a fractional part, both
 /// of the same sign as the operand, into the matching two-member struct.
@@ -1136,8 +1153,8 @@ public:
     Type operandType = adaptor.getOperand().getType();
     Value integer =
         LLVM::FTruncOp::create(rewriter, loc, operandType, adaptor.getOperand());
-    Value fraction = LLVM::FSubOp::create(rewriter, loc, operandType,
-                                          adaptor.getOperand(), integer);
+    Value fraction =
+        buildModfFraction(rewriter, loc, adaptor.getOperand(), integer);
 
     Value result = LLVM::PoisonOp::create(rewriter, loc, dstType);
     result = LLVM::InsertValueOp::create(rewriter, loc, result, fraction,
@@ -1166,8 +1183,7 @@ public:
     Type operandType = adaptor.getX().getType();
     Value integer =
         LLVM::FTruncOp::create(rewriter, loc, operandType, adaptor.getX());
-    Value fraction = LLVM::FSubOp::create(rewriter, loc, operandType,
-                                          adaptor.getX(), integer);
+    Value fraction = buildModfFraction(rewriter, loc, adaptor.getX(), integer);
 
     LLVM::StoreOp::create(rewriter, loc, integer, adaptor.getI());
     rewriter.replaceOp(op, fraction);

@@ -642,10 +642,29 @@ spirv.func @frexp(%arg0: f32, %arg1: !spirv.ptr<i32, Function>) -> f32 "None" {
 // CHECK-LABEL: @modf_struct
 spirv.func @modf_struct(%arg0: f32) "None" {
   // CHECK: %[[INT:.*]] = llvm.intr.trunc(%{{.*}}) : (f32) -> f32
-  // CHECK: %[[FRAC:.*]] = llvm.fsub %{{.*}}, %[[INT]] : f32
+  // CHECK: %[[DIFF:.*]] = llvm.fsub %{{.*}}, %[[INT]] : f32
+  // CHECK: %[[INF:.*]] = "llvm.intr.is.fpclass"{{.*}}bit = 516
+  // CHECK: %[[ZERO:.*]] = llvm.mlir.constant
+  // CHECK: %[[FINITE:.*]] = llvm.select %[[INF]], %[[ZERO]], %[[DIFF]]
+  // CHECK: %[[FRAC:.*]] = llvm.intr.copysign(%[[FINITE]],
   // CHECK: %[[POISON:.*]] = llvm.mlir.poison : !llvm.struct<packed (f32, f32)>
   // CHECK: %[[S0:.*]] = llvm.insertvalue %[[FRAC]], %[[POISON]][0] : !llvm.struct<packed (f32, f32)>
   // CHECK: llvm.insertvalue %[[INT]], %[[S0]][1] : !llvm.struct<packed (f32, f32)>
   %0 = spirv.GL.ModfStruct %arg0 : f32 -> !spirv.struct<(f32, f32)>
   spirv.Return
+}
+
+// CHECK-LABEL: @modf_vector
+spirv.func @modf_vector(%arg0: vector<2xf16>) -> vector<2xf16> "None" {
+  %ptr = spirv.Variable : !spirv.ptr<vector<2xf16>, Function>
+  // CHECK: %[[INT:.*]] = llvm.intr.trunc
+  // CHECK: %[[DIFF:.*]] = llvm.fsub
+  // CHECK: %[[INF:.*]] = "llvm.intr.is.fpclass"{{.*}}bit = 516
+  // CHECK: %[[ZERO:.*]] = llvm.mlir.constant
+  // CHECK: %[[FINITE:.*]] = llvm.select %[[INF]], %[[ZERO]], %[[DIFF]]
+  // CHECK: %[[FRAC:.*]] = llvm.intr.copysign(%[[FINITE]],
+  // CHECK: llvm.store %[[INT]]
+  // CHECK: llvm.return %[[FRAC]]
+  %0 = spirv.GL.Modf %arg0, %ptr : vector<2xf16>, !spirv.ptr<vector<2xf16>, Function> -> vector<2xf16>
+  spirv.ReturnValue %0 : vector<2xf16>
 }
