@@ -2346,6 +2346,42 @@ TEST(CanonicalizeStageTest,
     EXPECT_FALSE(isa<StoreInst>(&I));
 }
 
+TEST(CanonicalizeStageTest,
+     ReconcilesPackedHalfVectorAccessesToScalarIntegerInterface) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    @in_bits = external addrspace(7) constant i32, !spirv.Decorations !0
+    @out_bits = external addrspace(8) global i32, !spirv.Decorations !0
+    define void @main() #0 {
+      %v = load <2 x half>, ptr addrspace(7) @in_bits
+      store <2 x half> %v, ptr addrspace(8) @out_bits
+      ret void
+    }
+    attributes #0 = { "feme.shader.stage"="vertex" }
+    !0 = !{!1}
+    !1 = !{i32 30, i32 0}
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  Function *F = M->getFunction("main");
+  unsigned Loads = 0, Stores = 0;
+  for (Instruction &I : instructions(F)) {
+    auto *CI = dyn_cast<CallInst>(&I);
+    StageOpKind Kind;
+    if (!CI || !isStageOpCall(*CI, &Kind))
+      continue;
+    if (Kind == StageOpKind::InputLoad) {
+      ++Loads;
+      EXPECT_TRUE(CI->getType()->isIntegerTy(32));
+    } else if (Kind == StageOpKind::OutputStore) {
+      ++Stores;
+      EXPECT_TRUE(CI->getArgOperand(3)->getType()->isIntegerTy(32));
+    }
+  }
+  EXPECT_EQ(Loads, 1u);
+  EXPECT_EQ(Stores, 1u);
+}
+
 /// VectorType>` shape SPIRVToLLVM's `spirv.MatrixType` conversion produces
 /// (see SPIRVToLLVMPatterns.cpp) -- gets a signature element with
 /// `RowCount` set to its column count, and its store decomposes into one

@@ -710,6 +710,33 @@ std::pair<SignatureComponentType, uint32_t> getComponentType(Type *Scalar) {
   return {SignatureComponentType::Float, 32};
 }
 
+Type *getPackedScalarStageIOType(Type *Ty, ArrayRef<uint32_t> ElementIDs,
+                                 const EntrySignature &Sig) {
+  if (!isa<FixedVectorType>(Ty) || ElementIDs.size() != 1)
+    return Ty;
+  for (const SignatureElement &Elt : Sig.Elements) {
+    if (Elt.ElementID != ElementIDs[0])
+      continue;
+    if (Elt.ComponentCount != 1 || Ty->getPrimitiveSizeInBits() != Elt.BitWidth)
+      return Ty;
+    // A folded bitcast may store/load a packed vector through one scalar
+    // interface slot; preserve that slot's type and bits, not its lanes.
+    if (Elt.ComponentType == SignatureComponentType::SInt ||
+        Elt.ComponentType == SignatureComponentType::UInt)
+      return IntegerType::get(Ty->getContext(), Elt.BitWidth);
+    if (Elt.ComponentType == SignatureComponentType::Float) {
+      if (Elt.BitWidth == 16)
+        return Type::getHalfTy(Ty->getContext());
+      if (Elt.BitWidth == 32)
+        return Type::getFloatTy(Ty->getContext());
+      if (Elt.BitWidth == 64)
+        return Type::getDoubleTy(Ty->getContext());
+    }
+    break;
+  }
+  return Ty;
+}
+
 /// (Roadmap H101j) Name prefix `SPIRVToLLVMPatterns.cpp`'s own
 /// `getTightVectorArrayType` wraps its tight-substituted-vector marker
 /// struct in (mirrored there as `kTightVectorMarkerName`) -- kept as a
@@ -7708,9 +7735,13 @@ bool canonicalizeSPIRVStage(
         // place of the ordinary constant `Zero` every other stage-IO access
         // uses.
         Value *Vertex = Access->Vertex ? Access->Vertex : Zero;
+        Type *LoadTy =
+            getPackedScalarStageIOType(LI->getType(), Access->ElementIDs, Sig);
         Value *New = loadStageIOBlockValue(
-            B, LI->getType(), Access->ElementIDs, Row, Component, Vertex,
+            B, LoadTy, Access->ElementIDs, Row, Component, Vertex,
             LI->getName(), Access->IsOutput ? &ShadowValues : nullptr);
+        if (LoadTy != LI->getType())
+          New = B.CreateBitCast(New, LI->getType());
         LI->replaceAllUsesWith(New);
         LI->eraseFromParent();
         EraseIfNowDead(Ptr);
@@ -7830,6 +7861,10 @@ bool canonicalizeSPIRVStage(
             break;
           }
         }
+        Type *StoreTy =
+            getPackedScalarStageIOType(Val->getType(), Access->ElementIDs, Sig);
+        if (StoreTy != Val->getType())
+          Val = B.CreateBitCast(Val, StoreTy);
         storeStageIOBlockValue(B, Val, Val->getType(), Access->ElementIDs, Row,
                                Component, Vertex, &ShadowValues,
                                SignedInt16ElementIDs);
