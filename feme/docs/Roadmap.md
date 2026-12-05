@@ -8,7 +8,7 @@ from the older run-aoxjq2lj totals below. The final targeted selection has
 controls. That repair's retry-free FeMe run passed 4,544 tests with 29 Unsupported.
 An additional isolated follow-up verifies all four finite experimental
 stress cases passing unchanged with larger driver wait and process budgets.
-Thus 21/24 original problem cases have passing targeted evidence, but only
+That established 21/24 original problem cases with passing targeted evidence, but only
 17 were compiler repairs; the four stress passes require explicit settings.
 The image-robustness follow-up additionally enables 6,576 formerly skipped
 cases to pass after validating all 11,880 main-family cases and dependent
@@ -40,7 +40,7 @@ repairs remain passing. Complete memory-model and dependent image families
 pass all reachable cases. Availability/visibility chains remain false.
 Final retry-free FeMe passes 4,549 tests with 29 Unsupported and no failures
 or flaky passes; all 111 true fields match the live query and inventory.
-The latest float-controls2 follow-up repairs packed scalar stage accesses,
+The float-controls2 follow-up repairs packed scalar stage accesses,
 signed nonfinite Modf/asinh results, signaling-NaN numeric extrema and
 function-parameter fast-math imports. All 790 newly reachable shader
 failures pass across the complete compute/graphics family. Its 6,208-case
@@ -50,6 +50,17 @@ controls/queries plus the earlier 17 repairs retained. Dedicated/core
 shaderFloatControls2 queries agree; all 112 advertised fields match the
 live query and inventory. Final retry-free FeMe passes 4,551 tests with
 29 Unsupported and no failures or flaky passes.
+The latest recovery follow-up makes the original intentional-infinite
+compute case Pass under the default policy in 4.97 seconds. Cooperative
+guards retain cancellation through joining all workgroups before exposing
+device loss, and timeline/event/query APIs now report that loss consistently.
+Finite-loop proofs preserve ordinary resource-bound counters without guard
+overhead: the fresh 4096 stress case passes without device loss in 42.02
+seconds with its prior larger budget. All 6,208 previous case statuses are
+unchanged; final combined coverage is 6,210 cases with 4,495 Pass/1,713
+NotSupported/two existing Fail. Original accounting is now 22/24, including
+four explicitly budget-dependent finite passes. Retry-free FeMe passes
+4,558 tests with 29 Unsupported and no failures or flaky passes.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 
 | Item | Verified work | Priority |
@@ -65,17 +76,19 @@ See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 | ~~CTS-Features-VulkanMemoryModel~~ | ~~Expose vulkanMemoryModel and vulkanMemoryModelDeviceScope consistently after complete memory-model and dependent device-scope image coverage plus volatile-operation and previous repair controls. All 19,377 cases complete without new failures; optional availability/visibility chains and extension names remain unchanged.~~ | P1 |
 | ~~CTS-Lowering-FloatControls2~~ | ~~Preserve packed scalar stage-slot widths, signed-zero/infinity Modf/asinh results, signaling-NaN-safe NMin/NMax/NClamp and typed function-parameter FPFastMathMode decorations. All 790 exposed shader failures pass; unit/lit, binary validation and full FeMe regressions pass.~~ | P1 |
 | ~~CTS-Features-FloatControls2~~ | ~~Expose matching dedicated/Vulkan 1.4 shaderFloatControls2 fields after complete 5,931-case compute/graphics coverage plus queries and previous repair controls. All reachable cases pass; independent float64/float-controls properties and extension names remain unchanged.~~ | P1 |
+| ~~CTS-DeviceLoss-InfiniteCompute~~ | ~~Enable existing cooperative CPU guards for compute loops lacking finite proofs, retain cancellation through workgroup joins and expose watchdog loss only afterwards. The original maintenance5 infinite case passes under default waits and drains safely; finite resource-bound counter loops preserve their prior execution cost.~~ | P1 |
+| ~~CTS-DeviceLoss-HostQueries~~ | ~~Report retained loss through timeline waits, event status and query results. ALL/ANY timeline and query-result waits observe mid-wait loss promptly; failed query waits preserve output data. All seven status checks in the original recovery case return DEVICE_LOST.~~ | P1 |
+| CTS-DeviceLoss-Coverage | Extend and prove cooperative budgets for other stages and long-running finite kernels without regressing legitimate workloads; verify broader cross-queue cancellation and lifetime behavior. The repaired compute case is not a universal watchdog. | P1 |
 | CTS-MemoryModel-VolatileImages | Implement and prove VolatileTexel image access semantics through resource lowering. The current image converter still rejects this modifier; passing volatile atomic/ordinary-memory cases does not cover volatile texel accesses. | P1 |
 
 The two capability/conformance diagnostics still fail freshly. Implement and
 prove the two remaining missing mandatory capabilities, bufferDeviceAddress
 and samplerYcbcrConversion, under `CTS-Features`
 before changing feature bits; retain truthful conformance reporting until
-certification. Only the intentional infinite experimental case remains
-unresolved under `CTS-DeviceLoss`. Its fresh bounded probe still cannot
-exit after a host timeout; enabling and proving cooperative cancellation,
-device-loss propagation and safe queue destruction remains necessary.
-The four finite passes do not constitute a watchdog implementation.
+certification. The original infinite experimental case now passes under
+`CTS-DeviceLoss-InfiniteCompute`; broader `CTS-DeviceLoss-Coverage` remains
+open. The four finite passes still require explicit larger budgets and do
+not establish universal execution-timeout recovery.
 
 ## Remaining work from the run-aoxjq2lj CTS repair
 

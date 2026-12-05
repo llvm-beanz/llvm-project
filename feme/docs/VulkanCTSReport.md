@@ -1,5 +1,82 @@
 # Vulkan CTS status
 
+## Verified intentional-infinite compute recovery
+
+The original
+`dEQP-VK-experimental.postmortem.device_loss.maintenance5` timeout now
+**passes under the default five-second policy in 4.97 seconds**:
+`DEVICE_LOST returned by all functions`. Its earlier twelve-second bounded
+baseline still timed out during native execution/teardown. The previous
+sections below retain their historical pre-recovery measurements.
+
+Vulkan now enables the existing CPU cooperative guard for compute modules
+with loops lacking finite proofs. Standard promotion exposes glslang's
+ordinary function-local induction variables to analysis. Constant maximum
+backedge counts and zero-based unit-step signed/unsigned counters under
+strict less-than header tests retain unguarded execution, even with changing
+resource bounds: such counters cannot wrap before their comparison fails.
+This avoids polling overhead for the finite nested-loop stress kernel.
+
+The dispatch-owned context retains cancellation through joining all
+scheduled workgroups; watchdog device loss is published only afterwards.
+Direct/base/indirect and secondary-command-buffer dispatches share this
+path. Timeline waits, event status and query results now report retained
+loss consistently. Blocking timeline/query host waits re-check loss in
+bounded slices rather than returning a delayed timeout or unavailable
+result; failed query waits do not write result data.
+
+An initial recovery probe exposed `QualityWarning: Wrong VkResult for
+waitSemaphores`, not a passing result. Its four finite stress cases returned
+DeviceLost under the deliberately short probe budget; those are **not
+finite-workload passes**. A later thirty-second-budget recovery probe
+completed with a timeout quality warning because CTS itself requests
+five-second waits. Default-policy recovery is therefore verified separately
+from larger-budget finite selectors, not accepted from runner exit codes.
+
+Final verification completes **6,210 distinct CTS cases**, with **4,495
+Pass, 1,713 independently NotSupported, two existing Fail and zero Unrun**.
+All **6,208 earlier float-controls2/repair/control cases retain exactly
+their previous statuses**, including all 790 repaired shader failures,
+4,218 original skips now passing, 258 original passing controls/queries
+and the earlier 17 original repairs. The two additional cases are the
+default-policy infinite recovery and a fresh finite 4096 stress pass.
+The latter completes **without device loss in 42.02 seconds** using its
+previous five-minute wait budget, restoring the pre-guard cost after an
+intermediate overly broad guard slowed it to approximately 90 seconds.
+The three larger finite passes remain historical evidence from their
+explicit larger budgets; they share this same uniform-bound shader path
+and were not rerun in this follow-up.
+
+No final flaky section exists; all **67 nonempty QPAs** identify FeMe
+vendor `0x10000`, `FeMe CPU Vulkan Device`. All 75 focused command-buffer/
+synchronization tests pass, including seven new cancellation, finite-loop
+admission and lost/blocked-host-query regressions. Final retry-free
+`check-feme` passes **4,558 tests with 29 Unsupported**, no failures or
+flaky passes, in **306.38 seconds**. Assertions, sccache and disabled PCH
+remain enabled. All 112 advertised fields still match the complete live
+150-field Vulkan 1.4 chain and manifest; no feature bits or extension
+names changed.
+
+Original problem-case accounting is now **22/24 with passing evidence**:
+17 compiler repairs, one actual cancellation/device-loss repair and four
+explicitly budget-dependent finite passes. The mandatory-feature and
+conformance-version diagnostics remain failing; bufferDeviceAddress and
+samplerYcbcrConversion still require real implementation and verification.
+This bounded compute recovery is not a general watchdog for all shader
+stages, arbitrarily long finite kernels or cross-queue lifetime scenarios.
+Optional memory-model chains and VolatileTexel remain unresolved.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1305/`.
+`infinite-baseline.log/qpa` and `infinite-baseline-status.json` retain the
+original bounded timeout. `postmortem/report.txt` and `verified/report.txt`
+retain unaccepted device-loss/quality-warning probes. Accepted evidence is
+`controls-final/report.txt`, `infinite-final/report.txt`,
+`finite-final/report.txt`, `recovery-verification.json` and
+`recovery-case-statuses.json`. `native-final.log`,
+`live-feature-manifest-audit.json` and `check-feme-final.log/json` retain
+focused, complete feature-query and committed-code suite evidence.
+
 ## Verified float-controls2 features and shader repairs
 
 The float-controls2 follow-up exposes `shaderFloatControls2` consistently
