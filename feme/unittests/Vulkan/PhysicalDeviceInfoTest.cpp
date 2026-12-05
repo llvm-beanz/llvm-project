@@ -200,6 +200,7 @@ TEST(PhysicalDeviceInfo,
   EXPECT_EQ(Info.Features.shaderSampledImageArrayDynamicIndexing, VK_TRUE);
   EXPECT_EQ(Info.Features.shaderStorageBufferArrayDynamicIndexing, VK_TRUE);
   EXPECT_EQ(Info.Features.shaderStorageImageArrayDynamicIndexing, VK_TRUE);
+  EXPECT_EQ(Info.Features.shaderInt16, VK_TRUE);
   EXPECT_EQ(Info.Features.dualSrcBlend, VK_TRUE);
   EXPECT_EQ(Info.Features.textureCompressionASTC_LDR, VK_TRUE);
   // (Roadmap H8o) `textureCompressionBC`: flips to `VK_TRUE` alongside
@@ -282,6 +283,7 @@ TEST(PhysicalDeviceInfo,
   Cleared.shaderSampledImageArrayDynamicIndexing = VK_FALSE;
   Cleared.shaderStorageBufferArrayDynamicIndexing = VK_FALSE;
   Cleared.shaderStorageImageArrayDynamicIndexing = VK_FALSE;
+  Cleared.shaderInt16 = VK_FALSE;
   Cleared.dualSrcBlend = VK_FALSE;
   Cleared.textureCompressionASTC_LDR = VK_FALSE;
   Cleared.textureCompressionBC = VK_FALSE;
@@ -2166,8 +2168,8 @@ TEST_F(PhysicalDeviceProperties2Test,
   Features2.pNext = &Storage16;
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
 
-  EXPECT_EQ(Storage16.storageBuffer16BitAccess, VK_FALSE);
-  EXPECT_EQ(Storage16.uniformAndStorageBuffer16BitAccess, VK_FALSE);
+  EXPECT_EQ(Storage16.storageBuffer16BitAccess, VK_TRUE);
+  EXPECT_EQ(Storage16.uniformAndStorageBuffer16BitAccess, VK_TRUE);
   EXPECT_EQ(Storage16.storagePushConstant16, VK_FALSE);
   EXPECT_EQ(Storage16.storageInputOutput16, VK_TRUE);
   EXPECT_EQ(VariablePointers.variablePointersStorageBuffer, VK_TRUE);
@@ -2238,13 +2240,13 @@ TEST_F(PhysicalDeviceProperties2Test,
   Features2.pNext = &Storage8;
   vkGetPhysicalDeviceFeatures2(Physical, &Features2);
 
-  EXPECT_EQ(Storage8.storageBuffer8BitAccess, VK_FALSE);
-  EXPECT_EQ(Storage8.uniformAndStorageBuffer8BitAccess, VK_FALSE);
+  EXPECT_EQ(Storage8.storageBuffer8BitAccess, VK_TRUE);
+  EXPECT_EQ(Storage8.uniformAndStorageBuffer8BitAccess, VK_TRUE);
   EXPECT_EQ(Storage8.storagePushConstant8, VK_FALSE);
   EXPECT_EQ(AtomicInt64.shaderBufferInt64Atomics, VK_FALSE);
   EXPECT_EQ(AtomicInt64.shaderSharedInt64Atomics, VK_FALSE);
   EXPECT_EQ(Float16Int8.shaderFloat16, VK_TRUE);
-  EXPECT_EQ(Float16Int8.shaderInt8, VK_FALSE);
+  EXPECT_EQ(Float16Int8.shaderInt8, VK_TRUE);
   EXPECT_EQ(ScalarBlockLayout.scalarBlockLayout, VK_TRUE);
   EXPECT_EQ(BufferDeviceAddress.bufferDeviceAddress, VK_FALSE);
   EXPECT_EQ(BufferDeviceAddress.bufferDeviceAddressCaptureReplay, VK_FALSE);

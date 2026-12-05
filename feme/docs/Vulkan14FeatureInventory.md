@@ -548,17 +548,25 @@ advertisement, so this table is unaffected.
 
 | Version | Features advertised | Limits enumerated | Promoted extensions implemented |
 |---|---:|---:|---:|
-| 1.0 | 34 of 55 | n/a | n/a |
-| 1.1 | 6 of 12 | n/a | 9 of 23 |
-| 1.2 | 25 of 47 | n/a | 16 of 24 |
-| 1.3 | 12 of 15 | 45 | 19 of 23 |
+| 1.0 | 40 of 55 | n/a | n/a |
+| 1.1 | 8 of 12 | n/a | 9 of 23 |
+| 1.2 | 28 of 47 | n/a | 16 of 24 |
+| 1.3 | 13 of 15 | 45 | 19 of 23 |
 | 1.4 | 20 of 21 | 25 | 15 of 16 |
-| **Total** | **97 of 150** | **70** | **59 of 86** |
+| **Total** | **109 of 150** | **70** | **59 of 86** |
 
 The refreshed input manifests restore already-implemented variable pointers,
 indirect draw counts, sampler min/max reduction and scalar block layout.
 Earlier hand-edited tables were not reproducible from their input manifests.
 No runtime feature bit changed during this audit.
+
+The 2026-12-04 CTS follow-up exposes verified narrow integer arithmetic
+and 8/16-bit uniform/storage-buffer access. The refreshed manifest also
+reconciles the earlier verified full 32-bit draw indices, four core
+descriptor-array indexing fields and robust image access with the live
+feature queries. No additional feature is enabled by that reconciliation.
+See [VulkanCTSReport.md](VulkanCTSReport.md) for behavioral evidence and
+the remaining mandatory-feature failures.
 
 Regenerate after changing feature or promoted-extension support:
 
@@ -589,7 +597,7 @@ capability-manifest.test` for how its diff logic is tested.
 | Category | Version | Name | Advertised | Note |
 |---|---|---|---|---|
 | feature | VK_VERSION_1_0 | `robustBufferAccess` | yes |  |
-| feature | VK_VERSION_1_0 | `fullDrawIndexUint32` | no |  |
+| feature | VK_VERSION_1_0 | `fullDrawIndexUint32` | yes |  |
 | feature | VK_VERSION_1_0 | `imageCubeArray` | yes |  |
 | feature | VK_VERSION_1_0 | `independentBlend` | yes |  |
 | feature | VK_VERSION_1_0 | `geometryShader` | yes |  |
@@ -621,15 +629,15 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_0 | `shaderStorageImageMultisample` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderStorageImageReadWithoutFormat` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderStorageImageWriteWithoutFormat` | yes |  |
-| feature | VK_VERSION_1_0 | `shaderUniformBufferArrayDynamicIndexing` | no |  |
-| feature | VK_VERSION_1_0 | `shaderSampledImageArrayDynamicIndexing` | no |  |
-| feature | VK_VERSION_1_0 | `shaderStorageBufferArrayDynamicIndexing` | no |  |
-| feature | VK_VERSION_1_0 | `shaderStorageImageArrayDynamicIndexing` | no |  |
+| feature | VK_VERSION_1_0 | `shaderUniformBufferArrayDynamicIndexing` | yes |  |
+| feature | VK_VERSION_1_0 | `shaderSampledImageArrayDynamicIndexing` | yes |  |
+| feature | VK_VERSION_1_0 | `shaderStorageBufferArrayDynamicIndexing` | yes |  |
+| feature | VK_VERSION_1_0 | `shaderStorageImageArrayDynamicIndexing` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderClipDistance` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderCullDistance` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderFloat64` | no |  |
 | feature | VK_VERSION_1_0 | `shaderInt64` | no |  |
-| feature | VK_VERSION_1_0 | `shaderInt16` | no |  |
+| feature | VK_VERSION_1_0 | `shaderInt16` | yes |  |
 | feature | VK_VERSION_1_0 | `shaderResourceResidency` | no |  |
 | feature | VK_VERSION_1_0 | `shaderResourceMinLod` | yes |  |
 | feature | VK_VERSION_1_0 | `sparseBinding` | no |  |
@@ -643,8 +651,8 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_0 | `sparseResidencyAliased` | no |  |
 | feature | VK_VERSION_1_0 | `variableMultisampleRate` | no |  |
 | feature | VK_VERSION_1_0 | `inheritedQueries` | no |  |
-| feature | VK_VERSION_1_1 | `storageBuffer16BitAccess` | no |  |
-| feature | VK_VERSION_1_1 | `uniformAndStorageBuffer16BitAccess` | no |  |
+| feature | VK_VERSION_1_1 | `storageBuffer16BitAccess` | yes |  |
+| feature | VK_VERSION_1_1 | `uniformAndStorageBuffer16BitAccess` | yes |  |
 | feature | VK_VERSION_1_1 | `storagePushConstant16` | no |  |
 | feature | VK_VERSION_1_1 | `storageInputOutput16` | yes | roadmap L98(a): float16 stage I/O is widened at the stage-storage boundary; roadmap L201(a): 16-bit-*integer* stage I/O is canonicalized the same way (widened to 32 bits at the `CanonicalizeStage.cpp` boundary); roadmap L206 (done): a stage-IO global's true SPIR-V `OpTypeInt` signedness now survives SPIRVToLLVM conversion as `feme.spirv.Int16Signed` metadata, so a signed 16-bit integer's real-data (nonzero, sign-bit-set) round-trip through a signed integer color-attachment format is correct -- CTS-confirmed, `input_output_int_16_to_16.*` 200/200; roadmap L201(d) (mesh-shader half, done): `MeshOutputWrapper.cpp` was missing the same widen-before-store step every other stage wrapper already had for mesh-shader per-vertex/per-primitive outputs specifically -- CTS-confirmed, `mesh_shader.ext.in_out.with_f16.*` 80/80 (tessellation half split to roadmap L215, not yet fixed) |
 | feature | VK_VERSION_1_1 | `multiview` | yes |  |
@@ -680,13 +688,13 @@ capability-manifest.test` for how its diff logic is tested.
 | extension | VK_VERSION_1_1 | `VK_KHR_variable_pointers` | yes | core, not advertised by name: roadmap K6p/L430, resource and groupshared pointer merges and comparisons |
 | feature | VK_VERSION_1_2 | `samplerMirrorClampToEdge` | yes |  |
 | feature | VK_VERSION_1_2 | `drawIndirectCount` | yes | roadmap K6h: indirect draw counts are read from the count buffer |
-| feature | VK_VERSION_1_2 | `storageBuffer8BitAccess` | no |  |
-| feature | VK_VERSION_1_2 | `uniformAndStorageBuffer8BitAccess` | no |  |
+| feature | VK_VERSION_1_2 | `storageBuffer8BitAccess` | yes |  |
+| feature | VK_VERSION_1_2 | `uniformAndStorageBuffer8BitAccess` | yes |  |
 | feature | VK_VERSION_1_2 | `storagePushConstant8` | no |  |
 | feature | VK_VERSION_1_2 | `shaderBufferInt64Atomics` | no |  |
 | feature | VK_VERSION_1_2 | `shaderSharedInt64Atomics` | no |  |
 | feature | VK_VERSION_1_2 | `shaderFloat16` | yes | roadmap L98(a): float16 arithmetic uses LLVM half; this does not imply the separate 16-bit buffer-storage features |
-| feature | VK_VERSION_1_2 | `shaderInt8` | no |  |
+| feature | VK_VERSION_1_2 | `shaderInt8` | yes |  |
 | feature | VK_VERSION_1_2 | `descriptorIndexing` | no |  |
 | feature | VK_VERSION_1_2 | `shaderInputAttachmentArrayDynamicIndexing` | no |  |
 | feature | VK_VERSION_1_2 | `shaderUniformTexelBufferArrayDynamicIndexing` | yes |  |
@@ -749,7 +757,7 @@ capability-manifest.test` for how its diff logic is tested.
 | extension | VK_VERSION_1_2 | `VK_KHR_timeline_semaphore` | yes | core, not advertised by name: V3's timeline semaphores (Sync.cpp) |
 | extension | VK_VERSION_1_2 | `VK_KHR_uniform_buffer_standard_layout` | yes | core, not advertised by name: roadmap C6, no std140 restriction was ever enforced to relax (EntryPoints.cpp, SPIRVToLLVMPatterns.cpp) |
 | extension | VK_VERSION_1_2 | `VK_KHR_vulkan_memory_model` | no |  |
-| feature | VK_VERSION_1_3 | `robustImageAccess` | no |  |
+| feature | VK_VERSION_1_3 | `robustImageAccess` | yes |  |
 | feature | VK_VERSION_1_3 | `inlineUniformBlock` | yes |  |
 | feature | VK_VERSION_1_3 | `descriptorBindingInlineUniformBlockUpdateAfterBind` | no |  |
 | feature | VK_VERSION_1_3 | `pipelineCreationCacheControl` | yes |  |

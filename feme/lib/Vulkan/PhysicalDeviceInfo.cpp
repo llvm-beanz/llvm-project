@@ -598,6 +598,7 @@ PhysicalDeviceInfo feme::vulkan::computePhysicalDeviceInfo() {
   Info.Features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
   Info.Features.shaderStorageBufferArrayDynamicIndexing = VK_TRUE;
   Info.Features.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
+  Info.Features.shaderInt16 = VK_TRUE;
   Info.Features.dualSrcBlend = VK_TRUE;
   Info.Features.wideLines = VK_TRUE;
   Info.Features.largePoints = VK_TRUE;

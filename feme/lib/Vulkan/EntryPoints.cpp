@@ -1527,8 +1527,8 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDevice16BitStorageFeatures *>(Base);
-      Features->storageBuffer16BitAccess = VK_FALSE;
-      Features->uniformAndStorageBuffer16BitAccess = VK_FALSE;
+      Features->storageBuffer16BitAccess = VK_TRUE;
+      Features->uniformAndStorageBuffer16BitAccess = VK_TRUE;
       Features->storagePushConstant16 = VK_FALSE;
       Features->storageInputOutput16 = VK_TRUE;
       break;
@@ -1536,8 +1536,8 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES: {
       auto *Features =
           reinterpret_cast<VkPhysicalDevice8BitStorageFeatures *>(Base);
-      Features->storageBuffer8BitAccess = VK_FALSE;
-      Features->uniformAndStorageBuffer8BitAccess = VK_FALSE;
+      Features->storageBuffer8BitAccess = VK_TRUE;
+      Features->uniformAndStorageBuffer8BitAccess = VK_TRUE;
       Features->storagePushConstant8 = VK_FALSE;
       break;
     }
@@ -1609,7 +1609,7 @@ void fillFeatures2Chain(void *pNext) {
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceShaderFloat16Int8Features *>(Base);
       Features->shaderFloat16 = VK_TRUE;
-      Features->shaderInt8 = VK_FALSE;
+      Features->shaderInt8 = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES: {
@@ -1646,8 +1646,8 @@ void fillFeatures2Chain(void *pNext) {
       // guard-pattern reason that case documents.
       auto *Features =
           reinterpret_cast<VkPhysicalDeviceVulkan11Features *>(Base);
-      Features->storageBuffer16BitAccess = VK_FALSE;
-      Features->uniformAndStorageBuffer16BitAccess = VK_FALSE;
+      Features->storageBuffer16BitAccess = VK_TRUE;
+      Features->uniformAndStorageBuffer16BitAccess = VK_TRUE;
       Features->storagePushConstant16 = VK_FALSE;
       // (roadmap L98(a)) `storageInputOutput16` is real: a `float16_t`/
       // `f16vec*` shader-stage-IO varying is widened to a genuine
@@ -1657,9 +1657,8 @@ void fillFeatures2Chain(void *pNext) {
       // existing stage-storage consumer -- most importantly
       // `Executor.cpp`'s `lerpVertex`, which interpolates any `Float`-
       // typed varying as a real `float32` bit pattern -- needs no change
-      // and remains correct. This bit does *not* cover 16-bit *integer*
-      // storage I/O (`storageBuffer16BitAccess` et al. above, unrelated
-      // and still unimplemented).
+      // and remains correct. Buffer storage uses the separate byte-addressed
+      // resource helpers rather than this stage-IO representation.
       Features->storageInputOutput16 = VK_TRUE;
       Features->multiview = VK_TRUE;
       Features->multiviewGeometryShader = VK_TRUE;
@@ -1695,8 +1694,8 @@ void fillFeatures2Chain(void *pNext) {
       // see `CommandBuffer.cpp`'s `drawIndirectCount` and the merged
       // `DrawIndirect`/`DrawIndirectCount` execution-switch case.
       Features->drawIndirectCount = VK_TRUE;
-      Features->storageBuffer8BitAccess = VK_FALSE;
-      Features->uniformAndStorageBuffer8BitAccess = VK_FALSE;
+      Features->storageBuffer8BitAccess = VK_TRUE;
+      Features->uniformAndStorageBuffer8BitAccess = VK_TRUE;
       Features->storagePushConstant8 = VK_FALSE;
       Features->shaderBufferInt64Atomics = VK_FALSE;
       Features->shaderSharedInt64Atomics = VK_FALSE;
@@ -1709,7 +1708,7 @@ void fillFeatures2Chain(void *pNext) {
       // the host lacks native `_Float16` support), the same way it does
       // for any other LLVM-native scalar type.
       Features->shaderFloat16 = VK_TRUE;
-      Features->shaderInt8 = VK_FALSE;
+      Features->shaderInt8 = VK_TRUE;
       // (roadmap L12b) `descriptorIndexing` itself, plus every
       // `shader*ArrayNonUniformIndexing` bit below, stay false: the spec's
       // own "Feature Requirements" for `descriptorIndexing` require nearly

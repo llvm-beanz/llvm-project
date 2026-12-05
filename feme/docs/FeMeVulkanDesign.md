@@ -569,6 +569,14 @@ In particular:
   of buffer-data offsets or image-array layers. CPU resource lowering resolves
   it against the bound class-specific heap range with bounds and overflow
   checks. These core features do not imply non-uniform indexing support.
+- `shaderInt8`/`shaderInt16` and the 8/16-bit storage-buffer and
+  uniform-and-storage-buffer features are advertised independently of
+  narrow push-constant storage. Byte vectors use exact-byte scalar resource
+  helpers. Buffer conversion preserves declared offsets and strides,
+  including scalar-layout gaps, padded matrix columns and runtime-array
+  structs ending in vec3.
+  Wider integer shift amounts are truncated to the operand width before
+  the existing poison-avoiding clamp.
 - `maxPushConstantsSize` meets the core-required minimum. The driver is not
   considered core-complete until SPIR-V push constants and the CPU root
   constant path implement that advertised range; `feme::cpu`'s root constant
@@ -593,13 +601,10 @@ In particular:
 one deliberate exception. `hostQueryReset` (`vkResetQueryPool` already
 existed), `uniformBufferStandardLayout`/`separateDepthStencilLayouts`
 (neither restriction they relax was ever enforced), and
-`shaderSubgroupExtendedTypes`/`subgroupBroadcastDynamicId` (vacuously true:
-`subgroupBroadcastDynamicId` unlocks nothing this ICD checks either way,
-and although roadmap F2 later gave `spirv.GroupNonUniformRotateKHR` a real
-conversion pattern, that op's own operand types never exercise an
-8/16-bit/bool group operation, so `shaderSubgroupExtendedTypes` still
-unlocks no untested code path -- see `Vulkan14FeatureInventory.md`'s F2
-finding) are now advertised, each through both its
+`shaderSubgroupExtendedTypes`/`subgroupBroadcastDynamicId` (typed CPU
+subgroup lowering implements the advertised operation set; subgroup
+properties independently gate operation families) are now advertised, each
+through both its
 dedicated feature struct and the aggregate `VkPhysicalDeviceVulkan12Features`
 chain. `maxMemoryAllocationSize` (mirrors the real memory heap size),
 `maxPerSetDescriptors`, `maxMultiviewViewCount`/`maxMultiviewInstanceIndex`,
