@@ -1,5 +1,87 @@
 # Vulkan CTS status
 
+## Verified float-controls2 features and shader repairs
+
+The float-controls2 follow-up exposes `shaderFloatControls2` consistently
+through dedicated and Vulkan 1.4 aggregate queries after verifying the
+complete compute/graphics family. No extension names or independent
+float64, denormal or rounding-mode properties changed.
+
+A controlled feature probe completed 6,208 cases with 3,703 Pass,
+1,713 NotSupported and 792 Fail. Two failures were existing diagnostics;
+the other **790 newly reachable shader failures now pass**. These were
+originally skipped cases, not 790 failures in the original full report.
+The repairs address five shared roots:
+
+- Packed half-vector accesses through scalar `i32` stage slots now retain
+  the declared scalar width. Vector decomposition no longer invents an
+  out-of-range signature component; input and output handling are symmetric.
+- Both Modf variants retain fractional signs, including negative zero,
+  and return signed zero rather than NaN for infinite inputs. FeMe's
+  separately padded struct-return implementation follows the same semantics.
+- Asinh computes from the absolute input and restores its sign, avoiding
+  `-inf + inf` and preserving negative infinity.
+- NMin/NMax/NClamp select the numeric operand for signaling as well as
+  quiet NaNs. The CTS half NaN is signaling `0x7cf0`, not quiet `0x7ef0`;
+  direct LLVM minnum/maxnum lowering propagates a signaling NaN.
+  Ordinary FMin/FMax/FClamp and LLVM intrinsic semantics are unchanged.
+- Function-parameter FPFastMathMode decorations survive deserialization,
+  typed verification and binary round trips. The failed identity-helper
+  cases were importer rejections, not numerical corruption. Optional
+  optimization permissions may conservatively be omitted by lowering.
+
+Final verification completes **6,208 distinct cases**, with **4,493 Pass,
+1,713 independently NotSupported, two existing Fail and zero Unrun**:
+
+| Selection | Completed | Pass | NotSupported | Fail |
+| --- | ---: | ---: | ---: | ---: |
+| Complete float-controls2 compute family | 1,977 | 1,406 | 571 | 0 |
+| Complete float-controls2 graphics family | 3,954 | 2,812 | 1,142 | 0 |
+| Dedicated feature queries | 2 | 2 | 0 | 0 |
+| Previous repairs, passing controls and diagnostics | 275 | 273 | 0 | 2 |
+
+Exactly **4,218 originally NotSupported cases now pass**. All **258
+original passing controls/queries**, all 17 previously repaired original
+failures and all 3,703 initial-probe passes remain passing. Independent
+skips comprise 1,653 shaderFloat64 cases and 60 float-controls-property
+cases. No final flaky section exists; all 65 nonempty QPAs identify vendor
+`0x10000`, `FeMe CPU Vulkan Device`. This is complete targeted-family
+coverage, not a full CTS rerun or a conformance claim.
+
+Focused verification passes 141 graphics canonicalization unit tests,
+179 combined upstream/FeMe conversion and SPIR-V target lit tests,
+67 conversion unit tests and 75 native feature/property/device-creation
+tests. Independent spirv-val validation passes all eight parameter-attribute
+fixture modules. Final retry-free `check-feme` passes **4,551 tests with
+29 Unsupported**, no failures or flaky passes, in **323.05 seconds**.
+The temporary quiet-NaN JIT diagnostic was removed and is not counted.
+Builds retain assertions, sccache and disabled PCH. All **112 true fields
+out of 150** match the explicit live Vulkan 1.4 query, manifest and
+regenerated contiguous inventory table. Historical footer prose remains
+intact; the combined checker's pre-existing footer/registry drift is not
+claimed resolved.
+
+The mandatory-feature diagnostic still fails, now reporting **two**
+missing capabilities: `bufferDeviceAddress` and `samplerYcbcrConversion`.
+Conformance-version diagnostics also remain failing. Original problem-case
+accounting remains **21/24 with passing evidence**, including four finite
+stress passes requiring explicit larger budgets, not 21 compiler fixes.
+Intentional-infinite-shader cancellation and safe teardown, optional
+memory-model chains and VolatileTexel support remain unresolved.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1003/`.
+`final/report.txt` retains the initial failing probe;
+`verified/report.txt`, `verified-float-controls2-comparison.json` and
+`verified-float-controls2-case-statuses.json` retain final statuses,
+original transitions and device checks. The graphics, Modf, asinh,
+NaN-extremum and parameter-fastmath baseline logs retain failing-before
+evidence; isolated repaired graphics/math runs retain intermediate passes.
+`remaining-conversion.log`, `remaining-conversion-unit.log`,
+`parameter-validation/`, `feature-query-final.log`,
+`live-feature-manifest-audit.json`, `feature-inventory-verification.json`
+and `check-feme-final.log/json` retain final focused/audit/suite evidence.
+
 ## Verified Vulkan memory-model and device-scope features
 
 The memory-model follow-up exposes `vulkanMemoryModel` and

@@ -29,7 +29,7 @@ Exactly 9,251 formerly skipped cases now pass; all 2,150 original passing
 controls and the earlier 17 repairs remain passing. The complete arithmetic
 family has 4,662 Pass/9,192 independently NotSupported. Final retry-free
 FeMe passes 4,546 tests with 29 Unsupported, with no failures or flaky passes.
-The latest memory-model follow-up preserves atomic resource loads/stores,
+The memory-model follow-up preserves atomic resource loads/stores,
 lowers scoped image availability/visibility and distinguishes real nested
 byte-array members from padding. All 166 failures exposed by this follow-up
 pass. The two verified memory-model/device-scope fields now advertise support
@@ -40,6 +40,16 @@ repairs remain passing. Complete memory-model and dependent image families
 pass all reachable cases. Availability/visibility chains remain false.
 Final retry-free FeMe passes 4,549 tests with 29 Unsupported and no failures
 or flaky passes; all 111 true fields match the live query and inventory.
+The latest float-controls2 follow-up repairs packed scalar stage accesses,
+signed nonfinite Modf/asinh results, signaling-NaN numeric extrema and
+function-parameter fast-math imports. All 790 newly reachable shader
+failures pass across the complete compute/graphics family. Its 6,208-case
+verification has 4,493 Pass/1,713 independently NotSupported/two existing
+Fail, with 4,218 original skips now passing and all 258 original passing
+controls/queries plus the earlier 17 repairs retained. Dedicated/core
+shaderFloatControls2 queries agree; all 112 advertised fields match the
+live query and inventory. Final retry-free FeMe passes 4,551 tests with
+29 Unsupported and no failures or flaky passes.
 See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 
 | Item | Verified work | Priority |
@@ -53,10 +63,13 @@ See [VulkanCTSReport.md](VulkanCTSReport.md) for exact evidence.
 | ~~CTS-Features-NarrowIntegerBuffers~~ | ~~Expose shaderInt16/shaderInt8 and 16-/8-bit storage/uniform-buffer access consistently in dedicated/core queries after 29,234-case verification. Narrow push constants and extension names remain unadvertised; all 109 true core/promoted fields match the live Vulkan 1.4 chain and generated inventory.~~ | P1 |
 | ~~CTS-Lowering-MemoryModelResources~~ | ~~Preserve scalar 32-bit resource atomic loads/stores through existing sequentially consistent runtime helpers, lower checked image visibility/availability operands with system fences, and retain real byte arrays during nested member remapping. All 164 initial memory-model failures and two shared-layout failures pass; focused unit/lit regressions and full FeMe verification pass.~~ | P1 |
 | ~~CTS-Features-VulkanMemoryModel~~ | ~~Expose vulkanMemoryModel and vulkanMemoryModelDeviceScope consistently after complete memory-model and dependent device-scope image coverage plus volatile-operation and previous repair controls. All 19,377 cases complete without new failures; optional availability/visibility chains and extension names remain unchanged.~~ | P1 |
+| ~~CTS-Lowering-FloatControls2~~ | ~~Preserve packed scalar stage-slot widths, signed-zero/infinity Modf/asinh results, signaling-NaN-safe NMin/NMax/NClamp and typed function-parameter FPFastMathMode decorations. All 790 exposed shader failures pass; unit/lit, binary validation and full FeMe regressions pass.~~ | P1 |
+| ~~CTS-Features-FloatControls2~~ | ~~Expose matching dedicated/Vulkan 1.4 shaderFloatControls2 fields after complete 5,931-case compute/graphics coverage plus queries and previous repair controls. All reachable cases pass; independent float64/float-controls properties and extension names remain unchanged.~~ | P1 |
 | CTS-MemoryModel-VolatileImages | Implement and prove VolatileTexel image access semantics through resource lowering. The current image converter still rejects this modifier; passing volatile atomic/ordinary-memory cases does not cover volatile texel accesses. | P1 |
 
 The two capability/conformance diagnostics still fail freshly. Implement and
-prove the three remaining missing mandatory capabilities under `CTS-Features`
+prove the two remaining missing mandatory capabilities, bufferDeviceAddress
+and samplerYcbcrConversion, under `CTS-Features`
 before changing feature bits; retain truthful conformance reporting until
 certification. Only the intentional infinite experimental case remains
 unresolved under `CTS-DeviceLoss`. Its fresh bounded probe still cannot
