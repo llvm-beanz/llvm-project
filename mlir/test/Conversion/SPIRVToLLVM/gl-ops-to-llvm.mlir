@@ -111,9 +111,25 @@ spirv.func @fclamp(%arg0: f32, %arg1: f32, %arg2: f32) "None" {
 // CHECK-LABEL: @nclamp
 spirv.func @nclamp(%arg0: vector<2xf32>, %arg1: vector<2xf32>, %arg2: vector<2xf32>) "None" {
   // CHECK: %[[MAX:.*]] = llvm.intr.maxnum(%{{.*}}, %{{.*}}) : (vector<2xf32>, vector<2xf32>) -> vector<2xf32>
-  // CHECK: llvm.intr.minnum(%[[MAX]], %{{.*}}) : (vector<2xf32>, vector<2xf32>) -> vector<2xf32>
+  // CHECK: %[[Y_NAN:.*]] = llvm.fcmp "uno"
+  // CHECK: %[[Y_NUM:.*]] = llvm.select %[[Y_NAN]], %{{.*}}, %[[MAX]]
+  // CHECK: %[[X_NAN:.*]] = llvm.fcmp "uno"
+  // CHECK: %[[SAFE_MAX:.*]] = llvm.select %[[X_NAN]], %{{.*}}, %[[Y_NUM]]
+  // CHECK: llvm.intr.minnum(%[[SAFE_MAX]], %{{.*}}) : (vector<2xf32>, vector<2xf32>) -> vector<2xf32>
   %0 = spirv.GL.NClamp %arg0, %arg1, %arg2 : vector<2xf32>
   spirv.Return
+}
+
+// CHECK-LABEL: @nmin_half
+spirv.func @nmin_half(%arg0: f16, %arg1: f16) -> f16 "None" {
+  // CHECK: %[[MIN:.*]] = llvm.intr.minnum
+  // CHECK: %[[Y_NAN:.*]] = llvm.fcmp "uno" %arg1, %arg1
+  // CHECK: %[[Y_NUM:.*]] = llvm.select %[[Y_NAN]], %arg0, %[[MIN]]
+  // CHECK: %[[X_NAN:.*]] = llvm.fcmp "uno" %arg0, %arg0
+  // CHECK: %[[RESULT:.*]] = llvm.select %[[X_NAN]], %arg1, %[[Y_NUM]]
+  // CHECK: llvm.return %[[RESULT]]
+  %result = spirv.GL.NMin %arg0, %arg1 : f16
+  spirv.ReturnValue %result : f16
 }
 
 //===----------------------------------------------------------------------===//

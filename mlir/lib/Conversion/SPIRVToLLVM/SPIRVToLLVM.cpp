@@ -1774,6 +1774,40 @@ public:
   }
 };
 
+Value buildNumericExtremum(ConversionPatternRewriter &rewriter, Location loc,
+                           Value x, Value y, bool minimum) {
+  Type type = x.getType();
+  Type predicateType = rewriter.getI1Type();
+  if (auto vectorType = dyn_cast<VectorType>(type))
+    predicateType = VectorType::get(vectorType.getShape(), predicateType);
+  Value result =
+      minimum ? LLVM::MinNumOp::create(rewriter, loc, type, x, y).getResult()
+              : LLVM::MaxNumOp::create(rewriter, loc, type, x, y).getResult();
+  // LLVM minnum/maxnum propagate a signaling NaN. GLSL NMin/NMax must
+  // instead choose the numeric operand for either kind of NaN.
+  Value yNaN = LLVM::FCmpOp::create(rewriter, loc, predicateType,
+                                    LLVM::FCmpPredicate::uno, y, y);
+  result = LLVM::SelectOp::create(rewriter, loc, type, yNaN, x, result);
+  Value xNaN = LLVM::FCmpOp::create(rewriter, loc, predicateType,
+                                    LLVM::FCmpPredicate::uno, x, x);
+  return LLVM::SelectOp::create(rewriter, loc, type, xNaN, y, result);
+}
+
+template <typename SPIRVOp, bool Minimum>
+class NumericExtremumPattern : public SPIRVToLLVMConversion<SPIRVOp> {
+public:
+  using SPIRVToLLVMConversion<SPIRVOp>::SPIRVToLLVMConversion;
+
+  LogicalResult
+  matchAndRewrite(SPIRVOp op, typename SPIRVOp::Adaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOp(op, buildNumericExtremum(
+                               rewriter, op.getLoc(), adaptor.getOperands()[0],
+                               adaptor.getOperands()[1], Minimum));
+    return success();
+  }
+};
+
 /// Converts the GLSL clamp ops (FClamp, SClamp, UClamp) into a nested
 /// min/max sequence, following the op semantics `min(max(x, minVal), maxVal)`.
 template <typename SPIRVOp, typename LLVMMinOp, typename LLVMMaxOp>
@@ -1789,6 +1823,13 @@ public:
       return rewriter.notifyMatchFailure(op, "type conversion failed");
 
     Location loc = op.getLoc();
+    if constexpr (std::is_same_v<SPIRVOp, spirv::GLNClampOp>) {
+      Value max = buildNumericExtremum(rewriter, loc, adaptor.getX(),
+                                       adaptor.getY(), false);
+      rewriter.replaceOp(
+          op, buildNumericExtremum(rewriter, loc, max, adaptor.getZ(), true));
+      return success();
+    }
     Value max = LLVMMaxOp::create(rewriter, loc, dstType, adaptor.getX(),
                                   adaptor.getY());
     rewriter.template replaceOpWithNewOp<LLVMMinOp>(op, dstType, max,
@@ -3243,20 +3284,15 @@ void mlir::populateSPIRVToLLVMConversionPatterns(
       DirectConversionPattern<spirv::GLFloorOp, LLVM::FFloorOp>,
       DirectConversionPattern<spirv::GLFmaOp, LLVM::FMAOp>,
       ClampPattern<spirv::GLFClampOp, LLVM::MinNumOp, LLVM::MaxNumOp>,
-      // `spirv.GL.NClamp`'s own NaN-safe `min(max(x, minVal), maxVal)`
-      // semantics (GLSL.std.450: propagate through the *other*, non-NaN
-      // operand rather than propagating a NaN) are already exactly what
-      // `llvm.intr.maxnum`/`llvm.intr.minnum` compute, so reuse the same
-      // `ClampPattern` instantiation `GLFClampOp` above uses -- no new
-      // pattern class needed (roadmap L124's
-      // `compute.pipeline.basic.vec2_nclamp_nan_component` CTS case).
+      // NClamp selects numeric operands even for signaling NaNs, unlike
+      // the unguarded minnum/maxnum sequence used by FClamp.
       ClampPattern<spirv::GLNClampOp, LLVM::MinNumOp, LLVM::MaxNumOp>,
       ClampPattern<spirv::GLSClampOp, LLVM::SMinOp, LLVM::SMaxOp>,
       ClampPattern<spirv::GLUClampOp, LLVM::UMinOp, LLVM::UMaxOp>,
       DirectConversionPattern<spirv::GLFMaxOp, LLVM::MaxNumOp>,
       DirectConversionPattern<spirv::GLFMinOp, LLVM::MinNumOp>,
-      DirectConversionPattern<spirv::GLNMaxOp, LLVM::MaxNumOp>,
-      DirectConversionPattern<spirv::GLNMinOp, LLVM::MinNumOp>,
+      NumericExtremumPattern<spirv::GLNMaxOp, false>,
+      NumericExtremumPattern<spirv::GLNMinOp, true>,
       DirectConversionPattern<spirv::GLLdexpOp, LLVM::LoadExpOp>,
       DirectConversionPattern<spirv::GLLogOp, LLVM::LogOp>,
       DirectConversionPattern<spirv::GLLog2Op, LLVM::Log2Op>,
@@ -3281,8 +3317,7 @@ void mlir::populateSPIRVToLLVMConversionPatterns(
       DirectConversionPattern<spirv::GLFrexpStructOp, LLVM::FractionExpOp>,
       ModfStructPattern, ModfPattern, FrexpPattern,
       InverseSqrtPattern<spirv::GLInverseSqrtOp>, SAbsPattern<spirv::GLSAbsOp>,
-      FractPattern,
-      SignPattern<spirv::GLFSignOp, /*isFloat=*/true>,
+      FractPattern, SignPattern<spirv::GLFSignOp, /*isFloat=*/true>,
       SignPattern<spirv::GLSSignOp, /*isFloat=*/false>, GLFMixPattern,
       GLAsinhAcoshPattern<spirv::GLAsinhOp>,
       GLAsinhAcoshPattern<spirv::GLAcoshOp>,
