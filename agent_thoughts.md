@@ -149502,3 +149502,114 @@ Preserve all preceding 9,549,153 note bytes exactly, SHA256
 43bdd376aba2ba33673b81d4d2633f1f60ae6dce242a9364f619621d8ed116b6.
 This is a separate LAST notes-only commit. Unrelated untracked files and
 the adjacent CTS subprocess edit remain intact. Nothing was pushed.
+
+# CTS follow-up: verified intentional-infinite compute recovery
+
+The next run-evlf9zif follow-up repairs the original experimental
+maintenance5 intentional-infinite compute case. A fresh, one-second-budget
+baseline still hung in native execution/teardown and required termination
+after twelve seconds. Default-policy final recovery now reports Pass in
+4.97 seconds, with DEVICE_LOST returned by all seven checked functions.
+This is a real recovery repair, not a longer wait or a fabricated result.
+
+Implementation commit: 32d8fdead069.
+Report, roadmap and process commit: 3f7482c855ac.
+This append is the separate LAST notes-only commit.
+
+Vulkan compute compilation reuses the existing optional CPU execution
+guard ABI. Modules with loops lacking finite proofs request cooperative
+execution. Standard eligible function-local alloca promotion precedes
+loop analysis: glslang's induction variables otherwise remain in memory
+and defeat ScalarEvolution. Constant maximum backedge counts and strict
+less-than header comparisons on zero-based unit-step integer recurrences
+retain unguarded execution. Even changing resource bounds cannot permit
+such counters to wrap before their comparison fails. Resetting,
+nonaffine/nonunit counters and unproved shapes remain guarded. This
+checkout uses CondBrInst/UncondBrInst, not the guessed BranchInst API.
+
+The guard's context belongs to the dispatch and survives scheduler join.
+Callbacks retain cancellation atomically rather than publishing device
+loss while other workgroups still borrow resources. Only after all
+workgroups stop does command execution publish watchdog loss and return
+an explicit execution error. Queued direct/base/indirect and secondary
+dispatch execution receives its device; low-level device-less callers
+retain their previous interface. Existing loss from another queue is
+observed, but comprehensive cross-queue lifetime guarantees remain open.
+
+The deadline uses the existing safety-net budget with a small propagation
+margin. A short application host wait does not itself cancel compute.
+Timeline ALL/single/ANY waits observe retained loss while blocked; event
+status and query results also return it. Query WAIT_BIT polling checks
+loss without writing output data on failure. This fixed the initial
+Wrong VkResult for waitSemaphores quality warning and completed the CTS
+checks for queueSubmit, waitSemaphores, getEventStatus, waitForFences,
+getFenceStatus, deviceWaitIdle and getQueryPoolResults.
+
+Do not accept runner exit zero or unexpected-failure count zero as Pass.
+The initial short-budget probe returned DeviceLost for four finite
+workloads and QualityWarning for the infinite case. Those are retained
+as rejected evidence, not counted as repairs. CTS explicitly requests
+five-second waits for this recovery selector; a mixed thirty-second
+global budget delayed cancellation and produced Timeout exceeded.
+Accept default-policy recovery separately from larger-budget finite
+selectors. Use fail-fast build/export/preflight/run shell blocks: a
+failed build followed by mixed &&/; commands originally obscured its
+real compiler error with an empty ICD path and Found no drivers.
+
+An initial overly broad guard doubled finite 4096 runtime to about
+89-90 seconds. Promotion and conservative finite-loop admission restore
+the prior cost. Its fresh accepted pass completes without device loss
+in 42.02 seconds using the previous five-minute budget. The larger
+8192/16384/32768 finite passes remain historical, explicitly larger-budget
+evidence; they share the same uniform-bound shader path but were not
+rerun in this follow-up. Mathematical finiteness is not a universal
+bounded wall-clock guarantee or general watchdog implementation.
+
+Artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1305/
+
+Accepted controls-final, infinite-final and finite-final reports contain
+6,210 distinct cases: 4,495 Pass, 1,713 NotSupported, two existing Fail,
+zero Unrun and no final flaky sections. All 6,208 earlier controls,
+float-controls2 cases and repair selectors have exactly identical final
+statuses: all 790 float-controls2 shader repairs remain Pass, including
+4,218 original skips now passing, 258 original passing controls/queries
+and 17 earlier original repairs. All 67 nonempty QPAs identify FeMe CPU
+Vulkan Device and vendor 0x10000. recovery-verification.json and
+recovery-case-statuses.json retain exact accounting. The baseline,
+postmortem and mixed-budget verified reports remain rejected/intermediate
+evidence and must not be merged into final pass counts.
+
+All 75 focused CommandBufferTest/SyncTest cases pass in 31.35 seconds.
+Seven new regressions cover actual queued infinite cancellation with
+drain/rejected submission, constant and resource-bound finite admission,
+already-lost status APIs, mid-wait timeline ALL/ANY loss and unchanged
+query output after mid-wait loss. Test development corrected an invalid
+unconditional-loop fixture and a test device lacking its requested queue.
+The resource-bound regression deliberately retains a Function-local
+induction variable in its input to exercise promotion.
+
+Final retry-free check-feme JSON independently verifies exactly 4,558
+PASS and 29 UNSUPPORTED, no other statuses, in 306.38098883628845 seconds.
+The log and JSON are check-feme-final.log/json. Builds retain assertions,
+sccache and disabled PCH; no CTS/build/full-suite overlap occurred.
+Live Vulkan 1.4 feature-chain audit still matches all 150 XML-derived
+fields and the exact 112-true manifest. Its evidence is
+live-feature-manifest-audit.json. No capability/extension advertisement
+changed. Existing inventory footer/registry drift is not claimed fixed.
+
+Original report accounting is now 22/24 with passing evidence:
+17 compiler repairs, one actual infinite-recovery repair and four
+explicitly budget-dependent finite passes. The conformance-version and
+mandatory-feature diagnostics remain Fail. Buffer device addresses have
+an existing host API path but shader physical-pointer execution is not
+verified/enabled; YCbCr conversion objects still lack a real conversion
+consumer. Do not enable those mandatory fields or fabricate conformance
+qualification. General recovery for other stages, long finite kernels
+and broader cross-queue cancellation/lifetimes remains future work.
+Optional memory-model chains and VolatileTexel likewise remain open.
+
+Preserve all preceding 9,556,925 note bytes exactly, SHA256
+543723c90664bb531f4d7dbcade48b0e80b777db7e60a9ed3b303278011be296.
+Unrelated untracked files and the adjacent CTS subprocess edit remain
+intact. No push was performed.
