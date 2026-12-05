@@ -133,3 +133,25 @@ spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Addresses, Kernel, Lin
     linkage_attributes = #spirv.linkage_attributes<linkage_name = "volatile_declaration", linkage_type = <Import>>
   }
 }
+
+// -----
+
+spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, Float16, FloatControls2], [SPV_KHR_float_controls2]> {
+  // CHECK-LABEL: spirv.func @fast_math(
+  // CHECK-SAME: f32 {spirv.fp_fast_math_mode = #spirv.fastmath_mode<None>}
+  // CHECK-SAME: vector<2xf16> {spirv.fp_fast_math_mode = #spirv.fastmath_mode<NotInf|NSZ>}
+  spirv.func @fast_math(
+      %scalar: f32 {spirv.fp_fast_math_mode = #spirv.fastmath_mode<None>},
+      %vector: vector<2xf16> {spirv.fp_fast_math_mode = #spirv.fastmath_mode<NotInf|NSZ>}
+  ) -> f32 "None" {
+    spirv.ReturnValue %scalar : f32
+  }
+  spirv.func @main() "None" {
+    %scalar = spirv.Constant 1.0 : f32
+    %vector = spirv.Constant dense<0.0> : vector<2xf16>
+    %result = spirv.FunctionCall @fast_math(%scalar, %vector) : (f32, vector<2xf16>) -> f32
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main
+  spirv.ExecutionMode @main "LocalSize", 1, 1, 1
+}

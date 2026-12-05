@@ -94,6 +94,10 @@ MLIRContext *spirv::TargetEnv::getContext() const {
 
 StringRef spirv::getFuncParamAlignmentAttrName() { return "spirv.alignment"; }
 
+StringRef spirv::getFuncParamFPFastMathModeAttrName() {
+  return "spirv.fp_fast_math_mode";
+}
+
 StringRef spirv::getFuncParamAttrName() { return "spirv.func_param_attr"; }
 
 StringRef spirv::getInterfaceVarABIAttrName() {

@@ -1166,6 +1166,13 @@ LogicalResult SPIRVDialect::verifyRegionArgAttribute(Operation *op,
     return success();
   Type argType = funcOp.getArgumentTypes()[argIndex];
 
+  if (attribute.getName() == spirv::getFuncParamFPFastMathModeAttrName()) {
+    if (!isa<spirv::FPFastMathModeAttr>(attribute.getValue()))
+      return op->emitError("'") << spirv::getFuncParamFPFastMathModeAttrName()
+                                << "' must be a spirv::FPFastMathModeAttr";
+    return success();
+  }
+
   if (attribute.getName() == spirv::getFuncParamAlignmentAttrName()) {
     auto alignment = dyn_cast<IntegerAttr>(attribute.getValue());
     if (!alignment || !alignment.getType().isSignlessInteger(32))

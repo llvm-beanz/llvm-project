@@ -73,6 +73,9 @@ private:
 /// Returns the attribute name for specifying function parameter alignment.
 StringRef getFuncParamAlignmentAttrName();
 
+/// Returns the attribute name for function parameter fast-math permissions.
+StringRef getFuncParamFPFastMathModeAttrName();
+
 /// Returns the attribute name for specifying function parameter and result
 /// attributes.
 StringRef getFuncParamAttrName();

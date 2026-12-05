@@ -601,6 +601,12 @@ LogicalResult spirv::Deserializer::setFunctionArgAttrs(
   }
   for (NamedAttribute decAttr : decorations.lookup(argID)) {
     if (decAttr.getName() == getSymbolDecoration(stringifyDecoration(
+                                 spirv::Decoration::FPFastMathMode))) {
+      attributes.set(spirv::getFuncParamFPFastMathModeAttrName(),
+                     decAttr.getValue());
+      continue;
+    }
+    if (decAttr.getName() == getSymbolDecoration(stringifyDecoration(
                                  spirv::Decoration::Alignment))) {
       attributes.set(spirv::getFuncParamAlignmentAttrName(),
                      decAttr.getValue());
