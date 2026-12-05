@@ -149215,3 +149215,160 @@ Preserve all preceding 9,533,281 note bytes exactly, SHA256
 This append is a separate LAST notes-only commit. Existing unrelated
 untracked files and the adjacent CTS subprocess edit are preserved.
 Nothing was pushed.
+
+# Verify Vulkan memory-model support from run-evlf9zif
+
+Continue the user's CTS-report follow-up without rewriting previous
+repairs, unrelated checkout files or the adjacent CTS subprocess change.
+The original report remains run/feme/run-evlf9zif/report.txt. All current
+artifacts are under /Users/cbieneman/dev/VK-GL-CTS/run/feme/
+cts-followup-20261204-2010/. This is bounded follow-up verification, not
+a full CTS rerun or certification.
+
+## Root causes and independently tested changes
+
+The initial native query baseline demonstrated that vulkanMemoryModel and
+vulkanMemoryModelDeviceScope were false. A controlled two-feature probe
+completed 1,360 compute cases with 396 Pass, 800 NotSupported and 164 Fail.
+Of the failures, 160 could not create image pipelines and four failed
+atomic message-passing data validation.
+
+Atomic loads/stores survived SPIR-V conversion but ordinary resource
+lowering discarded atomicity and ordering. Normalize scalar 32-bit loads
+to sequentially consistent OR-zero RMWs and stores to exchanges, reusing
+the existing raw-buffer, texel-buffer and image runtime helpers. Existing
+atomic call classification preserves per-invocation results instead of
+broadcasting a uniform-pointer result. Reject unsupported atomic shapes
+explicitly. Genuine failing-before helper expectations and all 254
+resource-lowering unit tests establish the repair.
+Commit: 4ab2dc86407d.
+
+ImageRead/ImageWrite legalization rejected valid MakeTexelVisible/
+MakeTexelAvailable and NonPrivateTexel operands. Parse supported bits and
+sample/scope argument counts together; require a scope of the expected
+type and the non-private bit. Emit conservative system seq_cst fences
+before visibility reads and after availability writes. Sample remains
+the first argument and the scope is not appended as a sample index.
+ImageFetch does not acquire these memory-model bits. A focused fixture
+fails before the repair and verifies fences and separate sample operands.
+Commit: 71711ef5e8cf.
+
+Expanded coverage completed 17,575 cases with 1,683 Pass, 15,888
+NotSupported and four Fail. Two were the existing diagnostics. The new
+shared.8bit.nested_structs_arrays.0 and .8 failures involved a real
+[1 x i8] member mistaken for synthetic LLVM padding. Authentic shader
+source and imported/prenormalization IR showed a byte write intended at
+48 going to 52 and being overwritten by its sibling i8vec3 write.
+Compare candidate byte arrays with the next declared member's converted
+array type before skipping them as padding. The regression independently
+checks selection of the real array and remapping of the later padded
+member. Both CTS cases pass after the fix.
+Commit: 685708320ba0.
+
+Only then expose the two dedicated and aggregate memory-model fields.
+AvailabilityVisibilityChains remains false; no extension names changed.
+The FF-prefilled query regression checks both true fields and the false
+chain field. All 75 native inventory/property/CreateDevice tests pass.
+The explicit Vulkan 1.4 loader chain, manifest and generated contiguous
+feature table agree on 111 true fields out of 150. Preserve historical
+inventory prose; the pre-existing combined-checker footer/registry drift
+is not fixed or claimed passing.
+Commit: 30be81921b23.
+
+## Final acceptance and attribution
+
+Rebuild the final driver before launching final CTS. Every Vulkan run
+checks FeMe CPU Vulkan Device in the same shell with the explicit ICD.
+Do not overlap CTS with rebuilds, full FeMe runs or another Vulkan run.
+The final 18,673-case selection has 2,783 Pass, 15,888 NotSupported,
+two existing Fail and zero Unrun. All 164 initial probe failures and the
+two shared byte-array failures are Pass: 166 observed follow-up failures
+repaired. These are not 166 failures from the original full report.
+
+Inspect feature checks outside memory_model instead of assuming that
+family covers every dependent caller. Run all 390 device-scope image
+cases and 314 volatile-operation/helper-invocation controls. The separate
+704-case run has 409 Pass, 295 NotSupported and no failures:
+image 362 Pass/28 NotSupported; compute volatile 12 Pass/264
+NotSupported; graphics volatile 35 Pass; helper invocation three
+NotSupported due to unsupported subgroup quad operations.
+Device-generated-command, physical-pointer and cooperative-matrix
+callers retain independent unsupported gates. Skips are not proof for
+these capabilities.
+
+Combined final verification covers 19,377 distinct cases: 3,192 Pass,
+16,183 NotSupported, two Fail, zero Unrun, and no flaky section.
+Original transitions are 1,566 NotSupported -> Pass, 1,609 Pass -> Pass,
+17 Fail -> Pass, two Fail -> Fail and 16,183 NotSupported -> NotSupported.
+All original passing controls and previously repaired failures remain
+passing. The complete 17,300-case memory-model family has 1,412 Pass and
+15,888 independently NotSupported.
+
+Attribute 1,490 newly passing cases to the two memory-model fields:
+1,121 memory-model cases plus 369 dependent cases. The comparison also
+contains 70 shared 8-bit cases previously gated by narrow-integer support
+and six earlier scalar-layout repair controls. Do not attribute all
+1,566 original skips to this feature exposure. The final selection also
+retains 1,092 additional original passing layout controls.
+
+All 197 nonempty final/dependent QPAs identify vendor 0x10000 and FeMe
+CPU Vulkan Device. verified-memory-model-comparison.json records counts,
+original transitions, all 166 repairs, independent skip reasons and
+identity checks. verified-memory-model-case-statuses.json preserves
+per-case originals and finals. Read only Changed case names for final
+statuses; never count duplicate Flaky or bare unrun-list entries.
+
+The final retry-free check-feme on committed implementation 30be81921b23
+passes 4,549 tests with 29 Unsupported and no failures or flaky passes,
+in 346.59 seconds. JSON confirms that all 149 conversion lit tests and
+67 conversion unit tests are included. Assertions, sccache and disabled
+PCH remain configured. check-feme-final.log/json are authoritative;
+intermediate logs and corrected fixture runs are not substituted.
+
+## Process corrections and limitations
+
+run_vulkan_cts.py --case is an argparse abbreviation for --case-list,
+not a literal single-case selector. It attempted to open the supplied
+test name as a path. Use an actual bare-name case-list file and bounded
+batch/recovery settings. Codify this in feme/.instructions.md.
+
+Early fixture setup mistakes were not compiler evidence: LLVM formatv
+escapes an opening literal brace with {{ but uses a single closing brace;
+llvm.insertelement is value-first; actual GEP output can use an SSA zero
+and omit inbounds. Correct these expectations before recording genuine
+failing assertions. The final complete conversion suite is clean.
+The comparison script initially encountered a bare name without a
+transition; restricting all parsing to Changed case names fixes the
+analysis rather than silently treating unrun/flaky sections as outcomes.
+
+No dependent CTS failure exercised VolatileTexel. The selected volatile
+tests are atomic/ordinary-memory cases, not volatile image access.
+The image parser still rejects VolatileTexel; real volatile resource
+semantics require separate lowering and behavioral proof. Record this
+explicitly in the report and as an unfinished roadmap item instead of
+claiming general volatile-image support from these passing controls.
+
+The fresh mandatory diagnostic reports three distinct missing fields:
+bufferDeviceAddress, samplerYcbcrConversion and shaderFloatControls2.
+Conformance-version diagnostics remain failing. Original accounting is
+still 21/24 with passing evidence: 17 compiler repairs plus four finite
+stress passes requiring explicit larger wait/process budgets. Intentional
+infinite-shader cancellation/device-loss propagation/safe queue teardown
+remains unresolved; do not fake certification or count host timeout as
+watchdog recovery.
+
+Update VulkanCTSReport.md and Roadmap.md with exact coverage and bounded
+completed items, preserving historical results and remaining work.
+Documentation/process commit: 5830065fdbbb.
+
+Next steps: implement and prove VolatileTexel behavior, then independently
+prove the three reported mandatory capabilities before changing their
+fields. Separately establish cooperative cancellation and safe teardown
+for intentional infinite shaders. Retain existing conformance reporting
+and the finite-stress budget distinction.
+
+Preserve all preceding 9,540,439 note bytes exactly, SHA256
+68991da1788981ea2c632e9f51598faf745d559078bc1cc2829cfa2e7ab71c6d.
+This append is a separate LAST notes-only commit. Existing unrelated
+untracked files and the adjacent CTS subprocess edit are preserved.
+Nothing was pushed.
