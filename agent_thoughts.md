@@ -144040,3 +144040,68 @@ matching DLL hashes, and unchanged required inventory. Preserve final evidence
 in build-rel\w2-foreign-import-diagnostics-final-native.log,
 build-rel\w2-foreign-import-diagnostics-final-positive.log and
 build-rel\w2-foreign-import-diagnostics-final-provenance.log.
+
+# W2 shared-heap image alias data inheritance
+
+Closed a bounded image-alias history slice using documented D3D12 data
+inheritance rather than guessing native layouts. Two identical placed
+R32_UINT mipmapped arrays share offset0 in one shared non-RT/DS heap.
+Their descriptions, placement methods and null optimized clear values
+match. Both resources are COMMON at each inheritance switch. The advanced
+aliasing model permits this inheritance; the simple active/inactive model
+does not. Named/global barriers switch aliases between dependent dispatches
+inside each producer and consumer list, so the test is not satisfied merely
+by separate ExecuteCommandLists coherence.
+
+Reused the four-phase scalar recurrence, copied mip1/layer1 UAVs, partial
+workgroups, complete subresource/transfer/output guards, unchanged uploads,
+fresh tagged replay and held list/allocator/owned-code teardown. Every
+direct/compute queue pair, resource/global UAV barrier, named/global alias
+barrier, original DXIL and SM5.1 DXBC owned/reference route executes.
+All128 new controls and192 prior histories pass together in41.62s.
+Compiler-route and shared prototype harness object builds pass strict
+warnings with sccache, assertions and no PCH. The unrelated older prototype
+shim is not rebuilt or claimed as passing.
+
+Implementation25a1617a5d72 and evidenceee6857728a0b preserve all existing
+controls and production compiler/runtime/KMD behavior. The actual
+check-feme target passes4474 (15 skipped/10 unsupported) in1561.74s;
+the subsequent complete public compiler suite passes7379 in1510.04s.
+Both run sequentially with two workers/900s timeout and verified FeMe
+CPU Vulkan identity. All7358 unique required gates are registered among
+7413 tests and have exact full public PASS records. Exactly128 gates are
+added, with zero lost v200 controls. All eight accepted sampler diagnostics
+pass; shared-layout diagnostics remain empty and complete product feature
+level stays null. Main/package DLL hashes match. Evidence is preserved in
+build-rel\w2-v201-image-alias-build.log,
+build-rel\w2-v201-prototype-object.log,
+build-rel\w2-v201-uav-histories.log,
+build-rel\w2-v201-check-feme.log,
+build-rel\w2-v201-public-build.log,
+build-rel\w2-v201-public-compiler.log and
+build-rel\w2-v201-inventory.log.
+
+Six invalid new CLI controls reject with exit2/E_INVALIDARG before source
+or device access. The first audit incorrectly expected that result for
+argc9, which retains the existing generic usage/exit1 behavior. Kept the
+original assertion failure in build-rel\w2-v201-registration-first.log
+and the corrected audit in build-rel\w2-v201-registration.log; no unrelated
+parser behavior was changed.
+
+W2 is not complete. Same-UMD shared-heap inheritance does not establish
+foreign committed-resource interoperability. The previous exact18-process
+foreign audit still records four outbound payload corruptions and four
+inbound removals; no layout/refusal contract or new policy exception is
+introduced. Remaining admitted dimension/format/plane, binding/descriptor/
+counter, state/query/indirect/removal matrices and authorized isolated-host
+residency/priority evidence remain open. Continue from those specific
+acceptance gates; do not infer foreign pitches from public transfer offsets
+or count device removal as clean rejection.
+
+After this separate notes commit, refresh main/native before the standalone
+compiler package. Verify the native compiler fixture, all320 UAV histories,
+exact clean HEAD in the no-argument smoke, matching DLL hashes and schema201
+inventory semantics. Preserve final evidence in
+build-rel\w2-v201-final-native.log,
+build-rel\w2-v201-final-uav-histories.log and
+build-rel\w2-v201-final-provenance.log.
