@@ -436,6 +436,117 @@ TEST_F(SyncTest, BinarySemaphoreSignalThenWaitSucceeds) {
   vkDestroySemaphore(Device, Sem, nullptr);
 }
 
+TEST_F(SyncTest, LostDeviceRejectsTimelineEventAndQueryStatus) {
+  VkSemaphoreTypeCreateInfo Type{};
+  Type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+  Type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo SemInfo{};
+  SemInfo.pNext = &Type;
+  VkSemaphore Sems[2];
+  for (auto &Sem : Sems)
+    ASSERT_EQ(vkCreateSemaphore(Device, &SemInfo, nullptr, &Sem), VK_SUCCESS);
+  VkEventCreateInfo EventInfo{};
+  VkEvent Event;
+  ASSERT_EQ(vkCreateEvent(Device, &EventInfo, nullptr, &Event), VK_SUCCESS);
+  VkQueryPoolCreateInfo QueryInfo{};
+  QueryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+  QueryInfo.queryCount = 1;
+  VkQueryPool Query;
+  ASSERT_EQ(vkCreateQueryPool(Device, &QueryInfo, nullptr, &Query), VK_SUCCESS);
+  fromHandle<feme::vulkan::Device>(Device)->markLost();
+  uint64_t Values[] = {1, 1};
+  VkSemaphoreWaitInfo Wait{};
+  Wait.semaphoreCount = 2;
+  Wait.pSemaphores = Sems;
+  Wait.pValues = Values;
+  EXPECT_EQ(vkWaitSemaphores(Device, &Wait, 0), VK_ERROR_DEVICE_LOST);
+  Wait.flags = VK_SEMAPHORE_WAIT_ANY_BIT;
+  EXPECT_EQ(vkWaitSemaphores(Device, &Wait, 0), VK_ERROR_DEVICE_LOST);
+  EXPECT_EQ(vkGetEventStatus(Device, Event), VK_ERROR_DEVICE_LOST);
+  uint64_t Result = 0x12345678;
+  EXPECT_EQ(vkGetQueryPoolResults(Device, Query, 0, 1, sizeof(Result), &Result,
+                                  sizeof(Result), VK_QUERY_RESULT_64_BIT),
+            VK_ERROR_DEVICE_LOST);
+  EXPECT_EQ(Result, 0x12345678u);
+  vkDestroyQueryPool(Device, Query, nullptr);
+  vkDestroyEvent(Device, Event, nullptr);
+  for (auto Sem : Sems)
+    vkDestroySemaphore(Device, Sem, nullptr);
+}
+
+TEST_F(SyncTest, TimelineWaitObservesLossDuringBlockingWait) {
+  VkSemaphoreTypeCreateInfo Type{};
+  Type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+  Type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo SemInfo{};
+  SemInfo.pNext = &Type;
+  VkSemaphore Sem;
+  ASSERT_EQ(vkCreateSemaphore(Device, &SemInfo, nullptr, &Sem), VK_SUCCESS);
+  std::thread Lose([this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    fromHandle<feme::vulkan::Device>(Device)->markLost();
+  });
+  uint64_t Value = 1;
+  VkSemaphoreWaitInfo Wait{};
+  Wait.semaphoreCount = 1;
+  Wait.pSemaphores = &Sem;
+  Wait.pValues = &Value;
+  auto Start = std::chrono::steady_clock::now();
+  EXPECT_EQ(vkWaitSemaphores(Device, &Wait, UINT64_MAX), VK_ERROR_DEVICE_LOST);
+  EXPECT_LT(std::chrono::steady_clock::now() - Start, std::chrono::seconds(1));
+  Lose.join();
+  vkDestroySemaphore(Device, Sem, nullptr);
+}
+
+TEST_F(SyncTest, TimelineAnyWaitObservesLossDuringBlockingWait) {
+  VkSemaphoreTypeCreateInfo Type{};
+  Type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+  Type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo SemInfo{};
+  SemInfo.pNext = &Type;
+  VkSemaphore Sems[2];
+  for (auto &Sem : Sems)
+    ASSERT_EQ(vkCreateSemaphore(Device, &SemInfo, nullptr, &Sem), VK_SUCCESS);
+  std::thread Lose([this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    fromHandle<feme::vulkan::Device>(Device)->markLost();
+  });
+  uint64_t Values[] = {1, 1};
+  VkSemaphoreWaitInfo Wait{};
+  Wait.flags = VK_SEMAPHORE_WAIT_ANY_BIT;
+  Wait.semaphoreCount = 2;
+  Wait.pSemaphores = Sems;
+  Wait.pValues = Values;
+  auto Start = std::chrono::steady_clock::now();
+  EXPECT_EQ(vkWaitSemaphores(Device, &Wait, UINT64_MAX), VK_ERROR_DEVICE_LOST);
+  EXPECT_LT(std::chrono::steady_clock::now() - Start, std::chrono::seconds(1));
+  Lose.join();
+  for (auto Sem : Sems)
+    vkDestroySemaphore(Device, Sem, nullptr);
+}
+
+TEST_F(SyncTest, QueryWaitObservesLossWithoutWritingResults) {
+  VkQueryPoolCreateInfo Info{};
+  Info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+  Info.queryCount = 1;
+  VkQueryPool Query;
+  ASSERT_EQ(vkCreateQueryPool(Device, &Info, nullptr, &Query), VK_SUCCESS);
+  std::thread Lose([this] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    fromHandle<feme::vulkan::Device>(Device)->markLost();
+  });
+  uint64_t Result = 0x12345678;
+  auto Start = std::chrono::steady_clock::now();
+  EXPECT_EQ(vkGetQueryPoolResults(
+                Device, Query, 0, 1, sizeof(Result), &Result, sizeof(Result),
+                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+            VK_ERROR_DEVICE_LOST);
+  EXPECT_LT(std::chrono::steady_clock::now() - Start, std::chrono::seconds(1));
+  EXPECT_EQ(Result, 0x12345678u);
+  Lose.join();
+  vkDestroyQueryPool(Device, Query, nullptr);
+}
+
 // Roadmap L228(h)/(i): a binary semaphore is consumed by a wait --
 // resubmitting a second wait with nothing signaling it again in between
 // must eventually latch device loss, the same as

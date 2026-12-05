@@ -49,6 +49,7 @@ namespace feme::vulkan {
 
 class Buffer;
 class CommandBuffer;
+class Device;
 class ComputePipeline;
 class DescriptorSet;
 class DescriptorSetLayout;
@@ -1239,7 +1240,8 @@ private:
 /// "Command Buffers": "validates indirect arguments if applicable"), since
 /// an indirect dispatch's counts are not known until its source buffer is
 /// read.
-llvm::Error executeCommandBuffer(const CommandBuffer &CmdBuf);
+llvm::Error executeCommandBuffer(const CommandBuffer &CmdBuf,
+                                 Device *ExecutionDevice = nullptr);
 
 } // namespace feme::vulkan
 

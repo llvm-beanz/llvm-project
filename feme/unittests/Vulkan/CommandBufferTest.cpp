@@ -455,6 +455,12 @@ protected:
     ASSERT_EQ(vkEnumeratePhysicalDevices(Instance, &Count, &Physical),
               VK_SUCCESS);
     VkDeviceCreateInfo DevInfo{};
+    float Priority = 1.0f;
+    VkDeviceQueueCreateInfo QueueInfo{};
+    QueueInfo.queueCount = 1;
+    QueueInfo.pQueuePriorities = &Priority;
+    DevInfo.queueCreateInfoCount = 1;
+    DevInfo.pQueueCreateInfos = &QueueInfo;
     ASSERT_EQ(vkCreateDevice(Physical, &DevInfo, nullptr, &Device), VK_SUCCESS);
 
     VkPipelineLayoutCreateInfo LayoutInfo{};
@@ -503,6 +509,28 @@ protected:
     return CmdBuf;
   }
 
+  void replaceComputeShader(llvm::StringRef Source) {
+    auto Words = assembleSPIRV(Source);
+    ASSERT_FALSE(Words.empty());
+    vkDestroyPipeline(Device, Pipeline, nullptr);
+    vkDestroyShaderModule(Device, Module, nullptr);
+    Pipeline = VK_NULL_HANDLE;
+    Module = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo ShaderInfo{};
+    ShaderInfo.codeSize = Words.size() * sizeof(uint32_t);
+    ShaderInfo.pCode = Words.data();
+    ASSERT_EQ(vkCreateShaderModule(Device, &ShaderInfo, nullptr, &Module),
+              VK_SUCCESS);
+    VkComputePipelineCreateInfo Info{};
+    Info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    Info.stage.module = Module;
+    Info.stage.pName = "main";
+    Info.layout = Layout;
+    ASSERT_EQ(vkCreateComputePipelines(Device, VK_NULL_HANDLE, 1, &Info,
+                                       nullptr, &Pipeline),
+              VK_SUCCESS);
+  }
+
   VkInstance Instance = VK_NULL_HANDLE;
   VkPhysicalDevice Physical = VK_NULL_HANDLE;
   VkDevice Device = VK_NULL_HANDLE;
@@ -525,6 +553,164 @@ TEST_F(CommandBufferTest, RecordAndExecuteDispatch) {
   auto *Recorded = fromHandle<CommandBuffer>(CmdBuf);
   ASSERT_EQ(Recorded->commands().size(), 2u);
   ASSERT_THAT_ERROR(executeCommandBuffer(*Recorded), llvm::Succeeded());
+}
+
+TEST_F(CommandBufferTest, InfiniteComputeDispatchLosesDeviceAndDrainsQueue) {
+  ASSERT_NO_FATAL_FAILURE(replaceComputeShader(R"mlir(
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @main() "None" {
+    %zero = spirv.Constant 0 : i32
+    %one = spirv.Constant 1 : i32
+    %four = spirv.Constant 4 : i32
+    spirv.mlir.loop {
+      spirv.Branch ^header(%four : i32)
+    ^header(%i : i32):
+      %more = spirv.INotEqual %i, %zero : i32
+      spirv.BranchConditional %more, ^body, ^merge
+    ^body:
+      spirv.ControlBarrier <Workgroup>, <Workgroup>, <AcquireRelease|WorkgroupMemory>
+      spirv.Branch ^continue
+    ^continue:
+      %next = spirv.IAdd %i, %one : i32
+      %wrapped = spirv.IEqual %next, %zero : i32
+      %counter = spirv.Select %wrapped, %four, %next : i1, i32
+      spirv.Branch ^header(%counter : i32)
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main
+  spirv.ExecutionMode @main "LocalSize", 1, 1, 1
+}
+)mlir"));
+  ASSERT_NE(Pipeline, VK_NULL_HANDLE);
+  auto Cmd = allocateCommandBuffer();
+  VkCommandBufferBeginInfo Begin{};
+  ASSERT_EQ(vkBeginCommandBuffer(Cmd, &Begin), VK_SUCCESS);
+  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
+  vkCmdDispatch(Cmd, 4, 1, 1);
+  ASSERT_EQ(vkEndCommandBuffer(Cmd), VK_SUCCESS);
+  VkQueue Queue;
+  vkGetDeviceQueue(Device, 0, 0, &Queue);
+  ASSERT_NE(Queue, VK_NULL_HANDLE);
+  VkFenceCreateInfo FenceInfo{};
+  VkFence Fence;
+  ASSERT_EQ(vkCreateFence(Device, &FenceInfo, nullptr, &Fence), VK_SUCCESS);
+  VkSubmitInfo Submit{};
+  Submit.commandBufferCount = 1;
+  Submit.pCommandBuffers = &Cmd;
+  ASSERT_EQ(vkQueueSubmit(Queue, 1, &Submit, Fence), VK_SUCCESS);
+  EXPECT_EQ(vkWaitForFences(Device, 1, &Fence, VK_TRUE, UINT64_MAX),
+            VK_ERROR_DEVICE_LOST);
+  EXPECT_TRUE(fromHandle<feme::vulkan::Device>(Device)->isLost());
+  EXPECT_TRUE(fromHandle<feme::vulkan::Queue>(Queue)->getExecutor().waitIdle());
+  EXPECT_EQ(vkQueueSubmit(Queue, 1, &Submit, Fence), VK_ERROR_DEVICE_LOST);
+  vkDestroyFence(Device, Fence, nullptr);
+}
+
+TEST_F(CommandBufferTest, ConstantBoundedComputeLoopRetainsUnguardedExecution) {
+  ASSERT_NO_FATAL_FAILURE(replaceComputeShader(R"mlir(
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @main() "None" {
+    %zero = spirv.Constant 0 : i32
+    %one = spirv.Constant 1 : i32
+    %limit = spirv.Constant 32 : i32
+    spirv.mlir.loop {
+      spirv.Branch ^header(%zero : i32)
+    ^header(%i : i32):
+      %more = spirv.ULessThan %i, %limit : i32
+      spirv.BranchConditional %more, ^body, ^merge
+    ^body:
+      spirv.ControlBarrier <Workgroup>, <Workgroup>, <AcquireRelease|WorkgroupMemory>
+      spirv.Branch ^continue
+    ^continue:
+      %next = spirv.IAdd %i, %one : i32
+      spirv.Branch ^header(%next : i32)
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main
+  spirv.ExecutionMode @main "LocalSize", 5, 1, 1
+}
+)mlir"));
+  ASSERT_NE(Pipeline, VK_NULL_HANDLE);
+  EXPECT_FALSE(
+      fromHandle<ComputePipeline>(Pipeline)->getStage().SupportsExecutionGuard);
+  auto Cmd = allocateCommandBuffer();
+  VkCommandBufferBeginInfo Begin{};
+  ASSERT_EQ(vkBeginCommandBuffer(Cmd, &Begin), VK_SUCCESS);
+  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
+  vkCmdDispatch(Cmd, 2, 1, 1);
+  ASSERT_EQ(vkEndCommandBuffer(Cmd), VK_SUCCESS);
+  ASSERT_THAT_ERROR(
+      executeCommandBuffer(*fromHandle<CommandBuffer>(Cmd),
+                           fromHandle<feme::vulkan::Device>(Device)),
+      llvm::Succeeded());
+  EXPECT_FALSE(fromHandle<feme::vulkan::Device>(Device)->isLost());
+}
+
+TEST_F(CommandBufferTest, ResourceBoundedCounterDoesNotAcquireWatchdogPolls) {
+  VkDescriptorSetLayoutBinding Binding{};
+  Binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  Binding.descriptorCount = 1;
+  Binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo SetInfo{};
+  SetInfo.bindingCount = 1;
+  SetInfo.pBindings = &Binding;
+  VkDescriptorSetLayout SetLayout;
+  ASSERT_EQ(vkCreateDescriptorSetLayout(Device, &SetInfo, nullptr, &SetLayout),
+            VK_SUCCESS);
+  vkDestroyPipelineLayout(Device, Layout, nullptr);
+  Layout = VK_NULL_HANDLE;
+  VkPipelineLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.setLayoutCount = 1;
+  LayoutInfo.pSetLayouts = &SetLayout;
+  ASSERT_EQ(vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &Layout),
+            VK_SUCCESS);
+  ASSERT_NO_FATAL_FAILURE(replaceComputeShader(R"mlir(
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.GlobalVariable @bounds bind(0, 0) : !spirv.ptr<!spirv.struct<(i32 [0]), Block>, Uniform>
+  spirv.func @main() "None" {
+    %counter = spirv.Variable : !spirv.ptr<i32, Function>
+    %base = spirv.mlir.addressof @bounds : !spirv.ptr<!spirv.struct<(i32 [0]), Block>, Uniform>
+    %zero = spirv.Constant 0 : i32
+    %one = spirv.Constant 1 : i32
+    %addr = spirv.AccessChain %base[%zero] : !spirv.ptr<!spirv.struct<(i32 [0]), Block>, Uniform>, i32 -> !spirv.ptr<i32, Uniform>
+    spirv.Store "Function" %counter, %zero : i32
+    spirv.mlir.loop {
+      spirv.Branch ^header
+    ^header:
+      %i = spirv.Load "Function" %counter : i32
+      %limit = spirv.Load "Uniform" %addr : i32
+      %more = spirv.SLessThan %i, %limit : i32
+      spirv.BranchConditional %more, ^body, ^merge
+    ^body:
+      spirv.ControlBarrier <Workgroup>, <Workgroup>, <AcquireRelease|WorkgroupMemory>
+      spirv.Branch ^continue
+    ^continue:
+      %next = spirv.IAdd %i, %one : i32
+      spirv.Store "Function" %counter, %next : i32
+      spirv.Branch ^header
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main, @bounds
+  spirv.ExecutionMode @main "LocalSize", 1, 1, 1
+}
+)mlir"));
+  ASSERT_NE(Pipeline, VK_NULL_HANDLE);
+  EXPECT_FALSE(
+      fromHandle<ComputePipeline>(Pipeline)->getStage().SupportsExecutionGuard);
+  vkDestroyPipeline(Device, Pipeline, nullptr);
+  Pipeline = VK_NULL_HANDLE;
+  vkDestroyPipelineLayout(Device, Layout, nullptr);
+  Layout = VK_NULL_HANDLE;
+  vkDestroyDescriptorSetLayout(Device, SetLayout, nullptr);
 }
 
 struct ParallelDispatchProbe {

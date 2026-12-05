@@ -1096,16 +1096,43 @@ void accumulatePipelineStats(
   }
 }
 
-/// Runs one dispatch: materializes the currently bound descriptor sets'
-/// physical resource heap (see "Descriptor Model"), allocates private
-/// groupshared storage per group (see "Implement ... private groupshared
-/// allocation"), and calls `CompiledStage::invokeGroup` once per group in
-/// `[Base, Base+Count)`. Reuse the CPU dispatch scheduler with a bounded,
-/// device-owned worker pool while preserving base offsets and indirect counts.
+struct ComputeExecution {
+  explicit ComputeExecution(Device &Dev)
+      : Dev(Dev),
+        // Reserve two host poll slices, capped at half a short wait budget.
+        Deadline(std::chrono::steady_clock::now() +
+                 std::chrono::nanoseconds(getSafetyNetTimeoutNs() -
+                                          std::min(getSafetyNetTimeoutNs() / 2,
+                                                   2 * DeviceLostPollSliceNs))),
+        Guard{validate, recordFailure, this} {}
+
+  static int32_t validate(void *Context) {
+    auto &Execution = *static_cast<ComputeExecution *>(Context);
+    if (Execution.Dev.isLost() ||
+        Execution.Canceled.load(std::memory_order_relaxed))
+      return VK_ERROR_DEVICE_LOST;
+    return std::chrono::steady_clock::now() >= Execution.Deadline
+               ? VK_ERROR_DEVICE_LOST
+               : VK_SUCCESS;
+  }
+
+  static void recordFailure(void *Context, int32_t) {
+    static_cast<ComputeExecution *>(Context)->Canceled.store(
+        true, std::memory_order_relaxed);
+  }
+
+  Device &Dev;
+  std::atomic<bool> Canceled{false};
+  std::chrono::steady_clock::time_point Deadline;
+  feme::cpu::FemeExecutionGuard Guard;
+};
+
+/// Runs one dispatch with private groupshared storage and a shared execution
+/// guard whose lifetime extends through joining every scheduled workgroup.
 Error runDispatch(
-    ComputePipeline &Pipeline, std::array<uint32_t, 3> Base,
-    std::array<uint32_t, 3> Count, ThreadPoolInterface *ComputePool,
-    llvm::ArrayRef<BoundSetState> BoundSets,
+    Device *ExecutionDevice, ComputePipeline &Pipeline,
+    std::array<uint32_t, 3> Base, std::array<uint32_t, 3> Count,
+    ThreadPoolInterface *ComputePool, llvm::ArrayRef<BoundSetState> BoundSets,
     llvm::ArrayRef<uint8_t> PushConstants,
     llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries = {}) {
   feme::cpu::CompiledStage &Stage = Pipeline.getStage();
@@ -1113,6 +1140,11 @@ Error runDispatch(
 
   MaterializedBoundResources Materialized = buildBoundResources(BoundSets);
   feme::cpu::DispatchResources Resources;
+  std::optional<ComputeExecution> Execution;
+  if (ExecutionDevice && Stage.SupportsExecutionGuard) {
+    Execution.emplace(*ExecutionDevice);
+    Resources.ExecutionGuard = &Execution->Guard;
+  }
   Resources.BoundResources = Materialized.Bindings;
   Resources.BoundImages = Materialized.ImageBindings;
   Resources.BoundSamplers = Materialized.SamplerBindings;
@@ -1129,6 +1161,12 @@ Error runDispatch(
   if (Error E =
           feme::cpu::dispatchGroups(Stage, Prepared, Base, Count, ComputePool))
     return E;
+  // Publish watchdog loss only after no workgroup can still access resources.
+  if (Execution && Execution->Canceled.load(std::memory_order_relaxed))
+    Execution->Dev.markLost();
+  if (ExecutionDevice && ExecutionDevice->isLost())
+    return createStringError(inconvertibleErrorCode(),
+                             "compute dispatch canceled after device loss");
   // (roadmap H9) `COMPUTE_SHADER_INVOCATIONS_BIT`: unlike every other
   // statistic, this one is dispatch-scoped rather than draw-scoped (no
   // `feme::graphics::PreparedDraw` involved at all), so it accumulates
@@ -3014,9 +3052,10 @@ Expected<uint32_t> readIndirectByteCountVertices(Buffer *Buf, uint64_t Offset,
 /// null, if never set) `PhysicalDeviceInfo`.
 Error executeCommandsInto(
     llvm::ArrayRef<RecordedCommand> Commands,
-    const PhysicalDeviceInfo *DeviceInfo, ThreadPoolInterface *ComputePool,
-    ComputePipeline *&BoundPipeline, GraphicsPipeline *&BoundGraphicsPipeline,
-    GraphicsState &Gfx, std::vector<BoundSetState> &BoundGraphicsSets,
+    const PhysicalDeviceInfo *DeviceInfo, Device *ExecutionDevice,
+    ThreadPoolInterface *ComputePool, ComputePipeline *&BoundPipeline,
+    GraphicsPipeline *&BoundGraphicsPipeline, GraphicsState &Gfx,
+    std::vector<BoundSetState> &BoundGraphicsSets,
     std::vector<BoundSetState> &BoundComputeSets,
     std::vector<uint8_t> &PushConstantsGraphics,
     std::vector<uint8_t> &PushConstantsCompute,
@@ -3081,8 +3120,8 @@ Error executeCommandsInto(
       if (Error E = validateGroupCount(DeviceInfo, Cmd.Count))
         return E;
       if (Error E =
-              runDispatch(*BoundPipeline, Cmd.Base, Cmd.Count, ComputePool,
-                          BoundComputeSets, PushConstantsCompute,
+              runDispatch(ExecutionDevice, *BoundPipeline, Cmd.Base, Cmd.Count,
+                          ComputePool, BoundComputeSets, PushConstantsCompute,
                           ActivePipelineStatsQueries))
         return E;
       break;
@@ -3110,9 +3149,10 @@ Error executeCommandsInto(
       std::memcpy(Count.data(), IndirectData, sizeof(Count));
       if (Error E = validateGroupCount(DeviceInfo, Count))
         return E;
-      if (Error E = runDispatch(*BoundPipeline, {0, 0, 0}, Count, ComputePool,
-                                BoundComputeSets, PushConstantsCompute,
-                                ActivePipelineStatsQueries))
+      if (Error E =
+              runDispatch(ExecutionDevice, *BoundPipeline, {0, 0, 0}, Count,
+                          ComputePool, BoundComputeSets, PushConstantsCompute,
+                          ActivePipelineStatsQueries))
         return E;
       break;
     }
@@ -3257,9 +3297,9 @@ Error executeCommandsInto(
     case RecordedCommand::Kind::ExecuteCommands:
       for (const CommandBuffer *Secondary : Cmd.SecondaryBuffers)
         if (Error E = executeCommandsInto(
-                Secondary->commands(), DeviceInfo, ComputePool, BoundPipeline,
-                BoundGraphicsPipeline, Gfx, BoundGraphicsSets, BoundComputeSets,
-                PushConstantsGraphics, PushConstantsCompute,
+                Secondary->commands(), DeviceInfo, ExecutionDevice, ComputePool,
+                BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
+                BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
                 ActiveOcclusionQueries, ActivePipelineStatsQueries))
           return E;
       break;
@@ -3890,7 +3930,8 @@ Error executeCommandsInto(
 
 } // namespace
 
-llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf) {
+llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf,
+                                               Device *ExecutionDevice) {
   ComputePipeline *BoundPipeline = nullptr;
   GraphicsPipeline *BoundGraphicsPipeline = nullptr;
   GraphicsState Gfx;
@@ -3915,10 +3956,10 @@ llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf) {
   std::vector<ActiveOcclusionQuery> ActiveOcclusionQueries;
   std::vector<ActivePipelineStatsQuery> ActivePipelineStatsQueries;
   return executeCommandsInto(
-      CmdBuf.commands(), DeviceInfo, CmdBuf.getComputePool(), BoundPipeline,
-      BoundGraphicsPipeline, Gfx, BoundGraphicsSets, BoundComputeSets,
-      PushConstantsGraphics, PushConstantsCompute, ActiveOcclusionQueries,
-      ActivePipelineStatsQueries);
+      CmdBuf.commands(), DeviceInfo, ExecutionDevice, CmdBuf.getComputePool(),
+      BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
+      BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
+      ActiveOcclusionQueries, ActivePipelineStatsQueries);
 }
 
 namespace feme::vulkan {

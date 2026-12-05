@@ -8,6 +8,7 @@
 
 #include "QueryPool.h"
 #include "Icd.h"
+#include "Objects.h"
 
 #include <cstring>
 
@@ -70,10 +71,13 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetQueryPool(VkDevice, VkQueryPool queryPool,
   return VK_SUCCESS;
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL
-vkGetQueryPoolResults(VkDevice, VkQueryPool queryPool, uint32_t firstQuery,
-                      uint32_t queryCount, size_t dataSize, void *pData,
-                      VkDeviceSize stride, VkQueryResultFlags flags) {
+VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(
+    VkDevice device, VkQueryPool queryPool, uint32_t firstQuery,
+    uint32_t queryCount, size_t dataSize, void *pData, VkDeviceSize stride,
+    VkQueryResultFlags flags) {
+  Device &Dev = *fromHandle<Device>(device);
+  if (Dev.isLost())
+    return VK_ERROR_DEVICE_LOST;
   auto *Pool = fromHandle<QueryPool>(queryPool);
   bool Is64Bit = (flags & VK_QUERY_RESULT_64_BIT) != 0;
   bool WithAvailability = (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) != 0;
@@ -94,8 +98,24 @@ vkGetQueryPoolResults(VkDevice, VkQueryPool queryPool, uint32_t firstQuery,
   // destroy the test's own render targets while that worker thread was
   // still using them, crashing in `ImageView::dimension()` via a
   // dangling `ImageView*`).
-  if ((flags & VK_QUERY_RESULT_WAIT_BIT) != 0)
-    Pool->waitAvailable(firstQuery, queryCount, getSafetyNetTimeoutNs());
+  if ((flags & VK_QUERY_RESULT_WAIT_BIT) != 0) {
+    auto Deadline = std::chrono::steady_clock::now() +
+                    std::chrono::nanoseconds(getSafetyNetTimeoutNs());
+    while (true) {
+      if (Dev.isLost())
+        return VK_ERROR_DEVICE_LOST;
+      auto Remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           Deadline - std::chrono::steady_clock::now())
+                           .count();
+      if (Remaining <= 0 ||
+          Pool->waitAvailable(
+              firstQuery, queryCount,
+              std::min<uint64_t>(Remaining, DeviceLostPollSliceNs)))
+        break;
+    }
+  }
+  if (Dev.isLost())
+    return VK_ERROR_DEVICE_LOST;
 
   VkResult Result = VK_SUCCESS;
   for (uint32_t I = 0; I != queryCount; ++I) {

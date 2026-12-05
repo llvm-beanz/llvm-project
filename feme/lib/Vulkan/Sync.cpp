@@ -109,9 +109,9 @@ void applySignals(ArrayRef<SemaphoreOp> Signals) {
 
 /// Executes every command buffer in \p CommandBuffers, in order, returning
 /// the first failure if any (shared by `vkQueueSubmit`/`vkQueueSubmit2`).
-VkResult executeCommandBuffers(ArrayRef<CommandBuffer *> CmdBufs) {
+VkResult executeCommandBuffers(Device &Dev, ArrayRef<CommandBuffer *> CmdBufs) {
   for (CommandBuffer *CmdBuf : CmdBufs) {
-    if (Error E = executeCommandBuffer(*CmdBuf)) {
+    if (Error E = executeCommandBuffer(*CmdBuf, &Dev)) {
       logCreationFailure(std::move(E), "vkQueueSubmit");
       return VK_ERROR_INITIALIZATION_FAILED;
     }
@@ -493,7 +493,7 @@ std::function<void()> makeSubmissionTask(Device &Dev,
       // execution at all.
       feme::vulkan::ScopedPhaseTimer PhaseTimer(
           feme::vulkan::Phase::CommandBufferExec);
-      ExecResult = executeCommandBuffers(CmdBufs);
+      ExecResult = executeCommandBuffers(Dev, CmdBufs);
     }
     if (ExecResult != VK_SUCCESS) {
       Dev.markLost();
@@ -941,7 +941,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice,
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(
-    VkDevice, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) {
+    VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) {
+  Device &Dev = *fromHandle<Device>(device);
+  if (Dev.isLost())
+    return VK_ERROR_DEVICE_LOST;
   // (Roadmap L228) Genuinely blocks: a real, concurrently running host
   // thread's own `vkSignalSemaphore` call, or a different queue's own
   // `QueueExecutor` worker thread's own signal (roadmap L228(h)/(i)), may
@@ -958,18 +961,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(
   // return.
   timeout = applyWaitSafetyNet(timeout);
 
-  // A single semaphore is the common case (and the only one where
-  // `VK_SEMAPHORE_WAIT_ANY_BIT` and the default all-of behavior are
-  // indistinguishable), so it blocks directly on that one semaphore's own
-  // condition variable rather than the coarser multi-semaphore handling
-  // below.
-  if (pWaitInfo->semaphoreCount == 1) {
-    bool Reached = fromHandle<Semaphore>(pWaitInfo->pSemaphores[0])
-                       ->waitTimeline(pWaitInfo->pValues[0], timeout);
-    return Reached ? VK_SUCCESS : VK_TIMEOUT;
-  }
-
-  bool WaitAll = (pWaitInfo->flags & VK_SEMAPHORE_WAIT_ANY_BIT) == 0;
+  bool WaitAll = pWaitInfo->semaphoreCount == 1 ||
+                 (pWaitInfo->flags & VK_SEMAPHORE_WAIT_ANY_BIT) == 0;
   if (WaitAll) {
     // Blocking on each semaphore in turn is equivalent to waiting for all
     // of them together (a signaled timeline counter never un-signals), so
@@ -978,18 +971,22 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(
     auto Deadline =
         std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
     for (uint32_t I = 0; I != pWaitInfo->semaphoreCount; ++I) {
-      uint64_t Remaining =
-          timeout == UINT64_MAX
-              ? UINT64_MAX
-              : static_cast<uint64_t>(std::max<int64_t>(
-                    0, std::chrono::duration_cast<std::chrono::nanoseconds>(
-                           Deadline - std::chrono::steady_clock::now())
-                           .count()));
-      if (!fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
-               ->waitTimeline(pWaitInfo->pValues[I], Remaining))
-        return VK_TIMEOUT;
+      auto *Sem = fromHandle<Semaphore>(pWaitInfo->pSemaphores[I]);
+      while (true) {
+        if (Dev.isLost())
+          return VK_ERROR_DEVICE_LOST;
+        if (Sem->waitTimeline(pWaitInfo->pValues[I], 0))
+          break;
+        auto Remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             Deadline - std::chrono::steady_clock::now())
+                             .count();
+        if (Remaining <= 0)
+          return VK_TIMEOUT;
+        Sem->waitTimeline(pWaitInfo->pValues[I],
+                          std::min<uint64_t>(Remaining, DeviceLostPollSliceNs));
+      }
     }
-    return VK_SUCCESS;
+    return Dev.isLost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
   }
 
   // `VK_SEMAPHORE_WAIT_ANY_BIT`: succeeds as soon as *any one* semaphore
@@ -999,6 +996,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(
   auto Deadline =
       std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
   while (true) {
+    if (Dev.isLost())
+      return VK_ERROR_DEVICE_LOST;
     for (uint32_t I = 0; I != pWaitInfo->semaphoreCount; ++I)
       if (fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
               ->waitTimeline(pWaitInfo->pValues[I], 0))
@@ -1042,7 +1041,10 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyEvent(
   Allocator(pAllocator).destroy(Ev);
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL vkGetEventStatus(VkDevice, VkEvent event) {
+VKAPI_ATTR VkResult VKAPI_CALL vkGetEventStatus(VkDevice device,
+                                                VkEvent event) {
+  if (fromHandle<Device>(device)->isLost())
+    return VK_ERROR_DEVICE_LOST;
   return fromHandle<Event>(event)->isSignaled() ? VK_EVENT_SET : VK_EVENT_RESET;
 }
 

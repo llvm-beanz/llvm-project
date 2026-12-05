@@ -26,7 +26,13 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/AssumptionCache.h"
+#include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Analysis/ScalarEvolutionExpressions.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -35,6 +41,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/MemoryBufferRef.h"
 #include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
 #include <cassert>
@@ -669,6 +676,56 @@ compileComputePipeline(const VkComputePipelineCreateInfo &CreateInfo,
     return AsLLVMIR.takeError();
 
   llvm::Module &LLVMMod = AsLLVMIR->getLLVMModule();
+  // Proven finite kernels retain their existing execution and cost. Unknown
+  // bounds need cooperative polls so native execution cannot prevent teardown.
+  for (llvm::Function &F : LLVMMod) {
+    if (F.isDeclaration())
+      continue;
+    DominatorTree DT(F);
+    SmallVector<AllocaInst *, 8> Locals;
+    for (Instruction &I : F.getEntryBlock())
+      if (auto *Local = dyn_cast<AllocaInst>(&I);
+          Local && isAllocaPromotable(Local))
+        Locals.push_back(Local);
+    // glslang represents induction variables with function-local memory.
+    // Promote only ordinary eligible locals before asking about loop bounds.
+    if (!Locals.empty())
+      PromoteMemToReg(Locals, DT);
+    LoopInfo LI(DT);
+    if (LI.empty())
+      continue;
+    AssumptionCache AC(F);
+    TargetLibraryInfoImpl TLIImpl(Triple(LLVMMod.getTargetTriple()));
+    TargetLibraryInfo TLI(TLIImpl);
+    ScalarEvolution SE(F, TLI, AC, DT, LI);
+    bool NeedsGuard = llvm::any_of(LI.getLoopsInPreorder(), [&](Loop *L) {
+      if (isa<SCEVConstant>(SE.getConstantMaxBackedgeTakenCount(L)))
+        return false;
+      auto *Branch = dyn_cast<CondBrInst>(L->getHeader()->getTerminator());
+      if (!Branch || !L->contains(Branch->getSuccessor(0)) ||
+          L->contains(Branch->getSuccessor(1)))
+        return true;
+      auto *Compare = dyn_cast<ICmpInst>(Branch->getCondition());
+      if (!Compare || (Compare->getPredicate() != ICmpInst::ICMP_SLT &&
+                       Compare->getPredicate() != ICmpInst::ICMP_ULT))
+        return true;
+      auto *Counter =
+          dyn_cast<SCEVAddRecExpr>(SE.getSCEV(Compare->getOperand(0)));
+      if (!Counter || Counter->getLoop() != L || !Counter->isAffine())
+        return true;
+      auto *Start = dyn_cast<SCEVConstant>(Counter->getStart());
+      auto *Step = dyn_cast<SCEVConstant>(Counter->getStepRecurrence(SE));
+      // Zero-based unit increments cannot wrap while less than any bound of
+      // the same integer type, even when the resource-derived bound changes.
+      return !Start || !Start->getAPInt().isZero() || !Step ||
+             !Step->getAPInt().isOne();
+    });
+    if (NeedsGuard) {
+      LLVMMod.addModuleFlag(llvm::Module::Warning,
+                            "feme.cpu.cooperative_execution", 1);
+      break;
+    }
+  }
 
   // (roadmap L12c) Resolve any unbounded (`RuntimeDescriptorArray`) resource
   // range against this pipeline's own layout before compiling -- see that

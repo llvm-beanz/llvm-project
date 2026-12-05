@@ -2075,10 +2075,11 @@ condition variable:
 The queue executor waits without holding object-global locks needed by another
 queue to signal. Device loss is latched once: subsequent queue/device operations
 return `VK_ERROR_DEVICE_LOST`, and all pending host waits are awakened (in
-practice, "awakened" means each blocked wait's own bounded safety-net timeout,
-below, eventually re-checks `isLost()` -- there is no separate immediate
-broadcast-wake channel, judged an acceptable simplification since the safety
-net already bounds every wait's worst-case latency).
+practice, fence, timeline-semaphore and query-result host waits re-check
+`isLost()` in slices of at most 50 milliseconds, excluding host scheduling
+delays). There is no separate broadcast-wake channel.
+Event status and query/timeline waits report retained loss even when called
+after the failed work has already drained.
 
 Every synchronization primitive's own state (`Fence`/`Semaphore`, both the
 binary and timeline sides) is now genuinely mutex/condition-variable
@@ -2107,15 +2108,31 @@ Finite CPU workloads can legitimately exceed it: the experimental CTS
 4096/8192 nested-loop stress cases pass unchanged with a five-minute bound,
 but the 4096 case fails with a thirty-second bound.
 
-The safety net bounds synchronization waits, **not native shader execution**.
-It is not a GPU-style TDR (timeout-detection-and-recovery) implementation:
-timing out a fence or latching device loss does not interrupt an executing
-CPU shader. An intentional infinite shader can therefore still prevent
-queue/device destruction from joining its worker. Vulkan compute pipelines
-do not currently enable the CPU target's optional cooperative-execution
-guard. A real watchdog requires guarded execution, retained failure
-propagation and tested queue teardown; increasing finite-workload budgets
-does not implement that recovery.
+Compute pipelines with potentially nonterminating loops enable the CPU
+target's existing cooperative-execution guard. Standard promotion exposes
+ordinary function-local induction variables to loop analysis. Constant
+maximum backedge counts and zero-based unit-step integer counters tested
+with strict less-than bounds prove finite loops; changing resource
+bounds cannot let those counters wrap before the header comparison fails.
+Other loops retain cooperative entry/backedge/barrier-region polls.
+
+Each guarded dispatch borrows a shared cancellation context through the
+workgroup scheduler's join, including direct/base/indirect dispatches and
+secondary command buffers. Its deadline uses the synchronization safety-net
+budget minus two host device-loss poll slices, capped at half a short budget,
+so the default five-second policy leaves 100 milliseconds for propagation.
+Failure is retained in the context. Watchdog loss is published to the device
+only after every scheduled workgroup returns, before command execution
+reports its error. This repairs the original intentional-infinite compute
+case and permits safe queue/device teardown without killing native threads.
+
+This is not a general GPU-style TDR implementation. Proven finite kernels
+retain their previous unguarded execution and still need sufficient host
+wait/process budgets; other shader stages and broader cross-queue recovery
+need independent verification. The experimental device-loss CTS case itself
+requests five-second waits: raising the global safety-net budget for that
+case also delays cancellation and can produce its timeout quality warning.
+Verify default recovery separately from larger-budget finite stress cases.
 `QueueExecutor::waitIdle` (backing `vkQueueWaitIdle`/`vkDeviceWaitIdle`) uses a
 deliberately longer bound (`QueueIdleSafetyNetTimeoutNs`, four times a single
 task's own internal safety net) so it always comfortably outlasts any one
