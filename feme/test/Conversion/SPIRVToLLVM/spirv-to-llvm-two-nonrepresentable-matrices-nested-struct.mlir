@@ -46,7 +46,7 @@
 // CHECK-LABEL: llvm.func @read
 // CHECK: %[[SD_IDX:.*]] = llvm.mlir.constant(2 : i32) : i32
 // CHECK-NEXT: %[[SD_FIELD:.*]] = llvm.call_intrinsic "llvm.spv.resource.getpointer"(%{{.*}}, %[[SD_IDX]])
-// CHECK: llvm.getelementptr inbounds %[[SD_FIELD]][0, 5, 4]
+// CHECK: llvm.getelementptr inbounds %[[SD_FIELD]][0, 4, 4]
 // CHECK: llvm.load %{{.*}} : !llvm.ptr<12> -> !llvm.array<4 x struct<packed (array<2 x f32>, array<8 x i8>)>>
 spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader], []> {
   spirv.GlobalVariable @cb bind(0, 0) : !spirv.ptr<!spirv.struct<(si32 [0], !sD [16], f32 [192]), Block>, Uniform>

@@ -6090,14 +6090,13 @@ mlir::Type getTightMatrixType(mlir::spirv::MatrixType MatrixTy,
 /// convertOffsetStructTypeIgnoringDecorations below), rather than as an
 /// ordinary top-level member (that same function's own primary loop,
 /// which already makes this exact substitution choice for a *direct*,
-/// not-yet-retried top-level member -- see its own `isMatrixLayoutRepresentable`/
-/// `getPhysicalMatrixMemberType` call). If \p Index's own RowMajor/
-/// MatrixStride decorations are representable by the ordinary, natural
-/// column-major conversion (isMatrixLayoutRepresentable), this only
-/// tightens away that natural conversion's own vector-ABI-rounding
-/// padding (getTightMatrixType) -- this retry's own original purpose,
-/// unrelated to RowMajor/MatrixStride at all. Otherwise (roadmap L124(o))
-/// substitutes \p MatrixTy's own physical, transposed/padded layout
+/// not-yet-retried top-level member -- see its own
+/// `isMatrixLayoutRepresentable`/ `getPhysicalMatrixMemberType` call). If \p
+/// Index's own RowMajor/ MatrixStride decorations are representable by the
+/// ordinary, natural column-major conversion (isMatrixLayoutRepresentable),
+/// alignment-free marker columns retain the declared stride, including any
+/// trailing padding. Otherwise (roadmap L124(o)) substitutes \p
+/// MatrixTy's own physical, transposed/padded layout
 /// (getPhysicalMatrixMemberType) instead: a naive tighten alone silently
 /// drops the RowMajor transpose and/or MatrixStride padding a non-
 /// representable member's own real physical layout needs, producing an
@@ -6113,8 +6112,22 @@ mlir::Type getTightOrPhysicalMatrixMemberType(
   mlir::Type NaturalMatrixTy = Converter.convertType(MatrixTy);
   if (!NaturalMatrixTy)
     return nullptr;
-  if (isMatrixLayoutRepresentable(Struct, Index, NaturalMatrixTy))
-    return getTightMatrixType(MatrixTy, Converter);
+  if (isMatrixLayoutRepresentable(Struct, Index, NaturalMatrixTy)) {
+    mlir::Type TightMatrixTy = getTightMatrixType(MatrixTy, Converter);
+    if (TightMatrixTy &&
+        isMatrixLayoutRepresentable(Struct, Index, TightMatrixTy))
+      return TightMatrixTy;
+    mlir::DataLayout DL;
+    uint64_t Stride =
+        DL.getTypeSize(mlir::cast<mlir::LLVM::LLVMArrayType>(NaturalMatrixTy)
+                           .getElementType());
+    mlir::Type ColumnTy = getStridedTightVectorArrayType(
+        mlir::cast<mlir::VectorType>(MatrixTy.getColumnType()), Stride,
+        Converter);
+    if (!ColumnTy)
+      return nullptr;
+    return mlir::LLVM::LLVMArrayType::get(ColumnTy, MatrixTy.getNumColumns());
+  }
   std::optional<MatrixMemberLayout> Layout =
       getMatrixMemberLayout(Struct, Index);
   if (!Layout)
@@ -7302,11 +7315,10 @@ mlir::Type layOutStructIfOffsetsMatch(
       uint64_t Gap = DeclaredOffset - Cursor;
       Laid.push_back(mlir::LLVM::LLVMArrayType::get(
           mlir::IntegerType::get(Type.getContext(), 8), Gap));
-      // The byte-array pad's own (1-byte) alignment cannot itself force
-      // Member any further forward -- Member must already land exactly on
-      // DeclaredOffset once the pad reaches it, or no amount of padding
-      // can reproduce this declared layout.
-      if (llvm::alignTo(DeclaredOffset, Alignment) != DeclaredOffset)
+      // Strict retries retain natural alignment; the explicit-gap retry
+      // can use scalar alignment because the resulting struct is packed.
+      if (!AllowInteriorPad &&
+          llvm::alignTo(DeclaredOffset, Alignment) != DeclaredOffset)
         return nullptr;
     }
     Cursor = DeclaredOffset;
@@ -18309,6 +18321,15 @@ void feme::spirv::populateSPIRVToLLVMTargetTypeConversions(
           return std::nullopt;
         if (unsigned Stride = Type.getArrayStride()) {
           mlir::DataLayout DL;
+          // A trailing vec3 can make a scalar-layout struct wider than its
+          // declared stride. Tighten its fields before sizing the array.
+          if (auto StructTy = mlir::dyn_cast<mlir::spirv::StructType>(
+                  Type.getElementType());
+              StructTy && DL.getTypeSize(ElementType) > Stride) {
+            ElementType = getTightNestedStructType(StructTy, TypeConverter);
+            if (!ElementType || DL.getTypeSize(ElementType) > Stride)
+              return std::nullopt;
+          }
           if (mlir::Type Padded = padStructToSize(ElementType, Stride, DL)) {
             ElementType = Padded;
           } else {
