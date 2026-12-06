@@ -149999,3 +149999,56 @@ No push, unrelated-file modification, or remote stack mutation occurred.
 Before this append, preserve all 9,625,709 bytes exactly, SHA256
 233d8fd240765d4bcecd20edd4c60cf60b099ada35fcace350ba0e1eb3592712.
 Commit this verification append separately and last.
+
+# Roadmap consolidation and current-state audit (2026-12-06)
+
+Consolidated Roadmap.md from 3,639 lines / 4,417,493 bytes to
+569 lines / 32,634 bytes. Completed implementation and investigation groups
+are summarized, with history retained in Git and the existing reports/logs.
+All previous section headings are preserved. The document now separates
+scoped completion, remaining implementation, deferred capabilities,
+historical reproducer revalidation, and independent qualification.
+
+Read-only compiler/backend, Vulkan/graphics and HLSL/testing audits supplied
+current source/test evidence; WARP state follows its owning concise roadmap.
+Corrected stale greenfield graphics claims, missing DXBC groupshared/thread
+dimensions, sampler/resource/aggregate restrictions, R38's misidentified
+opcode-83 blocker, R40 decorations, and historical transform-feedback/
+storage-format failure handoffs. W0/W1 are complete; W2 remains bounded and
+partial. Mandatory YCbCr is no longer listed as wholly out of scope.
+
+Representative implementation evidence: lib/Core/Context.cpp:42 remains the
+eager-dialect TODO; lib/Transforms/DXIL/SPIRVRaising.cpp:38-44 retains
+element-field limits; lib/Graphics/StageLink.cpp:59-105 implements location
+linkage; lib/Transforms/CPU/SPIRVResourceLowering.cpp:2080-2107 supports the
+already closed gather shapes; the
+remaining comparison-gather scope is CubeArray. Renderer tile/reference
+controls at tools/feme-render/feme-render.cpp:460-470,489-490 remain
+placeholders, while worker 1/8/64 determinism already has native tests.
+These source paths are beneath feme/ except the MLIR decoration/opcode
+implementations referenced by the source audit.
+
+Live Vulkan 1.4 query verification confirms 114/150 fields with exact
+manifest agreement, including all 21 inventoried 1.4 fields. Mandatory
+feature diagnostics pass; zero certification-version reporting remains
+truthful and separate. Four inherited mandatory query entrypoints, broader
+CFG/barrier/watchdog and volatile-image behavior, compiler/resource/native
+backend breadth, optional graphics/width/format/indexing groups, ray tracing,
+W2-W7 and independent testing/qualification remain explicit work.
+
+Validation checked all 13 relative links, table column counts and previous
+headings. The dependency-built, assertion-enabled, cached, no-PCH retry-free
+check-feme passed: 4567 PASS / 29 UNSUPPORTED, 177.72 seconds. FeMe CPU Vulkan
+Device identity was confirmed before runs. No CTS/offload aggregate was
+invented or rerun; retained offload baselines are labeled as such.
+Session files preserve roadmap-before-simplification.txt,
+roadmap-original-rows.json, roadmap-simplification-verification.json,
+roadmap-feature-audit-20261206.json and roadmap-check-feme.json/.log.
+
+Next steps: prioritize K1/K2 required queries and supported-scope correctness,
+refresh full CTS/offload evidence, then implement the explicitly grouped
+optional graphics/ray and WARP work with independent API-semantic gates.
+Roadmap commit: 872b84429b2e. No push or unrelated-file change.
+Preserve every preceding 9,627,735 bytes exactly, SHA256
+bb64044ec536c3186435caeff2be2302380e5195736e89f7cad45c88260804dd.
+Commit this verification append separately and last.
