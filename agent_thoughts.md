@@ -149964,3 +149964,38 @@ Implementation commit: b6038be0a4d6. No push or history rewrite.
 Preserve every preceding 9,582,139 byte exactly, SHA256
 956e3ab37b6eb9e789cafeda2f2bc35f3c5f7f45b7cca6c5b5cdc3f4f902fa63.
 Commit this append separately and last.
+
+# Rebase onto beanz/cbieneman/feme verification (2026-12-06)
+
+Fetched beanz's cbieneman/feme at a72fc6708a78 and rebased the current
+branch in place. The original e186f812a4e9 tip is retained at
+refs/copilot/e204ed9a/pre-rebase-20261206. All 203 local commits replayed;
+range-diff contains 202 identical patches and one notes-only conflict
+whose context changed. No replay commit was dropped or added.
+The rebased tip before validation documentation was 452ed400132f.
+
+The sole conflict was agent_thoughts.md. Both histories were append-only
+from their 9,247,785-byte common log. The exact merged log is upstream's
+9,289,153 bytes followed by the original local 336,556-byte suffix:
+9,625,709 bytes total. Both histories retain their original bytes and
+order. The incoming non-log patch and applied non-log patch have the
+same stable patch ID, b8781c30d73805b0e9289354ec0571144d831b89.
+The remote tip was rechecked and remained a72fc6708a78.
+
+Validation rebuilt feme-test-depends with assertions, sccache, and no PCH,
+then confirmed FeMe CPU Vulkan Device in the launch shell. Full retry-free
+check-feme passed: 4567 PASS / 29 UNSUPPORTED in 159.10 seconds.
+The incoming lit TestRunner unit test passed after prepare-check-lit
+created its configured build-tree test copy. The first direct invocation
+failed during configuration because that copy did not exist, not because
+of a failing test. Commit cac5a38d7cd9 records the preparation requirement
+in feme/.instructions.md. Native Windows-specific tests remain skipped
+on this macOS host; no compiler/runtime fix was required.
+
+Session files preserve rebase-20261206-snapshot.json,
+rebase-20261206-range-diff.txt, rebase-20261206-verification.json,
+rebase-20261206-build.log, and rebase-20261206-check-feme.json/.log.
+No push, unrelated-file modification, or remote stack mutation occurred.
+Before this append, preserve all 9,625,709 bytes exactly, SHA256
+233d8fd240765d4bcecd20edd4c60cf60b099ada35fcace350ba0e1eb3592712.
+Commit this verification append separately and last.
