@@ -24,6 +24,25 @@ using namespace feme::cpu;
 
 namespace {
 
+std::array<FemeImageSubresourceLayout, 3>
+computePlaneLayouts(ResourceFormat Format, uint32_t Width, uint32_t Height) {
+  uint64_t ChromaW = (uint64_t(Width) + 1) / 2;
+  uint64_t ChromaH = (uint64_t(Height) + 1) / 2;
+  uint64_t LumaSize = uint64_t(Width) * Height;
+  bool TwoPlane = Format == ResourceFormat::G8_B8R8_2PLANE_420_UNORM;
+  uint64_t ChromaPitch = ChromaW * (TwoPlane ? 2 : 1);
+  uint64_t ChromaSize = ChromaPitch * ChromaH;
+  return {{{0, Width, LumaSize, 0},
+           {LumaSize, ChromaPitch, ChromaSize, 0},
+           {LumaSize + ChromaSize, ChromaW, ChromaW * ChromaH, 0}}};
+}
+
+uint32_t aspectPlane(VkImageAspectFlags Aspect) {
+  return Aspect == VK_IMAGE_ASPECT_PLANE_2_BIT   ? 2
+         : Aspect == VK_IMAGE_ASPECT_PLANE_1_BIT ? 1
+                                                 : 0;
+}
+
 /// The `feme::cpu::ImageDimension` \p Type/\p ArrayLayers/\p Depth
 /// corresponds to. `vkCreateImage` never sees a `VkImageViewType`, only a
 /// `VkImageType` plus the array-layer/depth counts that distinguish an array
@@ -89,6 +108,12 @@ Image::Image(VkImageType Type, ImageDimension Dimension, ResourceFormat Format,
   std::tie(MipLayouts, TotalSize) = computeSubresourceLayouts(
       Type, Width, Height, Depth, MipLevels, ArrayLayers, SampleCount,
       blockWidth(Format), blockHeight(Format), bytesPerBlock(Format));
+  if (isYcbcrFormat(Format)) {
+    PlaneLayouts = computePlaneLayouts(Format, Width, Height);
+    MipLayouts = {PlaneLayouts[0]};
+    unsigned Last = planeCount() - 1;
+    TotalSize = PlaneLayouts[Last].Offset + PlaneLayouts[Last].SlicePitch;
+  }
   Layouts.assign(size_t(MipLevels) * std::max(ArrayLayers, Depth),
                  VK_IMAGE_LAYOUT_UNDEFINED);
 }
@@ -99,6 +124,17 @@ bool Image::isInBounds(uint32_t MipLevel, uint32_t ArrayLayer, uint32_t X,
   return feme::image::isInBoundsSubresource(
       Type == VK_IMAGE_TYPE_3D, Width, Height, Depth, MipLevels, ArrayLayers,
       MipLevel, ArrayLayer, X, Y, Z, UnitWidth, UnitHeight);
+}
+
+void *Image::planePointer(uint32_t Plane, uint32_t X, uint32_t Y) const {
+  if (!isYcbcrFormat(Format) || Plane >= planeCount() ||
+      X >= (Plane ? (Width + 1) / 2 : Width) ||
+      Y >= (Plane ? (Height + 1) / 2 : Height))
+    return nullptr;
+  const auto &L = PlaneLayouts[Plane];
+  uint32_t Size = planeElementSize(Plane);
+  return dataForRange(L.Offset + uint64_t(Y) * L.RowPitch + uint64_t(X) * Size,
+                      Size);
 }
 
 void *Image::texelPointer(uint32_t MipLevel, uint32_t ArrayLayer, uint32_t X,
@@ -155,8 +191,13 @@ VkImageLayout Image::layout(uint32_t MipLevel, uint32_t ArrayLayer) const {
   return Layouts[size_t(MipLevel) * SlicesPerLevel + ArrayLayer];
 }
 
-ImageSubresourceLayout Image::subresourceLayout(uint32_t MipLevel,
-                                                uint32_t ArrayLayer) const {
+ImageSubresourceLayout
+Image::subresourceLayout(uint32_t MipLevel, uint32_t ArrayLayer,
+                         VkImageAspectFlags Aspect) const {
+  if (isYcbcrFormat(Format)) {
+    const auto &L = PlaneLayouts[aspectPlane(Aspect)];
+    return {L.Offset, L.SlicePitch, L.RowPitch, L.SlicePitch, 0};
+  }
   return computeSubresourceLayout(Type, Depth, MipLayouts[MipLevel], MipLevel,
                                   ArrayLayer);
 }
@@ -307,6 +348,13 @@ Sampler::Sampler(const VkSamplerCreateInfo &CreateInfo) : Descriptor{} {
   for (const auto *Base =
            static_cast<const VkBaseInStructure *>(CreateInfo.pNext);
        Base; Base = Base->pNext) {
+    if (Base->sType == VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO) {
+      auto *Info = reinterpret_cast<const VkSamplerYcbcrConversionInfo *>(Base);
+      if (Info->conversion)
+        Conversion =
+            fromHandle<SamplerYcbcrConversion>(Info->conversion)->info();
+      continue;
+    }
     if (Base->sType != VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO)
       continue;
     const auto *ReductionInfo =
@@ -324,7 +372,6 @@ Sampler::Sampler(const VkSamplerCreateInfo &CreateInfo) : Descriptor{} {
           static_cast<uint32_t>(SamplerReductionMode::WeightedAverage);
       break;
     }
-    break;
   }
 
   uint32_t Flags = 0;
@@ -488,6 +535,17 @@ supportedSampleCounts(const PhysicalDeviceInfo &Info, VkImageUsageFlags Usage,
 bool isValidImageShape(const VkImageCreateInfo &CreateInfo,
                        const PhysicalDeviceInfo &Info,
                        std::optional<feme::cpu::ResourceFormat> Format) {
+  if (Format && isYcbcrFormat(*Format)) {
+    if (CreateInfo.imageType != VK_IMAGE_TYPE_2D || CreateInfo.mipLevels != 1 ||
+        CreateInfo.arrayLayers != 1 ||
+        CreateInfo.samples != VK_SAMPLE_COUNT_1_BIT ||
+        (CreateInfo.flags & (VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT |
+                             VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT)) ||
+        (CreateInfo.usage &
+         ~(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+           VK_IMAGE_USAGE_TRANSFER_DST_BIT)))
+      return false;
+  }
   // No sparse binding (see "V5: Images and sampling"'s scope).
   // Roadmap L239: `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT` is now accepted
   // alongside the pre-existing `VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT` --
@@ -626,6 +684,12 @@ void fillImageMemoryRequirements(VkDeviceSize TotalSize,
 /// `isValidImageShape`/`supportedSampleCounts` above.
 VkDeviceSize computeImageCreateInfoSize(const VkImageCreateInfo &CreateInfo,
                                         feme::cpu::ResourceFormat Format) {
+  if (isYcbcrFormat(Format)) {
+    auto Planes = computePlaneLayouts(Format, CreateInfo.extent.width,
+                                      CreateInfo.extent.height);
+    unsigned Last = Format == ResourceFormat::G8_B8R8_2PLANE_420_UNORM ? 1 : 2;
+    return Planes[Last].Offset + Planes[Last].SlicePitch;
+  }
   return computeSubresourceLayouts(
              CreateInfo.imageType, CreateInfo.extent.width,
              CreateInfo.extent.height, CreateInfo.extent.depth,
@@ -637,7 +701,13 @@ VkDeviceSize computeImageCreateInfoSize(const VkImageCreateInfo &CreateInfo,
 
 ImageSubresourceLayout computeImageCreateInfoSubresourceLayout(
     const VkImageCreateInfo &CreateInfo, feme::cpu::ResourceFormat Format,
-    uint32_t MipLevel, uint32_t ArrayLayer) {
+    uint32_t MipLevel, uint32_t ArrayLayer, VkImageAspectFlags Aspect) {
+  if (isYcbcrFormat(Format)) {
+    auto Planes = computePlaneLayouts(Format, CreateInfo.extent.width,
+                                      CreateInfo.extent.height);
+    const auto &L = Planes[aspectPlane(Aspect)];
+    return {L.Offset, L.SlicePitch, L.RowPitch, L.SlicePitch, 0};
+  }
   std::vector<FemeImageSubresourceLayout> Layouts =
       computeSubresourceLayouts(
           CreateInfo.imageType, CreateInfo.extent.width,
@@ -762,7 +832,8 @@ VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
     VkDevice, VkImage image, const VkImageSubresource *pSubresource,
     VkSubresourceLayout *pLayout) {
   fillSubresourceLayout(fromHandle<Image>(image)->subresourceLayout(
-                            pSubresource->mipLevel, pSubresource->arrayLayer),
+                            pSubresource->mipLevel, pSubresource->arrayLayer,
+                            pSubresource->aspectMask),
                         *pLayout);
 }
 
@@ -773,7 +844,8 @@ VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout2KHR(
     VkSubresourceLayout2 *pLayout) {
   ImageSubresourceLayout Layout = fromHandle<Image>(image)->subresourceLayout(
       pSubresource->imageSubresource.mipLevel,
-      pSubresource->imageSubresource.arrayLayer);
+      pSubresource->imageSubresource.arrayLayer,
+      pSubresource->imageSubresource.aspectMask);
   fillSubresourceLayout(Layout, pLayout->subresourceLayout);
   fillSubresourceLayout2PNextChain(Layout, pLayout->pNext);
 }
@@ -796,7 +868,8 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceImageSubresourceLayoutKHR(
     return;
   }
   ImageSubresourceLayout Layout = computeImageCreateInfoSubresourceLayout(
-      CreateInfo, *Format, Subresource.mipLevel, Subresource.arrayLayer);
+      CreateInfo, *Format, Subresource.mipLevel, Subresource.arrayLayer,
+      Subresource.aspectMask);
   fillSubresourceLayout(Layout, pLayout->subresourceLayout);
   fillSubresourceLayout2PNextChain(Layout, pLayout->pNext);
 }
@@ -895,10 +968,24 @@ vkCreateImageView(VkDevice, const VkImageViewCreateInfo *pCreateInfo,
       Range.baseArrayLayer + LayerCount > ViewLayers)
     return VK_ERROR_INITIALIZATION_FAILED;
 
+  std::optional<VkSamplerYcbcrConversionCreateInfo> Conversion;
+  for (auto *Base = static_cast<const VkBaseInStructure *>(pCreateInfo->pNext);
+       Base; Base = Base->pNext)
+    if (Base->sType == VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO) {
+      auto *Info = reinterpret_cast<const VkSamplerYcbcrConversionInfo *>(Base);
+      if (Info->conversion)
+        Conversion =
+            fromHandle<SamplerYcbcrConversion>(Info->conversion)->info();
+    }
+  if (Conversion &&
+      (LevelCount != 1 || LayerCount != 1 || Img->type() != VK_IMAGE_TYPE_2D ||
+       Conversion->format != pCreateInfo->format))
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+
   Allocator Alloc(pAllocator);
-  ImageView *Obj = Alloc.create<ImageView>(VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
-                                           Img, pCreateInfo->viewType, *Format,
-                                           Range, pCreateInfo->components);
+  ImageView *Obj = Alloc.create<ImageView>(
+      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT, Img, pCreateInfo->viewType, *Format,
+      Range, pCreateInfo->components, Conversion);
   if (!Obj)
     return VK_ERROR_OUT_OF_HOST_MEMORY;
   *pView = toHandle<VkImageView>(Obj);
@@ -973,6 +1060,20 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSamplerYcbcrConversion(
     VkDevice, const VkSamplerYcbcrConversionCreateInfo *pCreateInfo,
     const VkAllocationCallbacks *pAllocator,
     VkSamplerYcbcrConversion *pYcbcrConversion) {
+  auto Format = mapVkFormat(pCreateInfo->format);
+  if (!Format || !isYcbcrFormat(*Format))
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+  if (isYcbcrFormat(*Format) &&
+      (pCreateInfo->chromaFilter != VK_FILTER_NEAREST ||
+       pCreateInfo->xChromaOffset != VK_CHROMA_LOCATION_COSITED_EVEN ||
+       pCreateInfo->yChromaOffset != VK_CHROMA_LOCATION_COSITED_EVEN))
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+  if (pCreateInfo->ycbcrModel <
+          VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY ||
+      pCreateInfo->ycbcrModel > VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 ||
+      (pCreateInfo->chromaFilter != VK_FILTER_NEAREST &&
+       pCreateInfo->chromaFilter != VK_FILTER_LINEAR))
+    return VK_ERROR_FEATURE_NOT_PRESENT;
   Allocator Alloc(pAllocator);
   SamplerYcbcrConversion *Obj = Alloc.create<SamplerYcbcrConversion>(
       VK_SYSTEM_ALLOCATION_SCOPE_OBJECT, *pCreateInfo);

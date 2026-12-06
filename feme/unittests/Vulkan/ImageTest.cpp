@@ -12,7 +12,9 @@
 #include "CommandBuffer.h"
 #include "EntryPoints.h"
 #include "Icd.h"
+#include "ImageOps.h"
 #include "Objects.h"
+#include "YcbcrConversion.h"
 
 #include "llvm/Support/Error.h"
 #include "llvm/Testing/Support/Error.h"
@@ -720,11 +722,6 @@ TEST_F(ImageTest, CreateViewAndSampler) {
   vkFreeMemory(Device, Memory, nullptr);
 }
 
-// Roadmap L236(a): vkCreateSamplerYcbcrConversion/vkDestroySamplerYcbcrConversion
-// are core 1.1 commands that must resolve via vkGetDeviceProcAddr regardless
-// of samplerYcbcrConversion's (always-false) feature bit -- see
-// SamplerYcbcrConversion's own comment (Image.h) for why this is a pure
-// metadata stub rather than real multi-planar sampling support.
 TEST_F(ImageTest, CreateAndDestroySamplerYcbcrConversion) {
   VkSamplerYcbcrConversionCreateInfo ConvInfo{};
   ConvInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO;
@@ -735,7 +732,7 @@ TEST_F(ImageTest, CreateAndDestroySamplerYcbcrConversion) {
                           VK_COMPONENT_SWIZZLE_IDENTITY,
                           VK_COMPONENT_SWIZZLE_IDENTITY,
                           VK_COMPONENT_SWIZZLE_IDENTITY};
-  ConvInfo.chromaFilter = VK_FILTER_LINEAR;
+  ConvInfo.chromaFilter = VK_FILTER_NEAREST;
 
   VkSamplerYcbcrConversion Conv = VK_NULL_HANDLE;
   ASSERT_EQ(vkCreateSamplerYcbcrConversion(Device, &ConvInfo, nullptr, &Conv),
@@ -747,6 +744,198 @@ TEST_F(ImageTest, CreateAndDestroySamplerYcbcrConversion) {
   vkDestroySamplerYcbcrConversion(Device, Conv, nullptr);
   // VK_NULL_HANDLE is a legal, explicitly no-op argument per spec.
   vkDestroySamplerYcbcrConversion(Device, VK_NULL_HANDLE, nullptr);
+}
+
+TEST_F(ImageTest, YcbcrPlanesTransferAndReconstruct) {
+  for (VkFormat Format : {VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
+                          VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM}) {
+    VkDeviceMemory Memory;
+    VkImage Handle = createBoundImage2DWithFormat(
+        Format, 4, 4,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        Memory);
+    Image &Img = *fromHandle<Image>(Handle);
+    ASSERT_EQ(Img.sizeInBytes(), 24u);
+    EXPECT_EQ(Img.planeLayouts()[1].Offset, 16u);
+    if (Img.planeCount() == 3)
+      EXPECT_EQ(Img.planeLayouts()[2].Offset, 20u);
+    std::array<uint8_t, 32> Source{};
+    std::fill_n(Source.begin(), 16, 16);
+    std::fill(Source.begin() + 16, Source.end(), 128);
+    for (unsigned Plane = 0; Plane != Img.planeCount(); ++Plane) {
+      VkBufferImageCopy Copy{};
+      Copy.bufferOffset = Img.planeLayouts()[Plane].Offset;
+      Copy.imageSubresource = {
+          VkImageAspectFlags(VK_IMAGE_ASPECT_PLANE_0_BIT << Plane), 0, 0, 1};
+      Copy.imageExtent = Plane ? VkExtent3D{2, 2, 1} : VkExtent3D{4, 4, 1};
+      ASSERT_THAT_ERROR(
+          copyBufferImageRegion(Img, true, Source.data(), Source.size(), Copy),
+          llvm::Succeeded());
+      VkImageSubresource Subresource{Copy.imageSubresource.aspectMask, 0, 0};
+      VkSubresourceLayout Layout{};
+      vkGetImageSubresourceLayout(Device, Handle, &Subresource, &Layout);
+      EXPECT_EQ(Layout.offset, Copy.bufferOffset);
+      EXPECT_EQ(Layout.rowPitch, Plane ? 2u * Img.planeElementSize(Plane) : 4u);
+      std::array<uint8_t, 32> Roundtrip{};
+      ASSERT_THAT_ERROR(copyBufferImageRegion(Img, false, Roundtrip.data(),
+                                              Roundtrip.size(), Copy),
+                        llvm::Succeeded());
+      EXPECT_EQ(std::memcmp(Roundtrip.data() + Layout.offset,
+                            Source.data() + Layout.offset, Layout.size),
+                0);
+    }
+    VkSamplerYcbcrConversionCreateInfo Conversion{};
+    Conversion.format = Format;
+    Conversion.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
+    Conversion.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+    auto Decoded = decodeYcbcrImageForSampling(Img, 0, 0, Conversion);
+    ASSERT_THAT_EXPECTED(Decoded, llvm::Succeeded());
+    std::array<float, 4> Color;
+    std::memcpy(Color.data(), Decoded->Texels.data(), sizeof(Color));
+    EXPECT_NEAR(Color[0], 0, 1e-6);
+    EXPECT_NEAR(Color[1], 0, 1e-6);
+    EXPECT_NEAR(Color[2], 0, 1e-6);
+    EXPECT_FLOAT_EQ(Color[3], 1);
+    // Nonuniform Cr distinguishes adjacent reconstructed chroma samples.
+    auto *Cr = static_cast<uint8_t *>(
+        Img.planePointer(Img.planeCount() == 2 ? 1 : 2, 1, 0));
+    Cr[Img.planeCount() == 2 ? 1 : 0] = 240;
+    Decoded = decodeYcbcrImageForSampling(Img, 0, 0, Conversion);
+    ASSERT_THAT_EXPECTED(Decoded, llvm::Succeeded());
+    std::memcpy(Color.data(), Decoded->Texels.data() + sizeof(Color),
+                sizeof(Color));
+    EXPECT_NEAR(Color[0], 0, 1e-6);
+    std::memcpy(Color.data(), Decoded->Texels.data() + 2 * sizeof(Color),
+                sizeof(Color));
+    EXPECT_NEAR(Color[0], .701, 1e-6);
+    EXPECT_NEAR(Color[2], 0, 1e-6);
+    auto Invalid = decodeYcbcrImageForSampling(Img, 1, 0, Conversion);
+    ASSERT_THAT_EXPECTED(Invalid, llvm::Failed());
+    vkDestroyImage(Device, Handle, nullptr);
+    vkFreeMemory(Device, Memory, nullptr);
+  }
+}
+
+TEST(YcbcrConversion, RangeMappingAndModels) {
+  VkSamplerYcbcrConversionCreateInfo Conversion{};
+  Conversion.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601;
+  Conversion.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+  auto Color =
+      convertYcbcrColor({128. / 255, 235. / 255, 128. / 255, .25}, Conversion);
+  EXPECT_NEAR(Color[0], 1, 1e-12);
+  EXPECT_NEAR(Color[1], 1, 1e-12);
+  EXPECT_NEAR(Color[2], 1, 1e-12);
+  EXPECT_EQ(Color[3], .25);
+  Conversion.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_IDENTITY;
+  Conversion.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
+  Conversion.components.r = VK_COMPONENT_SWIZZLE_B;
+  Conversion.components.b = VK_COMPONENT_SWIZZLE_R;
+  Color = convertYcbcrColor({1, .25, 128. / 255, 1}, Conversion);
+  EXPECT_EQ(Color[0], 0);
+  EXPECT_EQ(Color[1], .25);
+  EXPECT_NEAR(Color[2], 127. / 255, 1e-12);
+  Conversion.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY;
+  Conversion.components.r = VK_COMPONENT_SWIZZLE_ONE;
+  Conversion.components.a = VK_COMPONENT_SWIZZLE_ZERO;
+  Color = convertYcbcrColor({.1, .2, .3, .4}, Conversion);
+  EXPECT_EQ(Color, (std::array<double, 4>{1, .2, .1, 0}));
+}
+
+TEST_F(ImageTest, YcbcrConversionSnapshotsSurviveObjectDestruction) {
+  VkSamplerYcbcrConversionCreateInfo Conversion{};
+  Conversion.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO;
+  Conversion.format = VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM;
+  Conversion.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+  VkSamplerYcbcrConversion Handle;
+  ASSERT_EQ(
+      vkCreateSamplerYcbcrConversion(Device, &Conversion, nullptr, &Handle),
+      VK_SUCCESS);
+  VkSamplerYcbcrConversionInfo Info{};
+  Info.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO;
+  Info.conversion = Handle;
+  VkSamplerReductionModeCreateInfo Reduction{};
+  Reduction.sType = VK_STRUCTURE_TYPE_SAMPLER_REDUCTION_MODE_CREATE_INFO;
+  Reduction.reductionMode = VK_SAMPLER_REDUCTION_MODE_WEIGHTED_AVERAGE;
+  for (bool ConversionFirst : {false, true}) {
+    Info.pNext = ConversionFirst ? &Reduction : nullptr;
+    Reduction.pNext = ConversionFirst ? nullptr : &Info;
+    VkSamplerCreateInfo SamplerInfo{};
+    SamplerInfo.pNext =
+        ConversionFirst ? static_cast<void *>(&Info) : &Reduction;
+    VkSampler SamplerHandle;
+    ASSERT_EQ(vkCreateSampler(Device, &SamplerInfo, nullptr, &SamplerHandle),
+              VK_SUCCESS);
+    const auto &Snapshot = fromHandle<Sampler>(SamplerHandle)->conversion();
+    ASSERT_TRUE(Snapshot);
+    EXPECT_EQ(Snapshot->ycbcrModel,
+              VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709);
+    EXPECT_EQ(Snapshot->pNext, nullptr);
+    vkDestroySampler(Device, SamplerHandle, nullptr);
+  }
+  VkDeviceMemory Memory;
+  VkImage ImageHandle = createBoundImage2DWithFormat(
+      Conversion.format, 4, 4, VK_IMAGE_USAGE_SAMPLED_BIT, Memory);
+  Info.pNext = nullptr;
+  VkImageViewCreateInfo ViewInfo{};
+  ViewInfo.pNext = &Info;
+  ViewInfo.image = ImageHandle;
+  ViewInfo.format = Conversion.format;
+  ViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  ViewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VkImageView ViewHandle;
+  ASSERT_EQ(vkCreateImageView(Device, &ViewInfo, nullptr, &ViewHandle),
+            VK_SUCCESS);
+  vkDestroySamplerYcbcrConversion(Device, Handle, nullptr);
+  ASSERT_TRUE(fromHandle<ImageView>(ViewHandle)->conversion());
+  EXPECT_EQ(fromHandle<ImageView>(ViewHandle)->conversion()->format,
+            Conversion.format);
+  vkDestroyImageView(Device, ViewHandle, nullptr);
+  vkDestroyImage(Device, ImageHandle, nullptr);
+  vkFreeMemory(Device, Memory, nullptr);
+}
+
+TEST_F(ImageTest, ImageFormatProperties2ReportsConversionDescriptorCount) {
+  VkPhysicalDeviceImageFormatInfo2 Info{};
+  Info.format = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
+  Info.type = VK_IMAGE_TYPE_2D;
+  Info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  Info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+  VkSamplerYcbcrConversionImageFormatProperties Conversion{};
+  Conversion.sType =
+      VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_IMAGE_FORMAT_PROPERTIES;
+  Conversion.combinedImageSamplerDescriptorCount = 0xdeadbeef;
+  VkImageFormatProperties2 Properties{};
+  Properties.pNext = &Conversion;
+  ASSERT_EQ(
+      vkGetPhysicalDeviceImageFormatProperties2(Physical, &Info, &Properties),
+      VK_SUCCESS);
+  EXPECT_EQ(Conversion.combinedImageSamplerDescriptorCount, 1u);
+  EXPECT_EQ(Properties.imageFormatProperties.maxMipLevels, 1u);
+  EXPECT_EQ(Properties.imageFormatProperties.maxArrayLayers, 1u);
+  EXPECT_EQ(Properties.imageFormatProperties.sampleCounts,
+            VK_SAMPLE_COUNT_1_BIT);
+  Info.flags = VK_IMAGE_CREATE_DISJOINT_BIT;
+  EXPECT_EQ(
+      vkGetPhysicalDeviceImageFormatProperties2(Physical, &Info, &Properties),
+      VK_ERROR_FORMAT_NOT_SUPPORTED);
+  EXPECT_EQ(Properties.imageFormatProperties.maxExtent.width, 0u);
+  EXPECT_EQ(Conversion.combinedImageSamplerDescriptorCount, 0u);
+  Info.flags = 0;
+  VkPhysicalDeviceExternalImageFormatInfo External{};
+  External.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
+  External.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+  Info.pNext = &External;
+  VkExternalImageFormatProperties ExternalProperties{};
+  ExternalProperties.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES;
+  ExternalProperties.externalMemoryProperties.externalMemoryFeatures =
+      VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT;
+  Properties.pNext = &ExternalProperties;
+  EXPECT_EQ(
+      vkGetPhysicalDeviceImageFormatProperties2(Physical, &Info, &Properties),
+      VK_ERROR_FORMAT_NOT_SUPPORTED);
+  EXPECT_EQ(ExternalProperties.externalMemoryProperties.externalMemoryFeatures,
+            0u);
 }
 
 TEST_F(ImageTest, LayoutTrackingViaPipelineBarrier) {

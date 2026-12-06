@@ -30,6 +30,31 @@ using namespace feme::vulkan;
 using namespace llvm;
 
 namespace {
+Expected<unsigned> copyPlane(const Image &Img, VkImageAspectFlags Aspect) {
+  if (!feme::cpu::isYcbcrFormat(Img.format()))
+    return 0;
+  unsigned Plane;
+  switch (Aspect) {
+  case VK_IMAGE_ASPECT_PLANE_0_BIT:
+    Plane = 0;
+    break;
+  case VK_IMAGE_ASPECT_PLANE_1_BIT:
+    Plane = 1;
+    break;
+  case VK_IMAGE_ASPECT_PLANE_2_BIT:
+    Plane = 2;
+    break;
+  default:
+    return createStringError(
+        inconvertibleErrorCode(),
+        "multi-planar image copies must name exactly one plane");
+  }
+  if (Plane >= Img.planeCount())
+    return createStringError(inconvertibleErrorCode(),
+                             "image copy plane is out of range");
+  return Plane;
+}
+
 /// Rounds \p F to the nearest representable IEEE binary16 (half-precision)
 /// value and widens it back to `float` -- mirrors `feme::graphics`'s own
 /// private `floatToHalfBits`/`halfBitsToFloat` round-trip
@@ -274,6 +299,12 @@ Error copyBufferImageRegion(Image &Img, bool ToImage, void *BufferBase,
   uint32_t BlockW = blockWidth(Img.format());
   uint32_t BlockH = blockHeight(Img.format());
   uint32_t UnitSize = bytesPerBlock(Img.format());
+  auto Plane = copyPlane(Img, Region.imageSubresource.aspectMask);
+  if (!Plane)
+    return Plane.takeError();
+  bool Planar = feme::cpu::isYcbcrFormat(Img.format());
+  if (Planar)
+    UnitSize = Img.planeElementSize(*Plane);
   if (CombinedDepthStencil) {
     // The buffer side's per-texel size is the single named aspect's own,
     // smaller size, not the combined texel's -- see this function's file
@@ -322,11 +353,20 @@ Error copyBufferImageRegion(Image &Img, bool ToImage, void *BufferBase,
                                    "range of its buffer");
         auto *BufferRow = static_cast<uint8_t *>(BufferBase) + BufferOffset;
         void *ImageRow =
-            Compressed
+            Planar ? Img.planePointer(*Plane, OffsetXUnits, OffsetYUnits + Y)
+            : Compressed
                 ? Img.blockPointer(MipLevel, ArrayLayer, OffsetXUnits,
                                    OffsetYUnits + Y, Region.imageOffset.z + Z)
                 : Img.texelPointer(MipLevel, ArrayLayer, OffsetXUnits,
                                    OffsetYUnits + Y, Region.imageOffset.z + Z);
+        if (Planar &&
+            (!ImageRow || !ExtentWidthUnits ||
+             !Img.planePointer(*Plane, OffsetXUnits + ExtentWidthUnits - 1,
+                               OffsetYUnits + Y) ||
+             MipLevel || ArrayLayer || Region.imageOffset.z + Z))
+          return createStringError(
+              inconvertibleErrorCode(),
+              "buffer/image copy plane region is out of range");
         if (CombinedDepthStencil) {
           // Each texel is its own read-modify-write into the shared
           // interleaved word rather than one contiguous row `memcpy`
@@ -411,7 +451,9 @@ Error runCopyImage(Image *Src, Image *Dst,
   bool SrcCompressed = feme::cpu::isBlockCompressedFormat(Src->format());
   bool DstCompressed = feme::cpu::isBlockCompressedFormat(Dst->format());
   uint32_t UnitSize = bytesPerBlock(Src->format());
-  if (UnitSize != bytesPerBlock(Dst->format()))
+  bool SrcPlanar = feme::cpu::isYcbcrFormat(Src->format());
+  bool DstPlanar = feme::cpu::isYcbcrFormat(Dst->format());
+  if (!SrcPlanar && !DstPlanar && UnitSize != bytesPerBlock(Dst->format()))
     return createStringError(inconvertibleErrorCode(),
                              "vkCmdCopyImage between formats of differing "
                              "texel/block size is not supported");
@@ -441,6 +483,19 @@ Error runCopyImage(Image *Src, Image *Dst,
   bool SrcIs3D = Src->type() == VK_IMAGE_TYPE_3D;
   bool DstIs3D = Dst->type() == VK_IMAGE_TYPE_3D;
   for (const VkImageCopy &Region : Regions) {
+    auto SrcPlane = copyPlane(*Src, Region.srcSubresource.aspectMask);
+    auto DstPlane = copyPlane(*Dst, Region.dstSubresource.aspectMask);
+    if (!SrcPlane)
+      return SrcPlane.takeError();
+    if (!DstPlane)
+      return DstPlane.takeError();
+    UnitSize = SrcPlanar ? Src->planeElementSize(*SrcPlane)
+                         : bytesPerBlock(Src->format());
+    uint32_t DstUnitSize = DstPlanar ? Dst->planeElementSize(*DstPlane)
+                                     : bytesPerBlock(Dst->format());
+    if (UnitSize != DstUnitSize)
+      return createStringError(inconvertibleErrorCode(),
+                               "image copy plane texel sizes differ");
     if (Region.srcSubresource.mipLevel >= Src->mipLevels() ||
         Region.dstSubresource.mipLevel >= Dst->mipLevels())
       return createStringError(inconvertibleErrorCode(),
@@ -462,7 +517,9 @@ Error runCopyImage(Image *Src, Image *Dst,
               uint32_t(Region.dstOffset.z), S);
       for (uint32_t Y = 0; Y != Walk.HeightUnits; ++Y) {
         void *SrcRow =
-            SrcCompressed
+            SrcPlanar ? Src->planePointer(*SrcPlane, Walk.SrcOffsetXUnits,
+                                          Walk.SrcOffsetYUnits + Y)
+            : SrcCompressed
                 ? Src->blockPointer(Region.srcSubresource.mipLevel,
                                     Slice.SrcLayer, Walk.SrcOffsetXUnits,
                                     Walk.SrcOffsetYUnits + Y, Slice.SrcZ)
@@ -470,13 +527,27 @@ Error runCopyImage(Image *Src, Image *Dst,
                                     Slice.SrcLayer, Walk.SrcOffsetXUnits,
                                     Walk.SrcOffsetYUnits + Y, Slice.SrcZ);
         void *DstRow =
-            DstCompressed
+            DstPlanar ? Dst->planePointer(*DstPlane, Walk.DstOffsetXUnits,
+                                          Walk.DstOffsetYUnits + Y)
+            : DstCompressed
                 ? Dst->blockPointer(Region.dstSubresource.mipLevel,
                                     Slice.DstLayer, Walk.DstOffsetXUnits,
                                     Walk.DstOffsetYUnits + Y, Slice.DstZ)
                 : Dst->texelPointer(Region.dstSubresource.mipLevel,
                                     Slice.DstLayer, Walk.DstOffsetXUnits,
                                     Walk.DstOffsetYUnits + Y, Slice.DstZ);
+        if ((SrcPlanar && (!SrcRow || Slice.SrcLayer || Slice.SrcZ ||
+                           !Src->planePointer(*SrcPlane,
+                                              Walk.SrcOffsetXUnits +
+                                                  Walk.RowBytes / UnitSize - 1,
+                                              Walk.SrcOffsetYUnits + Y))) ||
+            (DstPlanar && (!DstRow || Slice.DstLayer || Slice.DstZ ||
+                           !Dst->planePointer(*DstPlane,
+                                              Walk.DstOffsetXUnits +
+                                                  Walk.RowBytes / UnitSize - 1,
+                                              Walk.DstOffsetYUnits + Y))))
+          return createStringError(inconvertibleErrorCode(),
+                                   "image copy plane region is out of range");
         std::memcpy(DstRow, SrcRow, Walk.RowBytes);
       }
     }

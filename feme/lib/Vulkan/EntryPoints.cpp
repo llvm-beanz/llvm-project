@@ -840,10 +840,8 @@ void fillProperties2Chain(const PhysicalDeviceInfo &Info, void *pNext) {
       // row's own scope; block-compressed multi-layer texel views and
       // fragment shading rate combiners are each their own separate,
       // unimplemented feature), so they stay the conservative `VK_FALSE`.
-      // `maxCombinedImageSamplerDescriptorCount` is this row's one real
-      // limit: with no multi-planar/YCbCr sampler support (`samplerYcbcr
-      // Conversion` above is `VK_FALSE`), a combined image sampler
-      // descriptor always consumes exactly one descriptor slot.
+      // Converted YCbCr views materialize one RGBA image, so even a
+      // multi-planar combined sampler consumes one descriptor slot.
       Props14->blockTexelViewCompatibleMultipleLayers = VK_FALSE;
       Props14->maxCombinedImageSamplerDescriptorCount = 1;
       Props14->fragmentShadingRateClampCombinerInputs = VK_FALSE;
@@ -1566,7 +1564,7 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES: {
       auto *Features = reinterpret_cast<
           VkPhysicalDeviceSamplerYcbcrConversionFeatures *>(Base);
-      Features->samplerYcbcrConversion = VK_FALSE;
+      Features->samplerYcbcrConversion = VK_TRUE;
       break;
     }
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES: {
@@ -1666,7 +1664,7 @@ void fillFeatures2Chain(void *pNext) {
       Features->variablePointersStorageBuffer = VK_TRUE;
       Features->variablePointers = VK_TRUE;
       Features->protectedMemory = VK_FALSE;
-      Features->samplerYcbcrConversion = VK_FALSE;
+      Features->samplerYcbcrConversion = VK_TRUE;
       // (roadmap K6c) see the dedicated VK_PHYSICAL_DEVICE_SHADER_DRAW_
       // PARAMETERS_FEATURES case above for why this is real.
       Features->shaderDrawParameters = VK_TRUE;
@@ -2784,8 +2782,9 @@ VKAPI_ATTR void VKAPI_CALL feme::vulkan::vkGetPhysicalDeviceFormatProperties2(
   // unset together for an unrecognized one.
   std::optional<feme::cpu::ResourceFormat> Format = mapVkFormat(format);
   VkFormatFeatureFlags2 HostImageTransfer =
-      Format ? VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT
-             : VkFormatFeatureFlags2(0);
+      Format && !feme::cpu::isYcbcrFormat(*Format)
+          ? VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT
+          : VkFormatFeatureFlags2(0);
   // (Roadmap H19i) `shaderStorageImageReadWithoutFormat`/
   // `WriteWithoutFormat`: `SPIRVResourceLowering.cpp`'s storage-image
   // handle classification (`classifyStorageImage2DHandle`/
@@ -3006,6 +3005,11 @@ feme::vulkan::vkGetPhysicalDeviceImageFormatProperties(
   MaxProbe.arrayLayers =
       type == VK_IMAGE_TYPE_3D ? 1 : Limits.maxImageArrayLayers;
   VkSampleCountFlags SampleCounts = supportedSampleCounts(Info, usage, Format);
+  if (feme::cpu::isYcbcrFormat(*Format)) {
+    MaxProbe.mipLevels = 1;
+    MaxProbe.arrayLayers = 1;
+    SampleCounts = VK_SAMPLE_COUNT_1_BIT;
+  }
   // A multisample image is only ever a single-mip, non-cube-compatible,
   // *optimally*-tiled 2D one (`isValidImageShape`'s own
   // `VUID-VkImageCreateInfo-samples-02257`/`-flags-02259` checks above,

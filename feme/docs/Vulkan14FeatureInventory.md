@@ -549,11 +549,18 @@ advertisement, so this table is unaffected.
 | Version | Features advertised | Limits enumerated | Promoted extensions implemented |
 |---|---:|---:|---:|
 | 1.0 | 40 of 55 | n/a | n/a |
-| 1.1 | 8 of 12 | n/a | 9 of 23 |
+| 1.1 | 9 of 12 | n/a | 9 of 23 |
 | 1.2 | 31 of 47 | n/a | 16 of 24 |
 | 1.3 | 13 of 15 | 45 | 19 of 23 |
 | 1.4 | 21 of 21 | 25 | 15 of 16 |
-| **Total** | **113 of 150** | **70** | **59 of 86** |
+| **Total** | **114 of 150** | **70** | **59 of 86** |
+
+The 2026-12-05 YCbCr follow-up enables matching dedicated/core
+samplerYcbcrConversion fields after complete reachable coverage for the
+mandatory two-/three-plane 8-bit 4:2:0 formats. Explicit nearest
+reconstruction uses one converted RGBA image and one combined descriptor.
+Linear/midpoint reconstruction, disjoint binding, image arrays, additional
+formats and extension advertisements remain unsupported or unchanged.
 
 The 2026-12-05 address follow-up enables matching dedicated/core
 bufferDeviceAddress fields after all 4,722 address selectors complete.
@@ -677,7 +684,7 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_1 | `variablePointersStorageBuffer` | yes | roadmap K6p/L430: resource and groupshared pointer merges and comparisons are supported |
 | feature | VK_VERSION_1_1 | `variablePointers` | yes | roadmap K6p/L430: resource and groupshared pointer merges and comparisons are supported |
 | feature | VK_VERSION_1_1 | `protectedMemory` | no |  |
-| feature | VK_VERSION_1_1 | `samplerYcbcrConversion` | no |  |
+| feature | VK_VERSION_1_1 | `samplerYcbcrConversion` | yes | mandatory 8-bit 4:2:0 planes, explicit nearest reconstruction and sampled conversion are CTS-verified |
 | feature | VK_VERSION_1_1 | `shaderDrawParameters` | yes | roadmap K6c: gl_BaseVertex, gl_BaseInstance and gl_DrawID are implemented |
 | extension | VK_VERSION_1_1 | `VK_KHR_16bit_storage` | no |  |
 | extension | VK_VERSION_1_1 | `VK_KHR_bind_memory2` | yes | core, not advertised by name: vkBindBufferMemory2/vkBindImageMemory2 (Buffer.cpp, Image.cpp) |

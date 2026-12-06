@@ -22,6 +22,8 @@ using feme::cpu::isBlockCompressedFormat;
 uint32_t feme::image::formatElementSize(ResourceFormat Format) {
   switch (Format) {
   case ResourceFormat::Unknown:
+  case ResourceFormat::G8_B8R8_2PLANE_420_UNORM:
+  case ResourceFormat::G8_B8_R8_3PLANE_420_UNORM:
     return 0;
   case ResourceFormat::R32_FLOAT:
   case ResourceFormat::R32_UINT:

@@ -127,6 +127,7 @@ add_feme_library(FeMeVulkanCore STATIC
   Sync.cpp
   VirtualAddressReservation.cpp
   XcbSurface.cpp
+  YcbcrConversion.cpp
 
   DISABLE_INSTALL
 

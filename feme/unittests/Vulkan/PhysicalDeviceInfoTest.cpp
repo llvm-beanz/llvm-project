@@ -2175,7 +2175,7 @@ TEST_F(PhysicalDeviceProperties2Test,
   EXPECT_EQ(VariablePointers.variablePointersStorageBuffer, VK_TRUE);
   EXPECT_EQ(VariablePointers.variablePointers, VK_TRUE);
   EXPECT_EQ(ProtectedMemory.protectedMemory, VK_FALSE);
-  EXPECT_EQ(SamplerYcbcr.samplerYcbcrConversion, VK_FALSE);
+  EXPECT_EQ(SamplerYcbcr.samplerYcbcrConversion, VK_TRUE);
   EXPECT_EQ(ShaderDrawParams.shaderDrawParameters, VK_TRUE);
 
   // Each dedicated struct's value must also agree with its bit in the

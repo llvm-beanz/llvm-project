@@ -17,6 +17,10 @@ using namespace feme::cpu;
 
 std::optional<ResourceFormat> feme::vulkan::mapVkFormat(VkFormat Format) {
   switch (Format) {
+  case VK_FORMAT_G8_B8R8_2PLANE_420_UNORM:
+    return ResourceFormat::G8_B8R8_2PLANE_420_UNORM;
+  case VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM:
+    return ResourceFormat::G8_B8_R8_3PLANE_420_UNORM;
   case VK_FORMAT_R32_SFLOAT:
     return ResourceFormat::R32_FLOAT;
   case VK_FORMAT_R32G32_SFLOAT:
@@ -573,6 +577,13 @@ bool feme::vulkan::isVertexBufferFormatSupported(ResourceFormat Format) {
 VkFormatFeatureFlags feme::vulkan::formatFeatureFlags(ResourceFormat Format) {
   if (Format == ResourceFormat::Unknown)
     return 0;
+  if (isYcbcrFormat(Format))
+    return VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+           VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+           VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+           VK_FORMAT_FEATURE_COSITED_CHROMA_SAMPLES_BIT |
+           VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_CHROMA_RECONSTRUCTION_EXPLICIT_BIT |
+           VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_CHROMA_RECONSTRUCTION_EXPLICIT_FORCEABLE_BIT;
 
   // A copy (`vkCmdCopyImage`/`vkCmdCopyBufferToImage`/
   // `vkCmdCopyImageToBuffer`) never converts values, and roadmap E22 made

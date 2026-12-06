@@ -23,6 +23,7 @@
 #include "QueryPool.h"
 #include "RenderPass.h"
 #include "Sync.h"
+#include "YcbcrConversion.h"
 #include "feme/Image/ViewMaterialization.h"
 
 #include "feme/Graphics/Executor.h"
@@ -647,13 +648,13 @@ compressedFormatBorderComponentMask(feme::cpu::ResourceFormat Format) {
   return feme::image::compressedFormatBorderComponentMask(Format);
 }
 
-void materializeImageDescriptor(const DescriptorImageBinding &Src,
-                                VkDescriptorType Type,
-                                MaterializedBoundResources &Result,
-                                feme::cpu::FemeImageDescriptor &Dst) {
+Error materializeImageDescriptor(const DescriptorImageBinding &Src,
+                                 VkDescriptorType Type,
+                                 MaterializedBoundResources &Result,
+                                 feme::cpu::FemeImageDescriptor &Dst) {
   ImageView *View = Src.View;
   if (!View || !View->image() || !View->image()->isBound())
-    return;
+    return Error::success();
   Image *Img = View->image();
   // (Roadmap H7b) `Texture2DArray`/`TextureCube`/`TextureCubeArray` all
   // address an ordinary 2D-array-shaped physical `Image` the identical
@@ -691,7 +692,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
   case feme::cpu::ImageDimension::TextureCubeArray:
     break;
   default:
-    return;
+    return Error::success();
   }
 
   const VkImageSubresourceRange &Range = View->range();
@@ -709,7 +710,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
       Img->arrayLayers(), ViewIsTexture3D, Range.baseMipLevel,
       Range.levelCount, Range.baseArrayLayer, Range.layerCount);
   if (!Extent.Valid)
-    return;
+    return Error::success();
   uint32_t LayerCount = Extent.ArrayLayers;
   uint32_t LevelCount = Extent.MipLevels;
 
@@ -741,6 +742,47 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
   uint32_t DecodeBaseSlice = IsDecodedImage3D ? 0 : Range.baseArrayLayer;
   uint32_t DecodeSliceCount = IsDecodedImage3D ? Dst.Depth : LayerCount;
 
+  if (View->conversion()) {
+    auto Decoded = decodeYcbcrImageForSampling(
+        *Img, Range.baseMipLevel, Range.baseArrayLayer, *View->conversion());
+    if (!Decoded)
+      return Decoded.takeError();
+    Result.DecodedImageStorage.push_back(std::move(Decoded->Texels));
+    Result.DecodedImageLayoutStorage.push_back(std::move(Decoded->MipLayouts));
+    Dst.Data = Result.DecodedImageStorage.back().data();
+    Dst.SizeInBytes = Result.DecodedImageStorage.back().size();
+    Dst.Format =
+        static_cast<uint32_t>(feme::cpu::ResourceFormat::R32G32B32A32_FLOAT);
+    Dst.MipLayouts = Result.DecodedImageLayoutStorage.back().data();
+    Dst.MipLayoutCount = 1;
+    return Error::success();
+  }
+
+  if (feme::cpu::isYcbcrFormat(Img->format())) {
+    unsigned Plane = Range.aspectMask == VK_IMAGE_ASPECT_PLANE_2_BIT   ? 2
+                     : Range.aspectMask == VK_IMAGE_ASPECT_PLANE_1_BIT ? 1
+                                                                       : 0;
+    if (!(Range.aspectMask &
+          (VK_IMAGE_ASPECT_PLANE_0_BIT | VK_IMAGE_ASPECT_PLANE_1_BIT |
+           VK_IMAGE_ASPECT_PLANE_2_BIT)) ||
+        Plane >= Img->planeCount())
+      return createStringError(
+          inconvertibleErrorCode(),
+          "a multi-planar color view requires a YCbCr conversion");
+    if (Plane) {
+      Dst.Width = (Dst.Width + 1) / 2;
+      Dst.Height = (Dst.Height + 1) / 2;
+    }
+    Result.ArrayLayerAdjustedMipLayoutStorage.push_back(
+        {Img->planeLayouts()[Plane]});
+    Dst.Data = Img->dataForRange(0, Img->sizeInBytes());
+    Dst.SizeInBytes = Img->sizeInBytes();
+    Dst.Format = static_cast<uint32_t>(View->format());
+    Dst.MipLayouts = Result.ArrayLayerAdjustedMipLayoutStorage.back().data();
+    Dst.MipLayoutCount = 1;
+    return Error::success();
+  }
+
   if (feme::cpu::isASTCLdrFormat(Img->format())) {
     DecodedASTCImage Decoded = decodeASTCImageForSampling(
         Img, Range.baseMipLevel, LevelCount, DecodeBaseSlice,
@@ -755,7 +797,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
             : feme::cpu::ResourceFormat::R8G8B8A8_UNORM);
     Dst.MipLayouts = Result.DecodedImageLayoutStorage.back().data();
     Dst.MipLayoutCount = LevelCount;
-    return;
+    return Error::success();
   }
 
   if (feme::cpu::isBCFormat(Img->format())) {
@@ -772,7 +814,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
     Dst.MipLayoutCount = LevelCount;
     Dst.BorderComponentMask =
         compressedFormatBorderComponentMask(Img->format());
-    return;
+    return Error::success();
   }
 
   if (feme::cpu::isETC2Format(Img->format())) {
@@ -789,7 +831,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
     Dst.MipLayoutCount = LevelCount;
     Dst.BorderComponentMask =
         compressedFormatBorderComponentMask(Img->format());
-    return;
+    return Error::success();
   }
 
   // (Roadmap H46) Resolved through the range-aware accessor, not
@@ -802,7 +844,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
   // descriptor rather than one pointing at an unbound gap.
   void *Data = Img->dataForRange(0, Img->sizeInBytes());
   if (!Data)
-    return;
+    return Error::success();
   Dst.Data = Data;
   Dst.SizeInBytes = Img->sizeInBytes();
   Dst.Format = static_cast<uint32_t>(View->format());
@@ -823,6 +865,7 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
     Dst.MipLayouts = Result.ArrayLayerAdjustedMipLayoutStorage.back().data();
   }
   Dst.MipLayoutCount = LevelCount;
+  return Error::success();
 }
 
 /// Builds the image and sampler descriptor arrays one binding of a bound
@@ -831,22 +874,23 @@ void materializeImageDescriptor(const DescriptorImageBinding &Src,
 /// separate throughout (see FeMeGraphicsDesign.md's "Combined image
 /// samplers remain two logical descriptors paired by lowering"), and the
 /// compiled stage asks for whichever class its own reflection named.
-void buildImageAndSamplerBinding(uint32_t SetIdx,
-                                 const DescriptorSetLayoutBinding &BindingDecl,
-                                 llvm::ArrayRef<DescriptorImageBinding> Array,
-                                 MaterializedBoundResources &Result) {
+Error buildImageAndSamplerBinding(uint32_t SetIdx,
+                                  const DescriptorSetLayoutBinding &BindingDecl,
+                                  llvm::ArrayRef<DescriptorImageBinding> Array,
+                                  MaterializedBoundResources &Result) {
   if (isImageDescriptorType(BindingDecl.Type)) {
     std::vector<feme::cpu::FemeImageDescriptor> Descriptors(Array.size());
     for (size_t J = 0; J != Array.size(); ++J)
-      materializeImageDescriptor(Array[J], BindingDecl.Type, Result,
-                                 Descriptors[J]);
+      if (Error E = materializeImageDescriptor(Array[J], BindingDecl.Type,
+                                               Result, Descriptors[J]))
+        return E;
     Result.ImageStorage.push_back(std::move(Descriptors));
     Result.ImageBindings.push_back(feme::cpu::BoundImageBinding{
         SetIdx, BindingDecl.Binding, Result.ImageStorage.back()});
   }
 
   if (!isSamplerDescriptorType(BindingDecl.Type))
-    return;
+    return Error::success();
   std::vector<feme::cpu::FemeSamplerDescriptor> Samplers(Array.size());
   for (size_t J = 0; J != Array.size(); ++J)
     if (Array[J].Samp)
@@ -854,6 +898,7 @@ void buildImageAndSamplerBinding(uint32_t SetIdx,
   Result.SamplerStorage.push_back(std::move(Samplers));
   Result.SamplerBindings.push_back(feme::cpu::BoundSamplerBinding{
       SetIdx, BindingDecl.Binding, Result.SamplerStorage.back()});
+  return Error::success();
 }
 
 /// Builds the `FemeDescriptor` arrays a dispatch's currently bound
@@ -864,7 +909,7 @@ void buildImageAndSamplerBinding(uint32_t SetIdx,
 /// An unwritten array element, an unbound buffer, or an out-of-range
 /// offset/range resolves to the all-zero (`Kind::None`) descriptor rather
 /// than a wild pointer, per "Error Handling and Security".
-MaterializedBoundResources
+Expected<MaterializedBoundResources>
 buildBoundResources(llvm::ArrayRef<BoundSetState> BoundSets) {
   MaterializedBoundResources Result;
   for (uint32_t SetIdx = 0; SetIdx != BoundSets.size(); ++SetIdx) {
@@ -879,7 +924,9 @@ buildBoundResources(llvm::ArrayRef<BoundSetState> BoundSets) {
         std::vector<DescriptorImageBinding> ImageArray =
             State.Set->imageBindingArray(BindingDecl.Binding);
         if (!ImageArray.empty())
-          buildImageAndSamplerBinding(SetIdx, BindingDecl, ImageArray, Result);
+          if (Error E = buildImageAndSamplerBinding(SetIdx, BindingDecl,
+                                                    ImageArray, Result))
+            return std::move(E);
         continue;
       }
       // (Roadmap L180) An inline uniform block is a single descriptor --
@@ -1138,7 +1185,10 @@ Error runDispatch(
   feme::cpu::CompiledStage &Stage = Pipeline.getStage();
   feme::cpu::StageArtifactInfo Artifact = Stage.getArtifactInfo();
 
-  MaterializedBoundResources Materialized = buildBoundResources(BoundSets);
+  auto PreparedResources = buildBoundResources(BoundSets);
+  if (!PreparedResources)
+    return PreparedResources.takeError();
+  MaterializedBoundResources Materialized = std::move(*PreparedResources);
   feme::cpu::DispatchResources Resources;
   std::optional<ComputeExecution> Execution;
   if (ExecutionDevice && Stage.SupportsExecutionGuard) {
@@ -2336,7 +2386,10 @@ Error runPreparedDraw(const GraphicsPipeline &Pipeline,
   const std::vector<uint32_t> &SubpassInputSampleCounts =
       Resolved.SubpassInputSampleCounts;
 
-  MaterializedBoundResources Materialized = buildBoundResources(BoundSets);
+  auto PreparedResources = buildBoundResources(BoundSets);
+  if (!PreparedResources)
+    return PreparedResources.takeError();
+  MaterializedBoundResources Materialized = std::move(*PreparedResources);
   feme::cpu::DispatchResources Resources;
   Resources.BoundResources = Materialized.Bindings;
   Resources.BoundImages = Materialized.ImageBindings;

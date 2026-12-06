@@ -83,6 +83,7 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -142,10 +143,10 @@ struct ImageSubresourceLayout {
 /// The info-only counterpart to `Image::subresourceLayout`: \p CreateInfo's
 /// `(MipLevel, ArrayLayer)` subresource layout for \p Format, without
 /// constructing an `Image` -- see `ImageSubresourceLayout`'s own comment.
-ImageSubresourceLayout
-computeImageCreateInfoSubresourceLayout(const VkImageCreateInfo &CreateInfo,
-                                        feme::cpu::ResourceFormat Format,
-                                        uint32_t MipLevel, uint32_t ArrayLayer);
+ImageSubresourceLayout computeImageCreateInfoSubresourceLayout(
+    const VkImageCreateInfo &CreateInfo, feme::cpu::ResourceFormat Format,
+    uint32_t MipLevel, uint32_t ArrayLayer,
+    VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT);
 
 /// A `VkImage`. Not dispatchable. Owns the packed subresource layout table
 /// (`feme::cpu::FemeImageSubresourceLayout`, one entry per mip level) its
@@ -210,8 +211,26 @@ public:
   /// `vkGetImageSubresourceLayout`'s own result for this (already bound)
   /// image's `(MipLevel, ArrayLayer)` subresource -- see
   /// `ImageSubresourceLayout`'s own comment above.
-  ImageSubresourceLayout subresourceLayout(uint32_t MipLevel,
-                                           uint32_t ArrayLayer) const;
+  ImageSubresourceLayout subresourceLayout(
+      uint32_t MipLevel, uint32_t ArrayLayer,
+      VkImageAspectFlags Aspect = VK_IMAGE_ASPECT_COLOR_BIT) const;
+
+  uint32_t planeCount() const {
+    return Format == feme::cpu::ResourceFormat::G8_B8_R8_3PLANE_420_UNORM ? 3
+           : feme::cpu::isYcbcrFormat(Format)                             ? 2
+                                                                          : 1;
+  }
+  uint32_t planeElementSize(uint32_t Plane) const {
+    return Plane == 1 &&
+                   Format == feme::cpu::ResourceFormat::G8_B8R8_2PLANE_420_UNORM
+               ? 2
+               : 1;
+  }
+  llvm::ArrayRef<feme::cpu::FemeImageSubresourceLayout> planeLayouts() const {
+    return llvm::ArrayRef(PlaneLayouts).take_front(planeCount());
+  }
+  /// A plane-local texel address, or null for an unbound/out-of-range plane.
+  void *planePointer(uint32_t Plane, uint32_t X, uint32_t Y) const;
 
   /// Records the `(VkDeviceMemory, offset)` pair `vkBindImageMemory` binds
   /// this image to. Must be called exactly once, mirroring `Buffer::bind`.
@@ -333,6 +352,7 @@ private:
   VkImageUsageFlags Usage;
 
   std::vector<feme::cpu::FemeImageSubresourceLayout> MipLayouts;
+  std::array<feme::cpu::FemeImageSubresourceLayout, 3> PlaneLayouts{};
   VkDeviceSize TotalSize = 0;
 
   /// (Roadmap H46) Backed by the general sparse-capable binding model;
@@ -382,9 +402,10 @@ public:
   ImageView(Image *Img, VkImageViewType ViewType,
             feme::cpu::ResourceFormat Format,
             const VkImageSubresourceRange &Range,
-            const VkComponentMapping &Components = {})
+            const VkComponentMapping &Components = {},
+            std::optional<VkSamplerYcbcrConversionCreateInfo> Conversion = {})
       : Img(Img), ViewType(ViewType), Format(Format), Range(Range),
-        Components(Components) {}
+        Components(Components), Conversion(Conversion) {}
 
   Image *image() const { return Img; }
   VkImageViewType viewType() const { return ViewType; }
@@ -397,6 +418,9 @@ public:
   /// `feme::vulkan::materializeImageDescriptor`'s comment, CommandBuffer.cpp,
   /// for where that resolution happens).
   const VkComponentMapping &components() const { return Components; }
+  const std::optional<VkSamplerYcbcrConversionCreateInfo> &conversion() const {
+    return Conversion;
+  }
 
   /// The `feme::cpu::ImageDimension` this view's `VkImageViewType`
   /// corresponds to.
@@ -422,6 +446,7 @@ private:
   feme::cpu::ResourceFormat Format;
   VkImageSubresourceRange Range;
   VkComponentMapping Components;
+  std::optional<VkSamplerYcbcrConversionCreateInfo> Conversion;
 };
 
 /// A `VkSampler`: pure filtering/addressing state translated once, at
@@ -441,38 +466,30 @@ public:
   const feme::cpu::FemeSamplerDescriptor &descriptor() const {
     return Descriptor;
   }
+  const std::optional<VkSamplerYcbcrConversionCreateInfo> &conversion() const {
+    return Conversion;
+  }
 
 private:
   feme::cpu::FemeSamplerDescriptor Descriptor;
+  std::optional<VkSamplerYcbcrConversionCreateInfo> Conversion;
 };
 
-/// A `VkSamplerYcbcrConversion` (roadmap L236(a), core 1.1): a pure
-/// metadata stub, not a dispatchable or reference-counted object.
-///
-/// `K7` (roadmap) already decided `samplerYcbcrConversion` stays a
-/// truthful `VK_FALSE` -- no multi-planar format, `femeRT*FetchTexel*`
-/// conversion step, or `vkCreateSampler`/`vkCreateImageView`
-/// `VkSamplerYcbcrConversionInfo` consumer exists anywhere in this ICD.
-/// Per spec an application must not chain a `VkSamplerYcbcrConversionInfo`
-/// (or otherwise rely on multi-planar sampling) without that feature
-/// enabled, so this class exists solely so `vkCreateSamplerYcbcrConversion`/
-/// `vkDestroySamplerYcbcrConversion` -- core 1.1 commands any device must
-/// expose via `vkGetDeviceProcAddr` regardless of which features it
-/// advertises -- have a real object to hand back, not so any later stage
-/// can consult the fields it stores. It is therefore intentionally inert:
-/// nothing else in this ICD ever reads a `SamplerYcbcrConversion`, and it
-/// needs no `PendingExecutionRefCounted` lifetime tracking, since nothing
-/// can bind one to in-flight GPU work.
+/// Immutable conversion state, copied into samplers and views at creation.
+/// In-flight sampling never dereferences the conversion object's storage.
 class SamplerYcbcrConversion {
 public:
   explicit SamplerYcbcrConversion(
       const VkSamplerYcbcrConversionCreateInfo &CreateInfo)
-      : Format(CreateInfo.format) {}
+      : Info(CreateInfo) {
+    Info.pNext = nullptr;
+  }
 
-  VkFormat format() const { return Format; }
+  VkFormat format() const { return Info.format; }
+  const VkSamplerYcbcrConversionCreateInfo &info() const { return Info; }
 
 private:
-  VkFormat Format;
+  VkSamplerYcbcrConversionCreateInfo Info;
 };
 
 } // namespace feme::vulkan

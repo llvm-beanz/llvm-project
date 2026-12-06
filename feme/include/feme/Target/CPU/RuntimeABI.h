@@ -352,11 +352,18 @@ enum class ResourceFormat : uint32_t {
   // above.
   B8G8R8A8_UNORM_SRGB,
 
-  // (Roadmap ENV6(e)(1)) `VK_FORMAT_X8_D24_UNORM_PACK32`: the depth-only sibling of
-  // `D24_UNORM_S8_UINT`, same 4-byte word with the high byte unused.
+  // (Roadmap ENV6(e)(1)) `VK_FORMAT_X8_D24_UNORM_PACK32`: the depth-only
+  // sibling of `D24_UNORM_S8_UINT`, same 4-byte word with the high byte unused.
   X8_D24_UNORM,
+  G8_B8R8_2PLANE_420_UNORM,
+  G8_B8_R8_3PLANE_420_UNORM,
   // Appended at the tail so existing hard-coded numeric values hold.
 };
+
+constexpr bool isYcbcrFormat(ResourceFormat Format) {
+  return Format == ResourceFormat::G8_B8R8_2PLANE_420_UNORM ||
+         Format == ResourceFormat::G8_B8_R8_3PLANE_420_UNORM;
+}
 
 /// Whether \p Format is one of the ASTC block-compressed formats above.
 /// Every format before this point in the enum addresses one texel at a
