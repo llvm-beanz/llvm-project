@@ -82,6 +82,46 @@ TEST(FragmentWrapperTest, LowersStageIOAndWritesReturnMasks) {
   EXPECT_FALSE(verifyModule(*M, &errs()));
 }
 
+TEST(FragmentWrapperTest, PreservesBitcastPositionLoadRepresentation) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @ps_main() #0 {
+      %bits = call i32 @feme.stage.input.load.i32(i32 0, i32 0, i32 1, i32 0)
+      call void @feme.stage.output.store.i32(i32 1, i32 0, i32 0, i32 %bits, i32 0)
+      ret void
+    }
+    declare i32 @feme.stage.input.load.i32(i32, i32, i32, i32)
+    declare void @feme.stage.output.store.i32(i32, i32, i32, i32, i32)
+    attributes #0 = { "feme.shader.stage"="fragment" "feme.cpu.wavesize"="4" }
+  )");
+  ASSERT_TRUE(M);
+  SignatureElement In;
+  In.ElementID = 0;
+  In.Direction = SignatureDirection::Input;
+  In.ComponentType = SignatureComponentType::Float;
+  In.SystemValue = SignatureSystemValue::Position;
+  In.ComponentCount = 4;
+  SignatureElement Out;
+  Out.ElementID = 1;
+  Out.Direction = SignatureDirection::Output;
+  Out.ComponentType = SignatureComponentType::UInt;
+  EntrySignature Sig;
+  Sig.Elements = {In, Out};
+  dxil::setEntrySignature(*M->getFunction("ps_main"), Sig);
+  ModuleAnalysisManager MAM;
+  LinearizePass().run(*M, MAM);
+  SIMDizePass(4).run(*M, MAM);
+  WaveLoweringPass().run(*M, MAM);
+  FragmentWrapperPass().run(*M, MAM);
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  unsigned Bitcasts = 0;
+  for (Instruction &I : instructions(*M->getFunction("ps_main")))
+    if (auto *Cast = dyn_cast<BitCastInst>(&I))
+      Bitcasts +=
+          Cast->getSrcTy()->isFloatTy() && Cast->getDestTy()->isIntegerTy(32);
+  EXPECT_EQ(Bitcasts, 4u);
+}
+
 // Regression test for roadmap H7d: `loadFragmentSystemValue()`'s `Position`
 // case previously indexed the per-lane `vec4` always by `Elt.FirstComponent`
 // (always 0 for a whole-builtin element), ignoring the load intrinsic's own

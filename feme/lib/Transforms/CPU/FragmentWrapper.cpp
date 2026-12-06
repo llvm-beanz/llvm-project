@@ -436,6 +436,16 @@ Value *lowerFragmentInputLoad(CallInst &CI, const SignatureElement &Elt,
       LaneResult = loadFragmentSystemValue(Builder, ResolvedElt,
                                            FEnv.Invocations, InvocationIndex,
                                            Lane);
+      // Folding a bitcast into the stage load does not change its signature.
+      if (LaneResult->getType() != ScalarTy) {
+        if (!CastInst::isBitCastable(LaneResult->getType(), ScalarTy)) {
+          CI.getContext().emitError(
+              &CI, "feme-cpu-wrap-fragment: incompatible system-value "
+                   "load representation");
+          return nullptr;
+        }
+        LaneResult = Builder.CreateBitCast(LaneResult, ScalarTy);
+      }
     } else {
       Value *Row = extractLaneOrScalar(Builder, CI.getArgOperand(1), Lane);
       Value *Component =
