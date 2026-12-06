@@ -201,6 +201,7 @@ uniform.merge:
   store i32 %next.j, ptr %scratch
 
 ;--- harness.c
+#include <stdio.h>
 #ifndef MEMORY
 #define MEMORY 0
 #endif
@@ -212,7 +213,6 @@ typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
 extern int puts(const char *);
-extern int printf(const char *, ...);
 extern void abort(void);
 typedef struct {
   void *heap;

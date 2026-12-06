@@ -253,11 +253,11 @@ attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="7,1,1" }
 !0 = !{i32 1, !"feme.cpu.cooperative_execution", i32 1}
 
 ;--- harness.c
+#include <stdio.h>
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
 extern int puts(const char *);
-extern int printf(const char *, ...);
 extern void abort(void);
 extern void exit(int);
 typedef struct {

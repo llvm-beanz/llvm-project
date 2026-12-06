@@ -201,6 +201,7 @@ s/%second.result = add i32 %b.choice, 0/%checked = add i32 %b.choice, 1\
   %second.result = sub i32 %observed, 1/
 
 ;--- harness.c
+#include <stdio.h>
 #ifndef MEMORY_CHECK
 #define MEMORY_CHECK 0
 #endif
@@ -209,7 +210,6 @@ typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
 extern int puts(const char *);
-extern int printf(const char *, ...);
 extern void abort(void);
 extern void exit(int);
 typedef struct {

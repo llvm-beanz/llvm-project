@@ -149,11 +149,11 @@ s/%gate.ordinary = add i32 0, 0/%gate.masked = call <1 x i32> @llvm.masked.load.
   %gate.ordinary = extractelement <1 x i32> %gate.masked, i32 0/
 
 ;--- harness.c
+#include <stdio.h>
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
 extern int puts(const char *);
-extern int printf(const char *, ...);
 extern void abort(void);
 typedef struct {
   void *heap;

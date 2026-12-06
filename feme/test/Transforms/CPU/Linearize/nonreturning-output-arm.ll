@@ -200,11 +200,11 @@ declare void @test_output_begin(i32, i32)
 declare void @test_output_scalar(i32, i32, i32, i32, i32)
 
 ;--- harness.c
+#include <stdio.h>
 typedef __UINT32_TYPE__ u32;
 typedef __INT32_TYPE__ i32;
 typedef __UINT64_TYPE__ u64;
 extern int puts(const char *);
-extern int printf(const char *, ...);
 extern void abort(void);
 typedef struct {
   void *heap;
