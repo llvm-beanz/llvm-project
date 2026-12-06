@@ -1739,8 +1739,6 @@ static const llvm::StringMap<spirv::Decoration> &getSymbolToDecorationMap() {
 
 LogicalResult
 spirv::Deserializer::processStructType(ArrayRef<uint32_t> operands) {
-  // TODO: Find a way to handle identified structs when debug info is stripped.
-
   if (operands.empty()) {
     return emitError(unknownLoc, "OpTypeStruct must have at least result <id>");
   }
@@ -1817,10 +1815,18 @@ spirv::Deserializer::processStructType(ArrayRef<uint32_t> operands) {
 
   uint32_t structID = operands[0];
   std::string structIdentifier = nameMap.lookup(structID).str();
+  if (structIdentifier.empty() && !unresolvedMemberTypes.empty()) {
+    // Forward pointers need a mutable identified body even without OpName.
+    std::string base = "spirv_struct_" + std::to_string(structID);
+    structIdentifier = base;
+    unsigned suffix = 0;
+    while (llvm::any_of(nameMap, [&](const auto &entry) {
+      return entry.second == structIdentifier;
+    }))
+      structIdentifier = base + "_" + std::to_string(++suffix);
+  }
 
   if (structIdentifier.empty()) {
-    assert(unresolvedMemberTypes.empty() &&
-           "didn't expect unresolved member types");
     typeMap[structID] = spirv::StructType::get(
         memberTypes, offsetInfo, memberDecorationsInfo, structDecorationsInfo);
   } else {
