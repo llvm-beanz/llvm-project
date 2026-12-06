@@ -393,11 +393,11 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v201 inventory
+The generated v202 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v201 main regression passes 4,474 `check-feme` tests, and the complete
-public run passes 7,379/7,379 cases. All 7,358 unique required inventory gates
+The v202 main regression passes 4,474 `check-feme` tests, and the complete
+public run passes 8,091/8,091 cases. All 8,070 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
 host. The initial v195 main run ended with an unexplained lit worker crash;
@@ -1136,6 +1136,39 @@ prior E_INVALIDARG and DXGI_ERROR_UNSUPPORTED open-DDI experiments already
 produced public device removal. Repeating those returns, guessing pitches
 from allocation size, or fabricating an OOM result cannot close either gate.
 No new acceptance exception is authorized.
+
+### W2 mirrored sampler format/dimension coverage (profile202)
+
+Implementation 2151eb4a1b60 adds 712 owned/reference original-DXIL controls
+for all nine admitted FLOAT/UNORM/sRGB formats with typed/typeless
+1D, 1D-array, 2D, 2D-array and 3D views. The existing scalar oracle
+distinguishes negative-U mirrored-repeat point samples from mirror-once
+linear samples, including format decoding and interpolation. Dynamic
+copied sampler heaps and static root samplers preserve selected mips,
+layers/depth, live/null views, full output/upload guards, replay and held
+recording/code lifetimes. Existing typed sRGB 2D-array controls are reused;
+all previous non-mirrored shader coordinates remain unchanged.
+
+All 832 new/existing mirror controls and the compiler shader fixture pass.
+The actual `check-feme` target passes 4,474 cases in 553.32 seconds; the
+subsequent complete public compiler run passes 8,091 in 1556.05 seconds.
+All 8,070 unique required gates among 8,125 registrations have exact
+full-run PASS records; exactly 712 controls are added, with no loss of
+the prior 7,379 positive controls. Evidence:
+`build-rel\w2-v202-mirror-samplers.log`,
+`build-rel\w2-v202-check-feme.log`,
+`build-rel\w2-v202-public-compiler.log` and
+`build-rel\w2-v202-full-audit.log`.
+
+| Remaining sampler gap | Acceptance still required |
+|---|---|
+| Address axes | V/W edge workloads with independently varying texels; this matrix's edge coordinates exercise U only. |
+| Modes and filters | Remaining admitted wrap/filter, comparison and anisotropy combinations; existing bounded controls are not the complete matrix. |
+| Cube and resource coverage | Cube seams/edges and remaining admitted format/plane/MSAA combinations; noncube mirror coverage does not establish these. |
+
+Profile202 changes acceptance evidence, not production admission. The
+foreign-sharing and isolated-host residency prerequisites below remain
+open; W2 is not complete and no additional exception is assumed.
 
 ### W2 closure-critical prerequisites (2026-12-05)
 

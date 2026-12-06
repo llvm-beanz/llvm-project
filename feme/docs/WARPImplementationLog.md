@@ -730,6 +730,55 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v202 mirrored FLOAT/UNORM/sRGB dimension controls
+
+Implementation 2151eb4a1b60 reuses the existing mirrored sampler fixture
+and scalar decode/interpolation oracle for all nine admitted FLOAT/UNORM/
+sRGB formats across typed/typeless 1D, 1D-array, 2D, 2D-array and 3D SRVs.
+Eight additional per-dimension original-DXIL variants select the existing
+negative-U coordinate for mirrored-repeat point and mirror-once linear
+sampling; every previous non-mirrored coordinate is preserved.
+Dynamic copied sampler heaps and scalar static root samplers retain
+nonuniform sampling, selected mips/layers/depth, late resource replacements,
+nulls, complete output/upload guards, replay and held recording/code
+lifetimes. The existing typed sRGB 2D-array controls are reused rather than
+registered again. No probe/parser, compiler implementation, KMD or
+public admission change is needed.
+
+The strict compiler harness build passes. All 832 new/existing mirror
+controls pass in 301.21 seconds, including exactly 712 additions. The
+compiler shader fixture passes all previous and eight new translation
+variants in 22.56 seconds. Logs:
+`build-rel\w2-v202-mirror-build.log`,
+`build-rel\w2-v202-mirror-samplers.log` and
+`build-rel\w2-v202-shader.log`.
+
+At the implementation commit, the actual `check-feme` target passes
+4,474 cases (15 skipped, 10 unsupported) in 553.32 seconds. Refreshing
+the standalone package after main/native, the complete public compiler
+run passes 8,091 in 1556.05 seconds. Both run sequentially with two
+workers and a 900-second per-test timeout, with FeMe CPU Vulkan identity
+verified. The exact audit confirms all 8,070 unique required gates among
+8,125 registrations have full-run PASS records, all 7,379 prior positive
+controls remain, and exactly 712 new controls pass. Neither suite has a
+named failure. Original logs:
+`build-rel\w2-v202-check-feme.log`,
+`build-rel\w2-v202-package-build.log`,
+`build-rel\w2-v202-public-compiler.log` and
+`build-rel\w2-v202-full-audit.log`.
+
+The initial registration audit conflated the 8,125 total registrations
+with the 8,091 compiler-prefix tests. The corrected assertion changes
+only the audit (`build-rel\w2-v202-registration-audit.log`), not any
+registration, acceptance expectation or production behavior.
+
+Schema202 remains W2 in progress with a null complete product feature
+level. Negative-U evidence does not cover V/W address edges, all
+wrap/filter/comparison/anisotropy combinations or cube seams. Foreign
+multi-subresource sharing/refusal, remaining admitted-operation matrices
+and authorized isolated-host residency/priority evidence remain closure
+requirements; the static-sampler option2 exception is unchanged.
+
 #### Captured Windows lit worker crash and filesystem fix
 
 The fresh actual `check-feme` run at 3ad68575ad21 reproduced worker loss
