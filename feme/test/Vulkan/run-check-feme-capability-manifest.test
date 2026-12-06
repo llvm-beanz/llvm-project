@@ -26,5 +26,5 @@
 // CHECK: VulkanExtensionInventory: drifted
 // CHECK-NEXT: ---
 // CHECK-NEXT: +++
-// CHECK: -| `VK_FAKE_extension_two` | Not implemented |  |
-// CHECK: +| `VK_FAKE_extension_two` | Advertised |  |
+// CHECK: -| `VK_FAKE_extension_two` | Not implemented | L |  |
+// CHECK: +| `VK_FAKE_extension_two` | Advertised | N/A |  |

@@ -1,0 +1,5 @@
+# Implemented status overrides a retained estimate.
+VK_KHR_synchronization2 = XL
+VK_KHR_copy_commands2 = M
+VK_KHR_ray_query = XL
+VK_EXT_transform_feedback = L

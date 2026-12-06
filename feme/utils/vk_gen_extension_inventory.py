@@ -5,7 +5,7 @@ feme/docs/VulkanExtensionInventory.md), the same "read the registry directly,
 don't re-derive the list by hand" discipline
 `vk_gen_feature_inventory.py`/`vk_gen_entrypoints.py` already use.
 
-A `KHR`/`EXT`-suffixed extension is one of three states here, never a bare
+A `KHR`/`EXT`-suffixed extension is one of four states here, never a bare
 yes/no:
 
 - **Advertised**: `PhysicalDeviceInfo.cpp`'s `getSupportedDeviceExtensions`
@@ -16,8 +16,9 @@ yes/no:
   (`--core-promoted` file) -- a real Vulkan-legal state (an app using the
   core name gets the real implementation regardless), distinct from either
   of the other two.
-- **Planned (in scope, not implemented)**: nothing of it exists yet, but
-  it is inside the declared conformance scope (full Vulkan 1.4 including
+- **Planned (in scope, not implemented)**: the manifest still tracks it
+  as unfinished, possibly partially implemented, inside the declared
+  conformance scope (full Vulkan 1.4 including
   graphics and ray tracing, see feme/docs/FeMeVulkanDesign.md) and has an
   assigned roadmap row (`--planned` file). Distinguishing this from the
   state below is the whole point of the file this script generates: an
@@ -29,11 +30,17 @@ yes/no:
 Usage:
     vk_gen_extension_inventory.py <vk.xml> \
         --advertised <file> --core-promoted <file> [--planned <file>] \
+        [--complexity <file>] \
         [-o <output.md>]
 
 `--advertised`/`--core-promoted`/`--planned` each name a file listing one
 `name` or `name = note` per line ('#' comments allowed), the same format
 `vk_gen_feature_inventory.py`'s own `--advertised-*` files already use.
+
+`--complexity` optionally adds a column from a `name = S/M/L/XL/NP/N/A`
+manifest. Advertised and core-implemented extensions always receive N/A.
+Every other registry extension must have an explicit estimate. Entries for
+older registry revisions may be retained; they do not add output rows.
 """
 
 import argparse
@@ -73,10 +80,11 @@ def read_names(path):
     return names
 
 
-def render(extensions, advertised, core_promoted, planned):
+def render(extensions, advertised, core_promoted, planned, complexities=None):
     lines = [
-        "| Extension | Status | Note |",
-        "|---|---|---|",
+        ("| Extension | Status | Complexity | Note |"
+         if complexities is not None else "| Extension | Status | Note |"),
+        "|---|---|---|---|" if complexities is not None else "|---|---|---|",
     ]
     for name in extensions:
         if name in advertised:
@@ -91,7 +99,14 @@ def render(extensions, advertised, core_promoted, planned):
         else:
             status = "Not implemented"
             note = ""
-        lines.append(f"| `{name}` | {status} | {note} |")
+        if complexities is None:
+            lines.append(f"| `{name}` | {status} | {note} |")
+            continue
+        complexity = (
+            "N/A" if name in advertised or name in core_promoted
+            else complexities[name]
+        )
+        lines.append(f"| `{name}` | {status} | {complexity} | {note} |")
     return "\n".join(lines) + "\n"
 
 
@@ -116,6 +131,12 @@ def main():
         help="Path to a file listing extension names that are in scope for "
         "this ICD's declared conformance target and have an assigned "
         "roadmap row, but are not implemented, one per line",
+    )
+    parser.add_argument(
+        "--complexity",
+        help="Path to a name = S/M/L/XL/NP/N/A implementation-complexity "
+        "manifest; adds a column and requires an estimate for every "
+        "extension not advertised or implemented in core",
     )
     parser.add_argument(
         "-o",
@@ -157,7 +178,31 @@ def main():
             "same one more than once: " + ", ".join(sorted(overlap))
         )
 
-    output = render(extensions, advertised, core_promoted, planned)
+    complexities = None
+    if args.complexity:
+        complexities = read_names(args.complexity)
+        invalid = {
+            name for name, estimate in complexities.items()
+            if estimate not in {"S", "M", "L", "XL", "NP", "N/A"}
+        }
+        if invalid:
+            raise SystemExit(
+                "vk_gen_extension_inventory.py: invalid complexity "
+                "(expected S/M/L/XL/NP/N/A): " + ", ".join(sorted(invalid))
+            )
+        missing = (
+            set(extensions) - set(advertised) - set(core_promoted)
+            - set(complexities)
+        )
+        if missing:
+            raise SystemExit(
+                "vk_gen_extension_inventory.py: missing complexity: "
+                + ", ".join(sorted(missing))
+            )
+
+    output = render(
+        extensions, advertised, core_promoted, planned, complexities
+    )
     if args.output:
         with open(args.output, "w") as f:
             f.write(output)

@@ -51,3 +51,36 @@
 
 // CHECK-OVERLAP: only one status
 // CHECK-OVERLAP-SAME: VK_KHR_copy_commands2
+
+// Estimates preserve notes and both implemented statuses become N/A,
+// even if their estimates predate implementation.
+// RUN: %python %S/../../utils/vk_gen_extension_inventory.py \
+// RUN:   %S/Inputs/vk-extension-inventory.xml \
+// RUN:   --advertised %S/Inputs/vk-extension-inventory-advertised.txt \
+// RUN:   --core-promoted %S/Inputs/vk-extension-inventory-core-promoted.txt \
+// RUN:   --planned %S/Inputs/vk-extension-inventory-planned.txt \
+// RUN:   --complexity %S/Inputs/vk-extension-inventory-complexity.txt \
+// RUN:   -o %t.complexity.md
+// RUN: FileCheck --check-prefix=COMPLEXITY %s < %t.complexity.md
+// COMPLEXITY: | Extension | Status | Complexity | Note |
+// COMPLEXITY-DAG: | `VK_EXT_transform_feedback` | Not implemented | L | |
+// COMPLEXITY-DAG: | `VK_KHR_copy_commands2` | Implemented (core, not advertised by name) | N/A | |
+// COMPLEXITY-DAG: | `VK_KHR_ray_query` | Planned (in scope, not implemented) | XL | fixture-only roadmap row |
+// COMPLEXITY-DAG: | `VK_KHR_synchronization2` | Advertised | N/A | fixture-only note |
+
+// Missing or malformed estimates are errors, not default sizes.
+// RUN: echo "# No estimates" > %t.empty
+// RUN: not %python %S/../../utils/vk_gen_extension_inventory.py \
+// RUN:   %S/Inputs/vk-extension-inventory.xml \
+// RUN:   --advertised %S/Inputs/vk-extension-inventory-advertised.txt \
+// RUN:   --core-promoted %S/Inputs/vk-extension-inventory-core-promoted.txt \
+// RUN:   --complexity %t.empty \
+// RUN:   2>&1 | FileCheck --check-prefix=MISSING %s
+// MISSING: missing complexity: VK_EXT_transform_feedback, VK_KHR_ray_query
+// RUN: not %python %S/../../utils/vk_gen_extension_inventory.py \
+// RUN:   %S/Inputs/vk-extension-inventory.xml \
+// RUN:   --advertised %S/Inputs/vk-extension-inventory-advertised.txt \
+// RUN:   --core-promoted %S/Inputs/vk-extension-inventory-core-promoted.txt \
+// RUN:   --complexity %S/Inputs/vk-extension-inventory-advertised.txt \
+// RUN:   2>&1 | FileCheck --check-prefix=INVALID %s
+// INVALID: invalid complexity (expected S/M/L/XL/NP/N/A): VK_KHR_synchronization2

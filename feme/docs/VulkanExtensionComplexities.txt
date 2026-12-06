@@ -1,0 +1,262 @@
+# Rough remaining implementation effort for the FeMe CPU ICD, including
+# missing prerequisites and testing. See VulkanExtensionInventory.md for
+# the legend. These estimates do not change extension advertisements.
+#
+# S: aliases, queries, flags, or a localized change using existing machinery.
+# M: a bounded compiler/runtime/WSI feature with several dependent paths.
+# L: substantial subsystem work or native-platform interoperability.
+# XL: a new execution model or broad compiler/runtime/API integration.
+# NP: not feasible within the standalone CPU ICD's current goals.
+#
+# N/A also records recent core implementations and equivalent EXT/KHR aliases
+# whose historical Status/Note rows have not been re-audited. In particular,
+# optional feature bits being false does not make their entire extension
+# unimplemented. Advertised/core manifest membership overrides older sizes.
+# Retain estimates for older registry names when updating vk.xml.
+
+VK_EXT_acquire_drm_display = L
+VK_EXT_acquire_xlib_display = L
+VK_EXT_astc_decode_mode = M
+VK_EXT_attachment_feedback_loop_dynamic_state = L
+VK_EXT_attachment_feedback_loop_layout = L
+VK_EXT_blend_operation_advanced = L
+VK_EXT_border_color_swizzle = S
+VK_EXT_buffer_device_address = S
+VK_EXT_calibrated_timestamps = S
+VK_EXT_color_write_enable = S
+VK_EXT_conditional_rendering = M
+VK_EXT_conservative_rasterization = L
+VK_EXT_cooperative_matrix_maintenance1 = L
+VK_EXT_custom_border_color = M
+VK_EXT_custom_resolve = XL
+VK_EXT_debug_marker = S
+VK_EXT_debug_report = M
+VK_EXT_debug_utils = M
+VK_EXT_depth_bias_control = M
+VK_EXT_depth_clamp_control = M
+VK_EXT_depth_clamp_zero_one = S
+VK_EXT_depth_clip_control = S
+VK_EXT_depth_clip_enable = S
+VK_EXT_depth_range_unrestricted = S
+VK_EXT_descriptor_buffer = XL
+VK_EXT_descriptor_heap = XL
+VK_EXT_descriptor_indexing = L
+VK_EXT_device_address_binding_report = M
+VK_EXT_device_fault = M
+VK_EXT_device_generated_commands = XL
+VK_EXT_device_memory_report = M
+VK_EXT_direct_mode_display = L
+VK_EXT_directfb_surface = L
+VK_EXT_discard_rectangles = M
+VK_EXT_display_control = L
+VK_EXT_display_surface_counter = L
+VK_EXT_dynamic_rendering_unused_attachments = S
+VK_EXT_extended_dynamic_state2 = M
+VK_EXT_extended_dynamic_state3 = L
+VK_EXT_external_memory_acquire_unmodified = L
+VK_EXT_external_memory_dma_buf = L
+VK_EXT_external_memory_host = M
+VK_EXT_external_memory_metal = L
+VK_EXT_filter_cubic = M
+VK_EXT_fragment_density_map = L
+VK_EXT_fragment_density_map2 = L
+VK_EXT_fragment_density_map_offset = L
+VK_EXT_fragment_shader_interlock = L
+VK_EXT_frame_boundary = M
+VK_EXT_full_screen_exclusive = L
+VK_EXT_global_priority = N/A
+VK_EXT_global_priority_query = N/A
+VK_EXT_hdr_metadata = M
+VK_EXT_image_2d_view_of_3d = M
+VK_EXT_image_compression_control = L
+VK_EXT_image_compression_control_swapchain = L
+VK_EXT_image_drm_format_modifier = L
+VK_EXT_image_robustness = N/A
+VK_EXT_image_sliced_view_of_3d = M
+VK_EXT_image_tiling_control = M
+VK_EXT_image_view_min_lod = M
+VK_EXT_index_type_uint8 = N/A
+VK_EXT_layer_settings = NP
+VK_EXT_legacy_dithering = M
+VK_EXT_legacy_vertex_attributes = M
+VK_EXT_line_rasterization = N/A
+VK_EXT_load_store_op_none = N/A
+VK_EXT_map_memory_placed = M
+VK_EXT_memory_budget = S
+VK_EXT_memory_decompression = L
+VK_EXT_memory_priority = M
+VK_EXT_metal_objects = L
+VK_EXT_metal_surface = L
+VK_EXT_multi_draw = S
+VK_EXT_multisampled_render_to_single_sampled = L
+VK_EXT_multisampled_render_to_swapchain = L
+VK_EXT_mutable_descriptor_type = L
+VK_EXT_nested_command_buffer = M
+VK_EXT_non_seamless_cube_map = S
+VK_EXT_opacity_micromap = XL
+VK_EXT_pageable_device_local_memory = M
+VK_EXT_pci_bus_info = NP
+VK_EXT_physical_device_drm = S
+VK_EXT_pipeline_library_group_handles = XL
+VK_EXT_pipeline_properties = S
+VK_EXT_post_depth_coverage = M
+VK_EXT_present_mode_fifo_latest_ready = M
+VK_EXT_present_timing = L
+VK_EXT_primitive_restart_index = M
+VK_EXT_primitive_topology_list_restart = M
+VK_EXT_provoking_vertex = M
+VK_EXT_queue_family_foreign = L
+VK_EXT_rasterization_order_attachment_access = L
+VK_EXT_ray_tracing_invocation_reorder = XL
+VK_EXT_rgba10x6_formats = M
+VK_EXT_robustness2 = L
+VK_EXT_sample_locations = L
+VK_EXT_shader_64bit_indexing = L
+VK_EXT_shader_atomic_float = L
+VK_EXT_shader_atomic_float2 = L
+VK_EXT_shader_float8 = L
+VK_EXT_shader_image_atomic_int64 = L
+VK_EXT_shader_long_vector = L
+VK_EXT_shader_module_identifier = M
+VK_EXT_shader_object = XL
+VK_EXT_shader_ocp_microscaling_types = L
+VK_EXT_shader_replicated_composites = S
+VK_EXT_shader_split_barrier = L
+VK_EXT_shader_stencil_export = M
+VK_EXT_shader_subgroup_ballot = M
+VK_EXT_shader_subgroup_partitioned = M
+VK_EXT_shader_subgroup_vote = M
+VK_EXT_shader_tile_image = L
+VK_EXT_shader_uniform_buffer_unsized_array = M
+VK_EXT_subpass_merge_feedback = S
+VK_EXT_surface_maintenance1 = M
+VK_EXT_swapchain_colorspace = M
+VK_EXT_swapchain_maintenance1 = M
+VK_EXT_texture_compression_astc_3d = XL
+VK_EXT_texture_compression_astc_hdr = M
+VK_EXT_validation_cache = NP
+VK_EXT_validation_features = NP
+VK_EXT_validation_flags = NP
+VK_EXT_vertex_attribute_divisor = N/A
+VK_EXT_vertex_attribute_robustness = M
+VK_EXT_vertex_input_dynamic_state = M
+VK_EXT_ycbcr_2plane_444_formats = M
+VK_EXT_ycbcr_image_arrays = M
+VK_EXT_zero_initialize_device_memory = S
+
+VK_KHR_16bit_storage = N/A
+VK_KHR_8bit_storage = N/A
+VK_KHR_acceleration_structure = XL
+VK_KHR_android_surface = L
+VK_KHR_buffer_device_address = N/A
+VK_KHR_calibrated_timestamps = S
+VK_KHR_cooperative_matrix = L
+VK_KHR_copy_memory_indirect = M
+VK_KHR_dedicated_allocation = M
+VK_KHR_deferred_host_operations = M
+VK_KHR_depth_clamp_zero_one = S
+VK_KHR_device_address_commands = L
+VK_KHR_device_fault = M
+VK_KHR_device_group = L
+VK_KHR_device_group_creation = S
+VK_KHR_display = L
+VK_KHR_display_swapchain = L
+VK_KHR_extended_flags = M
+VK_KHR_external_fence = L
+VK_KHR_external_fence_capabilities = S
+VK_KHR_external_fence_fd = L
+VK_KHR_external_fence_win32 = L
+VK_KHR_external_memory = L
+VK_KHR_external_memory_capabilities = S
+VK_KHR_external_memory_fd = L
+VK_KHR_external_memory_win32 = L
+VK_KHR_external_semaphore = L
+VK_KHR_external_semaphore_capabilities = S
+VK_KHR_external_semaphore_fd = L
+VK_KHR_external_semaphore_win32 = L
+VK_KHR_fragment_shader_barycentric = M
+VK_KHR_fragment_shading_rate = L
+VK_KHR_get_display_properties2 = L
+VK_KHR_get_memory_requirements2 = N/A
+VK_KHR_get_physical_device_properties2 = N/A
+VK_KHR_get_surface_capabilities2 = S
+VK_KHR_incremental_present = M
+VK_KHR_internally_synchronized_queues = M
+VK_KHR_maintenance10 = L
+VK_KHR_maintenance11 = L
+VK_KHR_maintenance2 = M
+VK_KHR_maintenance7 = M
+VK_KHR_maintenance8 = L
+VK_KHR_maintenance9 = L
+VK_KHR_opacity_micromap = XL
+VK_KHR_performance_query = L
+VK_KHR_pipeline_binary = L
+VK_KHR_pipeline_executable_properties = M
+VK_KHR_pipeline_library_group_handles = XL
+VK_KHR_portability_enumeration = S
+VK_KHR_portability_subset = M
+VK_KHR_present_id = M
+VK_KHR_present_id2 = M
+VK_KHR_present_mode_fifo_latest_ready = M
+VK_KHR_present_wait = M
+VK_KHR_present_wait2 = M
+VK_KHR_ray_query = XL
+VK_KHR_ray_tracing_maintenance1 = XL
+VK_KHR_ray_tracing_pipeline = XL
+VK_KHR_ray_tracing_position_fetch = XL
+VK_KHR_robustness2 = L
+VK_KHR_sampler_ycbcr_conversion = N/A
+VK_KHR_separate_depth_stencil_layouts = N/A
+VK_KHR_shader_abort = M
+VK_KHR_shader_atomic_int64 = M
+VK_KHR_shader_bfloat16 = M
+VK_KHR_shader_clock = M
+VK_KHR_shader_constant_data = M
+VK_KHR_shader_float16_int8 = N/A
+VK_KHR_shader_float_controls2 = N/A
+VK_KHR_shader_fma = S
+VK_KHR_shader_maximal_reconvergence = L
+VK_KHR_shader_quad_control = L
+VK_KHR_shader_relaxed_extended_instruction = M
+VK_KHR_shader_subgroup_uniform_control_flow = L
+VK_KHR_shader_untyped_pointers = L
+VK_KHR_shared_presentable_image = L
+VK_KHR_spirv_1_4 = S
+VK_KHR_surface_maintenance1 = M
+VK_KHR_surface_protected_capabilities = S
+VK_KHR_swapchain_maintenance1 = M
+VK_KHR_swapchain_mutable_format = M
+VK_KHR_unified_image_layouts = M
+
+# Video requires a codec/session/bitstream backend, deliberately excluded
+# from FeMeVulkanDesign.md's conformance target. NP is a scope/feasibility
+# judgment here, not a claim that software codecs cannot exist.
+VK_KHR_video_decode_av1 = NP
+VK_KHR_video_decode_h264 = NP
+VK_KHR_video_decode_h265 = NP
+VK_KHR_video_decode_queue = NP
+VK_KHR_video_decode_vp9 = NP
+VK_KHR_video_encode_av1 = NP
+VK_KHR_video_encode_feedback2 = NP
+VK_KHR_video_encode_h264 = NP
+VK_KHR_video_encode_h265 = NP
+VK_KHR_video_encode_intra_refresh = NP
+VK_KHR_video_encode_quantization_map = NP
+VK_KHR_video_encode_queue = NP
+VK_KHR_video_maintenance1 = NP
+VK_KHR_video_maintenance2 = NP
+VK_KHR_video_queue = NP
+
+VK_KHR_vulkan_memory_model = N/A
+VK_KHR_wayland_surface = L
+VK_KHR_win32_keyed_mutex = L
+VK_KHR_win32_surface = L
+VK_KHR_workgroup_memory_explicit_layout = M
+VK_KHR_xlib_surface = L
+
+# Native presentation and external-resource interoperability are L, not NP:
+# a CPU renderer can integrate with platform facilities. Cooperative matrices
+# likewise need compiler/runtime work, not necessarily GPU matrix hardware.
+# Validation controls/cache belong to layers rather than this ICD; use the
+# existing Vulkan validation layers. The CPU virtual device has no truthful
+# PCI-bus identity. DRM properties can instead report no primary/render node.

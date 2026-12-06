@@ -43,7 +43,7 @@ from pathlib import Path
 # runs to end of file (confirmed by inspecting both docs: neither has any
 # content after its table).
 FEATURE_TABLE_HEADER = "| Category | Version | Name | Advertised | Note |"
-EXTENSION_TABLE_HEADER = "| Extension | Status | Note |"
+EXTENSION_TABLE_HEADER = "| Extension | Status | Complexity | Note |"
 
 
 def extract_committed_table(doc_path, header):
@@ -133,7 +133,9 @@ def main(argv):
              "--advertised", str(vulkan_lib_dir / "AdvertisedExtensions.txt"),
              "--core-promoted",
              str(vulkan_lib_dir / "CorePromotedNotAdvertisedExtensions.txt"),
-             "--planned", str(vulkan_lib_dir / "PlannedExtensions.txt")],
+             "--planned", str(vulkan_lib_dir / "PlannedExtensions.txt"),
+             "--complexity",
+             str(docs_dir / "VulkanExtensionComplexities.txt")],
             tmp_path / "extension_inventory.md")
         extension_committed = extract_committed_table(
             extension_doc, EXTENSION_TABLE_HEADER)

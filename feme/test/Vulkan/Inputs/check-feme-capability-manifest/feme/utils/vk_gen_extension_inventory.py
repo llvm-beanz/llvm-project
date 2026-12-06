@@ -15,6 +15,7 @@ def main(argv):
     parser.add_argument("--advertised", required=True)
     parser.add_argument("--core-promoted", required=True)
     parser.add_argument("--planned", required=True)
+    parser.add_argument("--complexity", required=True)
     parser.add_argument("-o", "--output", required=True)
     args = parser.parse_args(argv)
 
@@ -24,10 +25,10 @@ def main(argv):
     # feature-inventory half (same fixed table both sides) exercises the
     # "unchanged" path -- one test covers both outcomes.
     table = (
-        "| Extension | Status | Note |\n"
-        "|---|---|---|\n"
-        "| `VK_FAKE_extension_one` | Advertised |  |\n"
-        "| `VK_FAKE_extension_two` | Advertised |  |\n"
+        "| Extension | Status | Complexity | Note |\n"
+        "|---|---|---|---|\n"
+        "| `VK_FAKE_extension_one` | Advertised | N/A |  |\n"
+        "| `VK_FAKE_extension_two` | Advertised | N/A |  |\n"
     )
     with open(args.output, "w", encoding="utf-8") as f:
         f.write(table)
