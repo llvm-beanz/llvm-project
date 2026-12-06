@@ -149927,3 +149927,40 @@ Preserve every preceding 9,579,991 note byte exactly, SHA256
 32a392ee2a7f4a799f3af7a6aa155a1bdfd4aeb5ef609f345d8fbdf3577d088a.
 This append is the sole commit for the follow-up. No push, history rewrite
 or unrelated-file modification was performed.
+
+# Vulkan extension implementation complexity inventory (2026-12-06)
+
+Added the requested Complexity column to all 302 extension rows. The rough
+remaining-work counts are S 29, M 74, L 77, XL 16, NP 20, and N/A 86.
+Existing extension names, statuses, notes, ordering, and historical footer
+are unchanged. N/A includes the 69 advertised/core-manifest entries,
+11 subsequently completed core implementations, and six equivalent EXT
+aliases. The legend explains why historical statuses may still be Planned
+or Not implemented beside an N/A estimate; no advertisement changed.
+
+VulkanExtensionComplexities.txt maintains explicit estimates. The optional
+generator input adds the column without changing legacy three-column
+output, validates sizes, and rejects missing estimates. Implemented
+manifest membership always overrides a retained estimate with N/A.
+NP identifies excluded video backends, layer-owned validation controls/cache,
+and the lack of a truthful PCI identity for this virtual CPU device.
+Native WSI, external interoperability, and cooperative matrices are not NP
+merely because their implementations are absent.
+
+Validation: both focused inventory lit tests passed after building existing
+dependencies. The assertion-enabled, sccache-backed, no-PCH full check-feme
+passed retry-free: 4567 PASS / 29 UNSUPPORTED, 158.70 seconds, with the FeMe
+CPU Vulkan Device confirmed before the run. All 300 current CTS registry
+rows exactly match generated output; the two older inventory names remain.
+The real manifest check retains exactly its pre-existing registry/footer
+drift, verified against the previous commit after removing the new column.
+No runtime source or CTS capability changed.
+
+Evidence is in the session files extension-complexity-verification.json,
+extension-complexity-check-feme.json/.log, and the paired manifest
+baseline/current logs. Future extension or registry updates should maintain
+the curated estimates and preserve historical inventory prose.
+Implementation commit: b6038be0a4d6. No push or history rewrite.
+Preserve every preceding 9,582,139 byte exactly, SHA256
+956e3ab37b6eb9e789cafeda2f2bc35f3c5f7f45b7cca6c5b5cdc3f4f902fa63.
+Commit this append separately and last.
