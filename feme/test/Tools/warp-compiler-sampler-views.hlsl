@@ -40,6 +40,22 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.3d.dxil -o %t.3d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DVOLUME=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-3d.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-3d.dxil -o %t.static-3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -Fo %t.mirror-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-1d.dxil -o %t.mirror-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DONE_DIMENSION=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-1d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-1d.dxil -o %t.static-mirror-1d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DONE_DIMENSION=1 -Fo %t.mirror-1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-1d-array.dxil -o %t.mirror-1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DONE_DIMENSION=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-1d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-1d-array.dxil -o %t.static-mirror-1d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DSCALAR_VIEW=1 -Fo %t.mirror-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-2d.dxil -o %t.mirror-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-2d.dxil -o %t.static-mirror-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DVOLUME=1 -Fo %t.mirror-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-3d.dxil -o %t.mirror-3d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DVOLUME=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-3d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-3d.dxil -o %t.static-mirror-3d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -Fo %t.float-cube.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-cube.dxil -o %t.float-cube.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float-cube.dxil %s
@@ -115,25 +131,28 @@ RWByteAddressBuffer output : register(u0);
       float3 coordinate = direction;
       float3 secondCoordinate = opposite;
 #endif
-#elif defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
+#else
+#ifdef MIRROR_SAMPLERS
+      float outside = -1.4;
+#else
+      float outside = -0.5;
+#endif
+#if defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
       float coordinate = (id.x + 0.25) / 4.0;
-      float secondCoordinate = -0.5;
+      float secondCoordinate = outside;
 #elif defined(ONE_DIMENSION)
       float2 coordinate = float2((id.x + 0.25) / 4.0, id.x >> 1);
-      float2 secondCoordinate = float2(-0.5, id.x >> 1);
+      float2 secondCoordinate = float2(outside, id.x >> 1);
 #elif defined(VOLUME)
       float depth = (float(id.x >> 1) + 0.5) / 4.0;
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, depth);
-      float3 secondCoordinate = float3(-0.5, 0.25, depth);
+      float3 secondCoordinate = float3(outside, 0.25, depth);
 #elif defined(SCALAR_VIEW)
       float2 coordinate = float2((id.x + 0.25) / 4.0, 0.25);
-      float2 secondCoordinate = float2(-0.5, 0.25);
+      float2 secondCoordinate = float2(outside, 0.25);
 #else
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, id.x >> 1);
-#ifdef MIRROR_SAMPLERS
-      float3 secondCoordinate = float3(-1.4, 0.25, id.x >> 1);
-#else
-      float3 secondCoordinate = float3(-0.5, 0.25, id.x >> 1);
+      float3 secondCoordinate = float3(outside, 0.25, id.x >> 1);
 #endif
 #endif
       float4 value;
