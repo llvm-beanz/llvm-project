@@ -3045,6 +3045,48 @@ feme::vulkan::vkGetPhysicalDeviceImageFormatProperties(
   return VK_SUCCESS;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL
+feme::vulkan::vkGetPhysicalDeviceImageFormatProperties2(
+    VkPhysicalDevice physicalDevice,
+    const VkPhysicalDeviceImageFormatInfo2 *pInfo,
+    VkImageFormatProperties2 *pProperties) {
+  VkResult Result = feme::vulkan::vkGetPhysicalDeviceImageFormatProperties(
+      physicalDevice, pInfo->format, pInfo->type, pInfo->tiling, pInfo->usage,
+      pInfo->flags, &pProperties->imageFormatProperties);
+  for (auto *Base = static_cast<const VkBaseInStructure *>(pInfo->pNext); Base;
+       Base = Base->pNext)
+    if (Base->sType ==
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO &&
+        reinterpret_cast<const VkPhysicalDeviceExternalImageFormatInfo *>(Base)
+            ->handleType) {
+      pProperties->imageFormatProperties = {};
+      Result = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+  for (auto *Base = static_cast<VkBaseOutStructure *>(pProperties->pNext); Base;
+       Base = Base->pNext) {
+    switch (Base->sType) {
+    case VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES:
+      reinterpret_cast<VkExternalImageFormatProperties *>(Base)
+          ->externalMemoryProperties = {};
+      break;
+    case VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_IMAGE_FORMAT_PROPERTIES:
+      reinterpret_cast<VkSamplerYcbcrConversionImageFormatProperties *>(Base)
+          ->combinedImageSamplerDescriptorCount = Result == VK_SUCCESS ? 1 : 0;
+      break;
+    case VK_STRUCTURE_TYPE_HOST_IMAGE_COPY_DEVICE_PERFORMANCE_QUERY: {
+      auto *Performance =
+          reinterpret_cast<VkHostImageCopyDevicePerformanceQuery *>(Base);
+      Performance->optimalDeviceAccess = Result == VK_SUCCESS;
+      Performance->identicalMemoryLayout = Result == VK_SUCCESS;
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  return Result;
+}
+
 VKAPI_ATTR void VKAPI_CALL
 feme::vulkan::vkGetPhysicalDeviceSparseImageFormatProperties(
     VkPhysicalDevice, VkFormat, VkImageType, VkSampleCountFlagBits,

@@ -48,19 +48,8 @@ TEST(ProcAddr, NonNullInstanceResolvesEveryImplementedLevel) {
 }
 
 TEST(ProcAddr, UnimplementedCommandNeverResolves) {
-  // `vkGetPhysicalDeviceImageFormatProperties2` is a real core Vulkan 1.1
-  // command this driver does not implement; the generated table still
-  // carries an entry for it (mapped to null), matching "Loader
-  // Integration"'s requirement that the table cover every known command
-  // name. (Roadmap L236(a): `vkQueueBindSparse`, this test's previous
-  // example, is now implemented -- see Sync.cpp's own comment --
-  // `vkCmdDrawIndexedIndirectCount`, a later example, is now also
-  // implemented (roadmap K6h) -- see CommandBuffer.cpp's
-  // `drawIndirectCount` -- so this test now exercises a still-genuinely-
-  // unimplemented command instead.)
-  EXPECT_EQ(getInstanceProcAddr(dummyInstance(),
-                                "vkGetPhysicalDeviceImageFormatProperties2"),
-            nullptr);
+  // The generated table includes genuinely unimplemented commands as null.
+  EXPECT_EQ(getInstanceProcAddr(dummyInstance(), "vkCmdTraceRaysKHR"), nullptr);
   // `vkCmdBindIndexBuffer2KHR` is a real device-level command (its core,
   // non-`KHR`-suffixed alias `vkCmdBindIndexBuffer2` is implemented, see
   // `ImplementedEntrypoints.txt`, but the `KHR`-suffixed name itself is
@@ -68,6 +57,12 @@ TEST(ProcAddr, UnimplementedCommandNeverResolves) {
   // exercising `getDeviceProcAddr`'s own null-`Addr` path, distinct from
   // the instance-level command above).
   EXPECT_EQ(getDeviceProcAddr("vkCmdBindIndexBuffer2KHR"), nullptr);
+}
+
+TEST(ProcAddr, ImageFormatProperties2Resolves) {
+  EXPECT_NE(getInstanceProcAddr(dummyInstance(),
+                                "vkGetPhysicalDeviceImageFormatProperties2"),
+            nullptr);
 }
 
 TEST(ProcAddr, UnknownNameNeverResolves) {
