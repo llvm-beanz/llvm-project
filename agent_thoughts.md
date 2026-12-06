@@ -149888,3 +149888,42 @@ and independently implement/verify K7(b)'s optional consumers before
 advertising them. Optional memory-model chains, volatile texels, broader
 stage/cross-queue recovery and sparse/ray-tracing address validation remain
 separate open work; this follow-up does not claim them solved.
+
+# 2026-12-05 22:39: Recheck the unchanged run-evlf9zif report
+
+The repeated request names the same historical full report, still containing
+21 Fail and three TimedOut outcomes. The current tracked worktree is clean
+after the verified YCbCr repair. Its accepted 89,639-case main verification
+has one remaining original failure: driver_properties.conformance_version.
+The four finite stress passes remain explicitly budget-dependent.
+
+A fresh bounded check completed both remaining diagnostic selectors:
+device_mandatory_features is Pass, conformance_version is Fail.
+The failure reproduces unchanged in isolation:
+"Wrong driver conformance version (older than used API version)".
+All three nonempty initial/verification QPAs have the exact FeMe
+vendorID 0x10000, deviceID 0x1 and deviceName headers. There is no flaky
+recovery and no unrun case.
+
+PhysicalDeviceInfo.cpp deliberately reports conformance version 0.0.0.0
+and "no Khronos conformance claim". Dedicated driver properties and the
+Vulkan 1.2 aggregate both forward that same value; native tests explicitly
+verify it. Raising it without qualification, or lowering the development
+API version merely to evade the test, is not a legitimate repair.
+No new source change was identified or made. The prior complete retry-free
+FeMe result remains 4,567 Pass/29 Unsupported; no new code warrants rerunning
+that suite for this notes-only follow-up.
+
+Fresh artifacts:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-2239/
+The final report and verification.json preserve statuses, identity checks
+and the append-only prefix. Original accounting remains 23/24, including
+the four explicitly budgeted finite workloads. Additional current failures
+require a fresh full CTS report; certification reporting must remain
+truthful until qualification. Optional feature expansion is not invented
+as a replacement task for this unchanged report.
+
+Preserve every preceding 9,579,991 note byte exactly, SHA256
+32a392ee2a7f4a799f3af7a6aa155a1bdfd4aeb5ef609f345d8fbdf3577d088a.
+This append is the sole commit for the follow-up. No push, history rewrite
+or unrelated-file modification was performed.
