@@ -1278,9 +1278,11 @@ LogicalResult spirv::Deserializer::processType(spirv::Opcode opcode,
            << spirv::stringifyOpcode(opcode) << " needs at least one <id>";
   }
 
-  /// TODO: Types might be forward declared in some instructions and need to be
-  /// handled appropriately.
-  if (typeMap.count(operands[0])) {
+  bool forwardDefinition = (opcode == spirv::Opcode::OpTypePointer &&
+                            typeForwardPointerIDs.remove(operands[0])) ||
+                           (opcode == spirv::Opcode::OpTypeStruct &&
+                            forwardStructIDs.erase(operands[0]));
+  if (typeMap.count(operands[0]) && !forwardDefinition) {
     return emitError(unknownLoc, "duplicate definition for result <id> ")
            << operands[0];
   }
@@ -1737,6 +1739,19 @@ static const llvm::StringMap<spirv::Decoration> &getSymbolToDecorationMap() {
   return symbolToDecoration;
 }
 
+std::string spirv::Deserializer::getStructIdentifier(uint32_t id) {
+  std::string identifier = nameMap.lookup(id).str();
+  if (!identifier.empty())
+    return identifier;
+  std::string base = "spirv_struct_" + std::to_string(id);
+  identifier = base;
+  unsigned suffix = 0;
+  while (llvm::any_of(
+      nameMap, [&](const auto &entry) { return entry.second == identifier; }))
+    identifier = base + "_" + std::to_string(++suffix);
+  return identifier;
+}
+
 LogicalResult
 spirv::Deserializer::processStructType(ArrayRef<uint32_t> operands) {
   if (operands.empty()) {
@@ -1744,9 +1759,11 @@ spirv::Deserializer::processStructType(ArrayRef<uint32_t> operands) {
   }
 
   if (operands.size() == 1) {
-    // Handle empty struct.
-    typeMap[operands[0]] =
-        spirv::StructType::getEmpty(context, nameMap.lookup(operands[0]).str());
+    auto existing = dyn_cast_or_null<spirv::StructType>(getType(operands[0]));
+    StringRef identifier = existing && existing.isIdentified()
+                               ? existing.getIdentifier()
+                               : nameMap.lookup(operands[0]);
+    typeMap[operands[0]] = spirv::StructType::getEmpty(context, identifier);
     return success();
   }
 
@@ -1815,16 +1832,11 @@ spirv::Deserializer::processStructType(ArrayRef<uint32_t> operands) {
 
   uint32_t structID = operands[0];
   std::string structIdentifier = nameMap.lookup(structID).str();
-  if (structIdentifier.empty() && !unresolvedMemberTypes.empty()) {
-    // Forward pointers need a mutable identified body even without OpName.
-    std::string base = "spirv_struct_" + std::to_string(structID);
-    structIdentifier = base;
-    unsigned suffix = 0;
-    while (llvm::any_of(nameMap, [&](const auto &entry) {
-      return entry.second == structIdentifier;
-    }))
-      structIdentifier = base + "_" + std::to_string(++suffix);
-  }
+  if (auto existing = dyn_cast_or_null<spirv::StructType>(getType(structID));
+      existing && existing.isIdentified())
+    structIdentifier = existing.getIdentifier().str();
+  else if (structIdentifier.empty() && !unresolvedMemberTypes.empty())
+    structIdentifier = getStructIdentifier(structID);
 
   if (structIdentifier.empty()) {
     typeMap[structID] = spirv::StructType::get(
@@ -1954,9 +1966,44 @@ spirv::Deserializer::processTypeForwardPointer(ArrayRef<uint32_t> operands) {
                      "OpTypeForwardPointer instruction must have two operands");
 
   typeForwardPointerIDs.insert(operands[0]);
-  // TODO: Use the 2nd operand (Storage Class) to validate the OpTypePointer
-  // instruction that defines the actual type.
-
+  // Materialize the pointer before arrays or pointer types reference it.
+  // A forward struct body is mutable; waiting for the final OpTypePointer
+  // only works for direct struct members, not these intervening types.
+  if (forwardPointerDefinitions.empty()) {
+    llvm::SaveAndRestore<unsigned> savedOffset(curOffset);
+    while (curOffset < binary.size()) {
+      spirv::Opcode opcode;
+      ArrayRef<uint32_t> definition;
+      if (failed(sliceInstruction(opcode, definition)))
+        return failure();
+      if (opcode == spirv::Opcode::OpFunction)
+        break;
+      if (opcode == spirv::Opcode::OpTypeStruct && !definition.empty())
+        forwardPointeeStructIDs.insert(definition[0]);
+      if (opcode == spirv::Opcode::OpTypePointer && !definition.empty())
+        forwardPointerDefinitions[definition[0]] = definition;
+    }
+  }
+  ArrayRef<uint32_t> definition = forwardPointerDefinitions.lookup(operands[0]);
+  if (definition.empty())
+    return emitError(unknownLoc,
+                     "OpTypeForwardPointer has no pointer definition <id> ")
+           << operands[0];
+  if (definition.size() != 3 || definition[1] != operands[1])
+    return emitError(unknownLoc, "OpTypeForwardPointer definition mismatch");
+  Type pointee = getType(definition[2]);
+  if (!pointee) {
+    if (!forwardPointeeStructIDs.contains(definition[2]))
+      return emitError(unknownLoc,
+                       "unsupported forward pointer pointee type <id> ")
+             << definition[2];
+    pointee = spirv::StructType::getIdentified(
+        context, getStructIdentifier(definition[2]));
+    typeMap[definition[2]] = pointee;
+    forwardStructIDs.insert(definition[2]);
+  }
+  typeMap[operands[0]] = spirv::PointerType::get(
+      pointee, static_cast<spirv::StorageClass>(operands[1]));
   return success();
 }
 

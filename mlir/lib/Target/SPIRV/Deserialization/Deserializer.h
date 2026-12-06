@@ -393,6 +393,8 @@ private:
 
   LogicalResult processStructType(ArrayRef<uint32_t> operands);
 
+  std::string getStructIdentifier(uint32_t id);
+
   LogicalResult processMatrixType(ArrayRef<uint32_t> operands);
 
   LogicalResult processTensorARMType(ArrayRef<uint32_t> operands);
@@ -888,6 +890,9 @@ private:
   /// A list of IDs for all types forward-declared through OpTypeForwardPointer
   /// instructions.
   SetVector<uint32_t> typeForwardPointerIDs;
+  DenseSet<uint32_t> forwardStructIDs;
+  DenseMap<uint32_t, ArrayRef<uint32_t>> forwardPointerDefinitions;
+  DenseSet<uint32_t> forwardPointeeStructIDs;
 
   /// A list of all structs which have unresolved member types.
   SmallVector<DeferredStructTypeInfo, 0> deferredStructTypesInfos;
