@@ -393,10 +393,10 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v203 inventory
+The generated v204 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v203 main regression passes 4,474 `check-feme` tests, and the complete
+The v204 main regression passes 4,570 `check-feme` tests, and the complete
 public run passes 8,091/8,091 cases. All 8,070 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
@@ -1204,6 +1204,46 @@ The shared 2D-array mirror-float shader also serves BC fixtures, whose
 compressed row oracles must be preserved or extended before changing
 those coordinates. Production admission is unchanged. Foreign sharing,
 isolated-host residency and remaining W2 operation matrices remain open.
+
+### W2 mirrored 2D/array V addressing (profile204)
+
+Implementation 0215d9eabea2 strengthens 288 existing typed/typeless native
+2D/2D-array mirrored FLOAT/UNORM/sRGB controls. Signed V coordinates use
+the existing independent row oracle: point mirrored-repeat selects rows1/0
+and linear mirror-once selects row1. Selected mips/layers, exact quarter
+U weights, FP16 versus numeric row tags, null/default channels, guards,
+replay and held static/dynamic owned/reference lifetimes remain checked.
+Dedicated native array shader variants isolate this workload from the
+shared BC shader; the existing typed sRGB array controls are strengthened
+and reused. 1D, 3D, BC and non-mirrored behavior is preserved.
+
+Eight old U-only native scalar/array routes fail the strengthened oracle.
+All 832 mirror controls pass, as do strict compiler/shared-prototype object
+builds and all sampler translation variants. The first actual main run
+passes 4,556 cases but exposes 14 Windows CRT link failures in incoming
+CPU-linearization C fixtures: bare `printf` declarations lack `<stdio.h>`.
+Separate test-only repair f949c52a0ae2 preserves every shader/oracle and
+makes all 14 pass. Its isolated before/after reproducer verifies the
+same link failure and proper header-based fix; no legacy libraries or
+Windows test exclusions are added.
+
+The subsequent actual `check-feme` target passes 4,570 cases in 590.05
+seconds; the complete public compiler run passes 8,091 in 1548.24 seconds.
+The larger main count includes incoming tests, not sampler registrations.
+All 8,070 required gates and all 8,125 registration names are preserved;
+the 8,091 public positive names exactly match profile203.
+Evidence: `build-rel\w2-v204-before-oracle.log`,
+`build-rel\w2-v204-mirrors.log`, `build-rel\w2-v204-stdio-targeted.log`,
+`build-rel\w2-v204-check-feme.log` (original failure),
+`build-rel\w2-v204-check-feme-after-stdio.log`,
+`build-rel\w2-v204-public-compiler.log` and
+`build-rel\w2-v204-full-audit.log`.
+
+This adds bounded V-edge evidence for the same two mirrored filter modes,
+not the full address/filter matrix. Other admitted combinations,
+comparison/anisotropy boundaries, compressed rows and cube seams remain.
+Production admission and all foreign-sharing/residency/remaining-operation
+closure prerequisites are unchanged; W2 is not complete.
 
 ### W2 closure-critical prerequisites (2026-12-05)
 

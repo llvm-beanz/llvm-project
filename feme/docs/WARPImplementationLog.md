@@ -730,6 +730,70 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v204 mirrored native 2D/array V addressing
+
+Sampler implementation 0215d9eabea2 strengthens 288 existing native
+2D/2D-array typed/typeless FLOAT/UNORM/sRGB controls with signed V edges.
+The existing independent row decoder retains point mirrored-repeat
+rows1/0, linear mirror-once row1, selected mips/layers, exact quarter U
+weights, distinct numeric/FP16 row increments, default/null channels,
+complete guards and replay/held static/dynamic owned/reference lifetime.
+No source packing, compiler implementation, KMD, parser or production
+admission change is needed.
+
+Two dedicated native mirror-float array DXIL variants enable row addressing
+without changing the shared BC shader. The existing dedicated typed sRGB
+array controls are updated and reused. 1D, 3D, BC and non-mirrored behavior
+is preserved; profile204 adds/removes no registration names.
+Eight preserved U-only native scalar/array static/dynamic owned/reference
+routes fail with scalar E_FAIL/0x80004005
+(`build-rel\w2-v204-before-oracle.log` and `build-rel\w2-v204-before`).
+They are negative proof cases, not acceptance passes.
+
+Strict compiler/shared-prototype object builds pass
+(`build-rel\w2-v204-build.log` and
+`build-rel\w2-v204-final-predicate-build.log`). All 832 strengthened/existing
+mirrors pass in 473.06 seconds (`build-rel\w2-v204-mirrors.log`).
+The sampler compiler fixture passes every previous and four additional
+array/sRGB translation variants in 29.04 seconds
+(`build-rel\w2-v204-shader.log`).
+
+The initial actual `check-feme` target passes 4,556 cases but fails 14
+incoming CPU-linearization C fixtures in 558.18 seconds. Every failure is
+LNK2019/LNK1120 for `printf`, not a failed shader oracle or worker loss
+(`build-rel\w2-v204-check-feme.log`). An isolated bare-declaration C program
+reproduces the link error; its `<stdio.h>` variant links and executes
+(`build-rel\w2-v204-printf-before.log` and
+`build-rel\w2-v204-printf-after.log`). Separate commit f949c52a0ae2 adds the
+standard header and removes manual declarations in only the 14 affected
+fixtures, preserving their IR/oracles and normal CRT linkage. All 14 pass
+in 33.63 seconds (`build-rel\w2-v204-stdio-targeted.log`).
+The Windows portability requirement is recorded in `.instructions.md`.
+
+At that commit, the subsequent actual target passes 4,570 cases (15 skipped,
+10 unsupported) in 590.05 seconds. The larger main count includes incoming
+rebase tests, not added sampler registrations. Refreshing main/native before
+the standalone package, all 8,091 public compiler cases pass in 1548.24
+seconds. Both full suites run sequentially with two workers/900-second
+per-test timeout and verified FeMe CPU Vulkan identity. All 8,070 unique
+required gates have exact full-run PASS records; all 8,125 registration
+names and 8,091 positive names exactly match profile203. No post-fix named
+failures, additions, losses or waived expectations occur.
+Logs: `build-rel\w2-v204-check-feme-after-stdio.log`,
+`build-rel\w2-v204-package-build.log`,
+`build-rel\w2-v204-public-compiler.log`,
+`build-rel\w2-v204-registration-audit.log`,
+`build-rel\w2-v204-full-audit.log` and
+`build-rel\w2-v204-pre-rebase-provenance.log`.
+
+These are pre-requested-rebase results. Preserve the upstream simplified
+general roadmap and verify source patches, native/affected controls and
+clean-HEAD DLL provenance after rebasing. Schema204 remains W2 in progress/
+null complete product feature level. Remaining admitted address/filter,
+comparison/anisotropy, compressed-row/cube-seam and operation matrices,
+foreign sharing/refusal and isolated-host residency/priority evidence
+remain necessary; no new exception is authorized.
+
 #### Profile v203 mirrored volume V/W addressing
 
 Implementation 5bfb0020bfaa strengthens the existing 144 mirrored 3D
