@@ -130,15 +130,29 @@ LogicalResult BitcastOp::verify() {
     return success();
   }
 
-  if (isa<spirv::PointerType>(operandType) &&
-      !isa<spirv::PointerType>(resultType)) {
-    return emitError(
-        "unhandled bit cast conversion from pointer type to non-pointer type");
-  }
-  if (!isa<spirv::PointerType>(operandType) &&
-      isa<spirv::PointerType>(resultType)) {
-    return emitError(
-        "unhandled bit cast conversion from non-pointer type to pointer type");
+  auto operandPointer = dyn_cast<spirv::PointerType>(operandType);
+  auto resultPointer = dyn_cast<spirv::PointerType>(resultType);
+  if (bool(operandPointer) != bool(resultPointer)) {
+    auto pointer = operandPointer ? operandPointer : resultPointer;
+    if (pointer.getStorageClass() != StorageClass::PhysicalStorageBuffer)
+      return emitError(operandPointer
+                           ? "unhandled bit cast conversion from pointer type "
+                             "to non-pointer type"
+                           : "unhandled bit cast conversion from non-pointer "
+                             "type to pointer type");
+    auto module = (*this)->getParentOfType<spirv::ModuleOp>();
+    if (module &&
+        module.getAddressingModel() != AddressingModel::PhysicalStorageBuffer64)
+      return emitOpError("physical pointer bitcast requires "
+                         "PhysicalStorageBuffer64 addressing");
+    Type numeric = operandPointer ? resultType : operandType;
+    auto vector = dyn_cast<VectorType>(numeric);
+    if (!numeric.isInteger(64) &&
+        !(vector && vector.getRank() == 1 && vector.getNumElements() == 2 &&
+          vector.getElementType().isInteger(32)))
+      return emitOpError(
+          "physical pointer bitcast requires i64 or vector<2xi32>");
+    return success();
   }
   auto operandBitWidth = getBitWidth(operandType);
   auto resultBitWidth = getBitWidth(resultType);

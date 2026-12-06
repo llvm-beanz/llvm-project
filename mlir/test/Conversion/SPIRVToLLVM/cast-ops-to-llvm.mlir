@@ -5,6 +5,42 @@
 // spirv.Bitcast
 //===----------------------------------------------------------------------===//
 
+spirv.module PhysicalStorageBuffer64 GLSL450 requires #spirv.vce<v1.5,
+    [Shader, PhysicalStorageBufferAddresses], [SPV_KHR_physical_storage_buffer]> {
+// CHECK-LABEL: @bitcast_physical_pointer_to_vector
+spirv.func @bitcast_physical_pointer_to_vector(%arg0 : !spirv.ptr<i32, PhysicalStorageBuffer> {spirv.decoration = #spirv.decoration<Aliased>}) -> vector<2xi32> "None" {
+  // CHECK: %[[BITS:.*]] = llvm.ptrtoint %{{.*}} : !llvm.ptr to i64
+  // CHECK: %[[VECTOR:.*]] = llvm.bitcast %[[BITS]] : i64 to vector<2xi32>
+  // CHECK: llvm.return %[[VECTOR]]
+  %0 = spirv.Bitcast %arg0 : !spirv.ptr<i32, PhysicalStorageBuffer> to vector<2xi32>
+  spirv.ReturnValue %0 : vector<2xi32>
+}
+
+// CHECK-LABEL: @bitcast_physical_pointer_to_integer
+spirv.func @bitcast_physical_pointer_to_integer(%arg0 : !spirv.ptr<i32, PhysicalStorageBuffer> {spirv.decoration = #spirv.decoration<Aliased>}) -> i64 "None" {
+  // CHECK: %[[BITS:.*]] = llvm.ptrtoint %{{.*}} : !llvm.ptr to i64
+  %0 = spirv.Bitcast %arg0 : !spirv.ptr<i32, PhysicalStorageBuffer> to i64
+  spirv.ReturnValue %0 : i64
+}
+
+// CHECK-LABEL: @bitcast_integer_to_physical_pointer
+spirv.func @bitcast_integer_to_physical_pointer(%arg0 : i64) -> !spirv.ptr<i32, PhysicalStorageBuffer> "None" {
+  // CHECK: %[[POINTER:.*]] = llvm.inttoptr %{{.*}} : i64 to !llvm.ptr
+  // CHECK: llvm.return %[[POINTER]]
+  %0 = spirv.Bitcast %arg0 : i64 to !spirv.ptr<i32, PhysicalStorageBuffer>
+  spirv.ReturnValue %0 : !spirv.ptr<i32, PhysicalStorageBuffer>
+}
+
+// CHECK-LABEL: @bitcast_vector_to_physical_pointer
+spirv.func @bitcast_vector_to_physical_pointer(%arg0 : vector<2xi32>) -> !spirv.ptr<i32, PhysicalStorageBuffer> "None" {
+  // CHECK: %[[BITS:.*]] = llvm.bitcast %{{.*}} : vector<2xi32> to i64
+  // CHECK: %[[POINTER:.*]] = llvm.inttoptr %[[BITS]] : i64 to !llvm.ptr
+  // CHECK: llvm.return %[[POINTER]]
+  %0 = spirv.Bitcast %arg0 : vector<2xi32> to !spirv.ptr<i32, PhysicalStorageBuffer>
+  spirv.ReturnValue %0 : !spirv.ptr<i32, PhysicalStorageBuffer>
+}
+}
+
 // CHECK-LABEL: @bitcast_float_to_integer_scalar
 spirv.func @bitcast_float_to_integer_scalar(%arg0 : f32) "None" {
   // CHECK: llvm.bitcast {{.*}} : f32 to i32

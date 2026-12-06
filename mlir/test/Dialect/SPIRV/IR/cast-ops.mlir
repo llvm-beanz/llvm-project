@@ -4,6 +4,30 @@
 // spirv.Bitcast
 //===----------------------------------------------------------------------===//
 
+spirv.module PhysicalStorageBuffer64 GLSL450 requires #spirv.vce<v1.5,
+    [Shader, PhysicalStorageBufferAddresses], [SPV_KHR_physical_storage_buffer]> {
+  spirv.func @physical_pointer_bits(%arg : !spirv.ptr<i32, PhysicalStorageBuffer> {spirv.decoration = #spirv.decoration<Aliased>}) "None" {
+    // CHECK: spirv.Bitcast {{.*}} : !spirv.ptr<i32, PhysicalStorageBuffer> to vector<2xi32>
+    %bits = spirv.Bitcast %arg : !spirv.ptr<i32, PhysicalStorageBuffer> to vector<2xi32>
+    // CHECK: spirv.Bitcast {{.*}} : vector<2xi32> to !spirv.ptr<i32, PhysicalStorageBuffer>
+    %pointer = spirv.Bitcast %bits : vector<2xi32> to !spirv.ptr<i32, PhysicalStorageBuffer>
+    spirv.Return
+  }
+}
+
+// -----
+
+spirv.module PhysicalStorageBuffer64 GLSL450 requires #spirv.vce<v1.5,
+    [Shader, PhysicalStorageBufferAddresses], [SPV_KHR_physical_storage_buffer]> {
+  spirv.func @invalid_physical_pointer_bits(%arg : !spirv.ptr<i32, PhysicalStorageBuffer> {spirv.decoration = #spirv.decoration<Aliased>}) "None" {
+    // expected-error @+1 {{physical pointer bitcast requires i64 or vector<2xi32>}}
+    %bits = spirv.Bitcast %arg : !spirv.ptr<i32, PhysicalStorageBuffer> to vector<4xi16>
+    spirv.Return
+  }
+}
+
+// -----
+
 func.func @cast1(%arg0 : f32) {
   // CHECK: {{%.*}} = spirv.Bitcast {{%.*}} : f32 to i32
   %0 = spirv.Bitcast %arg0 : f32 to i32

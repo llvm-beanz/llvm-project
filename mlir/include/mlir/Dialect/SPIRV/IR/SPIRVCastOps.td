@@ -77,7 +77,9 @@ def SPIRV_BitcastOp : SPIRV_Op<"Bitcast", [Pure]> {
     or vector of numerical-type. It must be a different type than Result Type.
 
     If either Result Type or Operand is a pointer, the other must be a
-    pointer (diverges from the SPIR-V spec).
+    pointer, except that PhysicalStorageBuffer64 addressing allows a
+    PhysicalStorageBuffer pointer to be converted to or from a 64-bit
+    integer or a vector of two 32-bit integers.
 
     If Result Type has a different number of components than Operand, the
     total number of bits in Result Type must equal the total number of bits

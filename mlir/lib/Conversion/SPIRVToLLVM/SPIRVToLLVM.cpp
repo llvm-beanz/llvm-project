@@ -2953,20 +2953,38 @@ public:
     if (!dstType)
       return rewriter.notifyMatchFailure(bitcastOp, "type conversion failed");
 
+    Value source = adaptor.getOperand();
+    auto dstPointer = dyn_cast<spirv::PointerType>(bitcastOp.getType());
+    auto srcPointer =
+        dyn_cast<spirv::PointerType>(bitcastOp.getOperand().getType());
+    if (dstPointer &&
+        dstPointer.getStorageClass() ==
+            spirv::StorageClass::PhysicalStorageBuffer &&
+        !isa<LLVM::LLVMPointerType>(source.getType())) {
+      if (source.getType() != rewriter.getI64Type())
+        source = LLVM::BitcastOp::create(rewriter, bitcastOp.getLoc(),
+                                         rewriter.getI64Type(), source);
+      rewriter.replaceOpWithNewOp<LLVM::IntToPtrOp>(bitcastOp, dstType, source);
+      return success();
+    }
+
     // LLVM's opaque pointers do not require bitcasts.
     if (isa<LLVM::LLVMPointerType>(dstType)) {
       rewriter.replaceOp(bitcastOp, adaptor.getOperand());
       return success();
     }
+    if (srcPointer && srcPointer.getStorageClass() ==
+                          spirv::StorageClass::PhysicalStorageBuffer)
+      source = LLVM::PtrToIntOp::create(rewriter, bitcastOp.getLoc(),
+                                        rewriter.getI64Type(), source);
 
     LLVM::BitcastOp::Properties properties{};
     SmallVector<NamedAttribute> discardableAttrs;
     if (failed(collectAttrsForConversion<LLVM::BitcastOp>(bitcastOp, properties,
                                                           discardableAttrs)))
       return failure();
-    rewriter.replaceOpWithNewOp<LLVM::BitcastOp>(bitcastOp, dstType,
-                                                 adaptor.getOperands(),
-                                                 properties, discardableAttrs);
+    rewriter.replaceOpWithNewOp<LLVM::BitcastOp>(
+        bitcastOp, dstType, ValueRange{source}, properties, discardableAttrs);
     return success();
   }
 };
