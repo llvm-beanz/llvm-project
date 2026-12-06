@@ -144244,3 +144244,67 @@ W2-in-progress/null-product-FL/schema202 inventory semantics. Preserve
 final checks in build-rel\w2-v202-final-native.log,
 build-rel\w2-v202-final-mirrors.log and
 build-rel\w2-v202-final-provenance.log.
+
+# W2 mirrored volume V/W address coverage
+
+Reviewed the remaining sampler-axis gap at cleanbcabb68c4d7d. The existing
+source packing already independently tags rows and depth slices: numeric/
+UNORM/sRGB rows add10, while encoded FP16 rows add8. Reuse these tags;
+do not change allocations/source data or add another large registration
+matrix for an already admitted workload.
+
+Implementation5bfb0020bfaa strengthens all144 existing typed/typeless
+3D mirrored FLOAT/UNORM/sRGB controls. Point MIRROR visits row1 at
+negative V and row0 at positive V; linear MIRROR_ONCE visits row1.
+Negative W selects depth2 for point MIRROR and depth3 for linear
+MIRROR_ONCE. First-sample depth0/1 and exact quarter-weight U interpolation
+remain. The scalar decode helper accepts a separate row index so its FP16
+expectation uses the encoded increment8 rather than the numeric increment10.
+All nonvolume/non-mirrored coordinates, default/null channels, complete
+output/upload guards, replay and held lifetimes remain unchanged.
+No compiler implementation, KMD, parser or public admission change.
+Schema203 adds/removes no registrations.
+
+Preserved the two original profile202 volume shaders in
+build-rel\w2-v203-before. Four old U-only static/dynamic owned/reference
+routes fail the strengthened scalar oracle with E_FAIL/0x80004005 and
+floating-word mismatches. They are negative proof cases, not acceptance
+passes or new device-removal exceptions. Evidence:
+build-rel\w2-v203-before-oracle.log. Strict compiler harness and shared
+prototype object builds pass (build-rel\w2-v203-build.log).
+All832 strengthened/existing mirror controls pass in303.53s; all shader
+translation variants pass in21.98s. Logs: build-rel\w2-v203-mirrors.log
+and build-rel\w2-v203-shader.log.
+
+Actual check-feme at5bfb0020bfaa passes4474/15 skipped/10 unsupported
+in575.22s. Main/native is refreshed before the standalone package; full
+public compiler8091 passes in1573.54s. Two workers/900s, sequential suites
+and verified FeMe CPU Vulkan identity. All8070 unique required gates have
+exact full-run PASS records. All8125 registration names and8091 positive
+names exactly match profile202, with no additions/losses or named failures.
+Logs: build-rel\w2-v203-check-feme.log,
+build-rel\w2-v203-package-build.log,
+build-rel\w2-v203-public-compiler.log,
+build-rel\w2-v203-registration-audit.log,
+build-rel\w2-v203-full-audit.log. Roadmap/implementation evidence is
+committed separately asc748ebf97676.
+
+W2 remains incomplete. Finish other 3D address/filter combinations and
+V-edge workloads in other dimensions, comparison/anisotropy boundaries
+and cube seams. The shared 2D-array mirror-float shader also serves BC
+fixtures with row-dependent compressed data; preserve or extend those
+row oracles before changing its V coordinates. Do not silently substitute
+this two-mode volume slice for the full sampler or admitted-operation
+matrix. Foreign mip/array/volume payload corruption and import removal,
+foreign planar import parity and isolated-host residency/priority evidence
+remain closure-critical. No native layout guess, fake OOM, shared-host
+pressure or new admission exception is authorized; static-sampler option2
+is still the sole accepted clean-refusal exception.
+
+After this separate notes commit, refresh main/native then package and
+verify the native fixture, all832 affected mirror controls, exact clean
+HEAD in the default owned-buffer smoke, identical DLL hashes and schema203/
+8070 required/8125 registered/W2-in-progress/null-product-FL semantics.
+Preserve final checks in build-rel\w2-v203-final-native.log,
+build-rel\w2-v203-final-mirrors.log and
+build-rel\w2-v203-final-provenance.log.
