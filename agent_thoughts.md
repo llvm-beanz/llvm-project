@@ -150052,3 +150052,79 @@ Roadmap commit: 872b84429b2e. No push or unrelated-file change.
 Preserve every preceding 9,627,735 bytes exactly, SHA256
 bb64044ec536c3186435caeff2be2302380e5195736e89f7cad45c88260804dd.
 Commit this verification append separately and last.
+
+# W2 native mirrored 2D V coverage, CRT portability and requested rebase
+
+Started at cleanc8a875b8d53b after the incoming source rebase. Extended the
+existing independent row oracle to288 native typed/typeless 2D/2D-array
+FLOAT/UNORM/sRGB controls with signed V edges. Dedicated native array DXIL
+variants isolate MIRROR_ROWS from the shared BC shader. Existing typed sRGB
+array gates are strengthened and reused. 1D,3D,BC and non-mirrored behavior,
+selected mips/layers, numeric versus encoded FP16 row increments, nulls,
+guards and static/dynamic owned/reference replay/held lifetimes remain.
+No source packing, compiler implementation, KMD, parser or admission change.
+Schema204 adds/removes no registrations.
+
+Eight preserved U-only scalar/array routes fail the scalar oracle with
+E_FAIL, not an acceptance success. All832 mirror gates pass473.06s;
+sampler translation variants pass29.04s. Strict compiler harness/shared
+prototype objects pass. Logs: build-rel\w2-v204-before-oracle.log,
+build-rel\w2-v204-mirrors.log, build-rel\w2-v204-shader.log,
+build-rel\w2-v204-build.log, build-rel\w2-v204-final-predicate-build.log.
+
+Initial actual check-feme passes4556 but fails14 incoming C fixtures with
+unresolved printf/LNK2019/LNK1120,558.18s. Their manual declaration omits
+stdio.h and modern Windows UCRT requires its header wrapper. An isolated
+bare-declaration program fails while the standard-header variant links/runs.
+Only the14 affected fixtures are corrected; all shaders/oracles remain and
+no legacy libraries or test exclusions are added. Targeted14 pass33.63s.
+Codified the requirement in feme/.instructions.md. Preserve original failure
+build-rel\w2-v204-check-feme.log separately from
+build-rel\w2-v204-check-feme-after-stdio.log and the isolated
+build-rel\w2-v204-printf-before.log/after.log.
+
+Post-fix actual main4570 passes590.05s (15 skipped/10 unsupported), followed
+sequentially by public8091 passing1548.24s after main/native package refresh.
+Two workers/900s and verified FeMe CPU Vulkan identity. All8070 unique
+required gates have full-run PASS records; all8125 registrations and8091
+positive names exactly match profile203. Higher main count comes from
+incoming tests, not sampler matrix growth. Original sourcef949c52a0ae2 and
+matching native/package DLLs verified before rebasing. Additional evidence:
+build-rel\w2-v204-stdio-targeted.log,
+build-rel\w2-v204-public-compiler.log,
+build-rel\w2-v204-full-audit.log,
+build-rel\w2-v204-pre-rebase-provenance.log.
+
+The user requested rebase onto upstream's simplified roadmap. Fetched
+beanz/cbieneman/feme at a3c89cde250c. Its two incoming commits only replace
+feme/docs/Roadmap.md and append these notes. Rebased the three local commits
+before this append, without conflicts: sampler0215d9eabea2 ->9b142a102594,
+CRT fixf949c52a0ae2 ->466ae3a59625, evidencecedf2180feda ->43de0be1fbd9.
+All21 local changed-file blobs are byte-identical after rebase; range-diff
+marks all three commits equal. Upstream general roadmap and notes blobs
+were preserved exactly. No push or remote stack mutation. Evidence:
+build-rel\w2-v204-rebase-snapshot.json,
+build-rel\w2-v204-rebase-range-diff.log,
+build-rel\w2-v204-rebase-verification.json,
+build-rel\w2-v204-rebase-audit.log.
+
+W2 remains open: other admitted address/filter and comparison/anisotropy/
+compressed-row/cube-seam/operation matrices, foreign texture import/export
+corruption/removal and foreign planar parity, plus authorized isolated-host
+residency/priority evidence or an approved tested admission constraint.
+Do not pressure this shared host, guess native layouts, fake OOM or invent
+exceptions. Static-sampler option2 remains the only accepted exception.
+Preserve the user's simplified general roadmap rather than recreating
+historical milestone nesting.
+
+This append must preserve all9630948 prior bytes, SHA256
+a881374da0c4cba29a982e1769dced6a7e6ac2316081ed349ffb566c8d423743.
+After this separate last notes commit, refresh main/native then package and
+verify native/14 repaired fixtures, all832 mirrors, exact clean source smoke,
+identical DLL hashes and schema204/8070 required/8125 registered/null product
+FL/W2-in-progress. Keep final evidence in
+build-rel\w2-v204-final-native-stdio.log,
+build-rel\w2-v204-final-mirrors.log and
+build-rel\w2-v204-final-provenance.log. Retain original failed logs and
+before-shader evidence; remove only the isolated temporary printf sources/
+executables after preserving their diagnostic logs.
