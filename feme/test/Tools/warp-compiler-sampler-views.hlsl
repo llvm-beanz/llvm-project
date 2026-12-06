@@ -146,7 +146,12 @@ RWByteAddressBuffer output : register(u0);
 #elif defined(VOLUME)
       float depth = (float(id.x >> 1) + 0.5) / 4.0;
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, depth);
+#ifdef MIRROR_SAMPLERS
+      float vertical = id.x == 2 ? 1.8125 : id.x == 1 ? 1.3125 : -0.8125;
+      float3 secondCoordinate = float3(outside, vertical, outside);
+#else
       float3 secondCoordinate = float3(outside, 0.25, depth);
+#endif
 #elif defined(SCALAR_VIEW)
       float2 coordinate = float2((id.x + 0.25) / 4.0, 0.25);
       float2 secondCoordinate = float2(outside, 0.25);

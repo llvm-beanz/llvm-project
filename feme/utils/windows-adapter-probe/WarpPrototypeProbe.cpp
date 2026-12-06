@@ -9818,6 +9818,12 @@ HRESULT exerciseTextureViews(
           Expected[1 + Thread * 8 + C] = Null && !Index ? 0 : Values[C];
       } else if (FloatSamples) {
         constexpr std::array<double, 4> Border{2, 3, 5, 7};
+        UINT MirrorBase = Base - Thread, MirrorRow = 0;
+        if (MirrorSampling && Volume) {
+          // Negative W selects depth2 for MIRROR and depth3 for MIRROR_ONCE.
+          MirrorBase += ((Index ? 3 : 2) - Slice) * 40;
+          MirrorRow = !Index && Thread == 2 ? 0 : 1;
+        }
         for (UINT C = 0; C < 4; ++C) {
           UINT Channel = !Sampling && !Index ? (C == 0 ? 2u : 0u) : C;
           auto DecodeColor = [SRGB, Channel](double Encoded) {
@@ -9827,7 +9833,7 @@ HRESULT exerciseTextureViews(
                        ? Encoded / 12.92
                        : std::pow((Encoded + 0.055) / 1.055, 2.4);
           };
-          auto Decode = [&](UINT Texel) {
+          auto Decode = [&](UINT Texel, UINT Row = 0) {
             if (Compressed) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
@@ -9900,18 +9906,19 @@ HRESULT exerciseTextureViews(
             if (Channel >= Components)
               return Channel == 3 ? 1.0 : 0.0;
             if (Normalized) {
-              double Encoded = ((Texel + Channel * 10000) & 255) / 255.0;
+              double Encoded =
+                  ((Texel + Row * 10 + Channel * 10000) & 255) / 255.0;
               return DecodeColor(Encoded);
             }
             if (Half) {
               UINT Offset = Texel - (Index * 1000 + 100);
               UINT PhysicalSlice = Offset / 40, X = Offset % 40;
               UINT Bits = 0x3000 + Index * 0x400 + 0x40 + PhysicalSlice * 0x10 +
-                          X + Channel * 0x100;
+                          Row * 8 + X + Channel * 0x100;
               return std::ldexp(1024.0 + (Bits & 1023),
                                 INT((Bits >> 10) & 31) - 25);
             }
-            return double(Texel + Channel * 10000);
+            return double(Texel + Row * 10 + Channel * 10000);
           };
           double LinearBorder =
               StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
@@ -9930,8 +9937,8 @@ HRESULT exerciseTextureViews(
               : Cube ? Decode(Base) + Decode(Base + 40)
               : MirrorSampling
                   ? Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
-                                Decode(Base + 3 - Thread)
-                          : Decode(Base) + Decode(Base + 2 - Thread)
+                                Decode(MirrorBase + 3, MirrorRow)
+                          : Decode(Base) + Decode(MirrorBase + 2, MirrorRow)
               : Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                             Decode(Base - Thread)
                       : Decode(Base) + LinearBorder);
