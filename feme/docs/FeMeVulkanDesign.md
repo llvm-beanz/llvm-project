@@ -217,10 +217,14 @@ V6–V8 — and nothing below is permanently excluded except where it says so.
   honors its ordinary queue submission-order/semaphore/fence contract
   with no real memory-bind logic behind it, for the identical reason;
   `vkCreateSamplerYcbcrConversion`/`vkDestroySamplerYcbcrConversion`
-  landed in an earlier session as a pure metadata-holding stub object.
+  originally landed as metadata-only objects. The 2026-12-05 follow-up
+  adds immutable sampler/view conversion snapshots and real sampled
+  conversion for the two mandatory 8-bit 4:2:0 formats.
   Still true for the rest of this list:
   `vkGetPhysicalDeviceExternal{Buffer,Fence,Semaphore}Properties`,
-  `vkGetPhysicalDeviceImageFormatProperties2`,
+  ~~`vkGetPhysicalDeviceImageFormatProperties2`~~ (implemented by the
+  YCbCr follow-up, including combined descriptor counts and host-copy
+  performance outputs; external-image handle queries remain unsupported),
   `vkGetPhysicalDeviceSparseImageFormatProperties2` is
   implemented — each is a core 1.1 command, and an unimplemented one is a
   null loader dispatch-table entry, i.e. a crash rather than the truthful
@@ -242,6 +246,38 @@ V6–V8 — and nothing below is permanently excluded except where it says so.
   required for broader Vulkan compute compatibility, but FeMe's current CPU
   resource runtime is buffer-oriented and deliberately does not implement
   sampling.
+
+## Mandatory YCbCr sampling
+
+`samplerYcbcrConversion` now reports true in both its dedicated and Vulkan
+1.1 feature structures. Supported formats are
+`VK_FORMAT_G8_B8R8_2PLANE_420_UNORM` and
+`VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM`, restricted to 2D, one mip,
+one array layer and one sample. Their packed allocation stores full-sized
+8-bit luma followed by half-width/half-height chroma: interleaved Cb/Cr
+for two planes, separate Cb and Cr for three. Plane-local layout queries,
+buffer/image transfers, image copies and compatible plane-view descriptors
+use those plane offsets, pitches and texel widths.
+
+Conversion objects own complete creation state with no retained `pNext`.
+Samplers and views snapshot it, independent of chain ordering or the
+conversion object's later lifetime. At descriptor preparation, a converted
+view reconstructs one chroma sample per 2x2 luma group and materializes an
+owned RGBA32-float image. Conversion applies logical `(Cr,Y,Cb,A)` component
+mapping before full/narrow range expansion and RGB/YCbCr identity or
+BT.601/709/2020 conversion. RGB results are not artificially clamped.
+Prepared decoded storage survives execution; decoding errors propagate
+through resource preparation to compute and graphics command execution.
+
+This intentionally reuses the existing decoded-image descriptor bridge
+instead of changing the sampling runtime ABI. A converted image consumes
+one combined descriptor, matching image-format-query2 and Vulkan 1.4 limits.
+Only nearest filtering and cosited, always-explicit reconstruction are
+advertised. Midpoint/linear reconstruction, separate reconstruction filters,
+disjoint binding, array-image extensions, additional formats, storage and
+host-image-transfer capability bits remain unsupported. Complete reachable
+CTS coverage validates this bounded implementation; it is not a certification
+or extension-parity claim.
 
 ## Reference Model and Research Conclusions
 

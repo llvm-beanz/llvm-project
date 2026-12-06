@@ -1,5 +1,62 @@
 # Vulkan CTS status
 
+## Verified mandatory YCbCr sampling
+
+The last missing mandatory capability now has real consumers:
+`samplerYcbcrConversion` reports true only after implementing the required
+two-/three-plane 8-bit 4:2:0 formats, plane-local storage/layouts/transfers,
+immutable sampler/image-view conversion snapshots and explicit nearest
+sampled reconstruction. Descriptor preparation owns converted RGBA32-float
+texels and propagates decoding errors through compute and graphics.
+The core image-format-properties2 query now reports truthful descriptor
+counts and rejects unsupported external-image handles.
+
+All **72,502 historical YCbCr selectors** complete with **403 Pass,
+72,099 independently NotSupported and zero Fail/Unrun**. Exactly **381
+original skips now pass**; all 22 existing API/ordinary-image query controls
+retain Pass.
+The 172 passing conversion cases exercise all five models and both ranges,
+including swapped chroma and immutable sampler arrays. Optional formats,
+linear/midpoint or separate reconstruction filtering, disjoint binding,
+array images, storage and host-image-transfer capability bits remain
+unsupported. Always-explicit nearest reconstruction selects one chroma
+sample per 2x2 luma group, including odd coordinates; rounding cosited ties
+to the next chroma sample caused six rejected initial probe failures.
+
+Combined final verification completes **89,639 distinct cases** with
+**9,581 Pass, 80,057 independently NotSupported, one existing Fail and
+zero Unrun**. All **6,208 previous float-controls2/repair/control statuses**
+are identical except `dEQP-VK.info.device_mandatory_features`, now **Pass**.
+All **4,722 previous buffer-address statuses** remain identical, including
+the fragment physical-atomic repair. The 6,215 affected API controls have no
+new failures. The only remaining original failure,
+`dEQP-VK.api.driver_properties.conformance_version`, is intentionally
+unchanged: this driver must not claim certification it has not earned.
+
+Separate controls retain default-policy infinite recovery **Pass in 4.95
+seconds** and the existing five-minute-budget finite 4096 case **Pass
+without device loss in 51.61 seconds**. Including these, accepted coverage
+is **89,641 cases: 9,583 Pass/80,057 NotSupported/one existing Fail**.
+All **93 nonempty accepted QPAs** identify FeMe; no accepted report contains
+flaky recovery. Original accounting is now **23/24**, including four finite
+stress cases with explicitly larger budgets, not a full-CTS or universal
+timeout-policy claim.
+
+The complete native Vulkan suite passes **926 tests**. Final retry-free
+`check-feme` independently verifies **4,567 Pass and 29 Unsupported**, with
+no other statuses, in **174.65 seconds**. Assertions, sccache and disabled
+precompiled headers remain enabled. The complete live Vulkan 1.4 feature
+chain, manifest and all 150 regenerated feature rows agree on **114/150**.
+No extension advertisements changed.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-2105/`.
+Accepted evidence is `final`, `infinite-final`, `finite-final`,
+`cts-verification.json`, `cts-case-statuses.json`, `feature-audit.json`,
+`generated-inventory.md`, `native-final.log` and `check-feme-final.log/json`.
+The first probe's six reconstruction failures and initial native matcher,
+rounding and chain-order failures are rejected intermediate evidence.
+
 ## Verified ordinary buffer device addresses
 
 The next missing-capability follow-up enables `bufferDeviceAddress` only
