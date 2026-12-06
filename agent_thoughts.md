@@ -144185,3 +144185,62 @@ hashes/inventory semantics. Persist final checks in
 build-rel\w2-closure-final-native.log,
 build-rel\w2-closure-final-sharing.log and
 build-rel\w2-closure-final-provenance.log.
+
+# W2 mirrored format and dimension coverage
+
+Reviewed the existing sampler coverage before extending it. Finite/unbounded
+R32_FLOAT promises already cover WRAP/MIRROR/CLAMP/MIRROR_ONCE along U, and
+the existing sRGB/all-fourteen-BC 2D-array mirror gates already distinguish
+mirrored-repeat point from mirror-once linear samples. Do not duplicate
+those controls or mistake that bounded evidence for the full W2 matrix.
+
+Implementation2151eb4a1b60 extends the same fixture and independent
+FP32/FP16/UNORM/sRGB decode/interpolation oracle across all nine admitted
+filterable formats, typed/typeless 1D,1D-array,2D,2D-array,3D views, dynamic
+copied sampler heaps/static root samplers and owned/reference replay/held
+routes. Eight per-dimension original-DXIL variants select the existing
+negative-U workload. Every previous non-mirrored coordinate is preserved;
+the existing typed sRGB array controls are reused. No probe/parser,
+compiler implementation, KMD or production admission change was necessary.
+Exactly712 required controls are added in profile202.
+
+Strict compiler-harness build and all832 new/existing mirror controls pass
+(301.21s). The compiler shader fixture passes all previous/eight new
+translation variants (22.56s). Logs: build-rel\w2-v202-mirror-build.log,
+build-rel\w2-v202-mirror-samplers.log, build-rel\w2-v202-shader.log.
+The first registration audit incorrectly treated all8125 registrations
+as compiler-prefix tests; there are8091 compiler tests and34 other tests.
+The corrected audit in build-rel\w2-v202-registration-audit.log changes
+no source, gate or expectation.
+
+At2151eb4a1b60, actual check-feme passes4474 cases/15 skipped/10 unsupported
+in553.32s. Refreshing main/native before the standalone package, the full
+public compiler run passes8091 in1556.05s. Two workers/900s, sequential
+full suites and verified FeMe CPU Vulkan identity; no named failures.
+The exact PASS audit verifies all8070 unique required gates among8125
+registrations, exactly712 new positives and zero losses of the prior7379.
+Evidence: build-rel\w2-v202-check-feme.log,
+build-rel\w2-v202-package-build.log,
+build-rel\w2-v202-public-compiler.log, build-rel\w2-v202-full-audit.log.
+Roadmap/implementation evidence is committed separately as13e2c7d161d1.
+
+W2 is not complete. Negative-U mirror evidence leaves V/W edges with
+independently varying texels, remaining admitted wrap/filter/comparison/
+anisotropy boundaries, cube seams and other resource/operation matrices.
+The eight verified foreign multi-subresource failures, foreign planar
+import boundary and authorized isolated-host residency/priority evidence
+remain closure-critical. Do not pressure this shared host, infer stock
+native layouts from transfer offsets, fabricate OOM or invent a new
+admission exception. Static-sampler option2 remains the only accepted
+clean-refusal exception. Passing-gate counts cannot substitute for these
+prerequisites; the next closure work needs a verified foreign layout/
+clean-refusal contract and isolated-host evidence or an approved tested
+admission constraint.
+
+After this separate notes commit, refresh main/native then package and
+verify the native fixture, all832 affected mirror controls, exact clean
+HEAD in the default owned-buffer smoke, matching DLL hashes and unchanged
+W2-in-progress/null-product-FL/schema202 inventory semantics. Preserve
+final checks in build-rel\w2-v202-final-native.log,
+build-rel\w2-v202-final-mirrors.log and
+build-rel\w2-v202-final-provenance.log.
