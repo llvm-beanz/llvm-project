@@ -231,6 +231,44 @@ TEST(SIMDizeTest, WidensMaskedLoopBackedge) {
   EXPECT_TRUE(FoundReduceOr);
 }
 
+TEST(SIMDizeTest, GuardsMaskedPhysicalAtomicRMW) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    define void @main(ptr %addresses) #0 {
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %active = icmp ult i32 %tid, 2
+      br i1 %active, label %write, label %merge
+    write:
+      %base = load ptr, ptr %addresses
+      %ptr = getelementptr i32, ptr %base, i32 1
+      %old = atomicrmw add ptr %ptr, i32 13 monotonic
+      br label %merge
+    merge:
+      ret void
+    }
+    declare i32 @llvm.dx.thread.id(i32)
+    attributes #0 = { "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1" }
+  )");
+  ASSERT_TRUE(M);
+  ModuleAnalysisManager MAM;
+  feme::cpu::LinearizePass().run(*M, MAM);
+  runPass(*M);
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  unsigned GuardedAtomics = 0;
+  for (Function &F : *M)
+    for (Instruction &I : instructions(F))
+      if (isa<AtomicRMWInst>(I)) {
+        EXPECT_NE(&F, M->getFunction("main"));
+        BasicBlock *Pred = I.getParent()->getSinglePredecessor();
+        ASSERT_TRUE(Pred);
+        auto *Branch = dyn_cast<CondBrInst>(Pred->getTerminator());
+        ASSERT_TRUE(Branch);
+        EXPECT_EQ(Branch->getSuccessor(0), I.getParent());
+        ++GuardedAtomics;
+      }
+  EXPECT_EQ(GuardedAtomics, 1u);
+}
+
 TEST(SIMDizeTest, ScalarizesAtomicRMWFallback) {
   LLVMContext Ctx;
   std::unique_ptr<Module> M = parseIR(Ctx, R"(

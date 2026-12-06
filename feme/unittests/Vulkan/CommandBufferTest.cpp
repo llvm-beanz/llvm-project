@@ -555,6 +555,67 @@ TEST_F(CommandBufferTest, RecordAndExecuteDispatch) {
   ASSERT_THAT_ERROR(executeCommandBuffer(*Recorded), llvm::Succeeded());
 }
 
+TEST_F(CommandBufferTest, PhysicalBufferPointerPreservesInactiveLanes) {
+  vkDestroyPipelineLayout(Device, Layout, nullptr);
+  VkPushConstantRange Range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
+  VkPipelineLayoutCreateInfo LayoutInfo{};
+  LayoutInfo.pushConstantRangeCount = 1;
+  LayoutInfo.pPushConstantRanges = &Range;
+  ASSERT_EQ(vkCreatePipelineLayout(Device, &LayoutInfo, nullptr, &Layout),
+            VK_SUCCESS);
+  ASSERT_NO_FATAL_FAILURE(replaceComputeShader(R"mlir(
+!buffer = !spirv.struct<(!spirv.rtarray<i32, stride=4> [0]), Block>
+!address = !spirv.ptr<!buffer, PhysicalStorageBuffer>
+!push = !spirv.ptr<!spirv.struct<(!address [0]), Block>, PushConstant>
+spirv.module PhysicalStorageBuffer64 GLSL450 requires #spirv.vce<v1.5,
+    [Shader, PhysicalStorageBufferAddresses], [SPV_KHR_physical_storage_buffer]> {
+  spirv.GlobalVariable @push : !push
+  spirv.GlobalVariable @lane built_in("LocalInvocationIndex") : !spirv.ptr<i32, Input>
+  spirv.func @main() "None" {
+    %zero = spirv.Constant 0 : i32
+    %five = spirv.Constant 5 : i32
+    %increment = spirv.Constant 37 : i32
+    %pc = spirv.mlir.addressof @push : !push
+    %slot = spirv.AccessChain %pc[%zero] : !push, i32 -> !spirv.ptr<!address, PushConstant>
+    %lane_ptr = spirv.mlir.addressof @lane : !spirv.ptr<i32, Input>
+    %i = spirv.Load "Input" %lane_ptr : i32
+    %active = spirv.ULessThan %i, %five : i32
+    spirv.mlir.selection {
+      spirv.BranchConditional %active, ^write, ^merge
+    ^write:
+      %address = spirv.Load "PushConstant" %slot : !address
+      %element = spirv.AccessChain %address[%zero, %i] : !address, i32, i32 -> !spirv.ptr<i32, PhysicalStorageBuffer>
+      %two = spirv.Constant 2 : i32
+      %atomic_old = spirv.AtomicIAdd <Device> <None> %element, %two : !spirv.ptr<i32, PhysicalStorageBuffer>
+      %old = spirv.Load "PhysicalStorageBuffer" %element ["Aligned", 4] : i32
+      %new = spirv.IAdd %old, %increment : i32
+      spirv.Store "PhysicalStorageBuffer" %element, %new ["Aligned", 4] : i32
+      spirv.Branch ^merge
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main, @push, @lane
+  spirv.ExecutionMode @main "LocalSize", 8, 1, 1
+}
+)mlir"));
+  std::array<uint32_t, 8> Values{10, 11, 12, 13, 14, 15, 16, 17};
+  VkDeviceAddress Address = reinterpret_cast<VkDeviceAddress>(Values.data());
+  VkCommandBuffer Cmd = allocateCommandBuffer();
+  VkCommandBufferBeginInfo Begin{};
+  ASSERT_EQ(vkBeginCommandBuffer(Cmd, &Begin), VK_SUCCESS);
+  vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
+  vkCmdPushConstants(Cmd, Layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                     sizeof(Address), &Address);
+  vkCmdDispatch(Cmd, 1, 1, 1);
+  ASSERT_EQ(vkEndCommandBuffer(Cmd), VK_SUCCESS);
+  ASSERT_THAT_ERROR(executeCommandBuffer(*fromHandle<CommandBuffer>(Cmd)),
+                    llvm::Succeeded());
+  for (unsigned I = 0; I != Values.size(); ++I)
+    EXPECT_EQ(Values[I], 10u + I + (I < 5 ? 39u : 0u));
+}
+
 TEST_F(CommandBufferTest, InfiniteComputeDispatchLosesDeviceAndDrainsQueue) {
   ASSERT_NO_FATAL_FAILURE(replaceComputeShader(R"mlir(
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {

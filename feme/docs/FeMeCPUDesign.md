@@ -1068,12 +1068,13 @@ called out inline where it's discussed, and summarized here:
   longer reaches this generic fallback unmasked: `feme::cpu::LinearizePass`
   now rewrites one the same way it already did a plain `load`/`store`, into
   a `feme.cpu.masked.atomicrmw` call (`feme::cpu::MaskIntrinsics`), and
-  `FunctionWidener::widenMaskedAtomicRMW` widens it by substituting the
-  masked-off lane's operand with `Op`'s identity element (`Xchg`, which has
-  none, instead substitutes the value already at the address, safe only
-  because dispatch is still sequential -- see §1.6's "Dispatch is
-  sequential, not thread-pooled" row in feme/docs/Roadmap.md) rather than
-  skipping the instruction, so no real per-lane control flow is needed. An
+  `FunctionWidener::widenMaskedAtomicRMW` guards private/physical-address
+  atomics in a scalar helper. An inactive lane may hold an invalid physical
+  pointer, so an identity operation is not sufficient: no dereference may
+  occur. The helper keeps conditional control flow outside the widening
+  driver's instruction traversal. Groupshared pointers retain their existing
+  identity-based masking (`Xchg` instead writes back the loaded value;
+  its concurrency caveat remains unresolved). An
   `AtomicRMWInst` with no divergent operand at all is still always routed
   through this same widening (not left alone as a uniform value would be):
   its side effect accumulates once per lane, so leaving it unwidened would

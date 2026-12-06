@@ -3982,13 +3982,7 @@ void FunctionWidener::widenScalarizedFallback(Instruction &I,
 
 void FunctionWidener::widenMaskedAtomicRMW(
     CallInst &CI, const MatchedMaskedAtomicRMW &Matched, IRBuilder<> &Builder) {
-  // Masks a scalarized `atomicrmw`'s per-lane execution (roadmap milestone
-  // 7's "Scalarization fallback does not mask per-lane execution"
-  // deviation, feme/docs/FeMeCPUDesign.md's Status section): rather than
-  // real per-lane control flow -- which the widening driver in `widen()`
-  // cannot support mid-block (it walks each block's original instruction
-  // list once, so splitting a block during widening would strand whatever
-  // followed the split point outside that walk) -- a masked-off lane's
+  // Groupshared pointers retain identity-based masking: a masked-off lane's
   // `atomicrmw` still executes, but with its value operand replaced by
   // `Op`'s identity element (`getAtomicRMWIdentity`), making the memory
   // access a real but observably-inert no-op. `Xchg` has no such identity
@@ -4039,6 +4033,31 @@ void FunctionWidener::widenMaskedAtomicRMW(
     return;
   }
 
+  Function *GuardedRMW = nullptr;
+  if (!isGroupSharedPointerType(Matched.Ptr->getType())) {
+    // An inactive physical address can be invalid, so even an identity RMW
+    // must not dereference it. Keep control flow in a scalar helper rather
+    // than splitting a block while the widening driver traverses it.
+    auto *FT = FunctionType::get(
+        ValTy, {Matched.Ptr->getType(), ValTy, Builder.getInt1Ty()}, false);
+    GuardedRMW = Function::Create(FT, GlobalValue::InternalLinkage,
+                                  NewF->getName() + ".masked.atomicrmw",
+                                  NewF->getParent());
+    BasicBlock *Entry = BasicBlock::Create(Ctx, "entry", GuardedRMW);
+    BasicBlock *Active = BasicBlock::Create(Ctx, "active", GuardedRMW);
+    BasicBlock *Inactive = BasicBlock::Create(Ctx, "inactive", GuardedRMW);
+    IRBuilder<> HB(Entry);
+    HB.CreateCondBr(GuardedRMW->getArg(2), Active, Inactive);
+    HB.SetInsertPoint(Active);
+    Value *Old = HB.CreateAtomicRMW(Matched.Op, GuardedRMW->getArg(0),
+                                    GuardedRMW->getArg(1),
+                                    Align(Matched.Align ? Matched.Align : 1),
+                                    AtomicOrdering::SequentiallyConsistent);
+    HB.CreateRet(Old);
+    HB.SetInsertPoint(Inactive);
+    HB.CreateRet(Constant::getNullValue(ValTy));
+  }
+
   Value *Result = PoisonValue::get(FixedVectorType::get(ValTy, WaveSize));
   for (unsigned Lane = 0; Lane != WaveSize; ++Lane) {
     Value *LaneMask = Builder.CreateExtractElement(
@@ -4049,6 +4068,13 @@ void FunctionWidener::widenMaskedAtomicRMW(
                                WidePtr, Builder.getInt32(Lane), "lane.ptr");
     Value *LaneVal = Builder.CreateExtractElement(
         WideVal, Builder.getInt32(Lane), "lane.val");
+    if (GuardedRMW) {
+      Value *LaneResult =
+          Builder.CreateCall(GuardedRMW, {LanePtr, LaneVal, LaneMask});
+      Result = Builder.CreateInsertElement(Result, LaneResult,
+                                           Builder.getInt32(Lane));
+      continue;
+    }
     Value *IdentityVal = Identity
                              ? static_cast<Value *>(*Identity)
                              : Builder.CreateLoad(ValTy, LanePtr, "lane.old");
