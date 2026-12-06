@@ -52,6 +52,14 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-2d.dxil -o %t.mirror-2d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-2d.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-2d.dxil -o %t.static-mirror-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DMIRROR_ROWS=1 -Fo %t.mirror-2d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-2d-array.dxil -o %t.mirror-2d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DMIRROR_ROWS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-2d-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-2d-array.dxil -o %t.static-mirror-2d-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -DMIRROR_SAMPLERS=1 -DMIRROR_ROWS=1 -Fo %t.mirror-srgb.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-srgb.dxil -o %t.mirror-srgb.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DSRGB=1 -DMIRROR_SAMPLERS=1 -DMIRROR_ROWS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-srgb.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mirror-srgb.dxil -o %t.static-mirror-srgb.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DVOLUME=1 -Fo %t.mirror-3d.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.mirror-3d.dxil -o %t.mirror-3d.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIRROR_SAMPLERS=1 -DVOLUME=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mirror-3d.dxil %s
@@ -137,6 +145,14 @@ RWByteAddressBuffer output : register(u0);
 #else
       float outside = -0.5;
 #endif
+#ifndef ONE_DIMENSION
+#if defined(MIRROR_SAMPLERS) &&                                                  \
+    (defined(VOLUME) || defined(SCALAR_VIEW) || defined(MIRROR_ROWS))
+      float vertical = id.x == 2 ? 1.8125 : id.x == 1 ? 1.3125 : -0.8125;
+#else
+      float vertical = 0.25;
+#endif
+#endif
 #if defined(ONE_DIMENSION) && defined(SCALAR_VIEW)
       float coordinate = (id.x + 0.25) / 4.0;
       float secondCoordinate = outside;
@@ -147,17 +163,16 @@ RWByteAddressBuffer output : register(u0);
       float depth = (float(id.x >> 1) + 0.5) / 4.0;
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, depth);
 #ifdef MIRROR_SAMPLERS
-      float vertical = id.x == 2 ? 1.8125 : id.x == 1 ? 1.3125 : -0.8125;
       float3 secondCoordinate = float3(outside, vertical, outside);
 #else
       float3 secondCoordinate = float3(outside, 0.25, depth);
 #endif
 #elif defined(SCALAR_VIEW)
       float2 coordinate = float2((id.x + 0.25) / 4.0, 0.25);
-      float2 secondCoordinate = float2(outside, 0.25);
+      float2 secondCoordinate = float2(outside, vertical);
 #else
       float3 coordinate = float3((id.x + 0.25) / 4.0, 0.25, id.x >> 1);
-      float3 secondCoordinate = float3(outside, 0.25, id.x >> 1);
+      float3 secondCoordinate = float3(outside, vertical, id.x >> 1);
 #endif
 #endif
       float4 value;

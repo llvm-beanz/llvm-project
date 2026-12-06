@@ -9822,6 +9822,8 @@ HRESULT exerciseTextureViews(
         if (MirrorSampling && Volume) {
           // Negative W selects depth2 for MIRROR and depth3 for MIRROR_ONCE.
           MirrorBase += ((Index ? 3 : 2) - Slice) * 40;
+        }
+        if (MirrorSampling && !OneDimension && !Cube && !Compressed) {
           MirrorRow = !Index && Thread == 2 ? 0 : 1;
         }
         for (UINT C = 0; C < 4; ++C) {
