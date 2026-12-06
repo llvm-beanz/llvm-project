@@ -555,6 +555,11 @@ advertisement, so this table is unaffected.
 | 1.4 | 21 of 21 | 25 | 15 of 16 |
 | **Total** | **113 of 150** | **70** | **59 of 86** |
 
+The 2026-12-05 address follow-up enables matching dedicated/core
+bufferDeviceAddress fields after all 4,722 address selectors complete.
+All 150 feature rows match regenerated output and the complete live chain;
+capture/replay, multi-device and extension advertisements are unchanged.
+
 The refreshed input manifests restore already-implemented variable pointers,
 indirect draw counts, sampler min/max reduction and scalar block layout.
 Earlier hand-edited tables were not reproducible from their input manifests.

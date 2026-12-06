@@ -1,5 +1,66 @@
 # Vulkan CTS status
 
+## Verified ordinary buffer device addresses
+
+The next missing-capability follow-up enables `bufferDeviceAddress` only
+after repairing and verifying its real shader consumers. The address API
+already returned bound host memory, but controlled advertisement exposed
+compiler gaps: unnamed/forward recursive structures, arrays and pointers
+referring to forward pointers, pointer-valued resource fields, physical
+pointer/integer-vector bitcasts, bitcast fragment system-value loads, and
+inactive physical atomic addresses. The fragment reproducer first asserted
+on mismatched `FragCoord` representations, then faulted on an inactive
+atomic address `0x4`; it now passes with guarded scalar atomic helpers.
+Groupshared atomic lowering retains its existing behavior.
+
+The complete **4,722-case address selection** finishes with **871 Pass,
+3,851 independently NotSupported and zero Fail/Unrun**. Exactly **867
+originally skipped shader cases now pass**; four existing API controls stay
+passing. Capture/replay, multi-device addressing, shaderInt64, sparse binding
+and extension names are unchanged. Ordinary addressed buffers and their
+memory must remain alive until execution completes.
+
+Combined accepted verification finishes **10,932 distinct cases** with
+**5,366 Pass, 5,564 independently NotSupported, two existing Fail and zero
+Unrun**. All **6,208 previous float-controls2/repair/control statuses are
+identical**, including the earlier 17 original repairs. Default-policy
+intentional-infinite recovery and the existing five-minute-budget finite
+4096 control separately remain Pass in 4.97 and 43.18 seconds, respectively.
+No accepted report has a flaky section;
+all **115 nonempty accepted QPAs identify FeMe**.
+
+The mandatory-feature diagnostic now names only
+`samplerYcbcrConversion`; its conversion objects still lack real sampling
+consumers. The separate conformance-version diagnostic remains intentionally
+truthful until certification. Original accounting remains **22/24**, including
+four explicit-budget finite passes, not a claim that the full CTS passes.
+The complete live Vulkan 1.4 chain and generated feature rows agree with
+all **113 advertised fields out of 150**.
+
+All **347 focused CPU transform tests**, two physical-address native probes,
+four focused MLIR tests and the exact optional SPIR-V binary assemble/
+validate/import/reserialize commands pass. The optional binary lit feature
+is disabled locally, so its manual command execution is recorded separately,
+not reported as a lit Pass.
+
+Final retry-free `check-feme` independently verifies **4,562 Pass and 29
+Unsupported**, with no failures or flaky passes, in **154.10 seconds**.
+The first full run exposed two stale add/xchg IR expectations; both now
+assert per-lane guarded calls and an inactive helper path with no memory
+access. Their focused rerun and the complete final suite pass. Assertions,
+sccache and disabled precompiled headers remain enabled.
+
+Artifacts:
+`/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1823/`.
+Accepted reports are `address-final`, `controls-final`, `infinite-final`
+and `finite-final`; `cts-verification.json` and `cts-case-statuses.json`
+record exact status equality. `feature-audit.json`, `generated-inventory.md`,
+`mlir-final.log`, `forward-final/` and `atomic-guard-native.log` preserve
+supporting evidence. Earlier zero-completion loader runs, importer/lowering
+failures, the fragment assertion/fault and `finite-wrong-budget-probe`
+are rejected evidence. A runner exit of zero never substitutes for complete
+per-case Pass results.
+
 ## Verified intentional-infinite compute recovery
 
 The original
