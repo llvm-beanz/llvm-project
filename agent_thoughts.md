@@ -149613,3 +149613,160 @@ Preserve all preceding 9,556,925 note bytes exactly, SHA256
 543723c90664bb531f4d7dbcade48b0e80b777db7e60a9ed3b303278011be296.
 Unrelated untracked files and the adjacent CTS subprocess edit remain
 intact. No push was performed.
+
+# Buffer-device-address CTS follow-up (2026-12-05)
+
+The repeated run-evlf9zif request now has a verified ordinary buffer-device-
+address consumer, rather than another measurement of the already repaired
+22/24 original problem cases. The original report remains unchanged. Its
+two residual diagnostics are still not both repaired: mandatory features
+now names only samplerYcbcrConversion, and the separate conformance-version
+failure must retain truthful nonqualification until certification.
+
+Artifact root:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-1823/
+
+First established the existing host-address API and a native pushed physical
+pointer compute path, without assuming that API stubs prove shader support.
+Controlled dedicated/core feature exposure then uncovered real compiler
+gaps. The first two family runs completed zero cases because CTS could not
+dlopen libvulkan.dylib, despite successful FeMe vulkaninfo preflight and
+runner exit zero. DYLD_LIBRARY_PATH through system Python did not repair
+startup. Every actual CTS invocation now supplies the installed absolute
+--deqp-vk-library-path; .instructions.md records this acceptance rule.
+
+The actual misc.copy_struct reproducer asserted while importing unnamed
+structs with forward pointer members. The first isolated MLIR repair gives
+them mutable identified bodies while avoiding OpName collisions. Subsequent
+complete-family evidence exposed pointer fields in descriptor-backed
+aggregates: lowerRawLoad/lowerRawStore now transport address-space-zero
+pointer leaves through existing data-layout-pointer-width integer helpers,
+with IntToPtr/PtrToInt and existing member offsets/masks. All 255 resource
+lowering units pass; real copy_struct subsequently passes.
+
+Next failures referenced a forward pointer from an array or pointer type
+before OpTypePointer. The importer now caches one global-type lookahead,
+materializes a mutable identified struct pointee and pointer eagerly, and
+allows their actual definitions once without accepting duplicate IDs.
+Storage-class/definition mismatches are explicit errors. Existing empty
+struct behavior and parser cursor restoration are preserved. Unsupported
+unknown nonstruct forward pointees are diagnosed, not silently fabricated.
+The numeric-ID binary regression covers recursive bodies, an intervening
+array/pointer-to-pointer and a colliding debug name.
+
+Physical pointer/uvec2 bitcasts then reached invalid LLVM pointer bitcasts
+or a wrongly erased vector-to-pointer conversion. The SPIR-V verifier now
+accepts physical pointers with i64 or vector<2xi32> under
+PhysicalStorageBuffer64, rejecting unrelated same-total-width vectors.
+LLVM conversion uses PtrToInt/Bitcast and Bitcast/IntToPtr. Both vector and
+integer directions have focused conversion checks; shaderInt64 arithmetic
+remains unadvertised because address representation is not that capability.
+
+After these fixes, the 4,722-case family had 870 Pass/3,851 NotSupported and
+one Unrun. That Unrun was a real assertion in fragment_store, not acceptable
+evidence. LLDB crash commands identified lowerFragmentInputLoad's select:
+the shader's only fragment builtin input is FragCoord, whose float signature
+survives a bitcast folded into an integer-returning stage load. The wrapper
+now reinterprets those bits before selecting the active lane; incompatible
+representations diagnose rather than asserting.
+
+This revealed a second real fragment fault at address 0x4 in an atomic add.
+Inactive lanes loaded null physical pointers and computed a member offset;
+the old identity-operand masking still dereferenced those invalid addresses.
+Non-groupshared masked RMW operations now call a scalar helper that branches
+before any dereference. Keeping CFG inside that helper avoids splitting a
+block during the SIMD widening driver's original-instruction traversal.
+Groupshared lowering and its existing identity/Xchg concurrency caveat are
+unchanged. The physical native probe loads the pushed pointer inside a
+five-of-eight-lane branch, performs atomic plus ordinary updates and verifies
+inactive slots stay unchanged. The focused SIMD unit verifies the guarded
+atomic block; the fragment unit verifies float-bit reinterpretation.
+
+Actual fragment_store now passes. Accepted address-final/report.txt completes
+all 4,722 selectors: 871 Pass, 3,851 independently NotSupported, zero Fail
+and zero Unrun. Exactly 867 formerly skipped shaders now pass; four old API
+controls retain Pass. Capture/replay, multi-device, shaderInt64, sparse
+binding and extension names stay unchanged. Applications must keep addressed
+ordinary buffers/memory alive until execution completes; this does not prove
+sparse address stability or ray-tracing allocation-range validation.
+
+Accepted controls-final/report.txt completes all 6,208 previous float-controls2,
+repair and control selectors with the same 4,493 Pass/1,713 NotSupported/two
+Fail statuses. Exact case-by-case equality against the previous recovery
+follow-up is asserted, including all earlier 17 original shader repairs.
+Default-policy infinite-final passes in 4.971117 seconds with DEVICE_LOST
+returned by all functions. Separately, finite-final passes without device
+loss in 43.177192 seconds using the actual documented
+FEME_VULKAN_SAFETY_NET_TIMEOUT_MS=300000 override. An earlier launch used an
+unrecognized override name and therefore failed under the default budget;
+it is retained as finite-wrong-budget-probe and explicitly rejected.
+The three larger finite cases remain historical explicit-budget evidence;
+they were not rerun or relabeled compiler fixes.
+
+cts-verification.json and cts-case-statuses.json independently verify 10,932
+distinct accepted selectors: 5,366 Pass, 5,564 independently NotSupported,
+two existing Fail and zero Unrun. There is no accepted flaky section.
+All 115 nonempty accepted QPAs match #sessionInfo vendorID 0x10000 and
+FeMe CPU Vulkan Device, not merely a successful loader invocation.
+The actual residual names are dEQP-VK.info.device_mandatory_features and
+dEQP-VK.api.driver_properties.conformance_version. The mandatory QPAs now
+state only Mandatory feature samplerYcbcrConversion not supported.
+Original problem-case accounting remains 22/24, including four finite
+passes requiring explicit larger budgets; exposing 867 old skips is not
+another original failing case repaired.
+
+All 347 focused SIMD/resource/fragment transform tests and both physical-
+address native probes pass. Four focused MLIR files pass, including both
+conversion driver modes. The optional spirv-tools lit feature remains
+disabled, so the exact split-file/assemble/validate/import/FileCheck/
+reserialize/validate commands were executed manually and passed; the
+serialization invocation correctly uses --no-implicit-module.
+
+Full check-feme initially rejected optional --timeout because its configured
+Xcode Python lacks psutil; no test ran. No global dependency was installed:
+the optional unsupported timeout flag was removed. Its next complete run
+found only two stale IR checks expecting identity/load-write-back atomics.
+Those add/xchg pipeline regressions now assert per-lane guarded calls and
+an inactive helper return with no memory access. Their focused rerun passes.
+The final retry-free full JSON independently verifies 4,562 PASS and 29
+UNSUPPORTED, no other statuses, in 154.1028859615326 seconds. Evidence is
+check-feme-final.log/json; pre-update failures remain separately named.
+feme-test-depends was built before preflight and check-feme. Assertions are
+On, CMAKE_CXX_COMPILER_LAUNCHER=/usr/local/bin/sccache and
+CMAKE_DISABLE_PRECOMPILE_HEADERS=ON. CTS, builds and full suites did not
+overlap. No current bounded subprocess remains.
+
+After the final rebuild, the complete XML-derived Vulkan 1.4 feature chain
+again exactly matches all 150 fields and the 113-true manifest.
+feature-audit.json and generated-inventory.md preserve evidence. All 150
+feature table rows equal generated output; only dependent rows/counts and
+a bounded verification paragraph were updated, preserving historical
+inventory prose. Existing broader footer/registry checker drift is not
+claimed repaired. J1(a)/K8 and the bounded CTS address rows are completed;
+J1(b)'s sparse/ray-tracing validation remains open.
+
+Small commits, without pushing:
+e2b95b89b793 unnamed forward structs;
+51b27ad6051b eager forward-pointer preparation;
+2abab8b34e8c physical pointer bitcast verification/lowering;
+68e388e45f70 pointer-field resource transport;
+c522bf325440 bitcast fragment system-value representations;
+593a9377aef3 inactive physical atomic guards/native coverage;
+e1285b0f9754 verified dedicated/core feature advertisement;
+849cc2a699b6 guarded atomic pipeline checks;
+e942eac38dcf report/roadmap/process evidence.
+The MLIR fixes are isolated outside feme. This append is committed LAST
+and contains no code or other documentation changes.
+
+Next: implement and prove samplerYcbcrConversion's actual sampler/image-
+view/format/shader sampling consumer before enabling its field. Its existing
+conversion objects are metadata shells. Retain truthful conformance reporting
+until certification; do not fabricate qualification to remove that failure.
+Optional memory-model chains, VolatileTexel, broader stage/cross-queue
+recovery and future sparse/ray-tracing address validation remain distinct
+open work, not claimed solved by this follow-up.
+
+Preserve every preceding 9,563,512 note byte exactly, SHA256
+76159bfbfcc433071376e4337056cda272443507c74504ebe094c0da46d57f30.
+Unrelated untracked files and the adjacent CTS subprocess edit remain
+intact. No rebase/history rewrite or push was performed.
