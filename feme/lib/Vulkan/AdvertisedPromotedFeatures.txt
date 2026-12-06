@@ -121,6 +121,7 @@ shaderDrawParameters = roadmap K6c: gl_BaseVertex, gl_BaseInstance and gl_DrawID
 # CPU pipeline legalizes half arithmetic.
 shaderFloat16 = roadmap L98(a): float16 arithmetic uses LLVM half; this does not imply the separate 16-bit buffer-storage features
 shaderInt8
+bufferDeviceAddress = ordinary bound buffers expose host addresses; physical pointer transport, casts and masked atomics are CTS-verified
 storageBuffer8BitAccess
 uniformAndStorageBuffer8BitAccess
 # imagelessFramebuffer: vkCreateFramebuffer/vkCmdBeginRenderPass defer a

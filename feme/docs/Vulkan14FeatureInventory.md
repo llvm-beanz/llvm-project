@@ -550,10 +550,10 @@ advertisement, so this table is unaffected.
 |---|---:|---:|---:|
 | 1.0 | 40 of 55 | n/a | n/a |
 | 1.1 | 8 of 12 | n/a | 9 of 23 |
-| 1.2 | 30 of 47 | n/a | 16 of 24 |
+| 1.2 | 31 of 47 | n/a | 16 of 24 |
 | 1.3 | 13 of 15 | 45 | 19 of 23 |
 | 1.4 | 21 of 21 | 25 | 15 of 16 |
-| **Total** | **112 of 150** | **70** | **59 of 86** |
+| **Total** | **113 of 150** | **70** | **59 of 86** |
 
 The refreshed input manifests restore already-implemented variable pointers,
 indirect draw counts, sampler min/max reduction and scalar block layout.
@@ -735,7 +735,7 @@ capability-manifest.test` for how its diff logic is tested.
 | feature | VK_VERSION_1_2 | `separateDepthStencilLayouts` | yes |  |
 | feature | VK_VERSION_1_2 | `hostQueryReset` | yes |  |
 | feature | VK_VERSION_1_2 | `timelineSemaphore` | yes |  |
-| feature | VK_VERSION_1_2 | `bufferDeviceAddress` | no |  |
+| feature | VK_VERSION_1_2 | `bufferDeviceAddress` | yes | ordinary bound buffers expose host addresses; physical pointer transport, casts and masked atomics are CTS-verified |
 | feature | VK_VERSION_1_2 | `bufferDeviceAddressCaptureReplay` | no |  |
 | feature | VK_VERSION_1_2 | `bufferDeviceAddressMultiDevice` | no |  |
 | feature | VK_VERSION_1_2 | `vulkanMemoryModel` | yes |  |

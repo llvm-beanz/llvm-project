@@ -1544,7 +1544,7 @@ void fillFeatures2Chain(void *pNext) {
     case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES: {
       auto *Features = reinterpret_cast<
           VkPhysicalDeviceBufferDeviceAddressFeatures *>(Base);
-      Features->bufferDeviceAddress = VK_FALSE;
+      Features->bufferDeviceAddress = VK_TRUE;
       Features->bufferDeviceAddressCaptureReplay = VK_FALSE;
       Features->bufferDeviceAddressMultiDevice = VK_FALSE;
       break;
@@ -1834,7 +1834,7 @@ void fillFeatures2Chain(void *pNext) {
       Features->separateDepthStencilLayouts = VK_TRUE;
       Features->hostQueryReset = VK_TRUE;
       Features->timelineSemaphore = VK_TRUE;
-      Features->bufferDeviceAddress = VK_FALSE;
+      Features->bufferDeviceAddress = VK_TRUE;
       Features->bufferDeviceAddressCaptureReplay = VK_FALSE;
       Features->bufferDeviceAddressMultiDevice = VK_FALSE;
       Features->vulkanMemoryModel = VK_TRUE;

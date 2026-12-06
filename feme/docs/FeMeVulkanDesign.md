@@ -1153,11 +1153,15 @@ overflow is checked before every offset/range addition.
 Device addresses are exposed via `vkGetBufferDeviceAddress`/
 `vkGetBufferOpaqueCaptureAddress` (roadmap L236(a)): both return `Buffer::
 data()`, the same host pointer a shader-side load/store already dereferences
-directly, since the "device" here is just host RAM. The `bufferDeviceAddress`/
-`bufferDeviceAddressCaptureReplay` feature bits remain `VK_FALSE`, so a
-conformant application must not call either function without first enabling
-the feature -- this driver does not re-validate that precondition, matching
-its other feature-gated-but-implemented stubs.
+directly, since the "device" here is just host RAM. `bufferDeviceAddress`
+is advertised for ordinary bound buffers after complete reachable CTS
+verification. Physical pointer fields use pointer-width integer transport
+through the raw resource ABI; physical pointer casts preserve their address
+bits, and masked physical atomics do not dereference inactive addresses.
+Applications must enable the feature and keep addressed buffers and memory
+alive until execution completes. Capture/replay and multi-device addressing
+remain unadvertised; the opaque capture entry points are not evidence of
+either optional feature.
 
 (Roadmap L416) A future session making sparse resources real (`sparseBinding`
 et al. actually `VK_TRUE`) cannot migrate `vkGetBufferDeviceAddress` onto the
@@ -3099,7 +3103,7 @@ tracked gap rather than a settled non-goal. It is not one extension but a
 dependency set, and advertising any member of it without the rest is
 exactly the partial exposure the rule above forbids:
 `VK_KHR_acceleration_structure` requires `VK_KHR_deferred_host_operations`
-and buffer device address (core since 1.2, currently reported false);
+and buffer device address (core since 1.2, verified for ordinary bound buffers);
 `VK_KHR_ray_tracing_pipeline` additionally requires `VK_KHR_pipeline_library`
 for library-linked pipelines. `VK_KHR_ray_tracing_maintenance1` and
 `VK_KHR_ray_tracing_position_fetch` are separable follow-ons, not

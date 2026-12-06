@@ -251,8 +251,8 @@ TEST_F(BufferTest, VirtualAddressReservationTracksSparseRangeRebind) {
 }
 
 
-// must resolve via vkGetDeviceProcAddr regardless of bufferDeviceAddress's
-// (always-false) feature bit -- see vkGetBufferDeviceAddress's own comment
+// must resolve via vkGetDeviceProcAddr regardless of whether the feature is
+// enabled -- see vkGetBufferDeviceAddress's own comment
 // (Buffer.cpp) for why both return the bound buffer's host pointer.
 TEST_F(BufferTest, GetBufferDeviceAddressMatchesBoundHostPointer) {
   VkBufferCreateInfo BufferInfo{};

@@ -153,7 +153,7 @@ vkBindBufferMemory2(VkDevice device, uint32_t bindInfoCount,
 
 // Roadmap L236(a): `vkGetBufferDeviceAddress`/`vkGetBufferOpaqueCaptureAddress`
 // are core since Vulkan 1.2 and must resolve via `vkGetDeviceProcAddr`
-// regardless of the (always-false) `bufferDeviceAddress`/
+// regardless of the `bufferDeviceAddress`/
 // `bufferDeviceAddressCaptureReplay` feature bits -- per spec, a conformant
 // application must not call either without the corresponding feature
 // enabled. Unlike most of this ICD's other feature-gated stubs, this one is
