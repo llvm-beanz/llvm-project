@@ -128,6 +128,42 @@ TEST(SPIRVResourceLoweringTest, LowersScalarBindingToResourceLoad) {
   EXPECT_FALSE(M->getFunction("llvm.spv.resource.handlefrombinding"));
 }
 
+TEST(SPIRVResourceLoweringTest, LoadsAndStoresPhysicalPointerFields) {
+  LLVMContext Ctx;
+  auto M = parseIR(Ctx, R"(
+    target datalayout = "e-p:64:64"
+    define ptr @main(i32 %idx, ptr %replacement) {
+      %h = call target("spirv.VulkanBuffer", [0 x {ptr}], 12, 1)
+          @llvm.spv.resource.handlefrombinding(i32 0, i32 0, i32 1, i32 0, ptr null)
+      %p = call ptr
+          @llvm.spv.resource.getpointer(target("spirv.VulkanBuffer", [0 x {ptr}], 12, 1) %h, i32 %idx)
+      %value = load {ptr}, ptr %p
+      %address = extractvalue {ptr} %value, 0
+      %new = insertvalue {ptr} poison, ptr %replacement, 0
+      store {ptr} %new, ptr %p
+      ret ptr %address
+    }
+    declare target("spirv.VulkanBuffer", [0 x {ptr}], 12, 1)
+        @llvm.spv.resource.handlefrombinding(i32, i32, i32, i32, ptr)
+    declare ptr @llvm.spv.resource.getpointer(target("spirv.VulkanBuffer", [0 x {ptr}], 12, 1), i32)
+  )");
+  ASSERT_TRUE(M);
+  runPass(*M);
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+  auto *F = M->getFunction("main");
+  ASSERT_TRUE(F);
+  EXPECT_TRUE(hasResourceLoadCall(*F));
+  EXPECT_TRUE(hasResourceTypedCall(*F, "feme.cpu.resource.store.raw.i64"));
+  EXPECT_FALSE(M->getFunction("llvm.spv.resource.handlefrombinding"));
+  bool HasIntToPtr = false, HasPtrToInt = false;
+  for (Instruction &I : instructions(F)) {
+    HasIntToPtr |= isa<IntToPtrInst>(I);
+    HasPtrToInt |= isa<PtrToIntInst>(I);
+  }
+  EXPECT_TRUE(HasIntToPtr);
+  EXPECT_TRUE(HasPtrToInt);
+}
+
 TEST(SPIRVResourceLoweringTest, PreservesAtomicLoadsAndStores) {
   struct Case {
     StringRef HandleType;

@@ -561,7 +561,8 @@ bool isSupportedTexelElementType(Type *Ty) {
 
 /// Whether \p Ty is a shape `feme::cpu::mangleResourceCallName`'s own
 /// `appendScalarMangling` (ResourceCalls.cpp) can mangle -- a scalar
-/// half/float/double/integer, or a fixed vector of one -- or (roadmap L20)
+/// half/float/double/integer, or a fixed vector of one, or a host-address
+/// pointer transported through integer helpers -- or (roadmap L20)
 /// a struct or fixed-size array every one of whose own members/elements is
 /// itself one of these shapes, recursively: `lowerRawPointerUses` below
 /// decomposes a whole-aggregate load/store into one such call per leaf
@@ -585,6 +586,8 @@ bool isSupportedTexelElementType(Type *Ty) {
 /// `LowersStorageBufferArrayStoreToPerElementRawStores` in
 /// SPIRVResourceLoweringTest.cpp).
 bool isSupportedRawElementType(Type *Ty) {
+  if (auto *PtrTy = dyn_cast<PointerType>(Ty))
+    return PtrTy->getAddressSpace() == 0;
   if (auto *StructTy = dyn_cast<StructType>(Ty)) {
     return llvm::all_of(StructTy->elements(), [](Type *ElemTy) {
       return isSupportedRawElementType(ElemTy);
@@ -3714,6 +3717,12 @@ Value *computePointerOffset(IRBuilderBase &Builder,
 Value *lowerRawLoad(IRBuilderBase &Builder, const ResourceCallEnv &Env,
                     Value *DescriptorIndex, Value *Offset, Value *Mask,
                     Type *Ty, const DataLayout &DL, const Twine &Name) {
+  // Physical buffer addresses use the existing pointer-width integer ABI.
+  if (Ty->isPointerTy()) {
+    Value *Bits = lowerRawLoad(Builder, Env, DescriptorIndex, Offset, Mask,
+                               DL.getIntPtrType(Ty), DL, "");
+    return Builder.CreateIntToPtr(Bits, Ty, Name);
+  }
   if (auto *StructTy = dyn_cast<StructType>(Ty)) {
     const StructLayout *SL = DL.getStructLayout(StructTy);
     Value *Result = PoisonValue::get(StructTy);
@@ -3811,6 +3820,11 @@ void lowerRawStore(IRBuilderBase &Builder, const ResourceCallEnv &Env,
   // a subclass of `UndefValue`.
   if (isa<UndefValue>(Val))
     return;
+  if (Val->getType()->isPointerTy()) {
+    Value *Bits = Builder.CreatePtrToInt(Val, DL.getIntPtrType(Val->getType()));
+    lowerRawStore(Builder, Env, DescriptorIndex, Offset, Bits, Mask, DL);
+    return;
+  }
   // A struct/array field's value is only ever a genuine `ExtractValueInst`
   // here when the aggregate builder chain feeding `Val` is itself not
   // wholly constant-foldable (e.g. any real per-lane runtime data); for a
