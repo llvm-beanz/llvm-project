@@ -730,6 +730,61 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v203 mirrored volume V/W addressing
+
+Implementation 5bfb0020bfaa strengthens the existing 144 mirrored 3D
+controls across all nine typed/typeless FLOAT/UNORM/sRGB formats,
+dynamic/static samplers and owned/reference replay/held execution.
+The source already independently tags rows and depth slices; no source
+packing or resource layout change is needed. Negative/positive V edges
+select rows1/0 for point mirrored-repeat, while linear mirror-once
+selects row1. Negative W selects depth2 for mirrored-repeat point and
+depth3 for mirror-once linear. First-sample depth0/1, exact quarter U
+weights, null/default channels and full output/upload guards remain.
+
+The existing scalar decode helper now accepts an independent row index:
+FP32/UNORM/sRGB retain the source's row increment10, while FP16 adds
+the source's encoded row increment8. The depth and row expectations
+are calculated separately from shader execution. All nonvolume and
+non-mirrored coordinates and prior scalar values remain unchanged.
+No compiler implementation, KMD, public admission or parser change is
+made; profile203 adds no registrations.
+
+Preserved the two profile202 volume DXIL fixtures under
+`build-rel\w2-v203-before`. All four old U-only owned/reference
+static/dynamic routes fail the strengthened scalar oracle with
+E_FAIL/0x80004005 and floating-word mismatches
+(`build-rel\w2-v203-before-oracle.log`). These are negative proof cases,
+not four new acceptance passes or expected-device-removal exceptions.
+
+Strict compiler-harness and shared-prototype object builds pass
+(`build-rel\w2-v203-build.log`). All 832 strengthened/existing mirror
+controls pass in 303.53 seconds, including all 144 3D cases
+(`build-rel\w2-v203-mirrors.log`). The compiler sampler fixture passes
+all shader variants in 21.98 seconds (`build-rel\w2-v203-shader.log`).
+
+At the implementation commit, actual `check-feme` passes 4,474 cases
+(15 skipped, 10 unsupported) in 575.22 seconds. After refreshing the
+standalone package from main/native, all 8,091 public compiler cases
+pass in 1573.54 seconds. Both full suites run sequentially with two
+workers/900-second per-test timeout after verifying FeMe CPU Vulkan
+identity. Exact auditing confirms all 8,070 unique required gates have
+full-run PASS records; all 8,125 registrations and all 8,091 positive
+names exactly match profile202, with no additions/losses or named
+failures. Logs: `build-rel\w2-v203-check-feme.log`,
+`build-rel\w2-v203-package-build.log`,
+`build-rel\w2-v203-public-compiler.log`,
+`build-rel\w2-v203-registration-audit.log` and
+`build-rel\w2-v203-full-audit.log`.
+
+Schema203 remains W2 in progress/null complete product feature level.
+Other V/W address/filter/dimension combinations, comparison/anisotropy
+boundaries, cube seams and remaining operation matrices still need
+coverage. Preserve or extend compressed-row oracles before changing
+the shared 2D-array mirror-float shader used by BC controls. Foreign
+sharing/refusal and authorized isolated-host residency/priority
+evidence remain closure-critical; no new exception is authorized.
+
 #### Profile v202 mirrored FLOAT/UNORM/sRGB dimension controls
 
 Implementation 2151eb4a1b60 reuses the existing mirrored sampler fixture

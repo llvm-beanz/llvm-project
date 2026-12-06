@@ -393,10 +393,10 @@ and use DWORD-relative rectangles regardless of structure stride. Additional
 held-queue controls verify ordering and owned recording-storage retention.
 The compute-root admission matrix now checks 90 positive/negative PSO cases
 per route, including UAV arrays and ordinary/comparison sampler tables.
-The generated v202 inventory
+The generated v203 inventory
 is an internal headless subset, not complete graphics, shader-model or feature-level
 conformance. W2-W7 remain open.
-The v202 main regression passes 4,474 `check-feme` tests, and the complete
+The v203 main regression passes 4,474 `check-feme` tests, and the complete
 public run passes 8,091/8,091 cases. All 8,070 unique required inventory gates
 are registered and have exact full-run PASS records. Both suites run
 sequentially with two workers and a 900-second per-test timeout on this shared
@@ -1169,6 +1169,41 @@ the prior 7,379 positive controls. Evidence:
 Profile202 changes acceptance evidence, not production admission. The
 foreign-sharing and isolated-host residency prerequisites below remain
 open; W2 is not complete and no additional exception is assumed.
+
+### W2 mirrored volume V/W addressing (profile203)
+
+Implementation 5bfb0020bfaa strengthens the existing 144 typed/typeless
+3D mirrored FLOAT/UNORM/sRGB controls without adding registrations.
+Signed V coordinates select independently tagged rows1/0 for point
+mirrored-repeat and row1 for linear mirror-once. A negative W coordinate
+selects depth2 for point mirrored-repeat and depth3 for linear mirror-once.
+The first sample still selects depth0/1 with exact quarter-weight U
+interpolation. The scalar oracle decodes row tags independently: FP32/
+UNORM/sRGB use the existing row increment10, while FP16 uses increment8
+in its encoded bits. Source data, nonvolume and non-mirrored coordinates,
+null/default channels, guards, replay and held lifetimes are preserved.
+
+The old U-only volume shader fails this oracle on all four tested
+owned/reference static/dynamic routes with E_FAIL, not an acceptance pass.
+All 832 strengthened/existing mirror controls pass, as do strict compiler
+and shared-prototype object builds and the compiler shader fixture.
+The actual `check-feme` target passes 4,474 cases in 575.22 seconds;
+the subsequent public compiler run passes 8,091 in 1573.54 seconds.
+All 8,070 required gates have exact full-run PASS records; the 8,125
+registrations and 8,091 positive names exactly match profile202.
+Evidence: `build-rel\w2-v203-before-oracle.log`,
+`build-rel\w2-v203-mirrors.log`, `build-rel\w2-v203-check-feme.log`,
+`build-rel\w2-v203-public-compiler.log` and
+`build-rel\w2-v203-full-audit.log`.
+
+This closes bounded 3D V/W mirrored-repeat-point/mirror-once-linear
+evidence, not every admitted address/filter combination. Remaining
+sampler work includes V edges in other dimensions, other 3D address/
+filter pairs, comparison/anisotropy boundaries and cube seams.
+The shared 2D-array mirror-float shader also serves BC fixtures, whose
+compressed row oracles must be preserved or extended before changing
+those coordinates. Production admission is unchanged. Foreign sharing,
+isolated-host residency and remaining W2 operation matrices remain open.
 
 ### W2 closure-critical prerequisites (2026-12-05)
 
