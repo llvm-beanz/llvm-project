@@ -149770,3 +149770,121 @@ Preserve every preceding 9,563,512 note byte exactly, SHA256
 76159bfbfcc433071376e4337056cda272443507c74504ebe094c0da46d57f30.
 Unrelated untracked files and the adjacent CTS subprocess edit remain
 intact. No rebase/history rewrite or push was performed.
+
+# 2026-12-05: Verified mandatory YCbCr sampling from run-evlf9zif
+
+## Outcome and implementation decisions
+
+The remaining missing mandatory capability now has a real implementation.
+The original device_mandatory_features case passes. Certification-version
+reporting remains deliberately unchanged; removing its failure by inventing
+qualification would be incorrect. Original accounting is 23/24, including
+four previously verified finite workloads with explicitly larger budgets.
+This is targeted repair evidence, not a complete CTS certification claim.
+
+Support is bounded to the two mandatory 8-bit 4:2:0 formats:
+VK_FORMAT_G8_B8R8_2PLANE_420_UNORM and
+VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM. They use one packed allocation, one mip,
+one layer, one sample and a 2D extent. Plane storage, layout queries,
+buffer/image transfers, image copies and compatible plane descriptors use
+the actual plane offsets, pitches and one-/two-byte texel sizes.
+New ResourceFormat values are appended so existing runtime ordinals hold.
+
+Conversion objects own complete immutable creation state with no retained
+pNext. Samplers and views snapshot that state; sampler pNext parsing now
+consumes both reduction and conversion structures in either order.
+Descriptor preparation reconstructs one chroma sample per 2x2 luma group,
+applies logical Cr/Y/Cb/A mapping before full/narrow range expansion and
+RGB/YCbCr identity or BT.601/709/2020 conversion, and owns RGBA32-float
+sampling data for execution. RGB results are not artificially clamped.
+This reuses the existing decoded-image descriptor bridge, rather than
+expanding the runtime sampling ABI. Decoder failures propagate through
+resource preparation to both compute and graphics execution.
+
+Only nearest filtering and cosited, always-explicit reconstruction are
+advertised. Midpoint/linear or separate reconstruction filters, disjoint
+binding, array images, additional formats, storage and host-image-transfer
+capability bits remain unsupported. Extension advertisements are unchanged.
+The core image-format-properties2 entry point is now implemented, reporting
+one combined descriptor per converted image and truthful host-copy outputs;
+unsupported external-image handles return an explicit format error.
+
+## Reproducers and accepted verification
+
+The first real conversion probe exposed six failures: odd cosited luma
+coordinates had been rounded to the next chroma sample. Explicit nearest
+must use the containing 2x2 luma group instead. The repaired probe passes
+all six reachable cases; 31 independently unsupported probes stay skipped.
+Initial native matcher compilation errors, strict floating-zero checks
+and premature sampler-chain termination were corrected before acceptance.
+The numerical, odd-coordinate, plane-copy/layout, pNext-order, conversion
+lifetime and query/error regressions now pass.
+
+The complete historical YCbCr selection has 72,502 completed cases:
+403 Pass and 72,099 independently NotSupported, no Fail or Unrun.
+Exactly 381 original skips now pass. All 22 previously passing controls
+remain passing: six API controls and sixteen ordinary-image query controls.
+The 172 actual conversion passes exercise all five conversion models and
+both ranges, including swapped chroma and immutable sampler arrays.
+Counting only six old API controls initially overstated new passes;
+the historical per-case comparison caught and corrected that accounting
+before the implementation/documentation commits.
+
+The complete final combined selection has 89,639 distinct completed cases:
+9,581 Pass, 80,057 independently NotSupported and one existing Fail.
+All 6,208 previous float-controls2/repair/control statuses remain identical
+except device_mandatory_features, which changes from Fail to Pass.
+All 4,722 prior buffer-address statuses remain identical, including
+fragment_store. The only failure is driver_properties.conformance_version.
+All affected API query/format controls have no new failures.
+
+Separate default-policy infinite recovery passes in 4.947346 seconds with
+DEVICE_LOST returned by every checked function. The prior five-minute-
+budget finite 4096 control passes without device loss in 51.614773 seconds.
+Including those, accepted totals are 89,641 cases:
+9,583 Pass / 80,057 NotSupported / one existing Fail.
+All 93 nonempty accepted QPAs have exact vendorID 0x10000, deviceID 0x1
+and FeMe CPU Vulkan Device headers. No accepted report has flaky recovery.
+
+The complete native Vulkan suite passes 926 tests. Retry-free check-feme
+passes 4,567 tests with 29 Unsupported and no other statuses, in
+174.65 seconds. Assertions and sccache remain enabled, precompiled headers
+remain disabled, dependencies were built before testing, and CTS/build/
+full-suite launches did not overlap. Every Vulkan launch had a same-shell
+FeMe preflight; every CTS launch used the explicit SDK loader.
+
+The complete live Vulkan 1.4 feature chain matches the manifest exactly:
+114/150 true fields. The only change from the prior accepted feature audit
+is samplerYcbcrConversion, false to true. All 150 regenerated feature rows
+match the committed inventory; historical footer prose is preserved.
+Design, roadmap and process documentation now record the bounded consumer
+and distinguish actual sampled conversions from API/transfer pass totals.
+K7(a) and the original mandatory capability milestone are closed; K7(b)
+retains the optional format/filter/binding expansion.
+
+Artifacts are retained under:
+/Users/cbieneman/dev/VK-GL-CTS/run/feme/cts-followup-20261205-2105/
+Accepted evidence includes final/, infinite-final/, finite-final/,
+cts-verification.json, cts-case-statuses.json, feature-audit.json,
+generated-inventory.md, native-final.log and check-feme-final.log/json.
+Earlier probes and failed native/build logs are rejected intermediate
+evidence, not accepted repaired results.
+
+## Commits, integrity and remaining work
+
+a0581429a432 implements the independent extensible image-format query.
+9c8d1bb3982d implements verified mandatory YCbCr sampling and matching
+regressions/manifests. eb96bc4408f2 records design/roadmap/CTS evidence.
+This append is committed separately and last. No push or history rewrite.
+
+Preserve every preceding 9,573,131 note byte exactly, SHA256
+57c20ea9faefbeb4ab71260e676ff4c36aedd10b028634da8557091e86c83635.
+Unrelated untracked files and the adjacent CTS subprocess edit remain
+intact. The original full report remains a historical result, unchanged.
+
+Next steps outside this repair: retain truthful conformance reporting until
+qualification, obtain a fresh complete CTS run for submission evidence,
+and independently implement/verify K7(b)'s optional consumers before
+advertising them. Optional memory-model chains, volatile texels, broader
+stage/cross-queue recovery and sparse/ray-tracing address validation remain
+separate open work; this follow-up does not claim them solved.
