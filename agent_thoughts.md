@@ -150754,3 +150754,52 @@ relabel the full-suite evidence pinned to ac76bc11de96.
 
 This append preserves the preceding 9669858 bytes, SHA256
 fb6de8a91db3d54e1d839130eee8700a7bab9f60ae870aead9b44c19f6f85176.
+
+# W2 profile212 native cube edge and corner acceptance
+
+Implementation c869a3787bf0 adds 32 required original-DXIL RGBA32 FLOAT cube
+and cube-array controls for owned/reference execution, typed/typeless storage,
+static/dynamic samplers and ordinary/ordered submission. Literal mip1 face
+coordinates provide an independent scalar oracle for all twelve off-center
+edges and eight corners. Point controls select unique major faces; linear
+controls sample the exact seam once, avoiding opposite-face error cancellation.
+Offset cube-array views exercise both visible cubes. Ordinary replay/null
+replacement and ordered list/allocator/CPU-heap teardown preserve lifecycle
+coverage. Guarded output seeding now reserves the actual aligned result size;
+all old fixture offsets remain unchanged.
+
+The initial corner-only numerical failures were a misplaced harness allowance,
+not a production algorithm defect. The failed log is preserved. Corrected
+linear corners allow two FP32 result ULPs above the existing 1e-6 floor; edge,
+point/null, dimensions and byte guards keep their existing checks. No production
+sampler, decoder, feature or resource admission change was necessary.
+
+All 776 selected required new/existing cube controls passed in 152.38 seconds.
+The initial sweep used the unchanged d36d450db3c6 production compiler runtime
+with the new probe/fixtures. After refreshing the compiler to c869a3787bf0,
+all 32 required new controls passed again in 13.29 seconds, with exact
+required/PASS-name set agreement. Actual check-feme at c869a3787bf0 passed
+4573 expanded cases, 1500 unique physical PASS records, 15 skipped and
+10 unsupported in 615.26 seconds after a same-shell FeMe Vulkan preflight.
+The expanded sampler translation fixture independently passed in 37.86 seconds.
+The profile212 inventory has 8136 unique required gates, 8191 registrations
+and 8157 compiler-prefix names. The in-progress profile and null product
+feature level remain unchanged; no full public sweep is claimed.
+
+Native source/device/resource/provenance and removal gates returned zero at
+c869a3787bf0. Matching main/package compiler DLL SHA256 was
+f45bd1e18a2509c8b814ff1336ba4ff608a0b3ea3cbf1a64e0217b5b12a6ba46.
+Scope and exact evidence are recorded in ec839a0edd25. Final metadata-only
+rebuilds do not relabel the full-suite evidence pinned to c869a3787bf0.
+
+Next complete the remaining admitted-format/filter/address/comparison sampling
+and binding/view/counter/state/query/indirect/removal matrices. The larger
+closure blockers remain verified foreign multi-subresource/planar layout
+interoperability or genuinely clean public refusal, and complete pre-admitted
+compiler/execution/cache/retained-command/pipeline/submission accounting.
+Do not repeat failed HRESULT substitutions, reject late through void recording
+callbacks, guess layouts, add removal exceptions or run shared-host pressure
+tests. This bounded native seam slice does not close W2.
+
+This append preserves the preceding 9672964 bytes, SHA256
+73d01bfa3d5ebd694cf4f22bb519f858653a4c44257cc26101cfb30c187ba2be.
