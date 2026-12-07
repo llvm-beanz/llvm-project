@@ -730,6 +730,61 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v206 mirrored BC6/BC7 V addressing
+
+Implementation 2c31a3e618cb strengthens the remaining 32 BC6 unsigned/
+signed and BC7 UNORM/sRGB mirrored 2D-array controls. The existing
+native array signed-V shader variants select rows1/0 for point mirrored-
+repeat and row1 for linear mirror-once. The fixture table gains row1
+half-bit/byte literals from the existing independent FeMeImage BC6H
+and BC7 tests. An exact audit checks all ten encoded blocks and both
+rows against those tests; no runtime decoder supplies the expected
+values (`build-rel\w2-v206-row-oracle-audit.log`).
+
+The encoded upload blocks and all first-row values remain unchanged.
+BC6 HDR tolerance, sRGB conversion, absent/null channels, selected
+mip/layers, output/upload guards, replay and held static/dynamic
+owned/reference lifetimes are preserved. Non-mirrored and cube controls
+still use row0. No shader source, decoder implementation, resource
+layout, KMD or production admission change is made.
+
+All 16 old U-only static/dynamic owned/reference shader routes fail the
+strengthened scalar oracle with E_FAIL
+(`build-rel\w2-v206-before-oracle.log`). Strict compiler probe
+compilation/linking passes (`build-rel\w2-v206-build.log`).
+All 1,728 combined mirrored/compressed controls pass in 605.95 seconds,
+including the 32 strengthened cases, all 112 BC mirrors, all 832 mirrors
+and preserved non-mirrored/cube controls
+(`build-rel\w2-v206-samplers.log`). All 8,070 required gates, 8,125
+registrations and 8,091 compiler-prefix names remain unchanged
+(`build-rel\w2-v206-registration-audit.log`).
+
+At implementation 2c31a3e618cb, the actual `check-feme` target passes
+4,570 expanded cases (1,500 physical PASS records, 15 skipped and 10
+unsupported) in 586.36 seconds. The run uses two workers/900-second
+per-test timeout and verified FeMe CPU Vulkan identity.
+Logs: `build-rel\w2-v206-vulkan-preflight.log`,
+`build-rel\w2-v206-check-feme.log` and
+`build-rel\w2-v206-validation-audit.log`.
+
+After separate evidence/root-notes commits, refresh main/native before
+the package and verify the native compiler fixture, all 32 strengthened
+BC6/BC7 controls and exact clean-HEAD owned source/DLL provenance.
+Keep final evidence in `build-rel\w2-v206-final-native.log`,
+`build-rel\w2-v206-final-bc67.log` and
+`build-rel\w2-v206-final-provenance.log`.
+
+The full public 8,091 sweep remains pinned to profile205, not counted as
+a new full profile206 sweep. This oracle/fixture-only change reruns all
+affected mirrored/compressed public controls; row0/block values are
+independently verified unchanged. Schema206 remains W2 in progress/null
+complete product feature level. All fourteen BC mirror formats now
+have bounded V-edge evidence for these two filter modes, not complete
+sampling acceptance. Other address/filter combinations, comparison/
+anisotropy, cube seams and remaining operation matrices still need
+completion, as do foreign interoperability/clean refusal and authorized
+isolated-host residency/priority evidence. No new exception is authorized.
+
 #### Profile v205 mirrored BC1-BC5 V addressing
 
 Implementation daf6c48c5a0d strengthens 80 existing BC1-BC5

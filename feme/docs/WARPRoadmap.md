@@ -1281,6 +1281,42 @@ remaining admitted-operation matrices still need completion. Production
 admission and the foreign-sharing/isolated-host residency prerequisites
 below are unchanged. W2 remains incomplete.
 
+### W2 BC6/BC7 mirrored V addressing (profile206)
+
+Implementation 2c31a3e618cb strengthens the remaining 32 unsigned/signed
+BC6 and UNORM/sRGB BC7 mirrored 2D-array controls. Existing native array
+shaders supply signed V edges: point mirrored-repeat selects rows1/0;
+linear mirror-once selects row1. Independent row0/row1 half-bit and RGBA
+byte oracles exactly match all ten existing FeMeImage BC6/BC7 fixtures.
+Encoded blocks, BC6 HDR tolerance, sRGB conversion, absent/null channels,
+selected mips/layers, guards, replay and held static/dynamic lifetimes
+are preserved. No decoder, resource layout or production admission changes.
+
+All 16 tested old U-only static/dynamic owned/reference shader routes
+fail the strengthened scalar oracle with E_FAIL. All 1,728 combined
+mirrored/compressed controls pass in 605.95 seconds, including the
+32 strengthened controls, all 112 BC mirrors, all 832 mirrors and
+preserved non-mirrored/cube controls. All 8,070 required gates,
+8,125 registrations and 8,091 public compiler names are unchanged.
+Evidence: `build-rel\w2-v206-row-oracle-audit.log`,
+`build-rel\w2-v206-before-oracle.log`,
+`build-rel\w2-v206-samplers.log` and
+`build-rel\w2-v206-registration-audit.log`.
+
+The actual `check-feme` target passes 4,570 expanded cases (15 skipped,
+10 unsupported) in 586.36 seconds
+(`build-rel\w2-v206-check-feme.log` and
+`build-rel\w2-v206-validation-audit.log`).
+
+The complete 8,091 public sweep recorded above belongs to profile205,
+not a new full profile206 run. Current public validation covers every
+mirrored and compressed sampler control affected by this oracle change.
+All fourteen BC mirror formats now have bounded V-edge evidence for
+these two filter modes; other address/filter combinations, comparison/
+anisotropy, cube seams and remaining admitted-operation matrices stay
+open. Foreign sharing/refusal and isolated-host residency/priority
+prerequisites remain unchanged. W2 is not complete.
+
 ### W2 closure-critical prerequisites (2026-12-05)
 
 The clean profile201 build at 3ad68575ad21 still reproduces all eight
