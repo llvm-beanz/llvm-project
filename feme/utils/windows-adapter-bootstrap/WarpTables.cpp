@@ -37,6 +37,7 @@ struct feme::probe::WarpStaticSamplerBudget {
     FeMeWarpSamplerBinding Sampler;
     SIZE_T References = 0;
   };
+  feme::probe::WarpMemoryReservation Charge{};
   std::array<Entry, D3D12_MAX_LIVE_STATIC_SAMPLERS> Entries{};
   UINT Live = 0;
 
@@ -339,9 +340,18 @@ HRESULT retainStaticSamplers(
     return S_OK;
   AcquireSRWLockExclusive(&Owner.StaticSamplerBudgetLock);
   auto &Budget = Owner.StaticSamplerBudget;
-  if (!Budget)
-    Budget = new (std::nothrow) feme::probe::WarpStaticSamplerBudget;
-  HRESULT Result = Budget ? S_OK : E_OUTOFMEMORY;
+  HRESULT Result = S_OK;
+  if (!Budget) {
+    feme::probe::WarpMemoryReservation Charge;
+    Result = Charge.reserve(sizeof(feme::probe::WarpStaticSamplerBudget));
+    if (SUCCEEDED(Result)) {
+      Budget = new (std::nothrow) feme::probe::WarpStaticSamplerBudget;
+      if (Budget)
+        Budget->Charge.swap(Charge);
+      else
+        Result = E_OUTOFMEMORY;
+    }
+  }
   UINT Count = 0;
   while (SUCCEEDED(Result) && Count < Samplers.size()) {
     Result = Budget->retain(Samplers[Count].Sampler);
@@ -366,6 +376,7 @@ std::atomic<UINT64> RootSignatureGeneration{0};
 
 struct RootSignature {
   D3D12DDI_ROOT_SIGNATURE_FLAGS Flags;
+  feme::probe::WarpMemoryReservation Charge{};
   RootSignature *Next = nullptr;
   UINT Count = 0;
   std::array<BufferRootParameter, MaxRootParameters> Parameters{};
@@ -373,6 +384,7 @@ struct RootSignature {
   FeMeWarpBindingStorage<BufferTableRange> Ranges{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   UINT64 Identity = 0;
+  feme::probe::WarpMemoryReservation SerializedCharge{};
   std::unique_ptr<UINT8[]> Serialized{};
   UINT SerializedSize = 0;
   UINT StaticSamplerCount = 0;
@@ -423,12 +435,22 @@ HRESULT rootRangeCount(const D3D12DDI_ROOT_SIGNATURE_0013 &Root, UINT &Count) {
 }
 
 HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
-                      std::unique_ptr<UINT8[]> &Bytes, UINT &Size) {
+                      std::unique_ptr<UINT8[]> &Bytes, UINT &Size,
+                      feme::probe::WarpMemoryReservation &SerializedCharge) {
   std::array<D3D12_ROOT_PARAMETER1, MaxRootParameters> Parameters{};
   UINT RangeCount = 0;
   HRESULT Result = rootRangeCount(Root, RangeCount);
   if (FAILED(Result))
     return Result;
+  feme::probe::WarpMemoryReservation ScratchCharge;
+  UINT64 ScratchBytes =
+      UINT64(RangeCount) * sizeof(D3D12_DESCRIPTOR_RANGE1) +
+      UINT64(Root.NumStaticSamplers) * sizeof(D3D12_STATIC_SAMPLER_DESC);
+  if (ScratchBytes) {
+    Result = ScratchCharge.reserve(ScratchBytes);
+    if (FAILED(Result))
+      return Result;
+  }
   FeMeWarpBindingStorage<D3D12_DESCRIPTOR_RANGE1> Ranges;
   if (!Ranges.allocate(RangeCount))
     return E_OUTOFMEMORY;
@@ -505,6 +527,11 @@ HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
     return E_UNEXPECTED;
   }
   Size = static_cast<UINT>(Blob->GetBufferSize());
+  Result = SerializedCharge.reserve(Size);
+  if (FAILED(Result)) {
+    Blob->Release();
+    return Result;
+  }
   Bytes.reset(new (std::nothrow) UINT8[Size]);
   if (!Bytes) {
     Blob->Release();
@@ -788,14 +815,26 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Root.pDrvPrivate)
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  UINT64 MetadataBytes = sizeof(RootSignature);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  std::unique_ptr<UINT8[]> Serialized;
-  UINT SerializedSize = 0;
-  Result = serializeRoot(*Args->pRootSignature_1_1, Serialized, SerializedSize);
-  if (FAILED(Result))
-    return Result;
   UINT RangeCount = 0;
   Result = rootRangeCount(*Args->pRootSignature_1_1, RangeCount);
+  if (FAILED(Result))
+    return Result;
+  MetadataBytes += UINT64(RangeCount) * sizeof(BufferTableRange) +
+                   UINT64(Args->pRootSignature_1_1->NumStaticSamplers) *
+                       sizeof(StaticSamplerState);
+#endif
+  Result = Charge.reserve(MetadataBytes);
+  if (FAILED(Result))
+    return Result;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  feme::probe::WarpMemoryReservation SerializedCharge;
+  std::unique_ptr<UINT8[]> Serialized;
+  UINT SerializedSize = 0;
+  Result = serializeRoot(*Args->pRootSignature_1_1, Serialized, SerializedSize,
+                         SerializedCharge);
   if (FAILED(Result))
     return Result;
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
@@ -835,8 +874,10 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
 #endif
   auto *State =
       new (Root.pDrvPrivate) RootSignature{Args->pRootSignature_1_1->Flags};
+  State->Charge.swap(Charge);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
+  State->SerializedCharge.swap(SerializedCharge);
   State->Ranges = std::move(Ranges);
   State->StaticSamplers = std::move(Samplers);
 #endif

@@ -739,6 +739,68 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
   return Good;
 }
 
+bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
+                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  UINT64 Limit = 0, Before = 0, Charged = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  Args.pRootSignature_1_1 = &Desc;
+  Args.NodeMask = 1;
+  SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+  if (!Size)
+    return false;
+  Storage Data(Size), Other(Size);
+  D3D12DDI_HROOTSIGNATURE Root{Data.data()}, Second{Other.data()};
+  if (Core.pfnCreateRootSignature(Device, &Args, Root) != S_OK)
+    return false;
+  bool Good = feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged > Before + Size;
+  UINT64 Required = Charged - Before;
+  Core.pfnDestroyRootSignature(Device, Root);
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  if (!Good || Required > Limit - Before)
+    return false;
+  for (UINT64 Available : {UINT64(Size - 1), UINT64(Size), Required}) {
+    feme::probe::WarpMemoryReservation Pending;
+    if (Pending.reserve(Limit - Before - Available) != S_OK)
+      return false;
+    std::memset(Data.data(), 0x5a, Size);
+    LastError = S_OK;
+    HRESULT Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+    if (Available == Required) {
+      Good &= Created == S_OK &&
+              feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged == Limit;
+      std::memset(Other.data(), 0x5a, Size);
+      HRESULT SecondCreated =
+          Core.pfnCreateRootSignature(Device, &Args, Second);
+      Good &= SecondCreated == E_OUTOFMEMORY;
+      for (SIZE_T I = 0; I < Size; ++I)
+        Good &= static_cast<unsigned char *>(Other.data())[I] == 0x5a;
+      if (SecondCreated == S_OK)
+        Core.pfnDestroyRootSignature(Device, Second);
+    } else {
+      Good &= Created == E_OUTOFMEMORY;
+      for (SIZE_T I = 0; I < Size; ++I)
+        Good &= static_cast<unsigned char *>(Data.data())[I] == 0x5a;
+    }
+    if (Created == S_OK)
+      Core.pfnDestroyRootSignature(Device, Root);
+    Good &= LastError == S_OK &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit - Available;
+  }
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  std::puts(Good ? "root signature memory admission PASS"
+                 : "root signature memory admission FAIL");
+  return Good;
+}
+
 bool testRootVolatility(D3D12DDI_HDEVICE Device,
                         const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
   D3D12DDI_DESCRIPTOR_RANGE_0013 Range{};
@@ -3180,6 +3242,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= Owner.LiveImmutableStates == 0;
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
   Good &= testStaticSamplers(Device, Core);
+  Good &= testRootMemoryAdmission(Device, Core);
   Good &= testRootVolatility(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);

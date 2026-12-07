@@ -1475,9 +1475,12 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile210 implements the configuration and
+under global memory pressure. Profile211 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
-retained query storage, with bounded public denial/recovery controls. Complete
+retained query storage, root signatures and their serialized/range/static-sampler
+storage, with bounded public denial/recovery controls. The shared static-sampler
+registry is charged once until its last retaining root retires; temporary
+serialization input arrays have separate short-lived charges. Complete
 compiler/execution/cache and retained command/pipeline accounting still needs
 implementation and validation; this is not a completed acceptance gate.
 The UMD continues forwarding heap residency to the runtime/KMD. This decision

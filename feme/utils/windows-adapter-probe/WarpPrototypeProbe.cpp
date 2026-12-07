@@ -11681,6 +11681,72 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (FAILED(Result))
     return Result;
   QueryHeap.Reset();
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Desc.Width = 4 * 1024 * 1024 - 65536;
+  Result = report("Admit root budget holder", Create(Device, First));
+  if (FAILED(Result))
+    return Result;
+  D3D12_STATIC_SAMPLER_DESC StaticSampler{};
+  StaticSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+  StaticSampler.AddressU = StaticSampler.AddressV = StaticSampler.AddressW =
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  StaticSampler.MaxAnisotropy = 1;
+  StaticSampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+  StaticSampler.MaxLOD = D3D12_FLOAT32_MAX;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumStaticSamplers = 1;
+  RootDesc.pStaticSamplers = &StaticSampler;
+  ComPtr<ID3DBlob> RootBytes;
+  auto SerializeRoot = [&] {
+    return D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+                                       RootBytes.ReleaseAndGetAddressOf(),
+                                       nullptr);
+  };
+  Result = report("Serialize admission root signature", SerializeRoot());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12RootSignature> Root, OtherRoot;
+  auto CreateRoot = [&](ComPtr<ID3D12RootSignature> &Output) {
+    return Device->CreateRootSignature(0, RootBytes->GetBufferPointer(),
+                                       RootBytes->GetBufferSize(),
+                                       IID_PPV_ARGS(&Output));
+  };
+  Result = report("Over-cap root and static sampler storage", CreateRoot(Root));
+  if (Result != E_OUTOFMEMORY || Root ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Root denial was not clean out-of-memory", E_FAIL);
+  First.Reset();
+  Result =
+      report("Recover root and static sampler admission", CreateRoot(Root));
+  if (FAILED(Result))
+    return Result;
+  Desc.Width = 4 * 1024 * 1024 - 4 * 65536;
+  Result = report("Admit shared static sampler budget holder",
+                  Create(Device, First));
+  if (FAILED(Result))
+    return Result;
+  StaticSampler.ShaderRegister = 1;
+  Result = report("Serialize second admission root", SerializeRoot());
+  if (FAILED(Result))
+    return Result;
+  Result =
+      report("Share charged static sampler registry", CreateRoot(OtherRoot));
+  if (FAILED(Result))
+    return Result;
+  Root.Reset();
+  Desc.Width = 2 * 65536;
+  Result = report("Retained static sampler registry remains charged",
+                  Create(Device, Second));
+  if (Result != E_OUTOFMEMORY || Second ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Shared static sampler storage escaped accounting", E_FAIL);
+  OtherRoot.Reset();
+  Result = report("Recover after last static sampler root retirement",
+                  Create(Device, Second));
+  if (FAILED(Result))
+    return Result;
+  First.Reset();
+  Second.Reset();
   Result = report("Admission recovery removal reason",
                   Other->GetDeviceRemovedReason());
   if (SUCCEEDED(Result))
