@@ -1403,13 +1403,66 @@ while both owned descriptor-table routes remove the device with
 0x887a0005 before dispatch binding preparation. Ordinary weighted
 anisotropic descriptor controls pass both routes. Temporary command
 tracing narrows the failure to after initial copies and before shader
-dispatch; it does not establish a root cause or clean public refusal.
+dispatch; at that point it did not establish a root cause or clean public
+refusal. The capability-contract investigation below supersedes this
+interpretation of descriptor-table removal.
 The diagnostic patch and per-route logs are retained under
 `build-rel\w2-native-aniso-minmax-diagnostic.patch` and
 `build-rel\w2-native-aniso-*-*.log`. No temporary production tracing,
 MIN/MAX acceptance registration, guessed runtime fix or new exception
 is included. Broader anisotropy and the closure prerequisites below
 remain open; W2 is incomplete.
+
+### W2 MIN/MAX diagnostic capability contract (2026-12-07)
+
+The debug-layer follow-up identifies the first failure, before the UMD
+receives a MIN/MAX sampler. Public `CheckFeatureSupport(D3D12_OPTIONS)`
+reports TiledResourcesTier0 for FeMe and Tier3 for stock WARP. For both
+2D and 2D-array descriptor-table controls, initial copies, all three
+barrier mappings/transitions and the completion signal succeed.
+Replacing the first sampler with MINIMUM_ANISOTROPIC immediately sets
+`GetDeviceRemovedReason` to DXGI_ERROR_INVALID_CALL (0x887a0001).
+The debug message states:
+
+> MINIMUM or MAXIMUM filters not supported by the device. To see if the
+> device supports this call CheckFeatureSupport with
+> D3D12_FEATURE_D3D12_OPTIONS and check for TiledResourcesTier support
+> of Tier 2+.
+
+Only the two initial point-sampler calls enter FeMe's sampler DDI; neither
+MIN/MAX call reaches it. The next Ready fence reads UINT64_MAX after the
+invalid calls, explaining the later queue-level 0x887a0005. This is not
+a failing transition, sampler preparation or shader execution.
+
+This agrees with the existing
+[tier-linked MIN/MAX capability contract](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#TiledResourcesCaps).
+FeMe already advertises tiled resources as NOT_SUPPORTED in
+`BootstrapStub.cpp`; the
+[D3D12 tier definition](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_tiled_resources_tier)
+also forbids reserved resources at this tier. Do not advertise Tier2
+just to unlock filtering: that would promise unimplemented tiled-resource
+operations. The public MIN/MAX descriptor workload violates the existing
+queried capability contract, not a newly narrowed admission policy.
+It is not a valid-operation clean-refusal failure or a new exception.
+Previously observed static-root execution does not override this queried
+capability or establish supported public MIN/MAX sampling.
+
+Both stock Tier3 controls create all samplers without removal, but still
+fail the proposed scalar footprint oracle. Preserve that independent
+numerical limitation; do not copy stock results into expected values.
+Evidence: `build-rel\w2-minmax-debug.log`,
+`build-rel\w2-minmax-capability-{2d,2d-array}-{owned,reference}.log`,
+`build-rel\w2-minmax-capability-diagnostic.patch` and
+`build-rel\w2-minmax-contract-audit.log`. The audit verifies the expected
+invalid/failed diagnostics; it is not acceptance.
+
+All temporary tracing, debug-layer setup and sampler changes are removed
+byte-for-byte. No production code, capability, profile, registration or
+acceptance gate changes. The previous full-suite evidence remains pinned
+to profile207's validated implementation, not relabeled as a new run.
+This resolves the false attribution of descriptor removal to the UMD;
+it does not close foreign sharing/refusal, isolated-host residency or
+the remaining admitted-operation matrices. W2 remains incomplete.
 
 ### W2 closure-critical prerequisites (2026-12-05)
 

@@ -730,6 +730,47 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### MIN/MAX descriptor diagnostic capability contract (2026-12-07)
+
+The debug-layer follow-up supersedes the earlier attribution of native
+MIN/MAX descriptor removal to an unresolved UMD execution path. FeMe's
+public D3D12_OPTIONS query reports TiledResourcesTier0; stock reports
+Tier3. Both 2D/array owned diagnostics finish initial copies, three
+barrier maps/transitions and completion signaling successfully. The
+first MINIMUM_ANISOTROPIC CreateSampler immediately sets the public
+device-removal reason to DXGI_ERROR_INVALID_CALL (0x887a0001). The debug
+layer explicitly requires TiledResourcesTier2+ for MINIMUM/MAXIMUM
+filters. Neither invalid MIN/MAX call enters the FeMe sampler DDI;
+only the initial two point-sampler calls do. The next Ready fence
+becomes UINT64_MAX after these invalid calls, causing the later
+queue-level 0x887a0005.
+
+The existing Tier0 advertisement is unchanged. This workload is outside
+the capability-compliant public contract, not a new exclusion from
+valid-operation clean refusal. Static-root admission/execution observed
+earlier does not establish support for a feature the device does not
+advertise. The separate shared-runtime reduction unit tests remain
+valid internal evidence, not public MIN/MAX acceptance. Do not advertise
+tiled Tier2 without implementing its full resource obligations.
+
+Stock Tier3 creates all sampler descriptors successfully, but its
+footprint still disagrees with the proposed scalar oracle; that remains
+an independent limitation, not measured output to bless as expected.
+Retained logs: `build-rel\w2-minmax-debug.log` and
+`build-rel\w2-minmax-capability-{2d,2d-array}-{owned,reference}.log`.
+The reproducer patch is
+`build-rel\w2-minmax-capability-diagnostic.patch`; the causal/count
+audit is `build-rel\w2-minmax-contract-audit.log`. Expected-invalid
+diagnostic audit success is not passing acceptance.
+
+All production/probe instrumentation and debug-layer setup are restored
+byte-for-byte. Only documentation and this capability-scope clarification
+persist; no new profile, capability, registration or acceptance gate.
+No new full suite is needed for this documentation-only result; existing
+profile207 evidence remains pinned to its validated code. W2 remains
+incomplete on its existing foreign-sharing, isolated-host residency and
+remaining admitted-operation prerequisites.
+
 #### Profile v207 native weighted anisotropic sampler controls
 
 Implementation 209c17b59800 and null-lane scope correction 339347db7603
@@ -756,8 +797,10 @@ owned descriptor-table routes remove the device before dispatch binding
 preparation, despite ordinary weighted anisotropy passing. Retained
 patch/logs: `build-rel\w2-native-aniso-minmax-diagnostic.patch`,
 `build-rel\w2-native-aniso-*-*.log`. Temporary command tracing was removed;
-the cause remains unresolved and no MIN/MAX acceptance gates or new
-clean-refusal exceptions were added. A subsequent null-oracle tightening
+at that point the cause remained unresolved and no MIN/MAX acceptance
+gates or new clean-refusal exceptions were added. The capability-contract
+investigation above now explains the descriptor removal before UMD entry.
+A subsequent null-oracle tightening
 initially referenced a loop-local index outside its scope; the captured
 clean build failure is corrected by 339347db7603 and the strict null
 controls pass (`build-rel\w2-v207-null-guard-tests.log`).
