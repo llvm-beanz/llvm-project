@@ -150704,3 +150704,53 @@ clean-refusal exception, or milestone closure is claimed.
 
 This append preserves the preceding 9667207 bytes, SHA256
 e95e497d373738687680a35938a5f7a55cc6b9671a9bcf91bdaf1ca319c46ef3.
+
+# W2 profile211 root-signature admission and runtime refusal boundaries
+
+Implementation ac76bc11de96 charges retained root private/range/static-sampler
+storage and serialized copies, with temporary serialization input charges.
+The shared static-sampler registry is charged once until its last retaining
+root retires. Root creation rolls back before publication on denial.
+The compiler/DDI controls verify exact-cap admission, another-root denial,
+private-byte guards and serialized-copy rollback without device errors.
+The 4 MiB native control adds root/registry denial and recovery, two distinct
+root bindings sharing the registry, and last-root retirement accounting.
+
+At ac76bc11de96, all 16 selected required public root/static-sampler gates
+passed in 22.92 seconds with exact registration/PASS-name auditing. Actual
+check-feme passed 4573 expanded cases, 1500 unique physical PASS records,
+15 skipped and 10 unsupported in 605.61 seconds after FeMe Vulkan preflight.
+Compiler/DDI smoke passed in 3.09 seconds; restored production native
+admission/invalid-configuration controls passed in 0.68 seconds.
+Profile211 retains 8104 unique required gates, 8159 registrations and
+8125 compiler-prefix names. No complete public sweep or W2 closure is claimed.
+
+The separate standalone noncompiler table contract passed with sccache and
+assertions, no PCH, embedded debug information and an isolated /wd4100
+allowance for four pre-existing fallback unused parameters. Interposition
+does not provide this target. Verified build/setup guidance is committed
+in 9619b3d90c5e; production compiler/native warning settings are unchanged.
+
+Two bounded diagnostic experiments supplied negative evidence, not fixes.
+Nonzero private-size answers reached foreign mip import returning
+DXGI_ERROR_UNSUPPORTED; public import still returned 0x887a0005.
+A valid timestamp recording with injected E_OUTOFMEMORY produced removal
+reason 0x887a0020 despite successful Close; the next creation returned
+0x887a0005. Both experiments were removed, production sources checked
+against the implementation commit and binaries rebuilt. Native admission
+and default source/device/resource/provenance checks passed afterward;
+diagnostic strings were absent from the production shim and harness.
+Main/package compiler DLL hashes matched. No system pressure test ran.
+
+Evidence and the recording-failure design constraint are in 7fab1c980749.
+Next implement a genuinely pre-admitted compiler/execution/cache and retained
+command/pipeline/submission strategy; late void-callback budget rejection
+cannot be assumed to provide clean Close failure. Foreign layouts still need
+a verified contract or independently demonstrated clean public refusal.
+Do not substitute unsupported-operation OOM, guess layouts, add a new
+device-removal exception or strike W2. Remaining admitted-operation matrices
+also remain open. Final metadata-only rebuild/provenance checks do not
+relabel the full-suite evidence pinned to ac76bc11de96.
+
+This append preserves the preceding 9669858 bytes, SHA256
+fb6de8a91db3d54e1d839130eee8700a7bab9f60ae870aead9b44c19f6f85176.
