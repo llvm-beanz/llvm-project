@@ -1360,6 +1360,32 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 signed vertical anisotropic footprints (profile208)
+
+Implementation 0a0bdfcd2b97 strengthens the existing 32 owned/reference
+typed/typeless RGBA32_FLOAT 2D/array static/dynamic sampler controls.
+Eight lanes preserve all four horizontal checks and add positive/negative
+vertical SampleGrad footprints across both selected layers. Four-texel
+vertical footprints average Y=1.5 in columns0/1 of mip0; their independent
+two-sample affine oracle is `2*base+31`, versus `2*base+17` horizontally.
+Both visible mips, strict nulls, dimensions, guards, replay and held
+lifetimes remain checked; the existing precision bound is unchanged.
+
+All 32 controls pass. Replacing only the vertical gradient with a
+horizontal gradient makes all 32 fail numerically, exclusively in the
+new vertical lanes (`build-rel\w2-v208-wrong-axis.log`). At clean
+0a0bdfcd2b97, actual `check-feme` passes 4,573 expanded cases in
+790.51 seconds; all 2,952 public sampler/comparison/cube controls pass
+in 970.33 seconds. Their actual PASS names exactly match the registered
+selection and the previous profile207 slice
+(`build-rel\w2-v208-{check-feme,public-samplers,validation-audit}.log`).
+This is not a new complete public compiler sweep.
+
+Profile208 retains 8,102 unique required gates, 8,157 registrations and
+8,123 compiler-prefix names. No production admission, runtime, sharing
+or residency policy changes. Other admitted sampling matrices and the
+closure-critical prerequisites below remain open; W2 is incomplete.
+
 ### W2 native weighted anisotropic sampling (profile207)
 
 Implementation 209c17b59800, with null-validation scope correction

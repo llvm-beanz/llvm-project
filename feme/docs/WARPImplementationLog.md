@@ -771,6 +771,53 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v208 signed vertical anisotropic footprints
+
+Implementation 0a0bdfcd2b97 extends the existing 32 original-DXIL
+owned/reference RGBA32_FLOAT typed/typeless scalar2D/2D-array gates
+without changing their names. The original four horizontal lanes remain;
+a second four-lane wave exercises positive/negative vertical SampleGrad
+footprints on both selected layers with static and copied dynamic
+samplers. Array-layer selection wraps for the second wave rather than
+reading beyond the selected view.
+
+The vertical normalized derivative has magnitude1 over height4, spanning
+four mip0 texels. Coordinates `(0.0625,0.5)` and `(0.1875,0.5)` average
+rows0..3 at X=0/1. With source texels `base+10*Y+X`, the independent
+two-sample result is `2*base+31`; the original horizontal result remains
+`2*base+17`. Two visible mips retain sensitivity to coarser isotropic
+selection. Existing `2*(1+10)/256` precision bounds, strict null checks,
+dimensions, full allocation guards, fresh replay, live descriptor copies
+and held teardown remain unchanged.
+
+The initial exact32 run passes in17.60 seconds. A temporary shader-only
+counterfactual substitutes the horizontal derivative for the new vertical
+derivative: all32 fail numerically in20.02 seconds, with every reported
+sample mismatch confined to the added vertical lanes, words33..60.
+The original horizontal checks still pass. The restored shader is rebuilt
+before the clean implementation regression run; no diagnostic mutation
+persists. Logs: `build-rel\w2-v208-{anisotropic,wrong-axis}.log`.
+
+At clean 0a0bdfcd2b97, the actual `check-feme` target passes4,573 expanded
+cases (1,500 physical PASS records,15 skipped,10 unsupported) in790.51
+seconds with verified FeMe CPU Vulkan identity. This includes the edited
+HLSL compiler test and native compute smoke. All2,952 public
+sampler/comparison/cube controls pass in970.33 seconds, including the32
+strengthened anisotropic gates; their actual PASS-name set equals both
+the registered selection and the previous profile207 run. No new complete
+8,123-case public compiler sweep is claimed.
+Logs: `build-rel\w2-v208-{vulkan-preflight,check-feme,public-samplers,validation-audit}.log`.
+
+Profile208 retains8,102 unique required gates,8,157 total registrations
+and8,123 compiler-prefix names, with W2-in-progress and null product
+feature level. Clean owned source/device/resource provenance passes with
+matching main/package compiler DLL SHA256
+`d9cd50127deb6d159fa770dd3aeb96d1028a955f8429371b1205bca715a94c63`.
+Logs: `build-rel\w2-v208-{registration-audit,clean-provenance,validation-audit}.log`.
+Production runtime, public admission and the simplified general roadmap
+are unchanged. Foreign sharing/refusal, authorized isolated-host
+residency and remaining admitted-operation matrices still block W2.
+
 #### Profile v207 native weighted anisotropic sampler controls
 
 Implementation 209c17b59800 and null-lane scope correction 339347db7603
