@@ -5949,15 +5949,18 @@ femeRTv4f32Max(FemeRTv4f32 A, FemeRTv4f32 B) {
   return R;
 }
 
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTv4f32Reduce(FemeRTv4f32 A, FemeRTv4f32 B, uint32_t ReductionMode) {
+  return ReductionMode == 1 ? femeRTv4f32Min(A, B) : femeRTv4f32Max(A, B);
+}
+
 // Bilinearly filters `Img` at `(U, V)`, array layer `Layer` (roadmap
 // H7b-a; always `0` for a non-arrayed image), blending the four texels
 // `femeRTComputeBilinearSupport` selects. (Roadmap K6g) When `Samp`'s
 // `ReductionMode` requests `Min`/`Max` reduction (`VK_EXT_sampler_filter_
 // minmax`/core 1.2 `samplerFilterMinmax`), the four taps are reduced via
-// component-wise min/max instead of being weighted-blended -- the
-// `Wx`/`Wy` fractional weights `femeRTComputeBilinearSupport` computed are
-// unused in that case, matching the spec's own definition of reduction
-// filtering as a replacement for averaging, not a reweighting of it.
+// component-wise min/max instead of being weighted-blended. Only texels
+// with nonzero filtering weights contribute to the reduction.
 __attribute__((always_inline)) static FemeRTv4f32
 femeRTSampleLinear2D(const FemeRTImageDescriptor *Img,
                      const FemeRTSamplerDescriptor *Samp, float U, float V,
@@ -5977,10 +5980,17 @@ femeRTSampleLinear2D(const FemeRTImageDescriptor *Img,
   FemeRTv4f32 T11 = femeRTFetchTexel2D(
       Img, Level, Layer, S.X1, S.Y1, /*Sample=*/0, S.BorderX1 || S.BorderY1,
       Samp->BorderColor, /*ApplySwizzle=*/1);
-  if (Samp->ReductionMode == /*Min=*/1)
-    return femeRTv4f32Min(femeRTv4f32Min(T00, T10), femeRTv4f32Min(T01, T11));
-  if (Samp->ReductionMode == /*Max=*/2)
-    return femeRTv4f32Max(femeRTv4f32Max(T00, T10), femeRTv4f32Max(T01, T11));
+  if (Samp->ReductionMode == /*Min=*/1 || Samp->ReductionMode == /*Max=*/2) {
+    FemeRTv4f32 Top = T00;
+    if (S.Wx > 0.0f)
+      Top = femeRTv4f32Reduce(Top, T10, Samp->ReductionMode);
+    if (S.Wy == 0.0f)
+      return Top;
+    FemeRTv4f32 Bottom = T01;
+    if (S.Wx > 0.0f)
+      Bottom = femeRTv4f32Reduce(Bottom, T11, Samp->ReductionMode);
+    return femeRTv4f32Reduce(Top, Bottom, Samp->ReductionMode);
+  }
   FemeRTv4f32 Top = T00 + (T10 - T00) * S.Wx;
   FemeRTv4f32 Bottom = T01 + (T11 - T01) * S.Wx;
   return Top + (Bottom - Top) * S.Wy;
@@ -6013,7 +6023,7 @@ femeRTSampleFiltered2D(const FemeRTImageDescriptor *Img,
                                        OffsetX, OffsetY)
                : femeRTSamplePoint2D(Img, Samp, U, V, Level0, Layer, OffsetX,
                                      OffsetY);
-  if (!Trilinear)
+  if (!Trilinear || MipPlan.Frac == 0.0f)
     return Lo;
   FemeRTv4f32 Hi =
       UseLinear ? femeRTSampleLinear2D(Img, Samp, U, V, MipPlan.Level1, Layer,
@@ -6028,6 +6038,28 @@ femeRTSampleFiltered2D(const FemeRTImageDescriptor *Img,
   if (Samp->ReductionMode == /*Max=*/2)
     return femeRTv4f32Max(Lo, Hi);
   return Lo + (Hi - Lo) * MipPlan.Frac;
+}
+
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTSampleAnisotropic2D(const FemeRTImageDescriptor *Img,
+                          const FemeRTSamplerDescriptor *Samp, float U, float V,
+                          uint32_t Layer, const FemeRTImplicitLodPlan *Plan,
+                          int32_t OffsetX, int32_t OffsetY) {
+  FemeRTv4f32 Result = {0.0f, 0.0f, 0.0f, 0.0f};
+  _Bool MinMax = Samp->ReductionMode == 1 || Samp->ReductionMode == 2;
+  float FirstOffset = -0.5f * (float)(Plan->TapCount - 1);
+  for (uint32_t Tap = 0; Tap != Plan->TapCount; ++Tap) {
+    float Offset = FirstOffset + (float)Tap;
+    FemeRTv4f32 Value = femeRTSampleFiltered2D(
+        Img, Samp, U + Offset * Plan->StepU, V + Offset * Plan->StepV, Layer,
+        Plan->ClampedLod, OffsetX, OffsetY);
+    if (MinMax)
+      Result = Tap == 0 ? Value
+                        : femeRTv4f32Reduce(Result, Value, Samp->ReductionMode);
+    else
+      Result += Value;
+  }
+  return MinMax ? Result : Result * (1.0f / (float)Plan->TapCount);
 }
 
 // Point-samples (nearest texel) a 1D(-array) image at normalized
@@ -6481,21 +6513,8 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DV4F32(
     return femeRTSampleFiltered2D(&Img, &Samp, U, V, /*Layer=*/0,
                                   Plan.ClampedLod, OffsetX, OffsetY);
 
-  // Anisotropic footprint: average `Plan.TapCount` same-level taps spread
-  // symmetrically along the major axis, centered on `(U, V)` so the mean
-  // sample point is exactly the original coordinate. The same
-  // `(OffsetX, OffsetY)` constant texel offset (roadmap L26) applies to
-  // every tap uniformly, exactly as it does to the single-tap case above.
-  FemeRTv4f32 Sum = {0.0f, 0.0f, 0.0f, 0.0f};
-  float FirstOffset = -0.5f * (float)(Plan.TapCount - 1);
-  for (uint32_t Tap = 0; Tap != Plan.TapCount; ++Tap) {
-    float Offset = FirstOffset + (float)Tap;
-    float TapU = U + Offset * Plan.StepU;
-    float TapV = V + Offset * Plan.StepV;
-    Sum += femeRTSampleFiltered2D(&Img, &Samp, TapU, TapV, /*Layer=*/0,
-                                  Plan.ClampedLod, OffsetX, OffsetY);
-  }
-  return Sum * (1.0f / (float)Plan.TapCount);
+  return femeRTSampleAnisotropic2D(&Img, &Samp, U, V, /*Layer=*/0, &Plan,
+                                   OffsetX, OffsetY);
 }
 
 // Nearest-filtered sample of an integer-channel (`_UINT`/`_SINT`) image,
@@ -10442,18 +10461,8 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageSample2DArrayV4F32(
     return femeRTSampleFiltered2D(&Img, &Samp, U, V, Layer, Plan.ClampedLod,
                                   OffsetX, OffsetY);
 
-  // Anisotropic footprint: mirrors `femeCpuImageSample2DV4F32`'s own
-  // multi-tap loop, but reading the same array `Layer` for every tap.
-  FemeRTv4f32 Sum = {0.0f, 0.0f, 0.0f, 0.0f};
-  float FirstOffset = -0.5f * (float)(Plan.TapCount - 1);
-  for (uint32_t Tap = 0; Tap != Plan.TapCount; ++Tap) {
-    float Offset = FirstOffset + (float)Tap;
-    float TapU = U + Offset * Plan.StepU;
-    float TapV = V + Offset * Plan.StepV;
-    Sum += femeRTSampleFiltered2D(&Img, &Samp, TapU, TapV, Layer,
-                                  Plan.ClampedLod, OffsetX, OffsetY);
-  }
-  return Sum * (1.0f / (float)Plan.TapCount);
+  return femeRTSampleAnisotropic2D(&Img, &Samp, U, V, Layer, &Plan, OffsetX,
+                                   OffsetY);
 }
 
 // `feme.cpu.image.sample.1d.v4f32` (roadmap L52a): the `Texture1D`

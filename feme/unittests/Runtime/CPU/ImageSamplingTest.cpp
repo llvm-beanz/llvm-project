@@ -2689,6 +2689,140 @@ TEST_F(ImageSamplingTest, AnisotropicSampleDiffersFromIsotropicSample) {
   EXPECT_NE(IsotropicOut[0], AnisotropicOut[0]);
 }
 
+TEST_F(ImageSamplingTest, AnisotropicReductionAcross2DAndArrayFootprints) {
+  float Storage[2][8][1][4];
+  for (unsigned Layer = 0; Layer < 2; ++Layer)
+    for (unsigned Row = 0; Row < 8; ++Row) {
+      float Value = static_cast<float>(Layer * 100 + Row);
+      Storage[Layer][Row][0][0] = Value;
+      Storage[Layer][Row][0][1] = -Value;
+      Storage[Layer][Row][0][2] = 20 + 2 * Value;
+      Storage[Layer][Row][0][3] = 1;
+    }
+
+  Function *SampleWrapper =
+      addWrapper("sample", "feme.cpu.image.sample.2d.v4f32");
+  Function *ArrayWrapper =
+      addWrapper("sample_array", "feme.cpu.image.sample.2darray.v4f32");
+  SampleFn Sample = resolve<SampleFn>(SampleWrapper);
+  SampleArrayFn SampleArray = resolve<SampleArrayFn>(ArrayWrapper);
+  for (bool Array : {false, true}) {
+    FemeImageSubresourceLayout Layout;
+    FemeImageDescriptor Img =
+        Array ? makeImage2DArray(Storage, sizeof(Storage), 1, 8, 2,
+                                 ResourceFormat::R32G32B32A32_FLOAT, Layout)
+              : makeImage2D(Storage[0], sizeof(Storage[0]), 1, 8,
+                            ResourceFormat::R32G32B32A32_FLOAT, Layout);
+    for (uint32_t Reduction : {0u, 1u, 2u})
+      for (float V : {0.5f, 0.53125f}) {
+        SCOPED_TRACE(::testing::Message() << "array=" << Array << " reduction="
+                                          << Reduction << " v=" << V);
+        FemeSamplerDescriptor Samp =
+            makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge);
+        Samp.Flags |= FEME_SAMPLER_ANISOTROPY_ENABLE;
+        Samp.MaxAnisotropy = 4;
+        Samp.ReductionMode = Reduction;
+        float Out[4];
+        if (Array)
+          SampleArray(&Img, 1, &Samp, 1, 0, 0, 0.5f, V, 1, 0, 0, 0, 0.5f, 0,
+                      false, 0, 0, 0, -std::numeric_limits<float>::infinity(),
+                      true, Out);
+        else
+          Sample(&Img, 1, &Samp, 1, 0, 0, 0.5f, V, 0, 0, 0, 0.5f, 0, false, 0,
+                 0, 0, -std::numeric_limits<float>::infinity(), true, Out);
+        // Four taps cover rows2..5; the fractional case also uses row6.
+        float Base = Array ? 100 : 0;
+        float Average = Base + (V == 0.5f ? 3.5f : 3.75f);
+        float Minimum = Base + 2;
+        float Maximum = Base + (V == 0.5f ? 5 : 6);
+        float Expected[4] = {Reduction == 1   ? Minimum
+                             : Reduction == 2 ? Maximum
+                                              : Average,
+                             Reduction == 1   ? -Maximum
+                             : Reduction == 2 ? -Minimum
+                                              : -Average,
+                             20 + 2 * (Reduction == 1   ? Minimum
+                                       : Reduction == 2 ? Maximum
+                                                        : Average),
+                             1};
+        for (unsigned C = 0; C < 4; ++C)
+          EXPECT_FLOAT_EQ(Out[C], Expected[C]) << "channel=" << C;
+      }
+  }
+}
+
+TEST_F(ImageSamplingTest, ReductionIgnoresZeroWeightMipLevels) {
+  struct {
+    float Level0[2][4] = {{5, -5, 15, 1}, {7, -7, 17, 1}};
+    float Level1[1][4] = {{100, -100, 200, 1}};
+  } Storage;
+  FemeImageSubresourceLayout Layouts[2] = {
+      {0, sizeof(Storage.Level0), sizeof(Storage.Level0), 0},
+      {sizeof(Storage.Level0), sizeof(Storage.Level1), sizeof(Storage.Level1),
+       0}};
+  FemeImageDescriptor Img =
+      makeImage2D(&Storage, sizeof(Storage), 2, 1,
+                  ResourceFormat::R32G32B32A32_FLOAT, Layouts[0]);
+  Layouts[0].RowPitch = Layouts[0].SlicePitch = sizeof(Storage.Level0);
+  Img.MipLevels = Img.MipLayoutCount = 2;
+  SampleFn Sample =
+      resolve<SampleFn>(addWrapper("sample", "feme.cpu.image.sample.2d.v4f32"));
+  for (uint32_t Reduction : {0u, 1u, 2u})
+    for (float Lod : {0.0f, 0.5f}) {
+      SCOPED_TRACE(::testing::Message()
+                   << "reduction=" << Reduction << " lod=" << Lod);
+      FemeSamplerDescriptor Samp =
+          makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge);
+      Samp.MipFilter = 1;
+      Samp.ReductionMode = Reduction;
+      float Out[4];
+      Sample(&Img, 1, &Samp, 1, 0, 0, 0.5f, 0.5f, 0, 0, 0, 0, Lod, true, 0, 0,
+             0, -std::numeric_limits<float>::infinity(), true, Out);
+      float Expected[3][4] = {
+          {Lod == 0 ? 6.0f : 53.0f, Lod == 0 ? -6.0f : -53.0f,
+           Lod == 0 ? 16.0f : 108.0f, 1},
+          {5, Lod == 0 ? -7.0f : -100.0f, 15, 1},
+          {Lod == 0 ? 7.0f : 100.0f, -5, Lod == 0 ? 17.0f : 200.0f, 1}};
+      for (unsigned C = 0; C < 4; ++C)
+        EXPECT_FLOAT_EQ(Out[C], Expected[Reduction][C]) << "channel=" << C;
+    }
+}
+
+TEST_F(ImageSamplingTest, ReductionIgnoresZeroWeightTexels) {
+  float Storage[2][2][4] = {{{5, -5, 15, 1}, {100, -100, 110, 1}},
+                            {{7, -7, 17, 1}, {200, -200, 210, 1}}};
+  FemeImageSubresourceLayout Layout;
+  FemeImageDescriptor Img =
+      makeImage2D(Storage, sizeof(Storage), 2, 2,
+                  ResourceFormat::R32G32B32A32_FLOAT, Layout);
+  SampleFn Sample =
+      resolve<SampleFn>(addWrapper("sample", "feme.cpu.image.sample.2d.v4f32"));
+  const float Averages[2][2] = {{5, 6}, {52.5f, 78}};
+  const float Maxima[2][2] = {{5, 7}, {100, 200}};
+  for (uint32_t Reduction : {0u, 1u, 2u})
+    for (unsigned X = 0; X < 2; ++X)
+      for (unsigned Y = 0; Y < 2; ++Y) {
+        SCOPED_TRACE(::testing::Message()
+                     << "reduction=" << Reduction << " x=" << X << " y=" << Y);
+        FemeSamplerDescriptor Samp =
+            makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge);
+        Samp.ReductionMode = Reduction;
+        float Out[4];
+        Sample(&Img, 1, &Samp, 1, 0, 0, X == 0 ? 0.25f : 0.5f,
+               Y == 0 ? 0.25f : 0.5f, 0, 0, 0, 0, 0, true, 0, 0, 0,
+               -std::numeric_limits<float>::infinity(), true, Out);
+        float Value = Reduction == 1   ? 5
+                      : Reduction == 2 ? Maxima[X][Y]
+                                       : Averages[X][Y];
+        float Negative = Reduction == 1   ? -Maxima[X][Y]
+                         : Reduction == 2 ? -5
+                                          : -Averages[X][Y];
+        float Expected[4] = {Value, Negative, 10 + Value, 1};
+        for (unsigned C = 0; C < 4; ++C)
+          EXPECT_FLOAT_EQ(Out[C], Expected[C]) << "channel=" << C;
+      }
+}
+
 TEST_F(ImageSamplingTest, ComparisonSamplingLessEqualPasses) {
   // A single depth texel of 0.5: comparing a reference of 0.4 with
   // LessEqual must fail (0.4 <= 0.5 is actually true -- see below), so
