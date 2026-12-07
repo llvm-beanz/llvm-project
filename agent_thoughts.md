@@ -150632,3 +150632,30 @@ verified atf44302f47b45; do not relabel it as a new run for these notes.
 Resume residency testing only after an actual suitable isolated target
 is provided, and retain the independent foreign-sharing/refusal and
 remaining-operation closure requirements. W2 remains blocked.
+
+# W2 conservative residency admission design decision (2026-12-07)
+
+Documentation commit 230c3906d1a1 records the requested conservative W2
+admission contract in FeMeWARPDesign.md and aligns WARPRoadmap.md. The
+process-wide automatic cap is min(1 GiB, physical RAM / 16), with an explicit
+positive byte override, stable initialization and no hardware-thread scaling.
+Backing, retained storage and pending requests stay charged; eviction is not
+budget release. The contract retains stock-runtime/KMD residency semantics
+and requires verified clean public budget denial, not substituted errors.
+
+The selected W2 acceptance path is bounded admission plus correct residency
+protocol, not global pressure/priority-ordering evidence. Configuration,
+accounting and public validation remain implementation work; this change
+does not close W2 or alter foreign-sharing and other operation requirements.
+Next implement the process-wide policy and its tiny-budget, concurrent,
+alias/import, rollback, retirement and native failure/recovery controls.
+No pressure tests on this shared host, runtime edits or new suite claims.
+
+Documentation validation checked whitespace, the roadmap design anchor,
+64-bit budget examples for 8/16/32 GiB systems, and the unchanged simplified
+Roadmap.md blob 2d9ba0c1122a11ba2eb6449c342cfbd854592485. No build or runtime
+tests were needed for this documentation-only change. The referenced external
+C:\dev\Direct3D\.github\copilot-instructions.md was unavailable at that path;
+no external checkout was modified. This append preserves the preceding
+9665551 bytes, SHA256
+0fadd09ca963c49220c3cfa0888c74e0a327611b6ce2fcafcc073f1a5cefc2ac.
