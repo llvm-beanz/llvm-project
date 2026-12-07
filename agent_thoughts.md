@@ -150398,3 +150398,60 @@ host and no new admission exception. Resume the failing native path
 only with a bounded reproducer and a verified contract; do not substitute
 error codes, erase diagnostic failures or declare a sampler slice to be
 the whole milestone.
+
+# W2 MIN/MAX diagnostic resolved to the existing public capability contract
+
+Evidence43e77183bec3 corrects the earlier attribution of native MIN/MAX
+descriptor removal to an unresolved UMD execution path. A bounded debug
+layer reproducer reports public tiledTier0 for FeMe and tiledTier3 for
+stock WARP, in both2D and2D-array cases. All initial copies, three
+barrier mappings/transitions and Done signaling complete S_OK.
+The first MINIMUM_ANISOTROPIC CreateSampler immediately sets the public
+device reason toDXGI_ERROR_INVALID_CALL0x887a0001. The debug message
+explicitly requires TiledResourcesTier2+ for MINIMUM/MAXIMUM filters.
+Neither MIN/MAX descriptor reaches FeMe's sampler DDI; only the initial
+two point descriptors do. ReadyUINT64_MAX and queue removal0x887a0005
+follow the invalid API calls. Initial transitions and shader binding/
+execution are not the first failure.
+
+The queried Tier0 was already advertised in BootstrapStub.cpp and is
+unchanged. This is a workload outside the existing capability contract,
+not a new valid-operation clean-refusal exception. Do not advertise
+tiledTier2 to unlock filtering without implementing that tier's resource
+obligations. Earlier static-root creation/execution cannot override the
+queried capability. Shared-runtime MIN/MAX regressions remain valid
+internal tests but are not supported public sampling acceptance.
+
+Both stockTier3 diagnostics create all descriptors without removal, but
+still disagree with the proposed scalar footprint oracle. Preserve that
+separate limitation; do not promote stock measurements into expected
+values. Expected-invalid/failed diagnostic audit success is not a
+passing acceptance gate. Retained evidence:
+build-rel\w2-minmax-debug.log,
+build-rel\w2-minmax-capability-{2d,2d-array}-{owned,reference}.log,
+build-rel\w2-minmax-capability-diagnostic.patch and
+build-rel\w2-minmax-contract-audit.log.
+The Microsoft D3D functional spec's TiledResourcesCaps section documents
+the tier-linked filtering capability; the installed D3D12 debug layer
+provides direct evidence for the current D3D12 runtime.
+
+All temporary tracing, capability/debug logging, debug-layer setup and
+MIN/MAX descriptor changes were restored byte-for-byte before the
+evidence commit. Persistent changes are documentation/manifest wording
+only; no new profile, capability, runtime code, registration or gate.
+No new full suite is claimed: existing main4573/public2952 evidence
+stays pinned to validated339347db7603/profile207. After this separate
+notes commit rebuild native/package metadata and verify clean final-HEAD
+source/device/resource provenance, matching DLLs, native compute smoke
+and the32 restored ordinary weighted anisotropy controls.
+
+This append preserves all9651621 prior bytes, SHA256
+a3a3a404c571ce70dba098dff3f21e910ba1bdb95a118af57cc770b2c4839520.
+Verify the simplified general roadmap and all production/acceptance code
+remain unchanged from9de8f53f860c before reporting the result.
+W2 still needs verified foreign texture/planar sharing or clean public
+refusal, authorized isolated-host residency/priority evidence or an
+explicitly approved/tested constraint, and the remaining admitted
+binding/view/counter/state/query/indirect/removal matrices. No pressure
+tests on this shared machine and no extra exception. Further ordinary
+sampler passes cannot replace those closure prerequisites.
