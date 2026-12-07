@@ -150332,3 +150332,69 @@ pressure tests run on this shared host, no layout/error guesses and no
 additional exception. Continue other admitted binding, sampler,
 descriptor/counter/atomic and synchronization matrices without treating
 their bounded successes as closure of those external prerequisites.
+
+# W2 profile207 native weighted anisotropy and unresolved MIN/MAX diagnostics
+
+Implementation209c17b59800 plus null-lane correction339347db7603 adds32
+original-DXIL owned/reference typed/typeless RGBA32_FLOAT 2D/array
+weighted anisotropic controls. Static root samplers and copied dynamic
+sampler arrays use clamp/MaxAnisotropy4 and explicit SampleGrad.
+Two visible mips distinguish fine-mip anisotropic execution from a
+coarser isotropic footprint. Independent affine scalar values, selected
+layers, non-uniform indexing, late descriptor replacement, strict nulls,
+dimensions, byte guards, fresh replay and held lifetimes are checked.
+
+All32 MaxAnisotropy1 counterfactual controls fail numerically:
+build-rel\w2-v207-isotropic-oracle.log. Non-null anisotropic values allow
+2*(1+10)/256 absolute error from two affine samples with unit/ten texel
+slopes and the Direct3D eight-bit subtexel precision requirement. Stock
+differs from ideal by1/256; do not claim exact kernel parity. An initial
+nonlinear pattern showed the kernels differ and was not adopted as
+acceptance or converted into a stock-output oracle. Other tolerances,
+source texels and null guards remain unchanged.
+
+The initial MIN/MAX diagnostic remains unresolved. Four stock routes
+disagree with the proposed two-tap minimum oracle; two owned static
+routes pass, and two owned descriptor-table routes remove the device
+0x887a0005. Temporary command tracing narrows removal to after initial
+copies and before dispatch binding preparation, not a verified cause.
+Ordinary weighted anisotropic descriptors pass both routes. Retain
+build-rel\w2-native-aniso-minmax-diagnostic.patch and per-route logs.
+All production tracing was removed byte-for-byte; no MIN/MAX acceptance
+gates, public refusal claim, layout guess or new exception was added.
+Do not treat runtime-unit MIN/MAX success as closing native acceptance.
+
+A final null-oracle tightening initially referenced Index outside its
+loop scope; the clean build captured the failure in
+build-rel\w2-v207-clean-build.log. Correction339347db7603 uses the
+validating thread lane; the strict null controls and subsequent builds
+pass. Keep this failure evidence rather than claiming the initial
+implementation alone was fully validated.
+
+At clean339347db7603 actual check-feme passes4573 expanded cases/
+1500 physical PASS records/15 skipped/10 unsupported in691.86s;
+two workers/900s timeout and verified FeMe CPU Vulkan identity.
+All2952 public sampler/comparison/cube controls pass1067.54s.
+Exact audits include all32 new required gates and all2920 prior selected
+controls. Profile207 has8102 unique required gates/8157 registrations/
+8123 compiler-prefix names; internal W2-in-progress/null product FL.
+Logs: build-rel\w2-v207-check-feme.log, -public-samplers.log,
+-registration-audit.log and -validation-audit.log. This is not a new
+full8123 public sweep. Evidence/manifest scope commit3d1a62b983c4
+preserves the simplified general roadmap.
+
+This append preserves all9647756 prior bytes, SHA256
+dd6b2137de22da4d10808a5682c676e4305803147de0b4b7d5472c64f32ffcfb.
+After this separate notes commit, rebuild native metadata/package and
+verify exact clean final-HEAD owned source/device/resource provenance,
+matching DLL hashes, native compute smoke and the32 new public controls.
+Runtime/probe/shader code must remain identical to validated339347db7603.
+
+W2 cannot yet be closed. Foreign texture/planar interoperability or
+verified public clean refusal, authorized isolated-host residency/
+priority evidence, unresolved MIN/MAX native behavior and other
+admitted-operation matrices remain. No pressure runs on this shared
+host and no new admission exception. Resume the failing native path
+only with a bounded reproducer and a verified contract; do not substitute
+error codes, erase diagnostic failures or declare a sampler slice to be
+the whole milestone.
