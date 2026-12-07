@@ -771,6 +771,89 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v211 retained root-signature admission
+
+Implementation ac76bc11de96 extends process-wide accounting to the root's
+private object, retained range/static-sampler arrays and serialized copy.
+Serialization input arrays have separate short-lived reservations. The
+device's shared static-sampler registry is charged before allocation and
+keeps its charge until its final retaining root retires. Failed creation
+rolls back before root publication, including serialization-copy or registry
+admission failure.
+
+The compiler/DDI fixture measures an empty root's full retained charge, tests
+creation at that exact cap, and denies a second root without changing its
+private bytes. Separate private-object and serialized-copy denial controls
+leave guarded private storage, the error callback and the initial ledger
+unchanged. These exercise actual reservations, not large physical allocations.
+
+The existing required 4 MiB native admission control adds two clean denials
+for eight total: root/static-registry storage and a buffer while another root
+still retains the registry. Two differently bound roots share one registry
+under a cap that cannot accommodate two registry charges. Releasing the first
+root does not return the registry allowance; releasing the last restores
+successful buffer creation. Each denial requires exact E_OUTOFMEMORY, null
+output and no removal.
+
+Validation at production ac76bc11de96:
+
+- Actual `check-feme`: 4,573 expanded passes, 1,500 unique physical PASS records,
+  15 skipped and 10 unsupported in 605.61 seconds, with a verified FeMe Vulkan
+  preflight.
+- All 16 selected required public root/static-sampler controls pass in
+  22.92 seconds: budget 1.0/1.1, compute-root validation, ordinary/large static
+  views with ordered variants, and both memory-admission gates. PASS names
+  exactly match the saved registration selection. This is not a full public
+  sweep.
+- Compiler/DDI smoke passes in 3.09 seconds; production native admission
+  revalidation after the diagnostic experiments passes both gates in
+  0.68 seconds.
+- The standalone noncompiler `feme-warp-table-tests` contract passes with
+  assertions and sccache, no PCH, embedded debug information and an isolated
+  `/wd4100` allowance for four pre-existing unused parameters in the
+  noncompiler `readSharedTextureLayout` fallback. Production compiler and
+  native package builds retain their normal warning settings.
+- Profile211 retains 8,104 unique required gates, 8,159 registrations and
+  8,125 compiler-prefix names. The in-progress profile and null product
+  feature level are unchanged.
+- Restored production provenance reports source ac76bc11de96,
+  source/device/resource gate zero and removal zero, with main/package compiler
+  DLL SHA256
+  `86477b454fdcaaedecda2c8035d7c82baa39f1785a6b884b49b74026320ffa1d`.
+
+Two separate bounded, temporary diagnostics clarify the remaining constraints;
+neither is an acceptance pass or a production behavior change:
+
+- A stock-to-owned mip import retained nonzero private-size answers and
+  reached the real open callback returning `DXGI_ERROR_UNSUPPORTED`.
+  Public import still returned `DXGI_ERROR_DEVICE_REMOVED` (`0x887a0005`).
+  This does not provide the required unsupported-layout refusal contract.
+- Injecting E_OUTOFMEMORY for a valid timestamp recording through its existing
+  device error callback left `Close` successful but reported
+  `DXGI_ERROR_DRIVER_INTERNAL_ERROR` (`0x887a0020`) as the removal reason.
+  The next public creation returned `DXGI_ERROR_DEVICE_REMOVED`. Recording
+  budget exhaustion cannot be converted to clean `Close` failure by simply
+  reporting that error.
+
+Both experiments were removed, production sources checked against the
+implementation commit and native binaries rebuilt. Diagnostic strings are
+absent from the production shim and harness. The experiments did not induce
+system pressure, infer a foreign layout, substitute unsupported-operation
+out-of-memory or add a device-removal acceptance exception.
+
+Logs: `build-rel\w2-v211-{ddi,native-admission,restored-native-admission,baseline-tables,check-feme,main-audit,public-root-regressions,registration-audit,clean-provenance,vulkan-preflight}.log`.
+Diagnostic-only logs are
+`build-rel\w2-v211-unsupported-import-experiment.log` and
+`build-rel\w2-v211-recording-oom-experiment.log`.
+
+Complete decoded-image/compiler/execution/cache and retained command/pipeline/
+submission admission still needs a pre-admitted strategy. A verified legacy
+foreign-layout contract or independently demonstrated clean public refusal
+also remains necessary; Microsoft's current
+[open-callback reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_openheapandresource_0043)
+documents successful return, not a clean unsupported-layout failure protocol. Other
+admitted-operation acceptance matrices remain open. No W2 closure is claimed.
+
 #### Profile v210 bounded backing and metadata admission
 
 Implementation 2c3c0fff4210 begins the conservative admission contract selected

@@ -1360,6 +1360,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 retained root-signature admission (profile211)
+
+Implementation ac76bc11de96 extends the selected memory cap to root-signature
+private storage, range/static-sampler arrays and serialized copies. Temporary
+serialization input arrays have short-lived reservations; the shared
+static-sampler registry is charged once until its last retaining root retires.
+Creation failures do not publish partial roots or leak pending charges.
+
+The strengthened 4 MiB native control adds clean root/static-registry denial,
+recovery, shared-registry reuse and last-root retirement. Callback controls
+verify exact-cap creation and private/serialized-copy failure rollback.
+All 16 required selected public root/static-sampler gates pass in 22.92 seconds.
+Actual `check-feme` at ac76bc11de96 passes 4,573 expanded cases in 605.61 seconds.
+The standalone noncompiler table contract also passes, with its pre-existing
+fallback unused-parameter warning allowance isolated to that diagnostic build.
+
+Two bounded diagnostic experiments did not establish new clean failure paths:
+returning `DXGI_ERROR_UNSUPPORTED` from foreign import still produced public
+device removal, and injecting recording out-of-memory removed the device
+despite successful `Close`. Those edits were removed and production rebuilt.
+Do not treat HRESULT substitution or late recording/submission budget checks
+as admission fixes. See [the implementation log](WARPImplementationLog.md#profile-v211-retained-root-signature-admission)
+for exact evidence. The remaining W2 gates and sole existing static-sampler
+mismatch exception are unchanged.
+
 ### W2 bounded backing and metadata admission (profile210)
 
 Implementation 2c3c0fff4210 begins the selected conservative residency
@@ -1596,7 +1621,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile210 implements configuration and KMD/resource/descriptor/query accounting with tiny-budget public denial and recovery, including retained queries. Finish bounded decoded-image, compiler/execution/cache and remaining retained command/pipeline allowances before closing the complete contract. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile211 implements configuration and KMD/resource/descriptor/query/root-signature accounting with tiny-budget public denial and recovery, including retained queries and shared static-sampler storage. Finish bounded decoded-image, compiler/execution/cache and remaining retained command/pipeline allowances before closing the complete contract. Native recording-OOM injection removes the device, so late void-callback checks are not a clean-admission strategy. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

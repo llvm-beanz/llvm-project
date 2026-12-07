@@ -1561,6 +1561,13 @@ does not coordinate them or guarantee a pressure-free shared host.
   `GetDeviceRemovedReason() == S_OK` through stock D3D12, including imports;
   a DDI-only error return does not establish that behavior. Unsupported
   layouts or operations must not be disguised as budget exhaustion.
+- Do not add local-budget rejection to void command-recording callbacks and
+  expect `Close` to convert it to clean out-of-memory. A bounded native
+  stock-runtime injection into timestamp recording reported
+  `DXGI_ERROR_DRIVER_INTERNAL_ERROR` from `GetDeviceRemovedReason`, even
+  though `Close` did not report the injected error. Recording and submission
+  storage therefore require a pre-admitted strategy; reporting a late
+  budget failure through the device error callback is not that strategy.
 - Preserve `MakeResident`, `EnqueueMakeResident`, `Evict`, residency flags,
   paging-fence ordering and the native priority path. Local admission does not
   guarantee successful KMD residency. Propagate real KMD failures; do not
