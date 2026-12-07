@@ -150241,3 +150241,44 @@ cube seams and binding promises. W2 still additionally needs the remaining
 descriptor/counter/atomic and synchronization matrices, verified foreign
 layout/refusal and authorized isolated-host pressure/priority evidence or
 an explicitly approved and tested public admission constraint.
+
+# W2 closure contract review rather than another sampler-only slice
+
+The renewed request is W2 closure, not another passing bounded sampler
+profile. Reviewed the closure prerequisites, current source and the exact
+prior foreign-sharing audit. Four outbound corruptions and four inbound
+resource-import removals remain acceptance failures; the ten positives
+and passing registered subset do not close interoperability.
+
+WarpHeap.cpp already validates imported metadata in describeOpenedResource.
+calcPrivateOpenedSizes returns empty sizes on validation failure.
+openHeapAndResource forwards validation/layout failures and does not
+publish ownership on failure. Microsoft documentation for
+PFND3D12DDI_CALCPRIVATEOPENEDHEAPANDRESOURCESIZES_0043 returns sizes, not
+an HRESULT or a documented clean-refusal signal. Documentation for
+PFND3D12DDI_OPENHEAPANDRESOURCE_0043 exposes an HRESULT signature but
+does not specify unsupported-import mapping to the public runtime.
+Neither reviewed document verifies that moving checks earlier, returning
+zero sizes or changing errors will avoid the observed device removal.
+No native layout guess, repeated error-substitution experiment, fake OOM,
+production change or new acceptance exception is made.
+
+Documentation commitdc9dd56cdc3f records these source/documentation findings.
+Residency/priority pressure remains forbidden on this shared host. Asked
+for an authorized isolated Windows environment; the user is unavailable.
+Do not assume such an environment exists or waive the current contract.
+Foreign interoperability/refusal and remaining admitted-operation matrices
+also stay open. This request cannot currently be completed through W2.
+
+This append preserves all9642243 prior bytes, SHA256
+063f43cfa2443f4ebab1ae80dfe67dc09076ce2a4bd05abcb842a72e894981d7.
+Only roadmap documentation and this separate notes append change.
+Documentation-only work needs no new build/test sweep; previous native
+source/DLL validation remains pinned to2294ea58930e, not claimed for the
+new documentation-only HEAD. Verify exact unchanged code, prior notes,
+simplified general roadmap and clean worktree before reporting blocked.
+
+Resume closure-critical work when an authorized isolated environment and
+a verified foreign layout/refusal contract are available. Continue to
+track other sampler/binding, descriptor/counter/atomic and synchronization
+acceptance separately; their completion alone cannot waive those blockers.
