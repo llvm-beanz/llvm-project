@@ -150183,3 +150183,61 @@ state/query/predication/indirect/removal histories. W2 closure still also
 requires a verified foreign-layout/refusal contract and authorized
 isolated-host pressure/priority evidence or an explicitly approved and
 tested public admission constraint. No additional exception is assumed.
+
+# W2 BC6/BC7 mirrored rows with independent literal oracles
+
+The renewed W2 review still finds foreign multi-subresource layout/
+clean-refusal and authorized isolated-host residency/priority evidence
+missing. Do not pressure this shared host, guess native pitches, fabricate
+OOM or silently narrow the product contract. Static-sampler option2 remains
+the only authorized clean-refusal exception. Other admitted binding,
+descriptor/counter/atomic and state/query/predication/indirect/removal
+matrices also remain open; sampler progress cannot close those gates.
+
+Implementation2c31a3e618cb strengthens32 existing unsigned/signed BC6 and
+UNORM/sRGB BC7 mirror controls using the existing native array signed-V
+shaders. Point MIRROR selects rows1/0 and linear MIRROR_ONCE selects row1.
+Extend the existing block/first-row table with independent row1 half bits
+and RGBA bytes from FeMeImage BC6H/BC7 unit tests. The exact audit matches
+all10 blocks and both rows; no runtime decoder supplies expected values.
+The encoded blocks, row0 values, BC6 HDR tolerance, sRGB conversion,
+absent/null channels, selected mip/layers, guards and replay/held
+static/dynamic owned/reference lifetimes are unchanged. Non-mirror and
+cube routes retain row0. No decoder, resource layout, KMD, shader source
+or production admission change is made.
+
+All16 preserved U-only static/dynamic owned/reference shader routes fail
+the new scalar oracle with E_FAIL. Strict compiler probe compilation/
+linking passes. All1728 combined mirrored/compressed sampler controls
+pass605.95s, including32 strengthened cases, all112 BC mirrors, all832
+mirrors and preserved non-mirrored/cube controls. All8070 unique required
+gates,8125 registrations and8091 compiler-prefix names remain unchanged.
+The full8091 public sweep is explicitly prior profile205 evidence, not
+claimed as a new full206 sweep: the current oracle/fixture-only change
+reruns all affected sampler paths and verifies unchanged block/row0 data.
+
+At that implementation, actual check-feme passes4570 expanded cases/
+1500 physical PASS records/15 skipped/10 unsupported in586.36s, with two
+workers/900s and verified FeMe CPU Vulkan identity. Evidence:
+build-rel\w2-v206-row-oracle-audit.log,
+w2-v206-before-oracle.log, w2-v206-samplers.log,
+w2-v206-registration-audit.log, w2-v206-check-feme.log and
+w2-v206-validation-audit.log. Separate evidence commite9d215eb8f89 keeps
+schema206 W2-in-progress/null product FL. The simplified general roadmap
+is untouched.
+
+This append preserves all9638801 prior bytes, SHA256
+43960fcd7d581b12be1395055ac154d0c362aace05c16e80fd53a900c0fc2508.
+After this separate last notes commit, rebuild main/native before package
+and verify native1, all32 BC6/BC7 controls, exact clean source smoke,
+matching DLL hashes and schema206/8070 required/8125 registered/null product
+FL/W2-in-progress. Keep final logs under build-rel\w2-v206-final-* and
+retain prior negative and diagnostic evidence.
+
+All fourteen BC mirror formats now have bounded V-edge evidence for
+point MIRROR/linear MIRROR_ONCE. Remaining sampler work includes other
+admitted address/filter combinations, comparison/anisotropy boundaries,
+cube seams and binding promises. W2 still additionally needs the remaining
+descriptor/counter/atomic and synchronization matrices, verified foreign
+layout/refusal and authorized isolated-host pressure/priority evidence or
+an explicitly approved and tested public admission constraint.
