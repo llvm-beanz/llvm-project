@@ -150607,3 +150607,28 @@ and completion of the remaining admitted binding/view/counter/state/query/
 indirect/removal matrices. More passing bounded controls cannot replace
 those mandatory prerequisites. No pressure testing on this shared host,
 guessed layouts, error substitution, inferred policy change or push.
+
+# W2 isolated-host prerequisite remains unavailable after profile209
+
+The renewed closure review starts at cleanf44302f47b45. The roadmap still
+requires verified foreign texture interoperability or public clean refusal,
+authorized isolated-host residency/priority evidence or an explicitly
+approved tested admission constraint, and the remaining operation matrices.
+The existing passing profile209 slice is not milestone completion.
+
+Requested an isolated Windows test environment with a non-secret identifier
+and access method, explicitly excluding this shared host. The user was
+unavailable; no environment or new authorization could be confirmed.
+Do not treat the repeated W2 request as permission to pressure this host
+or silently narrow admission. No speculative layout/error substitution,
+implementation/capability changes, new test sweep or push is made.
+
+This notes-only append preserves9664079 prior bytes, SHA256
+9589a2b29a7f0559d52e590c59e58b4f45d2fd4602ae3c4fa95012a40bac83de.
+Verify all implementation/test/roadmap blobs remain identical to
+f44302f47b45. Existing main4573/public-indirect48 evidence remains pinned
+to implementationb1b1764acb00, with final native1/exact40/provenance
+verified atf44302f47b45; do not relabel it as a new run for these notes.
+Resume residency testing only after an actual suitable isolated target
+is provided, and retain the independent foreign-sharing/refusal and
+remaining-operation closure requirements. W2 remains blocked.
