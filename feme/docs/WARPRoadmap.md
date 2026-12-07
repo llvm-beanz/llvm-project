@@ -1360,6 +1360,57 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 native weighted anisotropic sampling (profile207)
+
+Implementation 209c17b59800, with null-validation scope correction
+339347db7603, adds 32 original-DXIL owned/reference RGBA32_FLOAT
+typed/typeless 2D and 2D-array controls. Static root samplers and copied
+dynamic sampler arrays use clamp addressing and MaxAnisotropy4.
+SampleGrad spans four horizontal texels; two visible mips distinguish
+the selected fine mip from the coarser isotropic footprint. Independent
+affine scalar values, selected array layers, non-uniform indexing, live
+descriptor replacement, strict null results, dimensions, byte guards,
+fresh replay and held recording lifetimes remain checked.
+
+Non-null results allow an absolute error of `2*(1+10)/256`, derived
+from two affine samples with horizontal/vertical texel slopes1/10 and
+the [eight-bit subtexel precision requirement](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#TextureAddressingAndLODPrecision).
+The measured stock result differs from the ideal affine value by
+1/256; exact kernel parity is not claimed. Other sampler tolerances
+are unchanged. All 32 counterfactual MaxAnisotropy1 controls fail
+numerically (`build-rel\w2-v207-isotropic-oracle.log`), demonstrating
+that these are not merely sampler-creation or center-sample checks.
+
+At clean implementation 339347db7603, the actual `check-feme` target
+passes 4,573 expanded cases (1,500 physical PASS records, 15 skipped,
+10 unsupported) in 691.86 seconds with verified FeMe CPU Vulkan
+identity (`build-rel\w2-v207-check-feme.log`). All 2,952 existing/new
+public sampler/comparison/cube controls pass in 1,067.54 seconds with
+two workers (`build-rel\w2-v207-public-samplers.log`), including all
+32 new controls and all 2,920 previously selected sampling controls.
+This is not a new complete 8,123-case public compiler sweep.
+
+The configured profile has 8,102 unique required gates, 8,157 total
+registrations and 8,123 public compiler-prefix names: exactly 32 new
+required gates. Admission, sharing/refusal and residency policy are
+unchanged; the profile remains internal-headless-w2-in-progress with
+no product feature level (`build-rel\w2-v207-registration-audit.log`).
+
+Separate MIN/MAX anisotropic diagnostics do not pass acceptance. All
+four stock 2D/array static/dynamic routes disagree with the proposed
+two-tap minimum oracle; both owned static routes pass that oracle,
+while both owned descriptor-table routes remove the device with
+0x887a0005 before dispatch binding preparation. Ordinary weighted
+anisotropic descriptor controls pass both routes. Temporary command
+tracing narrows the failure to after initial copies and before shader
+dispatch; it does not establish a root cause or clean public refusal.
+The diagnostic patch and per-route logs are retained under
+`build-rel\w2-native-aniso-minmax-diagnostic.patch` and
+`build-rel\w2-native-aniso-*-*.log`. No temporary production tracing,
+MIN/MAX acceptance registration, guessed runtime fix or new exception
+is included. Broader anisotropy and the closure prerequisites below
+remain open; W2 is incomplete.
+
 ### W2 closure-critical prerequisites (2026-12-05)
 
 The clean profile201 build at 3ad68575ad21 still reproduces all eight

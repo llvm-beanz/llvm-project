@@ -730,6 +730,57 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v207 native weighted anisotropic sampler controls
+
+Implementation 209c17b59800 and null-lane scope correction 339347db7603
+add 32 original-DXIL owned/reference RGBA32_FLOAT typed/typeless 2D/
+array controls, with static root samplers or copied dynamic samplers.
+SampleGrad and MaxAnisotropy4 select mip0 from two visible mips, using
+an independent affine scalar oracle. Selected layers, non-uniform
+bindings, live view/sampler replacement, strict null results, dimensions,
+byte guards, fresh replay and held recording lifetimes are checked.
+All 32 controls fail numerically with MaxAnisotropy1, which selects a
+coarser isotropic footprint (`build-rel\w2-v207-isotropic-oracle.log`).
+
+Only non-null anisotropic results use the absolute precision bound
+`2*(1+10)/256`: two affine samples, unit/ten texel slopes and the
+Direct3D eight-bit subtexel requirement. Stock differs from the ideal
+affine value by 1/256. An earlier nonlinear fixture assumed an exact
+kernel and disagreed with stock; it was not registered as acceptance,
+nor was its measured output substituted into the scalar oracle.
+All other sampler tolerances and source texel patterns are unchanged.
+
+Initial MIN/MAX diagnostics also disagree with stock on the proposed
+two-tap minimum footprint. Owned static routes pass that scalar oracle;
+owned descriptor-table routes remove the device before dispatch binding
+preparation, despite ordinary weighted anisotropy passing. Retained
+patch/logs: `build-rel\w2-native-aniso-minmax-diagnostic.patch`,
+`build-rel\w2-native-aniso-*-*.log`. Temporary command tracing was removed;
+the cause remains unresolved and no MIN/MAX acceptance gates or new
+clean-refusal exceptions were added. A subsequent null-oracle tightening
+initially referenced a loop-local index outside its scope; the captured
+clean build failure is corrected by 339347db7603 and the strict null
+controls pass (`build-rel\w2-v207-null-guard-tests.log`).
+
+At clean 339347db7603, the actual required `check-feme` target passes
+4,573 expanded cases (1,500 physical PASS records, 15 skipped and
+10 unsupported) in 691.86 seconds, using two workers, a 900-second
+per-test timeout and verified FeMe CPU Vulkan identity
+(`build-rel\w2-v207-check-feme.log`). The public sampler/comparison/
+cube sweep passes all 2,952 controls in 1,067.54 seconds
+(`build-rel\w2-v207-public-samplers.log`), including all 32 new gates
+and all 2,920 prior selected controls. Native owned source/device/
+resource provenance passes at the same clean implementation
+(`build-rel\w2-v207-clean-provenance.log`). This targeted sweep is
+not a new full 8,123-case public compiler run.
+
+Profile207 has 8,102 unique required gates, 8,157 registrations and
+8,123 compiler-prefix names, exactly 32 new required controls
+(`build-rel\w2-v207-registration-audit.log`). Production admission,
+foreign sharing/refusal and residency policy are unchanged. W2 remains
+in progress, with no product feature level and no isolated-host pressure
+tests on this shared machine.
+
 #### Shared-runtime anisotropic MIN/MAX correction (2026-12-07)
 
 Implementation 2ee11e57cca9 corrects the shared CPU runtime's 2D and
