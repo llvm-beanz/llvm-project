@@ -150517,3 +150517,42 @@ remaining binding/view/counter/state/query/indirect/removal matrices
 remain prerequisites. Obtain those missing contracts/environment rather
 than treating further passing bounded slices as milestone closure.
 No pressure tests on this shared host, invented exception or push.
+
+# W2 closure review after profile208
+
+The renewed roadmap review starts at clean2e052eaba4c4. W2 remains
+explicitly incomplete; another passing sampler slice cannot replace the
+foreign-layout/refusal and authorized isolated-host residency prerequisites.
+No new environment authorization or admission-policy decision was supplied.
+
+Reviewed the existing query storage/recording/execution and queue failure
+paths in WarpTables.cpp, their WarpCompilerDDITests.cpp coverage, and the
+promotion/decay/split rules in WarpHeap.cpp. Query callbacks already use
+live device-owned registration and retained result storage. Interval
+matching, initialized typed resolves and queue compatibility checks exist.
+Workers already retain the first device-wide failure, wake sibling queue
+readiness waits and preserve completion signaling; existing tests exercise
+readiness/completion/callback failures and held-queue teardown. This source
+review did not establish a new bug or justify speculative production edits.
+It is not new native acceptance or completion of the remaining matrices.
+
+Also checked the existing shared-texture CLI and registration routes:
+stock planar source-copy gates deliberately read the original resource,
+not the imported one. The roadmap already records stock imported-planar
+readback removal even with a live exporter. Do not silently relabel those
+source-copy passes as stock import parity or rerun unchanged failures as
+if that supplied a layout/refusal contract.
+
+No runtime, probe, capability, admission, registration or roadmap changes.
+Full main4573/public2952 evidence remains pinned to0a0bdfcd2b97/profile208.
+This notes-only append preserves9658631 prior bytes with SHA256
+cc6460715cf3eb99e83ad9f1b3b6e6a8eb29d446653219f6840640032d73487f.
+Verify that all production/test/roadmap blobs still match2e052eaba4c4;
+do not claim a new full test sweep for this documentation-only revision.
+
+Closure still requires a verified foreign texture import/export layout or
+public refusal without removal, authorized isolated-host residency/priority
+evidence or an explicitly approved tested admission constraint, and the
+remaining admitted-operation matrices. No safe local substitute establishes
+those prerequisites; do not mark W2 complete or infer authorization from a
+repeated request. No pressure testing, error substitution or push.
