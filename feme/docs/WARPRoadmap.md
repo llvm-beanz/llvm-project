@@ -1360,6 +1360,37 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 native cube edges and corners (profile212)
+
+Implementation c869a3787bf0 adds 32 required owned/reference original-DXIL
+RGBA32 FLOAT cube/cube-array controls: typed/typeless resources, static/dynamic
+samplers and ordinary/held execution. All twelve edges use a nonzero third
+coordinate to expose adjacent-face orientation; all eight corners require
+three-face averaging. Point controls select an unambiguous major face instead
+of relying on face-tie selection. Each thread samples one direction once.
+
+The independent scalar oracle uses literal mip1 face/texel coordinates, not
+the production cube projection/remapping helpers. Offset cube-array views
+cover both visible cubes. Ordinary controls replay and replace resource0 with
+a typed null; ordered controls retain held-list/allocator/CPU-heap teardown.
+Output guards and dimensions remain exact. Linear corner averaging permits
+two FP32 result ULPs above the existing 1e-6 numeric floor.
+
+All 776 selected required new/existing cube controls pass in 152.38 seconds;
+all 32 new gates exactly match their required registrations. The expanded
+sampler translation fixture also passes. Profile212 has 8,136 unique required
+gates, 8,191 registrations and 8,157 compiler-prefix names. See
+[the implementation log](WARPImplementationLog.md#profile-v212-native-cube-edges-and-corners)
+for full-suite and provenance evidence: actual `check-feme` at c869a3787bf0
+passes 4,573 expanded cases in 615.26 seconds, and all 32 new native gates
+pass again with the rebuilt compiler.
+
+This closes the bounded native RGBA32 FLOAT point/linear edge/corner slice,
+not seam/filter/address acceptance for every admitted format. No production
+sampler algorithm or resource admission changes. Foreign sharing, complete
+conservative residency accounting and the remaining W2 matrices still block
+W2 closure; no shared-host pressure testing is performed.
+
 ### W2 retained root-signature admission (profile211)
 
 Implementation ac76bc11de96 extends the selected memory cap to root-signature
@@ -1634,7 +1665,7 @@ feature-level obligations.
 |---|---|
 | W2(a) | Raw SRV/UAV roots, multiple CBVs, inline constants and finite CBV/raw/structured/sampler tables execute. Public tier3 unbounded CBV/raw SRV/UAV/image SRV/sampler tables independently rebind large resource/sampler heaps. Root Signature 1.0/1.1 CBV/raw-SRV descriptor/data promises and 2033 count-sized static-sampler declarations execute. Disjoint conventional graphics-stage roots/static samplers coexist while compute prepares only ALL-visible bindings. Retained compute requirements validate ranges, spaces/classes, root resource eligibility and static sampler modes before pipeline acquisition; complete root validation, other resource/sampler promises and operation/format coverage remain. |
 | W2(b) | Live-owner GPUVA/handle lookup, alias bounds, buffer view creation/copies, execution-time finite/non-uniform and public tier3 unbounded array preparation, all 26 mapped typed SRV/UAV formats including the complete additional-format buffer set, optional RG integers and RG16 FLOAT, typed SRV component mappings/live dimensions, Direct3D narrow-store saturation, structured UAV counters, bounded uint append/consume and null CBV/SRV/UAV views execute. Public raw/12-byte structured and R32_SINT/R32_UINT atomics now cover signed/unsigned old values, compare-exchange/store, OOB/null, late descriptors, heap rebinding, guards, replay and held lifetime on direct/compute queues in DXBC/DXIL. Ten-lane cross-group contention and uniform group buffer/groupshared publication also pass; broader ordering/barriers, other optional typed/image views, general append/consume payload coverage, remaining volatility/unbounded view kinds and full atomic acceptance remain. |
-| W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 1D/2D scalar/array and 3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Singleton array shaders retain layer bounds. Volume UAV dimensions retain full mip depth while checked FirstW addressing stays inside physical storage; 3D SRVs retain zero origin. All 26 mapped typed formats execute typed/typeless native 1D/1D-array/2D/2D-array/3D UAV loads/stores with exact stored bytes and numeric/default/null oracles, including integer saturation, FP32/FP16 and UNORM clamping/rounding. SRV mappings and sampler/static point/linear/clamp/border controls also execute. Cube/cube-array FP32 and all fourteen BC1-BC7 formats cover all six face orientations with point/linear texel-center samples and logical cube dimensions. All fourteen BC formats additionally execute typed/typeless scalar/array2D loads, mappings and original-format OOB defaults. Seam/edge/filter, other optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
+| W2(c) | Committed and placed buffers share real WARP allocations and pass alias/copy readback. Uncompressed placed footprints and linear texture storage reuse shared layouts; mipmapped 3D/2D-array copies pass selected-subresource indexing, pitched regions, guards and held lifetime. Finite SRV/UAV descriptions resolve live selected mip/layer/W-slice metadata; owned/reference 1D/2D scalar/array and 3D UAV stores/loads preserve every subresource, padding and upload storage with nulls/replay/held teardown. Singleton array shaders retain layer bounds. Volume UAV dimensions retain full mip depth while checked FirstW addressing stays inside physical storage; 3D SRVs retain zero origin. All 26 mapped typed formats execute typed/typeless native 1D/1D-array/2D/2D-array/3D UAV loads/stores with exact stored bytes and numeric/default/null oracles, including integer saturation, FP32/FP16 and UNORM clamping/rounding. SRV mappings and sampler/static point/linear/clamp/border controls also execute. Cube/cube-array FP32 and all fourteen BC1-BC7 formats cover all six face orientations with point/linear texel-center samples and logical cube dimensions. Profile212 adds all twelve edges and eight corners for native RGBA32 FLOAT typed/typeless cube/cube-array point/linear sampling with dynamic/static samplers and independent scalar/stock controls. All fourteen BC formats additionally execute typed/typeless scalar/array2D loads, mappings and original-format OOB defaults. Other seam/edge/filter combinations, optional formats and remaining dimensional/sampling/format/plane/MSAA coverage, footprints, reserved/shared resources and broader residency remain. |
 | W2(d) | Kernel-ordered copies/direct and indirect dispatch, captured execution-time 64-bit predication, whole-buffer and checked finite buffer/row-major-texture ranged cache barriers and decreasing fences pass. Partial indirect inline-constant ranges validate signature/root identity, packed layouts and spans, prepare per-command execution-time values and reset only modified recording DWORDs; owned/reference count/zero-work, inherited values, direct reset, guards, replay and held lifetime pass. Mixed constant/root CBV/SRV/UAV signatures and structured-root strides also execute with checked live addresses and modified-root resets. Later writes preserve the predicate decision and every submitted list starts unpredicated. Naturally aligned atomic UINT/UINT64 buffer copies and dependent ranged cache barriers pass owned/reference direct/compute/copy controls with independent primary/payload snapshots, guards, replay and held lifetime. Native direct/compute/copy timestamp heaps, execution-time EndQuery/partial same-queue resolves, QPC frequency/calibration and retained query storage pass. Compatible timestamp handoffs, direct-list compute statistics and zero-raster occlusion queries also pass cross-queue controls. Query commands remain unpredicated; reference direct/compute resolves disable predication to avoid a stock WARP deviation. Copy timestamp support is admitted without unsupported public copy predication. Native direct/bundle/compute/copy WriteBufferImmediate modes, copied batches, inherited bundle predication, guards, replay and held lifetime pass. Complete transitions/promotion/decay/splits, general graphics bundles, remaining query/queue compatibility matrices, broader predication execution, other indirect signatures/draws and general removal wakeups remain. |
 
 Before striking through W2, close these remaining acceptance gates with

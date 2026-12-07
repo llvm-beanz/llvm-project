@@ -771,6 +771,68 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v212 native cube edges and corners
+
+Implementation c869a3787bf0 adds 32 required original-DXIL RGBA32 FLOAT
+cube/cube-array controls: owned/reference, static/dynamic samplers,
+typed/typeless resources and ordinary/ordered execution. Twelve edge directions
+use a nonzero third component to expose adjacent-face orientation; eight corner
+directions require three-face averages. Point controls bias one major axis to
+avoid face-selection ties. Each thread samples one direction once rather than
+adding opposite faces whose errors could cancel.
+
+The scalar oracle uses literal selected-mip face/texel coordinates, independent
+of production projection/remapping helpers. Eighty threads cover both visible
+cubes after First2DArrayFace6, selected mip1 and exact logical dimensions.
+Ordinary controls exercise replay and resource0 null replacement; ordered
+variants preserve held-list/allocator/CPU-heap teardown. Existing post-record
+view updates and dynamic sampler copies remain active. Output seeding reserves
+the actual 512-byte-aligned result size instead of assuming 512 bytes, preserving
+old fixture offsets while accommodating the larger guarded result.
+
+Linear corners allow two FP32 result ULPs above the existing 1e-6 numeric floor
+because three-face averages round at intermediate float steps. Point/null and
+edge numeric checks, dimensions and byte guards keep their existing tolerances.
+The initial run's corner failures were a misplaced harness allowance, not a
+production sampling defect; that failed log is preserved at
+`build-rel\w2-v212-cube-seams-initial.log`. Correcting the test placement required
+no runtime change.
+
+Validation:
+
+- All 776 selected required new/existing cube controls pass in 152.38 seconds
+  (`build-rel\w2-v212-cube-regression.log`), including all 32 added gates.
+  This initial sweep used the unchanged production compiler runtime from
+  d36d450db3c6 with the new probe/fixtures; it is not a full public sweep.
+- After rebuilding the compiler at c869a3787bf0, all 32 added required controls
+  pass again in 13.29 seconds (`build-rel\w2-v212-cube-seams-c869.log`).
+  Required and PASS-name sets match exactly.
+- Actual `check-feme` at c869a3787bf0 passes 4,573 expanded cases with 1,500
+  unique physical PASS records, 15 skipped and 10 unsupported in 615.26 seconds
+  (`build-rel\w2-v212-check-feme.log`). The same-shell Vulkan preflight verifies
+  FeMe CPU Vulkan Device (`build-rel\w2-v212-vulkan-preflight.log`).
+- The expanded sampler translation fixture independently passes in 37.86 seconds
+  (`build-rel\w2-v212-sampler-translation.log`).
+- Native source/device/resource/provenance and removal checks return zero at
+  c869a3787bf0 (`build-rel\w2-v212-native-provenance.log`). Main/package compiler
+  DLL SHA256 matches:
+  `f45bd1e18a2509c8b814ff1336ba4ff608a0b3ea3cbf1a64e0217b5b12a6ba46`.
+- The inventory audit verifies 8,136 unique required gates, 8,191 registrations
+  and 8,157 compiler-prefix names; all 32 seam registrations are required
+  (`build-rel\w2-v212-evidence-audit.log`). The in-progress profile and null
+  product feature level remain unchanged.
+
+This closes a bounded native RGBA32 FLOAT cube edge/corner acceptance slice,
+not the complete sampling matrix. No production sampler algorithm, decoder,
+feature advertisement or resource admission changes. Other admitted
+format/filter/address/comparison/anisotropy combinations remain open, as do
+foreign texture interoperability or verified clean refusal, complete
+compiler/execution/cache/retained-command residency admission and the other
+W2 binding/descriptor/synchronization gates. No pressure testing, guessed
+foreign layout or new removal exception is introduced. W2 remains incomplete.
+Subsequent documentation-only provenance rebuilds do not relabel the full-suite
+evidence pinned to c869a3787bf0.
+
 #### Profile v211 retained root-signature admission
 
 Implementation ac76bc11de96 extends process-wide accounting to the root's
