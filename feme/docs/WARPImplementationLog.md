@@ -730,6 +730,51 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Shared-runtime anisotropic MIN/MAX correction (2026-12-07)
+
+Implementation 2ee11e57cca9 corrects the shared CPU runtime's 2D and
+2D-array anisotropic tap combination. Minimum/maximum samplers now
+reduce taps component-wise rather than averaging already-reduced tap
+values. One private helper serves both entry points; weighted averaging
+retains its accumulation order, and footprint planning, offsets and
+layer selection remain unchanged. Coupled 2D filtering fixes exclude
+zero-weight bilinear neighbors and an upper mip with zero weight.
+
+Three new independent numerical JIT tests cover scalar/array footprints,
+exact-center and fractional texel support on both axes, and integer/
+fractional mip weights. Signed channels distinguish component-wise
+minimum from maximum, and weighted controls check preserved filtering.
+The corrected before-fix run has three numerical failures and one
+passing existing anisotropy control; the after-fix run passes all four
+tests (`build-rel\w2-aniso-corrected-before-tests.log`,
+`build-rel\w2-aniso-final-tests.log`). Initial captures retain a test
+setup assertion: resolving the first JIT wrapper discarded the second
+runtime entry point. Registering both wrappers before resolution fixes
+the test; those initial captures do not prove anisotropic misexecution.
+
+The required actual `check-feme` target passes 4,573 expanded cases
+(1,500 physical PASS records, 15 skipped and 10 unsupported) in
+762.21 seconds, with verified FeMe CPU Vulkan identity, two workers
+and a 900-second per-test timeout
+(`build-rel\w2-aniso-check-feme.log`).
+
+At clean 2ee11e57cca9, the native compiler rebuild and package refresh
+pass owned device/resource/source provenance; main/package DLL hashes
+match (`build-rel\w2-aniso-native-provenance.log`). All 2,920 existing
+public sampler/comparison/cube controls pass in 1,041.86 seconds with
+two workers (`build-rel\w2-aniso-public-samplers.log`). This selection
+includes all 1,728 prior mirrored/compressed controls. The 8,070 required
+gates, 8,125 registrations and 8,091 public compiler names are unchanged.
+The current 2,920-case sweep is regression evidence for the changed
+production runtime, not a new full 8,091-case public sweep or native
+anisotropic MIN/MAX acceptance matrix.
+
+The profile206 manifest and production admission remain unchanged.
+Runtime regression success does not establish the full public native
+anisotropic MIN/MAX matrix. Foreign interoperability/refusal,
+authorized isolated-host residency/priority and other admitted-operation
+acceptance gates remain open; W2 is incomplete.
+
 #### Profile v206 mirrored BC6/BC7 V addressing
 
 Implementation 2c31a3e618cb strengthens the remaining 32 BC6 unsigned/

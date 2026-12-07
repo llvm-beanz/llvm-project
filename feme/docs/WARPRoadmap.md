@@ -1317,6 +1317,49 @@ anisotropy, cube seams and remaining admitted-operation matrices stay
 open. Foreign sharing/refusal and isolated-host residency/priority
 prerequisites remain unchanged. W2 is not complete.
 
+### W2 shared-runtime anisotropic reduction (2026-12-07)
+
+Implementation 2ee11e57cca9 fixes minimum/maximum anisotropic sampling
+for 2D and 2D-array images. A shared footprint helper reduces taps
+component-wise instead of averaging them; ordinary weighted averaging,
+footprint planning, texel offsets and selected array layers are preserved.
+The shared 2D filtering path also excludes zero-weight bilinear texels
+and zero-weight upper mip levels from minimum/maximum reduction, as
+required by the
+[D3D12 filter contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_filter).
+
+Three independent numerical JIT regressions fail before the fix and pass
+afterward: anisotropic 2D/array footprints, zero-weight texels on either
+axis, and integer versus fractional mip weights. Signed channels test
+component-wise extrema; weighted controls preserve normal filtering.
+The existing anisotropy control also passes. Corrected baseline and
+four-case passing evidence are in
+`build-rel\w2-aniso-corrected-before-tests.log` and
+`build-rel\w2-aniso-final-tests.log`. The initial captures include a test
+setup assertion, not valid anisotropic numerical baseline evidence;
+both JIT entry points must be registered before resolving either one.
+
+The actual `check-feme` target passes 4,573 expanded cases (1,500 physical
+PASS records, 15 skipped, 10 unsupported) in 762.21 seconds, using two
+workers, a 900-second per-test timeout and verified FeMe CPU Vulkan
+identity (`build-rel\w2-aniso-check-feme.log`).
+
+At clean 2ee11e57cca9, the rebuilt native compiler and refreshed Windows
+package pass owned source/device/resource provenance with matching DLL
+hashes (`build-rel\w2-aniso-native-provenance.log`). All 2,920 existing
+public sampler/comparison/cube controls pass in 1,041.86 seconds
+(`build-rel\w2-aniso-public-samplers.log`), including all 1,728 previously
+selected mirrored/compressed controls. The 8,125 registrations, 8,091
+public compiler names and 8,070 required gates remain unchanged. This
+is a targeted production-runtime regression sweep, not a new complete
+8,091-case public sweep or new native anisotropic acceptance evidence.
+
+This repairs runtime behavior, not the complete native anisotropic
+MIN/MAX acceptance matrix. Other dimensions, addressing/comparison/
+anisotropy boundaries, cube seams and remaining admitted-operation
+matrices stay open. No profile, registration, production admission,
+sharing or residency policy changes; W2 remains incomplete.
+
 ### W2 closure-critical prerequisites (2026-12-05)
 
 The clean profile201 build at 3ad68575ad21 still reproduces all eight
