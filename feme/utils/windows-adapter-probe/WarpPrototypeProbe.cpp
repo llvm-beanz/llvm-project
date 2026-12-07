@@ -10067,7 +10067,7 @@ HRESULT exerciseTextureViews(
           std::memcpy(&Actual, ActualBytes, sizeof(Actual));
           std::memcpy(&Wanted, &Expected[Word], sizeof(Wanted));
           double Tolerance = 0.000001;
-          if (AnisotropicSampling && !(Null && !Index)) {
+          if (AnisotropicSampling && !(Null && (Thread & 1) == 0)) {
             // Two affine samples, with slopes1/10 and 8-bit subtexel precision.
             Tolerance = 2.0 * (1.0 + 10.0) / 256.0;
           }
