@@ -8214,6 +8214,39 @@ HRESULT exerciseIndirectConstants(ID3D12Device *Device,
       SignatureDesc.ByteStride = ArgumentStride;
       SignatureDesc.NumArgumentDescs = ARRAYSIZE(Descriptors);
       SignatureDesc.pArgumentDescs = Descriptors;
+      if (Iteration == 1) {
+        auto CheckInvalidSignature =
+            [&](const D3D12_COMMAND_SIGNATURE_DESC &Desc,
+                ID3D12RootSignature *SignatureRoot,
+                const char *Label) -> HRESULT {
+          ComPtr<ID3D12CommandSignature> Invalid;
+          HRESULT Status = Device->CreateCommandSignature(
+              &Desc, SignatureRoot, IID_PPV_ARGS(&Invalid));
+          report(Label, Status);
+          if (Status != E_INVALIDARG || Invalid ||
+              Device->GetDeviceRemovedReason() != S_OK)
+            return report("Indirect signature did not reject cleanly", E_FAIL);
+          return S_OK;
+        };
+        auto InvalidDesc = SignatureDesc;
+        InvalidDesc.ByteStride = 5 * WordBytes;
+        HRESULT Status = CheckInvalidSignature(
+            InvalidDesc, Root.Get(), "Reject undersized indirect stride");
+        if (FAILED(Status))
+          return Status;
+        Status = CheckInvalidSignature(SignatureDesc, nullptr,
+                                       "Reject missing indirect root");
+        if (FAILED(Status))
+          return Status;
+        auto Descending =
+            std::array{Descriptors[1], Descriptors[0], Descriptors[2]};
+        InvalidDesc = SignatureDesc;
+        InvalidDesc.pArgumentDescs = Descending.data();
+        Status = CheckInvalidSignature(InvalidDesc, Root.Get(),
+                                       "Reject descending indirect roots");
+        if (FAILED(Status))
+          return Status;
+      }
       ComPtr<ID3D12CommandSignature> Signature;
       HRESULT Status =
           report("Create indirect constant signature",
