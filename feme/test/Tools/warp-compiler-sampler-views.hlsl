@@ -81,6 +81,14 @@
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-anisotropic-array.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-anisotropic-array.dxil -o %t.static-anisotropic-array.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_SEAMS=1 -Fo %t.seams.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.seams.dxil -o %t.seams.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_SEAMS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-seams.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-seams.dxil -o %t.static-seams.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -DCUBE_SEAMS=1 -Fo %t.array-seams.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.array-seams.dxil -o %t.array-seams.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -DCUBE_SEAMS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-array-seams.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-array-seams.dxil -o %t.static-array-seams.o
 // clang-format on
 
 #ifdef COMPARISON
@@ -112,7 +120,9 @@ SAMPLER_TYPE sampling[2] : register(s3, space7);
 #endif
 RWByteAddressBuffer output : register(u0);
 
-#if defined(CUBE) || defined(ANISOTROPIC_SAMPLERS)
+#ifdef CUBE_SEAMS
+[numthreads(80, 1, 1)]
+#elif defined(CUBE) || defined(ANISOTROPIC_SAMPLERS)
 [numthreads(8, 1, 1)]
 #else
 [numthreads(4, 1, 1)]
@@ -130,6 +140,30 @@ RWByteAddressBuffer output : register(u0);
       input[1].GetDimensions(0, width, height, layers, mips);
 #endif
 #ifdef CUBE
+#ifdef CUBE_SEAMS
+      uint seam = id.x >> 2;
+      uint signs = seam < 12 ? seam & 3 : seam - 12;
+      float first = signs & 1 ? -1 : 1;
+      float second = signs & 2 ? -1 : 1;
+      float3 direction;
+      if (seam < 4)
+        direction = float3(first, second, 0.5);
+      else if (seam < 8)
+        direction = float3(first, 0.5, second);
+      else if (seam < 12)
+        direction = float3(0.5, first, second);
+      else
+        direction = float3(first, second, signs & 4 ? -1 : 1);
+      // Point controls select a unique major face; linear controls hit the seam.
+      if (!index) {
+        if (seam >= 8 && seam < 12)
+          direction.y *= 1.125;
+        else
+          direction.x *= 1.125;
+      }
+      float3 opposite = direction;
+      uint cubeLayer = (id.x >> 1) & 1;
+#else
       float horizontal = 0.75 - 0.5 * (id.x & 3);
       float3 direction = float3(1, 0.75, horizontal);
       float3 opposite = float3(-1, 0.75, -horizontal);
@@ -140,9 +174,11 @@ RWByteAddressBuffer output : register(u0);
         direction = float3(-horizontal, 0.75, 1);
         opposite = float3(horizontal, 0.75, -1);
       }
+      uint cubeLayer = id.x >> 2;
+#endif
 #ifdef CUBE_ARRAY
-      float4 coordinate = float4(direction, id.x >> 2);
-      float4 secondCoordinate = float4(opposite, id.x >> 2);
+      float4 coordinate = float4(direction, cubeLayer);
+      float4 secondCoordinate = float4(opposite, cubeLayer);
 #else
       float3 coordinate = direction;
       float3 secondCoordinate = opposite;
@@ -233,14 +269,20 @@ RWByteAddressBuffer output : register(u0);
 #elif defined(STATIC_SAMPLERS)
       if (index) {
         value = input[index].SampleLevel(sampling1, coordinate, 0);
+#ifndef CUBE_SEAMS
         value += input[index].SampleLevel(sampling1, secondCoordinate, 0);
+#endif
       } else {
         value = input[index].SampleLevel(sampling0, coordinate, 0);
+#ifndef CUBE_SEAMS
         value += input[index].SampleLevel(sampling0, secondCoordinate, 0);
+#endif
       }
 #else
       value = input[index].SampleLevel(sampling[index], coordinate, 0);
+#ifndef CUBE_SEAMS
       value += input[index].SampleLevel(sampling[index], secondCoordinate, 0);
+#endif
 #endif
 #endif
 #if defined(SRGB) || defined(FLOAT_SAMPLES)

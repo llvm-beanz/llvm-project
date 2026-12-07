@@ -8815,6 +8815,45 @@ constexpr BCSamplerFixture BC7SamplerFixtures[4] = {
       {163, 191, 199, 183},
       {203, 214, 222, 206}}}};
 
+double cubeSeamValue(UINT Thread, UINT Channel, bool CubeArray) {
+  struct Tap {
+    UINT Face;
+    double X, Y;
+  };
+  // Literal mip1 face/texel coordinates, independent of the runtime remapper.
+  constexpr Tap Taps[20][3] = {
+      {{0, 0.5, 0}, {2, 3, 2.5}},        {{1, 2.5, 0}, {2, 0, 2.5}},
+      {{0, 0.5, 3}, {3, 3, 0.5}},        {{1, 2.5, 3}, {3, 0, 0.5}},
+      {{0, 0, 0.5}, {4, 3, 0.5}},        {{1, 3, 0.5}, {4, 0, 0.5}},
+      {{0, 3, 0.5}, {5, 0, 0.5}},        {{1, 0, 0.5}, {5, 3, 0.5}},
+      {{2, 2.5, 3}, {4, 2.5, 0}},        {{3, 2.5, 0}, {4, 2.5, 3}},
+      {{2, 2.5, 0}, {5, 0.5, 0}},        {{3, 2.5, 3}, {5, 0.5, 3}},
+      {{0, 0, 0}, {2, 3, 3}, {4, 3, 0}}, {{1, 3, 0}, {2, 0, 3}, {4, 0, 0}},
+      {{0, 0, 3}, {3, 3, 0}, {4, 3, 3}}, {{1, 3, 3}, {3, 0, 0}, {4, 0, 3}},
+      {{0, 3, 0}, {2, 3, 0}, {5, 0, 0}}, {{1, 0, 0}, {2, 0, 0}, {5, 3, 0}},
+      {{0, 3, 3}, {3, 3, 3}, {5, 0, 3}}, {{1, 0, 3}, {3, 0, 3}, {5, 3, 3}}};
+  UINT Case = Thread / 4, Index = Thread & 1;
+  UINT FirstFace = CubeArray ? 6 + 6 * ((Thread / 2) & 1) : 0;
+  auto Value = [&](Tap T) {
+    return Index * 1000 + 100 + (FirstFace + T.Face) * 40 + T.X + 10 * T.Y +
+           Channel * 10000;
+  };
+  if (!Index) {
+    Tap Point = Taps[Case][0];
+    auto Nearest = [](double Coordinate) {
+      return Coordinate == 0.5 ? 1.0 : Coordinate == 2.5 ? 2.0 : Coordinate;
+    };
+    Point.X = Nearest(Point.X);
+    Point.Y = Nearest(Point.Y);
+    return Value(Point);
+  }
+  UINT Count = Case < 12 ? 2 : 3;
+  double Result = 0;
+  for (UINT I = 0; I < Count; ++I)
+    Result += Value(Taps[Case][I]);
+  return Result / Count;
+}
+
 HRESULT exerciseTextureViews(
     ID3D12Device *Device, const D3D12_SHADER_BYTECODE &Shader, bool Ordered,
     bool SingleLayer, bool Sampling, bool StaticSampling, bool TextureUAV,
@@ -8827,7 +8866,7 @@ HRESULT exerciseTextureViews(
     bool MirrorSampling = false, bool LargeStaticSampling = false,
     bool BatchSplit = false,
     D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT,
-    bool AnisotropicSampling = false) {
+    bool AnisotropicSampling = false, bool CubeSeams = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -8974,14 +9013,14 @@ HRESULT exerciseTextureViews(
     ExtraTexel.fill(Bits);
   } else
     ExtraTexel.fill(ExtraValue);
-  UINT TextureStride = Cube ? 65536 : 16384, UploadBytes = 2 * TextureStride,
-       SeedOffset = UploadBytes - 512;
+  UINT TextureStride = Cube ? 65536 : 16384, UploadBytes = 2 * TextureStride;
   UINT SubresourceCount = CubeArray              ? 36
                           : Cube                 ? 12
                           : Volume || ScalarView ? 2
                                                  : 6;
-  UINT Threads = Cube || AnisotropicSampling ? 8 : 4;
+  UINT Threads = CubeSeams ? 80 : Cube || AnisotropicSampling ? 8 : 4;
   UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
+  UINT SeedOffset = UploadBytes - ((Bytes + 511) & ~511u);
   bool CheckTextureStorage = TextureUAV || Compressed;
   UINT OutputOffset = CheckTextureStorage ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
@@ -9916,6 +9955,12 @@ HRESULT exerciseTextureViews(
           MirrorRow = !Index && Thread == 2 ? 0 : 1;
         }
         for (UINT C = 0; C < 4; ++C) {
+          if (CubeSeams) {
+            float Value = static_cast<float>(
+                Null && !Index ? 0 : cubeSeamValue(Thread, C, CubeArray));
+            std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
+            continue;
+          }
           UINT Channel = !Sampling && !Index ? (C == 0 ? 2u : 0u) : C;
           auto DecodeColor = [SRGB, Channel](double Encoded) {
             if (!SRGB || Channel == 3)
@@ -10106,7 +10151,8 @@ HRESULT exerciseTextureViews(
             // Two affine samples, with slopes1/10 and 8-bit subtexel precision.
             Tolerance = 2.0 * (1.0 + 10.0) / 256.0;
           }
-          if (BC6) {
+          // Three-face corner averages can round at intermediate float steps.
+          if (BC6 || (CubeSeams && (Thread & 1) && Thread / 4 >= 12)) {
             float Magnitude = std::abs(Wanted);
             float ULP = std::nextafter(Magnitude,
                                        std::numeric_limits<float>::infinity()) -
@@ -12556,6 +12602,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
   bool MirrorNarrowSamplerViews = false, AnisotropicSamplerViews = false;
+  bool CubeSeamSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
   bool TypelessTextureSRVViews =
       Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
@@ -12573,24 +12620,27 @@ int wmain(int Argc, wchar_t **Argv) {
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
       for (bool Static : {false, true})
         for (bool Mirror : {false, true})
-          for (bool Anisotropic : {false, true}) {
-            if (Mirror && Anisotropic)
-              continue;
-            std::wstring Mode =
-                std::wstring(L"--") + Prefix + (Static ? L"static-" : L"") +
-                (Mirror ? L"mirror-" : L"") +
-                (Anisotropic ? L"anisotropic-" : L"") + L"narrow-sampler-views";
-            if (Mode != Argv[1])
-              continue;
-            NarrowSamplerViews = true;
-            StaticNarrowSamplerViews = Static;
-            MirrorNarrowSamplerViews = Mirror;
-            AnisotropicSamplerViews = Anisotropic;
-            ReferenceNarrowSamplerViews =
-                std::wcsstr(Prefix, L"reference") != nullptr;
-            OrderedNarrowSamplerViews =
-                std::wcsstr(Prefix, L"ordered") != nullptr;
-          }
+          for (bool Anisotropic : {false, true})
+            for (bool Seam : {false, true}) {
+              if ((Mirror && Anisotropic) || (Seam && (Mirror || Anisotropic)))
+                continue;
+              std::wstring Mode =
+                  std::wstring(L"--") + Prefix + (Static ? L"static-" : L"") +
+                  (Mirror ? L"mirror-" : L"") +
+                  (Anisotropic ? L"anisotropic-" : L"") +
+                  (Seam ? L"seam-" : L"") + L"narrow-sampler-views";
+              if (Mode != Argv[1])
+                continue;
+              NarrowSamplerViews = true;
+              StaticNarrowSamplerViews = Static;
+              MirrorNarrowSamplerViews = Mirror;
+              AnisotropicSamplerViews = Anisotropic;
+              CubeSeamSamplerViews = Seam;
+              ReferenceNarrowSamplerViews =
+                  std::wcsstr(Prefix, L"reference") != nullptr;
+              OrderedNarrowSamplerViews =
+                  std::wcsstr(Prefix, L"ordered") != nullptr;
+            }
   TypelessTextureSRVViews &= NarrowSamplerViews || TextureLoadViews;
   bool StaticMirrorSamplerViews =
       Argc == 3 &&
@@ -12819,6 +12869,13 @@ int wmain(int Argc, wchar_t **Argv) {
           SingleLayerDimensionTextureViews = Shape.SingleLayer;
           TextureDimension = Shape.Dimension;
         }
+  }
+  if (CubeSeamSamplerViews &&
+      (NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT ||
+       (TextureDimension != TextureViewDimension::TextureCube &&
+        TextureDimension != TextureViewDimension::TextureCubeArray))) {
+    report("Unsupported cube seam sampler fixture", E_INVALIDARG);
+    return 2;
   }
   if (AnisotropicSamplerViews &&
       (NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT ||
@@ -13906,7 +13963,7 @@ int wmain(int Argc, wchar_t **Argv) {
         BatchSplitTextureViews,
         BatchSplitTextureViews && Argc == 4 ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                             : D3D12_COMMAND_LIST_TYPE_DIRECT,
-        AnisotropicSamplerViews);
+        AnisotropicSamplerViews, CubeSeamSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

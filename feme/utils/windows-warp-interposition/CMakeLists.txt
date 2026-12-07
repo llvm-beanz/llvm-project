@@ -513,7 +513,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 211)
+  set(FEME_WARP_PROFILE_VERSION 212)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -2120,6 +2120,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-sampler-views.hlsl"
         DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
         VERBATIM)
+      foreach(sampling IN ITEMS "" "static-")
+        set(defines ${shape_defines} -DFLOAT_SAMPLES=1 -DCUBE_SEAMS=1)
+        if(sampling)
+          list(APPEND defines -DSTATIC_SAMPLERS=1)
+        endif()
+        set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${sampling}seam-float-sampler-view-compute.dxil")
+        list(APPEND WARP_DXIL_DIMENSION_FIXTURES "${fixture}")
+        add_custom_command(OUTPUT "${fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+            -Fo "${fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-sampler-views.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
+          VERBATIM)
+      endforeach()
     endforeach()
     foreach(mode IN ITEMS "" "ordered-" "reference-" "reference-ordered-")
       set(gate_mode "${mode}")
@@ -2132,6 +2146,20 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
           COMMAND warp-compiler-harness "--${mode}${shape}-texture-views"
             "${WARP_DXIL_DIMENSION_${shape}_FIXTURE}")
         string(APPEND FEME_WARP_DIMENSION_IMAGE_GATES "    \"${gate}\",\n")
+        foreach(sampling IN ITEMS "" "static-")
+          foreach(storage IN ITEMS typed typeless)
+            set(storage_args "")
+            if(storage STREQUAL "typeless")
+              set(storage_args typeless)
+            endif()
+            set(gate "os-routed-warp-compiler-${gate_mode}${storage}-${shape}-${sampling}seam-float32x4-sampler-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}${sampling}seam-narrow-sampler-views"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${sampling}seam-float-sampler-view-compute.dxil"
+                float32x4 "${shape}" ${storage_args})
+            string(APPEND FEME_WARP_DIMENSION_IMAGE_GATES "    \"${gate}\",\n")
+          endforeach()
+        endforeach()
       endforeach()
       foreach(shape IN ITEMS 1d 1d-array single-layer-1d-array 2d 3d)
         string(REPLACE "single-layer-" "" fixture_shape "${shape}")
