@@ -150455,3 +150455,65 @@ explicitly approved/tested constraint, and the remaining admitted
 binding/view/counter/state/query/indirect/removal matrices. No pressure
 tests on this shared machine and no extra exception. Further ordinary
 sampler passes cannot replace those closure prerequisites.
+
+# W2 profile208 signed vertical anisotropic footprint acceptance
+
+The renewed W2 request found clean32ce4a5557ca and the existing explicit
+closure blockers. I did not reopen the resolved MIN/MAX capability
+attribution, guess foreign layouts, change public admission or run
+residency pressure on this shared host. The next bounded sampler gap was
+that native weighted anisotropy exercised only horizontal footprints.
+
+Implementation0a0bdfcd2b97 preserves the original four horizontal lanes
+and adds four vertical lanes in a second wave. Positive/negative
+normalized vertical derivatives span four texels at height4. Both
+selected array layers remain valid by wrapping layer selection for the
+second wave; scalar2D keeps its original physical layer. Coordinates
+average Y=1.5 in columns0/1, independently yielding2*base+31 compared
+with2*base+17 for the preserved horizontal pairs. Output sizing doubles
+only for the anisotropic fixture. Static/dynamic, typed/typeless,
+owned/reference, live copies, strict nulls, dimensions, guards, replay
+and held teardown remain covered.
+
+The initial32 pass in17.60s. A temporary shader-only wrong-axis mutant
+replaces vertical derivatives with the existing horizontal derivative:
+all32 fail numerically in20.02s, exclusively in added vertical-lane
+sample words33..60. This proves axis-sensitive sampling rather than
+creation-only acceptance; it is an intentionally failing diagnostic,
+not an acceptance pass. The correct shader was restored and rebuilt.
+No temporary mutant remains in source or package fixtures.
+
+At clean implementation0a0bdfcd2b97, actual check-feme passes4573 expanded
+cases/1500 physical PASS records,15 skipped,10 unsupported in790.51s.
+The same launcher verifies the FeMe CPU Vulkan identity first and uses
+two workers, assertions, sccache and disabled precompiled headers.
+The edited HLSL compiler test and native compute smoke both pass.
+All2952 public sampler/comparison/cube controls pass in970.33s; actual
+PASS names exactly equal the registered selection and prior profile207
+slice, including all32 strengthened anisotropic controls. This is not
+a new full8123-case public compiler run.
+
+Profile208 retains8102 required gates/8157 registrations/8123 compiler
+names and W2-in-progress/null product feature level. Clean owned
+source/device/resource provenance passes with matching DLL SHA256
+d9cd50127deb6d159fa770dd3aeb96d1028a955f8429371b1205bca715a94c63.
+Evidence is recorded separately in298b0bbb39e3; local artifacts use
+build-rel\w2-v208-* names, including numerical mutant, full suites,
+registration and validation audits. No production runtime or admission
+change was needed: the added valid operations already execute correctly.
+
+This append preserves all9654987 prior bytes, SHA256
+a53b55237323e0076383994fc643bbcedd7e86f8f1af0bfaadebb191b76a5c64.
+After this separate notes commit, rebuild native/package revision
+metadata and verify final clean-HEAD native1/exact32/provenance/DLL
+matching. Keep full-suite evidence pinned to0a0bdfcd2b97, not relabeled
+as a new run at a documentation-only revision. Preserve simplified
+Roadmap.md blob2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+W2 cannot close: foreign multi-subresource texture/planar interoperability
+or verified public clean refusal, authorized isolated-host residency/
+priority evidence or an explicitly approved tested constraint, and the
+remaining binding/view/counter/state/query/indirect/removal matrices
+remain prerequisites. Obtain those missing contracts/environment rather
+than treating further passing bounded slices as milestone closure.
+No pressure tests on this shared host, invented exception or push.
