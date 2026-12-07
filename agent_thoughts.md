@@ -150282,3 +150282,53 @@ Resume closure-critical work when an authorized isolated environment and
 a verified foreign layout/refusal contract are available. Continue to
 track other sampler/binding, descriptor/counter/atomic and synchronization
 acceptance separately; their completion alone cannot waive those blockers.
+
+# W2 anisotropic MIN/MAX correction and bounded regression evidence
+
+Implementation2ee11e57cca9 fixes a confirmed shared-runtime bug rather
+than adding another mirror-only acceptance slice. Native sampler
+preparation already preserves anisotropy and minimum/maximum reduction;
+the 2D/array runtime incorrectly averaged reduced taps. Both entry points
+now share component-wise footprint reduction, retaining ordinary weighted
+accumulation, footprint planning, offsets and layer selection. Coupled
+2D filtering excludes zero-weight bilinear neighbors and upper mips.
+
+Three independent JIT regressions cover scalar/array anisotropy,
+zero-weight support on either texel axis, and integer/fractional mip
+weights. Signed channels distinguish per-component extrema; weighted
+controls preserve normal filtering. Initial captures included an invalid
+test-setup assertion: both wrappers must be registered before resolving
+either, because first resolution internalizes and removes unused runtime
+functions. The corrected baseline shows three numerical failures and one
+passing existing anisotropy control; the fixed run passes all four.
+Logs: build-rel\w2-aniso-corrected-before-tests.log and
+build-rel\w2-aniso-final-tests.log. Retain the initial captures, but do not
+count their assertion as anisotropic numerical reproduction.
+
+Actual check-feme passes4573 expanded cases,1500 physical PASS records,
+15 skipped/10 unsupported,762.21s; two workers/900s timeout and verified
+FeMe CPU Vulkan identity. At clean2ee11e57cca9, native/package rebuilds
+pass owned source/device/resource provenance with identical compiler
+DLL SHA256CB676DFD8028F584C54EF071C30E6716AFC4C955D204F60EBC2F422B336C6DD0.
+All2920 existing public sampler/comparison/cube controls pass1041.86s.
+An exact name-set audit proves they include all1728 prior selected
+mirrored/compressed controls. These are production-runtime regressions,
+not new public native anisotropic MIN/MAX acceptance or a full8091 sweep.
+Admission,8070 required gates,8125 registrations and8091 public names
+remain unchanged; only runtime source/tests changed in the implementation.
+Evidence commit3f5ce42707da preserves the simplified general roadmap.
+
+This append preserves all9644692 prior bytes, SHA256
+b4249ffb519069092a02a663770c67dc9bdac18b63ab293da96b0b9d665bf621.
+After this separate notes commit, rebuild native/package metadata and
+verify clean final-HEAD source/device/resource provenance, identical
+DLL hashes and the native compute smoke. Do not relabel the full-suite
+evidence as belonging to a different runtime implementation.
+
+W2 remains incomplete. Foreign sharing/refusal and planar parity still
+need a verified contract; residency/priority needs an authorized isolated
+Windows host or an explicitly approved/tested public constraint. No
+pressure tests run on this shared host, no layout/error guesses and no
+additional exception. Continue other admitted binding, sampler,
+descriptor/counter/atomic and synchronization matrices without treating
+their bounded successes as closure of those external prerequisites.
