@@ -150128,3 +150128,58 @@ build-rel\w2-v204-final-mirrors.log and
 build-rel\w2-v204-final-provenance.log. Retain original failed logs and
 before-shader evidence; remove only the isolated temporary printf sources/
 executables after preserving their diagnostic logs.
+
+# W2 BC1-BC5 mirrored rows and remaining closure blockers
+
+The renewed roadmap review still leaves W2 incomplete. Foreign multi-
+subresource imports/exports lack a verified interoperable legacy layout or
+clean public refusal; authorized isolated-host residency/priority evidence
+is also missing. Do not run pressure on this shared host, guess native
+pitches, fabricate OOM or add exceptions beyond accepted static-sampler
+option2. Passing sampler slices do not substitute for these prerequisites.
+
+Implementation daf6c48c5a0d strengthens80 existing BC1-BC5 UNORM/sRGB/SNORM
+mirrored 2D-array controls. Reuse the existing native array signed-V shader
+variants instead of changing the shared BC6/BC7 first-row workload.
+Independent color indices and BC2 explicit-alpha rows select rows1/0 for
+point MIRROR and row1 for linear MIRROR_ONCE. BC4/BC5 mirror uploads rotate
+channel indices per row, with independent signed/unsigned scalar decode.
+Non-mirrored blocks, BC3 alpha behavior, BC6/BC7, source/output guards,
+selected mip/layers, null/default channels and replay/held ownership remain
+checked. No compiler, KMD, layout or production admission change is made.
+
+All40 old U-only static/dynamic owned/reference shader routes across the
+ten formats fail the strengthened scalar oracle with E_FAIL. All1728
+combined mirrored/compressed controls pass648.56s, including80 strengthened
+cases, all832 mirrors and preserved non-mirrored/BC6/BC7 cases. Strict
+compiler probe compilation/linking and shared-prototype probe object
+compilation pass. A full prototype-only target exposes pre-existing /WX
+unused-parameter errors in unmodified WarpHeap.cpp; preserve its failed
+log rather than claim a complete prototype build or expand sampler scope.
+
+The actual main target passes4570 expanded cases/15 skipped/10 unsupported
+in615.60s; after main/native-to-package refresh, public8091 pass1505.78s.
+Both full suites run sequentially with two workers/900s and verified FeMe
+CPU Vulkan identity. All8070 unique required gates have full public PASS
+records; all8125 registrations and8091 positive names exactly match
+profile204. Evidence is in build-rel\w2-v205-before-oracle.log,
+w2-v205-samplers.log, w2-v205-check-feme.log,
+w2-v205-public-compiler.log and w2-v205-full-audit.log.
+Separate evidence commit48096618056a keeps W2 in progress/null product FL.
+The user's simplified general roadmap is untouched.
+
+This append preserves all9635407 prior bytes, SHA256
+a2f3fd4717e85ad3ab34f5d83bac967acea35621062c31cfc907d0530380ca40.
+After this separate last notes commit, rebuild main/native before package
+and verify the native compiler fixture, all80 strengthened BC1-BC5 cases,
+exact clean source smoke, matching DLL hashes and schema205/8070 required/
+8125 registered/W2-in-progress/null product FL. Keep final logs under
+build-rel\w2-v205-final-*. Retain negative-shader and original failed logs.
+
+Next work includes BC6/BC7 independent row/edge oracles, other admitted
+address/filter and comparison/anisotropy boundaries, cube seams, retained-
+shader/binding promises, descriptor/counter/atomic matrices and compatible
+state/query/predication/indirect/removal histories. W2 closure still also
+requires a verified foreign-layout/refusal contract and authorized
+isolated-host pressure/priority evidence or an explicitly approved and
+tested public admission constraint. No additional exception is assumed.
