@@ -1350,6 +1350,20 @@ existing legacy resources. No SDK/DDI upgrade or admission change is made.
 [GetCopyableFootprints](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device-getcopyablefootprints)
 describes adapter-agnostic transfer storage, not this missing native layout.
 
+The 2026-12-06 source/documentation review also does not establish a new
+early-refusal contract. `WarpHeap.cpp` already validates imported metadata
+in `describeOpenedResource`, returns empty private sizes on validation
+failure, and forwards failures from `openHeapAndResource` without
+publishing ownership. Microsoft's
+[private-opened-size callback documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_calcprivateopenedheapandresourcesizes_0043)
+returns sizes, not an HRESULT or a documented clean-refusal signal. The
+[open callback documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_openheapandresource_0043)
+defines the HRESULT signature but does not specify unsupported-import
+failure mapping to the public runtime. These documents cannot justify
+claiming that moving validation earlier, returning zero sizes, or changing
+the HRESULT will prevent the observed device removal. No production change
+or repeated error-substitution experiment is made.
+
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
