@@ -8793,7 +8793,8 @@ HRESULT exerciseTextureViews(
     bool Typeless = false, bool CrossListSplit = false,
     bool MirrorSampling = false, bool LargeStaticSampling = false,
     bool BatchSplit = false,
-    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT) {
+    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT,
+    bool AnisotropicSampling = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -9301,6 +9302,12 @@ HRESULT exerciseTextureViews(
           : Kind         ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP
                          : D3D12_TEXTURE_ADDRESS_MODE_BORDER;
       Sampler.MaxAnisotropy = 1;
+      if (AnisotropicSampling) {
+        Sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+        Sampler.MaxAnisotropy = 4;
+        Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+            D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      }
       Sampler.ComparisonFunc = !Comparison ? D3D12_COMPARISON_FUNC_NEVER
                                : Kind      ? D3D12_COMPARISON_FUNC_GREATER
                                            : D3D12_COMPARISON_FUNC_LESS_EQUAL;
@@ -9357,8 +9364,8 @@ HRESULT exerciseTextureViews(
   D3D12_SHADER_RESOURCE_VIEW_DESC View{};
   View.Format = Typeless ? Narrow : TextureDesc.Format;
   auto WriteViews = [&](bool Selected, bool Null) {
-    UINT FirstMip = Selected ? 1 : 0;
-    UINT Mips = Selected ? 1 : 2;
+    UINT FirstMip = Selected && !AnisotropicSampling ? 1 : 0;
+    UINT Mips = Selected && !AnisotropicSampling ? 1 : 2;
     UINT FirstLayer = Selected && !ScalarView ? 1 : 0;
     UINT Layers = Selected ? (SingleLayer ? 1 : 2) : 3;
     if (CubeArray) {
@@ -9466,6 +9473,12 @@ HRESULT exerciseTextureViews(
                                   : D3D12_TEXTURE_ADDRESS_MODE_MIRROR)
             : Selected && !I ? D3D12_TEXTURE_ADDRESS_MODE_BORDER
                              : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        if (AnisotropicSampling && Selected) {
+          Sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+          Sampler.MaxAnisotropy = 4;
+          Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+              D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        }
         constexpr std::array<float, 4> Border{2, 3, 5, 7};
         std::copy(Border.begin(), Border.end(), Sampler.BorderColor);
         if (FloatSamples)
@@ -9978,11 +9991,13 @@ HRESULT exerciseTextureViews(
             constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
             LinearBorder = HalfBorder[C];
           }
+          // The anisotropic oracle averages X=3.5 in rows0/1 of mip0.
           float Value = static_cast<float>(
               Null && !Index ? 0
               : !Sampling
                   ? (!Index && C >= 2 ? (C == 2 ? 1.0 : 0.0) : Decode(Base))
-              : Cube ? Decode(Base) + Decode(Base + 40)
+              : AnisotropicSampling ? 2 * Decode(Base - Thread - 100) + 17
+              : Cube                ? Decode(Base) + Decode(Base + 40)
               : MirrorSampling
                   ? Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                                 Decode(MirrorBase + 3, MirrorRow)
@@ -10029,15 +10044,16 @@ HRESULT exerciseTextureViews(
         }
       for (UINT C = 0; C < 4; ++C)
         Expected[5 + Thread * 8 + C] =
-            C == 0   ? 4
-            : C == 1 ? (Cube           ? 4
-                        : OneDimension ? 1
-                                       : 2)
+            C == 0   ? (AnisotropicSampling ? 8 : 4)
+            : C == 1 ? (AnisotropicSampling ? 4
+                        : Cube              ? 4
+                        : OneDimension      ? 1
+                                            : 2)
             : C == 2 ? (Volume                              ? 4
                         : CubeArray                         ? 2
                         : Cube || SingleLayer || ScalarView ? 1
                                                             : 2)
-                     : 1;
+                     : (AnisotropicSampling ? 2 : 1);
     }
     // Check float tolerances separately; byte comparison still covers guards.
     bool SamplesValid = true;
@@ -10051,6 +10067,10 @@ HRESULT exerciseTextureViews(
           std::memcpy(&Actual, ActualBytes, sizeof(Actual));
           std::memcpy(&Wanted, &Expected[Word], sizeof(Wanted));
           double Tolerance = 0.000001;
+          if (AnisotropicSampling && !(Null && !Index)) {
+            // Two affine samples, with slopes1/10 and 8-bit subtexel precision.
+            Tolerance = 2.0 * (1.0 + 10.0) / 256.0;
+          }
           if (BC6) {
             float Magnitude = std::abs(Wanted);
             float ULP = std::nextafter(Magnitude,
@@ -12249,7 +12269,7 @@ int wmain(int Argc, wchar_t **Argv) {
     }
   }
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
-  bool MirrorNarrowSamplerViews = false;
+  bool MirrorNarrowSamplerViews = false, AnisotropicSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
   bool TypelessTextureSRVViews =
       Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
@@ -12266,20 +12286,25 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Argc == 4 || Argc == 5 || TypelessTextureSRVViews)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
       for (bool Static : {false, true})
-        for (bool Mirror : {false, true}) {
-          std::wstring Mode =
-              std::wstring(L"--") + Prefix + (Static ? L"static-" : L"") +
-              (Mirror ? L"mirror-" : L"") + L"narrow-sampler-views";
-          if (Mode != Argv[1])
-            continue;
-          NarrowSamplerViews = true;
-          StaticNarrowSamplerViews = Static;
-          MirrorNarrowSamplerViews = Mirror;
-          ReferenceNarrowSamplerViews =
-              std::wcsstr(Prefix, L"reference") != nullptr;
-          OrderedNarrowSamplerViews =
-              std::wcsstr(Prefix, L"ordered") != nullptr;
-        }
+        for (bool Mirror : {false, true})
+          for (bool Anisotropic : {false, true}) {
+            if (Mirror && Anisotropic)
+              continue;
+            std::wstring Mode =
+                std::wstring(L"--") + Prefix + (Static ? L"static-" : L"") +
+                (Mirror ? L"mirror-" : L"") +
+                (Anisotropic ? L"anisotropic-" : L"") + L"narrow-sampler-views";
+            if (Mode != Argv[1])
+              continue;
+            NarrowSamplerViews = true;
+            StaticNarrowSamplerViews = Static;
+            MirrorNarrowSamplerViews = Mirror;
+            AnisotropicSamplerViews = Anisotropic;
+            ReferenceNarrowSamplerViews =
+                std::wcsstr(Prefix, L"reference") != nullptr;
+            OrderedNarrowSamplerViews =
+                std::wcsstr(Prefix, L"ordered") != nullptr;
+          }
   TypelessTextureSRVViews &= NarrowSamplerViews || TextureLoadViews;
   bool StaticMirrorSamplerViews =
       Argc == 3 &&
@@ -12508,6 +12533,13 @@ int wmain(int Argc, wchar_t **Argv) {
           SingleLayerDimensionTextureViews = Shape.SingleLayer;
           TextureDimension = Shape.Dimension;
         }
+  }
+  if (AnisotropicSamplerViews &&
+      (NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT ||
+       (TextureDimension != TextureViewDimension::Texture2D &&
+        TextureDimension != TextureViewDimension::Texture2DArray))) {
+    report("Unsupported anisotropic sampler fixture", E_INVALIDARG);
+    return 2;
   }
   SamplerViews |= DimensionTextureViews &&
                   (TextureDimension == TextureViewDimension::TextureCube ||
@@ -13570,7 +13602,8 @@ int wmain(int Argc, wchar_t **Argv) {
         MirrorSamplerViews || MirrorNarrowSamplerViews, LargeStaticSamplerViews,
         BatchSplitTextureViews,
         BatchSplitTextureViews && Argc == 4 ? D3D12_COMMAND_LIST_TYPE_COMPUTE
-                                            : D3D12_COMMAND_LIST_TYPE_DIRECT);
+                                            : D3D12_COMMAND_LIST_TYPE_DIRECT,
+        AnisotropicSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

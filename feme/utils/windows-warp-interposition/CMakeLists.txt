@@ -513,7 +513,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 206)
+  set(FEME_WARP_PROFILE_VERSION 207)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -1979,6 +1979,25 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         list(APPEND WARP_DXIL_DIMENSION_SAMPLER_FIXTURES "${fixture}")
       endforeach()
     endforeach()
+    foreach(shape IN ITEMS 2d 2d-array)
+      foreach(sampling IN ITEMS anisotropic static-anisotropic)
+        set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${sampling}-sampler-view-compute.dxil")
+        set(defines -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1)
+        if(shape STREQUAL "2d")
+          list(APPEND defines -DSCALAR_VIEW=1)
+        endif()
+        if(sampling MATCHES "^static-")
+          list(APPEND defines -DSTATIC_SAMPLERS=1)
+        endif()
+        add_custom_command(OUTPUT "${fixture}"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T cs_6_0 -E main ${defines}
+            -Fo "${fixture}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../test/Tools/warp-compiler-sampler-views.hlsl"
+          DEPENDS ../../test/Tools/warp-compiler-sampler-views.hlsl
+          VERBATIM)
+        list(APPEND WARP_DXIL_DIMENSION_SAMPLER_FIXTURES "${fixture}")
+      endforeach()
+    endforeach()
     foreach(mode IN ITEMS comparison static-comparison)
       set(fixture "${WARP_COMPILER_OUTPUT_DIR}/owned-${mode}-sampler-view-compute.dxil")
       set(defines -DCOMPARISON=1)
@@ -2201,6 +2220,22 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       feme_add_probe_test(NAME os-routed-warp-compiler-${gate_mode}sampler-views
         COMMAND warp-compiler-harness "--${mode}sampler-views"
           "${WARP_DXIL_SAMPLER_VIEW_FIXTURE}")
+      foreach(shape IN ITEMS 2d 2d-array)
+        foreach(sampling IN ITEMS anisotropic static-anisotropic)
+          foreach(storage IN ITEMS typed typeless)
+            set(storage_args "")
+            if(storage STREQUAL "typeless")
+              set(storage_args typeless)
+            endif()
+            set(gate "os-routed-warp-compiler-${gate_mode}${storage}-${shape}-${sampling}-float32x4-sampler-views")
+            feme_add_probe_test(NAME "${gate}"
+              COMMAND warp-compiler-harness "--${mode}${sampling}-narrow-sampler-views"
+                "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape}-${sampling}-sampler-view-compute.dxil"
+                float32x4 "${shape}" ${storage_args})
+            string(APPEND FEME_WARP_FLOAT_SAMPLER_GATES "    \"${gate}\",\n")
+          endforeach()
+        endforeach()
+      endforeach()
       foreach(sampling IN ITEMS srgb static-srgb mirror-srgb static-mirror-srgb)
         set(gate "os-routed-warp-compiler-${gate_mode}${sampling}-sampler-views")
         feme_add_probe_test(NAME "${gate}"

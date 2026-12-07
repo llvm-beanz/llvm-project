@@ -72,6 +72,14 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.float-cube-array.dxil -o %t.float-cube-array.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-float-cube-array.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-float-cube-array.dxil -o %t.static-float-cube-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1 -DSCALAR_VIEW=1 -Fo %t.anisotropic-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.anisotropic-2d.dxil -o %t.anisotropic-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1 -DSCALAR_VIEW=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-anisotropic-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-anisotropic-2d.dxil -o %t.static-anisotropic-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1 -Fo %t.anisotropic-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.anisotropic-array.dxil -o %t.anisotropic-array.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DANISOTROPIC_SAMPLERS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-anisotropic-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-anisotropic-array.dxil -o %t.static-anisotropic-array.o
 // The standalone owned/reference D3D12 sampler-view gates execute this fixture.
 // clang-format on
 
@@ -195,7 +203,26 @@ RWByteAddressBuffer output : register(u0);
       value.w = value.x + value.y;
       value *= 256;
 #else
+#ifdef ANISOTROPIC_SAMPLERS
+#ifdef SCALAR_VIEW
+      coordinate = float2(0.5, 0.125);
+      secondCoordinate = float2(0.5, 0.375);
+#else
+      coordinate = float3(0.5, 0.125, id.x >> 1);
+      secondCoordinate = float3(0.5, 0.375, id.x >> 1);
+#endif
+#define SAMPLE_ANISOTROPIC(S)                                                  \
+  (input[index].SampleGrad(S, coordinate, float2(0.5, 0), float2(0, 0)) +          \
+   input[index].SampleGrad(S, secondCoordinate, float2(0.5, 0), float2(0, 0)))
 #ifdef STATIC_SAMPLERS
+      if (index)
+        value = SAMPLE_ANISOTROPIC(sampling1);
+      else
+        value = SAMPLE_ANISOTROPIC(sampling0);
+#else
+      value = SAMPLE_ANISOTROPIC(sampling[index]);
+#endif
+#elif defined(STATIC_SAMPLERS)
       if (index) {
         value = input[index].SampleLevel(sampling1, coordinate, 0);
         value += input[index].SampleLevel(sampling1, secondCoordinate, 0);
