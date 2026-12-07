@@ -11,6 +11,7 @@
 #define FEME_UTILS_WINDOWS_ADAPTER_BOOTSTRAP_WARPHEAP_H
 
 #include "WarpDeviceState.h"
+#include "WarpMemoryBudget.h"
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 #include "WarpShaderCompilerABI.h"

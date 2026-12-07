@@ -1097,6 +1097,7 @@ struct QueryData {
   bool Statistics = false;
   bool Occlusion = false;
   bool StreamOutput = false;
+  feme::probe::WarpMemoryReservation Charge{};
   std::unique_ptr<QuerySlot[]> Slots;
 
   UINT resultSize() const {
@@ -1160,9 +1161,15 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
     return Result;
   if (!Owner || !Handle.pDrvPrivate)
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  Result = Charge.reserve(sizeof(QueryHeap) + sizeof(QueryData) +
+                          UINT64(Args->Count) * sizeof(QuerySlot));
+  if (FAILED(Result))
+    return Result;
   auto *Data = new (std::nothrow) QueryData;
   if (!Data)
     return E_OUTOFMEMORY;
+  Data->Charge.swap(Charge);
   Data->Slots.reset(new (std::nothrow) QuerySlot[Args->Count]);
   if (!Data->Slots) {
     delete Data;
@@ -1347,6 +1354,7 @@ struct DescriptorHeap {
   DescriptorHeap *Next;
   feme::probe::WarpDeviceState *Owner;
   D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 Desc;
+  feme::probe::WarpMemoryReservation Charge{};
   std::unique_ptr<DescriptorSlot[]> Slots;
   feme::probe::WarpCpuPageableRegistration Registration{};
 };
@@ -1476,12 +1484,18 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
   DescriptorAccess Access;
   if (*findDescriptorHeap(Heap))
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  Result =
+      Charge.reserve(sizeof(DescriptorHeap) +
+                     UINT64(Args->NumDescriptors) * sizeof(DescriptorSlot));
+  if (FAILED(Result))
+    return Result;
   std::unique_ptr<DescriptorSlot[]> Slots(
       new (std::nothrow) DescriptorSlot[Args->NumDescriptors]);
   if (!Slots)
     return E_OUTOFMEMORY;
-  auto *State = new (Heap.pDrvPrivate)
-      DescriptorHeap{DescriptorHeaps, Owner, *Args, std::move(Slots)};
+  auto *State = new (Heap.pDrvPrivate) DescriptorHeap{
+      DescriptorHeaps, Owner, *Args, std::move(Charge), std::move(Slots)};
   DescriptorHeaps = State;
   AcquireSRWLockExclusive(&Owner->CpuPageableLock);
   State->Registration = {Owner->CpuPageableList, Heap.pDrvPrivate};

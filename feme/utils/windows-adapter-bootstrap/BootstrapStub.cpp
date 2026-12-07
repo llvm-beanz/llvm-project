@@ -529,6 +529,9 @@ HRESULT createWarpDeviceContext(const D3D12DDIARG_CREATEDEVICE_0003 *Args,
   if (!State->UMCallbacks || !State->UMCallbacks->pfnAllocateCb ||
       !State->UMCallbacks->pfnDeallocateCb)
     return E_NOINTERFACE;
+  HRESULT MemoryResult = feme::probe::initializeWarpMemoryBudget();
+  if (FAILED(MemoryResult))
+    return MemoryResult;
   DWORD ExceptionCode = 0;
   UINT32 DriverCaps = GWarpPrivateAdapterInfoProbe.DriverCaps;
   if (!(DriverCaps & WarpDriverCapsFullWddmDevice)) {

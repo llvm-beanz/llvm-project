@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <functional>
 #include <limits>
 #include <thread>
 #include <vector>
@@ -1229,10 +1230,19 @@ bool placement() {
   Fixture Other;
   Valid &= check(Create(Args, Other.Device) == E_INVALIDARG,
                  "reject a foreign placement backing handle");
+  UINT64 Budget = 0, BeforePlacement = 0, AfterPlacement = 0;
+  Valid &=
+      check(feme::probe::getWarpMemoryBudget(Budget, BeforePlacement) == S_OK,
+            "snapshot backing admission before adding an alias");
   bool Created = Create(Args, F.Device) == S_OK;
   Valid &= check(Created && F.Errors.Allocations == 1 &&
                      F.State.LiveHeaps == 1 && F.State.LiveResources == 2,
                  "placement shares the existing allocation");
+  Valid &=
+      check(feme::probe::getWarpMemoryBudget(Budget, AfterPlacement) == S_OK &&
+                AfterPlacement > BeforePlacement &&
+                AfterPlacement - BeforePlacement < 65536,
+            "placed aliases charge metadata but not the backing twice");
   if (Created) {
     {
       feme::probe::WarpBufferAccess Access(&F.State);
@@ -1499,6 +1509,131 @@ bool stateHistory() {
   return Valid;
 }
 
+bool memoryAdmission() {
+  bool Valid = true;
+  for (const wchar_t *Invalid : {L"", L"0", L"-1", L"+1", L" 65536", L"65536 ",
+                                 L"64KiB", L"18446744073709551616", L"auto "}) {
+    UINT64 Unchanged = 77;
+    Valid &= check(feme::probe::selectWarpMemoryBudget(
+                       Invalid, UINT64(1) << 35, Unchanged) == E_INVALIDARG &&
+                       Unchanged == 77,
+                   "invalid budget settings do not publish a fallback cap");
+  }
+  UINT64 Selected = 0;
+  Valid &= check(
+      feme::probe::selectWarpMemoryBudget(L"65537", 0, Selected) == S_OK &&
+          Selected == 65537 &&
+          feme::probe::selectWarpMemoryBudget(L"18446744073709551615", 0,
+                                              Selected) == S_OK &&
+          Selected == std::numeric_limits<UINT64>::max() &&
+          feme::probe::selectWarpMemoryBudget(nullptr, UINT64(8) << 30,
+                                              Selected) == S_OK &&
+          Selected == 536870912 &&
+          feme::probe::selectWarpMemoryBudget(L"auto", UINT64(32) << 30,
+                                              Selected) == S_OK &&
+          Selected == 1073741824,
+      "byte overrides and automatic physical-memory scaling");
+  UINT64 Limit = 0, Initial = 0, Charged = 0;
+  if (!check(feme::probe::getWarpMemoryBudget(Limit, Initial) == S_OK,
+             "read the process memory policy"))
+    return false;
+  UINT64 AllocationCharge = 0;
+  {
+    Fixture Probe;
+    if (!check(Probe.create() == S_OK, "measure a bounded heap charge"))
+      return false;
+    if (!check(feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                   Charged > Initial + Probe.HeapArgs.ByteSize,
+               "charge backing and retained resource metadata"))
+      return false;
+    AllocationCharge = Charged - Initial;
+  }
+  if (!check(Limit > Initial + AllocationCharge,
+             "fixture has room for a bounded admission reservation"))
+    return false;
+  {
+    feme::probe::WarpMemoryReservation Held;
+    if (!check(Held.reserve(Limit - Initial - AllocationCharge) == S_OK,
+               "reserve accounting headroom without allocating host memory"))
+      return false;
+    {
+      Fixture First, OtherDevice;
+      Valid &= check(
+          First.create() == S_OK && OtherDevice.create() == E_OUTOFMEMORY &&
+              !OtherDevice.Errors.Allocations && !OtherDevice.State.LiveHeaps &&
+              OtherDevice.State.QueueRemovalResult == S_OK &&
+              feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged == Limit,
+          "distinct devices share one exact-cap admission limit");
+      First.destroy();
+      Valid &= check(OtherDevice.create() == S_OK,
+                     "retirement restores another device's allowance");
+    }
+    {
+      Fixture Failed, Recovery;
+      Failed.Errors.AllocateResult = E_OUTOFMEMORY;
+      Valid &=
+          check(Failed.create() == E_OUTOFMEMORY && Recovery.create() == S_OK,
+                "KMD allocation failure rolls back pending admission");
+      Recovery.destroy();
+      Failed.Errors.AllocateResult = S_OK;
+      Failed.Errors.LockResult = E_ACCESSDENIED;
+      Valid &= check(Failed.create() == E_ACCESSDENIED &&
+                         Failed.Errors.Deallocations == 1 &&
+                         Recovery.create() == S_OK,
+                     "lock failure returns allowance after KMD cleanup");
+    }
+    {
+      Fixture Retained, OtherDevice;
+      if (!check(Retained.create() == S_OK,
+                 "create a cleanup-retained allocation"))
+        return false;
+      Retained.Errors.DeallocateResult = E_FAIL;
+      Retained.destroy();
+      Valid &= check(OtherDevice.create() == E_OUTOFMEMORY &&
+                         Retained.State.LiveHeaps == 1,
+                     "failed deallocation does not release backing allowance");
+      Retained.Errors.DeallocateResult = S_OK;
+      Retained.Table.pfnDestroyHeapAndResource(Retained.Device, Retained.Heap,
+                                               {});
+      Valid &= check(OtherDevice.create() == S_OK,
+                     "successful cleanup retry restores admission");
+    }
+    {
+      Fixture First, Second;
+      HRESULT Results[2]{E_FAIL, E_FAIL};
+      std::atomic<bool> Start{false};
+      auto Create = [&](UINT Index, Fixture &F) {
+        while (!Start.load())
+          std::this_thread::yield();
+        Results[Index] = F.create();
+      };
+      std::thread A(Create, 0, std::ref(First));
+      std::thread B(Create, 1, std::ref(Second));
+      Start = true;
+      A.join();
+      B.join();
+      Valid &=
+          check(((Results[0] == S_OK && Results[1] == E_OUTOFMEMORY) ||
+                 (Results[1] == S_OK && Results[0] == E_OUTOFMEMORY)) &&
+                    First.Errors.Allocations + Second.Errors.Allocations == 1 &&
+                    feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                    Charged == Limit,
+                "concurrent pending admissions cannot oversubscribe the cap");
+    }
+    {
+      feme::probe::WarpMemoryReservation Overflow;
+      Valid &= check(Overflow.reserve(std::numeric_limits<UINT64>::max()) ==
+                         E_OUTOFMEMORY,
+                     "oversized reservation cannot wrap the charged sum");
+    }
+  }
+  Valid &= check(feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                     Charged == Initial,
+                 "all admission reservations balance after retirement");
+  return Valid;
+}
+
 bool runHeapScenario(const wchar_t *Name) {
   bool Passed = false;
   if (std::wcscmp(Name, L"lifecycle") == 0)
@@ -1511,6 +1646,8 @@ bool runHeapScenario(const wchar_t *Name) {
     Passed = placement();
   else if (std::wcscmp(Name, L"shared-buffer-import") == 0)
     Passed = sharedBufferImport();
+  else if (std::wcscmp(Name, L"memory-admission") == 0)
+    Passed = memoryAdmission();
   else {
     std::fprintf(stderr, "Unknown WARP heap fixture scenario.\n");
     return false;
@@ -2602,7 +2739,8 @@ bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
 }
 
 bool testWarpHeapRangeBounds() {
-  return runHeapScenario(L"placement") &&
+  return runHeapScenario(L"memory-admission") &&
+         runHeapScenario(L"placement") &&
          runHeapScenario(L"shared-buffer-import") &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE2D) &&

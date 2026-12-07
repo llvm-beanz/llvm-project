@@ -11514,7 +11514,192 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 }
 } // namespace
 
+HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
+  if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", L"1"))
+    return report("Change environment after budget initialization",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  ComPtr<ID3D12Device> Other;
+  HRESULT Result = report(
+      "Create second admission device interface",
+      D3D12CreateDevice(Adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&Other)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC Desc{};
+  Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Desc.Width = 2 * 1024 * 1024;
+  Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+  Desc.SampleDesc.Count = 1;
+  Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> First, Second;
+  auto Create = [&](ID3D12Device *Owner, ComPtr<ID3D12Resource> &Resource) {
+    return Owner->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                          D3D12_RESOURCE_STATE_GENERIC_READ,
+                                          nullptr, IID_PPV_ARGS(&Resource));
+  };
+  Result = report("Admit first half-budget resource", Create(Device, First));
+  if (FAILED(Result))
+    return Result;
+  void *Mapped = nullptr;
+  D3D12_RANGE NoRead{0, 0};
+  Result = First->Map(0, &NoRead, &Mapped);
+  if (FAILED(Result))
+    return report("Map admission resource", Result);
+  auto *Words = static_cast<UINT *>(Mapped);
+  Words[0] = 0x12345678;
+  Words[Desc.Width / sizeof(UINT) - 1] = 0xabcdef01;
+  auto Denied = [&] {
+    HRESULT Rejected = report("Over-cap allocation through second interface",
+                              Create(Other.Get(), Second));
+    HRESULT FirstReason = report("First admission device removal reason",
+                                 Device->GetDeviceRemovedReason());
+    HRESULT SecondReason = report("Second admission device removal reason",
+                                  Other->GetDeviceRemovedReason());
+    if (Rejected != E_OUTOFMEMORY || Second || FirstReason != S_OK ||
+        SecondReason != S_OK)
+      return report("Budget denial was not clean public out-of-memory", E_FAIL);
+    if (Words[0] != 0x12345678 ||
+        Words[Desc.Width / sizeof(UINT) - 1] != 0xabcdef01)
+      return report("Budget denial corrupted retained storage", E_FAIL);
+    return S_OK;
+  };
+  Result = Denied();
+  if (FAILED(Result))
+    return Result;
+  ID3D12Pageable *Pageable = First.Get();
+  Result = report("Evict admission resource", Device->Evict(1, &Pageable));
+  if (FAILED(Result) || FAILED(Result = Denied()))
+    return Result;
+  Result = report("Remake admission resource resident",
+                  Device->MakeResident(1, &Pageable));
+  if (FAILED(Result))
+    return Result;
+  First->Unmap(0, nullptr);
+  First.Reset();
+  Result = report("Recover admission after backing retirement",
+                  Create(Other.Get(), Second));
+  if (FAILED(Result))
+    return Result;
+  Second.Reset();
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Result =
+      report("Create shared admission resource",
+             Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED,
+                                             &Desc, D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&First)));
+  if (FAILED(Result))
+    return Result;
+  HANDLE Shared = nullptr;
+  Result = report("Export admission resource",
+                  Device->CreateSharedHandle(First.Get(), nullptr, GENERIC_ALL,
+                                             nullptr, &Shared));
+  if (FAILED(Result))
+    return Result;
+  HRESULT Opened =
+      report("Over-cap shared import",
+             Other->OpenSharedHandle(Shared, IID_PPV_ARGS(&Second)));
+  HRESULT Reason = report("Shared admission removal reason",
+                          Other->GetDeviceRemovedReason());
+  if (Opened != E_OUTOFMEMORY || Second || Reason != S_OK) {
+    if (!CloseHandle(Shared))
+      report("Close admission shared handle",
+             HRESULT_FROM_WIN32(GetLastError()));
+    return report("Shared budget denial was not clean out-of-memory", E_FAIL);
+  }
+  First.Reset();
+  Result = report("Recover import after source retirement",
+                  Other->OpenSharedHandle(Shared, IID_PPV_ARGS(&Second)));
+  if (!CloseHandle(Shared))
+    return report("Close admission shared handle",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  if (FAILED(Result))
+    return Result;
+  Second.Reset();
+  D3D12_DESCRIPTOR_HEAP_DESC Descriptors{};
+  Descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  Descriptors.NumDescriptors = 100000;
+  ComPtr<ID3D12DescriptorHeap> DescriptorHeap;
+  Result = report("Over-cap descriptor storage",
+                  Device->CreateDescriptorHeap(&Descriptors,
+                                               IID_PPV_ARGS(&DescriptorHeap)));
+  if (Result != E_OUTOFMEMORY || DescriptorHeap ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Descriptor denial was not clean out-of-memory", E_FAIL);
+  Descriptors.NumDescriptors = 2;
+  Result = report("Recover descriptor admission",
+                  Device->CreateDescriptorHeap(&Descriptors,
+                                               IID_PPV_ARGS(&DescriptorHeap)));
+  if (FAILED(Result))
+    return Result;
+  DescriptorHeap.Reset();
+  D3D12_QUERY_HEAP_DESC Queries{};
+  Queries.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  Queries.Count = 1000000;
+  ComPtr<ID3D12QueryHeap> QueryHeap;
+  Result = report("Over-cap query storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (Result != E_OUTOFMEMORY || QueryHeap ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Query denial was not clean out-of-memory", E_FAIL);
+  Queries.Count = 4;
+  Result = report("Recover query admission",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  QueryHeap.Reset();
+  Queries.Count = 150000;
+  Result = report("Admit retained query storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandAllocator> QueryAllocator;
+  ComPtr<ID3D12GraphicsCommandList> QueryList;
+  Result = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                          IID_PPV_ARGS(&QueryAllocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                       QueryAllocator.Get(), nullptr,
+                                       IID_PPV_ARGS(&QueryList));
+  if (FAILED(Result))
+    return report("Create query retention recording", Result);
+  QueryList->EndQuery(QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+  Result = QueryList->Close();
+  if (FAILED(Result))
+    return report("Close query retention recording", Result);
+  QueryHeap.Reset();
+  Result = report("Retained query storage remains charged",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (Result != E_OUTOFMEMORY || QueryHeap ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Recorded query storage escaped admission accounting",
+                  E_FAIL);
+  QueryList.Reset();
+  QueryAllocator.Reset();
+  Result = report("Recover query admission after recording retirement",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  QueryHeap.Reset();
+  Result = report("Admission recovery removal reason",
+                  Other->GetDeviceRemovedReason());
+  if (SUCCEEDED(Result))
+    std::puts("W2 bounded memory admission PASS");
+  return Result;
+}
+
 int wmain(int Argc, wchar_t **Argv) {
+  bool MemoryAdmission =
+      Argc == 2 && std::wcscmp(Argv[1], L"--memory-admission") == 0;
+  bool RejectMemoryBudget =
+      Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
+  if ((MemoryAdmission || RejectMemoryBudget) &&
+      !SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES",
+                               MemoryAdmission ? L"4194304" : Argv[2])) {
+    report("Configure bounded admission fixture",
+           HRESULT_FROM_WIN32(GetLastError()));
+    return 1;
+  }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;
   bool TextureAliasUAVHistory = false;
   auto UAVProducerType = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -13223,7 +13408,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
-      !UAVHistory) {
+      !UAVHistory && !MemoryAdmission && !RejectMemoryBudget) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -13253,6 +13438,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-][ordered-]planar-state-history "
         "{nv12,p010,p016} {scalar,array} {direct,compute} {ordinary,split}|"
         "--[reference-]budgeted-residency|"
+        "--memory-admission|"
+        "--reject-memory-budget VALUE|"
         "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-]shared-texture {uint,rgba8,bc1} [1d]|"
@@ -13452,6 +13639,16 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool ValidRejection = ExpectShaderRejection &&
                         DeviceResult == DXGI_ERROR_DEVICE_REMOVED && !Device;
+  if (RejectMemoryBudget) {
+    bool Refused = DeviceResult == E_INVALIDARG && !Device &&
+                   GetModuleHandleW(L"d3d10warp.dll") == Module &&
+                   !GetModuleHandleW(L"feme_warp_reference.dll") &&
+                   checkExports(Module, WarpExports) == S_OK;
+    return report("Invalid memory budget refused before device admission",
+                  Refused ? S_OK : E_FAIL) == S_OK
+               ? 0
+               : 1;
+  }
   if (GetModuleHandleW(L"d3d10warp.dll") != Module) {
     Result = report("Selected module mismatch", E_FAIL);
     ValidRejection = false;
@@ -13467,6 +13664,11 @@ int wmain(int Argc, wchar_t **Argv) {
       Result = checkExports(Compiler, CompilerExports);
     else if (!ExpectShaderRejection && SUCCEEDED(Result))
       Result = report("Missing owned compiler exports", E_FAIL);
+  }
+  if (MemoryAdmission) {
+    if (SUCCEEDED(Result))
+      Result = exerciseMemoryAdmission(Device.Get(), Adapter.Get());
+    return FAILED(Result) ? 1 : 0;
   }
   if (SUCCEEDED(Result))
     Result = exerciseBuffer(Device.Get(),

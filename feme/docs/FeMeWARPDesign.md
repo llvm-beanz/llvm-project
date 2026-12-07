@@ -1475,11 +1475,14 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. This is a design decision, not an implemented
-limit or a completed acceptance gate. The existing UMD forwards heap residency
-to the runtime/KMD; the accounting and configuration described here still
-require implementation and public validation. This decision does not waive
-other W2 gates or the completed product's feature level 12_2 obligations.
+under global memory pressure. Profile210 implements the configuration and
+accounting for KMD backing, resource/transition metadata, descriptor slots and
+retained query storage, with bounded public denial/recovery controls. Complete
+compiler/execution/cache and retained command/pipeline accounting still needs
+implementation and validation; this is not a completed acceptance gate.
+The UMD continues forwarding heap residency to the runtime/KMD. This decision
+does not waive other W2 gates or the completed product's feature level 12_2
+obligations.
 
 #### Configuration and scope
 
@@ -1505,11 +1508,21 @@ reservation.
 | Runtime pressure | Refuse new storage admissions when Windows/job limits or insufficient commit headroom require it, even below the configured cap. Do not shrink the cap or invalidate existing resources to meet a moving target. |
 | Hardware threads | Do not multiply the budget by the hardware-thread count. Worker concurrency is separate; its scratch storage must fit within the allowance. |
 
-These are logical policy settings, not existing environment variables or
-command-line options. The implementation must expose an explicit override and
-diagnostics for the selected mode, effective cap, charged/pending bytes and
-denial reason. Configuration transport and headroom checks must be documented
-with their implementation rather than presented as working controls now.
+The configuration transport is the process environment variable
+`FEME_WARP_MEMORY_BUDGET_BYTES`: leave it unset or set it to `auto` for the
+automatic policy, or supply a positive decimal byte count. Zero, signs,
+whitespace, units and overflowing values are invalid, not unlimited mode.
+Configuration is initialized once before device storage admission; changing
+the variable afterward does not alter the cap. Initialization logs the mode
+and cap, and denial diagnostics include the request, cap, combined
+charged/pending bytes and reason.
+
+Each reservation checks `GlobalMemoryStatusEx`'s process-available commit and
+virtual-address-space headroom, then atomically reserves against the shared
+cap. These snapshots are not reservations of OS memory; native allocation and
+job-limit enforcement remain authoritative. The current implementation does
+not yet bound every compiler/executor/cache allocation. Do not describe the
+partial accounting as the complete process-memory contract.
 
 Do not continuously derive the cap from currently available RAM or silently
 raise it as memory becomes available. Current availability is neither stable

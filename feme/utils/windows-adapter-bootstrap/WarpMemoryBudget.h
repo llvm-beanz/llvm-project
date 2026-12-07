@@ -1,0 +1,48 @@
+//===- WarpMemoryBudget.h - Process-wide WARP memory admission ----*- C++
+//-*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef FEME_UTILS_WINDOWS_ADAPTER_BOOTSTRAP_WARPMEMORYBUDGET_H
+#define FEME_UTILS_WINDOWS_ADAPTER_BOOTSTRAP_WARPMEMORYBUDGET_H
+
+#include <windows.h>
+
+#include <utility>
+
+namespace feme {
+namespace probe {
+
+/// Parse an explicit byte cap or select the memory-based automatic allowance.
+HRESULT selectWarpMemoryBudget(const wchar_t *Setting, UINT64 PhysicalBytes,
+                               UINT64 &Limit);
+/// Initialize the process-lifetime policy before device storage admission.
+HRESULT initializeWarpMemoryBudget();
+/// Snapshot the limit and all live or pending reservations.
+HRESULT getWarpMemoryBudget(UINT64 &Limit, UINT64 &Charged);
+
+/// Retain a charge until its storage is retired or creation rolls back.
+class WarpMemoryReservation {
+  UINT64 Bytes = 0;
+
+public:
+  WarpMemoryReservation() = default;
+  WarpMemoryReservation(const WarpMemoryReservation &) = delete;
+  WarpMemoryReservation &operator=(const WarpMemoryReservation &) = delete;
+  WarpMemoryReservation(WarpMemoryReservation &&Other)
+      : Bytes(std::exchange(Other.Bytes, 0)) {}
+  ~WarpMemoryReservation();
+  HRESULT reserve(UINT64 Size);
+  void swap(WarpMemoryReservation &Other) { std::swap(Bytes, Other.Bytes); }
+  /// Failed deallocation must not make unreleased backing available again.
+  void retainLeakedBacking();
+};
+
+} // namespace probe
+} // namespace feme
+
+#endif
