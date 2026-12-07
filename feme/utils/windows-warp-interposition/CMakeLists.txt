@@ -513,7 +513,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
-  set(FEME_WARP_PROFILE_VERSION 204)
+  set(FEME_WARP_PROFILE_VERSION 205)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -2216,9 +2216,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             set(selector static-mirror-narrow-sampler-views)
           endif()
           set(gate "os-routed-warp-compiler-${gate_mode}${sampling}-${format}-sampler-views")
+          set(shape_prefix "")
+          if(NOT format MATCHES "^bc[67]")
+            set(shape_prefix "2d-array-")
+          endif()
           feme_add_probe_test(NAME "${gate}"
             COMMAND warp-compiler-harness "--${mode}${selector}"
-              "${WARP_COMPILER_OUTPUT_DIR}/owned-${sampling}-sampler-view-compute.dxil"
+              "${WARP_COMPILER_OUTPUT_DIR}/owned-${shape_prefix}${sampling}-sampler-view-compute.dxil"
               "${format}")
           string(APPEND FEME_WARP_BC_SAMPLER_GATES "    \"${gate}\",\n")
         endforeach()

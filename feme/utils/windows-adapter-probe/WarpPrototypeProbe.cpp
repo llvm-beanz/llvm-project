@@ -9121,7 +9121,8 @@ HRESULT exerciseTextureViews(
                   const UINT Codes[] = {Clamp ? 0u : 2u, Clamp ? 1u : 3u, 6, 7};
                   UINT Code =
                       BC3 ? (Seven ? (Pixel & 1 ? 7 : 6) : (Pixel & 1 ? 5 : 3))
-                          : Codes[Pixel & 3];
+                          : Codes[(Pixel + (MirrorSampling ? Pixel / 4 : 0)) &
+                                  3];
                   for (UINT Bit = 0; Bit < 3; ++Bit) {
                     UINT BitOffset = C * 64 + 16 + Pixel * 3 + Bit;
                     Block[BitOffset / 8] |= static_cast<unsigned char>(
@@ -9823,7 +9824,7 @@ HRESULT exerciseTextureViews(
           // Negative W selects depth2 for MIRROR and depth3 for MIRROR_ONCE.
           MirrorBase += ((Index ? 3 : 2) - Slice) * 40;
         }
-        if (MirrorSampling && !OneDimension && !Cube && !Compressed) {
+        if (MirrorSampling && !OneDimension && !Cube && !BC6 && !BC7) {
           MirrorRow = !Index && Thread == 2 ? 0 : 1;
         }
         for (UINT C = 0; C < 4; ++C) {
@@ -9862,7 +9863,7 @@ HRESULT exerciseTextureViews(
                   return -1.0;
                 bool Seven = (Case & 1) == 0;
                 const UINT Codes[] = {2, 3, 6, 7};
-                UINT Code = Codes[X & 3];
+                UINT Code = Codes[(X + Row) & 3];
                 if (!Seven && Code >= 6)
                   return Code == 7 ? 1.0 : (BC45Signed ? -1.0 : 0.0);
                 double Low = BC45Signed ? -100 : 50;
@@ -9878,10 +9879,12 @@ HRESULT exerciseTextureViews(
               bool High = Case & 1;
               bool Equal = BC1 && Case % 3 == 0;
               bool Four = BC1 && !Equal && !High;
-              UINT Code = (X + 2) & 3;
+              UINT Code = Row & 1 ? (X & 1 ? 3 : 2) : (X + 2) & 3;
               if (Channel == 3)
                 return BC1   ? (Code == 3 && !Four ? 0.0 : 1.0)
-                       : BC2 ? (X & 1 ? 5.0 : 1.0) / 15
+                       : BC2 ? (Row & 1 ? (X & 1 ? 15.0 : 10.0)
+                                        : (X & 1 ? 5.0 : 1.0)) /
+                                   15
                              : (High ? (X & 1 ? 3.0 : 2.0)
                                      : (X & 1 ? 36.0 : 73.0)) /
                                    255;
