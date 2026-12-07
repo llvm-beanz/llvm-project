@@ -150659,3 +150659,48 @@ C:\dev\Direct3D\.github\copilot-instructions.md was unavailable at that path;
 no external checkout was modified. This append preserves the preceding
 9665551 bytes, SHA256
 0fadd09ca963c49220c3cfa0888c74e0a327611b6ce2fcafcc073f1a5cefc2ac.
+
+# W2 profile210 bounded backing and metadata admission
+
+Implementation 2c3c0fff4210 adds the first production slice of the selected
+conservative memory admission contract. One stable UMD/process cap defaults
+to min(1 GiB, physical RAM / 16), with the explicit positive decimal
+FEME_WARP_MEMORY_BUDGET_BYTES override. Pending/live backing, resource and
+transition metadata, descriptor slots and retained query slots are charged.
+Eviction and failed deallocation retain allowance; placed aliases add
+metadata only. Import failures are not disguised as budget failures.
+
+The new bounded native controls verify exact clean allocation/import/query/
+descriptor denials, eviction/recording retention, retirement and recovery,
+and invalid-configuration initialization refusal. Callback fixtures cover
+distinct devices, concurrent/exact-cap admission, rollback and cleanup retry.
+No global pressure or priority-ordering experiment ran on this shared host.
+
+Actual check-feme at clean bc6d4f6c7bf9 passed 4573 expanded cases, with
+1500 unique physical PASS records, 15 skipped and 10 unsupported in
+912.91 seconds after verified FeMe Vulkan preflight. All 361 selected public
+memory-path registrations passed in 361.93 seconds, exactly covering all
+354 selected required gates plus seven existing additional controls.
+Profile210 has 8104 unique required gates, 8159 registrations and 8125
+compiler-prefix names; this was not a new complete public sweep.
+Default-budget native source/device/resource/provenance and removal gates
+were zero, with matching main/package compiler DLL hashes.
+
+Evidence and explicit remaining scope are committed in 942442b31602.
+Windows checkout formatter invocation guidance is committed in bc6d4f6c7bf9.
+Full-suite evidence remains pinned to its actual tested revision; rebuilding
+revision metadata after documentation/notes commits does not relabel it.
+The simplified Roadmap.md blob remains
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+W2 is not complete. Next implement bounded decoded-image/compiler/execution/
+cache workspace and remaining retained command/pipeline allowances before
+claiming the full admission contract. Do not insert late budget refusal in
+asynchronous dispatch and convert admitted work into device removal.
+Foreign texture/planar interoperability or verified public refusal and
+the other admitted-operation acceptance matrices remain independent gates.
+No guessed foreign layout, substituted unsupported-operation OOM, new
+clean-refusal exception, or milestone closure is claimed.
+
+This append preserves the preceding 9667207 bytes, SHA256
+e95e497d373738687680a35938a5f7a55cc6b9671a9bcf91bdaf1ca319c46ef3.
