@@ -771,6 +771,50 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v209 clean public indirect-signature refusal
+
+Implementation b1b1764acb00 strengthens the existing40 original-DXIL
+owned/reference indirect constant, CBV/raw SRV/raw UAV and structured
+SRV/UAV root controls, including strides20/32/2048 and held execution.
+Each first checks three malformed command signatures: a20-byte stride
+smaller than the24-byte packed payload, a missing root signature for
+root-changing arguments, and descending root argument indices. Every
+case must return exactly E_INVALIDARG with null output and a healthy
+device. Subsequent valid signature creation and execution retain the
+independent scalar outputs, complete source/output guards, partial root
+resets, count/zero-work limits, fresh replay and held lifetimes.
+
+A preliminary descending-root diagnostic returns E_INVALIDARG on both
+stock WARP and FeMe. It does not establish a valid workload needing
+relaxed validation; all temporary diagnostic code is removed.
+Production ordering checks remain unchanged. The public argument-layout
+contract is described in
+[Indirect Drawing](https://learn.microsoft.com/en-us/windows/win32/direct3d12/indirect-drawing)
+and [D3D12_INDIRECT_ARGUMENT_DESC](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_indirect_argument_desc);
+the latter explicitly requires sorted constant offsets.
+
+The initial40 gates pass in3.16 seconds. A temporary valid-stride mutant
+substitutes the valid32-byte stride for the undersized case; all40 fail
+because successful signature creation is not clean refusal. The mutation
+is restored before the clean build. All48 registered public indirect
+controls then pass in5.85 seconds, including all40 strengthened controls
+and120 observed exact E_INVALIDARG results followed by valid execution.
+At clean b1b1764acb00, actual check-feme passes4,573 expanded cases
+(1,500 physical PASS records,15 skipped,10 unsupported) in656.99 seconds
+with verified FeMe CPU Vulkan identity. The public probe changes are
+validated by the standalone package, not inferred from the main suite.
+
+Artifacts: `build-rel\w2-v209-{indirect,valid-signature-mutant,public-indirect,check-feme,registration-audit,validation-audit}.log`.
+Clean owned source/device/resource provenance passes with removal status0
+and matching main/package DLL SHA256
+`1b81da21a0e7de7d306b0460001ba5a6964576fd23d9b190b8995406ebef26fc`.
+Profile209 retains8,102 required gates/8,157 registrations/8,123 compiler
+names, W2-in-progress and null product feature level. No production
+validation, runtime or admission changes and no new full public sweep.
+The remaining indirect/state/query/removal matrices and mandatory foreign
+sharing/refusal and authorized isolated-host residency prerequisites
+still prevent W2 closure; the simplified general roadmap is unchanged.
+
 #### Profile v208 signed vertical anisotropic footprints
 
 Implementation 0a0bdfcd2b97 extends the existing 32 original-DXIL

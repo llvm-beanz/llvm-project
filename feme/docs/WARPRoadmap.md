@@ -1360,6 +1360,30 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public indirect-signature refusal (profile209)
+
+Implementation b1b1764acb00 strengthens 40 existing owned/reference
+indirect constant and raw/structured CBV/SRV/UAV root controls. Before
+valid execution, each requires undersized strides, missing root signatures
+and descending root argument order to return exactly E_INVALIDARG, a null
+signature and S_OK device-removal status. Existing independent scalar
+outputs, guards, root resets, count/zero-work cases, replay and held
+lifetimes then pass. Stock WARP also rejects descending root order;
+the existing production ordering validation is intentionally unchanged.
+
+All 48 registered public indirect controls pass in5.85 seconds, including
+these120 clean refusals. A valid-stride counterfactual fails all40 refusal
+controls rather than accepting successful signature creation as rejection.
+At clean b1b1764acb00, actual `check-feme` passes4,573 expanded cases in
+656.99 seconds. Logs and exact PASS-name audits:
+`build-rel\w2-v209-{public-indirect,valid-signature-mutant,check-feme,validation-audit}.log`.
+
+Profile209 retains8,102 unique required gates,8,157 registrations and
+8,123 compiler-prefix names. No production validation, admission or runtime
+changes; no new full public sweep is claimed. Other indirect, state,
+query/removal and binding/resource matrices, foreign sharing/refusal and
+authorized isolated-host residency remain open. W2 is incomplete.
+
 ### W2 signed vertical anisotropic footprints (profile208)
 
 Implementation 0a0bdfcd2b97 strengthens the existing 32 owned/reference
