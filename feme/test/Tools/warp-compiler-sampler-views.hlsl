@@ -112,7 +112,7 @@ SAMPLER_TYPE sampling[2] : register(s3, space7);
 #endif
 RWByteAddressBuffer output : register(u0);
 
-#ifdef CUBE
+#if defined(CUBE) || defined(ANISOTROPIC_SAMPLERS)
 [numthreads(8, 1, 1)]
 #else
 [numthreads(4, 1, 1)]
@@ -204,16 +204,24 @@ RWByteAddressBuffer output : register(u0);
       value *= 256;
 #else
 #ifdef ANISOTROPIC_SAMPLERS
+      bool verticalFootprint = id.x >= 4;
+      float2 first = verticalFootprint ? float2(0.0625, 0.5)
+                                      : float2(0.5, 0.125);
+      float2 second = verticalFootprint ? float2(0.1875, 0.5)
+                                       : float2(0.5, 0.375);
+      float2 gradient = verticalFootprint
+                            ? float2(0, (id.x & 1) ? -1.0 : 1.0)
+                            : float2(0.5, 0);
 #ifdef SCALAR_VIEW
-      coordinate = float2(0.5, 0.125);
-      secondCoordinate = float2(0.5, 0.375);
+      coordinate = first;
+      secondCoordinate = second;
 #else
-      coordinate = float3(0.5, 0.125, id.x >> 1);
-      secondCoordinate = float3(0.5, 0.375, id.x >> 1);
+      coordinate = float3(first, (id.x >> 1) & 1);
+      secondCoordinate = float3(second, (id.x >> 1) & 1);
 #endif
 #define SAMPLE_ANISOTROPIC(S)                                                  \
-  (input[index].SampleGrad(S, coordinate, float2(0.5, 0), float2(0, 0)) +          \
-   input[index].SampleGrad(S, secondCoordinate, float2(0.5, 0), float2(0, 0)))
+  (input[index].SampleGrad(S, coordinate, gradient, float2(0, 0)) +               \
+   input[index].SampleGrad(S, secondCoordinate, gradient, float2(0, 0)))
 #ifdef STATIC_SAMPLERS
       if (index)
         value = SAMPLE_ANISOTROPIC(sampling1);

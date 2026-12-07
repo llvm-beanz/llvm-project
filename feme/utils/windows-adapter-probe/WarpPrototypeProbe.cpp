@@ -8947,7 +8947,7 @@ HRESULT exerciseTextureViews(
                           : Cube                 ? 12
                           : Volume || ScalarView ? 2
                                                  : 6;
-  UINT Threads = Cube ? 8 : 4;
+  UINT Threads = Cube || AnisotropicSampling ? 8 : 4;
   UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
   bool CheckTextureStorage = TextureUAV || Compressed;
   UINT OutputOffset = CheckTextureStorage ? UploadBytes : 0;
@@ -9792,6 +9792,7 @@ HRESULT exerciseTextureViews(
         continue;
       }
       UINT Slice = ScalarView              ? 0
+                   : AnisotropicSampling   ? 1 + (Thread / 2) % 2
                    : Volume && !TextureUAV ? Thread / 2
                                            : 1 + Thread / 2;
       UINT Base = Index * 1000 + 100 + Slice * 40 + Thread;
@@ -9991,13 +9992,14 @@ HRESULT exerciseTextureViews(
             constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
             LinearBorder = HalfBorder[C];
           }
-          // The anisotropic oracle averages X=3.5 in rows0/1 of mip0.
+          // Mip0 averages X=3.5 in rows0/1, or Y=1.5 in columns0/1.
           float Value = static_cast<float>(
               Null && !Index ? 0
               : !Sampling
                   ? (!Index && C >= 2 ? (C == 2 ? 1.0 : 0.0) : Decode(Base))
-              : AnisotropicSampling ? 2 * Decode(Base - Thread - 100) + 17
-              : Cube                ? Decode(Base) + Decode(Base + 40)
+              : AnisotropicSampling
+                  ? 2 * Decode(Base - Thread - 100) + (Thread < 4 ? 17 : 31)
+              : Cube ? Decode(Base) + Decode(Base + 40)
               : MirrorSampling
                   ? Index ? 0.25 * Decode(Base - 1) + 0.75 * Decode(Base) +
                                 Decode(MirrorBase + 3, MirrorRow)
