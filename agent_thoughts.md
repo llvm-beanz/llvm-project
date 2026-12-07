@@ -150556,3 +150556,54 @@ evidence or an explicitly approved tested admission constraint, and the
 remaining admitted-operation matrices. No safe local substitute establishes
 those prerequisites; do not mark W2 complete or infer authorization from a
 repeated request. No pressure testing, error substitution or push.
+
+# W2 profile209 public indirect-signature clean-refusal controls
+
+The renewed request selected the remaining indirect failure matrix rather
+than adding another sampler slice. A bounded descending-root diagnostic
+returnsE_INVALIDARG on both stock WARP and FeMe. Existing ordering
+validation is therefore retained; this is not evidence for relaxing root
+layout validation or accepting an invalid workload. Temporary diagnostics
+were restored exactly before implementation.
+
+Implementationb1b1764acb00 strengthens40 existing native owned/reference
+constant/raw CBV-SRV-UAV/structured SRV-UAV controls, including structured
+strides20/32/2048 and held execution. Three malformed signature cases each
+require exactE_INVALIDARG, a null output and a healthy device:20-byte
+stride versus24-byte packed payload, missing root and descending roots.
+Existing independently checked valid execution follows the rejections,
+preserving scalar outputs, source/output guards, root resets, count/zero
+work, live input snapshots, replay and held lifetime.
+
+Initial40 PASS3.16s. A temporary valid-stride mutant makes all40 fail when
+CreateCommandSignature succeeds, proving that successful creation cannot
+masquerade as clean refusal. After restoring and rebuilding, all48 actual
+registered public indirect gates PASS5.85s, including120 observed exact
+refusals and40 subsequent valid workloads. Main actual check-feme at clean
+b1b1764acb00 PASS4573 expanded cases/1500 physical PASS records,15 skipped,
+10 unsupported in656.99s, with verified FeMe CPU Vulkan identity, two
+workers, sccache, assertions and no precompiled headers. Public probe
+validation comes from the standalone package, not the main suite.
+
+Evidenceeb4d1538d14e records these results and retained W2 prerequisites.
+Artifacts usebuild-rel\w2-v209-* names. Native compute smoke and owned
+source/device/resource gate0/removal0 pass, matching DLL SHA256
+1b81da21a0e7de7d306b0460001ba5a6964576fd23d9b190b8995406ebef26fc.
+Profile209 retains8102 required gates/8157 registrations/8123 compiler
+names and W2-in-progress/null product feature level. There is no new full
+public sweep, production validation/runtime/admission change or exception.
+
+This append preserves9660974 prior bytes, SHA256
+b21e38738ad704804be4f42520e465091f7d0b22096ef48564ad6b0326ad097c.
+After the separate notes commit, rebuild native/package revision metadata
+and verify final clean-HEAD native1/exact40/provenance/DLL matching. Keep
+the full main/public-indirect evidence pinned tob1b1764acb00 and preserve
+the simplified general roadmap blob2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+W2 still requires verified foreign texture/planar interoperability or
+public clean refusal without removal, authorized isolated-host residency/
+priority evidence or an explicitly approved tested admission constraint,
+and completion of the remaining admitted binding/view/counter/state/query/
+indirect/removal matrices. More passing bounded controls cannot replace
+those mandatory prerequisites. No pressure testing on this shared host,
+guessed layouts, error substitution, inferred policy change or push.
