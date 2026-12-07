@@ -1447,9 +1447,9 @@ validated layout metadata, but their API behavior remains distinct.
   plane counts, alignments, and subresource footprints.
 - Resource-state tracking validates and orders accesses; it is not erased just
   because CPU memory is coherent.
-- Residency starts as a coarse budgeted model in which resident allocations
-  are host allocations charged to the adapter. Eviction may retain a backing
-  store, but must preserve contents and fence ordering.
+- W2 uses the conservative backing-store admission contract below, alongside
+  real stock-runtime/KMD residency. Eviction may retain a backing store, but
+  must preserve contents and fence ordering; retained storage remains charged.
 - Shared heaps/resources and shared fences use validated NT handles and the
   selected WDDM lifetime model. Cross-adapter resources preserve the restricted
   layouts, flags, and synchronization rules visible to both adapters.
@@ -1468,6 +1468,113 @@ copy capabilities independently.
 Every shader memory access remains host-bounds checked even where Direct3D
 does not promise a defined out-of-bounds value. Undefined GPU results must not
 become arbitrary reads or writes in the application's CPU address space.
+
+### W2 conservative residency admission contract
+
+The 2026-12-07 decision selects bounded memory admission instead of requiring
+isolated-host pressure/priority-ordering evidence for the W2 development
+profile. The selected acceptance claim is **bounded admission plus correct
+stock-runtime/KMD residency protocol**, not demonstrated priority ordering
+under global memory pressure. This is a design decision, not an implemented
+limit or a completed acceptance gate. The existing UMD forwards heap residency
+to the runtime/KMD; the accounting and configuration described here still
+require implementation and public validation. This decision does not waive
+other W2 gates or the completed product's feature level 12_2 obligations.
+
+#### Configuration and scope
+
+Use one process-wide budget shared by all FeMe devices, not a separate allowance
+per device. Compute the automatic budget once, before the first device admits
+storage, and keep the selected cap fixed for the process lifetime:
+
+```text
+automatic_budget_bytes = min(1 GiB, total_physical_memory_bytes / 16)
+```
+
+GiB and MiB use binary units. The automatic allowance is 512 MiB on an 8 GiB
+machine and 1 GiB on machines with 16 GiB or more. These are conservative
+development defaults, not measured safe thresholds or a physical-memory
+reservation.
+
+| Policy setting | Selected behavior |
+|---|---|
+| Budget mode | Automatic by default, using the startup calculation above. |
+| Explicit budget | A positive byte limit replaces the automatic cap, including for tiny-budget tests and constrained deployments. It does not bypass Windows/job limits or headroom checks. |
+| Configuration lifetime | Establish one process-wide policy before storage admission; later devices do not reset it or acquire independent caps. |
+| Invalid configuration | Diagnose invalid or overflowing explicit values and refuse initialization; do not silently fall back to automatic or unlimited admission. |
+| Runtime pressure | Refuse new storage admissions when Windows/job limits or insufficient commit headroom require it, even below the configured cap. Do not shrink the cap or invalidate existing resources to meet a moving target. |
+| Hardware threads | Do not multiply the budget by the hardware-thread count. Worker concurrency is separate; its scratch storage must fit within the allowance. |
+
+These are logical policy settings, not existing environment variables or
+command-line options. The implementation must expose an explicit override and
+diagnostics for the selected mode, effective cap, charged/pending bytes and
+denial reason. Configuration transport and headroom checks must be documented
+with their implementation rather than presented as working controls now.
+
+Do not continuously derive the cap from currently available RAM or silently
+raise it as memory becomes available. Current availability is neither stable
+nor reserved for FeMe. Windows/job limits, commit availability and actual
+allocation failures remain additional constraints, including after a
+successful local budget check. The cap bounds accounted FeMe-managed storage,
+not total application RSS, D3D12/KMD overhead or machine-wide consumption.
+Independent processes can collectively exhaust memory; the per-process cap
+does not coordinate them or guarantee a pressure-free shared host.
+
+#### Accounting and failure semantics
+
+- Charge actual allocation extents with checked arithmetic, including
+  alignment, private layout storage and retained decoded-image storage.
+  Driver-owned resource/descriptor/query metadata, caches and execution
+  scratch need explicit charges or bounded allowances within the same cap,
+  not unbounded pools outside it.
+- Charge each placed resource's backing heap once rather than charging aliases
+  independently. Imports must be accounted conservatively and cannot bypass
+  the process-wide cap; deduplication requires verified allocation identity.
+- Include pending reservations and storage retained by in-flight work.
+  Atomically reserve a request's charge before allocating or publishing it,
+  and roll back failed requests without leaking budget or exposing partial
+  objects.
+- Charge backing independently of logical residency. `Evict` does not return
+  allowance while the backing remains allocated, and `MakeResident` must not
+  charge the same backing again. Return allowance only after the storage is
+  actually retired, not merely when an application releases one alias or
+  an object remains retained by queued work.
+- Genuine admission exhaustion must produce a clean public out-of-memory
+  failure, without device removal, a published partial object or a success
+  fence for rejected work. Verify the exact public HRESULT and
+  `GetDeviceRemovedReason() == S_OK` through stock D3D12, including imports;
+  a DDI-only error return does not establish that behavior. Unsupported
+  layouts or operations must not be disguised as budget exhaustion.
+- Preserve `MakeResident`, `EnqueueMakeResident`, `Evict`, residency flags,
+  paging-fence ordering and the native priority path. Local admission does not
+  guarantee successful KMD residency. Propagate real KMD failures; do not
+  fabricate successful residency or substitute FeMe's cap for the OS-reported
+  DXGI budget.
+
+The OS budget can fluctuate and residency reservations are not guaranteed
+physical memory; see Microsoft's [residency contract](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency).
+FeMe therefore does not promise strict priority ordering or immunity to
+external pressure merely because its own cap is small.
+
+#### W2 acceptance without host pressure
+
+Exercise the production admission path with tiny explicit budgets rather than
+exhausting system memory. Required deterministic cases cover exact-cap and
+over-cap requests, alignment/overflow, concurrent reservations, shared
+multi-device accounting, placed aliases, imports, failure rollback,
+evict/remake-resident accounting and recovery after actual storage retirement.
+Include retained/in-flight lifetimes and bounded metadata/cache/scratch
+allowances so those paths cannot escape the cap.
+
+Native stock-runtime controls must establish clean public denial and continued
+valid operation after denial. Bounded residency/priority and fence controls,
+plus injected KMD failures, must verify flag preservation, failure propagation,
+contents, ordering and progress. Injected failures complement rather than
+replace public execution evidence. Record the effective budget with results;
+existing bounded reservation tests do not validate this new admission policy.
+Only after these checks pass can the selected residency gate close. Do not run
+global pressure tests on the shared development host or label these checks as
+global pressure/priority-ordering evidence.
 
 ## Commands, Queues, and Synchronization
 
