@@ -1360,6 +1360,38 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 bounded backing and metadata admission (profile210)
+
+Implementation 2c3c0fff4210 begins the selected conservative residency
+contract. The UMD initializes one stable process-wide memory cap, with
+`FEME_WARP_MEMORY_BUDGET_BYTES` selecting a positive decimal override or
+`auto`/unset selecting `min(1 GiB, physical RAM / 16)`. Atomic reservations
+cover KMD backing/private layout storage, resource/transition metadata,
+descriptor slots and retained query slots. Aliases do not duplicate backing
+charges; eviction and failed deallocation do not return backing allowance.
+
+The new bounded native gates verify six exact public out-of-memory denials,
+null outputs and no removal across committed allocation, shared-buffer import,
+descriptor/query storage and recorded-query retention, with successful
+retirement/recovery. Invalid configuration refuses device initialization.
+Callback fixtures cover separate devices, concurrent/exact-cap admission,
+parsing/overflow and allocation/lock/cleanup rollback.
+
+At clean bc6d4f6c7bf9, actual `check-feme` passes 4,573 expanded cases in
+912.91 seconds; all 361 selected public memory-path regressions pass in
+361.93 seconds, including all 354 selected required gates. This is not a new
+complete public sweep. Profile210 has 8,104 unique required gates, 8,159
+registrations and 8,125 compiler-prefix names. Evidence and remaining scope
+are recorded in [the implementation log](WARPImplementationLog.md#profile-v210-bounded-backing-and-metadata-admission).
+
+Decoded-image, compiler/execution/cache and remaining retained command/pipeline
+allowances still need implementation before the full admission contract can
+close. Budget checks must not simply be added inside asynchronous execution
+and turn otherwise admitted work into budget-triggered device removal.
+Foreign-sharing interoperability/refusal and the other admitted-operation
+matrices remain independent W2 requirements. No host pressure testing or new
+clean-refusal exception is claimed; W2 remains incomplete.
+
 ### W2 public indirect-signature refusal (profile209)
 
 Implementation b1b1764acb00 strengthens 40 existing owned/reference

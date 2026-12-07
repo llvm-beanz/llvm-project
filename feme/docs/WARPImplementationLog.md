@@ -771,6 +771,77 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v210 bounded backing and metadata admission
+
+Implementation 2c3c0fff4210 begins the conservative admission contract selected
+on 2026-12-07. The UMD initializes the policy once before device storage
+admission. Unset or `auto` `FEME_WARP_MEMORY_BUDGET_BYTES` selects
+`min(1 GiB, physical RAM / 16)`; a positive decimal byte count overrides it.
+Zero, signs, whitespace, units, overflowing or oversized configuration strings
+reject rather than silently selecting a fallback. Later environment changes
+do not reset the cap. Reservations also check current process commit and
+virtual-address-space headroom; these snapshots do not reserve OS memory or
+override native allocation/job-limit enforcement.
+
+One locked counter includes pending and live reservations across device states.
+Charges include actual KMD allocation extents/private layout tails, heap and
+resource metadata, worst-case lazy transition/state arrays, descriptor slots,
+and query storage retained independently by recordings. Placed aliases add
+their metadata, not another backing allocation. Imports are charged
+conservatively. Failed creation rolls back; eviction retains the backing
+charge. Failed destruction retains the charge until successful deallocation,
+and irrecoverable creation cleanup does not return leaked backing allowance.
+Runtime/KMD residency callbacks, priorities, flags and paging fences are not
+replaced by the local budget.
+
+The new native `owned-memory-admission` gate uses a 4 MiB process cap and
+requires exact E_OUTOFMEMORY, null outputs and S_OK removal status for six
+denials: a second committed allocation, the retry after eviction, shared-buffer
+import, oversized descriptor storage, oversized query storage, and another
+query heap while a released heap's storage is retained by a recording.
+Backing/recording retirement restores successful allocation/import. Existing
+buffer payload sentinels survive denial. The two device interfaces returned by
+public D3D12 need not be distinct devices; separate-device accounting is
+independently verified by callback fixtures with different device states.
+The `owned-invalid-memory-budget` gate requires exact public E_INVALIDARG and
+no device for a zero budget, checking the owned UMD exports.
+
+The existing compiler/DDI fixture additionally checks parser boundaries,
+unchanged outputs on invalid selection, exact-cap admission, simultaneous
+reservations on separate threads/devices, allocation and lock rollback,
+failed-deallocation retention/retry, and metadata-only placed-alias charges.
+No large host allocation is used to exhaust the logical budget.
+
+Validation at clean bc6d4f6c7bf9 (runtime code 2c3c0fff4210):
+
+- Actual `check-feme`: 4,573 expanded passes, 1,500 unique physical PASS records,
+  15 skipped and 10 unsupported in 912.91 seconds; FeMe Vulkan preflight passed.
+- All 361 registered memory-path selections passed in 361.93 seconds: the new
+  gates plus budgeted/initial/placed residency, sharing, timestamp/statistics
+  and unbounded-binding controls. All 354 selected required gates and seven
+  additional registered controls exactly match PASS names. No new complete
+  public sweep is claimed.
+- Profile210 has 8,104 unique required gates, 8,159 registrations and 8,125
+  compiler-prefix names, with both new native controls required.
+- Default-budget native provenance reports clean source bc6d4f6c7bf9,
+  source/device/resource gate zero, removal zero and matching main/package
+  compiler DLL SHA256
+  `f59062906879c1a37c74006ba23d97d36a4052b30c7caab7425f465529382025`.
+
+Logs: `build-rel\w2-v210-{ddi,native-admission,check-feme,main-audit,public-memory-regressions,public-audit,registration-audit,provenance,vulkan-preflight}.log`.
+
+This is not yet complete W2 residency admission. Decoded images, bridge/JIT
+and execution scratch, caches and remaining retained command/pipeline metadata
+need bounded charges or allowances. In particular, execution-time BC decode,
+binding arrays and group-shared allocation currently occur across the compiler
+bridge after submission; a new refusal there would follow the asynchronous
+failure/removal path, not clean public allocation admission. Account or bound
+that workspace before accepting work rather than treating late removal as
+clean denial. The foreign texture/planar contract and the remaining W2
+binding/view/state/query/indirect matrices are unchanged. No pressure testing,
+guessed foreign layout, substituted unsupported-operation OOM or new
+clean-refusal exception is authorized or claimed.
+
 #### Profile v209 clean public indirect-signature refusal
 
 Implementation b1b1764acb00 strengthens the existing40 original-DXIL
