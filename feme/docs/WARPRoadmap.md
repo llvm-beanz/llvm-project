@@ -1245,6 +1245,42 @@ comparison/anisotropy boundaries, compressed rows and cube seams remain.
 Production admission and all foreign-sharing/residency/remaining-operation
 closure prerequisites are unchanged; W2 is not complete.
 
+### W2 BC1-BC5 mirrored V addressing (profile205)
+
+Implementation daf6c48c5a0d strengthens 80 existing owned/reference
+BC1-BC5 UNORM/sRGB/SNORM 2D-array controls without adding registrations.
+The existing native array shaders provide signed V edges: point
+mirrored-repeat selects rows1/0, while linear mirror-once selects row1.
+Independent color-index, explicit-alpha and interpolated-channel oracles
+decode the selected compressed row. BC4/BC5 mirror uploads additionally
+rotate channel indices per row; non-mirrored blocks remain unchanged.
+Selected mips/layers, null/default channels, complete guards, replay and
+held static/dynamic sampler lifetimes remain checked.
+
+All 40 tested old U-only static/dynamic owned/reference shader routes
+fail the strengthened scalar oracle with E_FAIL. All 1,728 combined
+mirrored/compressed sampler controls pass in 648.56 seconds, including
+the 80 strengthened controls, all 832 mirrors, and preserved BC6/BC7
+and non-mirrored controls. All 8,070 required gates, 8,125 registrations
+and 8,091 public compiler names are unchanged.
+Evidence: `build-rel\w2-v205-before-oracle.log`,
+`build-rel\w2-v205-samplers.log` and
+`build-rel\w2-v205-registration-audit.log`.
+
+The actual `check-feme` target passes 4,570 expanded cases (15 skipped,
+10 unsupported) in 615.60 seconds. The subsequent full public compiler
+run passes 8,091 in 1505.78 seconds, with exact profile204 positive names
+and full-run PASS records for all 8,070 required gates.
+Evidence: `build-rel\w2-v205-check-feme.log`,
+`build-rel\w2-v205-public-compiler.log` and
+`build-rel\w2-v205-full-audit.log`.
+
+BC6/BC7 retain their existing first-row fixtures; their row/edge evidence,
+other address/filter combinations, comparison/anisotropy, cube seams and
+remaining admitted-operation matrices still need completion. Production
+admission and the foreign-sharing/isolated-host residency prerequisites
+below are unchanged. W2 remains incomplete.
+
 ### W2 closure-critical prerequisites (2026-12-05)
 
 The clean profile201 build at 3ad68575ad21 still reproduces all eight

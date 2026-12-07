@@ -730,6 +730,65 @@ an implementation success. W2 remains in progress: other binding,
 descriptor/counter/atomic, resource/sharing/residency and synchronization
 acceptance gates still need completion.
 
+#### Profile v205 mirrored BC1-BC5 V addressing
+
+Implementation daf6c48c5a0d strengthens 80 existing BC1-BC5
+UNORM/sRGB/SNORM mirror controls using the existing native 2D-array
+V-edge shaders. Point mirrored-repeat selects rows1/0; linear mirror-once
+selects row1. The scalar oracle independently decodes row-specific color
+indices and BC2 explicit alpha. BC4/BC5 mirror uploads rotate their
+channel indices per row, with independent signed/unsigned interpolation,
+endpoint clamping and absent-channel defaults. Their non-mirrored blocks
+remain unchanged. BC3 alpha behavior and BC6/BC7 first-row fixtures are
+preserved. No shader source, compiler implementation, native layout,
+KMD or production admission change is made.
+
+All 40 old U-only static/dynamic owned/reference routes across the ten
+BC1-BC5 formats fail the strengthened scalar oracle with E_FAIL, not
+device removal (`build-rel\w2-v205-before-oracle.log`). Strict compiler
+probe compilation/linking passes. The shared-prototype probe object also
+compiles under /W4 /WX; requesting its entire target exposes pre-existing
+unused-parameter errors in the unmodified prototype WarpHeap.cpp path.
+That failed full-target log is retained, not counted as a pass or repaired
+as unrelated sampler work (`build-rel\w2-v205-build.log` and
+`build-rel\w2-v205-prototype-build.log`).
+
+The combined mirrored/compressed public sweep passes 1,728 controls in
+648.56 seconds, including all 80 strengthened BC1-BC5 cases, all 832 mirrors
+and preserved non-mirrored/BC6/BC7 cases
+(`build-rel\w2-v205-samplers.log`). All 8,070 unique required gates,
+8,125 registrations and 8,091 compiler-prefix names remain unchanged
+(`build-rel\w2-v205-registration-audit.log`). Static/dynamic samplers,
+selected mip/layers, live/null replacements, independent numeric and
+complete byte/guard oracles, replay and held lifetimes remain checked.
+
+At implementation daf6c48c5a0d, the actual `check-feme` target passes
+4,570 expanded cases (1,500 physical PASS records, 15 skipped and 10
+unsupported) in 615.60 seconds. After main/native-to-package refresh,
+the full public compiler run passes 8,091 in 1505.78 seconds. Full suites
+run sequentially with two workers/900-second per-test timeout and verified
+FeMe CPU Vulkan identity. All 8,070 required gates have full public PASS
+records; all 8,091 names exactly match profile204.
+Logs: `build-rel\w2-v205-vulkan-preflight.log`,
+`build-rel\w2-v205-check-feme.log`,
+`build-rel\w2-v205-package-build.log`,
+`build-rel\w2-v205-public-compiler.log` and
+`build-rel\w2-v205-full-audit.log`.
+
+After the separate evidence and root-notes commits, refresh main/native
+before the package and verify all 80 strengthened BC1-BC5 controls, the
+native compiler fixture and exact clean-HEAD owned source/DLL provenance.
+Keep that final evidence in `build-rel\w2-v205-final-native.log`,
+`build-rel\w2-v205-final-bc15.log` and
+`build-rel\w2-v205-final-provenance.log`; do not describe these full
+implementation-commit sweeps as a new full final-HEAD sweep.
+
+Schema205 remains W2 in progress/null complete product feature level.
+BC6/BC7 row/edge evidence, other admitted sampler combinations and the
+remaining operation matrices stay open, as do foreign interoperability/
+clean refusal and authorized isolated-host residency/priority evidence.
+No additional acceptance exception is authorized.
+
 #### Profile v204 mirrored native 2D/array V addressing
 
 Sampler implementation 0215d9eabea2 strengthens 288 existing native
