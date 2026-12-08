@@ -11,6 +11,7 @@
 #include "feme/Core/Context.h"
 #include "feme/Core/Module.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/ExecutionEngine/RTDyldMemoryManager.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/SourceMgr.h"
@@ -101,6 +102,30 @@ TEST(JITEngineTest, RunsThreadIdShaderAgainstARawBuffer) {
   ASSERT_THAT_ERROR((*Engine)->dispatch(Resources, {1, 1, 1}), Succeeded());
 
   EXPECT_EQ(Buffer, (std::vector<int32_t>{0, 1, 2, 3}));
+}
+
+TEST(JITEngineTest, COFFMemoryManagerFailureIsRecoverable) {
+  Context Ctx;
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(ShaderIR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  StageCompileOptions Opts;
+  Opts.WaveSize = 4;
+  unsigned Calls = 0;
+  auto Stage =
+      CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts,
+                            [&]() -> std::unique_ptr<RTDyldMemoryManager> {
+                              ++Calls;
+                              return nullptr;
+                            });
+#ifdef _WIN32
+  EXPECT_THAT_EXPECTED(Stage, Failed());
+  EXPECT_GT(Calls, 0u);
+#else
+  EXPECT_THAT_EXPECTED(
+      Stage, FailedWithMessage("COFF memory manager requires a COFF target"));
+  EXPECT_EQ(Calls, 0u);
+#endif
 }
 
 TEST(JITEngineTest, DispatchReportsPhysicalExtentOverflowWithoutExecuting) {

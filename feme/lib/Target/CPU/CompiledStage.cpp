@@ -35,7 +35,9 @@
 #include "llvm/ExecutionEngine/Orc/Debugging/ELFDebugObjectPlugin.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"
+#include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"
 #include "llvm/ExecutionEngine/Orc/ThreadSafeModule.h"
+#include "llvm/ExecutionEngine/RTDyldMemoryManager.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LegacyPassManager.h"
@@ -149,12 +151,11 @@ llvm::OptimizationLevel toOptimizationLevel(CodeGenOptLevel Level) {
   llvm_unreachable("unknown CodeGenOptLevel");
 }
 
-Expected<std::unique_ptr<CompiledStage>>
-createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
-            StringRef EntryPoint, unsigned RequestedWaveSize,
-            CodeGenOptLevel OptLevel, bool Reference,
-            bool UseRootSignatureForConstants,
-            bool PromoteInferredRootConstants = true) {
+Expected<std::unique_ptr<CompiledStage>> createStage(
+    Context &Ctx, feme::Module M, ShaderStage Stage, StringRef EntryPoint,
+    unsigned RequestedWaveSize, CodeGenOptLevel OptLevel, bool Reference,
+    bool UseRootSignatureForConstants, bool PromoteInferredRootConstants,
+    COFFMemoryManagerFactory CreateMemoryManager) {
   static llvm::once_flag InitFlag;
   llvm::call_once(InitFlag, [] {
     InitializeNativeTarget();
@@ -394,7 +395,32 @@ createStage(Context &Ctx, feme::Module M, ShaderStage Stage,
     return createStringError(inconvertibleErrorCode(),
                              "JIT module failed verification");
 
-  auto JIT = cantFail(orc::LLJITBuilder().create());
+  orc::LLJITBuilder Builder;
+  if (CreateMemoryManager) {
+    auto JTMB = orc::JITTargetMachineBuilder::detectHost();
+    if (!JTMB)
+      return JTMB.takeError();
+    if (!JTMB->getTargetTriple().isOSBinFormatCOFF())
+      return createStringError(inconvertibleErrorCode(),
+                               "COFF memory manager requires a COFF target");
+    Builder.setJITTargetMachineBuilder(std::move(*JTMB));
+    Builder.setObjectLinkingLayerCreator(
+        [CreateMemoryManager = std::move(CreateMemoryManager)](
+            orc::ExecutionSession &ES, jitlink::JITLinkMemoryManager &)
+            -> Expected<std::unique_ptr<orc::ObjectLayer>> {
+          auto Layer = std::make_unique<orc::RTDyldObjectLinkingLayer>(
+              ES, [CreateMemoryManager](const MemoryBuffer &) {
+                return CreateMemoryManager();
+              });
+          Layer->setOverrideObjectFlagsWithResponsibilityFlags(true);
+          Layer->setAutoClaimResponsibilityForObjectSymbols(true);
+          return std::unique_ptr<orc::ObjectLayer>(std::move(Layer));
+        });
+  }
+  auto JITOrErr = Builder.create();
+  if (!JITOrErr)
+    return JITOrErr.takeError();
+  auto JIT = std::move(*JITOrErr);
   if (wantsJITDebugSupport()) {
     if (auto *ObjLinkingLayer =
             dyn_cast<orc::ObjectLinkingLayer>(&JIT->getObjLinkingLayer())) {
@@ -460,24 +486,29 @@ CompiledStage::CompiledStage(CompiledStage &&) noexcept = default;
 CompiledStage &CompiledStage::operator=(CompiledStage &&) noexcept = default;
 
 Expected<std::unique_ptr<CompiledStage>>
-CompiledStage::create(Context &Ctx, feme::Module M, const JITOptions &Opts) {
+CompiledStage::create(Context &Ctx, feme::Module M, const JITOptions &Opts,
+                      COFFMemoryManagerFactory CreateMemoryManager) {
   if (Opts.Reference)
     return createStage(Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint,
                        /*RequestedWaveSize=*/0, Opts.OptLevel,
-                       /*Reference=*/true, Opts.UseRootSignatureForConstants);
+                       /*Reference=*/true, Opts.UseRootSignatureForConstants,
+                       /*PromoteInferredRootConstants=*/true,
+                       std::move(CreateMemoryManager));
 
-  return createStage(Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint,
-                     Opts.WaveSize, Opts.OptLevel, /*Reference=*/false,
-                     Opts.UseRootSignatureForConstants);
+  return createStage(
+      Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint, Opts.WaveSize,
+      Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
+      /*PromoteInferredRootConstants=*/true, std::move(CreateMemoryManager));
 }
 
 Expected<std::unique_ptr<CompiledStage>>
 CompiledStage::create(Context &Ctx, feme::Module M,
-                      const StageCompileOptions &Opts) {
-  return createStage(Ctx, std::move(M), Opts.Stage, Opts.EntryPoint,
-                     Opts.WaveSize, Opts.OptLevel, /*Reference=*/false,
-                     Opts.UseRootSignatureForConstants,
-                     Opts.PromoteInferredRootConstants);
+                      const StageCompileOptions &Opts,
+                      COFFMemoryManagerFactory CreateMemoryManager) {
+  return createStage(
+      Ctx, std::move(M), Opts.Stage, Opts.EntryPoint, Opts.WaveSize,
+      Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
+      Opts.PromoteInferredRootConstants, std::move(CreateMemoryManager));
 }
 
 Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,

@@ -7,7 +7,8 @@ add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
   LINK_LIBS PRIVATE
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage)
-target_compile_definitions(feme_warp_compiler PRIVATE FEME_WARP_COMPILER_EXPORTS)
+target_compile_definitions(feme_warp_compiler PRIVATE
+  FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_dependencies(feme_warp_compiler llvm_vcsrevision_h)
 
 add_llvm_executable(feme-warp-compiler-test PARTIAL_SOURCES_INTENDED

@@ -11584,6 +11584,32 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
                                           D3D12_RESOURCE_STATE_GENERIC_READ,
                                           nullptr, IID_PPV_ARGS(&Resource));
   };
+  // Accounted startup JIT pages change the baseline; use bounded public
+  // allocations to size holders without reading the driver's ledger.
+  auto CalibrateHolder = [&](UINT64 Slack) -> HRESULT {
+    UINT64 Low = 0, High = 4 * 1024 * 1024;
+    for (unsigned I = 0; I < 23 && Low < High; ++I) {
+      Desc.Width = Low + (High - Low + 1) / 2;
+      ComPtr<ID3D12Resource> Candidate;
+      HRESULT Created = Create(Device, Candidate);
+      if (Device->GetDeviceRemovedReason() != S_OK)
+        return report("Holder calibration removed the device", E_FAIL);
+      if (Created == S_OK && Candidate)
+        Low = Desc.Width;
+      else if (Created == E_OUTOFMEMORY && !Candidate)
+        High = Desc.Width - 1;
+      else
+        return report("Unexpected holder calibration result",
+                      FAILED(Created) ? Created : E_UNEXPECTED);
+    }
+    if (Low != High || Low <= Slack)
+      return report("Holder calibration did not converge", E_FAIL);
+    Desc.Width = Low - Slack;
+    std::printf("Calibrated admission holder: bytes=%llu slack=%llu\n",
+                static_cast<unsigned long long>(Desc.Width),
+                static_cast<unsigned long long>(Slack));
+    return S_OK;
+  };
   Result = report("Admit first half-budget resource", Create(Device, First));
   if (FAILED(Result))
     return Result;
@@ -11728,7 +11754,12 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     return Result;
   QueryHeap.Reset();
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-  Desc.Width = 4 * 1024 * 1024 - 65536;
+  Result = CalibrateHolder(65536);
+  if (FAILED(Result))
+    return Result;
+  UINT64 RootHolderBase = Desc.Width + 65536;
+  if (RootHolderBase <= 4 * 65536)
+    return report("Insufficient bounded root admission allowance", E_FAIL);
   Result = report("Admit root budget holder", Create(Device, First));
   if (FAILED(Result))
     return Result;
@@ -11766,7 +11797,7 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
       report("Recover root and static sampler admission", CreateRoot(Root));
   if (FAILED(Result))
     return Result;
-  Desc.Width = 4 * 1024 * 1024 - 4 * 65536;
+  Desc.Width = RootHolderBase - 3 * 65536;
   Result = report("Admit shared static sampler budget holder",
                   Create(Device, First));
   if (FAILED(Result))
@@ -11848,8 +11879,8 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   D3D12_DESCRIPTOR_HEAP_DESC ShaderWindowDesc{};
-  // Admit captured bindings and the fixed stage, but not retained reflection.
-  ShaderWindowDesc.NumDescriptors = 91;
+  // Admit compiler/manager metadata while denying the first mapped JIT block.
+  ShaderWindowDesc.NumDescriptors = 128;
   ComPtr<ID3D12DescriptorHeap> ShaderWindow;
   Result = report("Admit shader metadata window",
                   Device->CreateDescriptorHeap(&ShaderWindowDesc,
@@ -11860,13 +11891,19 @@ RWByteAddressBuffer output : register(u0);
   AdmissionPipelineDesc.pRootSignature = AdmissionRoot.Get();
   AdmissionPipelineDesc.CS = {AdmissionBytecode->GetBufferPointer(),
                               AdmissionBytecode->GetBufferSize()};
-  // Align the queue-sized remainder to deny reflection, not a later wrapper.
   Queries.Count = 9;
   Result = report("Admit compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
     return Result;
-  Desc.Width = 4 * 1024 * 1024 - 65536;
+  ComPtr<ID3D12Resource> CodeWindow;
+  Desc.Width = 4 * 65536;
+  Result = report("Admit JIT mapping window", Create(Device, CodeWindow));
+  if (FAILED(Result))
+    return Result;
+  Result = CalibrateHolder(0);
+  if (FAILED(Result))
+    return Result;
   Result =
       report("Admit command metadata budget holder", Create(Device, First));
   if (FAILED(Result))
@@ -11935,6 +11972,20 @@ RWByteAddressBuffer output : register(u0);
   ShaderWindow.Reset();
   ComPtr<ID3D12PipelineState> AdmissionPipeline;
   Result =
+      report("Over-cap JIT mapped storage",
+             Device->CreateComputePipelineState(
+                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+  if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("JIT mapping denial was not clean out-of-memory", E_FAIL);
+  CodeWindow.Reset();
+  QueryHeap.Reset();
+  Queries.Count = 8396;
+  Result = report("Align retained compiler quota storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  Result =
       report("Over-cap compiled shader storage",
              Device->CreateComputePipelineState(
                  &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
@@ -11942,7 +11993,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 3;
+  Queries.Count = 8390;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -11957,6 +12008,7 @@ RWByteAddressBuffer output : register(u0);
   AdmittedQueues.clear();
   AdmittedSignatures.clear();
   AdmittedLists.clear();
+  QueryHeap.Reset();
   Result = report("Recover command-list admission after metadata retirement",
                   ListDevice->CreateCommandList1(
                       0, D3D12_COMMAND_LIST_TYPE_DIRECT,

@@ -514,7 +514,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(FEME_WARP_PROFILE_VERSION 217)
+  set(FEME_WARP_PROFILE_VERSION 218)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -641,6 +641,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-memory-admission
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "FeMe WARP compiler: JIT mapped memory admission failed"
       --required "FeMe WARP compiler: native reflection admission failed"
       --required "FeMe WARP compiler: control-block admission failed"
       "$<TARGET_FILE:warp-compiler-harness>" --memory-admission)

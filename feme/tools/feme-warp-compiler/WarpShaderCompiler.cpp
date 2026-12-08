@@ -29,6 +29,7 @@
 
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/BinaryFormat/DXContainer.h"
+#include "llvm/ExecutionEngine/SectionMemoryManager.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IntrinsicsDirectX.h"
@@ -54,6 +55,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <Windows.h>
 #include <dxgiformat.h>
 
 namespace {
@@ -714,8 +716,13 @@ struct StageAllocationState
   CompilerMemoryLease BlockCharge;
   std::uint64_t Bytes = 0;
   bool Overflow = false;
+  std::atomic<std::int32_t> JITFailure{0};
   explicit StageAllocationState(CompilerMemoryLease &&Charge)
       : Charge(std::move(Charge)) {}
+  void recordJITFailure(std::int32_t Result) {
+    std::int32_t Expected = 0;
+    JITFailure.compare_exchange_strong(Expected, Result);
+  }
 };
 
 template <typename T> struct StageAllocator {
@@ -748,6 +755,122 @@ template <typename T> struct StageAllocator {
   bool operator!=(const StageAllocator<U> &Other) const noexcept {
     return !(*this == Other);
   }
+};
+
+class StageMemoryMapper final
+    : public llvm::SectionMemoryManager::MemoryMapper {
+  struct Block {
+    CompilerMemoryLease Charge;
+    llvm::sys::MemoryBlock Memory;
+    Block *Next = nullptr;
+    explicit Block(CompilerMemoryLease &&Charge) : Charge(std::move(Charge)) {}
+  };
+  llvm::IntrusiveRefCntPtr<StageAllocationState> State;
+  Block *Blocks = nullptr;
+
+  llvm::sys::MemoryBlock fail(std::error_code &EC, std::int32_t Result,
+                              llvm::StringRef Message) {
+    llvm::errs() << "FeMe WARP compiler: " << Message << "\n";
+    State->recordJITFailure(Result);
+    EC = std::make_error_code(std::errc::not_enough_memory);
+    return {};
+  }
+
+public:
+  explicit StageMemoryMapper(
+      llvm::IntrusiveRefCntPtr<StageAllocationState> State)
+      : State(std::move(State)) {}
+  ~StageMemoryMapper() override {
+    while (Blocks) {
+      auto *Current = std::exchange(Blocks, Blocks->Next);
+      if (auto EC = llvm::sys::Memory::releaseMappedMemory(Current->Memory))
+        llvm::errs() << "FeMe WARP compiler: JIT cleanup failed; retaining "
+                        "allocation charge: "
+                     << EC.message() << "\n";
+      else {
+        CompilerMemoryLease Charge(std::move(Current->Charge));
+        delete Current;
+      }
+    }
+  }
+  llvm::sys::MemoryBlock
+  allocateMappedMemory(llvm::SectionMemoryManager::AllocationPurpose,
+                       std::size_t NumBytes,
+                       const llvm::sys::MemoryBlock *NearBlock, unsigned Flags,
+                       std::error_code &EC) override {
+    SYSTEM_INFO Info{};
+    GetSystemInfo(&Info);
+    std::size_t Granularity = Info.dwAllocationGranularity;
+    constexpr auto Maximum = std::numeric_limits<std::size_t>::max();
+    if (!NumBytes || !Granularity || NumBytes > Maximum - (Granularity - 1))
+      return fail(EC, OutOfMemory, "JIT mapping extent overflow");
+    auto Rounded = ((NumBytes + Granularity - 1) / Granularity) * Granularity;
+    if (Rounded > Maximum - sizeof(Block))
+      return fail(EC, OutOfMemory, "JIT mapping bookkeeping extent overflow");
+    CompilerMemoryLease Charge;
+    auto Result =
+        Charge.reserve(State->Charge.callbacks(), Rounded + sizeof(Block));
+    if (Result)
+      return fail(EC, Result, "JIT mapped memory admission failed");
+    auto Pending =
+        std::unique_ptr<Block>(new (std::nothrow) Block(std::move(Charge)));
+    if (!Pending)
+      return fail(EC, OutOfMemory, "JIT mapping bookkeeping allocation failed");
+    Pending->Memory =
+        llvm::sys::Memory::allocateMappedMemory(Rounded, NearBlock, Flags, EC);
+    if (EC || !Pending->Memory.base())
+      return fail(EC, OutOfMemory, "JIT mapped memory allocation failed");
+    assert(Pending->Memory.allocatedSize() == Rounded &&
+           "Windows JIT mapping exceeded its admitted allocation extent");
+    Pending->Next = Blocks;
+    Blocks = Pending.release();
+    return Blocks->Memory;
+  }
+  std::error_code protectMappedMemory(const llvm::sys::MemoryBlock &Memory,
+                                      unsigned Flags) override {
+    auto EC = llvm::sys::Memory::protectMappedMemory(Memory, Flags);
+    if (EC)
+      llvm::errs() << "FeMe WARP compiler: JIT protection failed: "
+                   << EC.message() << "\n";
+    return EC;
+  }
+  std::error_code releaseMappedMemory(llvm::sys::MemoryBlock &Memory) override {
+    auto **Link = &Blocks;
+    while (*Link && (*Link)->Memory.base() != Memory.base())
+      Link = &(*Link)->Next;
+    if (!*Link) {
+      llvm::errs() << "FeMe WARP compiler: untracked JIT mapping release\n";
+      return std::make_error_code(std::errc::invalid_argument);
+    }
+    if (auto EC = llvm::sys::Memory::releaseMappedMemory(Memory)) {
+      llvm::errs() << "FeMe WARP compiler: JIT mapping release failed: "
+                   << EC.message() << "\n";
+      return EC;
+    }
+    auto *Retired = *Link;
+    *Link = Retired->Next;
+    CompilerMemoryLease Charge(std::move(Retired->Charge));
+    delete Retired;
+    return {};
+  }
+};
+
+struct StageMemoryMapperOwner {
+  CompilerMemoryLease Charge;
+  StageMemoryMapper Mapper;
+  StageMemoryMapperOwner(CompilerMemoryLease &&Charge,
+                         llvm::IntrusiveRefCntPtr<StageAllocationState> State)
+      : Charge(std::move(Charge)), Mapper(std::move(State)) {}
+};
+
+// Destroy the section manager and its mappings before their mapper and lease.
+class StageMemoryManager final : private StageMemoryMapperOwner,
+                                 public llvm::SectionMemoryManager {
+public:
+  StageMemoryManager(CompilerMemoryLease &&Charge,
+                     llvm::IntrusiveRefCntPtr<StageAllocationState> State)
+      : StageMemoryMapperOwner(std::move(Charge), std::move(State)),
+        llvm::SectionMemoryManager(&Mapper) {}
 };
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
@@ -890,10 +1013,35 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     llvm::errs() << "FeMe WARP compiler: stage allocation state failed\n";
     return OutOfMemory;
   }
-  auto Result =
-      feme::cpu::CompiledStage::create(Context, std::move(Module), Options);
-  if (!Result)
-    return report(Result.takeError());
+  feme::cpu::COFFMemoryManagerFactory CreateMemoryManager;
+  if (Info->Memory)
+    CreateMemoryManager =
+        [Allocations]() -> std::unique_ptr<llvm::RTDyldMemoryManager> {
+      CompilerMemoryLease Charge;
+      auto Result = Charge.reserve(Allocations->Charge.callbacks(),
+                                   sizeof(StageMemoryManager));
+      if (Result) {
+        llvm::errs() << "FeMe WARP compiler: JIT manager admission failed\n";
+        Allocations->recordJITFailure(Result);
+        return nullptr;
+      }
+      auto Manager = std::unique_ptr<StageMemoryManager>(new (
+          std::nothrow) StageMemoryManager(std::move(Charge), Allocations));
+      if (!Manager) {
+        llvm::errs() << "FeMe WARP compiler: JIT manager allocation failed\n";
+        Allocations->recordJITFailure(OutOfMemory);
+      }
+      return Manager;
+    };
+  auto Result = feme::cpu::CompiledStage::create(
+      Context, std::move(Module), Options, std::move(CreateMemoryManager));
+  if (!Result) {
+    auto Reported = report(Result.takeError());
+    auto Failure = Allocations->JITFailure.load();
+    return Failure ? Failure : Reported;
+  }
+  if (auto Failure = Allocations->JITFailure.load())
+    return Failure;
   if (!(*Result)->EntryFn) {
     llvm::errs() << "FeMe WARP shader compiler: missing native entry point\n";
     return CompileFailure;

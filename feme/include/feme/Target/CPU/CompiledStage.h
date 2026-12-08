@@ -27,11 +27,13 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
 
 namespace llvm {
+class RTDyldMemoryManager;
 namespace orc {
 class LLJIT;
 } // namespace orc
@@ -46,13 +48,19 @@ namespace feme::cpu {
 
 struct JITOptions;
 
+/// Optional COFF allocator override; a null result fails materialization.
+using COFFMemoryManagerFactory =
+    std::function<std::unique_ptr<llvm::RTDyldMemoryManager>()>;
+
 class CompiledStage {
 public:
   static llvm::Expected<std::unique_ptr<CompiledStage>>
-  create(Context &Ctx, feme::Module M, const JITOptions &Opts);
+  create(Context &Ctx, feme::Module M, const JITOptions &Opts,
+         COFFMemoryManagerFactory CreateMemoryManager = {});
 
   static llvm::Expected<std::unique_ptr<CompiledStage>>
-  create(Context &Ctx, feme::Module M, const StageCompileOptions &Opts);
+  create(Context &Ctx, feme::Module M, const StageCompileOptions &Opts,
+         COFFMemoryManagerFactory CreateMemoryManager = {});
 
   ~CompiledStage();
   CompiledStage(CompiledStage &&) noexcept;
