@@ -12287,6 +12287,20 @@ RWByteAddressBuffer output : register(u0);
   if (Result != E_OUTOFMEMORY || Signature ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Signature denial was not clean out-of-memory", E_FAIL);
+  HANDLE FenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!FenceEvent)
+    return report("Create metadata-limit fence event",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  Result = exerciseMultipleFenceEvents(Device, StackWindow.Get(), FenceEvent);
+  if (!CloseHandle(FenceEvent))
+    Result = report("Close metadata-limit fence event",
+                    HRESULT_FROM_WIN32(GetLastError()));
+  if (FAILED(Result))
+    return Result;
+  Result = report("Runtime-owned fence operations at metadata limit",
+                  Device->GetDeviceRemovedReason());
+  if (FAILED(Result))
+    return Result;
   std::vector<ComPtr<ID3D12CommandQueue>> AdmittedQueues;
   ComPtr<ID3D12CommandQueue> Queue;
   for (UINT I = 0; I < 8; ++I) {

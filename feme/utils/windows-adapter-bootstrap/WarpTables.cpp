@@ -2151,14 +2151,6 @@ void APIENTRY destroyPipeline(D3D12DDI_HDEVICE Device,
   releaseCompiledPipeline(Compiled, Compute);
 }
 
-struct FenceObject {
-  feme::probe::WarpDeviceState *Owner;
-  D3D12DDI_FENCE Placement;
-  FenceObject *Next;
-};
-
-FenceObject *Fences = nullptr;
-
 HRESULT validateFence(const D3D12DDIARG_CREATE_FENCE *Args) {
   if (!Args || Args->FenceCount != 1 || !Args->Fences)
     return E_INVALIDARG;
@@ -2178,39 +2170,31 @@ SIZE_T APIENTRY fenceSize(D3D12DDI_HDEVICE Device,
     reportError(Device, Result);
     return 0;
   }
-  return sizeof(FenceObject);
+  // The runtime owns the monitored placements and all fence operations.
+  return 0;
 }
 
-HRESULT APIENTRY createFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Fence,
+HRESULT APIENTRY createFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE,
                              const D3D12DDIARG_CREATE_FENCE *Args) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
-  if (!Owner || !Fence.pDrvPrivate)
+  if (!Owner)
     return E_INVALIDARG;
   HRESULT Result = validateFence(Args);
   if (FAILED(Result))
     return Result;
   CommandObjectAccess Access;
-  if (*findCommandObject(Fences, Fence.pDrvPrivate))
-    return E_INVALIDARG;
-  // The runtime owns the monitored synchronization object and its kernel
-  // Signal/Wait operations; this object retains only the UMD placements.
-  Fences = new (Fence.pDrvPrivate) FenceObject{Owner, Args->Fences[0], Fences};
   ++Owner->LiveFences;
   return S_OK;
 }
 
-void APIENTRY destroyFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE Fence) {
+void APIENTRY destroyFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE) {
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   CommandObjectAccess Access;
-  auto **Entry = findCommandObject(Fences, Fence.pDrvPrivate);
-  auto *State = *Entry;
-  if (!Owner || !State || State->Owner != Owner) {
+  if (!Owner || !Owner->LiveFences.load()) {
     Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
-  *Entry = State->Next;
-  State->~FenceObject();
   --Owner->LiveFences;
 }
 

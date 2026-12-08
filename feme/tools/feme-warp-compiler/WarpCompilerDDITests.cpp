@@ -2269,28 +2269,45 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   FenceDesc.FenceValue.BaseAddress = 16;
   FenceDesc.Flags = D3D12DDI_FENCE_FLAG_BOTTOM_OF_PIPE;
   D3D12DDIARG_CREATE_FENCE FenceArgs{1, &FenceDesc};
-  Storage FenceStorage(Core.pfnCalcPrivateFenceSize(Device, &FenceArgs));
-  D3D12DDI_HFENCE Fence{FenceStorage.data()};
-  if (Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK ||
-      Owner.LiveFences != 1)
+  D3D12DDI_HFENCE Fence{};
+  UINT64 FenceLimit = 0, BeforeFences = 0, Charged = 0;
+  if (feme::probe::getWarpMemoryBudget(FenceLimit, BeforeFences) != S_OK ||
+      BeforeFences > FenceLimit)
     return false;
-  if (Core.pfnCreateFence(Device, Fence, &FenceArgs) != E_INVALIDARG ||
-      Core.pfnCreateFence(OtherDevice, Fence, &FenceArgs) != E_INVALIDARG ||
-      Owner.LiveFences != 1 || Other.LiveFences)
+  {
+    feme::probe::WarpMemoryReservation Pending;
+    if (BeforeFences < FenceLimit &&
+        Pending.reserve(FenceLimit - BeforeFences) != S_OK)
+      return false;
+    if (Core.pfnCalcPrivateFenceSize(Device, &FenceArgs) || LastError != S_OK ||
+        Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK ||
+        Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK ||
+        Core.pfnCreateFence(OtherDevice, Fence, &FenceArgs) != S_OK ||
+        Owner.LiveFences != 2 || Other.LiveFences != 1)
+      return false;
+    Core.pfnDestroyFence(OtherDevice, Fence);
+    if (LastError != S_OK || Other.LiveFences || Owner.LiveFences != 2)
+      return false;
+    Core.pfnDestroyFence(OtherDevice, Fence);
+    if (LastError != E_INVALIDARG || Owner.LiveFences != 2)
+      return false;
+    LastError = S_OK;
+    Core.pfnDestroyFence(Device, Fence);
+    if (LastError != S_OK || Owner.LiveFences != 1)
+      return false;
+    Core.pfnDestroyFence(Device, Fence);
+    if (LastError != S_OK || Owner.LiveFences)
+      return false;
+    Core.pfnDestroyFence(Device, Fence);
+    if (LastError != E_INVALIDARG || Owner.LiveFences ||
+        Core.pfnCreateFence({}, Fence, &FenceArgs) != E_INVALIDARG ||
+        feme::probe::getWarpMemoryBudget(FenceLimit, Charged) != S_OK ||
+        Charged != FenceLimit)
+      return false;
+  }
+  if (feme::probe::getWarpMemoryBudget(FenceLimit, Charged) != S_OK ||
+      Charged != BeforeFences)
     return false;
-  LastError = S_OK;
-  Core.pfnDestroyFence(OtherDevice, Fence);
-  if (LastError != E_INVALIDARG || Owner.LiveFences != 1)
-    return false;
-  LastError = S_OK;
-  Core.pfnDestroyFence(Device, Fence);
-  if (FAILED(LastError) || Owner.LiveFences)
-    return false;
-  Core.pfnDestroyFence(Device, Fence);
-  if (LastError != E_INVALIDARG || Owner.LiveFences ||
-      Core.pfnCreateFence(Device, Fence, &FenceArgs) != S_OK)
-    return false;
-  Core.pfnDestroyFence(Device, Fence);
   FenceDesc.FenceValue.BaseAddress = 1;
   if (Owner.LiveFences ||
       Core.pfnCreateFence(Device, Fence, &FenceArgs) != E_INVALIDARG)

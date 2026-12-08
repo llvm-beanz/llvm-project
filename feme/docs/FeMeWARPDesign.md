@@ -1197,7 +1197,7 @@ execution state:
 | Device | Object creation, compiler service, queues, worker pool |
 | Command queue | Ordered submission, fence signals, device removal state |
 | Command allocator/list | Reusable storage and typed recorded command stream |
-| Fence | Last signaled 64-bit value, pending waits, host event integration |
+| Fence | Runtime-owned monitored values/waits/events; paired device liveness only, no UMD private storage |
 | Heap/resource | Host allocation, placed/committed layout, mapping, state |
 | Descriptor heap | CPU records plus shader-visible compact descriptor slots |
 | Root signature | Parameter layout, visibility, static samplers, ABI map |
@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile226 implements the configuration and
+under global memory pressure. Profile227 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1486,6 +1486,17 @@ recorders, command-list, queue and indirect-command-signature private objects.
 Queue admission precedes context, synchronization-object and worker creation;
 failed backend creation returns the private-object charge. Allocator epochs
 carry independent charges until their final pool/recorder/list reference retires.
+Native fence creation needs no UMD private storage. The runtime already retains
+the monitored synchronization objects, placements, values, pending waits, events
+and shared-handle ownership. Profile227 removes the unused placement copies and
+their private-object registry instead of adding a fallible quota check.
+Valid private size is zero; creation still validates the supplied placements.
+Paired create/destroy counters occupy the existing device metadata and are
+serialized, including unmatched-destroy rejection. No private-handle identity
+is retained or required for zero-byte objects. Creation and destruction allocate
+no per-fence UMD memory, so a fully reserved allowance needs no fence rejection.
+This eliminates retained storage rather than excluding it from accounting;
+stock runtime/KMD storage and synchronization/failure behavior are unchanged.
 Queue admission also charges the worker's entire reserved stack address extent,
 not just initially committed pages, so later stack growth needs no new admission.
 Checked reads of the process executable's documented PE reserve/commit settings
@@ -1494,8 +1505,8 @@ the large-commit rule. `CreateThread` receives that reservation explicitly.
 No guessed 1 MiB default, worker-count scaling or compiler/Vulkan pool-policy
 change is made. The combined queue/stack lease survives worker exit/join and
 normal backend teardown; failed creation rolls back.
-Their HRESULT-returning creation callbacks reserve before publication and roll back
-failed requests without changing guarded private output.
+Accounted pipeline/command/queue creation callbacks reserve before publication
+and roll back failed requests without changing guarded private output.
 Original recorded-command nodes now reserve their complete fixed extent before
 allocation: dispatch/indirect, buffer/atomic/texture/whole-resource copies,
 immediate writes, queries, UAV clears, barriers and predication. Bundle-recording
@@ -1779,22 +1790,24 @@ does not coordinate them or guarantee a pressure-free shared host.
   public quota phase and recovery/replay/held-lifetime checks. Profile226 admits
   native compiler-side dispatch arrays through bridge24 preparation and a tenth
   independent public quota phase. Copied submission chains, CPU prepared vectors,
-  other execution/cache workspace, fence-private
-  metadata and other worker infrastructure remain
+  other execution/cache workspace and other worker infrastructure remain
   outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
   before the complete admission contract can close.
-- Fence admission needs a different verified failure boundary. A bounded
+- Fence-private storage is eliminated by profile227, not admitted through a
+  newly invented failure boundary. A bounded
   4 MiB native diagnostic returned E_OUTOFMEMORY from the HRESULT-returning
   fence-creation callback, but public `CreateFence` returned
   `DXGI_ERROR_DEVICE_REMOVED`. An earlier fence-sizing diagnostic returned zero
   and reported E_OUTOFMEMORY; public creation still returned removal, with
   `DXGI_ERROR_DRIVER_INTERNAL_ERROR` as the removal reason. Both experiments
-  were removed; production fence behavior is unchanged. Neither a fallible
-  signature nor sizing-time validation proves clean public budget denial.
+  were removed. A later process-local trace confirms that creation failure
+  removes the device before any failed-object destroy callback. Neither a
+  fallible signature nor sizing-time validation proves clean public budget denial.
   Do not add a late fence budget check, fabricate a private size to force
   allocation failure, or exclude this metadata from the contract without an
-  explicit acceptance decision.
+  explicit acceptance decision. The zero-storage implementation retains no
+  placement or registry allocation to charge and needs no such exception.
 - Preserve `MakeResident`, `EnqueueMakeResident`, `Evict`, residency flags,
   paging-fence ordering and the native priority path. Local admission does not
   guarantee successful KMD residency. Propagate real KMD failures; do not
