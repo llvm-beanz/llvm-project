@@ -1025,7 +1025,7 @@ struct CompiledShader : llvm::ThreadSafeRefCountedBase<CompiledShader> {
 };
 
 struct CompilerDispatchWorkspace {
-  CompilerMemoryLease Charge, ArraysCharge;
+  CompilerMemoryLease Charge, ArraysCharge, HeapsCharge;
   llvm::IntrusiveRefCntPtr<CompiledShader> Pipeline;
   std::mutex Mutex;
   std::array<std::uint32_t, 3> InputCounts{}, DescriptorCounts{};
@@ -1047,6 +1047,10 @@ struct CompilerDispatchWorkspace {
   FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> InputSamplers,
       Samplers;
   FeMeWarpBindingStorage<feme::cpu::BoundSamplerBinding> SamplerBindings;
+  FeMeWarpBindingStorage<feme::cpu::FemeDescriptor> BufferHeap;
+  FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> ImageHeap;
+  FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> SamplerHeap;
+  FeMeWarpBindingStorage<feme::cpu::PreparedBoundResourceRange> PreparedRanges;
 
   CompilerDispatchWorkspace() = default;
   CompilerDispatchWorkspace(CompilerMemoryLease &&Charge,
@@ -1106,6 +1110,7 @@ struct CompilerDispatchWorkspaceDeleter {
   void operator()(CompilerDispatchWorkspace *Storage) const {
     CompilerMemoryLease Charge(std::move(Storage->Charge));
     CompilerMemoryLease ArraysCharge(std::move(Storage->ArraysCharge));
+    CompilerMemoryLease HeapsCharge(std::move(Storage->HeapsCharge));
     delete Storage;
   }
 };
@@ -1165,6 +1170,21 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
       llvm::errs() << "FeMe WARP compiler: insufficient workspace inputs\n";
       return InvalidArgument;
     }
+  std::array<std::uint32_t, 3> HeapCounts{Info.ReservedResourceHeapSize,
+                                          Info.ReservedImageHeapSize,
+                                          Info.ReservedSamplerHeapSize};
+  bool HasUnbounded = false;
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges)) {
+    if (Range.RangeSize != UINT32_MAX)
+      continue;
+    HasUnbounded = true;
+    auto &Count = HeapCounts[static_cast<unsigned>(Range.Class)];
+    if (Pending->RangeSizes[Index] > UINT32_MAX - Count) {
+      llvm::errs() << "FeMe WARP compiler: CPU dispatch heap extent overflow\n";
+      return InvalidArgument;
+    }
+    Count += Pending->RangeSizes[Index];
+  }
   Bytes = 0;
   auto AddStorage = [&](const auto &Storage, std::size_t Count) {
     return Add(Bytes, Count, sizeof(Storage[0]));
@@ -1202,6 +1222,28 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
       !Pending->allocateBufferArrays(Ranges, true) ||
       !Pending->allocateImageArrays(Ranges, true)) {
     llvm::errs() << "FeMe WARP compiler: dispatch array allocation failed\n";
+    return OutOfMemory;
+  }
+  auto PreparedRangeCount = HasUnbounded ? Ranges : 0;
+  Bytes = 0;
+  if (!AddStorage(Pending->BufferHeap, HeapCounts[0]) ||
+      !AddStorage(Pending->ImageHeap, HeapCounts[1]) ||
+      !AddStorage(Pending->SamplerHeap, HeapCounts[2]) ||
+      !AddStorage(Pending->PreparedRanges, PreparedRangeCount)) {
+    llvm::errs() << "FeMe WARP compiler: CPU dispatch heap byte overflow\n";
+    return InvalidArgument;
+  }
+  if (Bytes)
+    if (auto Result = Pending->HeapsCharge.reserve(Callbacks, Bytes)) {
+      llvm::errs()
+          << "FeMe WARP compiler: CPU dispatch heap admission failed\n";
+      return Result;
+    }
+  if (!Pending->BufferHeap.allocate(HeapCounts[0]) ||
+      !Pending->ImageHeap.allocate(HeapCounts[1]) ||
+      !Pending->SamplerHeap.allocate(HeapCounts[2]) ||
+      !Pending->PreparedRanges.allocate(PreparedRangeCount)) {
+    llvm::errs() << "FeMe WARP compiler: CPU dispatch heap allocation failed\n";
     return OutOfMemory;
   }
   Storage = std::move(Pending);
@@ -2168,8 +2210,17 @@ static std::int32_t dispatchCompute(void *Pipeline,
   };
   if (Desc->ExecutionFlags & FeMeWarpDispatchCooperativeExecution)
     Resources.ExecutionGuard = &Guard;
-  auto Prepared = feme::cpu::PreparedDispatch::createChecked(Info, Resources,
-                                                             Plan.GroupCount);
+  feme::cpu::DispatchStorage Heaps;
+  if (Workspace)
+    Heaps = {{Storage.BufferHeap.data(), Storage.BufferHeap.size()},
+             {Storage.ImageHeap.data(), Storage.ImageHeap.size()},
+             {Storage.SamplerHeap.data(), Storage.SamplerHeap.size()},
+             {Storage.PreparedRanges.data(), Storage.PreparedRanges.size()}};
+  auto Prepared = RequireWorkspace
+                      ? feme::cpu::PreparedDispatch::createBorrowedChecked(
+                            Info, Resources, Plan.GroupCount, Heaps)
+                      : feme::cpu::PreparedDispatch::createChecked(
+                            Info, Resources, Plan.GroupCount);
   if (!Prepared)
     return report(Prepared.takeError());
   Execution.Extents = Prepared->getBoundResourceRanges();

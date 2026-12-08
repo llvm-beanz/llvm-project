@@ -76,6 +76,16 @@
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
   "compiler_bridge_version": 24,
+  "cpu_dispatch_heap_admission_scope": [
+    "profile228 extends the bridge24 prepared workspace with exact CPU buffer, image and sampler physical heaps and an optional runtime range table",
+    "reflected reserved prefixes plus recorded unbounded extents determine checked capacities; a distinct third lease admits payload before allocation and remains charged through deallocation",
+    "checked borrowed CPU preparation validates all input extents and output capacities before writes, clears required prefixes and refreshes finite/null/dynamic/runtime-sized rows without allocating",
+    "prepared copies borrow caller-owned nonoverlapping storage through invocation; ordinary owned copies retain independent vectors and their previous allocation order",
+    "the compiler workspace mutex spans heap refresh, guards and complete invocation; shared native command clones reuse the same storage and pipeline pin without new execution admission",
+    "focused controls cover mixed finite/unbounded class heaps, short capacity without partial writes, prefix/tail preservation, live refresh, owned copies and each owner/array/CPU-heap one-byte-short rollback and exact-cap lifetime",
+    "the bounded public fixture independently denies CPU heap payload after owner/compiler arrays succeed, requiring clean public Close OOM, allocator/new-list recovery and changing replay including held-source retirement",
+    "ordinary dispatch clients keep their owned-vector and eager unguarded BC paths; submission copies and LLVM/ORC construction bookkeeping remain separate W2 gaps"
+  ],
   "compiler_dispatch_workspace_admission_scope": [
     "profile226 bridge24 adds explicit create, destroy and prepared-dispatch entry points without changing existing dispatch descriptor layouts; native recording creates one compiler workspace per shared frontend workspace",
     "retained-memory callbacks admit the owner and range-size table first, then checked exact input/order/descriptor/binding/access-context/guard/image-layout/sampler arrays before allocating those arrays or publishing the workspace",

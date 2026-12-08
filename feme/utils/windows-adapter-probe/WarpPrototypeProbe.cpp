@@ -11565,7 +11565,8 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 
 HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
                                            ID3D12RootSignature *Root,
-                                           bool CompilerWorkspace) {
+                                           UINT QuerySlack,
+                                           const char *DenialLabel) {
   constexpr char Shader[] = R"(
 ByteAddressBuffer input : register(t0);
 RWByteAddressBuffer output : register(u0);
@@ -11727,20 +11728,16 @@ RWByteAddressBuffer output : register(u0);
     else
       return report("Unexpected workspace query result", E_UNEXPECTED);
   }
-  UINT Slack = CompilerWorkspace ? 320 : 256;
-  if (QueryLow != QueryHigh || QueryLow <= Slack)
+  if (QueryLow != QueryHigh || QueryLow <= QuerySlack)
     return report("Workspace query calibration did not converge", E_FAIL);
-  QueryDesc.Count = QueryLow - Slack;
+  QueryDesc.Count = QueryLow - QuerySlack;
   ComPtr<ID3D12QueryHeap> Window;
   Result = report("Align dispatch workspace quota",
                   Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
   if (FAILED(Result))
     return Result;
   List->Dispatch(1, 1, 1);
-  Result = report(CompilerWorkspace
-                      ? "Over-cap compiler dispatch workspace recording Close"
-                      : "Over-cap dispatch workspace recording Close",
-                  List->Close());
+  Result = report(DenialLabel, List->Close());
   if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
     return report("Dispatch workspace denial was not clean out-of-memory",
                   E_FAIL);
@@ -12496,12 +12493,19 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   First.Reset();
-  Result =
-      exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get(), false);
+  Result = exerciseDispatchWorkspaceAdmission(
+      Device, AdmissionRoot.Get(), 256,
+      "Over-cap dispatch workspace recording Close");
   if (FAILED(Result))
     return Result;
-  Result =
-      exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get(), true);
+  Result = exerciseDispatchWorkspaceAdmission(
+      Device, AdmissionRoot.Get(), 320,
+      "Over-cap compiler dispatch workspace recording Close");
+  if (FAILED(Result))
+    return Result;
+  Result = exerciseDispatchWorkspaceAdmission(
+      Device, AdmissionRoot.Get(), 335,
+      "Over-cap CPU dispatch heap recording Close");
   if (FAILED(Result))
     return Result;
   Result = report("Admission recovery removal reason",

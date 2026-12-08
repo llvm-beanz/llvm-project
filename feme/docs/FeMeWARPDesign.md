@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile227 implements the configuration and
+under global memory pressure. Profile228 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1576,6 +1576,11 @@ Finite reflection and recorded runtime extents determine capacities without
 reading live descriptor values or resource contents. Partial staging rolls back;
 the workspace strongly retains its pipeline and keeps both allowance leases
 through final array/owner deallocation.
+Profile228 additionally pre-admits exact CPU physical buffer/image/sampler heaps
+and the runtime range table, when unbounded declarations require one. Capacities
+combine reflected reserved prefixes with recorded unbounded extents, not a
+guessed shader bound or live resource contents. A distinct third lease admits
+this payload before allocation and outlives its deallocation.
 A per-compiler-workspace mutex protects reset, live input/guard refresh and the
 complete invocation. Pipeline identity, input counts and per-class range totals
 must match preparation; images require access validation so guarded BC reads
@@ -1586,8 +1591,14 @@ The ordinary dispatch entry point preserves existing allocation/validation
 ordering, eager unguarded BC behavior and concurrency. The new prepared API is
 an explicit opt-in; memory-callback pipeline creation alone does not move an
 ordinary compiler client's dispatch arrays into this scope.
-CPU PreparedDispatch vectors, submission nodes/payloads and other compiler
-construction scratch remain separate gaps; neither workspace covers them.
+Prepared invocation uses checked borrowed CPU storage: all binding/extent and
+output-capacity checks precede any writes, required prefixes are reset and
+refreshed, and unused capacity is not exposed as valid descriptors. Caller
+storage must not overlap inputs/other outputs and must outlive the prepared
+view; borrowed copies share it, while owned copies keep independent vectors.
+The existing workspace mutex protects the complete borrowed-storage lifetime.
+Ordinary dispatch preserves owned preparation and allocation order. Submission
+nodes/payloads and other compiler construction scratch remain separate gaps.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1789,7 +1800,9 @@ does not coordinate them or guarantee a pressure-free shared host.
   frontend dispatch workspaces during recording, with a ninth independent
   public quota phase and recovery/replay/held-lifetime checks. Profile226 admits
   native compiler-side dispatch arrays through bridge24 preparation and a tenth
-  independent public quota phase. Copied submission chains, CPU prepared vectors,
+  independent public quota phase. Profile228 pre-admits CPU physical heaps and
+  optional runtime range tables through a third compiler-workspace lease and
+  checked borrowed preparation. Copied submission chains,
   other execution/cache workspace and other worker infrastructure remain
   outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence

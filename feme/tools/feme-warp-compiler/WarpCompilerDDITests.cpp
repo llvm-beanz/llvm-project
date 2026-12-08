@@ -1431,7 +1431,7 @@ bool testWarpCompilerGroupSharedMemory(
   struct MemoryTrace {
     FeMeWarpMemoryCallbacks Base =
         feme::probe::getWarpCompilerMemoryCallbacks();
-    std::array<UINT64, 2> Requests{}, Starts{};
+    std::array<UINT64, 3> Requests{}, Starts{};
     UINT Calls = 0;
     bool Record = false, Good = true;
   } Trace;
@@ -1507,15 +1507,18 @@ bool testWarpCompilerGroupSharedMemory(
     return false;
   UINT64 Required = Charged - Active;
   UINT64 OwnerCharge = Trace.Starts[1] - Active;
+  UINT64 ArraysEnd = Trace.Starts[2] - Active;
   Good &= Trace.Good && Trace.Starts[0] == Active &&
           OwnerCharge >= Trace.Requests[0] &&
-          Required - OwnerCharge >= Trace.Requests[1] && Trace.Requests[0] &&
-          Trace.Requests[1];
+          ArraysEnd - OwnerCharge >= Trace.Requests[1] &&
+          Required - ArraysEnd >= Trace.Requests[2] && Trace.Requests[0] &&
+          Trace.Requests[1] && Trace.Requests[2];
   Trace.Record = false;
   FirstWorkspace.reset();
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Active;
-  for (UINT64 Available : {OwnerCharge - 1, Required - 1, Required}) {
+  for (UINT64 Available :
+       {OwnerCharge - 1, ArraysEnd - 1, Required - 1, Required}) {
     feme::probe::WarpMemoryReservation Pending;
     if (!Good || Available > Limit - Active ||
         (Available < Limit - Active &&
