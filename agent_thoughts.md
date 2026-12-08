@@ -151541,3 +151541,117 @@ workflow, push or W2 completion claim.
 
 This append preserves the preceding 9718275 bytes, SHA256
 30e2e12f587cc29bffcce35a1fb488628ed9b22d953393dce36e33ccd43ed8fa.
+
+# W2 profile222: variable command recording payload admission
+
+## Objective and implementation
+
+Continue the selected conservative residency contract without pressure on this
+shared host. Success for this checkpoint requires charging variable recording
+storage before allocation, retaining old/new overlap, demonstrating a real
+payload-only native denial with clean public Close and recovery, and preserving
+focused/public/full regression behavior. It does not mean W2 is complete.
+
+Implementation4e7a9cc8d6dd adds optional checked preallocation hooks to the
+CRT-local binding storage. Default clients and the exact-allocation /
+16-row-then-doubling policy are unchanged. Native helpers reserve checked array
+bytes before allocation, preserve the original failure HRESULT, skip invalid
+zero-byte reservations and return pending allowance on failure. Old storage and
+its charge remain until a successful replacement retires them.
+
+Command lists stage range and static-sampler snapshots before publishing either;
+second-array failure leaves the old snapshot intact. Recorded bindings, runtime
+extents and static samplers have capacity-specific leases that outlive their
+arrays. Original and bundle-recording UAV-clear nodes reserve checked aggregate
+node, clear-object and rectangle-array bytes before allocating those payloads.
+Recording root OOM uses the proven list-local callback. Submission-domain
+snapshots retain their existing behavior and remain explicitly unaccounted:
+adding a late failure to void ExecuteCommandLists would not establish clean
+admission.
+
+The final DDI-test patch was verified in its intended query-live scope. Controls
+cover hook order, denied growth preserving old rows, successful value-preserving
+growth, exact/one-byte-short root range-plus-sampler admission, second-array
+rollback, old/new overlap, one sticky list-only error and ledger recovery.
+Owner ordering was checked for root arrays, recorded arrays and clear payloads.
+
+## Native proof and bounded calibration
+
+The fixture pre-creates a valid128-disjoint-SRV-range root and a separate open
+list/allocator. While the failed timestamp list still retains its commands,
+the healthy list binds that root. Binding creates no command node. Its actual
+2560-byte range array is denied with1321 bytes available, public Close returns
+E_OUTOFMEMORY, and the device remains healthy. Neither rejected list executes.
+After both are destroyed, the same allocator resets and a fresh list binds,
+unbinds and closes successfully before unrelated holders retire.
+
+The initial run in build-rel\w2-v222-native-initial.log failed before the
+intended phases: the extra held objects left no room for even one positive
+closed-list control. Preserve this failed calibration. Leaving one64KiB KMD
+granule in the metadata holder admits19 closed lists and1 signature, with no
+additional queues; holder width2555904. Rebalancing the compiler query heap
+to8404 slots preserves the real40-byte control-block denial.
+
+Committed build-rel\w2-v222-committed-native-admission.log proves all seven
+required phases at the4MiB cap:
+
+- Queue/stack1048752 bytes with25005 available.
+- Mapped JIT131152 bytes with3717 available.
+- Reflection708 bytes with497 available.
+- Actual shared-pointer control block40 bytes with13 available.
+- Timestamp node2080 bytes with1321 available.
+- Independent root range snapshot2560 bytes with1321 available.
+- Global-UAV-barrier node2080 bytes with1321 available.
+
+All18 explicit public denial labels and recovery controls pass. Each factory
+failure has null output/no removal; the three Close failures have existing
+objects/no removal, not a fictional null command-list output. The required
+checker now demands the root-specific diagnostic as well as both node phases
+and stack/JIT/reflection/control-block markers. A generic node error or a
+zero-returning raw fixture alone cannot substitute. This independently proves
+native root-payload denial, not public OOM for every variable payload kind.
+
+## Validation and persistent evidence
+
+Main and package builds use explicit SDK10.0.26100.0, sccache, no PCH, assertions
+and scoped compiler-package targets; production /W4 /WX is unchanged.
+Diff-scoped clang-format reports no remaining changes; diff checks pass.
+
+Four focused fixtures pass5.84s in build-rel\w2-v222-focused.log.
+All158 selected public controls pass22.61s in
+build-rel\w2-v222-public-regression.log:154 required gates and4 extra controls,
+including the20 focused raw/rect/structured/image UAV-clear positives.
+This is not a new complete public-probe sweep.
+
+Actual full check-feme at clean implementation4e7a9cc8d6dd passes4575 expanded
+cases and1501 unique physical PASS records,15 skipped and10 unsupported in
+627.86s. Evidence: build-rel\w2-v222-check-feme.log and
+build-rel\w2-v222-full-source.log, following same-shell FeMe Vulkan preflight
+with both absolute ICD overrides. Committed native provenance/commands return
+zero with balanced3/3 shader/shared-pipeline lifetimes and6 dispatches.
+
+Docs commitdefb31e0c890 records the exact slice and updates the closure table
+without changing acceptance. Profile222 retains bridge23, null product feature
+level and8136 required /8191 registered /8157 compiler-name inventory.
+Final notes-HEAD rebuild, compiler DLL equality, native provenance/commands,
+two required admission gates and the session audit must complete before this
+checkpoint is marked done. The audit pins cumulative LLVM/JIT/stack/recording
+sources to4e7a9cc8d6dd and verifies this append's protected prefix.
+
+## Remaining W2 gates
+
+Submission snapshots need a genuine pre-admitted strategy, not late failure
+from void ExecuteCommandLists. Compiler/LLVM bookkeeping and construction
+scratch, decoded images, execution/cache, remaining workers and fence metadata
+still need bounded charges/allowances. The public fence creation HRESULT is
+already known to cause removal on quota failure; its documented HRESULT
+signature alone is not a new clean failure protocol.
+
+Eight foreign legacy texture failures still need a verified compatible layout
+or verified clean public refusal. Do not guess private layouts or repeat
+already-disproven error substitutions. Finish binding/view/counter/state/query/
+indirect/removal matrices independently. No global memory pressure, concurrency
+change, new acceptance exception, workflow, push or W2 completion claim.
+
+This append preserves the preceding 9724175 bytes, SHA256
+fa08ffcb7015e0a869a48eb4e39a87b9c2c47a6d3821fb8aca824e168d2963c3.
