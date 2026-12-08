@@ -1360,6 +1360,38 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 fixed pipeline and command metadata admission (profile213)
+
+Implementation 0e935197fec3 charges pipeline private objects, command pools,
+recorders and command-list private objects before publication at their
+HRESULT-returning creation callbacks. Allocator epochs have independent
+reservations and remain charged until their final pool/recorder/list reference
+retires. Pipeline duplicate-handle validation precedes admission.
+
+Shared callback controls cover exact-cap creation, another-object denial,
+guarded private output and ledger rollback. Pool controls separately cover
+epoch reservation failure; a closed-list lifecycle proves epoch retention
+after pool and recorder destruction. The 4 MiB public admission fixture now
+adds clean closed-list E_OUTOFMEMORY, null output, no removal and recovery after
+retirement, using at most 32 small creations with a bounded upload holder.
+All nine existing/new public denials remain clean.
+
+Both compute/vertex callback fixtures pass in 2.50 seconds. All 136 selected
+public regressions pass in 19.50 seconds, including every 132 selected required
+gates and four existing additional controls. Required gates/registrations
+remain 8,136/8,191, with 8,157 compiler-prefix names. Exact full-suite and native
+provenance evidence is in
+[the implementation log](WARPImplementationLog.md#profile-v213-fixed-pipeline-and-command-metadata-admission).
+
+This accounts for fixed private metadata, not compiled shader/pipeline/JIT
+payload, dynamic root snapshots, recorded commands, submissions, decoded
+images or execution/cache storage. Queue/fence/command-signature private
+metadata also remains to be charged. Shader compilation currently precedes
+pipeline acquisition in a void shader callback; its clean public failure
+boundary needs separate verification, not inference from recording failures.
+These requirements and foreign-sharing/remaining-operation gates still
+prevent W2 closure. No shared-host pressure test or new refusal exception.
+
 ### W2 native cube edges and corners (profile212)
 
 Implementation c869a3787bf0 adds 32 required owned/reference original-DXIL
@@ -1652,7 +1684,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile211 implements configuration and KMD/resource/descriptor/query/root-signature accounting with tiny-budget public denial and recovery, including retained queries and shared static-sampler storage. Finish bounded decoded-image, compiler/execution/cache and remaining retained command/pipeline allowances before closing the complete contract. Native recording-OOM injection removes the device, so late void-callback checks are not a clean-admission strategy. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile213 implements configuration and KMD/resource/descriptor/query/root-signature accounting plus fixed pipeline/pool/recorder/list metadata and independently retained allocator epochs, with tiny-budget public denial and recovery. Finish bounded decoded-image, compiler/execution/cache, dynamic command/pipeline/submission storage and remaining queue/fence/signature metadata allowances before closing the complete contract. Native recording-OOM injection removes the device, so late void-callback checks are not a clean-admission strategy. Shader-creation failure mapping requires separate verification. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

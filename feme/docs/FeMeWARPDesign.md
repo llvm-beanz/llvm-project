@@ -1475,14 +1475,20 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile211 implements the configuration and
+under global memory pressure. Profile213 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
 registry is charged once until its last retaining root retires; temporary
-serialization input arrays have separate short-lived charges. Complete
-compiler/execution/cache and retained command/pipeline accounting still needs
-implementation and validation; this is not a completed acceptance gate.
+serialization input arrays have separate short-lived charges. Fixed-metadata
+accounting also covers pipeline private objects, command pools,
+recorders and command-list private objects. Allocator epochs carry independent
+charges until their final pool/recorder/list reference retires. Their
+HRESULT-returning creation callbacks reserve before publication and roll back
+failed requests without changing guarded private output.
+Compiler/execution/cache and dynamically retained command/pipeline accounting
+still needs implementation and validation; this is not a completed acceptance
+gate.
 The UMD continues forwarding heap residency to the runtime/KMD. This decision
 does not waive other W2 gates or the completed product's feature level 12_2
 obligations.
@@ -1568,6 +1574,19 @@ does not coordinate them or guarantee a pressure-free shared host.
   though `Close` did not report the injected error. Recording and submission
   storage therefore require a pre-admitted strategy; reporting a late
   budget failure through the device error callback is not that strategy.
+- Fixed pipeline-private accounting does not cover the compiled pipeline's
+  wrapper, shared stage, JIT or binding storage. Shader compilation currently
+  occurs in the void shader-creation callback before HRESULT-returning pipeline
+  acquisition. Its public failure mapping needs independent verification or a
+  tested earlier/deferred compilation boundary; the timestamp-recording
+  experiment does not establish shader-creation failure behavior. A later
+  pipeline-private reservation cannot retrospectively admit compilation.
+- Fixed list/pool/recorder charges do not cover dynamically captured root
+  ranges/static samplers, recorded commands, copied submission chains, decoded
+  images or execution/cache workspace. Queue/fence/command-signature private
+  metadata also remains outside this slice. These require explicit charges or
+  bounded allowances and appropriate public denial/rollback/lifetime evidence
+  before the complete admission contract can close.
 - Preserve `MakeResident`, `EnqueueMakeResident`, `Evict`, residency flags,
   paging-fence ordering and the native priority path. Local admission does not
   guarantee successful KMD residency. Propagate real KMD failures; do not

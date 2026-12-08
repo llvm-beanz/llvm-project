@@ -771,6 +771,70 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v213 fixed pipeline and command metadata admission
+
+Implementation 0e935197fec3 extends the selected process-wide cap to pipeline
+private objects, command pools, recorders and command-list private objects.
+Each HRESULT-returning creation callback reserves before publishing storage.
+Pipeline duplicate-handle validation precedes admission. Pool-private and
+allocator-epoch reservations are separate: an epoch remains charged until
+its final pool/recorder/list reference retires, not just allocator destruction.
+
+The shared callback admission helper preserves the existing root tests and
+adds exact-cap creation, another-object denial, guarded private-byte checks
+and complete ledger recovery for compute/vertex pipelines and command objects.
+Pool tests additionally leave enough space for private storage but not an
+epoch, checking rollback of that first reservation. A closed-list lifecycle
+destroys its pool, then recorder, then list and checks exact remaining private
+and epoch charges at each step.
+
+The existing required 4 MiB native fixture adds closed-list admission denial
+and retirement recovery while a bounded upload allocation leaves 64 KiB for
+metadata. At most 32 small creations are attempted, without recording,
+submission or system pressure. The real list-private request is 3,512 bytes;
+the rejected public call returns E_OUTOFMEMORY, a null output and no removal.
+After releasing admitted lists, creation succeeds again with the same holder.
+All nine existing/new public denial checks remain clean.
+
+Validation:
+
+- Both compute/vertex callback fixtures pass in 2.50 seconds
+  (`build-rel\w2-v213-ddi.log`), including exact-cap/rollback and retained-epoch
+  assertions.
+- All 136 selected public pipeline/command/query/indirect/bundle/root/seam
+  regressions pass in 19.50 seconds (`build-rel\w2-v213-public-regression.log`).
+  Every 132 selected required gates has a PASS record; the other four are
+  existing additional controls. This is not a full public sweep.
+- Actual `check-feme` at 0e935197fec3 passes 4,573 expanded cases with 1,500
+  unique physical PASS records, 15 skipped and 10 unsupported in 624.14 seconds
+  (`build-rel\w2-v213-check-feme.log`). The same-shell preflight verifies
+  FeMe CPU Vulkan Device (`build-rel\w2-v213-vulkan-preflight.log`).
+- Refreshed native source/device/resource/provenance and removal gates return
+  zero at 0e935197fec3 (`build-rel\w2-v213-native-provenance.log`); detailed
+  admission evidence is in `build-rel\w2-v213-native-admission-detail.log`.
+  Matching main/package compiler DLL SHA256 is
+  `b36f2104082afd1d8da64e4ead05c82331d2c6f85d95416e6810f56182bc10a1`.
+- The audit verifies the unchanged 8,136 unique required gates, 8,191
+  registrations and 8,157 compiler-prefix names
+  (`build-rel\w2-v213-evidence-audit.log`). The existing admission gate is
+  strengthened; product feature level remains null and W2 remains in progress.
+
+This slice does not charge compiled shader/pipeline/JIT payload, dynamic
+root snapshots, recorded commands, copied submissions, decoded images or
+execution/cache workspace. Queue/fence/command-signature private metadata
+also remains outside it. Shader compilation currently runs in the void
+shader-creation callback before pipeline acquisition; its public failure
+mapping needs independent verification or a tested earlier/deferred boundary.
+The timestamp recording experiment does not establish shader-creation
+failure behavior, and a later pipeline-private reservation cannot
+retrospectively admit compilation.
+
+These remaining admission requirements, foreign layout interoperability or
+verified public clean refusal, and the other admitted-operation matrices still
+prevent W2 closure. No pressure test, guessed foreign layout, unsupported-operation
+OOM or new removal exception is introduced. Later documentation-only provenance
+rebuilds do not relabel this full-suite evidence from 0e935197fec3.
+
 #### Profile v212 native cube edges and corners
 
 Implementation c869a3787bf0 adds 32 required original-DXIL RGBA32 FLOAT
