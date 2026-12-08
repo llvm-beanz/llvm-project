@@ -771,6 +771,83 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v215 shared compiler metadata admission
+
+Implementation c54aabd99659 adds bridge23 optional retained-storage callbacks.
+Native shader creation supplies the process-wide UMD ledger; pure compiler
+clients may omit them. The compiler copies the callback table, whose functions
+and context must outlive derived owners. Lease-token allocation and deletion
+stay in the UMD, avoiding cross-CRT deletion between the Debug UMD and release
+compiler DLL.
+
+Shader-private storage is charged before compilation. Compiler shader/compute/
+vertex wrappers and shared captured binding metadata reserve before publication.
+Vector and function-name capacities conservatively include inline/SSO storage.
+Intrusive shared ownership retains the metadata charge after shader destruction
+until the final derived owner retires. Compute retains only increment references:
+recording, dispatch capture and submission copying do not allocate another
+compiler wrapper or request new allowance.
+
+Exact-cap and one-byte-short controls check rollback, two-pipeline sharing,
+shader-first retirement and final-reference recovery. At a full ledger, retaining
+an existing compute wrapper succeeds without changing its charge while creating
+a new wrapper returns E_OUTOFMEMORY and null output. The generic callback helper
+uses the error callback's result for void shader creation, rather than expecting
+an HRESULT-returning creation callback.
+
+The existing required 4 MiB public fixture precreates its root and application
+DXBC bytecode plus a one-slot descriptor-heap admission window. After bounded
+list/signature/idle-queue saturation, retiring that window admits the shader's
+private storage but not an actual 800-byte compiler lease: charged/pending
+storage is 4,194,060 bytes of a 4,194,304-byte cap, leaving 244 bytes.
+Public compute PSO creation returns E_OUTOFMEMORY, null output and no removal.
+The runtime supplies DXIL program tokens to this shader DDI. Retiring metadata
+permits successful compilation while the upload holder remains unchanged.
+All twelve public quota denials remain clean. The actual ARM64 saturation
+admits 16 lists, one signature and two idle queues. Signature/queue controls
+allow their residual gap to be exhausted immediately; successful creation
+after retirement still proves recovery. No system pressure is induced.
+
+Validation:
+
+- The final DXBC compute/vertex callback pair passes in 3.12 seconds
+  (`build-rel\w2-v215-ddi-shortfall.log`).
+- The initial full run at c54aabd99659 passes 4,572 expanded cases but fails
+  `warp-compiler-dxil.hlsl` in 621.81 seconds: the new lease fixture incorrectly
+  sends DXIL to the raw DXBC compiler. This is not passing full-suite evidence
+  (`build-rel\w2-v215-check-feme-initial-failed.log`). Fixture-only correction
+  c0440fe5d45b selects the compiler from the program's shader-model version.
+  All three DXBC compute/vertex and DXIL fixtures then pass together in
+  6.30 seconds (`build-rel\w2-v215-ddi-dxil.log`).
+- Actual `check-feme` at c0440fe5d45b passes all 4,573 expanded cases with
+  1,500 unique physical PASS records, 15 skipped and 10 unsupported in
+  626.10 seconds (`build-rel\w2-v215-check-feme.log`), after the same-shell
+  FeMe CPU Vulkan Device preflight
+  (`build-rel\w2-v215-vulkan-preflight-final.log`).
+- All 136 selected public regressions pass in 39.98 seconds, including all
+  132 selected required gates plus four existing additional controls
+  (`build-rel\w2-v215-public-regression.log`).
+- Native default source/device/resource/removal gates and `--commands` pass
+  at c54aabd99659, with balanced 3/3 shader and pipeline lifetimes and six
+  dispatches (`build-rel\w2-v215-native-{provenance,commands}.log`).
+  Matching main/package compiler DLL SHA256 is
+  `d6386f2a12b5fe14adc0d73bf70d2842193b7a8bb3280bafa8e76ee9ee3b7d33`.
+- Exact public PASS names and unchanged 8,136 required/8,191 registered/
+  8,157 compiler-prefix names are checked in
+  `build-rel\w2-v215-evidence-audit.log`. The real compiler lease denial,
+  twelve public failures and recovery are retained in
+  `build-rel\w2-v215-native-admission-detail.log`.
+
+Parsing, raising and requirement extraction still precede retained metadata
+admission and remain unaccounted compilation scratch. CPU stages/control blocks,
+backend reflection, LLVM/JIT/code, execution/cache workspace, dynamic recording/
+submission, decoded images, worker stacks and fence-private admission remain
+open. These leases do not bound compilation peak memory. Independent foreign
+sharing/refusal and the remaining admitted-operation matrices still block W2.
+There is no new capability, registration, product feature level or acceptance
+exception. Later metadata-only provenance rebuilds do not relabel full-suite
+evidence or repair its initial failed fixture run.
+
 #### Profile v214 fixed queue and command-signature admission
 
 Implementation c686afc3fbbd extends the selected process-wide cap to queue and

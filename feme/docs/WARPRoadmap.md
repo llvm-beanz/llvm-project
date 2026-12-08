@@ -1360,6 +1360,39 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared compiler metadata admission (profile215)
+
+Implementation c54aabd99659 adds bridge23 retained-storage callbacks sharing
+the process-wide UMD ledger. Shader-private objects, compiler shader/compute/
+vertex wrappers and captured binding metadata are charged before publication.
+Conservative vector/function-name capacities include inline/SSO allowances.
+Shared owners retain the metadata charge after public shader destruction;
+compute retains are allocation-free, avoiding new late quota failures during
+recording, dispatch capture or submission copying.
+
+The DXBC compute/vertex and DXIL callback fixtures pass together in 6.30 seconds,
+including exact cap, one-byte-short rollback, two-pipeline sharing, shader-first
+retirement and final-reference recovery. Fixture correction c0440fe5d45b selects
+the matching DXBC/DXIL compiler; production implementation remains c54aabd99659.
+At a full ledger, compute retention succeeds without a new charge while new
+pipeline creation rejects. All 136 selected public regressions pass in 39.98
+seconds, including all 132 selected required gates.
+
+The bounded 4 MiB fixture now denies an actual 800-byte compiler lease after
+shader-private admission. Public compute PSO creation returns E_OUTOFMEMORY,
+null output and no removal; retirement permits compilation with the upload
+holder unchanged. The application supplies DXBC and the runtime passes DXIL
+to the DDI. All twelve public quota denials remain clean. Signature/queue
+recovery, not a requirement to fill every residual gap, proves successful
+admission as the growing baseline changes.
+
+CPU-backend stages/control blocks/reflection, JIT, frontend/requirement scratch,
+execution/cache storage and dynamic recording/submission remain unaccounted.
+These leases do not bound compilation peak memory or complete W2. Worker-stack
+and fence admission, foreign layouts/refusal and the remaining operation
+matrices are still open. Full-suite and provenance evidence is recorded in
+[the implementation log](WARPImplementationLog.md#profile-v215-shared-compiler-metadata-admission).
+
 ### W2 fixed queue and command-signature admission (profile214)
 
 Implementation c686afc3fbbd charges queue and indirect-command-signature private
@@ -1716,7 +1749,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile214 implements configuration and KMD/resource/descriptor/query/root-signature accounting plus fixed pipeline/pool/recorder/list/queue/signature metadata and independently retained allocator epochs, with tiny-budget public denial and recovery. Finish bounded decoded-image, compiler/execution/cache, dynamic command/pipeline/submission, worker-stack and fence metadata accounting before closing the complete contract. Native recording OOM and both fence creation/sizing OOM diagnostics remove the device; these are not clean-admission strategies. A separate DXBC compute shader OOM injection returns clean public PSO OOM; use that verified boundary without inferring other shader/stage paths. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile215 additionally charges shader-private and compiler wrapper/captured-binding storage through shared bridge23 leases with final-reference retirement and allocation-free compute retains; prior backing/resource/descriptor/query/root/fixed-command/epoch accounting remains. Finish CPU-backend/JIT/reflection, frontend/requirement scratch, decoded-image, execution/cache, dynamic command/submission, worker-stack and fence metadata accounting. Actual compiler quota denial now returns clean public compute PSO OOM/null/no removal, followed by recovery; this does not establish other shader/stage paths. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.
