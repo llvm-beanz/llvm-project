@@ -151451,3 +151451,93 @@ final relinked shim hashes without asserting identity after a relink.
 
 This append preserves the preceding 9712692 bytes, SHA256
 f080b70cbdbfc09c8306e4f899c33b38b817032139ea21b39e0dfb075119b919.
+
+# WARP profile221: all fixed original command nodes and bundle-recording copies
+
+Success for this checkpoint is complete pre-admission of fixed original nodes,
+retained node ownership, clean native query and nonquery recording OOM, no
+execution of failed lists, and regression/source/history verification. The
+validation loop is build, focused exact/short/sticky controls, bounded native
+quota/recovery, relevant public execution, full check-feme, then final notes-HEAD
+rebuild/provenance/admission audit. This is not the whole W2 success condition.
+
+Implementation85fe634fbb0b centralizes node reservation before new. Dispatch/
+indirect, buffer/atomic/texture/whole-resource copies, immediate writes, queries,
+UAV clears, barriers and predication use it. The inline first-member lease
+survives pipeline/query release and all later owned payload fields. Pending
+preparations roll back; a failed batch's already-recorded prefix stays charged
+on its sticky failed list and cannot execute.
+
+Bundle copies explicitly select a recording domain and reserve before copying.
+Submission copies explicitly select a different domain, retaining their previous
+behavior without a new late quota failure. copyCommand's pre-existing third
+boolean remains BeginsList; the new domain does not overload its meaning.
+Variable binding/clear payloads and submission snapshots are still unaccounted.
+All new recording allocation failures use the proven list-local error path.
+
+The DDI fixture extends exact/one-byte-short query and failed interval-end cases
+with global UAV barriers. All distinguish list/device callbacks, retain admitted
+allowance through Close, suppress repeated callbacks/appends and recover on
+reset/retirement. Four focused fixtures PASS8.50s.
+
+Native4MiB now separately exhausts timestamp and global-UAV-barrier recording,
+at most256 calls each. Both deny a2056-byte node at4193295 charged/pending,
+leaving1009, and return exact public Close E_OUTOFMEMORY without removal. Never
+submit either failed list. Each destruction permits reset of the same allocator,
+a fresh list and successful recording/Close before retiring any other holder.
+All17 explicit public denial labels and recovery controls pass.
+
+Accounting for other original nodes changes fixture alignment to4 closed lists,
+2 signatures and0 additional queues. Initial native-initial.log with the old8397
+rebalancing slots returned zero but allowed the intended control block and denied
+a later64-byte request. It is calibration, not acceptance.8406 slots reach the
+real40-byte control-block denial with5 free. Other real phases: stack1048752
+with25029 free, JIT131152 with3741, reflection708 with521, query2056 and barrier2056
+with1009 each. The required checker demands six phase diagnostics; the common
+node diagnostic cannot substitute for either named recording phase.
+
+All138 selected public compiler/query/timestamp/root/sampler/indirect/bundle/
+seam/residency regressions PASS27.06s. All20 additional owned/reference direct/
+compute raw/rect/12-byte-structured/uint-float-image UAV-clear controls PASS7.40s.
+These158 unique public cases contain154 required gates and4 extra controls.
+Actual full check-feme at85fe634fbb0b passes4575 expanded/1501 unique physical
+PASS records,15 skipped/10 unsupported in769.34s after same-shell FeMe Vulkan
+preflight. Committed default/commands return zero with3/3 shader/shared-pipeline
+lifetimes and6 dispatches. Profile221/bridge23; inventory8136/8191/8157 unchanged,
+product feature level null and W2 remains in progress.
+
+Evidence: build-rel\w2-v221-{focused,public-regression,public-clears,check-feme,
+full-source,vulkan-preflight,native-initial,native-aligned,
+committed-native-admission,native-provenance,native-commands}.log.
+Design/roadmap/evidence commitb4f416b000c1 records scope, calibration failure,
+actual passing phases and remaining gates. Finalize by rebuilding this notes
+HEAD, refreshing the package, native provenance/commands, two exact required
+admission/invalid-budget gates and files\audit_w2_v221.py. The audit checks
+158 public names, full counts/source pin, all17 labels and6 phases, matching
+compiler DLLs, cumulative LLVM/JIT/stack/recording source, protected roadmap,
+preserved notes prefix and a clean tree. Keep tested/final relinked shim hashes
+without requiring identity after a relink.
+
+Next pre-admit variable root/binding/static-sampler/clear payloads, keeping
+allocation extents and transient old/new overlap accurate. WarpBindingStorage.h
+already centralizes checked exact allocation and16-row/doubling growth with
+failure preserving old storage: extend/reuse that mechanism rather than
+guessing capacities or duplicating growth arithmetic. An optional preallocation
+admission hook can leave existing compiler clients unchanged, with native leases
+outside the array and committed only after successful replacement. Trace root
+copy ownership before editing its getter/callers. Clear object/rect bytes can
+be admitted before allocation alongside its original node, with checked sums.
+Verify real payload-specific native denial/recovery, not just another node OOM.
+
+Submission snapshots still need a genuine pre-admitted strategy; do not reject
+late from void ExecuteCommandLists and call it clean admission. Compiler/LLVM
+bookkeeping and construction scratch, decoded images, execution/cache, remaining
+worker infrastructure and fence metadata still need bounded charges/allowances.
+Fence OOM mapping and8 foreign legacy texture interoperability/refusal failures
+remain independent blockers. Do not invent layouts, acceptance exceptions or
+unsupported-operation OOM. Finish binding/view/counter/state/query/indirect/
+removal matrices independently. No host pressure, feature/concurrency change,
+workflow, push or W2 completion claim.
+
+This append preserves the preceding 9718275 bytes, SHA256
+30e2e12f587cc29bffcce35a1fb488628ed9b22d953393dce36e33ccd43ed8fa.
