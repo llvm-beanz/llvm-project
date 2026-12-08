@@ -259,6 +259,11 @@ typedef struct {
   void *Context;
 } FemeRTResourceAccessGuard;
 
+typedef struct {
+  FemeRTResourceAccessGuard Access;
+  int32_t (*Read)(void *Context, uint64_t Offset, uint64_t Size, void *Output);
+} FemeRTImageReadAccessGuard;
+
 // Mirrors `feme::cpu::FemeDescriptor` (RuntimeABI.h).
 typedef struct {
   void *Data;
@@ -2127,6 +2132,20 @@ typedef struct {
   uint32_t FirstDepthSlice;
   const FemeRTResourceAccessGuard *AccessGuard;
 } FemeRTImageDescriptor;
+
+__attribute__((always_inline)) static const unsigned char *
+femeRTReadImageTexel(const FemeRTImageDescriptor *Img, uint64_t Offset,
+                     uint64_t Size, unsigned char Scratch[16]) {
+  if (!(Img->Flags & 128u)) // FEME_IMAGE_READ_CALLBACK.
+    return (const unsigned char *)Img->Data + Offset;
+  const FemeRTImageReadAccessGuard *Guard =
+      (const FemeRTImageReadAccessGuard *)Img->AccessGuard;
+  int32_t Result = Guard->Read(Guard->Access.Context, Offset, Size, Scratch);
+  if (!Result)
+    return Scratch;
+  Guard->Access.RecordFailure(Guard->Access.Context, Result);
+  return (const unsigned char *)0;
+}
 
 __attribute__((always_inline)) static uint32_t
 femeRTImageDepthCoordinate(const FemeRTImageDescriptor *Img, uint32_t Level,
@@ -4841,7 +4860,11 @@ femeRTFetchTexel2D(const FemeRTImageDescriptor *Img, uint32_t Level,
   if (Offset + ElemSize > Img->SizeInBytes ||
       !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
-  const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
+  _Alignas(16) unsigned char Scratch[16];
+  const unsigned char *Ptr =
+      femeRTReadImageTexel(Img, Offset, ElemSize, Scratch);
+  if (!Ptr)
+    return Zero;
   FemeRTv4f32 Texel = femeRTUnpackImageTexel(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzle(Texel, Img->Swizzle) : Texel;
 }
@@ -4885,7 +4908,11 @@ femeRTFetchTexel2DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
   if (Offset + ElemSize > Img->SizeInBytes ||
       !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
-  const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
+  _Alignas(16) unsigned char Scratch[16];
+  const unsigned char *Ptr =
+      femeRTReadImageTexel(Img, Offset, ElemSize, Scratch);
+  if (!Ptr)
+    return Zero;
   FemeRTv4i32 Texel = femeRTUnpackImageTexelI32(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzleI32(Texel, Img->Swizzle)
                       : Texel;
@@ -5448,7 +5475,11 @@ femeRTFetchTexel3D(const FemeRTImageDescriptor *Img, uint32_t Level,
   if (Offset + ElemSize > Img->SizeInBytes ||
       !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
-  const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
+  _Alignas(16) unsigned char Scratch[16];
+  const unsigned char *Ptr =
+      femeRTReadImageTexel(Img, Offset, ElemSize, Scratch);
+  if (!Ptr)
+    return Zero;
   FemeRTv4f32 Texel = femeRTUnpackImageTexel(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzle(Texel, Img->Swizzle) : Texel;
 }
@@ -5475,7 +5506,11 @@ femeRTFetchTexel3DI32(const FemeRTImageDescriptor *Img, uint32_t Level,
   if (Offset + ElemSize > Img->SizeInBytes ||
       !femeRTValidateResourceAccess(Img->AccessGuard, Offset, ElemSize, 0))
     return Zero;
-  const unsigned char *Ptr = (const unsigned char *)Img->Data + Offset;
+  _Alignas(16) unsigned char Scratch[16];
+  const unsigned char *Ptr =
+      femeRTReadImageTexel(Img, Offset, ElemSize, Scratch);
+  if (!Ptr)
+    return Zero;
   FemeRTv4i32 Texel = femeRTUnpackImageTexelI32(Img->Format, Ptr);
   return ApplySwizzle ? femeRTApplyImageSwizzleI32(Texel, Img->Swizzle)
                       : Texel;

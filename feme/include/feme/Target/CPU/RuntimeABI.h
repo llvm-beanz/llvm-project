@@ -607,6 +607,15 @@ struct FemeResourceAccessGuard {
   void *Context;
 };
 
+/// Opt-in image-read extension. Access must be the first member so ordinary
+/// validation retains its ABI. Read copies exactly Size packed texel bytes
+/// after successful validation; a failure is reported through RecordFailure.
+/// Writes, metadata queries and inactive/out-of-bounds reads do not call Read.
+struct FemeImageReadAccessGuard {
+  FemeResourceAccessGuard Access;
+  int32_t (*Read)(void *Context, uint64_t Offset, uint64_t Size, void *Output);
+};
+
 /// One descriptor: the unit the resource and sampler heaps are arrays of.
 /// Layout is part of the CPU target ABI -- see "Descriptor heaps" in
 /// feme/docs/FeMeCPUDesign.md. A descriptor the host has not written is
@@ -679,6 +688,10 @@ enum FemeImageDescriptorFlagBits : uint32_t {
   /// Quantize RGBA8 UNORM border colors to match Direct3D WARP sampling.
   /// Clear retains the existing Vulkan border-color behavior.
   FEME_IMAGE_D3D_BORDER_CONVERSION = 1u << 6,
+  /// Read packed texels through FemeImageReadAccessGuard instead of Data.
+  /// AccessGuard must point to its Access member. Clear preserves the existing
+  /// descriptor and three-field guard ABI, including ordinary direct reads.
+  FEME_IMAGE_READ_CALLBACK = 1u << 7,
 };
 
 /// One subresource's byte layout within a `FemeImageDescriptor::Data`
@@ -741,9 +754,10 @@ constexpr uint32_t packImageSwizzle(ImageComponentSwizzle R,
 /// (`Data = nullptr`, every count 0), which reads as an empty image with no
 /// valid subresource.
 struct FemeImageDescriptor {
-  /// Base pointer to the image's storage, or null if unwritten.
+  /// Base pointer to the image's storage, or null if unwritten. With
+  /// FEME_IMAGE_READ_CALLBACK, reads use this only as a non-null identity.
   void *Data;
-  /// Total size of the storage `Data` points to, in bytes.
+  /// Total storage size, or the logical byte extent for callback reads.
   uint64_t SizeInBytes;
   /// The image's dimensionality (`ImageDimension`).
   uint32_t Dimension;
@@ -803,6 +817,7 @@ struct FemeImageDescriptor {
   /// Zero preserves ordinary image addressing. Uses former Reserved[1].
   uint32_t FirstDepthSlice;
   /// Optional executed texel-access validation; metadata queries ignore it.
+  /// FEME_IMAGE_READ_CALLBACK selects the FemeImageReadAccessGuard extension.
   const FemeResourceAccessGuard *AccessGuard = nullptr;
 };
 

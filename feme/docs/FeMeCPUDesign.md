@@ -2716,12 +2716,34 @@ Artifact ABI17 appends the same default-null `AccessGuard` pointer to
 `FemeImageDescriptor` (image stride80 to88 bytes on ARM64). Executed texel
 loads/stores/samples/atomics validate after bounds/masks; metadata, OOB/null and
 border-only paths do not call the guard. Failed validation records an explicit
-frontend-owned error and suppresses the denied data access. Native guarded BC
-images allocate decoded storage without source reads, validate original blocks
-on actual texel access and lazily decode each block once under a per-image lock.
-No pending/inactive source is decoded and no uninitialized decoded block can
-be read. Unguarded BC bindings retain eager decoding. ABI17 requires rebuilding
-older hosts/artifacts; default-null Vulkan descriptors preserve existing behavior.
+frontend-owned error and suppresses the denied data access. ABI17 requires
+rebuilding older hosts/artifacts; default-null Vulkan descriptors preserve
+existing behavior.
+
+The opt-in `FEME_IMAGE_READ_CALLBACK` image flag selects
+`FemeImageReadAccessGuard`, whose first member is the unchanged three-field
+`FemeResourceAccessGuard` and whose final field is
+`int32_t (*Read)(void *Context, uint64_t Offset, uint64_t Size, void *Output)`.
+`AccessGuard` points to the first member. After bounds/masks and successful
+validation, an active image read asks the callback for exactly one packed
+texel, then uses ordinary format unpacking and swizzles. Callback failures use
+the same explicit `RecordFailure` path; they cannot become successful dispatches.
+Metadata, OOB/null, inactive and border-only paths do not call `Read`. Writes
+are not redirected. Without the flag, neither descriptor nor guard layout
+changes, and reads use their original direct-storage path.
+
+Native guarded BC images use logical packed layouts without allocating a
+decoded image or per-image block cache. Each executed texel validates its
+original compressed block, decodes into a fixed 128-byte stack block and
+copies the requested packed texel into runtime scratch (at most 16 bytes).
+This preserves existing BC precision and format behavior while avoiding an
+image-sized late execution allocation. Scratch remains in the executing call
+frame rather than a new heap allocation; existing queue-stack admission is
+unchanged. Dispatch descriptor/context arrays, other execution workspace and
+remaining worker infrastructure still need their own admission. No
+pending/inactive source is decoded. Unguarded compiler clients retain eager
+decoding. This opt-in adds no fields to the existing descriptor or ordinary
+guard ABI.
 
 The executable receives two physical heaps — the resource heap and the
 sampler heap — as flat arrays of `FemeDescriptor` with explicit counts. The

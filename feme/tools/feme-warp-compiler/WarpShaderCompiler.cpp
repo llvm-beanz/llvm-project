@@ -90,38 +90,62 @@ struct ImageAccessContext {
   std::uint32_t Index = 0;
   std::atomic<std::int32_t> *Failure = nullptr;
   feme::cpu::FemeImageDescriptor Original{};
-  feme::image::DecodedBCImage *Decoded = nullptr;
-  std::array<std::uint64_t, FeMeWarpMaxImageMipLevels> BlockOffsets{};
-  std::unique_ptr<std::uint8_t[]> Blocks;
-  std::mutex DecodeLock;
+  std::array<feme::cpu::FemeImageSubresourceLayout, FeMeWarpMaxImageMipLevels>
+      DecodedLayouts{};
+  bool BlockCompressed = false;
 };
 
-std::int32_t validateImageAccess(void *Context, std::uint64_t Offset,
-                                 std::uint64_t Size, std::uint32_t Flags) {
-  auto &Access = *static_cast<ImageAccessContext *>(Context);
-  const auto &Dispatch = *Access.Dispatch;
-  auto Validate = [&](std::uint64_t SourceOffset, std::uint64_t SourceSize) {
-    auto Result =
-        Dispatch.ValidateImageAccess(Dispatch.ImageAccessContext, Access.Index,
-                                     SourceOffset, SourceSize, Flags);
-    return Result > 0 ? Unexpected : Result;
-  };
-  if (!Access.Decoded)
-    return Validate(Offset, Size);
-  if (Flags)
-    return InvalidArgument;
-  std::lock_guard<std::mutex> Lock(Access.DecodeLock);
+bool prepareBCReadLayout(ImageAccessContext &Access,
+                         feme::cpu::FemeImageDescriptor &Image) {
+  auto Format = static_cast<feme::cpu::ResourceFormat>(Image.Format);
+  auto Target = feme::image::bcSamplingTarget(
+      Format, feme::image::BC45Precision::Normalized16);
+  bool Volume = Image.Dimension == static_cast<std::uint32_t>(
+                                       feme::cpu::ImageDimension::Texture3D);
+  constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t Offset = 0;
+  for (unsigned L = 0; L < Image.MipLevels; ++L) {
+    auto &Layout = Access.DecodedLayouts[L];
+    auto Height = std::max(1u, Image.Height >> L);
+    auto Slices = Volume ? std::max(1u, Image.Depth >> L) : Image.ArrayLayers;
+    Layout.Offset = Offset;
+    Layout.RowPitch =
+        std::uint64_t(std::max(1u, Image.Width >> L)) * Target.BytesPerTexel;
+    if (Height > Maximum / Layout.RowPitch)
+      return false;
+    Layout.SlicePitch = Layout.RowPitch * Height;
+    if (Slices > (Maximum - Offset) / Layout.SlicePitch)
+      return false;
+    Offset += Layout.SlicePitch * Slices;
+  }
+  Access.BlockCompressed = true;
+  Image.SizeInBytes = Offset;
+  Image.Format = static_cast<std::uint32_t>(Target.Format);
+  Image.MipLayouts = Access.DecodedLayouts.data();
+  Image.Flags |= feme::cpu::FEME_IMAGE_READ_CALLBACK;
+  Image.BorderComponentMask =
+      feme::image::compressedFormatBorderComponentMask(Format);
+  return true;
+}
+
+std::int32_t bcImageReadOffset(const ImageAccessContext &Access,
+                               std::uint64_t Offset, std::uint64_t Size,
+                               std::uint64_t &SourceOffset,
+                               std::uint64_t &BlockTexelOffset) {
   const auto &Original = Access.Original;
   auto Format = static_cast<feme::cpu::ResourceFormat>(Original.Format);
   auto Target = feme::image::bcSamplingTarget(
       Format, feme::image::BC45Precision::Normalized16);
   if (Size != Target.BytesPerTexel)
     return InvalidArgument;
+  bool Volume = Original.Dimension == static_cast<std::uint32_t>(
+                                          feme::cpu::ImageDimension::Texture3D);
   for (unsigned L = 0; L < Original.MipLevels; ++L) {
-    const auto &Destination = Access.Decoded->MipLayouts[L];
+    const auto &Destination = Access.DecodedLayouts[L];
+    auto Slices =
+        Volume ? std::max(1u, Original.Depth >> L) : Original.ArrayLayers;
     if (Offset < Destination.Offset ||
-        Offset - Destination.Offset >=
-            Destination.SlicePitch * Original.ArrayLayers)
+        Offset - Destination.Offset >= Destination.SlicePitch * Slices)
       continue;
     auto Delta = Offset - Destination.Offset;
     auto Slice = Delta / Destination.SlicePitch;
@@ -134,29 +158,51 @@ std::int32_t validateImageAccess(void *Context, std::uint64_t Offset,
     if (X >= Width || Y >= Height || InRow % Target.BytesPerTexel)
       return InvalidArgument;
     const auto &Source = Original.MipLayouts[L];
-    auto SourceOffset = Source.Offset + Slice * Source.SlicePitch +
-                        Y / 4 * Source.RowPitch +
-                        X / 4 * feme::image::bytesPerBlock(Format);
-    if (auto Result =
-            Validate(SourceOffset, feme::image::bytesPerBlock(Format)))
-      return Result;
-    std::uint64_t BlocksX = (std::uint64_t(Width) + 3) / 4;
-    std::uint64_t BlocksY = (std::uint64_t(Height) + 3) / 4;
-    auto Block = Access.BlockOffsets[L] + Slice * BlocksX * BlocksY +
-                 Y / 4 * BlocksX + X / 4;
-    if (!Access.Blocks[Block]) {
-      feme::image::decodeBCImageBlockForSampling(
-          Original, *Access.Decoded, L, static_cast<std::uint32_t>(Slice),
-          static_cast<std::uint32_t>(X / 4 * 4),
-          static_cast<std::uint32_t>(Y / 4 * 4),
-          feme::image::BC3AlphaRounding::Nearest,
-          feme::image::BCColorInterpolation::Fixed8,
-          feme::image::BC45Precision::Normalized16);
-      Access.Blocks[Block] = 1;
-    }
+    SourceOffset = Source.Offset + Slice * Source.SlicePitch +
+                   Y / 4 * Source.RowPitch +
+                   X / 4 * feme::image::bytesPerBlock(Format);
+    BlockTexelOffset = (Y % 4 * 4 + X % 4) * Target.BytesPerTexel;
     return 0;
   }
   return InvalidArgument;
+}
+
+std::int32_t validateImageAccess(void *Context, std::uint64_t Offset,
+                                 std::uint64_t Size, std::uint32_t Flags) {
+  auto &Access = *static_cast<ImageAccessContext *>(Context);
+  if (Access.BlockCompressed) {
+    if (Flags)
+      return InvalidArgument;
+    std::uint64_t BlockTexelOffset = 0, SourceOffset = 0;
+    if (auto Result = bcImageReadOffset(Access, Offset, Size, SourceOffset,
+                                        BlockTexelOffset))
+      return Result;
+    Offset = SourceOffset;
+    Size = feme::image::bytesPerBlock(
+        static_cast<feme::cpu::ResourceFormat>(Access.Original.Format));
+  }
+  const auto &Dispatch = *Access.Dispatch;
+  auto Result = Dispatch.ValidateImageAccess(Dispatch.ImageAccessContext,
+                                             Access.Index, Offset, Size, Flags);
+  return Result > 0 ? Unexpected : Result;
+}
+
+std::int32_t readBCImageTexel(void *Context, std::uint64_t Offset,
+                              std::uint64_t Size, void *Output) {
+  auto &Access = *static_cast<ImageAccessContext *>(Context);
+  std::uint64_t SourceOffset = 0, BlockTexelOffset = 0;
+  if (auto Result = bcImageReadOffset(Access, Offset, Size, SourceOffset,
+                                      BlockTexelOffset))
+    return Result;
+  alignas(std::uint16_t) std::array<std::uint8_t, 128> Block{};
+  feme::image::decodeBCBlock(
+      static_cast<feme::cpu::ResourceFormat>(Access.Original.Format),
+      static_cast<const std::uint8_t *>(Access.Original.Data) + SourceOffset,
+      Block.data(), feme::image::BC3AlphaRounding::Nearest,
+      feme::image::BCColorInterpolation::Fixed8,
+      feme::image::BC45Precision::Normalized16);
+  std::memcpy(Output, Block.data() + BlockTexelOffset, Size);
+  return 0;
 }
 
 void recordImageAccessFailure(void *Context, std::int32_t Result) {
@@ -1637,7 +1683,7 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       ImageLayouts;
   FeMeWarpBindingStorage<feme::image::DecodedBCImage> DecodedImages;
   FeMeWarpBindingStorage<ImageAccessContext> ImageContexts;
-  FeMeWarpBindingStorage<feme::cpu::FemeResourceAccessGuard> ImageGuards;
+  FeMeWarpBindingStorage<feme::cpu::FemeImageReadAccessGuard> ImageGuards;
   FeMeWarpBindingStorage<feme::cpu::BoundImageBinding> ImageBindings;
   FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> InputSamplers,
       Samplers;
@@ -1645,7 +1691,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
   if (!InputImages.allocate(Desc->ImageCount) ||
       !Images.allocate(DescriptorCounts[1]) ||
       !ImageLayouts.allocate(Desc->ImageCount) ||
-      !DecodedImages.allocate(Desc->ImageCount) ||
+      (!Desc->ValidateImageAccess &&
+       !DecodedImages.allocate(Desc->ImageCount)) ||
       !ImageContexts.allocate(Desc->ImageCount) ||
       (Desc->ValidateImageAccess && !ImageGuards.allocate(Desc->ImageCount)) ||
       !ImageBindings.allocate(Info.BoundRanges.size()) ||
@@ -1669,56 +1716,37 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     Access.Original = Image;
     auto Format = static_cast<feme::cpu::ResourceFormat>(Image.Format);
     if (Image.Data && feme::cpu::isBCFormat(Format)) {
-      auto &Decoded = DecodedImages[I];
-      bool Allocated =
-          Desc->ValidateImageAccess
-              ? feme::image::allocateBCImageForSampling(
-                    Image, Decoded, feme::image::BC45Precision::Normalized16)
-              : feme::image::decodeBCImageForSampling(
-                    Image, Decoded, feme::image::BC3AlphaRounding::Nearest,
-                    feme::image::BCColorInterpolation::Fixed8,
-                    feme::image::BC45Precision::Normalized16);
-      if (!Allocated) {
-        llvm::errs() << "FeMe WARP dispatch: BC decode allocation failed\n";
-        return OutOfMemory;
-      }
       if (Desc->ValidateImageAccess) {
-        auto Target = feme::image::bcSamplingTarget(
-            Format, feme::image::BC45Precision::Normalized16);
-        std::uint64_t MaxBlocks = Decoded.SizeInBytes / Target.BytesPerTexel;
-        std::uint64_t Count = 0;
-        for (unsigned L = 0; L < Image.MipLevels; ++L) {
-          Access.BlockOffsets[L] = Count;
-          auto Width = std::max(1u, Image.Width >> L);
-          auto Height = std::max(1u, Image.Height >> L);
-          auto PerSlice = (std::uint64_t(Width) + 3) / 4 *
-                          ((std::uint64_t(Height) + 3) / 4);
-          if (Image.ArrayLayers > (MaxBlocks - Count) / PerSlice) {
-            llvm::errs() << "FeMe WARP dispatch: invalid BC block extent\n";
-            return InvalidArgument;
-          }
-          Count += PerSlice * Image.ArrayLayers;
+        if (!prepareBCReadLayout(Access, Image)) {
+          llvm::errs() << "FeMe WARP dispatch: BC decoded layout overflow\n";
+          return InvalidArgument;
         }
-        Access.Blocks.reset(new (std::nothrow) std::uint8_t[Count]());
-        if (!Access.Blocks) {
-          llvm::errs() << "FeMe WARP dispatch: BC cache allocation failed\n";
+        ImageGuards[I].Read = readBCImageTexel;
+      } else {
+        auto &Decoded = DecodedImages[I];
+        bool Allocated = feme::image::decodeBCImageForSampling(
+            Image, Decoded, feme::image::BC3AlphaRounding::Nearest,
+            feme::image::BCColorInterpolation::Fixed8,
+            feme::image::BC45Precision::Normalized16);
+        if (!Allocated) {
+          llvm::errs() << "FeMe WARP dispatch: BC decode allocation failed\n";
           return OutOfMemory;
         }
-        Access.Decoded = &Decoded;
+        Image.Data = Decoded.Texels.get();
+        Image.SizeInBytes = Decoded.SizeInBytes;
+        Image.Format = static_cast<std::uint32_t>(
+            feme::image::bcSamplingTarget(
+                Format, feme::image::BC45Precision::Normalized16)
+                .Format);
+        Image.MipLayouts = Decoded.MipLayouts.data();
+        Image.BorderComponentMask =
+            feme::image::compressedFormatBorderComponentMask(Format);
       }
-      Image.Data = Decoded.Texels.get();
-      Image.SizeInBytes = Decoded.SizeInBytes;
-      Image.Format = static_cast<std::uint32_t>(
-          feme::image::bcSamplingTarget(
-              Format, feme::image::BC45Precision::Normalized16)
-              .Format);
-      Image.MipLayouts = Decoded.MipLayouts.data();
-      Image.BorderComponentMask =
-          feme::image::compressedFormatBorderComponentMask(Format);
     }
     if (Desc->ValidateImageAccess) {
-      ImageGuards[I] = {validateImageAccess, recordImageAccessFailure, &Access};
-      Image.AccessGuard = &ImageGuards[I];
+      ImageGuards[I].Access = {validateImageAccess, recordImageAccessFailure,
+                               &Access};
+      Image.AccessGuard = &ImageGuards[I].Access;
     }
   }
   for (unsigned I = 0; I < Desc->SamplerCount; ++I)

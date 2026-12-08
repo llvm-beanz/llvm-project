@@ -1684,6 +1684,136 @@ TEST_F(ImageSamplingTest, LoadNeverAppliesImageViewSwizzle) {
   EXPECT_FLOAT_EQ(Out[3], 0.4f); // Unswizzled: raw A.
 }
 
+TEST_F(ImageSamplingTest, ImageReadCallbackPreservesGuardOrderAndFailure) {
+  struct Policy {
+    unsigned Validations = 0, Reads = 0, Failures = 0;
+    bool Deny = false, FailRead = false, Validated = false;
+    int32_t Failure = 0;
+  } State;
+  FemeImageReadAccessGuard Guard{
+      {[](void *Context, uint64_t Offset, uint64_t Size,
+          uint32_t Flags) -> int32_t {
+         auto &State = *static_cast<Policy *>(Context);
+         ++State.Validations;
+         EXPECT_EQ(Offset, 48u);
+         EXPECT_EQ(Size, 16u);
+         EXPECT_EQ(Flags, 0u);
+         State.Validated = !State.Deny;
+         return State.Deny ? -7 : 0;
+       },
+       [](void *Context, int32_t Result) {
+         auto &State = *static_cast<Policy *>(Context);
+         ++State.Failures;
+         State.Failure = Result;
+       },
+       &State},
+      [](void *Context, uint64_t Offset, uint64_t Size,
+         void *Output) -> int32_t {
+        auto &State = *static_cast<Policy *>(Context);
+        EXPECT_TRUE(State.Validated);
+        State.Validated = false;
+        ++State.Reads;
+        EXPECT_EQ(Offset, 48u);
+        EXPECT_EQ(Size, 16u);
+        if (State.FailRead)
+          return -17;
+        float Texel[]{7, 8, 9, 10};
+        std::memcpy(Output, Texel, sizeof(Texel));
+        return 0;
+      }};
+  FemeImageSubresourceLayout Layout;
+  auto Image = makeImage2D(reinterpret_cast<void *>(uintptr_t{1}), 64, 2, 2,
+                           ResourceFormat::R32G32B32A32_FLOAT, Layout);
+  Image.Flags |= FEME_IMAGE_READ_CALLBACK;
+  Image.AccessGuard = &Guard.Access;
+  auto Load = resolve<LoadFn>(
+      addWrapper("callback_load", "feme.cpu.image.load.2d.v4f32"));
+  float Out[4]{};
+  Load(&Image, 1, 0, 1, 1, 0, 0, true, Out);
+  for (unsigned I = 0; I < 4; ++I)
+    EXPECT_FLOAT_EQ(Out[I], I + 7);
+  EXPECT_EQ(State.Reads, 1u);
+  Load(&Image, 1, 0, 1, 1, 0, 0, false, Out);
+  Load(&Image, 1, 0, 2, 1, 0, 0, true, Out);
+  EXPECT_EQ(State.Validations, 1u);
+  EXPECT_EQ(State.Reads, 1u);
+  State.Deny = true;
+  Load(&Image, 1, 0, 1, 1, 0, 0, true, Out);
+  EXPECT_EQ(State.Reads, 1u);
+  EXPECT_EQ(State.Failures, 1u);
+  EXPECT_EQ(State.Failure, -7);
+  State.Deny = false;
+  State.FailRead = true;
+  Load(&Image, 1, 0, 1, 1, 0, 0, true, Out);
+  EXPECT_EQ(State.Reads, 2u);
+  EXPECT_EQ(State.Failures, 2u);
+  EXPECT_EQ(State.Failure, -17);
+  for (float Value : Out)
+    EXPECT_EQ(Value, 0);
+  float Storage[16]{};
+  for (unsigned I = 0; I < 4; ++I)
+    Storage[12 + I] = I + 1;
+  Image.Data = Storage;
+  Image.Flags &= ~FEME_IMAGE_READ_CALLBACK;
+  Load(&Image, 1, 0, 1, 1, 0, 0, true, Out);
+  for (unsigned I = 0; I < 4; ++I)
+    EXPECT_FLOAT_EQ(Out[I], I + 1);
+  EXPECT_EQ(State.Reads, 2u);
+}
+
+TEST_F(ImageSamplingTest, ImageReadCallbackCoversIntegerAndVolumeFetches) {
+  auto *Integer2D = addWrapper("callback_i2", "feme.cpu.image.load.2d.v4i32");
+  auto *Float3D = addWrapper("callback_f3", "feme.cpu.image.load.3d.v4f32");
+  auto *Integer3D = addWrapper("callback_i3", "feme.cpu.image.load.3d.v4i32");
+  auto LoadInteger2D = resolve<LoadI32Fn>(Integer2D);
+  auto LoadFloat3D = resolve<Load3DFn>(Float3D);
+  auto LoadInteger3D = resolve<Load3DI32Fn>(Integer3D);
+  struct Policy {
+    uint64_t Offset = 48;
+    unsigned Reads = 0;
+  } State;
+  FemeImageReadAccessGuard Guard{
+      {[](void *, uint64_t, uint64_t, uint32_t) -> int32_t { return 0; },
+       [](void *, int32_t) {
+         ADD_FAILURE() << "unexpected texel read failure";
+       },
+       &State},
+      [](void *Context, uint64_t Offset, uint64_t Size,
+         void *Output) -> int32_t {
+        auto &State = *static_cast<Policy *>(Context);
+        EXPECT_EQ(Offset, State.Offset);
+        EXPECT_EQ(Size, 16u);
+        ++State.Reads;
+        uint32_t Texel[]{0x3f800000, 0x40000000, 0x40400000, 0x40800000};
+        std::memcpy(Output, Texel, sizeof(Texel));
+        return 0;
+      }};
+  for (unsigned Kind = 0; Kind < 3; ++Kind) {
+    FemeImageSubresourceLayout Layout;
+    auto Format = Kind == 1 ? ResourceFormat::R32G32B32A32_FLOAT
+                            : ResourceFormat::R32G32B32A32_UINT;
+    auto Image = Kind == 0 ? makeImage2D(reinterpret_cast<void *>(uintptr_t{1}),
+                                         64, 2, 2, Format, Layout)
+                           : makeImage3D(reinterpret_cast<void *>(uintptr_t{1}),
+                                         128, 2, 2, 2, Format, Layout);
+    Image.Flags |= FEME_IMAGE_READ_CALLBACK;
+    Image.AccessGuard = &Guard.Access;
+    State.Offset = Kind == 0 ? 48 : 112;
+    uint32_t Out[4]{};
+    if (Kind == 0)
+      LoadInteger2D(&Image, 1, 0, 1, 1, 0, 0, true, Out);
+    else if (Kind == 1)
+      LoadFloat3D(&Image, 1, 0, 1, 1, 1, 0, 0, true, Out);
+    else
+      LoadInteger3D(&Image, 1, 0, 1, 1, 1, 0, true, Out);
+    EXPECT_EQ(Out[0], 0x3f800000u);
+    EXPECT_EQ(Out[1], 0x40000000u);
+    EXPECT_EQ(Out[2], 0x40400000u);
+    EXPECT_EQ(Out[3], 0x40800000u);
+  }
+  EXPECT_EQ(State.Reads, 3u);
+}
+
 TEST_F(ImageSamplingTest, Direct3DBorderConversionIsOptIn) {
   auto Fn = resolve<SampleFn>(
       addWrapper("d3d_border", "feme.cpu.image.sample.2d.v4f32"));
