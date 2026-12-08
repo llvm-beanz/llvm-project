@@ -2743,7 +2743,8 @@ unchanged. Dispatch descriptor/context arrays, other execution workspace and
 remaining worker infrastructure still need their own admission. No
 pending/inactive source is decoded. Unguarded compiler clients retain eager
 decoding. This opt-in adds no fields to the existing descriptor or ordinary
-guard ABI.
+guard ABI. Repeated reads may decode the same block again: bounded storage
+takes priority over persistent cache reuse, without changing worker policy.
 
 The executable receives two physical heaps — the resource heap and the
 sampler heap — as flat arrays of `FemeDescriptor` with explicit counts. The

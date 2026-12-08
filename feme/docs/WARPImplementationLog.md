@@ -771,6 +771,73 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v223 fixed-scratch native BC execution
+
+Implementation 1dd854444482 replaces native guarded BC full-image decoded
+storage and per-image block caches with logical packed mip layouts and a
+texel-read callback. `FemeImageReadAccessGuard` prefixes the unchanged
+three-field ordinary guard; a new opt-in image flag selects its read function
+without changing existing descriptor or ordinary-guard layout. Bounds/masks
+and original compressed-block validation precede reads. Failure uses the
+existing explicit frontend error path, never a successful dispatch.
+
+Each active read decodes one block with the existing nearest BC3 alpha,
+fixed8 color interpolation, normalized16 BC4/BC5 and BC6/BC7 implementations,
+using 128 bytes of local block storage. At most 16 bytes of runtime scratch
+receive one packed texel before ordinary unpacking/swizzle. Logical mip
+layouts use checked arithmetic in fixed context arrays; source layouts remain
+separate. No decoded image, cache bitmap, cache mutex or new quota request
+is needed for native BC execution. Unguarded compiler clients retain eager
+decoding. Repeated reads can decode a block again; this bounds storage rather
+than promising a performance gain or changing worker policy.
+
+Two focused runtime tests pass in 0.59 seconds
+(`build-rel\w2-v223-runtime-focused.log`). They cover all four float/integer
+2D/3D read helpers, validation-before-read order, denied and failed reads,
+inactive/OOB suppression, opaque non-null data identities and opt-out direct
+storage. Four existing compiler/probe fixtures pass in 6.68 seconds
+(`build-rel\w2-v223-focused.log`), including guarded compressed-image
+validation and existing numerical controls.
+
+All 1,508 selected public controls pass in 635.77 seconds
+(`build-rel\w2-v223-public-regression.log`): every 1,350 required BC-named
+case, including 1,008 sampler controls across fourteen formats, plus the 158
+adjacent root/query/indirect/bundle/seam/residency/UAV-clear controls. These
+are 1,504 required gates and four additional controls, not a complete
+public-probe sweep. This run used the newly implemented compiler before its
+VCS metadata relink; the committed full suite is pinned independently.
+The public-tested compiler/shim hashes and pre-relink provenance are preserved
+in `build-rel\w2-v223-public-{compiler,shim}.sha256` and
+`build-rel\w2-v223-public-native-provenance.log`.
+
+Actual full `check-feme` at clean 1dd854444482 passes 4,577 expanded cases
+and 1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+1,058.80 seconds (`build-rel\w2-v223-check-feme.log`, source pin in
+`build-rel\w2-v223-full-source.log`), after same-shell FeMe Vulkan preflight.
+Two new runtime cases also increase the unit shard inventory by one.
+This shared-host run is regression evidence, not a controlled performance
+comparison.
+
+Committed native provenance/commands pass with 3/3 balanced
+shader/shared-pipeline lifetimes and six dispatches. All seven existing
+quota phases and 18 public denials/recovery controls remain real and unchanged
+(`build-rel\w2-v223-committed-native-admission.log`): queue/stack
+1,048,752 bytes with 25,005 available, mapped JIT 131,152 with 3,717,
+reflection 708 with 497, control block 40 with 13, each 2,080-byte
+timestamp/barrier node with 1,321, and the 2,560-byte root snapshot with 1,321.
+No new late quota request or invented decoded-image OOM is substituted for
+removing that allocation family.
+
+Profile223 retains bridge23, null product feature level, unchanged
+8,136 required / 8,191 registered / 8,157 compiler-name inventory and the
+seven existing phase-specific admission diagnostics. No new layout, format,
+dimensional admission or acceptance exception is introduced.
+Dispatch descriptor/context arrays, other execution/cache/worker storage,
+submission snapshots, compiler bookkeeping/construction scratch and fence
+metadata still need admission. Fence failure mapping, foreign legacy texture
+interoperability/refusal and remaining operation matrices independently keep
+W2 open.
+
 #### Profile v222 variable command recording payloads
 
 Implementation 4e7a9cc8d6dd adds optional checked preallocation hooks to the

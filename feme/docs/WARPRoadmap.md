@@ -1360,6 +1360,37 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 bounded native BC execution storage (profile223)
+
+Implementation 1dd854444482 removes image-sized decoded texel storage and
+per-image block-cache allocations from native guarded BC execution. Checked
+logical mip layouts remain in fixed per-image context arrays. Executed texels
+validate their original compressed block and decode through 128-byte block
+scratch and at most 16-byte runtime scratch; no new late quota request is added.
+The opt-in read-guard extension preserves existing descriptor/ordinary-guard
+layouts, decoder precision, swizzles and border defaults. Unguarded compiler
+clients retain eager decode. Repeated reads may decode a block again; worker
+policy is unchanged.
+
+Two new focused runtime tests pass in 0.59 seconds, exercising all four
+float/integer 2D/3D read helpers, validation-before-read ordering, inactive/OOB
+suppression, explicit callback failure and opt-out direct storage. Four existing
+compiler/probe fixtures pass in 6.68 seconds.
+All 1,508 selected public controls pass in 635.77 seconds: every 1,350 required
+BC-named case (including 1,008 sampler controls across all fourteen formats),
+plus the existing 158 adjacent controls. Together these contain 1,504 required
+gates and four extra controls, not a complete public-probe sweep.
+Actual full `check-feme` at 1dd854444482 passes 4,577 expanded cases and
+1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+1,058.80 seconds. Committed native provenance/commands and all seven existing
+quota phases pass unchanged; no full-admission claim follows from eliminating
+one execution allocation family.
+
+Descriptor/context arrays and other execution/cache/worker storage still need
+admission, alongside submission snapshots, compiler bookkeeping/construction
+scratch and fences. The independent foreign-layout and remaining operation
+matrices are unchanged; W2 remains incomplete.
+
 ### W2 variable recording-payload admission (profile222)
 
 Implementation 4e7a9cc8d6dd pre-admits exact root range/static-sampler snapshots
@@ -1989,7 +2020,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile222 adds variable root/binding/extent/sampler and clear-payload admission to original fixed nodes and bundle-recording copies. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, decoded-image, execution/cache, other worker infrastructure and fence metadata accounting. The required gate demands seven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording and root snapshots. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile223 removes full decoded BC images/block caches from native guarded execution, retaining profile222's variable root/binding/extent/sampler and clear-payload admission. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, dispatch descriptor/context arrays, other execution/cache/worker infrastructure and fence metadata accounting. The required gate demands seven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording and root snapshots. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

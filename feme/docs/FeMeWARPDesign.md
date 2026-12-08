@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile222 implements the configuration and
+under global memory pressure. Profile223 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1512,6 +1512,17 @@ returns pending allowance and leaves the old snapshot intact. Each owner lease
 outlives its array. Original and bundle-recording UAV-clear nodes reserve their
 clear object and complete rectangle array in addition to the fixed node before
 allocating either payload. Submission-domain copies remain outside this scope.
+Native validated BC execution no longer allocates full decoded images or
+per-image block caches. An opt-in packed texel-read guard extension preserves
+the existing descriptor and ordinary three-field guard layouts. Checked logical
+mip layouts remain in fixed per-image context arrays; an active read validates
+the original compressed block, decodes into 128 bytes of stack scratch and
+returns one packed texel through at most 16 bytes of runtime scratch. Existing
+decoder precision, format defaults, swizzles and border handling are preserved.
+Repeated reads can decode a block again, trading cache reuse for bounded storage
+without changing worker policy. Unguarded compiler clients retain eager decode.
+This removes native decoded-image/cache allocations, not the remaining dispatch
+descriptor/context arrays, execution workspace or other worker infrastructure.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1707,8 +1718,10 @@ does not coordinate them or guarantee a pressure-free shared host.
   retrospectively admit compilation scratch.
 - Fixed list/pool/recorder charges alone do not cover variable recording storage;
   profile222 adds the separate root/binding/extent/sampler and clear-payload
-  charges above. Copied submission chains, decoded images, execution/cache
-  workspace, fence-private metadata and other worker infrastructure remain
+  charges above. Profile223 removes full decoded BC images and block caches
+  from native guarded execution. Copied submission chains, dispatch
+  descriptor/context arrays, other execution/cache workspace, fence-private
+  metadata and other worker infrastructure remain
   outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
   before the complete admission contract can close.
