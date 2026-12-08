@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile217 implements the configuration and
+under global memory pressure. Profile218 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1509,8 +1509,15 @@ No implementation-private control-block type or guessed fixed size is used.
 Pure compiler clients may omit the callbacks; native shader creation supplies
 them. The compiler copies the callback table, whose functions and context must
 remain valid until all derived owners retire.
-LLVM/JIT/code, compilation scratch, execution/cache and dynamically retained
-command/pipeline accounting still need implementation and validation;
+The native COFF RuntimeDyld factory also precharges fixed section-manager/mapper
+storage and each allocation-granularity-rounded mapped code/data extent plus
+its tracking node, before allocating. Checked extents include lease tokens.
+Mapped allowances remain until actual OS release; failed cleanup is diagnosed
+and retains its allowance. Original admission HRESULTs survive recoverable
+LLVM materialization failures. This preserves the existing linker/COFF flags,
+bridge23 and pure compiler clients' default behavior.
+Other LLVM/JIT bookkeeping, compilation scratch, execution/cache and dynamically
+retained command/pipeline accounting still need implementation and validation;
 this is not a completed acceptance gate.
 The UMD continues forwarding heap residency to the runtime/KMD. This decision
 does not waive other W2 gates or the completed product's feature level 12_2
@@ -1612,19 +1619,27 @@ does not coordinate them or guarantee a pressure-free shared host.
   and admits actual allocator-recorded shared-pointer control-block bytes
   before publication, retaining their leases through allocator retirement.
   Control-block construction precedes that final lease and remains scratch
-  until admission; LLVM/JIT payload and caches remain outside this slice.
+  until admission. Profile218 pre-admits actual mapped JIT code/read-only/writable
+  payload, fixed manager/mapper storage and tracking nodes. It does not account
+  for heap-grown section-manager vectors, other LLVM/ORC bookkeeping, debug
+  plugin storage, construction scratch or caches.
 - Shader compilation occurs in the void shader-creation callback before
   HRESULT-returning pipeline acquisition. The 4 MiB public control now denies
-  real post-compilation reflection and control-block leases: 708 bytes with
-  617 available, then 40 bytes with five available after bounded query-storage
-  rebalancing. Both return public compute PSO E_OUTOFMEMORY, null output and
-  a healthy device.
+  a real 131,152-byte mapped-block request with 3,493 bytes available.
+  Retiring a separate code window then reaches post-compilation reflection
+  and control-block leases: 708 bytes with 625 available, then 40 bytes with
+  13 available after bounded query-storage rebalancing. All three return public
+  compute PSO E_OUTOFMEMORY, null output and a healthy device.
   The application supplies DXBC and the runtime delivers DXIL to the shader DDI.
   Retirement permits successful compilation with the upload holder unchanged.
-  The required gate checks both phase diagnostics as well as public
+  The required gate checks all three phase diagnostics as well as public
   success/failure, preventing another compiler or wrapper quota failure
-  from standing in for either boundary. Callback controls separately cover
-  each final lease one byte short, exact-total-cap success and rollback.
+  from standing in for any boundary. Buffer holders use bounded public
+  create/retire calibration (at most 23 probes each), without private ledger
+  access or global pressure. KMD backing rounds to 64 KiB here: the largest
+  successful buffer gives a residual band, not an exact free-byte count.
+  Callback controls separately cover each new manager, mapping and final
+  retained lease one byte short, exact-total-cap success and rollback.
   This is not acceptance of every shader/stage or full compiler accounting.
   A later reservation still cannot
   retrospectively admit compilation scratch.

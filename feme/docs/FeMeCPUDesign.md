@@ -4513,6 +4513,19 @@ Notes and constraints:
 
 - **ORC, not MCJIT**: `llvm::orc::LLJIT` with a `ThreadSafeModule`, which is
   the supported path and already thread-safe in the way FeMe needs.
+- **COFF allocation admission**: `CompiledStage::create` optionally accepts a
+  COFF memory-manager factory. This preserves the existing RuntimeDyld object
+  linker and its COFF object-flag/automatic-symbol-claim settings; clients
+  without a factory retain LLVM's default linker selection. Supplying this
+  override for a non-COFF target returns an explicit error. LLJIT construction,
+  a null manager factory and RuntimeDyld code/data/common-symbol allocation
+  failures propagate recoverable errors rather than terminating or dereferencing
+  null. WARP uses this boundary to pre-admit fixed manager/mapper storage and
+  actual Windows allocation-granularity-rounded code/data mappings plus tracking
+  nodes against its shared ledger. Mapped allowances remain until OS release;
+  cleanup errors are diagnosed and retain their charges. This does not account
+  for all LLVM/ORC bookkeeping or compilation construction scratch and does not
+  change the allocation policy of other CPU clients.
 - **Target initialization** (`InitializeNativeTarget`, `...AsmPrinter`) is
   process-global and idempotent; FeMe wraps it in a `llvm::call_once` inside
   `Context` construction rather than requiring callers to do it, keeping the

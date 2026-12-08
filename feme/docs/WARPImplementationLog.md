@@ -771,6 +771,110 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v218 allocation-time JIT mapped-storage admission
+
+LLVM prerequisite 5ffe80c0f906 changes null RuntimeDyld code/data/common-symbol
+allocations from fatal termination to the existing load-error path. A null
+ORC RuntimeDyld memory-manager factory now fails materialization instead of
+dereferencing null. Isolated, bounded ELF YAML fixtures reproduce the original
+code/common fatal exits and factory access violation, without exhausting memory
+or executing foreign code. All four new failure/reload controls pass; the four
+existing x86-dependent tests skip on ARM64. The first post-fix assertion failure
+was a trailing-newline comparison in the fixture, corrected by trimming the
+message; that failed log is preserved separately.
+
+FeMe implementation ef974da8c52d adds an optional COFF memory-manager factory
+to CPU stage creation. It preserves RuntimeDyld's existing COFF flags and leaves
+default linker selection unchanged for other clients; non-COFF overrides return
+an explicit error. LLJIT construction errors propagate rather than using
+`cantFail`. WARP precharges fixed section-manager/mapper storage through
+bridge23, then admits each mapped code/read-only/writable extent plus its
+tracking node before allocation. Checked rounding uses Windows allocation
+granularity, not just page size. All charges include the UMD lease token.
+The section manager retires before its mapper/lease owner. Actual OS release
+precedes mapped/tracking allowance return; cleanup errors are diagnosed and
+retain their charges. Shared state preserves the original quota HRESULT through
+LLVM materialization failure.
+
+DXBC compute/vertex and DXIL callback fixtures trace actual reservation starts
+instead of assuming a fixed sequence. Every new manager/mapping and final
+reflection/control-block reservation is denied one byte short, with null output
+and complete rollback. Publication succeeds at the exact total cap. Releasing
+the public shader returns exactly its wrapper charge while two pipelines retain
+the JIT, and final-owner retirement returns the remaining allowance. Existing
+full-ledger allocation-free retain versus denied new creation remains.
+
+The native 4 MiB fixture now accounts for startup JIT storage: its baseline is
+211,051 bytes, 205,248 more than the earlier uncharged-JIT baseline. Two bounded
+public buffer-holder calibrations use at most 23 create/retire probes each,
+without private-ledger reads. KMD backing rounds to 64 KiB, so the largest
+successful buffer gives a residual band, not an exact slack measurement.
+The root holder is 3,866,624 bytes; the separate shared-static-registry holder
+uses three granules less than the baseline maximum. Command calibration uses
+zero requested slack and admits a 3,670,016-byte holder. A 128-descriptor metadata
+window and separate 256 KiB upload code window establish three distinct phases:
+
+- The real 131,152-byte mapped-block request is denied at 4,190,811 charged
+  bytes, leaving 3,493.
+- After code-window retirement, an 8,396-slot query holder reaches the real
+  708-byte reflection request at 4,193,679 charged bytes, leaving 625.
+- Replacing that holder with 8,390 slots releases 96 bytes and reaches the
+  actual 40-byte control-block request at 4,194,291 charged bytes, leaving 13.
+
+All three public PSO calls return E_OUTOFMEMORY/null/no removal. Retiring command
+metadata and the query holder permits compiler/list/signature/queue recovery
+with the upload holder unchanged. Six lists, one signature and three idle queues
+are admitted initially; all fourteen explicit public quota-denial labels are
+clean. Internal diagnostics and calibration denials are not additional public
+acceptance cases. The required gate demands all three phase markers.
+
+Validation:
+
+- All four compiler/output-checker fixtures pass in 6.37 seconds
+  (`build-rel\w2-v218-focused.log`); both selected CPU controls pass
+  (`build-rel\w2-v218-jit-cpu-final.log`).
+- The four new LLVM controls pass, with four existing x86-only skips
+  (`build-rel\w2-v218-rtdyld-allocation-after.log`). Bounded baseline failures
+  are in `build-rel\w2-v218-rtdyld-{code,common,factory}-before.log`;
+  the initial assertion mismatch is
+  `build-rel\w2-v218-rtdyld-after-message-whitespace-failed.log`.
+- All 136 selected public regressions pass in 44.10 seconds, including all
+  132 selected required gates plus four additional controls
+  (`build-rel\w2-v218-public-regression.log`).
+- Actual `check-feme` at ef974da8c52d passes 4,575 expanded cases with
+  1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+  836.48 seconds (`build-rel\w2-v218-check-feme.log`), after the same-shell
+  FeMe CPU Vulkan Device preflight (`build-rel\w2-v218-vulkan-preflight.log`).
+- Committed-source default/`--commands` native probes verify ef974da8c52d,
+  zero source/device/resource/removal gates, balanced 3/3 shader/pipeline
+  lifetimes and six dispatches (`build-rel\w2-v218-native-{provenance,commands}.log`).
+  Detailed three-phase denials/recovery are in
+  `build-rel\w2-v218-committed-native-admission.log`. Matching main/package
+  compiler DLL SHA256 is
+  `889e1979c570f66d9bb4065ae506fda2eef8908a7cefd354d83513dc32cfe460`.
+- The inventory remains 8,136 required gates, 8,191 registrations and
+  8,157 compiler-prefix names; profile218 retains bridge23, W2-in-progress
+  and null product feature level.
+
+The first FeMe build exposed Windows `max` macro pollution and a missing
+`<algorithm>` include; explicit target-local `NOMINMAX`/`WIN32_LEAN_AND_MEAN`
+and the include fix them without weakening `/W4 /WX`
+(`build-rel\w2-v218-jit-initial-build.log`). Earlier native calibrations are
+preserved in `build-rel\w2-v218-native-{initial,rebased,window}.log`: the old
+holder no longer fit accounted startup JIT, then the shared-static-registry
+holder left too much room, then the intended late PSO denial succeeded.
+None is passing acceptance. Correct detailed calibration is retained in
+`build-rel\w2-v218-native-aligned.log` and the committed-source run above.
+
+This slice pre-admits real mapped payload, not all compiler peak memory.
+Heap-grown section-manager vectors, other LLVM/ORC bookkeeping, debug-plugin
+storage and frontend/raising/requirement/reflection/control-block construction
+scratch remain unaccounted. Dynamic recording/submission, decoded images,
+execution/cache, worker stacks and fence admission also remain open. Foreign
+layout/refusal and remaining admitted-operation matrices still prevent W2
+closure. No pressure experiment, new exception, linker-policy switch or
+feature-level change is made.
+
 #### Profile v217 retained CPU shared-pointer control-block admission
 
 Implementation 8bf32d44e4d4 extends bridge23 retained admission to CPU stage
