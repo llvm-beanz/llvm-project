@@ -11846,6 +11846,25 @@ RWByteAddressBuffer output : register(u0);
                              0, &AdmissionBytecode, &AdmissionErrors));
   if (FAILED(Result))
     return Result;
+  constexpr char GroupSharedAdmissionShader[] = R"(
+groupshared uint sharedValues[8192];
+RWByteAddressBuffer output : register(u0);
+[numthreads(2,1,1)] void main(uint local : SV_GroupIndex) {
+  uint base = output.Load(0) & 8191;
+  sharedValues[(base + local) & 8191] = base + local;
+  GroupMemoryBarrierWithGroupSync();
+  output.Store(4 + local * 4, sharedValues[(base + 1 - local) & 8191]);
+}
+)";
+  ComPtr<ID3DBlob> GroupSharedAdmissionBytecode;
+  Result = report("Compile groupshared admission shader",
+                  D3DCompile(GroupSharedAdmissionShader,
+                             sizeof(GroupSharedAdmissionShader) - 1,
+                             "groupshared-admission", nullptr, nullptr, "main",
+                             "cs_5_1", 0, 0, &GroupSharedAdmissionBytecode,
+                             &AdmissionErrors));
+  if (FAILED(Result))
+    return Result;
   D3D12_ROOT_SIGNATURE_DESC AdmissionRootDesc{};
   D3D12_DESCRIPTOR_RANGE AdmissionRanges[6]{};
   AdmissionRanges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -12065,7 +12084,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8404;
+  Queries.Count = 8402;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12146,6 +12165,25 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   RecordingList.Reset();
+  QueryHeap.Reset();
+  Queries.Count = 7892;
+  Result = report("Align groupshared workspace quota storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC GroupSharedPipelineDesc{};
+  GroupSharedPipelineDesc.pRootSignature = AdmissionRoot.Get();
+  GroupSharedPipelineDesc.CS = {
+      GroupSharedAdmissionBytecode->GetBufferPointer(),
+      GroupSharedAdmissionBytecode->GetBufferSize()};
+  ComPtr<ID3D12PipelineState> GroupSharedPipeline;
+  Result =
+      report("Over-cap pipeline groupshared workspace",
+             Device->CreateComputePipelineState(
+                 &GroupSharedPipelineDesc, IID_PPV_ARGS(&GroupSharedPipeline)));
+  if (Result != E_OUTOFMEMORY || GroupSharedPipeline ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Groupshared denial was not clean out-of-memory", E_FAIL);
   RecordingAllocator.Reset();
   PayloadList.Reset();
   PayloadAllocator.Reset();
@@ -12180,6 +12218,16 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   AdmissionPipeline.Reset();
+  Result =
+      report("Recover groupshared pipeline after metadata retirement",
+             Device->CreateComputePipelineState(
+                 &GroupSharedPipelineDesc, IID_PPV_ARGS(&GroupSharedPipeline)));
+  if (FAILED(Result))
+    return Result;
+  if (!GroupSharedPipeline)
+    return report("Groupshared recovery returned an empty pipeline",
+                  E_UNEXPECTED);
+  GroupSharedPipeline.Reset();
   Result = report("Metadata recovery removal reason",
                   Device->GetDeviceRemovedReason());
   if (FAILED(Result))

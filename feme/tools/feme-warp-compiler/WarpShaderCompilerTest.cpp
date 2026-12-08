@@ -25,6 +25,8 @@
 #include <dxgiformat.h>
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens);
+bool testWarpCompilerGroupSharedMemory(
+    const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerRootDDIs(const std::vector<std::uint32_t> &Tokens);
 bool testWarpCompilerImages(const std::vector<std::uint32_t> &Tokens,
                             bool Sampling, bool NativeHeap);
@@ -921,6 +923,8 @@ int main(int Argc, char **Argv) {
   if (Argc == 3 && (std::strcmp(Argv[2], "--ddi") == 0 ||
                     std::strcmp(Argv[2], "--dxil-ddi") == 0))
     return testWarpCompilerDDIs(Tokens) ? 0 : 1;
+  if (Argc == 3 && std::strcmp(Argv[2], "--dxil-groupshared-memory") == 0)
+    return testWarpCompilerGroupSharedMemory(Tokens) ? 0 : 1;
   if (Argc == 3 && (std::strcmp(Argv[2], "--dxil-image-atomics") == 0 ||
                     std::strcmp(Argv[2], "--dxil-signed-image-atomics") == 0)) {
     bool Good = testWarpCompilerImageAtomics(

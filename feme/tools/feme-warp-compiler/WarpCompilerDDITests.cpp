@@ -21,6 +21,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <vector>
 
 bool testWarpHeapRangeBounds();
@@ -917,6 +918,23 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
   Good &= feme::probe::getWarpMemoryBudget(Limit, WithTwo) == S_OK &&
           WithOne > WithShader && WithTwo - WithOne == WithOne - WithShader;
   UINT64 PipelineCharge = WithTwo - WithOne;
+  for (UINT64 Available : {PipelineCharge - 1, PipelineCharge}) {
+    feme::probe::WarpMemoryReservation Pending;
+    if (Limit - WithTwo < Available ||
+        (Limit - WithTwo > Available &&
+         Pending.reserve(Limit - WithTwo - Available) != S_OK))
+      return false;
+    PipelineHandle Candidate(nullptr, DestroyPipeline);
+    HRESULT Created = CreatePipeline(Shader.get(), Candidate);
+    bool Success = Available == PipelineCharge;
+    Good &= Created == (Success ? S_OK : E_OUTOFMEMORY) &&
+            static_cast<bool>(Candidate) == Success &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == (Success ? Limit : Limit - Available);
+    Candidate.reset();
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit - Available;
+  }
   Shader.reset();
   Good &= feme::probe::getWarpMemoryBudget(Limit, WithoutShader) == S_OK &&
           WithoutShader == WithTwo - ShaderWrapperCharge &&
@@ -1402,6 +1420,110 @@ bool testRootVolatility(D3D12DDI_HDEVICE Device,
   return Good;
 }
 } // namespace
+
+bool testWarpCompilerGroupSharedMemory(
+    const std::vector<std::uint32_t> &Tokens) {
+  if (!testCompilerMemoryAdmission(Tokens))
+    return false;
+  UINT64 Limit = 0, Before = 0, WithShader = 0, Active = 0, Charged = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  auto Memory = feme::probe::getWarpCompilerMemoryCallbacks();
+  FeMeWarpCompiledShaderInfo Info;
+  Info.Memory = &Memory;
+  void *Raw = nullptr;
+  HRESULT Result = FeMeWarpCompileDXILProgram(
+      Tokens.data(), static_cast<std::uint32_t>(Tokens.size()), &Raw, &Info);
+  std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Shader(
+      Raw, FeMeWarpDestroyCompiledShader);
+  if (Result != S_OK || !Shader || Info.GroupSize[0] != 5 ||
+      Info.GroupSize[1] != 3 || Info.GroupSize[2] != 2 ||
+      feme::probe::getWarpMemoryBudget(Limit, WithShader) != S_OK)
+    return false;
+  using PipelineHandle =
+      std::unique_ptr<void, decltype(&FeMeWarpDestroyComputePipeline)>;
+  PipelineHandle First(nullptr, FeMeWarpDestroyComputePipeline),
+      Second(nullptr, FeMeWarpDestroyComputePipeline),
+      Retained(nullptr, FeMeWarpDestroyComputePipeline);
+  Raw = nullptr;
+  Result = FeMeWarpCreateComputePipeline(Shader.get(), &Raw);
+  First.reset(Raw);
+  if (Result != S_OK || !First ||
+      feme::probe::getWarpMemoryBudget(Limit, Charged) != S_OK ||
+      Charged <= WithShader + 30 * sizeof(UINT))
+    return false;
+  Raw = nullptr;
+  Result = FeMeWarpCreateComputePipeline(Shader.get(), &Raw);
+  Second.reset(Raw);
+  if (Result != S_OK || !Second)
+    return false;
+  Shader.reset();
+  if (feme::probe::getWarpMemoryBudget(Limit, Active) != S_OK)
+    return false;
+  bool Good = true;
+  {
+    feme::probe::WarpMemoryReservation Pending;
+    if (Active >= Limit || Pending.reserve(Limit - Active) != S_OK)
+      return false;
+    Raw = nullptr;
+    Result = FeMeWarpRetainComputePipeline(First.get(), &Raw);
+    Retained.reset(Raw);
+    if (Result != S_OK || !Retained)
+      return false;
+    First.reset();
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+    auto Run = [](void *Pipeline, UINT Bias) {
+      std::array<UINT, 196> Words;
+      Words.fill(0x5a5a5a5a);
+      for (UINT I = 0; I < 180; ++I)
+        Words[I] = I + Bias;
+      FeMeWarpBufferBinding Buffer;
+      Buffer.Data = Words.data();
+      Buffer.SizeInBytes = 180 * sizeof(UINT);
+      FeMeWarpDispatchDesc Desc;
+      Desc.GroupCount[0] = 3;
+      Desc.GroupCount[1] = 2;
+      Desc.BufferCount = 1;
+      Desc.Buffers = &Buffer;
+      for (UINT Repeat = 1; Repeat <= 8; ++Repeat) {
+        if (FeMeWarpDispatchCompute(Pipeline, &Desc) != S_OK)
+          return false;
+        for (UINT I = 0; I < 180; ++I) {
+          UINT X = I % 15, Y = I / 15 % 6, Z = I / 90;
+          UINT Peer = (X % 5 + 5 * (Y % 3 + 3 * Z) + 1) % 30;
+          UINT PeerIndex = X / 5 * 5 + Peer % 5 +
+                           15 * (Y / 3 * 3 + Peer / 5 % 3 + 6 * (Peer / 15));
+          if (Words[I] != I + Bias + Repeat * (PeerIndex + 23))
+            return false;
+        }
+        for (UINT I = 180; I < Words.size(); ++I)
+          if (Words[I] != 0x5a5a5a5a)
+            return false;
+      }
+      return true;
+    };
+    bool Results[3]{};
+    std::thread A([&] { Results[0] = Run(Retained.get(), 0); });
+    std::thread B([&] { Results[1] = Run(Retained.get(), 1000); });
+    std::thread C([&] { Results[2] = Run(Second.get(), 2000); });
+    A.join();
+    B.join();
+    C.join();
+    Good &= Results[0] && Results[1] && Results[2] &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+  }
+  Retained.reset();
+  Second.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  std::puts(
+      Good
+          ? "pipeline groupshared admission, replay and concurrent reuse PASS"
+          : "pipeline groupshared admission, replay and concurrent reuse FAIL");
+  return Good;
+}
 
 static bool testWideBindingCommands(
     D3D12DDI_HDEVICE Device, D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,

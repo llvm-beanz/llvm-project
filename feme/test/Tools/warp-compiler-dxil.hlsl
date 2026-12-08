@@ -12,6 +12,7 @@
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-kind 2>&1 | FileCheck %s --check-prefix=BAD
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -Fo %t.buffer.dxil %s
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
+// RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-groupshared-memory | FileCheck %s --check-prefix=SHARED
 // RUN: %dxil_dxc -T cs_6_6 -E main -DBUFFER=1 -DWAVE_SIZE=4 -Fo %t.wave4.dxil %s
 // RUN: feme-warp-compiler-test %t.wave4.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: %dxil_dxc -T cs_6_6 -E main -DBUFFER=1 -DWAVE_SIZE=8 -Fo %t.wave8.dxil %s
@@ -271,6 +272,7 @@ void main() {}
 // CHECK-NEXT: compiled and released twice
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
+// SHARED: pipeline groupshared admission, replay and concurrent reuse PASS
 // COUNTER: executed counter guard PASS
 // LOOP: cooperative compute loop cancellation PASS
 // BAD: rejected without object

@@ -35,6 +35,9 @@ constexpr bool FeMeWarpValidComponentMapping(std::uint32_t Mapping) {
 #endif
 
 /// Borrowed allocator callbacks must outlive all derived shader/pipeline refs.
+/// Opting in pre-admits per-pipeline groupshared workspace. Concurrent uses of
+/// that pipeline serialize group invocation; validation callbacks must not
+/// recursively dispatch the same pipeline.
 struct FeMeWarpMemoryCallbacks {
   std::uint32_t Size = sizeof(FeMeWarpMemoryCallbacks);
   void *Context = nullptr;

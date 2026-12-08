@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile223 implements the configuration and
+under global memory pressure. Profile224 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1523,6 +1523,21 @@ Repeated reads can decode a block again, trading cache reuse for bounded storage
 without changing worker policy. Unguarded compiler clients retain eager decode.
 This removes native decoded-image/cache allocations, not the remaining dispatch
 descriptor/context arrays, execution workspace or other worker infrastructure.
+Compute pipelines using the retained-memory callbacks additionally pre-admit
+their entire groupshared workspace owner and aligned raw allocation before
+either allocation or pipeline publication. The immutable compiled size and
+alignment determine the checked extent; zero-sized stages allocate no owner.
+Each separately created PSO owns its workspace, even when sharing compiled code.
+Allocation-free retains share that PSO and keep its workspace charged through
+the final reference, including recorded-command ownership.
+A per-pipeline mutex protects zeroing and each complete group invocation.
+Concurrent dispatches of the same PSO may interleave groups, but cannot reuse
+the workspace simultaneously; different PSOs have independent storage.
+This intentionally trades per-PSO concurrency for bounded retained storage
+under the memory-callback opt-in. Validation callbacks in that mode must not
+recursively dispatch the same pipeline. Default compiler clients preserve
+per-dispatch allocation and existing concurrency. No new late execution quota
+request or global worker-policy change is introduced.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1719,7 +1734,8 @@ does not coordinate them or guarantee a pressure-free shared host.
 - Fixed list/pool/recorder charges alone do not cover variable recording storage;
   profile222 adds the separate root/binding/extent/sampler and clear-payload
   charges above. Profile223 removes full decoded BC images and block caches
-  from native guarded execution. Copied submission chains, dispatch
+  from native guarded execution. Profile224 pre-admits per-pipeline groupshared
+  workspace under the opt-in contract above. Copied submission chains, dispatch
   descriptor/context arrays, other execution/cache workspace, fence-private
   metadata and other worker infrastructure remain
   outside this slice. These require explicit charges or

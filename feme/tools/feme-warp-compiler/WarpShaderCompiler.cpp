@@ -934,9 +934,92 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
         UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
 };
 
+std::int32_t
+sharedMemoryExtent(const feme::cpu::GroupSharedRequirements &Shared,
+                   std::size_t &Bytes, std::size_t &Space) {
+  constexpr auto Maximum = std::numeric_limits<std::size_t>::max();
+  if (!Shared.Alignment || (Shared.Alignment & (Shared.Alignment - 1)) ||
+      Shared.Alignment > Maximum ||
+      Shared.Size > Maximum - (Shared.Alignment - 1)) {
+    llvm::errs() << "FeMe WARP compiler: invalid shared-memory extent\n";
+    return InvalidArgument;
+  }
+  Bytes = static_cast<std::size_t>(Shared.Size);
+  Space = Bytes ? Bytes + static_cast<std::size_t>(Shared.Alignment - 1) : 0;
+  return 0;
+}
+
+struct PipelineGroupShared {
+  CompilerMemoryLease Charge;
+  std::unique_ptr<std::uint8_t[]> Allocation;
+  void *Memory = nullptr;
+  std::mutex Mutex;
+
+  explicit PipelineGroupShared(CompilerMemoryLease &&Charge)
+      : Charge(std::move(Charge)) {}
+};
+
+struct PipelineGroupSharedDeleter {
+  void operator()(PipelineGroupShared *Storage) const {
+    // Keep the owner extent charged through deallocation as well.
+    CompilerMemoryLease Charge(std::move(Storage->Charge));
+    delete Storage;
+  }
+};
+
+using PipelineGroupSharedOwner =
+    std::unique_ptr<PipelineGroupShared, PipelineGroupSharedDeleter>;
+
+std::int32_t createPipelineGroupShared(const SharedShader &Shader,
+                                       PipelineGroupSharedOwner &Storage) {
+  const auto *Callbacks = Shader.Charge.callbacks();
+  if (!Callbacks)
+    return 0;
+  const auto &Shared = Shader.Stage->GroupSharedReqs;
+  std::size_t Bytes = 0, Space = 0;
+  if (auto Result = sharedMemoryExtent(Shared, Bytes, Space))
+    return Result;
+  if (!Space)
+    return 0;
+  if (Space >
+      std::numeric_limits<std::size_t>::max() - sizeof(PipelineGroupShared)) {
+    llvm::errs() << "FeMe WARP compiler: shared-memory owner extent overflow\n";
+    return InvalidArgument;
+  }
+  CompilerMemoryLease Charge;
+  if (auto Result =
+          Charge.reserve(Callbacks, sizeof(PipelineGroupShared) + Space)) {
+    llvm::errs()
+        << "FeMe WARP compiler: pipeline groupshared admission failed\n";
+    return Result;
+  }
+  auto Pending = PipelineGroupSharedOwner(
+      new (std::nothrow) PipelineGroupShared(std::move(Charge)));
+  if (!Pending) {
+    llvm::errs() << "FeMe WARP compiler: groupshared owner allocation failed\n";
+    return OutOfMemory;
+  }
+  Pending->Allocation.reset(new (std::nothrow) std::uint8_t[Space]);
+  if (!Pending->Allocation) {
+    llvm::errs()
+        << "FeMe WARP compiler: pipeline groupshared allocation failed\n";
+    return OutOfMemory;
+  }
+  Pending->Memory = Pending->Allocation.get();
+  if (!std::align(static_cast<std::size_t>(Shared.Alignment), Bytes,
+                  Pending->Memory, Space)) {
+    llvm::errs()
+        << "FeMe WARP compiler: pipeline groupshared alignment failed\n";
+    return InvalidArgument;
+  }
+  Storage = std::move(Pending);
+  return 0;
+}
+
 struct CompiledShader : llvm::ThreadSafeRefCountedBase<CompiledShader> {
   CompilerMemoryLease Charge;
   llvm::IntrusiveRefCntPtr<SharedShader> Storage;
+  PipelineGroupSharedOwner GroupShared;
   CompiledShader(CompilerMemoryLease &&Charge, SharedShader *Storage)
       : Charge(std::move(Charge)), Storage(Storage) {}
 };
@@ -1422,13 +1505,16 @@ std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
       Charge.reserve(Storage->Charge.callbacks(), sizeof(CompiledShader));
   if (Admitted)
     return Admitted;
-  auto *Object = new (std::nothrow) CompiledShader(std::move(Charge), Storage);
-  *Pipeline = Object;
-  if (!*Pipeline) {
+  auto Object = std::unique_ptr<CompiledShader>(
+      new (std::nothrow) CompiledShader(std::move(Charge), Storage));
+  if (!Object) {
     llvm::errs() << "FeMe WARP compiler: compute pipeline allocation failed\n";
     return OutOfMemory;
   }
+  if (auto Result = createPipelineGroupShared(*Storage, Object->GroupShared))
+    return Result;
   Object->Retain();
+  *Pipeline = Object.release();
   return 0;
 }
 
@@ -1561,7 +1647,8 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
-  auto *Object = static_cast<CompiledShader *>(Pipeline)->Storage.get();
+  auto *PipelineObject = static_cast<CompiledShader *>(Pipeline);
+  auto *Object = PipelineObject->Storage.get();
   auto &Stage = *Object->Stage;
   const auto &Info = Stage.getResourceInfo();
   if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize ||
@@ -1784,19 +1871,20 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     return 0;
 
   const auto &Shared = Stage.GroupSharedReqs;
-  if (!Shared.Alignment || (Shared.Alignment & (Shared.Alignment - 1)) ||
-      Shared.Alignment > std::numeric_limits<std::size_t>::max() ||
-      Shared.Size >
-          std::numeric_limits<std::size_t>::max() - (Shared.Alignment - 1)) {
-    llvm::errs() << "FeMe WARP dispatch: invalid shared-memory extent\n";
-    return InvalidArgument;
-  }
-  std::size_t Bytes = static_cast<std::size_t>(Shared.Size);
-  std::size_t Space =
-      Bytes ? Bytes + static_cast<std::size_t>(Shared.Alignment - 1) : 0;
+  std::size_t Bytes = 0, Space = 0;
+  if (auto Result = sharedMemoryExtent(Shared, Bytes, Space))
+    return Result;
   std::unique_ptr<std::uint8_t[]> Allocation;
   void *Memory = nullptr;
-  if (Space) {
+  auto *OwnedShared = PipelineObject->GroupShared.get();
+  if (OwnedShared)
+    Memory = OwnedShared->Memory;
+  else if (Space) {
+    if (Object->Charge.callbacks()) {
+      llvm::errs()
+          << "FeMe WARP dispatch: missing pipeline groupshared storage\n";
+      return InvalidArgument;
+    }
     Allocation.reset(new (std::nothrow) std::uint8_t[Space]);
     if (!Allocation) {
       llvm::errs() << "FeMe WARP dispatch: shared-memory allocation failed\n";
@@ -1902,12 +1990,17 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       for (std::uint32_t X = 0; X < Plan.GroupCount[0]; ++X) {
         if (auto Result = ExecutionStatus())
           return Result;
-        if (Bytes)
-          std::memset(Memory, 0, Bytes);
-        if (auto Error =
-                Stage.invokeGroup(*Prepared, {X, Y, Z},
-                                  {static_cast<std::uint8_t *>(Memory), Bytes}))
-          return report(std::move(Error));
+        {
+          std::unique_lock<std::mutex> Lock;
+          if (OwnedShared)
+            Lock = std::unique_lock<std::mutex>(OwnedShared->Mutex);
+          if (Bytes)
+            std::memset(Memory, 0, Bytes);
+          if (auto Error = Stage.invokeGroup(
+                  *Prepared, {X, Y, Z},
+                  {static_cast<std::uint8_t *>(Memory), Bytes}))
+            return report(std::move(Error));
+        }
         if (auto Result = AccessFailure.load()) {
           llvm::errs()
               << "FeMe WARP dispatch: executed shader validation failed: "
