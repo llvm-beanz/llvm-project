@@ -803,8 +803,45 @@ count8454 to8445 restores the intended control-block diagnostic; all eleven
 required phase markers and recovery checks remain. The six public replay,
 commands, fences and bounded-admission controls then pass in10.90s.
 Profile231 registers8146 unique required gates,8167 compiler controls and8201
-total package tests. These initial focused results do not replace the full
-committed-source regression or close W2's remaining obligations.
+total package tests.
+
+Clean125e9a53141c passes portable21, focused4, raw provenance/commands/
+fences/admission and both public trace controls. The exact-name audit finds
+all8167 public compiler controls passing in1730.05s, including all8146
+required gates and72 sharing controls. Actual `check-feme` passes4582
+expanded cases/1502 physical records in710.53s, with15 skipped/10
+unsupported after same-shell FeMe Vulkan preflight.
+Evidence: `build-rel\w2-v231-public-regression.log`,
+`w2-v231-check-feme.log`, `w2-v231-before-final-audit.log` and the
+`w2-v231-committed-native-*` logs. Tested compiler SHA256:
+07424204e4a6d9fa28e8cf42be574e00bbb148ffd60b92a6cdcd7e15a894c7a8;
+shim2187b4887cdabf347d80794427889a085e6319faf8f2d3d34d87755032649677.
+
+Session `warp_submission_allocations.cpp` positively calibrates the actual
+native allocating layout helper at three allocations/1248 bytes, then uses a
+temporary own-process entry redirect to measure zero submitting-thread Debug
+CRT allocations in each of six actual native Execute calls, including a
+two-list batch and held replacements. The literal counter/tag/guard oracle
+also passes; entry bytes are restored and the DLL file hash is unchanged.
+The source SHA256 is
+d73e93ef4e9a3a8c45419dab0e5d28895172fa1d36793e65277d0eae1f8c4d4a.
+Evidence: `build-rel\w2-v231-submission-allocations-final.log`.
+This is not a claim about worker/compiler construction allocations.
+
+The independent refusal diagnostic adds E_INVALIDARG,
+HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED/ERROR_INVALID_DATA),
+DXGI_ERROR_INVALID_CALL, E_ACCESSDENIED and E_HANDLE to the six prior
+unsupported/interface/unavailable variants. Every new mapping still returns
+0x887a0005/null with removal0x887a0020 despite valid private sizing. Each
+override hits once and is restored. The same stock import succeeds, and the
+E_OUTOFMEMORY control remains clean. Evidence:
+`build-rel\w2-v231-foreign-refusal-*.log`. No production import behavior,
+fabricated OOM or new exception is introduced. This characterizes tested
+substitutions, not architectural impossibility.
+
+These results close native submission snapshot ownership, not W2's
+LLVM/ORC/construction/infrastructure accounting, remaining foreign contracts
+and clean refusal, or admitted-operation matrices. W2 remains in progress.
 
 #### Profile v230 allocation-free native geometry and refusal boundary
 

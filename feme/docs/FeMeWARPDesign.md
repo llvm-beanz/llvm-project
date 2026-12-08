@@ -2356,6 +2356,12 @@ the original open description does not repair it; tested unsupported,
 interface and unavailable HRESULTs, including DXGI_DDI_ERR_UNSUPPORTED,
 also map to removal. A control returning E_OUTOFMEMORY propagates cleanly,
 but that is not an honest substitute for unsupported-layout rejection.
+Profile231 tests six further mappings with the same restored sizing/open
+diagnostic: E_INVALIDARG, HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+HRESULT_FROM_WIN32(ERROR_INVALID_DATA), DXGI_ERROR_INVALID_CALL, E_ACCESSDENIED
+and E_HANDLE. Each still returns public0x887a0005 with removal0x887a0020.
+The stock importer and OOM propagation controls remain healthy. These results
+rule out those substitutions, not all possible integration architectures.
 There is no verified general clean-refusal path from these experiments.
 The requirement remains unchanged: extend independently verified foreign
 contracts or obtain an explicit policy/architecture decision before claiming
