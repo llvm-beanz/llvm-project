@@ -12020,7 +12020,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8397;
+  Queries.Count = 8406;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12049,6 +12049,35 @@ RWByteAddressBuffer output : register(u0);
     return Result;
   RecordingList->EndQuery(QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
   Result = report("Recover query recording Close", RecordingList->Close());
+  if (FAILED(Result))
+    return Result;
+  RecordingList.Reset();
+  Result = report("Reset allocator before barrier admission",
+                  RecordingAllocator->Reset());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Admit barrier recording list", CreateRecordingList());
+  if (FAILED(Result))
+    return Result;
+  D3D12_RESOURCE_BARRIER RecordingBarrier{};
+  RecordingBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+  for (UINT I = 0; I < 256; ++I)
+    RecordingList->ResourceBarrier(1, &RecordingBarrier);
+  Result = report("Over-cap barrier command recording Close",
+                  RecordingList->Close());
+  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+    return report("Barrier denial was not clean out-of-memory", E_FAIL);
+  RecordingList.Reset();
+  Result = report("Recover allocator after failed barrier destruction",
+                  RecordingAllocator->Reset());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Recover new list after failed barrier destruction",
+                  CreateRecordingList());
+  if (FAILED(Result))
+    return Result;
+  RecordingList->ResourceBarrier(1, &RecordingBarrier);
+  Result = report("Recover barrier recording Close", RecordingList->Close());
   if (FAILED(Result))
     return Result;
   RecordingList.Reset();

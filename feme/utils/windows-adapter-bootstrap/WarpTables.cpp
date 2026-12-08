@@ -2479,6 +2479,7 @@ struct RecordedCommandData {
 };
 
 struct RecordedCommand : RecordedCommandData {
+  // Retire retained payloads before returning the node allowance.
   feme::probe::WarpMemoryReservation Charge{};
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
@@ -2491,6 +2492,20 @@ struct RecordedCommand : RecordedCommandData {
     releaseQueryData(Queries);
   }
 };
+
+HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command) {
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(sizeof(RecordedCommand));
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP command node admission failed\n");
+    return Result;
+  }
+  Command.reset(new (std::nothrow) RecordedCommand);
+  if (!Command)
+    return E_OUTOFMEMORY;
+  Command->Charge.swap(Charge);
+  return S_OK;
+}
 
 void clearCommands(RecordedCommand *&First, RecordedCommand *&Last) {
   while (First) {
@@ -3459,12 +3474,10 @@ HRESULT prepareDispatch(CommandList *State,
                         const IndirectDispatchLayout *Indirect = nullptr) {
   if (!State->Pipeline)
     return E_INVALIDARG;
-  Command.reset(new (std::nothrow) RecordedCommand);
-  if (!Command) {
-    return E_OUTOFMEMORY;
-  }
-  HRESULT Result =
-      FeMeWarpRetainComputePipeline(State->Pipeline, &Command->Pipeline);
+  HRESULT Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
+  Result = FeMeWarpRetainComputePipeline(State->Pipeline, &Command->Pipeline);
   if (FAILED(Result))
     return Result;
   Command->RootConstants = State->RootConstants;
@@ -3666,7 +3679,7 @@ void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
                        ? E_INVALIDARG
                        : prepareDispatch(State, Command);
   if (FAILED(Result)) {
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
     return;
   }
   Command->Dispatch.GroupCount[0] = X;
@@ -3715,7 +3728,7 @@ void APIENTRY executeIndirect(D3D12DDI_HCOMMANDLIST List,
   if (SUCCEEDED(Result))
     Result = prepareDispatch(State, Command, &Layout);
   if (FAILED(Result)) {
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
     return;
   }
   Command->Type = RecordedCommand::Kind::IndirectDispatch;
@@ -3758,9 +3771,10 @@ void recordBufferCopy(D3D12DDI_HCOMMANDLIST List, CommandList &State,
     reportObjectError(List, Result);
     return;
   }
-  auto *Command = new (std::nothrow) RecordedCommand;
-  if (!Command) {
-    reportObjectError(List, E_OUTOFMEMORY);
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result)) {
+    reportRecordingError(&State, Result);
     return;
   }
   Command->Type =
@@ -3768,7 +3782,7 @@ void recordBufferCopy(D3D12DDI_HCOMMANDLIST List, CommandList &State,
   Command->Destination = Destination;
   Command->Source = Source;
   Command->Bytes = Bytes;
-  State.append(Command);
+  State.append(Command.release());
 }
 
 void APIENTRY copyBuffer(D3D12DDI_HCOMMANDLIST List,
@@ -3817,16 +3831,17 @@ void APIENTRY writeBufferImmediate(
       reportObjectError(List, Result);
       return;
     }
-    auto *Command = new (std::nothrow) RecordedCommand;
-    if (!Command) {
-      reportObjectError(List, E_OUTOFMEMORY);
+    std::unique_ptr<RecordedCommand> Command;
+    Result = allocateRecordedCommand(Command);
+    if (FAILED(Result)) {
+      reportRecordingError(State, Result);
       return;
     }
     Command->Type = RecordedCommand::Kind::ImmediateWrite;
     Command->ImmediateAddress = Parameters[I].Dst;
     Command->ImmediateValue = Parameters[I].Value;
     Command->ImmediateMode = Mode;
-    appendCommand(Prepared.First, Prepared.Last, Command);
+    appendCommand(Prepared.First, Prepared.Last, Command.release());
   }
   if (Prepared.First) {
     State->append(Prepared.First);
@@ -3835,11 +3850,20 @@ void APIENTRY writeBufferImmediate(
   }
 }
 
+enum class CommandCopyDomain { Submission, Recording };
+
 HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
-                    bool BeginsList) {
-  std::unique_ptr<RecordedCommand> Owned(new (std::nothrow) RecordedCommand);
-  if (!Owned)
-    return E_OUTOFMEMORY;
+                    bool BeginsList, CommandCopyDomain Domain) {
+  std::unique_ptr<RecordedCommand> Owned;
+  if (Domain == CommandCopyDomain::Recording) {
+    HRESULT Result = allocateRecordedCommand(Owned);
+    if (FAILED(Result))
+      return Result;
+  } else {
+    Owned.reset(new (std::nothrow) RecordedCommand);
+    if (!Owned)
+      return E_OUTOFMEMORY;
+  }
   auto *Copy = Owned.get();
   static_cast<RecordedCommandData &>(*Copy) = *Command;
   Copy->Next = nullptr;
@@ -3910,10 +3934,11 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
       reportObjectError(List, E_NOTIMPL);
       return;
     }
-    HRESULT Result = copyCommand(Command, Prepared, false);
+    HRESULT Result =
+        copyCommand(Command, Prepared, false, CommandCopyDomain::Recording);
     if (FAILED(Result)) {
       Access.unlock();
-      reportObjectError(List, Result);
+      reportRecordingError(State, Result);
       return;
     }
   }
@@ -3953,20 +3978,13 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
     Result = E_INVALIDARG;
     return nullptr;
   }
-  feme::probe::WarpMemoryReservation Charge;
-  Result = Charge.reserve(sizeof(RecordedCommand));
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
   if (FAILED(Result)) {
     std::fprintf(stderr, "FeMe WARP query recording admission failed\n");
     releaseQueryData(Data);
     return nullptr;
   }
-  std::unique_ptr<RecordedCommand> Command(new (std::nothrow) RecordedCommand);
-  if (!Command) {
-    releaseQueryData(Data);
-    Result = E_OUTOFMEMORY;
-    return nullptr;
-  }
-  Command->Charge.swap(Charge);
   Command->Queries = Data;
   Command->FirstQuery = First;
   Command->QueryCount = Count;
@@ -4226,9 +4244,10 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
   }
   if (FAILED(Result))
     return Result;
-  auto *Command = new (std::nothrow) RecordedCommand;
-  if (!Command)
-    return E_OUTOFMEMORY;
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result))
+    return Result;
   Command->Type = RecordedCommand::Kind::Copy;
   Command->Source = SrcPlacement;
   Command->Destination = DstPlacement;
@@ -4241,7 +4260,7 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
   Command->DestinationRowPitch = Dst.RowPitch;
   Command->SourceSlicePitch = Src.SlicePitch;
   Command->DestinationSlicePitch = Dst.SlicePitch;
-  Copy = Command;
+  Copy = Command.release();
   return S_OK;
 }
 
@@ -4263,7 +4282,7 @@ void APIENTRY copyTextureRegion(D3D12DDI_HCOMMANDLIST List,
                                 Z, *Source, SourceLayout, Box, Copy);
   }
   if (FAILED(Result))
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
   else if (Copy)
     State->append(Copy);
 }
@@ -4297,7 +4316,7 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
     }
   }
   if (FAILED(Result))
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
   else if (BufferBytes)
     recordBufferCopy(List, *State, Dst, Src, BufferBytes, false);
   else if (Prepared.First) {
@@ -4371,12 +4390,13 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  auto Command =
-      std::unique_ptr<RecordedCommand>(new (std::nothrow) RecordedCommand);
-  if (Command)
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (SUCCEEDED(Result))
     Command->Clear.reset(new (std::nothrow) UAVClear);
-  if (!Command || !Command->Clear || !Command->Clear->Rects.allocate(Count)) {
-    reportObjectError(List, E_OUTOFMEMORY);
+  if (FAILED(Result) || !Command->Clear ||
+      !Command->Clear->Rects.allocate(Count)) {
+    reportRecordingError(State, FAILED(Result) ? Result : E_OUTOFMEMORY);
     return;
   }
   Command->Type = RecordedCommand::Kind::UAVClear;
@@ -4485,15 +4505,17 @@ resourceBarrier(D3D12DDI_HCOMMANDLIST List, UINT Count,
         return;
       }
     }
-    auto *Command = new (std::nothrow) RecordedCommand;
-    if (!Command) {
-      reportObjectError(List, E_OUTOFMEMORY);
+    std::unique_ptr<RecordedCommand> Command;
+    HRESULT Result = allocateRecordedCommand(Command);
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "FeMe WARP barrier recording admission failed\n");
+      reportRecordingError(State, Result);
       return;
     }
     Command->Type = RecordedCommand::Kind::Barrier;
     Command->BarrierResource = Resource;
     Command->Barrier = Barrier;
-    State->append(Command);
+    State->append(Command.release());
   }
 }
 
@@ -4641,14 +4663,15 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, Result);
     return;
   }
-  auto *Command = new (std::nothrow) RecordedCommand;
-  if (!Command) {
-    reportObjectError(List, E_OUTOFMEMORY);
+  std::unique_ptr<RecordedCommand> Command;
+  Result = allocateRecordedCommand(Command);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
     return;
   }
   Command->Type = RecordedCommand::Kind::Predication;
   Command->Predicate = {Resource, Offset, Operation};
-  State->append(Command);
+  State->append(Command.release());
 }
 
 HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
@@ -5305,7 +5328,8 @@ HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
          Command; Command = Command->Next) {
       HRESULT Result = copyCommand(
           Command, Submission,
-          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First);
+          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First,
+          CommandCopyDomain::Submission);
       if (FAILED(Result))
         return Result;
     }

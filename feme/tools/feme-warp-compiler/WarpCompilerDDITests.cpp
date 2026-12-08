@@ -1095,11 +1095,20 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
             Charged == WithMetadata;
     if (Good) {
       UINT64 Required = WithCommand - WithMetadata;
-      for (UINT Mode : {0u, 1u, 2u}) {
-        bool Exact = Mode != 0, IsInterval = Mode == 2;
+      for (UINT Mode : {0u, 1u, 2u, 3u, 4u}) {
+        bool Exact = Mode != 0 && Mode != 4, IsInterval = Mode == 2;
+        bool IsBarrier = Mode >= 3;
         auto Selected = IsInterval ? Interval : Query;
         auto Type = IsInterval ? D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS
                                : D3D12DDI_QUERY_TYPE_TIMESTAMP;
+        D3D12DDIARG_RESOURCE_BARRIER_0022 Barrier{};
+        Barrier.Type = D3D12DDI_RESOURCE_BARRIER_TYPE_UAV;
+        auto RecordOne = [&] {
+          if (IsBarrier)
+            Lists.pfnResourceBarrier({ListData.data()}, 1, &Barrier);
+          else
+            Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+        };
         UINT64 Available = Required - (Exact ? 0 : 1);
         {
           feme::probe::WarpMemoryReservation Pending;
@@ -1109,15 +1118,15 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
           if (IsInterval)
             Lists.pfnBeginQuery({ListData.data()}, Selected, Type, 0);
           else
-            Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+            RecordOne();
           Good &= LastError == S_OK &&
                   LastRecordingError == (Exact ? S_OK : E_OUTOFMEMORY) &&
                   RecordingErrorCalls == (Exact ? 0u : 1u) &&
                   feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
                   Charged == (Exact ? Limit : Limit - Available);
           if (Exact)
-            Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
-          Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+            RecordOne();
+          RecordOne();
           Good &= LastError == S_OK && LastRecordingError == E_OUTOFMEMORY &&
                   RecordingErrorCalls == 1 &&
                   feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
@@ -1144,8 +1153,8 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   RecordingErrorCalls = 0;
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before && LastError == S_OK;
-  std::puts(Good ? "query command admission and local recording error PASS"
-                 : "query command admission and local recording error FAIL");
+  std::puts(Good ? "command node admission and local recording error PASS"
+                 : "command node admission and local recording error FAIL");
   return Good;
 }
 
