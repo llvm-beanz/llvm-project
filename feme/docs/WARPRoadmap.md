@@ -1360,6 +1360,38 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 fixed queue and command-signature admission (profile214)
+
+Implementation c686afc3fbbd charges queue and indirect-command-signature private
+storage before publication. Queue admission precedes backend context, monitored
+fences and worker creation; backend failure rolls the charge back. Callback
+controls cover exact-cap admission, another-object denial, guarded private
+output and full ledger recovery.
+
+The required 4 MiB native admission fixture admits 17 closed lists, two signatures
+and two idle queues before their respective clean E_OUTOFMEMORY denials. Every
+rejected output is null and the device remains healthy; all three classes recover
+after retirement with the upload holder unchanged. Attempts are bounded to
+32 lists, 16 signatures and eight idle queues, with no submitted work or global
+pressure. Both callback fixtures pass in 2.89 seconds; all 136 selected public
+regressions pass in 42.96 seconds, including all 132 selected required gates.
+
+Fence-private admission remains blocked on a verified clean boundary:
+E_OUTOFMEMORY from creation returned public device removal, and an earlier
+sizing/error-callback check also removed with driver-internal error. These
+bounded experiments were removed; production fence behavior is unchanged.
+Worker stacks, compiler/JIT, dynamic command/submission, decoded-image and
+execution/cache storage still need accounting. No additional removal exception
+is accepted and W2 is not closed. Exact full-suite and provenance evidence is
+recorded in [the implementation log](WARPImplementationLog.md#profile-v214-fixed-queue-and-command-signature-admission).
+
+A distinct bounded shader diagnostic establishes clean E_OUTOFMEMORY/null/no
+removal from public DXBC compute PSO creation when its void shader callback
+reports OOM after healthy device/root creation. Unlike the fence/recording
+results, this provides a measured compilation-entry failure boundary. The
+injection was removed and production commands pass again; compiler/JIT
+accounting and other shader/stage failure paths remain unverified.
+
 ### W2 fixed pipeline and command metadata admission (profile213)
 
 Implementation 0e935197fec3 charges pipeline private objects, command pools,
@@ -1684,7 +1716,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile213 implements configuration and KMD/resource/descriptor/query/root-signature accounting plus fixed pipeline/pool/recorder/list metadata and independently retained allocator epochs, with tiny-budget public denial and recovery. Finish bounded decoded-image, compiler/execution/cache, dynamic command/pipeline/submission storage and remaining queue/fence/signature metadata allowances before closing the complete contract. Native recording-OOM injection removes the device, so late void-callback checks are not a clean-admission strategy. Shader-creation failure mapping requires separate verification. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile214 implements configuration and KMD/resource/descriptor/query/root-signature accounting plus fixed pipeline/pool/recorder/list/queue/signature metadata and independently retained allocator epochs, with tiny-budget public denial and recovery. Finish bounded decoded-image, compiler/execution/cache, dynamic command/pipeline/submission, worker-stack and fence metadata accounting before closing the complete contract. Native recording OOM and both fence creation/sizing OOM diagnostics remove the device; these are not clean-admission strategies. A separate DXBC compute shader OOM injection returns clean public PSO OOM; use that verified boundary without inferring other shader/stage paths. This is not global pressure/priority-ordering evidence. Do not run pressure tests on this shared machine. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

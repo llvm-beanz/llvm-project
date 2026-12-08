@@ -771,6 +771,78 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v214 fixed queue and command-signature admission
+
+Implementation c686afc3fbbd extends the selected process-wide cap to queue and
+indirect-command-signature private objects. Reservations precede publication;
+queue admission also precedes context, monitored-fence and worker creation.
+Private sizes include their reservation fields. A backend failure after context
+and one monitored fence creation returns the pending private charge completely.
+
+Shared callback controls cover exact-cap creation, another-object denial,
+guarded private output and ledger recovery. The existing required 4 MiB native
+fixture bounds attempts to 32 lists, 16 signatures and eight idle queues.
+The ARM64 fixture actually admits 17 lists, two signatures and two idle queues,
+then requires exact E_OUTOFMEMORY, null output and no device removal for each
+class. Retiring these objects permits all three creations again while the
+upload holder remains unchanged. Signature and queue charges are 1,336 and
+176 bytes. All eleven public denial checks, including the two existing backing
+denials around eviction, remain clean. No work is submitted by these queues.
+
+Validation:
+
+- Both compute/vertex callback fixtures pass in 2.89 seconds
+  (`build-rel\w2-v214-ddi.log`).
+- All 136 selected public regressions pass in 42.96 seconds, including all
+  132 selected required gates plus four existing additional controls
+  (`build-rel\w2-v214-public-regression.log`).
+- Actual `check-feme` at c686afc3fbbd passes 4,573 expanded cases with 1,500
+  unique physical PASS records, 15 skipped and 10 unsupported in 639.35 seconds
+  (`build-rel\w2-v214-check-feme.log`), after the same-shell FeMe CPU Vulkan
+  Device preflight (`build-rel\w2-v214-vulkan-preflight.log`).
+- Native source/device/resource/provenance and removal gates return zero at
+  c686afc3fbbd (`build-rel\w2-v214-native-provenance.log`); exact public denials
+  and object counts are in `build-rel\w2-v214-native-admission-detail.log`.
+  Matching main/package compiler DLL SHA256 is
+  `8fee73e590f96386579307a111a93053bf608edf71c8faa09ecb820c62b60898`.
+- The exact PASS-name audit verifies all selected required gates and unchanged
+  8,136 unique required/8,191 registered/8,157 compiler-prefix names
+  (`build-rel\w2-v214-evidence-audit.log`). W2 remains in progress with null
+  product feature level; the existing admission registration is strengthened.
+
+Two bounded fence experiments exposed a different runtime failure boundary,
+not passing admission. Returning genuine process-budget E_OUTOFMEMORY from
+`pfnCreateFence` produced public `CreateFence` device removal
+(`build-rel\w2-v214-public-admission.log`). Moving a temporary reservation into
+fence sizing, returning zero and reporting E_OUTOFMEMORY also returned public
+0x887a0005 with removal reason 0x887a0020. The confirmed sizing-time refusal is
+in `build-rel\w2-v214-fence-sizing-confirm.log`. Both used the same 4 MiB
+fixture, not system pressure. All fence charges and sizing instrumentation
+were removed; the production fence implementation matches 7cc77d6988b4 exactly.
+Microsoft's [creation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_createfence)
+and [sizing](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/nc-d3d12umddi-pfnd3d12ddi_calcprivatefencesize)
+documentation gives the signatures, not a clean public quota-refusal protocol.
+Do not fabricate private sizes, silently exclude fence metadata or authorize a
+new removal exception.
+
+A separate bounded diagnostic tests the previously unverified void shader
+callback. It enables injection only immediately before an application's DXBC
+compute PSO creation, after successful device and root creation. Reporting
+E_OUTOFMEMORY from `createShader` returns public PSO E_OUTOFMEMORY, null output
+and removal reason S_OK (`build-rel\w2-v214-shader-oom-diagnostic.log`).
+The failed probe/provenance gate is expected diagnostic evidence, not a passing
+execution test or actual compiler memory accounting. No other shader/stage
+path is inferred. All injection/environment hooks were removed; production
+files again match c686afc3fbbd, and `--commands` passes with balanced 3/3 shader
+and pipeline lifetimes, six dispatches and zero provenance/cleanup errors
+(`build-rel\w2-v214-restored-commands.log`).
+
+Compiler/JIT payload, dynamic recording/submission, decoded images,
+execution/cache storage, worker stacks and fence-private admission remain open,
+as do foreign sharing/refusal and the remaining admitted-operation matrices.
+Later metadata-only provenance rebuilds do not relabel this full-suite evidence.
+No shared-host pressure, guessed layout, fake OOM or new acceptance exception.
+
 #### Profile v213 fixed pipeline and command metadata admission
 
 Implementation 0e935197fec3 extends the selected process-wide cap to pipeline

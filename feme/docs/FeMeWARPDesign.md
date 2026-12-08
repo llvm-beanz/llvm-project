@@ -1475,16 +1475,18 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile213 implements the configuration and
+under global memory pressure. Profile214 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
 registry is charged once until its last retaining root retires; temporary
 serialization input arrays have separate short-lived charges. Fixed-metadata
 accounting also covers pipeline private objects, command pools,
-recorders and command-list private objects. Allocator epochs carry independent
-charges until their final pool/recorder/list reference retires. Their
-HRESULT-returning creation callbacks reserve before publication and roll back
+recorders, command-list, queue and indirect-command-signature private objects.
+Queue admission precedes context, synchronization-object and worker creation;
+failed backend creation returns the private-object charge. Allocator epochs
+carry independent charges until their final pool/recorder/list reference retires.
+Their HRESULT-returning creation callbacks reserve before publication and roll back
 failed requests without changing guarded private output.
 Compiler/execution/cache and dynamically retained command/pipeline accounting
 still needs implementation and validation; this is not a completed acceptance
@@ -1577,16 +1579,30 @@ does not coordinate them or guarantee a pressure-free shared host.
 - Fixed pipeline-private accounting does not cover the compiled pipeline's
   wrapper, shared stage, JIT or binding storage. Shader compilation currently
   occurs in the void shader-creation callback before HRESULT-returning pipeline
-  acquisition. Its public failure mapping needs independent verification or a
-  tested earlier/deferred compilation boundary; the timestamp-recording
-  experiment does not establish shader-creation failure behavior. A later
-  pipeline-private reservation cannot retrospectively admit compilation.
+  acquisition. A separate bounded diagnostic after healthy device/root creation
+  reports E_OUTOFMEMORY from the void shader callback for an application DXBC
+  compute shader: public PSO creation returns E_OUTOFMEMORY with null output
+  and a healthy device. This establishes that measured boundary, not compiler
+  accounting or other shader/stage failure paths. The diagnostic was removed
+  and production command execution verified again. A later pipeline-private
+  reservation cannot retrospectively admit compilation.
 - Fixed list/pool/recorder charges do not cover dynamically captured root
   ranges/static samplers, recorded commands, copied submission chains, decoded
-  images or execution/cache workspace. Queue/fence/command-signature private
-  metadata also remains outside this slice. These require explicit charges or
+  images or execution/cache workspace. Fence-private metadata and queue worker
+  stacks also remain outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
   before the complete admission contract can close.
+- Fence admission needs a different verified failure boundary. A bounded
+  4 MiB native diagnostic returned E_OUTOFMEMORY from the HRESULT-returning
+  fence-creation callback, but public `CreateFence` returned
+  `DXGI_ERROR_DEVICE_REMOVED`. An earlier fence-sizing diagnostic returned zero
+  and reported E_OUTOFMEMORY; public creation still returned removal, with
+  `DXGI_ERROR_DRIVER_INTERNAL_ERROR` as the removal reason. Both experiments
+  were removed; production fence behavior is unchanged. Neither a fallible
+  signature nor sizing-time validation proves clean public budget denial.
+  Do not add a late fence budget check, fabricate a private size to force
+  allocation failure, or exclude this metadata from the contract without an
+  explicit acceptance decision.
 - Preserve `MakeResident`, `EnqueueMakeResident`, `Evict`, residency flags,
   paging-fence ordering and the native priority path. Local admission does not
   guarantee successful KMD residency. Propagate real KMD failures; do not
