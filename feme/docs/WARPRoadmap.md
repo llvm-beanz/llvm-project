@@ -1360,6 +1360,43 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 queue worker stack admission (profile219)
+
+Implementation 088714597bf1 pre-admits each queue worker's full reserved stack
+extent together with fixed queue metadata, before context/fence/event/worker
+creation. Checked native executable PE reads preserve reserve/initial-commit
+defaults and Windows rounding, rather than assuming a 1 MiB stack or changing
+concurrency. The combined lease remains through worker exit/join and normal
+backend teardown. Later stack growth needs no late quota admission.
+
+The callback fixture independently measures a temporary default worker allocation,
+covering this LLVM executable's nonstandard 10,000,000-byte reserve setting
+rounded to 10,027,008 bytes. It requires full-stack minimum charging,
+guarded one-byte-short and exact-cap outcomes, backend-failure rollback and final
+release. Fixture correction b38044dd33ed accounts for the main thread's distinct
+minimum. All four focused fixtures pass in 6.84 seconds; all 136 selected
+public regressions pass in 34.21 seconds (132 required plus four additional).
+Both additional owned/reference budgeted-residency gates pass in 0.69 seconds.
+Actual `check-feme` at b38044dd33ed passes 4,575 expanded cases with
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+825.71 seconds. This is not a new complete public-probe sweep.
+
+The native 4 MiB fixture now retains an idle queue across saturation.
+After descriptor-window retirement it denies a real 1,048,752-byte queue/stack
+request with 25,133 bytes free: fixed metadata alone would fit. The public call
+returns E_OUTOFMEMORY/null/no removal. Retiring the held queue permits queue
+and compiler recovery without releasing the upload holder. All fifteen explicit
+public quota-denial labels are clean. The required gate checks the stack marker
+beside mapped-JIT/reflection/control-block markers; all three compiler phases
+still pass. The first query alignment became too loose after accounting for
+stacks and is preserved as failed calibration, not acceptance.
+
+Other LLVM/ORC bookkeeping, compiler construction scratch, dynamic
+recording/submission, decoded images, execution/cache, other worker infrastructure
+and fence admission remain. Foreign layout/refusal and the remaining operation
+matrices still prevent W2 closure. See
+[the implementation log](WARPImplementationLog.md#profile-v219-queue-worker-stack-admission).
+
 ### W2 allocation-time JIT mapped-storage admission (profile218)
 
 LLVM prerequisite 5ffe80c0f906 makes RuntimeDyld code/data/common-symbol
@@ -1849,7 +1886,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile218 additionally pre-admits actual granularity-rounded JIT code/data mappings, tracking nodes and fixed manager/mapper storage, retaining charges until OS release; prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block accounting and allocation-free retains remain. Finish other LLVM/ORC bookkeeping, frontend/requirement/reflection/control-block construction scratch, decoded-image, execution/cache, dynamic command/submission, worker-stack and fence metadata accounting. Actual mapped-JIT, reflection and control-block quota denials return clean public compute PSO OOM/null/no removal and recover; the required gate checks all three phases, preventing unrelated OOM from substituting for any boundary. Other shader/stage boundaries are not inferred. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile219 additionally pre-admits full executable-derived queue-worker stack reservations before backend/worker creation, retaining allowance through join and teardown; prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish other LLVM/ORC bookkeeping, frontend/requirement/reflection/control-block construction scratch, decoded-image, execution/cache, dynamic command/submission, other worker infrastructure and fence metadata accounting. Actual queue-stack, mapped-JIT, reflection and control-block quota denials return clean public OOM/null/no removal and recover; the required gate checks all four phases, preventing unrelated OOM from substituting for any boundary. Other shader/stage boundaries are not inferred. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

@@ -771,6 +771,106 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v219 queue worker stack admission
+
+Implementation 088714597bf1 extends queue creation's existing clean admission
+boundary to each worker's full reserved stack extent. Uncommitted pages remain
+charged, so later growth does not require quota rejection during execution.
+Checked `ReadProcessMemory` reads of the process executable's DOS/native PE
+headers recover reserve and initial-commit settings without dereferencing
+unchecked offsets or guessing the linker default. The sizing path checks
+page/allocation-granularity rounding and Windows' large-commit rule.
+`CreateThread` receives the admitted reservation with
+`STACK_SIZE_PARAM_IS_A_RESERVATION`, preserving executable defaults rather than
+choosing a smaller stack or changing concurrency. The combined queue/stack
+lease is reserved before context, synchronization-object, event or worker
+creation, rolls back failed creation, and survives worker exit/join and normal
+backend cleanup. Destruction failures retain the existing owner and allowance.
+The [Windows stack contract](https://learn.microsoft.com/en-us/windows/win32/procthread/thread-stack-size)
+defines these defaults and rounding rules.
+
+The callback fixture independently uses `GetCurrentThreadStackLimits` and
+`VirtualQuery` on a temporary default worker to establish a full-stack minimum,
+not the production PE reader or a guessed constant. This LLVM executable
+specifies 10,000,000 bytes, rounded to 10,027,008; the native harness instead
+specifies 1 MiB. Existing guarded private-storage, one-byte-short/exact-cap,
+second-object-denial, backend-failure rollback and complete-retirement checks
+now include the stack. The scoped instructions record this executable-versus-DLL
+distinction.
+
+A separate bounded four-case Windows probe compares actual default and explicit
+worker reservations at page/granularity/large-commit boundaries
+(`build-rel\w2-v219-stack-rounding.log`). Observed pairs are
+65,536/65,536, 1,048,576/1,048,576, 131,072/131,072 and
+1,048,576/1,048,576 bytes. The linker rounds the requested 65,537-byte
+reserve to 65,540 in the PE header before OS allocation-granularity rounding.
+Windows also floors the main thread at 262,144 bytes for the small-stack cases:
+main-thread allocation is not a generally valid worker-size oracle.
+Fixture correction b38044dd33ed measures an actual default worker; production
+sizing did not change.
+
+The 4 MiB native fixture holds an idle queue across bounded public holder
+calibration and saturation. The command backing holder is now 2,621,440 bytes;
+six lists, one signature and zero additional idle queues fit initially.
+After releasing the descriptor window, another actual 1,048,752-byte
+queue/stack request is denied with 4,169,171 bytes charged, leaving 25,133.
+The measured 176-byte fixed queue metadata would fit, so this is not merely
+the old metadata denial. Public creation returns E_OUTOFMEMORY, null output
+and no removal. The real 131,152-byte mapped-JIT request then denies with
+3,845 available. Query alignments of 8,418 and 8,412 retain the real
+708/40-byte reflection/control-block denials with 625/13 available.
+Retiring the held queue and metadata/query holders permits queue, compiler,
+list and signature recovery without releasing the upload holder.
+All fifteen explicit public quota-denial labels are clean. The required gate
+now demands the stack marker and all three existing compiler-phase markers.
+These byte observations are not production constants.
+
+Validation:
+
+- All four compiler/output-checker controls pass in 6.84 seconds
+  (`build-rel\w2-v219-focused.log`).
+- All 136 selected public regressions pass in 34.21 seconds, including all
+  132 selected required gates plus four additional controls
+  (`build-rel\w2-v219-public-regression.log`). Both additional owned/reference
+  budgeted-residency gates pass in 0.69 seconds
+  (`build-rel\w2-v219-budgeted-residency.log`).
+- Actual `check-feme` at b38044dd33ed passes 4,575 expanded cases with
+  1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+  825.71 seconds (`build-rel\w2-v219-check-feme.log`), after same-shell
+  FeMe CPU Vulkan Device preflight (`build-rel\w2-v219-vulkan-preflight.log`).
+- Committed-source default/`--commands` native probes verify b38044dd33ed,
+  zero source/device/resource/removal gates, balanced 3/3 shader/pipeline
+  lifetimes and six dispatches (`build-rel\w2-v219-native-{provenance,commands}.log`).
+  Detailed four-phase denial/recovery evidence is in
+  `build-rel\w2-v219-committed-native-admission.log`. Matching main/package
+  compiler DLL SHA256 is
+  `956cd0d360c0556ea8061ea2209ade27dc1ce4d7560af7a8bc1ab9618979f535`.
+- Profile219 preserves bridge23, W2-in-progress and null product feature level.
+  The inventory remains 8,136 required gates, 8,191 registrations and
+  8,157 compiler-prefix names.
+
+The initial native alignment left too much room after the new stack charge
+replaced several small idle-queue metadata charges, and its intended reflection
+denial succeeded. That failed calibration is retained in
+`build-rel\w2-v219-native-initial.log`, not passing acceptance. Correct alignment
+is in `build-rel\w2-v219-native-aligned.log` and the committed-source run.
+This changes accounting, not the selected cap or stock-runtime/KMD residency
+semantics; no system pressure is induced.
+
+The first full run at 088714597bf1 passes 4,575 expanded cases with
+1,501 physical PASS records, 15 skipped and 10 unsupported in 821.37 seconds
+(`build-rel\w2-v219-check-feme-initial-fixture.log`). That host-specific pass
+does not validate the main-thread size oracle for small-stack executables.
+Its log and source pin are preserved separately from the corrected-fixture run.
+
+Queue worker reservations do not account for unrelated application/compiler
+threads or all worker infrastructure. Other LLVM/ORC bookkeeping, compiler
+construction scratch, dynamic recording/submission, decoded images,
+execution/cache and fence metadata still need admission. Fence failure mapping,
+foreign legacy texture interoperability/refusal and the remaining operation
+matrices independently prevent W2 closure; no exception or capability
+relaxation is introduced.
+
 #### Profile v218 allocation-time JIT mapped-storage admission
 
 LLVM prerequisite 5ffe80c0f906 changes null RuntimeDyld code/data/common-symbol

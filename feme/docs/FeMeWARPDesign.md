@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile218 implements the configuration and
+under global memory pressure. Profile219 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1486,6 +1486,14 @@ recorders, command-list, queue and indirect-command-signature private objects.
 Queue admission precedes context, synchronization-object and worker creation;
 failed backend creation returns the private-object charge. Allocator epochs
 carry independent charges until their final pool/recorder/list reference retires.
+Queue admission also charges the worker's entire reserved stack address extent,
+not just initially committed pages, so later stack growth needs no new admission.
+Checked reads of the process executable's documented PE reserve/commit settings
+preserve the host defaults, including page/allocation-granularity rounding and
+the large-commit rule. `CreateThread` receives that reservation explicitly.
+No guessed 1 MiB default, worker-count scaling or compiler/Vulkan pool-policy
+change is made. The combined queue/stack lease survives worker exit/join and
+normal backend teardown; failed creation rolls back.
 Their HRESULT-returning creation callbacks reserve before publication and roll back
 failed requests without changing guarded private output.
 Shader-private storage is charged before compilation. Bridge23 passes copied
@@ -1625,14 +1633,20 @@ does not coordinate them or guarantee a pressure-free shared host.
   plugin storage, construction scratch or caches.
 - Shader compilation occurs in the void shader-creation callback before
   HRESULT-returning pipeline acquisition. The 4 MiB public control now denies
-  a real 131,152-byte mapped-block request with 3,493 bytes available.
+  a real 131,152-byte mapped-block request with 3,845 bytes available.
   Retiring a separate code window then reaches post-compilation reflection
   and control-block leases: 708 bytes with 625 available, then 40 bytes with
   13 available after bounded query-storage rebalancing. All three return public
   compute PSO E_OUTOFMEMORY, null output and a healthy device.
   The application supplies DXBC and the runtime delivers DXIL to the shader DDI.
   Retirement permits successful compilation with the upload holder unchanged.
-  The required gate checks all three phase diagnostics as well as public
+  The fixture also denies a real 1,048,752-byte queue/stack request with
+  25,133 bytes available after descriptor-window retirement. That is enough
+  for the measured 176-byte fixed queue metadata, but not its 1 MiB reserved
+  stack. The public queue call returns E_OUTOFMEMORY/null/no removal;
+  retiring a held idle queue permits recovery with the upload holder unchanged.
+  These sizes are ARM64 observations, not production constants.
+  The required gate checks all four phase diagnostics as well as public
   success/failure, preventing another compiler or wrapper quota failure
   from standing in for any boundary. Buffer holders use bounded public
   create/retire calibration (at most 23 probes each), without private ledger
@@ -1645,8 +1659,8 @@ does not coordinate them or guarantee a pressure-free shared host.
   retrospectively admit compilation scratch.
 - Fixed list/pool/recorder charges do not cover dynamically captured root
   ranges/static samplers, recorded commands, copied submission chains, decoded
-  images or execution/cache workspace. Fence-private metadata and queue worker
-  stacks also remain outside this slice. These require explicit charges or
+  images or execution/cache workspace. Fence-private metadata and other worker
+  infrastructure also remain outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
   before the complete admission contract can close.
 - Fence admission needs a different verified failure boundary. A bounded
