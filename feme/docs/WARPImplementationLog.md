@@ -771,6 +771,87 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v225 recording-owned native frontend dispatch workspace
+
+Implementation 129b57b1a3d1 replaces execution-time native DispatchBindings and
+descriptor-slot array allocations with a recording-admitted intrusive owner.
+Counts derive from deduplicated recorded binding classes and static samplers,
+not volatile descriptor values. Checked aggregate admission precedes the owner
+and exact arrays: slot maps, buffer bindings/access spans, image bindings and
+resource handles, fixed-capacity mip layouts, samplers and per-class errors.
+Partial failure rolls back; a custom retirement path retains allowance through
+all array and owner deallocation. Zero-binding commands need no owner.
+
+Recording-domain bundle copies and submission-domain copies retain the same
+workspace without allocating another. Its exclusive lock covers resolution
+and the complete direct/indirect loop. Every iteration resets defaults/errors
+and refreshes live heaps/resources, root constants and indirect arguments.
+Sharing serializes reuse of one recording's workspace, not distinct commands.
+The owning pointer grows fixed RecordedCommand storage by eight bytes, included
+in existing node admission. Compiler-side dispatch arrays and CPU prepared
+vectors remain separate unaccounted storage.
+
+Four existing compiler/probe fixtures pass in 8.63 seconds
+(`build-rel\w2-v225-tested-focused.log`). The new public fixture uses a small
+two-buffer shader so captured-binding growth does not mask workspace admission.
+Bounded public resource/query calibration leaves 733 bytes; the actual 848-byte
+workspace request fails with the required workspace-specific diagnostic.
+Public Close returns E_OUTOFMEMORY without removal. Destroying the failed list,
+retiring holders and resetting its allocator permits a new successful list.
+Four replays verify exact changing input/output scalars. The fourth remains
+behind a queue gate until its source list, allocator and PSO are destroyed,
+then executes and retires without removal.
+
+Preserved calibration evidence includes a fixture compile failure from taking
+the address of a WRL ComPtr rather than its interface storage
+(`build-rel\w2-v225-native-fixture-build.log`), and the first large-shader
+fixture, which exhausted captured-binding growth and failed recovery rather
+than reaching workspace admission
+(`build-rel\w2-v225-workspace-calibration.log`). Neither is counted as proof.
+The small shader reached the workspace boundary, but fixed-node growth shifted
+the old 8,402-slot control-block window to a second reflection denial.
+The strengthened gate caught the missing diagnostic
+(`build-rel\w2-v225-tested-admission-gates.log`). Reducing only that alignment
+to 8,401 restores the actual control-block phase; both quota gates pass in
+4.36 seconds (`build-rel\w2-v225-calibrated-admission-gates.log`).
+
+All nine distinct phase markers and twenty public denial labels/recovery
+controls pass. Native requests/available bytes are queue/stack
+1,048,752/24,965, mapped JIT 131,152/3,669, reflection 708/449, control block
+40/13, timestamp and barrier nodes 2,088/745 each, root snapshot 2,560/745,
+groupshared 32,915/29,933 and frontend workspace 848/733. Metadata controls
+remain nineteen lists, one signature and no additional queues. Sizes describe
+this ARM64 fixture, not production constants.
+
+Scope-only correction 4d4ee376a6e1 removes an incorrect sixteen-mip description;
+the actual code already uses FeMeWarpMaxImageMipLevels (fifteen). The first public
+run was stopped and preserved in
+`build-rel\w2-v225-public-before-scope-correction.log`, not counted as a complete
+run. Main/package binaries were rebuilt, provenance/commands/admission repeated,
+and regression restarted at clean 4d4ee376a6e1.
+All 4,126 selected public controls pass in 1,312.11 seconds
+(`build-rel\w2-v225-public-regression.log`): 4,114 required and twelve extras.
+This covers buffer/image/sampler/root-promise and adjacent query/indirect/bundle/
+clear/residency routes, including the static-sampler mismatch diagnostic extras.
+It is not a complete public sweep or a new acceptance exception.
+Native provenance/commands retain 3/3 shader/shared-pipeline lifetimes and six
+dispatches (`build-rel\w2-v225-scope-corrected-native-*.log`).
+
+Actual full `check-feme` at clean 4d4ee376a6e1 passes 4,577 expanded cases and
+1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+1,065.59 seconds (`build-rel\w2-v225-check-feme.log`, source pin in
+`build-rel\w2-v225-full-source.log`), after same-shell FeMe Vulkan preflight.
+Profile225 strengthens the existing gate with its ninth diagnostic; bridge23,
+null product feature level and the 8,136 required / 8,191 registered /
+8,157 compiler-name inventory are unchanged. Shared-host timing is regression
+evidence, not a controlled performance comparison.
+
+Submission snapshots, compiler dispatch arrays/CPU prepared vectors,
+LLVM/ORC bookkeeping and construction scratch, other execution/worker
+infrastructure and fence metadata remain. Foreign layout/failure mapping,
+fence clean admission and remaining admitted-operation matrices still
+independently prevent W2 closure.
+
 #### Profile v224 pipeline-owned groupshared workspace
 
 Implementation 39465521c7f6 pre-admits the immutable compiled groupshared
