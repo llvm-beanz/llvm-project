@@ -152175,3 +152175,131 @@ Continue the whole objective; do not call task_complete for this checkpoint.
 
 This append preserves the preceding 9754802 bytes, SHA256
 6b4ac85633dd294da0ed9dbfb05ed03f57dfceaf2687e46649c05afa41146c3f.
+
+# 2026-12-08 W2 profiles227/228: fence elimination and prepared CPU heaps
+
+This is an implementation/evidence checkpoint, not completion of W2 or the
+user's whole objective. The shared host was not subjected to memory pressure.
+Implementation eb666104d2fb eliminates unused UMD fence placements/registry
+storage. The runtime/KMD still owns synchronization. Multiple null-private
+fences balance per-device counters with a fully reserved ledger and no UMD
+allocation. CPU/GPU ANY/ALL controls run on the existing native queue at the
+metadata limit. Focused4/native34 passed in 7.76/28.20 seconds before the next
+slice; no separate full run at that earlier commit is claimed.
+
+CPU prerequisite f33eaf229983 adds checked borrowed physical heaps and range
+storage. It shares checked materialization with owned preparation, checks all
+capacities before writes, trims required prefixes, preserves tails and keeps
+owned copies independent. All30 focused CPU heap/dispatch/batch tests pass.
+Native implementation 1e3ac17a56c6669bc5c6d3119f75e24254a9ae88 adds a third
+compiler-workspace lease for exact buffer/image/sampler heaps and the optional
+runtime range table. Capacities include reflected reserved prefixes and
+recorded unbounded extents. Native explicit preparation borrows this storage,
+including the genuine zero-binding path, under the existing workspace lock.
+Ordinary clients preserve owned-vector behavior and allocation order.
+
+The compiler fixture independently checks owner, compiler arrays and CPU
+payload one byte short, rollback, exact allowance, concurrent replay and
+external pipeline retirement. The bounded public CPU phase requests120 bytes
+including the callback carrier with13 available, after earlier admissions
+succeed. Public Close returns E_OUTOFMEMORY without removal. Frontend and
+compiler-array phases remain independent at856/733 and512/285 requested/free
+bytes. Three helpers each recover the allocator/new list and four changing
+scalars including held-source retirement. The gate requires11 distinct quota
+diagnostics plus successful full-cap fences,22 denial labels and3 held replay
+sets. Other byte/control observations are preserved in the implementation log.
+
+At clean1e3ac17a56c6, focused4 pass8.53s and native34 pass19.72s. All4126 exact
+selected public tests pass1279.33s:4114 required and12 extras. Same-shell FeMe
+Vulkan preflight precedes actual check-feme:4578 expanded/1502 unique physical
+PASS records,15 skipped/10 unsupported in793.60s. The additional CPU capacity
+case explains the expanded-count increase; required8136/registered8191/
+compiler8157 names remain unchanged. Bridge24, null product feature level and
+the single authorized sampler-mismatch exception remain. Source pins, logs
+and exact-name/phase checks are in build-rel\w2-v228-* and the session auditor.
+The before-final audit passes. Evidence/docs commit2e97d2296197 precedes this
+separate notes-only append; final-head relink/provenance/control auditing is
+still required before either slice's todo is marked done.
+
+Native-tested compiler SHA256:
+df566cce16b7af9e0759199b78a3543630bdbbc109aa5370ae25f24419fc464e.
+Native-tested shim SHA256:
+3cc561657c8c90bfc9355481b538be44e373215f87394792a178f5b35c7da7be.
+The simplified feme\docs\Roadmap.md remains untouched, blob
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+## Bounded submission-identity evidence, not production ownership
+
+The real KMD rejects decreasing opaque-pointer ready values and CPU resetting
+ready to zero with E_INVALIDARG. Preserve w2-v228-ready-identity.log rather
+than using that scheme. A second owned-context probe successfully transmits
+IDs0,1,0,0,1 using cumulative ready values1,3,4,5,7 and matching done waits.
+All submissions return behind the still-zero public gate; after CPU release
+every ID decodes, public completion reaches1 and no removal occurs. The
+standalone helper uses exact owned PDB fields and never changes production
+files/binaries. Its source SHA256 is
+354df9d76013865586c423415879b5b29f6ac49e5ffa6e6a04194e25d1d87c01.
+The rejected source is separately preserved, SHA256
+fa5444136620f413b18ac784e66e70e932c5842b48e996b2312ad93449ae58b9.
+
+A possible next ownership design pre-admits immutable recording owners and
+counted dense-ID cells for compatible queue/recording pairs. Per-occurrence
+counts must support observed queued duplicates and allow cancellation cleanup
+without submission-time allocation. Encode an end-of-Execute batch flag in
+the positive delta and check reserved-max overflow. Preserve WarpExecutionBatch
+across lists in one ExecuteCommandLists call; decaying between those lists
+would change state semantics. This is a candidate, not an implemented or
+validated ownership replacement.
+
+## Physical foreign-layout measurements, not passing imports
+
+New standalone probes establish concrete offsets without guessing from
+allocation size. The owned producer fills its64KiB payload with address tags,
+preserving its separate64KiB versioned tail; an explicitly System32-selected
+child imports and copies every logical row. The independent stock producer
+uses public copies with unique subresource/depth/row tags. A temporary owned
+ARM64 sizing-entry trace locks the original runtime-opened KMD allocation,
+checks its mapped extent, reads exact affine row locations, unlocks and
+restores its original instruction. Production return values/metadata are
+unchanged: inbound public import still removes the device and is not acceptance.
+
+Both routes agree for R32_UINT:11x7 mip starts0/320/384/400; three array-layer
+starts0/320/640;17x1 layers0/80/160;11x7 volume slices0/308/616. Additional
+stock-native combined cases establish mip-major arrays: three-layer11x7 mip
+starts0/960/1152/1200, per-mip layer strides320/64/16/16. Volume mip starts
+0/928/992/1008 while depth slices remain packed. One-dimensional array-mip
+starts0/240/336/384 have layer strides80/32/16/16. All logical row tags are
+unique and affine. The private96-byte KMD header reports the original exact
+64KiB allocation; no fake larger extent or mutated metadata is used.
+
+Stock System32 DLL version10.0.26100.9818, SHA256:
+1d81e36e1edb8489d712c2e1d86d09bedf2b7d57dd0df188985eed193a7eef7a.
+Outbound helper source SHA256:
+6c0cb7a1579ae87645a198cae29994b22ba6965c870ac92130c46f909314a223.
+Stock-native capture helper source SHA256:
+c2ad1070bb60cd58bf5976e76377306461c96e6cb97ebb2e59dc1a2e4287c9f9.
+Sources, objects and executables remain under the session files directory.
+Successful logs are w2-v228-layout-*-stock.log and
+w2-v228-stock-*-capture.log; earlier ambiguous type-enumeration and standalone
+build failures remain separately logged. Resolve a concrete owned PDB type
+through a known return/data-pointer type, not wildcard display-name uniqueness.
+Standalone SDK/native-header classification and NOMINMAX are now documented;
+production warning policy is unchanged.
+
+After finalizing this admission checkpoint, implement a checked compact layout
+with16-byte mip/array alignment and packed volume-depth slices, preserving
+explicit row-major layouts and existing nonmatching formats. Preserve compatible
+R32 format-family alias layouts, versioned owned trailers and malformed-trailer
+rejection. A foreign canonical-layout path must be positively distinguished
+from an invalid owned trailer and checked against the actual allocation; no
+silent fallback for corrupt metadata. Then require independent public guarded
+roundtrips in all8 failing directions and the positive sharing controls before
+closing those gates. No such production change or gate closure is claimed yet.
+
+Submission ownership, LLVM/ORC bookkeeping/construction scratch, other execution/
+worker infrastructure, foreign interoperability and remaining admitted-operation
+matrices still prevent whole W2 closure. Continue the objective rather than
+calling task_complete for profiles227/228.
+
+This append preserves the preceding 9763372 bytes, SHA256
+f48681e954f554e8191b450c2538d6456ce5f2cf2964ac72120ca4801db6fa6d.
