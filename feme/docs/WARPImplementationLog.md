@@ -771,6 +771,90 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v220 query command admission and list-local recording failure
+
+Implementation 89cb846a24be reserves `sizeof(RecordedCommand)` before allocating
+each original BeginQuery/EndQuery/ResolveQueryData node. An inline first-member
+lease stays live through the destructor's retained-query release and destruction
+of all later variable owned fields. Admission/allocation failure releases the
+temporary query reference without appending a partial node. Submission clones
+copy only the base data and do not copy this lease; their separate storage is
+explicitly outside this slice.
+
+Lists now save the genuine `D3D12DDI_HRTCOMMANDLIST` provided by creation and
+require the SDK's distinct `pfnSetCommandListErrorCb`. Query preparation OOM
+sets a sticky list error and reports through that callback, without invoking
+the device callback. Later recording is suppressed; failed lists cannot execute
+or serve as bundles. Other query validation retains its previous error behavior.
+Closing a failed interval list need not turn an unmatched admitted begin into a
+second device error. Destruction closes recorder/epoch state even when the
+runtime omitted its close DDI after the error.
+
+The three fake-runtime callback setups now supply the typed list-error callback.
+Focused controls independently record device and list errors, measure the real
+node charge, deny one byte short, retain one admitted node at exact cap, deny
+the next node, suppress additional callbacks/appends and recover the ledger.
+An interval variant admits BeginQuery before EndQuery runs out of allowance,
+then verifies close/reset cleanup. These DDI controls do not assert that the
+public runtime permits resetting the failed list.
+
+The native 4 MiB fixture creates an allocator/open list before saturation.
+After the existing compiler failures it issues at most 256 timestamp attempts
+against the real current query heap. A 2,056-byte node request is denied at
+4,193,287 charged/pending bytes, leaving 1,017 bytes. Public `Close` returns
+exact `E_OUTOFMEMORY`, `GetDeviceRemovedReason` remains `S_OK`, and the rejected
+list is never submitted or signaled as successful work. Destroying it permits
+resetting the same allocator, creating a new list, recording one timestamp and
+closing successfully before retiring any other holder.
+
+The earlier device-level timestamp injection is preserved as failed historical
+evidence; it did not test this command-list-specific protocol. No failure hook,
+alternate runtime, host pressure, proprietary-layout guess or acceptance
+exception is used here.
+
+The additional held recording objects and changed list private size alter quota
+alignment. The first raw native run with the old 8,412-slot rebalancing heap
+returned zero but denied reflection twice, not the control block; preserve
+`build-rel\w2-v220-native-initial.log` as calibration, not acceptance. Rebalancing
+to 8,397 slots reaches the actual 40-byte control-block denial. The aligned
+committed native evidence is `build-rel\w2-v220-committed-native-admission.log`:
+
+| Phase | Request bytes | Available bytes | Public result |
+|---|---:|---:|---|
+| Queue worker stack plus fixed metadata | 1,048,752 | 24,893 | E_OUTOFMEMORY/null/no removal |
+| Mapped JIT block and tracking | 131,152 | 3,605 | E_OUTOFMEMORY/null/no removal |
+| Retained native reflection | 708 | 385 | E_OUTOFMEMORY/null/no removal |
+| Actual shared-pointer control block | 40 | 13 | E_OUTOFMEMORY/null/no removal |
+| Original query recording node | 2,056 | 1,017 | Close E_OUTOFMEMORY/no removal |
+
+Five closed lists, one signature and no additional queues fit before the
+respective metadata denials. All 16 explicit public quota-denial labels,
+including the recording Close, pass along with retirement/recovery. The required
+admission checker now demands all five phase diagnostics; unrelated or repeated
+earlier OOM cannot stand in for one of them.
+
+Four refined focused fixtures pass in 5.81 seconds
+(`build-rel\w2-v220-focused-refined.log`). All 138 selected public compiler,
+root, sampler-budget, query, timestamp, indirect, bundle, cube-seam and
+owned/reference residency controls pass in 60.80 seconds
+(`build-rel\w2-v220-public-regression.log`): 134 required plus four additional.
+Committed native provenance and command controls return zero with balanced
+3/3 shader and shared-pipeline lifetimes and six dispatches.
+Actual full `check-feme` at 89cb846a24be passes 4,575 expanded cases with
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+795.40 seconds (`build-rel\w2-v220-check-feme.log`, source pin in
+`build-rel\w2-v220-full-source.log`). The same-shell FeMe Vulkan preflight
+passes before the run. This is not a new complete public-probe sweep.
+
+Profile220 retains bridge23, null product feature level and unchanged
+8,136 required / 8,191 registered / 8,157 compiler-name inventory.
+This accounts for original query nodes only. Other original commands,
+bundle/submission copies, variable binding/root snapshots, compiler bookkeeping
+and construction scratch, decoded images, execution/cache, remaining workers
+and fence-private metadata still need admission. Fence failure mapping,
+foreign shared-layout failures and remaining operation matrices independently
+prevent W2 completion.
+
 #### Profile v219 queue worker stack admission
 
 Implementation 088714597bf1 extends queue creation's existing clean admission

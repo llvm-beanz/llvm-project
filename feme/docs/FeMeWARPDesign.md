@@ -1496,6 +1496,13 @@ change is made. The combined queue/stack lease survives worker exit/join and
 normal backend teardown; failed creation rolls back.
 Their HRESULT-returning creation callbacks reserve before publication and roll back
 failed requests without changing guarded private output.
+Original query-command nodes now reserve their complete fixed extent before
+allocation. Their leases outlive retained query data and variable owned fields.
+Lists retain their genuine runtime command-list handle and a sticky recording
+error. Query recording OOM uses `pfnSetCommandListErrorCb`, not the device callback;
+later recording cannot append, and failed lists cannot execute or be used as bundles.
+The stock runtime returns the error from public `Close` and may omit the close
+DDI, so destruction must retire an otherwise still-open recorder/epoch.
 Shader-private storage is charged before compilation. Bridge23 passes copied
 retained-storage lease callbacks into the compiler, sharing the UMD ledger
 rather than creating a separate DLL budget. Compiler wrappers and conservatively
@@ -1605,13 +1612,18 @@ does not coordinate them or guarantee a pressure-free shared host.
   `GetDeviceRemovedReason() == S_OK` through stock D3D12, including imports;
   a DDI-only error return does not establish that behavior. Unsupported
   layouts or operations must not be disguised as budget exhaustion.
-- Do not add local-budget rejection to void command-recording callbacks and
-  expect `Close` to convert it to clean out-of-memory. A bounded native
-  stock-runtime injection into timestamp recording reported
-  `DXGI_ERROR_DRIVER_INTERNAL_ERROR` from `GetDeviceRemovedReason`, even
-  though `Close` did not report the injected error. Recording and submission
-  storage therefore require a pre-admitted strategy; reporting a late
-  budget failure through the device error callback is not that strategy.
+- Recording must use the verified list-local error protocol, not the device
+  callback. The earlier timestamp injection used device-level reporting and
+  produced `DXGI_ERROR_DRIVER_INTERNAL_ERROR` despite successful `Close`.
+  Profile220 instead pre-admits original query nodes and reports real quota
+  exhaustion with the saved runtime handle through `pfnSetCommandListErrorCb`.
+  A 2,056-byte request with 1,017 bytes available produces public
+  `Close == E_OUTOFMEMORY` and a healthy device. No rejected list is submitted.
+  Destruction permits allocator reset and successful recording/close on a new
+  list before other holders retire. Callback controls cover exact-cap retention,
+  one-byte-short rollback, sticky suppression and an admitted interval begin
+  whose end cannot be admitted. This proves the query-recording boundary, not
+  clean late submission rejection or accounting for all recording payloads.
 - Fixed pipeline-private accounting is distinct from compiler wrappers and
   shared captured binding metadata. Bridge23 charges the latter through the
   UMD ledger, including lease-token storage. Shared owners retain these charges
@@ -1633,20 +1645,21 @@ does not coordinate them or guarantee a pressure-free shared host.
   plugin storage, construction scratch or caches.
 - Shader compilation occurs in the void shader-creation callback before
   HRESULT-returning pipeline acquisition. The 4 MiB public control now denies
-  a real 131,152-byte mapped-block request with 3,845 bytes available.
+  a real 131,152-byte mapped-block request with 3,605 bytes available.
   Retiring a separate code window then reaches post-compilation reflection
-  and control-block leases: 708 bytes with 625 available, then 40 bytes with
+  and control-block leases: 708 bytes with 385 available, then 40 bytes with
   13 available after bounded query-storage rebalancing. All three return public
   compute PSO E_OUTOFMEMORY, null output and a healthy device.
   The application supplies DXBC and the runtime delivers DXIL to the shader DDI.
   Retirement permits successful compilation with the upload holder unchanged.
   The fixture also denies a real 1,048,752-byte queue/stack request with
-  25,133 bytes available after descriptor-window retirement. That is enough
+  24,893 bytes available after descriptor-window retirement. That is enough
   for the measured 176-byte fixed queue metadata, but not its 1 MiB reserved
   stack. The public queue call returns E_OUTOFMEMORY/null/no removal;
   retiring a held idle queue permits recovery with the upload holder unchanged.
   These sizes are ARM64 observations, not production constants.
-  The required gate checks all four phase diagnostics as well as public
+  The required gate checks all five phase diagnostics, including query-node
+  recording admission, as well as public
   success/failure, preventing another compiler or wrapper quota failure
   from standing in for any boundary. Buffer holders use bounded public
   create/retire calibration (at most 23 probes each), without private ledger
@@ -1658,7 +1671,7 @@ does not coordinate them or guarantee a pressure-free shared host.
   A later reservation still cannot
   retrospectively admit compilation scratch.
 - Fixed list/pool/recorder charges do not cover dynamically captured root
-  ranges/static samplers, recorded commands, copied submission chains, decoded
+  ranges/static samplers, nonquery recorded commands, copied submission chains, decoded
   images or execution/cache workspace. Fence-private metadata and other worker
   infrastructure also remain outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence

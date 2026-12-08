@@ -1360,6 +1360,39 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 query recording admission and clean list-local OOM (profile220)
+
+Implementation 89cb846a24be pre-admits original BeginQuery/EndQuery/
+ResolveQueryData nodes before allocation and retains their leases through node
+retirement. Lists preserve their actual runtime handle and sticky recording
+error. `pfnSetCommandListErrorCb` is distinct from the device error callback used
+by the earlier failed experiment; the latter does not establish this boundary.
+Failed lists stop recording and cannot execute or be used as bundles.
+
+The bounded 4 MiB native fixture denies a real 2,056-byte query node with
+1,017 bytes available after at most 256 timestamp attempts. Public `Close`
+returns exact `E_OUTOFMEMORY` with `GetDeviceRemovedReason() == S_OK`; the
+rejected list is never submitted. Destruction allows allocator reset and a
+fresh list's timestamp recording/close before retiring the other holders.
+Focused controls cover one-byte-short rollback, exact-cap retention, a single
+sticky list callback without a device callback and unmatched interval-begin
+cleanup after end admission fails. Four focused fixtures pass in 5.81 seconds.
+All 138 selected public compiler/query/bundle/seam/residency gates pass in
+60.80 seconds (134 required plus four additional).
+Actual `check-feme` at 89cb846a24be passes 4,575 expanded cases and
+1,501 unique physical PASS records, with 15 skipped and 10 unsupported in
+795.40 seconds.
+
+The required admission checker now demands five separate diagnostics: queue
+stack, mapped JIT, reflection, control block and query recording. Existing
+compiler phases retain real quota failures after bounded alignment rebalancing;
+all 16 explicit public denials and recovery controls pass. No injection,
+private-layout guess, global pressure or acceptance exception is introduced.
+This accounts for original query nodes only. Finish other original nodes,
+bundle/submission copies and variable bindings, along with the remaining
+compiler/scratch/image/cache/worker/fence and operation-matrix gates. W2 remains
+in progress.
+
 ### W2 queue worker stack admission (profile219)
 
 Implementation 088714597bf1 pre-admits each queue worker's full reserved stack
@@ -1643,8 +1676,10 @@ fallback unused-parameter warning allowance isolated to that diagnostic build.
 
 Two bounded diagnostic experiments did not establish new clean failure paths:
 returning `DXGI_ERROR_UNSUPPORTED` from foreign import still produced public
-device removal, and injecting recording out-of-memory removed the device
-despite successful `Close`. Those edits were removed and production rebuilt.
+device removal, and injecting recording out-of-memory through the device error
+callback removed the device despite successful `Close`. Those edits were removed
+and production rebuilt. Profile220 separately verifies clean query-recording OOM
+using the genuine list-local callback.
 Do not treat HRESULT substitution or late recording/submission budget checks
 as admission fixes. See [the implementation log](WARPImplementationLog.md#profile-v211-retained-root-signature-admission)
 for exact evidence. The remaining W2 gates and sole existing static-sampler
@@ -1886,7 +1921,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile219 additionally pre-admits full executable-derived queue-worker stack reservations before backend/worker creation, retaining allowance through join and teardown; prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish other LLVM/ORC bookkeeping, frontend/requirement/reflection/control-block construction scratch, decoded-image, execution/cache, dynamic command/submission, other worker infrastructure and fence metadata accounting. Actual queue-stack, mapped-JIT, reflection and control-block quota denials return clean public OOM/null/no removal and recover; the required gate checks all four phases, preventing unrelated OOM from substituting for any boundary. Other shader/stage boundaries are not inferred. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile220 additionally pre-admits original query nodes, reporting recording OOM through the genuine list-local callback; public Close returns E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish other original nodes, bundle/submission copies, variable root/binding snapshots, LLVM/ORC bookkeeping, construction scratch, decoded-image, execution/cache, other worker infrastructure and fence metadata accounting. The required gate demands five actual quota phases: queue stack, mapped JIT, reflection, control block and query recording. Other shader/stage boundaries are not inferred. The earlier device-callback recording failure does not invalidate this separately verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.
