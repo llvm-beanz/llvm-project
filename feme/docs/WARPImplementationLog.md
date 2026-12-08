@@ -771,6 +771,110 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profiles v227/v228 fence elimination and prepared CPU heaps
+
+Fence implementation eb666104d2fb removes unused placement copies and the
+private fence registry. Valid private size is zero; creation/destruction
+preserve validation and paired per-device liveness without allocating UMD
+storage. The runtime/KMD continues to own values, waits, events and shared
+handles. Direct controls use multiple null-private handles across device
+states at a fully reserved ledger and check unchanged allowance, balanced
+retirement and invalid inputs. The public 4 MiB fixture reuses its existing
+queue for CPU/GPU ANY/ALL completion at the metadata limit. Focused4/native34
+pass in 7.76/28.20 seconds (`build-rel\w2-v227-tested-*.log`). No separate
+profile227 broad/full run is claimed.
+
+CPU prerequisite f33eaf229983 adds checked borrowed preparation with four
+caller-owned output views. Shared validation checks every extent/capacity
+before writes; only required prefixes are reset/materialized. Borrowed copies
+alias caller storage, while ordinary owned copies remain independent and
+preserve allocation order. Thirty focused CPU heap/dispatch/batch tests pass.
+Implementation 1e3ac17a56c6 adds a third compiler-workspace lease for exact
+physical buffer/image/sampler heaps and the optional runtime range table.
+Reserved reflected prefixes plus recorded unbounded sizes fix capacities;
+descriptor counts do not substitute for sparse physical heap prefixes.
+All three leases survive actual deallocation. The existing workspace mutex
+spans checked borrowed refresh and full native invocation, including the
+zero-binding path; ordinary clients keep owned preparation.
+
+Compiler controls observe all three callback/ledger intervals, independently
+deny owner/arrays/CPU heaps one byte short, require exact allowance, and retain
+full-ledger shared/distinct workspace concurrency and post-external-retain
+dispatch. Native calibration succeeds without changing existing slack values;
+a third helper uses 335 query slots of slack. The real CPU request is 120 bytes
+including the native callback carrier, with 13 available. Header growth leaves
+285 available for the independent 512-byte compiler-array denial; frontend
+admission remains 856/733 requested/available. Each helper returns public
+Close E_OUTOFMEMORY without removal, recovers allocator/new-list recording and
+replays four changing scalars, including final held-source retirement.
+
+At clean 1e3ac17a56c6, compiler/probe4 pass in 8.53 seconds, native34 in 19.72
+seconds and CPU30 pass (`build-rel\w2-v228-tested-{focused,native-controls,unit}.log`).
+The strengthened memory gate has eleven distinct quota diagnostics plus one
+full-cap fence success, twenty-two denial labels and three recovered held
+replay sets (`build-rel\w2-v228-committed-native-admission.log`).
+Other observed requests/available bytes remain queue/stack
+1,048,752/24,965, mapped JIT 131,152/3,669, reflection 708/449, control block
+40/13, query/barrier nodes 2,088/745 each, root snapshot 2,560/745 and
+groupshared 32,915/29,933. Metadata controls remain nineteen lists, one
+signature and no additional queues. These are fixture observations, not
+production constants.
+
+All 4,126 selected public controls pass in 1,279.33 seconds, with exact
+registered-name equality: 4,114 required plus twelve extras
+(`build-rel\w2-v228-public-regression.log`). After same-shell FeMe Vulkan
+preflight, actual `check-feme` passes 4,578 expanded cases / 1,502 unique
+physical PASS records, 15 skipped and ten unsupported in 793.60 seconds
+(`build-rel\w2-v228-check-feme.log`, source pin in
+`build-rel\w2-v228-full-source.log`). This combined source includes profile227
+and the CPU prerequisite. Profile228/bridge24 retains the 8,136 required /
+8,191 registered / 8,157 compiler-name inventory and null product feature
+level. Native provenance, six-dispatch command execution and full fence/
+sharing controls pass at that revision. The compiler DLL SHA256 is
+df566cce16b7af9e0759199b78a3543630bdbbc109aa5370ae25f24419fc464e;
+the native-tested shim SHA256 is
+3cc561657c8c90bfc9355481b538be44e373215f87394792a178f5b35c7da7be.
+Shared-host timings are not performance comparisons.
+
+Separate bounded, source/binary-unchanged protocol experiments identify a
+possible submission direction, not production acceptance. An owned PDB
+lookup supplies exact queue/owner/context fields. The real KMD rejects both
+decreasing opaque-pointer ready values and CPU resetting ready to zero with
+E_INVALIDARG (`build-rel\w2-v228-ready-identity.log`). A monotonic-delta probe
+instead enqueues identities 0,1,0,0,1 as ready values 1,3,4,5,7, each followed
+by its done dependency. All submissions return behind a still-zero public
+gate; after CPU release, every identity decodes exactly and public completion
+and device health pass (`build-rel\w2-v228-ready-delta.log`). Immutable
+recordings still need admission-time counted per-queue cells, cancellation
+cleanup and preserved ExecuteCommandLists batch boundaries; one pending
+intrusive link per recording remains unsafe.
+
+Separate physical-layout probes now measure rather than infer the R32_UINT
+foreign mismatch. An owned allocation's complete 64 KiB payload is filled
+with physical-offset tags while its separate 64 KiB layout tail is preserved;
+a System32-selected child imports and reads every logical row. Stock-created
+textures are independently filled through public copies with distinct
+subresource/depth/row tags. A process-private owned sizing-entry trace locks
+the original opened KMD allocation, reads only its validated mapped extent,
+then unlocks and restores the original instruction. No production metadata
+or return value changes; the historical public import removal remains and is
+explicitly not acceptance. Both measurements agree: 11x7 mip starts
+0/320/384/400, 11x7 array-layer starts 0/320/640, 17x1 layer starts 0/80/160
+and 11x7 volume slices 0/308/616. Combined arrays remain mip-major:
+three-layer 11x7 mip offsets 0/960/1152/1200, with per-mip layer strides
+320/64/16/16. Volume mip starts are 0/928/992/1008, with packed depth rows
+inside each mip. All logical row tags are unique and affine.
+Evidence is `build-rel\w2-v228-layout-*-{owned,stock}.log` and
+`build-rel\w2-v228-stock-*-{producer,capture}.log`; failed ambiguous PDB-type
+lookup and standalone build attempts remain separately logged. These bounded
+measurements motivate a checked compact-layout implementation and independent
+public guarded roundtrips; they do not close any foreign gate yet.
+
+Submission ownership, LLVM/ORC bookkeeping/construction scratch, other
+execution/worker storage, foreign interoperability and remaining admitted
+operation matrices independently keep W2 open. No new refusal exception or
+shared-host memory-pressure claim is introduced.
+
 #### Profile v226 recording-prepared compiler dispatch arrays
 
 Implementation 2549e9cd8616 adds explicit bridge24 compiler workspace creation,

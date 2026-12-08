@@ -1574,7 +1574,7 @@ image-layout/sampler arrays before allocating them or publishing ownership.
 Native callback lease-node overhead remains independently charged.
 Finite reflection and recorded runtime extents determine capacities without
 reading live descriptor values or resource contents. Partial staging rolls back;
-the workspace strongly retains its pipeline and keeps both allowance leases
+the workspace strongly retains its pipeline and keeps all allowance leases
 through final array/owner deallocation.
 Profile228 additionally pre-admits exact CPU physical buffer/image/sampler heaps
 and the runtime range table, when unbounded declarations require one. Capacities
