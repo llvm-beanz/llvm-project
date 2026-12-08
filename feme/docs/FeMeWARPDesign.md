@@ -2295,6 +2295,26 @@ the importer reads every subresource twice. Single-subresource R32_UINT and
 RGBA8_UNORM 1D/2D and BC1_UNORM 2D textures additionally pass both cross-UMD
 directions. A stock compressed allocation's permissive UAV binding bit does
 not override the imported format's prohibition on UAV resource states.
+Profile229 additionally defines the bounded R32_UINT stock-sharing contract,
+measured independently in each direction against System32 WARP
+10.0.26100.9818. Implicit native R32-family storage uses packed four-byte
+texel rows, 16-byte-aligned array slices, packed volume depth slices and
+16-byte-aligned mip starts, in mip-major order. Keeping that geometry across
+the TYPELESS/FLOAT/UINT/SINT family preserves compatible placed alias layouts.
+The portable layout helper has an optional independent mip alignment;
+existing default callers retain their geometry.
+
+A canonical foreign R32_UINT complex texture requires its exact base pitch
+and allocation size equal to the 64 KiB-rounded compact data extent, as well
+as all existing dimension, binding, state and original-mapping checks. This
+is a positively selected stock contract, not pitch inference from allocation
+size. FeMe exports still reserve their additional 64 KiB version1 trailer.
+Larger imports require that trailer; malformed trailers cannot fall back to
+the canonical path. Older 512-byte-slice version1 trailers remain readable
+through their explicit metadata. Explicit required row-major pitches, other
+format families and planar layouts are unchanged. Eight cross-UMD process
+gates add both directions for mip chains, 1D/2D arrays and volumes using the
+unchanged guarded imported-resource replay after exporter retirement.
 NV12/P010/P016 scalar and two-layer textures retain both explicit plane
 records in same-process and separate-process owned imports. Stock imported
 planar readback currently removes its device; independent stock source-copy

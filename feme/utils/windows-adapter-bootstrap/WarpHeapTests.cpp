@@ -1875,11 +1875,11 @@ bool textureBarrierRanges() {
     D3D12DDI_RESOURCE_TYPE Type;
     UINT Height, DepthOrLayers;
     UINT64 MipExtents[3];
-  } Shapes[] = {{D3D12DDI_RT_TEXTURE1D, 1, 1, {512, 512, 512}},
-                {D3D12DDI_RT_TEXTURE1D, 1, 3, {512, 512, 512}},
-                {D3D12DDI_RT_TEXTURE2D, 4, 1, {512, 512, 512}},
-                {D3D12DDI_RT_TEXTURE2D, 4, 3, {512, 512, 512}},
-                {D3D12DDI_RT_TEXTURE3D, 4, 4, {2048, 1024, 512}}};
+  } Shapes[] = {{D3D12DDI_RT_TEXTURE1D, 1, 1, {32, 16, 16}},
+                {D3D12DDI_RT_TEXTURE1D, 1, 3, {32, 16, 16}},
+                {D3D12DDI_RT_TEXTURE2D, 4, 1, {128, 32, 16}},
+                {D3D12DDI_RT_TEXTURE2D, 4, 3, {128, 32, 16}},
+                {D3D12DDI_RT_TEXTURE3D, 4, 4, {512, 64, 8}}};
   bool Valid = true;
   for (const auto &Shape : Shapes) {
     Fixture F;
@@ -2588,9 +2588,12 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension,
                "shared texture import balances the original allocation");
 }
 
-bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
-                               DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
-                               bool Array = true) {
+enum class SharedTextureLayoutKind { Versioned, Legacy, Canonical };
+
+bool sharedTextureLayoutImport(
+    D3D10DDIRESOURCE_TYPE Dimension, DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
+    bool Array = true,
+    SharedTextureLayoutKind Kind = SharedTextureLayoutKind::Versioned) {
   bool Planar = Format != DXGI_FORMAT_R32_UINT;
   Fixture Producer;
   Producer.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
@@ -2622,6 +2625,25 @@ bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
+  if (Kind == SharedTextureLayoutKind::Legacy) {
+    UINT64 End = 0;
+    for (UINT I = 0; I < Original.LayoutCount; ++I) {
+      auto &Mip = Original.Mips[I];
+      Mip.Offset = End;
+      Mip.SlicePitch =
+          (Mip.RowPitch * std::max(1u, Desc.Height >> I) + 511) & ~UINT64(511);
+      UINT Slices = Dimension == D3D10DDIRESOURCE_TEXTURE3D
+                        ? std::max(1u, UINT(Desc.DepthOrArraySize) >> I)
+                        : Desc.DepthOrArraySize;
+      End += Mip.SlicePitch * Slices;
+    }
+    Original.DataSize = End;
+    std::memcpy(Bytes.data() + Producer.Errors.ExpectedSize, &Original,
+                sizeof(Original));
+  } else if (Kind == SharedTextureLayoutKind::Canonical) {
+    Info.TotalSize -= 65536;
+    Bytes.resize(Info.TotalSize);
+  }
 
   Fixture F;
   auto &Errors = F.Errors;
@@ -2650,13 +2672,31 @@ bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
   bool Valid = check(Open() == E_INVALIDARG && !Errors.Locks,
                      "oversized imported dimensions never narrow into range");
   Info.ArraySize = ArraySize;
+  if (Kind == SharedTextureLayoutKind::Canonical) {
+    const UINT32 Pitch = Info.Pitch;
+    for (UINT Fault = 0; Fault < 2; ++Fault) {
+      if (!Fault)
+        Info.Pitch += 4;
+      else
+        Info.Format = DXGI_FORMAT_R32_FLOAT;
+      auto Sizes =
+          F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
+      Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
+                         !Errors.Locks,
+                     "canonical imports require the verified format and pitch");
+      Info.Pitch = Pitch;
+      Info.Format = Format;
+    }
+  }
   Info.TotalSize += 65536;
   Valid &=
       check(Open() == E_INVALIDARG && Errors.Locks == Errors.Unlocks &&
                 !Errors.Deallocations,
             "truncated mapped allocation is rejected before metadata reads");
   Info.TotalSize -= 65536;
-  for (UINT Fault = 0; Fault < 13; ++Fault) {
+  for (UINT Fault = 0;
+       Fault < (Kind == SharedTextureLayoutKind::Canonical ? 0u : 13u);
+       ++Fault) {
     auto Layout = Original;
     switch (Fault) {
     case 0:
@@ -2709,6 +2749,10 @@ bool sharedTextureLayoutImport(D3D10DDIRESOURCE_TYPE Dimension,
               "malformed layout releases mapping without taking ownership");
   }
   std::memcpy(Errors.Memory, Bytes.data(), Bytes.size());
+  auto Sizes =
+      F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
+  Valid &= check(Sizes.Heap && Sizes.Resource,
+                 "valid texture geometry has nonzero private open sizes");
   if (!check(Open() == S_OK, "import explicit mip and layer geometry")) {
     VirtualFree(Errors.Memory, 0, MEM_RELEASE);
     return false;
@@ -2756,6 +2800,24 @@ bool testWarpHeapRangeBounds() {
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Legacy) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Legacy) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Legacy) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Canonical) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Canonical) &&
+         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D,
+                                   DXGI_FORMAT_R32_UINT, true,
+                                   SharedTextureLayoutKind::Canonical) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D, DXGI_FORMAT_NV12,
                                    false) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,

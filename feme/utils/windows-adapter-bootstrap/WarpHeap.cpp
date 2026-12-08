@@ -835,11 +835,14 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       return E_INVALIDARG;
     // The runtime can select ROW_MAJOR without specifying a storage pitch.
     UINT RowAlignment = !Planar && !Args->pRowMajorLayout ? 1 : 256;
+    bool Compact =
+        !Args->pRowMajorLayout &&
+        warpTextureFormatFamily(Args->Format) == DXGI_FORMAT_R32_TYPELESS;
     auto Layout = feme::image::computeSubresourceLayouts(
         Is3D, static_cast<UINT>(Args->Width), Args->Height,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
         Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
-        RowAlignment, 512);
+        RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
     if (Planar) {
       auto Chroma = feme::image::computeSubresourceLayouts(
           false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2, 1, 1,
@@ -1344,6 +1347,24 @@ HRESULT APIENTRY createHeapAndResource(
   return S_OK;
 }
 
+bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                              const WarpKmdAllocationInfo &Info,
+                              const ResourceGeometry &Geometry) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  // FeMe complex textures always carry an extra allocation-granularity trailer.
+  // Only the independently verified stock format may omit that trailer.
+  return Desc.Format == DXGI_FORMAT_R32_UINT && !Geometry.Mips.empty() &&
+         Info.Pitch == Geometry.Mips[0].RowPitch &&
+         Info.TotalSize == ((Geometry.ByteSize + BufferAlignment - 1) &
+                            ~UINT64(BufferAlignment - 1));
+#else
+  (void)Desc;
+  (void)Info;
+  (void)Geometry;
+  return false;
+#endif
+}
+
 HRESULT
 describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
                        D3D12DDI_HPROTECTEDRESOURCESESSION_0030 Protected,
@@ -1414,8 +1435,9 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   if (FAILED(Result))
     return Result;
   if (needsSharedTextureLayout(Desc))
-    return Info.TotalSize >= BufferAlignment &&
-                   Geometry.ByteSize <= Info.TotalSize - BufferAlignment
+    return isCanonicalSharedTexture(Desc, Info, Geometry) ||
+                   (Info.TotalSize >= BufferAlignment &&
+                    Geometry.ByteSize <= Info.TotalSize - BufferAlignment)
                ? S_OK
                : E_INVALIDARG;
   if (Desc.ResourceType != D3D12DDI_RT_BUFFER) {
@@ -1441,6 +1463,8 @@ HRESULT readSharedTextureLayout(HeapState &State,
                                 D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                                 ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (isCanonicalSharedTexture(Desc, Info, Geometry))
+    return S_OK;
   WarpSharedTextureLayout Layout{};
   std::memcpy(&Layout,
               static_cast<unsigned char *>(State.Memory) +

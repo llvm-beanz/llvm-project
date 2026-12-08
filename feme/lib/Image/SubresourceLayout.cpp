@@ -28,9 +28,10 @@ computeSubresourceLayouts(bool Is3D, uint32_t Width, uint32_t Height,
                           uint32_t ArrayLayers, uint32_t SampleCount,
                           uint32_t BlockWidth, uint32_t BlockHeight,
                           uint32_t BytesPerBlock, uint32_t RowAlignment,
-                          uint32_t SliceAlignment) {
+                          uint32_t SliceAlignment, uint32_t MipAlignment) {
   assert(RowAlignment && !(RowAlignment & (RowAlignment - 1)));
   assert(SliceAlignment && !(SliceAlignment & (SliceAlignment - 1)));
+  assert(MipAlignment && !(MipAlignment & (MipAlignment - 1)));
   auto Align = [](uint64_t Size, uint32_t Alignment) {
     return (Size + Alignment - 1) & ~uint64_t(Alignment - 1);
   };
@@ -45,6 +46,7 @@ computeSubresourceLayouts(bool Is3D, uint32_t Width, uint32_t Height,
     uint32_t BlocksHigh = (LevelHeight + BlockHeight - 1) / BlockHeight;
 
     FemeImageSubresourceLayout &L = Layouts[Level];
+    Offset = Align(Offset, std::max(SliceAlignment, MipAlignment));
     L.Offset = Offset;
     L.SampleStride = SampleCount > 1 ? BytesPerBlock : 0;
     L.RowPitch =

@@ -124,6 +124,52 @@ TEST(SubresourceLayoutTest, Aligned3DSlicesFollowHalvedDepth) {
   EXPECT_EQ(Middle.Offset + Middle.Size, Layouts[2].Offset);
 }
 
+TEST(SubresourceLayoutTest, CompactMipMajorArray) {
+  auto [Layouts, TotalSize] =
+      computeSubresourceLayouts(false, 11, 7, 1, 4, 3, 1, 1, 1, 4, 1, 16, 16);
+  ASSERT_EQ(Layouts.size(), 4u);
+  const uint64_t Offsets[] = {0, 960, 1152, 1200};
+  const uint64_t Rows[] = {44, 20, 8, 4};
+  const uint64_t Slices[] = {320, 64, 16, 16};
+  for (unsigned I = 0; I < 4; ++I) {
+    EXPECT_EQ(Layouts[I].Offset, Offsets[I]);
+    EXPECT_EQ(Layouts[I].RowPitch, Rows[I]);
+    EXPECT_EQ(Layouts[I].SlicePitch, Slices[I]);
+    auto Last = computeSubresourceLayout(false, 1, Layouts[I], I, 2);
+    EXPECT_EQ(Last.Offset, Offsets[I] + 2 * Slices[I]);
+  }
+  EXPECT_EQ(TotalSize, 1248u);
+}
+
+TEST(SubresourceLayoutTest, Compact1DMipMajorArray) {
+  auto [Layouts, TotalSize] =
+      computeSubresourceLayouts(false, 17, 1, 1, 4, 3, 1, 1, 1, 4, 1, 16, 16);
+  ASSERT_EQ(Layouts.size(), 4u);
+  const uint64_t Offsets[] = {0, 240, 336, 384};
+  const uint64_t Slices[] = {80, 32, 16, 16};
+  for (unsigned I = 0; I < 4; ++I) {
+    EXPECT_EQ(Layouts[I].Offset, Offsets[I]);
+    EXPECT_EQ(Layouts[I].SlicePitch, Slices[I]);
+  }
+  EXPECT_EQ(TotalSize, 432u);
+}
+
+TEST(SubresourceLayoutTest, MipAlignmentDoesNotPadVolumeSlices) {
+  auto [Layouts, TotalSize] =
+      computeSubresourceLayouts(true, 11, 7, 3, 4, 1, 1, 1, 1, 4, 1, 1, 16);
+  ASSERT_EQ(Layouts.size(), 4u);
+  const uint64_t Offsets[] = {0, 928, 992, 1008};
+  const uint64_t Slices[] = {308, 60, 8, 4};
+  for (unsigned I = 0; I < 4; ++I) {
+    EXPECT_EQ(Layouts[I].Offset, Offsets[I]);
+    EXPECT_EQ(Layouts[I].SlicePitch, Slices[I]);
+  }
+  auto Base = computeSubresourceLayout(true, 3, Layouts[0], 0, 0);
+  EXPECT_EQ(Base.Size, 924u);
+  EXPECT_LT(Base.Offset + Base.Size, Layouts[1].Offset);
+  EXPECT_EQ(TotalSize, 1012u);
+}
+
 TEST(SubresourceLayoutTest, BlockCompressedRoundsUpToWholeBlocks) {
   // A 5x5 extent with 4x4 blocks needs ceil(5/4) == 2 blocks per
   // dimension, i.e. a 2x2 block grid, even though only one block's worth
