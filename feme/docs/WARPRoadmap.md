@@ -1360,6 +1360,49 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 recording-prepared compiler dispatch arrays (profile226)
+
+Implementation 2549e9cd8616 extends recording admission across compiler bridge24.
+Explicit create/destroy/prepared-dispatch APIs retain one compiler workspace
+inside the shared native frontend owner. Checked owner/range storage and exact
+binding-order, descriptor, access-context, guard, image-layout and sampler arrays
+have separate leases. The workspace pins its pipeline; its lock covers live
+input validation, reset and complete invocation. Compatible replays allocate no
+replacement compiler arrays. Existing descriptor layouts and ordinary dispatch
+clients retain their prior behavior, including unguarded eager BC decoding.
+CPU PreparedDispatch vectors remain a separate allocation family.
+
+Focused controls cover header/array one-byte-short rollback, exact allowance,
+invalid shape/pipeline/group recovery, shared/distinct prepared workspaces,
+legacy-client concurrency, fully reserved ledger execution and final external
+pipeline-reference retirement. Four compiler/probe fixtures pass in 6.62 seconds.
+The native callback reservation carrier now remains charged through its own
+deallocation; exact-cap tests use observed ledger changes rather than assuming
+callback charges equal requested payload bytes.
+
+The bounded 4 MiB fixture independently denies real 512-byte compiler arrays
+with 389 available, after header/range admission succeeds. Public Close returns
+E_OUTOFMEMORY without removal. Failed-list/allocator/new-list recovery and four
+changing scalar replays pass, including source-list/allocator/PSO retirement
+while the final replay is held. The frontend workspace phase also remains
+independent: 856 bytes requested with 733 available. The gate requires ten actual
+quota diagnostics and twenty-one public denial labels. An initial strict-export
+failure was fixed by adding exactly the three new exports to the existing
+allowlist, not by weakening equality checks.
+
+At clean 2549e9cd8616, all 4,126 selected public controls pass in 1,682.61 seconds:
+4,114 required and twelve extras. Actual full `check-feme` passes 4,577 expanded
+cases and 1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+819.59 seconds after verified FeMe Vulkan preflight. Thirty targeted native/BC
+controls pass in 19.38 seconds. The 8,136 required / 8,191 registered /
+8,157 compiler-name inventory and null product feature-level claim are unchanged.
+
+Submission snapshots, CPU prepared vectors, LLVM/ORC bookkeeping and construction
+scratch, other execution/worker infrastructure and fence metadata still need
+resolution. Foreign layout/failure mapping and remaining admitted-operation
+matrices independently prevent W2 closure. Separate protocol experiments suggest
+eliminating unused fence metadata; that is not yet a production implementation.
+
 ### W2 recording-owned frontend dispatch workspace (profile225)
 
 Implementation 129b57b1a3d1 pre-admits the native frontend dispatch workspace
@@ -2097,7 +2140,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile225 pre-admits shared native frontend dispatch workspaces during recording, preserves live descriptor refresh and verifies clean public Close OOM/recovery, replay and held-source retirement. Profile224 pre-admits pipeline-owned groupshared workspace with synchronized reuse and a clean public PSO OOM/recovery phase. Profile223 removes full decoded BC images/block caches from native guarded execution, retaining profile222's variable root/binding/extent/sampler and clear-payload admission. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, compiler-side dispatch descriptor/context arrays and CPU prepared vectors, other execution/cache/worker infrastructure and fence metadata accounting. The required gate demands nine actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared and recorded frontend dispatch workspace. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile226 extends recording admission to compiler-side dispatch arrays through bridge24 preparation, with pipeline-pinned synchronized reuse and independent public Close OOM/recovery/replay/held-retirement evidence. Profile225 pre-admits shared native frontend dispatch workspaces during recording and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace with synchronized reuse and a clean public PSO OOM/recovery phase. Profile223 removes full decoded BC images/block caches from native guarded execution, retaining profile222's variable root/binding/extent/sampler and clear-payload admission. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, CPU prepared vectors, other execution/cache/worker infrastructure and fence metadata accounting. The required gate demands ten actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, recorded frontend dispatch workspace and compiler dispatch arrays. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary or elimination of unnecessary storage. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

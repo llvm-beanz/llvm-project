@@ -771,6 +771,90 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v226 recording-prepared compiler dispatch arrays
+
+Implementation 2549e9cd8616 adds explicit bridge24 compiler workspace creation,
+destruction and prepared dispatch without changing existing dispatch descriptor
+layouts. Recording creates this owner inside the shared frontend workspace.
+Owner/range-table admission precedes allocation; a separate exact lease covers
+binding-order arrays, descriptors/bindings, access contexts/guards, fixed-capacity
+image mip layouts and samplers. Partial failure retires both leases through
+actual array/owner deallocation. A strong pipeline reference survives external
+PSO retirement. Per-workspace serialization protects default/error reset, live
+input validation and complete invocation. Pipeline identity, input counts and
+per-class runtime totals must match preparation; prepared images require access
+validation. Ordinary dispatch retains its allocation/validation order and eager
+unguarded BC path. CPU prepared descriptor vectors remain outside this slice.
+
+The native callback carrier previously released its allowance inside its own
+destructor; swapping its lease to a local before deletion keeps that storage
+charged through actual deallocation. Focused workspace tests record both
+requested bytes and observed ledger starts, accounting for the native callback's
+own reservation-carrier extent. Header and array one-byte-short/exact-cap
+controls verify rollback and final release. Other cases cover invalid metadata,
+pipeline/count/group mismatch and recovery, four concurrent replay streams
+(two sharing a workspace, another prepared PSO, and an ordinary client),
+fully reserved ledger execution and dispatch after external pipeline references
+retire.
+
+Four compiler/probe fixtures pass in 6.62 seconds
+(`build-rel\w2-v226-tested-focused.log`). Thirty quota/invalid-setting/BC controls
+pass in 19.38 seconds (`build-rel\w2-v226-tested-native-controls.log`).
+The native helper now runs independently for frontend and compiler workspaces.
+Its compiler phase admits header/range storage, then denies real 512-byte arrays
+with 389 available. Public Close returns E_OUTOFMEMORY without removal.
+Destruction/allocator reset/new-list recovery succeeds; four changing scalars
+replay exactly, with the final replay held until source list/allocator/PSO
+retirement. The frontend phase remains distinct at 856/733 requested/available
+bytes (`build-rel\w2-v226-committed-native-admission.log`).
+
+All ten quota diagnostics and twenty-one public denial labels pass. Other
+requests/available bytes remain queue/stack 1,048,752/24,965, mapped JIT
+131,152/3,669, reflection 708/449, control block 40/13, timestamp and barrier
+nodes 2,088/745 each, root snapshot 2,560/745 and groupshared 32,915/29,933.
+Metadata controls remain nineteen lists, one signature and no additional queues.
+These are observed ARM64 fixture sizes, not production constants.
+
+Preserved initial failures are not counted as passes. Fifteen owned controls
+failed the strict export checker while reference controls passed
+(`build-rel\w2-v226-initial-native-controls.log`); adding exactly the three new
+export names preserves set equality. A later focused test incorrectly compared
+payload requests to native callback charges and failed
+(`build-rel\w2-v226-extended-focused.log`). Using observed ledger starts fixes
+that test's carrier-overhead assumption; all four fixtures pass in 7.05 seconds
+(`build-rel\w2-v226-accounted-lease-focused.log`) before the final test expansion.
+
+At clean 2549e9cd8616 all 4,126 selected public controls pass in 1,682.61 seconds
+(`build-rel\w2-v226-public-regression.log`): 4,114 required and twelve extras,
+with exact registered-name equality. Full `check-feme` passes 4,577 expanded
+cases and 1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+819.59 seconds (`build-rel\w2-v226-check-feme.log`, source pin in
+`build-rel\w2-v226-full-source.log`) after same-shell FeMe Vulkan preflight.
+Native provenance/commands pass at that revision
+(`build-rel\w2-v226-committed-native-*.log`). Profile226/bridge24 retains the
+8,136 required / 8,191 registered / 8,157 compiler-name inventory and null
+product feature level. Shared-host timings are not performance comparisons.
+
+Separate bounded process-local experiments sharpen the remaining boundaries.
+A stock-System32 WARP probe accepts both same-batch [A,B,A] command lists and
+two pending ExecuteCommandLists(A) calls behind a CPU-released queue gate.
+Thus a single intrusive pending occurrence per recording is not a safe
+replacement for submission snapshots. An owned-module ARM64/PDB trace forces
+createFence to return E_OUTOFMEMORY: public CreateFence returns 0x887a0005/null,
+removal reason is 0x887a0020 and no destroyFence callback occurs before return.
+An unpublished-fence destroy diagnostic is not the cause in this trace.
+All retained FenceObject placements are unused outside size/create/destroy.
+A second process-local experiment with zero private size and no retained
+fence state passes CPU signal/completion, queued wait/signal, shared export/
+import and source-retirement controls (five matched size/create/destroy calls).
+These experiments change no production files or binaries and are not quota
+acceptance; implement and validate storage elimination next.
+
+Submission snapshots, CPU prepared vectors, LLVM/ORC bookkeeping/construction
+scratch, other execution/worker storage and production fence metadata remain.
+Foreign layout/failure mapping and remaining admitted-operation matrices still
+independently prevent W2 closure.
+
 #### Profile v225 recording-owned native frontend dispatch workspace
 
 Implementation 129b57b1a3d1 replaces execution-time native DispatchBindings and
