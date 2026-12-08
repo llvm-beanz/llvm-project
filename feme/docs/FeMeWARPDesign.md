@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile219 implements the configuration and
+under global memory pressure. Profile222 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1503,6 +1503,15 @@ copies use the same admission helper through an explicit recording domain.
 Submission copies use a separate domain and remain outside this slice; no new
 late submission-budget rejection is claimed as clean admission.
 Node leases outlive retained pipelines/query data and variable owned fields.
+Variable recording storage is also pre-admitted: copied root ranges/static
+samplers and recorded binding/runtime-extent/static-sampler array capacities.
+The portable CRT-local array helper exposes checked allocation bytes to an
+optional preallocation hook without changing its default clients or growth
+policy. Replacement charges old and new storage simultaneously; failed staging
+returns pending allowance and leaves the old snapshot intact. Each owner lease
+outlives its array. Original and bundle-recording UAV-clear nodes reserve their
+clear object and complete rectangle array in addition to the fixed node before
+allocating either payload. Submission-domain copies remain outside this scope.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1635,6 +1644,16 @@ does not coordinate them or guarantee a pressure-free shared host.
   Both timestamp and barrier public `Close` calls return E_OUTOFMEMORY without
   removal; each failed-list destruction permits allocator reset and a fresh
   list's successful recording/close before retiring other holders.
+  Profile222 additionally exercises a root bind on a separately healthy list
+  while the failed timestamp list still retains its commands. This bind creates
+  no command node: its 128-range snapshot requests 2,560 bytes with 1,321
+  available. Public `Close` returns E_OUTOFMEMORY without removal. Destruction
+  of both failed lists permits allocator reset, a fresh list and successful
+  root bind/unbind/close before the other holders retire. Callback controls
+  separately verify exact/one-byte-short range-plus-sampler admission, rollback
+  when the second array is denied and old/new snapshot overlap. This is native
+  root-snapshot evidence, not an independent public OOM test of every variable
+  payload kind.
 - Fixed pipeline-private accounting is distinct from compiler wrappers and
   shared captured binding metadata. Bridge23 charges the latter through the
   UMD ledger, including lease-token storage. Shared owners retain these charges
@@ -1669,8 +1688,13 @@ does not coordinate them or guarantee a pressure-free shared host.
   stack. The public queue call returns E_OUTOFMEMORY/null/no removal;
   retiring a held idle queue permits recovery with the upload holder unchanged.
   These sizes are ARM64 observations, not production constants.
-  The required gate checks all six phase diagnostics, including query and
-  nonquery barrier-node recording admission, as well as public
+  Those numeric observations describe profile221. Profile222's additional
+  retained fixture objects change the measured available bytes to 25,005 for
+  queue/stack, 3,717 for mapped JIT, 497 for reflection, 13 for the control
+  block and 1,321 for each 2,080-byte timestamp/barrier node. Its root-snapshot
+  phase independently denies 2,560 bytes at that same remaining allowance.
+  The required gate checks all seven phase diagnostics, including query,
+  nonquery barrier-node and root-snapshot recording admission, as well as public
   success/failure, preventing another compiler or wrapper quota failure
   from standing in for any boundary. Buffer holders use bounded public
   create/retire calibration (at most 23 probes each), without private ledger
@@ -1681,10 +1705,11 @@ does not coordinate them or guarantee a pressure-free shared host.
   This is not acceptance of every shader/stage or full compiler accounting.
   A later reservation still cannot
   retrospectively admit compilation scratch.
-- Fixed list/pool/recorder charges do not cover dynamically captured root
-  ranges/static samplers, variable command bindings/clear payloads, copied submission chains, decoded
-  images or execution/cache workspace. Fence-private metadata and other worker
-  infrastructure also remain outside this slice. These require explicit charges or
+- Fixed list/pool/recorder charges alone do not cover variable recording storage;
+  profile222 adds the separate root/binding/extent/sampler and clear-payload
+  charges above. Copied submission chains, decoded images, execution/cache
+  workspace, fence-private metadata and other worker infrastructure remain
+  outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
   before the complete admission contract can close.
 - Fence admission needs a different verified failure boundary. A bounded

@@ -771,6 +771,83 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v222 variable command recording payloads
+
+Implementation 4e7a9cc8d6dd adds optional checked preallocation hooks to the
+CRT-local binding arrays, preserving default compiler clients and the exact
+allocation / 16-row-then-doubling growth policy. Native helpers reserve the
+complete next array before allocation and keep the old allowance until its
+storage retires. Failed admission/allocation rolls back the pending allowance;
+the original HRESULT is preserved. Zero-length arrays do not request an
+invalid zero-byte reservation.
+
+Command lists stage range and static-sampler snapshots together before
+publication; second-array failure leaves the prior snapshot unchanged.
+Recorded binding, runtime-extent and static-sampler capacities have independent
+owner leases. Original and bundle-recording UAV clears reserve their clear
+object and full rectangle array with checked aggregate arithmetic alongside
+the node, before allocating either. Leases precede their owned arrays so
+destruction returns allowance only after payload retirement. Submission copies
+remain explicitly outside this accounting slice rather than adding a late
+failure to void ExecuteCommandLists.
+
+Focused DDI controls verify hook order, denied growth preserving old rows,
+successful growth preserving values, exact/one-byte-short range-plus-sampler
+admission, second-array rollback, replacement overlap, sticky list-only error
+reporting and complete ledger recovery. Four focused fixtures pass in
+5.84 seconds (`build-rel\w2-v222-focused.log`). All 158 selected public
+compiler/root/query/timestamp/indirect/bundle/seam/residency and focused
+raw/rect/structured/image UAV-clear controls pass in 22.61 seconds
+(`build-rel\w2-v222-public-regression.log`): 154 required gates plus four
+additional controls, not a complete public-probe sweep.
+Actual full `check-feme` at 4e7a9cc8d6dd passes 4,575 expanded cases and
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+627.86 seconds (`build-rel\w2-v222-check-feme.log`, clean source pin in
+`build-rel\w2-v222-full-source.log`), after same-shell FeMe Vulkan preflight.
+
+The native fixture pre-creates a valid root containing 128 disjoint SRV ranges,
+an independent allocator and an open list before quota saturation. While the
+timestamp list still retains its admitted nodes, that healthy list binds the
+root. The bind allocates no new command node and denies its real 2,560-byte
+snapshot with only 1,321 bytes available. Public Close returns exact
+E_OUTOFMEMORY with a healthy device. Neither failed list is submitted.
+Destruction of both permits allocator reset, a fresh list and successful
+root bind/unbind/close before the upload holder or other metadata retire.
+This is payload-specific root evidence; it does not independently prove public
+OOM for each binding/extent/sampler/clear payload kind.
+
+The initial fixture in `build-rel\w2-v222-native-initial.log` stopped before
+the intended phases: additional retained objects left too little room for even
+one positive closed-list control. It is failed calibration, not acceptance.
+Leaving one KMD allocation granule in the metadata holder admits 19 closed
+lists and one signature, with no additional queues. Rebalancing the compiler
+query heap to 8,404 slots preserves actual control-block denial. Committed
+evidence in `build-rel\w2-v222-committed-native-admission.log` verifies:
+
+| Phase | Request bytes | Available bytes | Public result |
+|---|---:|---:|---|
+| Queue worker stack plus fixed metadata | 1,048,752 | 25,005 | E_OUTOFMEMORY/null/no removal |
+| Mapped JIT block and tracking | 131,152 | 3,717 | E_OUTOFMEMORY/null/no removal |
+| Retained native reflection | 708 | 497 | E_OUTOFMEMORY/null/no removal |
+| Actual shared-pointer control block | 40 | 13 | E_OUTOFMEMORY/null/no removal |
+| Original timestamp node | 2,080 | 1,321 | Close E_OUTOFMEMORY/no removal |
+| Independent root range snapshot | 2,560 | 1,321 | Close E_OUTOFMEMORY/no removal |
+| Original global-UAV-barrier node | 2,080 | 1,321 | Close E_OUTOFMEMORY/no removal |
+
+The required checker demands seven phase-specific diagnostics, not merely a
+generic node or compiler error. All 18 explicit public denial labels and
+retirement/recovery controls pass. Committed native provenance/commands return
+zero, with 3/3 balanced shader/shared-pipeline lifetimes and six dispatches.
+Profile222 retains bridge23, null product feature level and unchanged
+8,136 required / 8,191 registered / 8,157 compiler-name inventory.
+
+Submission snapshots, compiler bookkeeping/construction scratch, decoded
+images, execution/cache, remaining workers and fence metadata still need
+admission. Fence failure mapping, eight foreign legacy texture failures and
+remaining binding/view/counter/state/query/indirect/removal matrices
+independently prevent W2 closure. No shared-host pressure test, guessed private
+layout or new acceptance exception is introduced.
+
 #### Profile v221 original command nodes and bundle-recording copies
 
 Implementation 85fe634fbb0b centralizes complete fixed-node reservation before

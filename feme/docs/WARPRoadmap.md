@@ -1360,6 +1360,41 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 variable recording-payload admission (profile222)
+
+Implementation 4e7a9cc8d6dd pre-admits exact root range/static-sampler snapshots
+and recorded binding/runtime-extent/static-sampler capacities. Checked array
+hooks run before allocation, retain old/new overlap and roll back failed
+staging without replacing the old snapshot. Owner leases outlive their arrays.
+Original and bundle-recording UAV-clear nodes additionally reserve their clear
+object and complete rectangle array before allocation. Submission snapshots
+remain explicitly unaccounted; no late void-submission failure is introduced.
+
+The bounded 4 MiB native fixture holds an independently healthy list while
+timestamp nodes exhaust allowance. Binding a valid 128-range root on that list
+creates no new command node and denies a real 2,560-byte snapshot with 1,321
+bytes available. Public Close returns E_OUTOFMEMORY without removal. Failed-list
+destruction permits allocator reset, a fresh list and successful root
+bind/unbind/close before other holders retire. The required gate now demands
+seven distinct diagnostics; all 18 explicit denial labels and recovery pass.
+The two original recording phases independently deny 2,080-byte nodes at the
+same remaining allowance. Rejected lists are never submitted.
+
+Four focused fixtures, including preallocation-hook rollback and root snapshot
+exact/short/overlap controls, pass in 5.84 seconds. All 158 selected public
+compiler/root/query/indirect/bundle/seam/residency and focused UAV-clear controls
+pass in 22.61 seconds: 154 required gates and four additional controls.
+This is not a new complete public-probe sweep or independent native OOM proof
+for every variable payload kind.
+Actual full `check-feme` at 4e7a9cc8d6dd passes 4,575 expanded cases and
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+627.86 seconds.
+
+Bridge23, registrations, product feature level and acceptance exceptions are
+unchanged. Finish submission snapshots, compiler bookkeeping/construction
+scratch, decoded images, execution/cache, remaining workers/fences and the
+independent foreign-layout and admitted-operation gates. W2 remains incomplete.
+
 ### W2 original command-node admission (profile221)
 
 Implementation 85fe634fbb0b centralizes pre-admission of complete fixed nodes
@@ -1954,7 +1989,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile221 pre-admits all original fixed command nodes and bundle-recording copies, extending profile220's genuine list-local OOM protocol. Independent timestamp/barrier public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish variable root/binding/clear payloads, submission snapshots, LLVM/ORC bookkeeping, construction scratch, decoded-image, execution/cache, other worker infrastructure and fence metadata accounting. The required gate demands six actual quota phases: queue stack, mapped JIT, reflection, control block, query recording and barrier recording. Other shader/stage boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile222 adds variable root/binding/extent/sampler and clear-payload admission to original fixed nodes and bundle-recording copies. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, decoded-image, execution/cache, other worker infrastructure and fence metadata accounting. The required gate demands seven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording and root snapshots. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.
