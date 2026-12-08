@@ -151096,3 +151096,87 @@ feature-level change or push. The W2 objective is not complete.
 
 This append preserves the preceding 9689310 bytes, SHA256
 ddf0ef1be7f91a1e29dec4ef920240fe0f24d9476104fd38700318fff2dd4c47.
+
+# W2 profile217: allocator-owned CPU control-block admission
+
+The continued W2 request now closes another concrete retained-storage gap,
+not the milestone. Implementation 8bf32d44e4d4 replaces implicit unique-to-shared
+stage conversion with a conforming standard allocator that records the actual
+rebound control-block extent. An independently precharged intrusive accounting
+node survives in allocator copies. Those copies retain node/control-block leases
+through deallocation, without retaining a shader or shared pointer cyclically.
+A deleter-owned lease alone could release before the control block is freed;
+guessing a standard-library private layout would not be portable accounting.
+Bridge23, shared UMD-ledger callbacks and allocation-free compute retains remain.
+
+The three compiler callback fixtures now trace five reservations. Their final
+reflection and control-block cases each fail one byte short, require null output
+and complete rollback, then admit exactly the original shader's total charge.
+Candidate destruction returns all allowance without changing the existing
+shader. Shader-first/two-pipeline and full-ledger allocation-free retain versus
+new-creation denial controls remain. The portable output-checker fixture covers
+multiple required markers, partial output and existing child-error preservation.
+
+The bounded native geometry reaches both actual failure phases. Nine timestamp
+slots leave 617 bytes before a 708-byte reflection request. Replacing nine slots
+with three releases 96 bytes; the subsequent actual 40-byte control-block request
+has only 5 bytes available. Both public compute PSO creations return
+E_OUTOFMEMORY/null/no removal, followed by recovery after retiring metadata.
+Initial admission is 11 lists/0 signatures/2 idle queues. Thirteen explicit
+public quota-denial labels pass; a generic count of every printed OOM also sees
+an internal root-budget diagnostic and is not the public-denial inventory.
+The production allocator does not hardcode the observed ARM64 block size.
+
+The first eight-to-three-slot calibration denied reflection twice. The gate
+correctly rejected that as missing the control-block phase; preserve
+build-rel\w2-v217-native-admission-initial.log, not as passing evidence.
+The corrected required gate demands both diagnostics in addition to the native
+exact-HRESULT/null/healthy/recovery checks. Detailed committed-source evidence:
+build-rel\w2-v217-committed-native-admission.log.
+
+Validation at the implemented source:
+
+- Four compiler/output-checker fixtures PASS 6.75s:
+  build-rel\w2-v217-focused.log.
+- 136 selected public regressions PASS 41.76s, including all 132 selected
+  required gates and 4 additional controls:
+  build-rel\w2-v217-public-regression.log.
+- Actual check-feme at 8bf32d44e4d4 PASS 4574 expanded/1501 unique physical
+  records, 15 skipped/10 unsupported in 599.55s, after a same-shell FeMe CPU
+  Vulkan Device preflight: build-rel\w2-v217-check-feme.log and
+  build-rel\w2-v217-vulkan-preflight.log.
+- Default/commands native probes verify 8bf32d44e4d4 and zero provenance,
+  device/resource/removal gates; commands have 3/3 shader/pipeline lifetimes
+  and 6 dispatches. Matching main/package compiler DLL SHA256:
+  c8a9af4613f119c7d84d191a2cf672af8845067e108e896220478571196da09e.
+- Exact inventory remains 8136 required/8191 registered/8157 compiler names,
+  profile217/bridge23/W2-in-progress/null product feature level.
+
+The first full launch never started CMake because it was available only inside
+the previous VS setup process. Preserve the separate cmake-launch-failed log.
+The passing run keeps vcvarsall and the build in one cmd.exe process; scoped
+instructions now codify that environment requirement. Documentation/evidence
+commit d638d839f238 updates the design, roadmap and implementation log.
+
+After this notes commit, rebuild the main compiler then the scoped package
+harness, verify matching DLLs and exact final source in default/commands,
+and run the two exact phase-aware admission/invalid-setting gates. Audit
+the validated implementation files unchanged from 8bf32d44e4d4, the protected
+simplified Roadmap blob and this historical notes prefix. Final provenance is
+recorded in build-rel\w2-v217-final-* and the session audit_w2_v217.py, not
+misattributed to the full-suite source.
+
+Remaining work is substantive. Control-block construction is still scratch
+until its final retained lease; LLVM/JIT/code, other compilation construction,
+dynamic recording/submission, decoded images, execution/cache, worker stacks
+and fence admission are not yet bounded. Fence creation/sizing quota failures
+remove the device; a verified different protocol or explicit acceptance decision
+is required, not repeated HRESULT substitutions. Foreign legacy texture layouts
+still need a verified interoperability/refusal contract. Complete the remaining
+binding/view/counter/state/query/indirect/removal matrices independently.
+Do not treat these retained allowances as peak-memory bounding or W2 closure.
+No shared-host pressure, guessed layouts, fake unsupported-operation OOM,
+new acceptance exception, feature-level change or push.
+
+This append preserves the preceding 9694752 bytes, SHA256
+59ddb1bddeae9c627470e7ee7ed2ec6c51eb5a13e8c811e29545db10d5296c54.
