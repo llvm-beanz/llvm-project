@@ -7,6 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpHeap.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpTables.h"
@@ -971,6 +972,27 @@ bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
 
 bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
                                 const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  FeMeWarpBindingStorage<UINT> Rows;
+  if (!Rows.allocate(3))
+    return false;
+  for (UINT I = 0; I < 3; ++I)
+    Rows[I] = I + 7;
+  auto *OriginalRows = Rows.data();
+  UINT AdmissionCalls = 0;
+  bool BeforeAllocation = true;
+  auto AdmitRows = [&](std::size_t Bytes, bool Accept) {
+    ++AdmissionCalls;
+    BeforeAllocation &= Rows.data() == OriginalRows && Rows.size() == 3 &&
+                        Bytes == 6 * sizeof(UINT);
+    return Accept;
+  };
+  bool Good =
+      !Rows.grow(3, [&](std::size_t Bytes) { return AdmitRows(Bytes, false); });
+  Good &= Rows.data() == OriginalRows && Rows.size() == 3 && Rows[2] == 9;
+  Good &=
+      Rows.grow(3, [&](std::size_t Bytes) { return AdmitRows(Bytes, true); });
+  Good &= BeforeAllocation && AdmissionCalls == 2 && Rows.size() == 6 &&
+          Rows[0] == 7 && Rows[1] == 8 && Rows[2] == 9;
   D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
   SIZE_T PoolSize = Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs);
   auto CreatePool = [&](void *Data) {
@@ -979,8 +1001,8 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   auto DestroyPool = [&](void *Data) {
     Core.pfnDestroyCommandPool(Device, {Data});
   };
-  bool Good = testObjectMemoryAdmission(PoolSize, PoolSize + 1, CreatePool,
-                                        DestroyPool);
+  Good &= testObjectMemoryAdmission(PoolSize, PoolSize + 1, CreatePool,
+                                    DestroyPool);
   D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
   RecorderArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
                             D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
@@ -1139,6 +1161,82 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
         Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
                 Charged == WithMetadata;
       }
+    }
+    if (Good) {
+      D3D12DDI_DESCRIPTOR_RANGE_0013 Range{};
+      Range.NumDescriptors = 1;
+      D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
+      Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      Parameter.DescriptorTable = {1, &Range};
+      D3D12DDI_STATIC_SAMPLER Sampler{};
+      Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+          D3D12DDI_TEXTURE_ADDRESS_MODE_CLAMP;
+      Sampler.ComparisonFunc = D3D12DDI_COMPARISON_FUNC_NEVER;
+      Sampler.MaxLOD = std::numeric_limits<float>::max();
+      D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+      Desc.NumParameters = Desc.NumStaticSamplers = 1;
+      Desc.pRootParameters = &Parameter;
+      Desc.pStaticSamplers = &Sampler;
+      D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
+      Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+      Args.pRootSignature_1_1 = &Desc;
+      Args.NodeMask = 1;
+      SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+      Storage FirstData(Size), SecondData(Size);
+      D3D12DDI_HROOTSIGNATURE First{FirstData.data()},
+          Second{SecondData.data()};
+      bool FirstLive =
+          Core.pfnCreateRootSignature(Device, &Args, First) == S_OK;
+      bool SecondLive =
+          Core.pfnCreateRootSignature(Device, &Args, Second) == S_OK;
+      Good &= FirstLive && SecondLive;
+      if (Good) {
+        UINT64 WithRoots = 0, WithSnapshot = 0;
+        Good &= feme::probe::getWarpMemoryBudget(Limit, WithRoots) == S_OK;
+        Lists.pfnSetComputeRootSignature({ListData.data()}, First);
+        Good &= feme::probe::getWarpMemoryBudget(Limit, WithSnapshot) == S_OK &&
+                WithSnapshot > WithRoots;
+        Lists.pfnSetComputeRootSignature({ListData.data()}, {});
+        Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                Charged == WithRoots;
+        if (Good) {
+          UINT64 Required = WithSnapshot - WithRoots;
+          for (bool Exact : {false, true}) {
+            UINT64 Available = Required - (Exact ? 0 : 1);
+            {
+              feme::probe::WarpMemoryReservation Pending;
+              Good &= Pending.reserve(Limit - WithRoots - Available) == S_OK;
+              LastError = LastRecordingError = S_OK;
+              RecordingErrorCalls = 0;
+              Lists.pfnSetComputeRootSignature({ListData.data()}, First);
+              Good &=
+                  LastError == S_OK &&
+                  LastRecordingError == (Exact ? S_OK : E_OUTOFMEMORY) &&
+                  feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                  Charged == (Exact ? Limit : Limit - Available);
+              Lists.pfnSetComputeRootSignature({ListData.data()}, Second);
+              Good &=
+                  LastError == S_OK && LastRecordingError == E_OUTOFMEMORY &&
+                  RecordingErrorCalls == 1 &&
+                  feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                  Charged == (Exact ? Limit : Limit - Available);
+              Lists.pfnCloseCommandList({ListData.data()});
+            }
+            Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                    Charged == (Exact ? WithSnapshot : WithRoots);
+            Lists.pfnResetCommandList({ListData.data()}, &Reset);
+            Lists.pfnSetComputeRootSignature({ListData.data()}, First);
+            Lists.pfnSetComputeRootSignature({ListData.data()}, {});
+            Good &= LastError == S_OK &&
+                    feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                    Charged == WithRoots;
+          }
+        }
+      }
+      if (SecondLive)
+        Core.pfnDestroyRootSignature(Device, Second);
+      if (FirstLive)
+        Core.pfnDestroyRootSignature(Device, First);
     }
   } else
     Good = false;

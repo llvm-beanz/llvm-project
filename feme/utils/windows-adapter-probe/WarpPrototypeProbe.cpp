@@ -11924,7 +11924,52 @@ RWByteAddressBuffer output : register(u0);
   Result = report("Admit query recording list", CreateRecordingList());
   if (FAILED(Result))
     return Result;
-  Result = CalibrateHolder(0);
+  D3D12_DESCRIPTOR_RANGE PayloadRanges[128]{};
+  for (UINT I = 0; I < 128; ++I) {
+    PayloadRanges[I].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    PayloadRanges[I].NumDescriptors = 1;
+    PayloadRanges[I].BaseShaderRegister = I;
+    PayloadRanges[I].OffsetInDescriptorsFromTableStart =
+        D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+  }
+  D3D12_ROOT_PARAMETER PayloadParameter{};
+  PayloadParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  PayloadParameter.DescriptorTable = {128, PayloadRanges};
+  D3D12_ROOT_SIGNATURE_DESC PayloadDesc{};
+  PayloadDesc.NumParameters = 1;
+  PayloadDesc.pParameters = &PayloadParameter;
+  ComPtr<ID3DBlob> PayloadBlob, PayloadErrors;
+  Result = report("Serialize root snapshot admission signature",
+                  D3D12SerializeRootSignature(&PayloadDesc,
+                                              D3D_ROOT_SIGNATURE_VERSION_1,
+                                              &PayloadBlob, &PayloadErrors));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12RootSignature> PayloadRoot;
+  Result =
+      report("Admit root snapshot signature",
+             Device->CreateRootSignature(0, PayloadBlob->GetBufferPointer(),
+                                         PayloadBlob->GetBufferSize(),
+                                         IID_PPV_ARGS(&PayloadRoot)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandAllocator> PayloadAllocator;
+  Result =
+      report("Admit root snapshot allocator",
+             Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                            IID_PPV_ARGS(&PayloadAllocator)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12GraphicsCommandList> PayloadList;
+  auto CreatePayloadList = [&] {
+    return Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                     PayloadAllocator.Get(), nullptr,
+                                     IID_PPV_ARGS(&PayloadList));
+  };
+  Result = report("Admit root snapshot list", CreatePayloadList());
+  if (FAILED(Result))
+    return Result;
+  Result = CalibrateHolder(65536);
   if (FAILED(Result))
     return Result;
   Result =
@@ -12020,7 +12065,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8406;
+  Queries.Count = 8404;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12038,6 +12083,12 @@ RWByteAddressBuffer output : register(u0);
       report("Over-cap query command recording Close", RecordingList->Close());
   if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
     return report("Recording denial was not clean out-of-memory", E_FAIL);
+  PayloadList->SetComputeRootSignature(PayloadRoot.Get());
+  Result =
+      report("Over-cap root snapshot recording Close", PayloadList->Close());
+  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+    return report("Root snapshot denial was not clean out-of-memory", E_FAIL);
+  PayloadList.Reset();
   RecordingList.Reset();
   Result = report("Recover allocator after failed recording destruction",
                   RecordingAllocator->Reset());
@@ -12052,6 +12103,20 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   RecordingList.Reset();
+  Result = report("Recover allocator after failed root snapshot destruction",
+                  PayloadAllocator->Reset());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Recover new list after failed root snapshot destruction",
+                  CreatePayloadList());
+  if (FAILED(Result))
+    return Result;
+  PayloadList->SetComputeRootSignature(PayloadRoot.Get());
+  PayloadList->SetComputeRootSignature(nullptr);
+  Result =
+      report("Recover root snapshot recording Close", PayloadList->Close());
+  if (FAILED(Result))
+    return Result;
   Result = report("Reset allocator before barrier admission",
                   RecordingAllocator->Reset());
   if (FAILED(Result))
@@ -12082,6 +12147,9 @@ RWByteAddressBuffer output : register(u0);
     return Result;
   RecordingList.Reset();
   RecordingAllocator.Reset();
+  PayloadList.Reset();
+  PayloadAllocator.Reset();
+  PayloadRoot.Reset();
   AdmittedQueues.clear();
   StackWindow.Reset();
   AdmittedSignatures.clear();

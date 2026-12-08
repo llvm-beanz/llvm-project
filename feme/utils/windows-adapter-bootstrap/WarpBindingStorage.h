@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <utility>
 
 /// CRT-local binding storage. Allocation failure leaves existing storage
 /// intact.
@@ -24,8 +25,11 @@ template <typename T> class FeMeWarpBindingStorage {
   std::size_t Count = 0;
 
 public:
-  bool allocate(std::size_t NewCount) {
+  template <typename Admission>
+  bool allocate(std::size_t NewCount, Admission &&BeforeAllocate) {
     if (NewCount > std::numeric_limits<std::size_t>::max() / sizeof(T))
+      return false;
+    if (!BeforeAllocate(NewCount * sizeof(T)))
       return false;
     std::unique_ptr<T[]> NewData;
     if (NewCount) {
@@ -38,17 +42,27 @@ public:
     return true;
   }
 
+  bool allocate(std::size_t NewCount) {
+    return allocate(NewCount, [](std::size_t) { return true; });
+  }
+
   /// Grow copyable recording rows while retaining their immutable identities.
-  bool grow(std::size_t Used) {
+  template <typename Admission>
+  bool grow(std::size_t Used, Admission &&BeforeAllocate) {
     if (Used > Count || Count > std::numeric_limits<std::size_t>::max() / 2)
       return false;
     FeMeWarpBindingStorage New;
-    if (!New.allocate(Count ? Count * 2 : 16))
+    if (!New.allocate(Count ? Count * 2 : 16,
+                      std::forward<Admission>(BeforeAllocate)))
       return false;
     if (Used)
       std::copy_n(Data.get(), Used, New.data());
     *this = std::move(New);
     return true;
+  }
+
+  bool grow(std::size_t Used) {
+    return grow(Used, [](std::size_t) { return true; });
   }
 
   T *data() { return Data.get(); }

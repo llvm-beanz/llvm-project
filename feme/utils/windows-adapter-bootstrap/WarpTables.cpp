@@ -2416,6 +2416,38 @@ struct IndirectDispatchLayout {
 
 struct RecordedCommand;
 
+template <typename T>
+HRESULT allocateBindingStorage(FeMeWarpBindingStorage<T> &Storage,
+                               feme::probe::WarpMemoryReservation &Charge,
+                               std::size_t Count) {
+  feme::probe::WarpMemoryReservation Pending;
+  HRESULT Result = S_OK;
+  if (!Storage.allocate(Count, [&](std::size_t Bytes) {
+        if (Bytes)
+          Result = Pending.reserve(Bytes);
+        return SUCCEEDED(Result);
+      }))
+    return FAILED(Result) ? Result : E_OUTOFMEMORY;
+  Charge.swap(Pending);
+  return S_OK;
+}
+
+template <typename T>
+HRESULT growBindingStorage(FeMeWarpBindingStorage<T> &Storage,
+                           feme::probe::WarpMemoryReservation &Charge,
+                           std::size_t Used) {
+  feme::probe::WarpMemoryReservation Pending;
+  HRESULT Result = S_OK;
+  if (!Storage.grow(Used, [&](std::size_t Bytes) {
+        if (Bytes)
+          Result = Pending.reserve(Bytes);
+        return SUCCEEDED(Result);
+      }))
+    return FAILED(Result) ? Result : E_OUTOFMEMORY;
+  Charge.swap(Pending);
+  return S_OK;
+}
+
 struct UAVClear {
   D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 View{};
   UINT64 BufferOffset = 0;
@@ -2424,6 +2456,14 @@ struct UAVClear {
   UINT ElementSize = sizeof(UINT32);
   FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
 };
+
+HRESULT clearPayloadBytes(std::size_t Count, UINT64 &Bytes) {
+  if (Count > (std::numeric_limits<SIZE_T>::max() - sizeof(UAVClear)) /
+                  sizeof(D3D12DDI_RECT))
+    return E_OUTOFMEMORY;
+  Bytes = sizeof(UAVClear) + Count * sizeof(D3D12DDI_RECT);
+  return S_OK;
+}
 
 struct RecordedCommandData {
   enum class Kind {
@@ -2481,6 +2521,8 @@ struct RecordedCommandData {
 struct RecordedCommand : RecordedCommandData {
   // Retire retained payloads before returning the node allowance.
   feme::probe::WarpMemoryReservation Charge{};
+  feme::probe::WarpMemoryReservation BindingsCharge{}, ExtentsCharge{},
+      SamplersCharge{};
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
@@ -2493,9 +2535,12 @@ struct RecordedCommand : RecordedCommandData {
   }
 };
 
-HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command) {
+HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command,
+                                UINT64 ExtraBytes = 0) {
+  if (ExtraBytes > std::numeric_limits<SIZE_T>::max() - sizeof(RecordedCommand))
+    return E_OUTOFMEMORY;
   feme::probe::WarpMemoryReservation Charge;
-  HRESULT Result = Charge.reserve(sizeof(RecordedCommand));
+  HRESULT Result = Charge.reserve(sizeof(RecordedCommand) + ExtraBytes);
   if (FAILED(Result)) {
     std::fprintf(stderr, "FeMe WARP command node admission failed\n");
     return Result;
@@ -2539,6 +2584,7 @@ struct CommandList {
   D3D12DDI_COMMAND_LIST_TYPE Type = D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
   D3D12DDI_HRTCOMMANDLIST Runtime{};
   HRESULT RecordingError = S_OK;
+  feme::probe::WarpMemoryReservation RangesCharge{}, SamplersCharge{};
   CommandList *Next = nullptr;
   CommandRecorder *Recorder = nullptr;
   PoolEpoch *Epoch = nullptr;
@@ -3353,19 +3399,31 @@ HRESULT bindComputeRoot(CommandList &State, D3D12DDI_HROOTSIGNATURE Root) {
   UINT64 Identity = Signature ? Signature->Identity : 0;
   if (State.RootIdentity == Identity)
     return S_OK;
+  feme::probe::WarpMemoryReservation RangesCharge;
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
-  if (!Ranges.allocate(Signature ? Signature->RangeCount : 0))
-    return E_OUTOFMEMORY;
+  HRESULT Result = allocateBindingStorage(
+      Ranges, RangesCharge, Signature ? Signature->RangeCount : 0);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP root snapshot admission failed\n");
+    return Result;
+  }
   if (Signature && Signature->RangeCount)
     std::copy_n(Signature->Ranges.data(), Signature->RangeCount, Ranges.data());
+  feme::probe::WarpMemoryReservation SamplersCharge;
   FeMeWarpBindingStorage<StaticSamplerState> Samplers;
-  if (!Samplers.allocate(Signature ? Signature->StaticSamplerCount : 0))
-    return E_OUTOFMEMORY;
+  Result = allocateBindingStorage(
+      Samplers, SamplersCharge, Signature ? Signature->StaticSamplerCount : 0);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP root snapshot admission failed\n");
+    return Result;
+  }
   if (Signature && Signature->StaticSamplerCount)
     std::copy_n(Signature->StaticSamplers.data(), Signature->StaticSamplerCount,
                 Samplers.data());
   State.RootRanges = std::move(Ranges);
+  State.RangesCharge.swap(RangesCharge);
   State.StaticSamplers = std::move(Samplers);
+  State.SamplersCharge.swap(SamplersCharge);
   State.RootIdentity = Identity;
   State.RootCount = Signature ? Signature->Count : 0;
   State.StaticSamplerCount = Signature ? Signature->StaticSamplerCount : 0;
@@ -3382,7 +3440,7 @@ void APIENTRY setComputeRoot(D3D12DDI_HCOMMANDLIST List,
   if (auto *State = recordingList(List)) {
     HRESULT Result = bindComputeRoot(*State, Root);
     if (FAILED(Result))
-      reportObjectError(List, Result);
+      reportRecordingError(State, Result);
   }
 }
 
@@ -3549,9 +3607,12 @@ HRESULT prepareDispatch(CommandList *State,
             if (Existing == Command->RuntimeExtentCount) {
               if (Existing == UINT_MAX)
                 return E_INVALIDARG;
-              if (Existing == Command->RuntimeExtents.size() &&
-                  !Command->RuntimeExtents.grow(Existing))
-                return E_OUTOFMEMORY;
+              if (Existing == Command->RuntimeExtents.size()) {
+                Result = growBindingStorage(Command->RuntimeExtents,
+                                            Command->ExtentsCharge, Existing);
+                if (FAILED(Result))
+                  return Result;
+              }
               Command->RuntimeExtents[Command->RuntimeExtentCount++] = Extent;
             }
           }
@@ -3566,9 +3627,13 @@ HRESULT prepareDispatch(CommandList *State,
               return E_INVALIDARG;
             if (Command->BindingCount == std::numeric_limits<UINT>::max())
               return E_INVALIDARG;
-            if (Command->BindingCount == Command->Bindings.size() &&
-                !Command->Bindings.grow(Command->BindingCount))
-              return E_OUTOFMEMORY;
+            if (Command->BindingCount == Command->Bindings.size()) {
+              Result =
+                  growBindingStorage(Command->Bindings, Command->BindingsCharge,
+                                     Command->BindingCount);
+              if (FAILED(Result))
+                return Result;
+            }
             auto &Binding = Command->Bindings[Command->BindingCount++];
             Binding.TableDescriptor = reinterpret_cast<UINT64>(Slot);
             Binding.Namespace = Range.Namespace;
@@ -3595,9 +3660,12 @@ HRESULT prepareDispatch(CommandList *State,
       continue;
     if (Command->BindingCount == std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
-    if (Command->BindingCount == Command->Bindings.size() &&
-        !Command->Bindings.grow(Command->BindingCount))
-      return E_OUTOFMEMORY;
+    if (Command->BindingCount == Command->Bindings.size()) {
+      Result = growBindingStorage(Command->Bindings, Command->BindingsCharge,
+                                  Command->BindingCount);
+      if (FAILED(Result))
+        return Result;
+    }
     auto &Binding = Command->Bindings[Command->BindingCount++];
     if (Parameter.ConstantCount) {
       Binding.ConstantOffset = Parameter.ConstantOffset;
@@ -3624,8 +3692,11 @@ HRESULT prepareDispatch(CommandList *State,
     Binding.Space = Parameter.Space;
     Binding.Register = Parameter.Register;
   }
-  if (!Command->StaticSamplers.allocate(State->StaticSamplerCount))
-    return E_OUTOFMEMORY;
+  Result =
+      allocateBindingStorage(Command->StaticSamplers, Command->SamplersCharge,
+                             State->StaticSamplerCount);
+  if (FAILED(Result))
+    return Result;
   for (UINT I = 0; I < State->StaticSamplerCount; ++I) {
     const auto &Sampler = State->StaticSamplers[I];
     if (Sampler.Visibility != D3D12DDI_SHADER_VISIBILITY_ALL)
@@ -3856,7 +3927,13 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
                     bool BeginsList, CommandCopyDomain Domain) {
   std::unique_ptr<RecordedCommand> Owned;
   if (Domain == CommandCopyDomain::Recording) {
-    HRESULT Result = allocateRecordedCommand(Owned);
+    UINT64 ExtraBytes = 0;
+    HRESULT Result =
+        Command->Clear
+            ? clearPayloadBytes(Command->Clear->Rects.size(), ExtraBytes)
+            : S_OK;
+    if (SUCCEEDED(Result))
+      Result = allocateRecordedCommand(Owned, ExtraBytes);
     if (FAILED(Result))
       return Result;
   } else {
@@ -3870,18 +3947,29 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   Copy->BeginsList = BeginsList;
   Copy->Pipeline = nullptr;
   Copy->Queries = nullptr;
-  if (!Copy->Bindings.allocate(Command->BindingCount))
-    return E_OUTOFMEMORY;
+  auto Allocate = [&](auto &Storage, auto &Charge, std::size_t Count) {
+    return Domain == CommandCopyDomain::Recording
+               ? allocateBindingStorage(Storage, Charge, Count)
+               : (Storage.allocate(Count) ? S_OK : E_OUTOFMEMORY);
+  };
+  HRESULT Result =
+      Allocate(Copy->Bindings, Copy->BindingsCharge, Command->BindingCount);
+  if (FAILED(Result))
+    return Result;
   if (Command->BindingCount)
     std::copy_n(Command->Bindings.data(), Command->BindingCount,
                 Copy->Bindings.data());
-  if (!Copy->RuntimeExtents.allocate(Command->RuntimeExtentCount))
-    return E_OUTOFMEMORY;
+  Result = Allocate(Copy->RuntimeExtents, Copy->ExtentsCharge,
+                    Command->RuntimeExtentCount);
+  if (FAILED(Result))
+    return Result;
   if (Command->RuntimeExtentCount)
     std::copy_n(Command->RuntimeExtents.data(), Command->RuntimeExtentCount,
                 Copy->RuntimeExtents.data());
-  if (!Copy->StaticSamplers.allocate(Command->StaticSamplerCount))
-    return E_OUTOFMEMORY;
+  Result = Allocate(Copy->StaticSamplers, Copy->SamplersCharge,
+                    Command->StaticSamplerCount);
+  if (FAILED(Result))
+    return Result;
   if (Command->StaticSamplerCount)
     std::copy_n(Command->StaticSamplers.data(), Command->StaticSamplerCount,
                 Copy->StaticSamplers.data());
@@ -4390,8 +4478,11 @@ void recordUAVClear(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
+  UINT64 ExtraBytes = 0;
+  Result = clearPayloadBytes(Count, ExtraBytes);
   std::unique_ptr<RecordedCommand> Command;
-  Result = allocateRecordedCommand(Command);
+  if (SUCCEEDED(Result))
+    Result = allocateRecordedCommand(Command, ExtraBytes);
   if (SUCCEEDED(Result))
     Command->Clear.reset(new (std::nothrow) UAVClear);
   if (FAILED(Result) || !Command->Clear ||
