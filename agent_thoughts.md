@@ -152303,3 +152303,158 @@ calling task_complete for profiles227/228.
 
 This append preserves the preceding 9763372 bytes, SHA256
 f48681e954f554e8191b450c2538d6456ce5f2cf2964ac72120ca4801db6fa6d.
+
+# 2026-12-08 W2 profile229: verified compact foreign R32 layouts
+
+## Implementation and preserved contracts
+
+Implementation c4962856f2d6beaee7bcc35e39b2adbbc64fd26b resolves the eight
+recorded cross-UMD mip/array/1D-array/volume sharing failures. The independently
+measured physical layouts from the preceding checkpoint supply the contract:
+tight four-byte rows, 16-byte array slices, packed volume depth slices and
+16-byte mip starts, in mip-major order. The portable layout helper gains an
+independent optional mip alignment, preserving all existing default callers.
+Implicit native R32_TYPELESS/FLOAT/UINT/SINT geometry stays identical across
+compatible placed aliases.
+
+Canonical foreign admission is deliberately narrower than native geometry:
+only R32_UINT, exact base pitch and allocation size equal to the exact
+64 KiB-rounded compact extent, following existing dimension/permission/state
+validation. Opening still locks and validates the original KMD allocation.
+FeMe complex exports retain the separately charged64KiB version1 trailer.
+Larger imports require valid explicit metadata; corrupt trailers never fall
+back to the canonical branch. Older512-byte-slice trailers remain readable.
+Explicit required pitches, planar textures, other format families, KMD private
+ABI and legacy single-subresource actual-pitch imports are unchanged.
+
+Three portable tests check literal measured 2D-array/1D-array/volume mip
+offsets, including volume inter-mip gaps without per-depth padding. Native
+tests extend the existing shared-layout fixture with canonical and legacy
+modes, preserving all13 corrupt-header cases and adding canonical wrong-pitch/
+wrong-format rejection, mapping bounds, original bytes and cleanup checks.
+The first focused run correctly failed old512-byte physical barrier literals;
+only the tightly dependent expected extents were updated. Production barrier
+validation and the public payload/padding/guard oracle are unchanged.
+
+Profile229/bridge24 adds exactly eight required cross-UMD process gates.
+Current inventory:8144 unique required,8199 total registered,8165 public
+compiler names. The manifest remains internal-headless-w2-in-progress with
+complete product FL null. No acceptance exception or host-pressure test.
+
+## Complete clean-source validation
+
+All eight original unrelabelled public reproductions pass both directions:
+--shared-texture-to-reference and --reference-shared-texture-to-owned for
+mips/array/1d-array/volume. The initial raw logs retain successful import,
+complete guarded imported replay, exporter retirement, healthy devices and
+owned provenance. Their compiler stamp is the preceding e4c16983bb60 build
+with the then-uncommitted layout implementation, not relabeled clean-source
+evidence. The subsequent complete registered suite uses clean c4962856f2d6.
+
+All72 registered sharing controls pass together in6.98 seconds. Clean committed
+source then passes20 portable geometry tests,4 focused compiler/DDI fixtures
+in4.88 seconds, and raw native provenance/six-dispatch/fences/admission controls.
+All8165 public compiler controls pass in2098.81 seconds, including every8144
+required gate and all72 sharing cases. Actual check-feme passes4581 expanded
+and1502 unique physical cases in842.55 seconds;15 skipped/10 unsupported are
+not counted as passes. Same-shell FeMe Vulkan preflight succeeds. The expanded
+count increases by exactly the three new portable geometry tests.
+
+Tested compiler SHA256:
+f090e99ffb1e0cd43a3514cc1b51a6af63b32410cfd9892894cfdac21137c378.
+Tested shim SHA256:
+57e8329374680f825dfcfcb9623a3b017eea1d5cd3bd14045e90c62a414c500b.
+Main/package compiler hashes match. Evidence uses build-rel\w2-v229-*:
+initial-build, initial-unit, initial-focused (retained expected-literal
+failure), barrier-build/barrier-focused, initial cross-UMD raw logs,
+registration-build/registration-sharing, tested-build/tested-unit/
+tested-focused, committed-native-{provenance,commands,fences,admission},
+public-regression, vulkan-preflight, full-source, check-feme and
+before-final-audit. The independent before-final auditor passes.
+
+The first complete public selector incorrectly used a leading caret and
+matched zero suite-qualified names. Its public-empty-filter and
+validation-empty-filter logs are retained; no empty run was accepted.
+The corrected validator pins clean c4962856f2d6 and independently audits
+all8165 actual public names before running check-feme.
+
+Session files/validate_w2_v229.ps1 and files/audit_w2_v229.py retain the
+reproducible driver/auditor. Default final audit additionally requires
+current clean final-head provenance/commands/fences, all72 sharing plus
+memory/invalid-budget/fence/removal controls, matching final compiler DLLs,
+unchanged functional implementation, this protected notes prefix, protected
+feme/docs/Roadmap.md, and a notes-only final commit. Final relink/control
+verification follows this notes commit; no new full suite is claimed for
+documentation-only relinking.
+
+## Independent public Close admission boundary
+
+A bounded process-private diagnostic establishes a safe future recording-owner
+admission boundary without changing production files or binaries. It resolves
+the concrete CommandLists data type and Owner/Runtime offsets through the
+owned PDB, traps/restores only this process's closeList entry, reports
+pfnSetCommandListErrorCb(E_OUTOFMEMORY), and resumes the original callback.
+Actual public Close returns0x8007000e, while GetDeviceRemovedReason is S_OK.
+Destroying the failed list, resetting the same allocator, creating a fresh
+list and closing it all succeed without removal. This is ABI/runtime boundary
+evidence, not real submission accounting or a passing quota gate.
+
+Source files/warp_close_error.cpp SHA256:
+06ba5e68d86386602d5d0b0f511caf08072489635ead6edafd890ac7ee6b5e6d.
+It reuses the unchanged PDB/type/device helpers in warp_ready_identity.cpp
+by including its renamed diagnostic main; original source SHA remains
+354df9d76013865586c423415879b5b29f6ac49e5ffa6e6a04194e25d1d87c01.
+The standalone SDK26100 ARM64 /W4 /WX build passes. Final recovery evidence:
+build-rel\w2-v229-close-error-recovery{,-build}.log. Earlier symbol/filter
+attempts are retained: a wildcard also matched UnsupportedDDI's
+pfnExecuteCommandLists instantiation, and closeList also matched an EH
+destructor funclet. Exact global-data and final function identifiers resolve
+both ambiguities. The process restores its ARM64 instruction and handler.
+
+## Remaining work and concrete next steps
+
+Do not mark whole W2 complete for this checkpoint. Other foreign formats/
+planes and unknown-layout public refusal remain open, as do submission
+ownership, construction/LLVM/ORC scratch, other execution infrastructure and
+the remaining admitted-operation matrices. No new policy decision/exception.
+
+A separately isolated native construction gap is ResourceGeometry::Mips:
+its vector is allocated by validateResource before backing/metadata admission,
+including during private sizing. Native limits require at most16 mip/plane
+records. A caller-output overload of the portable helper, preserving the
+existing vector wrapper for ordinary clients, could fill fixed inline native
+storage plus a count. Charge the real enlarged ResourceState rather than a
+separate vector capacity; preserve explicit/trailer geometry and update the
+roughly20 count usages and geometry-dependent quota fixtures. This is bounded
+native construction work, not the LLVM/ORC solution. Track separately after
+the229 final audit.
+
+The counted immutable-recording submission design now has both prerequisite
+proofs: monotonic delta identities pass the actual owned KMD, and Close-local
+OOM/recovery passes the actual public runtime. Allocate immutable recording
+owners and compatible queue-recording cells at Close; queue creation admits
+cells for already-closed recordings. Keep cell IDs in a sorted smallest-free
+ID list, reclaim only after the recording's last list/pending reference, and
+retain original charged command chains through resets and pending teardown.
+Per-cell pending counts preserve arbitrary queued duplicates without
+per-occurrence UMD allocation. Encode cell ID plus end-of-Execute in the
+positive Ready delta, keep a stack optional WarpExecutionBatch across list
+identities until the end flag, and reset predication per recording. Preserve
+admitted bundle copies and cancel every queued reference on failure.
+
+The existing compiler/DDI fake KMD immediately publishes every signalGPU value
+and waitGPU merely validates arguments. That was sufficient for the old CPU
+snapshot FIFO, but can coalesce Ready identities and invalidate a correct new
+decoder. Strengthen this fixture to model Ready/Done ordering, rather than
+adding a production fallback: a bounded test-only per-queue signal FIFO can
+publish one Ready until matching CPU Done advances the next. Preserve held
+Ready-event and injected CPU wait/signal failures. Real public duplicate
+execution must additionally verify count/order, nonblocking submission behind
+a CPU-released gate, held list/allocator/code teardown and independent stock
+controls. A recorded atomic counter plus tagged trace and inter-list UAV
+barriers can distinguish [A,B,A] followed by two A calls from omitted/reordered
+occurrences. These are next implementation steps, not completed submission
+acceptance.
+
+This append preserves the preceding9771336 bytes, SHA256
+10d914d0fbbe56c2e419a3c46c08d8526d8a16370ca657fdbed8d4e8f7cfb4c4.
