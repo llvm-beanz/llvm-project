@@ -152043,3 +152043,135 @@ the whole objective complete.
 
 This append preserves the preceding 9748291 bytes, SHA256
 9070b60e91794c42cc1f96207265651f6f9ae28cf607017a57300831f163a8d6.
+
+# W2 recording-prepared compiler arrays and remaining protocol boundaries
+
+The active request is still to complete W2, not to stop at another accounting
+checkpoint. Implementation 2549e9cd86168423aee072c61d1b2661cb7b33a0 closes the
+compiler-side dispatch-array family, not the milestone. Evidence documentation
+is ee4bc01b716e; this notes append is deliberately a separate last commit.
+The simplified feme/docs/Roadmap.md remains untouched.
+
+Bridge24 adds explicit workspace creation/destruction/prepared invocation.
+Recording prepares the owner through the native frontend workspace; original,
+bundle and submission copies share it. The compiler reserves owner/range bytes
+first and exact binding/order/descriptor/context/guard/image-layout/sampler
+arrays separately, pins the pipeline and retains allowance through actual
+deallocation. A mutex spans reset, live input/shape validation and invocation.
+Images require access validation so prepared native execution cannot allocate
+an eager BC image. Existing dispatch POD layouts and ordinary clients keep
+their old behavior. CPU PreparedDispatch vectors are still a separate gap.
+
+The native reservation callback carrier itself must stay charged until delete
+returns. Moving its lease to a local before deletion fixes that retirement
+ordering. Its bytes also explain why unit exact-cap tests must use observed
+ledger starts/charges, not just the callback payload request sum.
+One-byte-short owner and array failure, exact allowance, metadata rollback,
+pipeline/count/group mismatch/recovery and final retirement are covered.
+Four concurrent streams exercise a shared prepared workspace, another prepared
+PSO and an ordinary client while the ledger is fully reserved. Execution after
+external pipeline references retire verifies the workspace's strong pin.
+
+Preserved failed evidence is not credited as passing:
+
+- The first native controls failed fifteen owned export checks while fifteen
+  reference controls passed. The allowlist lacked the three explicitly added
+  exports. Adding exactly those names preserves strict equality; no wildcard,
+  subset check or new acceptance exception was introduced.
+- The expanded focused test initially compared requests to actual ledger
+  charges and failed on the native reservation carrier overhead. Observed
+  starts fix that test assumption; accounted-lease focused4 passes7.05s.
+
+Final precommit focused4 passes6.62s and native30 passes19.38s. In the bounded
+4 MiB fixture the compiler header/range request succeeds before real512-byte
+arrays fail with389 available. Public Close returns E_OUTOFMEMORY, no removal.
+The frontend phase independently denies856 bytes with733 available.
+Each workspace helper recovers through destruction/allocator reset/new list,
+executes four changing scalar results and holds the last replay until source
+list/allocator/PSO retirement. Ten actual quota diagnostics and twenty-one
+public denial labels pass; distinguish the full native and compiler workspace
+prefixes rather than counting a short substring that matches both.
+Other observed requests/free bytes are stack1048752/24965, JIT131152/3669,
+reflection708/449, control40/13, query/barrier2088/745 each, root2560/745,
+groupshared32915/29933. Nineteen lists/one signature/no extra queues remain.
+
+At clean2549e9cd8616 all4126 exact selected public controls pass1682.61s:
+4114 required and twelve extras. Full check-feme passes4577 expanded cases,
+1502 unique physical PASS records,15 skipped/10 unsupported in819.59s.
+The full source pin is2549e9cd86168423aee072c61d1b2661cb7b33a0 and same-shell
+Vulkan preflight identifies FeMe CPU Vulkan Device. Inventory8136 required/
+8191 registered/8157 compiler names and null product feature level remain.
+Logs are build-rel/w2-v226-{tested-focused,tested-native-controls,
+public-regression,check-feme,full-source,vulkan-preflight}.log.
+The session audit_w2_v226.py --before-final verifies exact names/counts,
+all ten markers/geometry, twenty-one denial labels and both held replay sets.
+Shared-host timings are not controlled performance evidence.
+
+The committed native-tested shim SHA256 is
+6250c0c52bfe8e3cba55b082bfb974f56f0514190ea62cf2ecd29c305e511f59.
+The tested main compiler SHA256 is
+2426019491d9cf184dad07be0b1c4c4e5075985b6fa5e88a0b6ca09459a0a5ef.
+After this append, rebuild main/package at the notes HEAD, verify matching
+compiler DLLs, native provenance/commands and exact final30 controls, then run
+the default complete audit. It checks unchanged functional sources from the
+implementation, protected roadmap, this entire preceding notes prefix, clean
+history and final binary pins. Do not mark the checkpoint audited before that.
+
+Two independent bounded protocol investigations made useful progress while
+the unchanged implementation was in broad validation. Both use session files,
+SDK26100, assertions-compatible /MDd, sccache and /W4 /WX, without global
+pressure, source/disk-binary patches or persistent services.
+
+First, Microsoft's ExecuteCommandLists documentation says the runtime rejects
+incomplete previous execution. That is not enough to assume one pending
+occurrence per recording. A standalone System32-WARP probe submits [A,B,A] in
+one call, or A in two separate calls, behind an unsignaled gate released from
+the CPU after submission. Both complete without removal and with the expected
+copied values. Keep queued-duplicate compatibility; a single intrusive link per
+recording would lose valid observed work. Files warp_duplicate_submission.cpp
+and duplicate-{batch,calls}.log retain this stock-only observation; it is not
+native acceptance. Source SHA256:
+9ffe2ee5a1d34112dcd4ff5e599a70247a48ff1099b256f86a46f65f07d9b06c.
+
+Second, the fence failure hypothesis can now be narrowed without guessing.
+An isolated helper loads the exact owned shim, resolves local matching PDB
+symbols and uses process-private ARM64 debug traps after public device creation.
+Forcing createFence to return E_OUTOFMEMORY before its body returns public
+0x887a0005/null and removal0x887a0020 with createCalls1/destroyCalls0 before
+return. Thus unpublished destroyFence cleanup is not causing this trace;
+changing that diagnostic would not fix it. The first helper mistakenly used
+BRK0, which raises illegal-instruction on this host. Those initial logs are
+preserved; BRKf000 matches LLVM AArch64InstrInfo.td's debugtrap and works.
+Every modified instruction is process-private and restored; no disk image or
+other process changes.
+
+Crucially, source tracing shows FenceObject's retained placements are never
+read outside size/create/destroy. A zero-storage experiment returning size0,
+success/no retained state for valid create and no-op destroy passes initial
+CPU value7, signal9, queued wait/release/signal5/completion, shared initial17
+export/import, signal21, exporter retirement and import signal34. Exact five
+size/create/destroy callbacks occur with no removal. Logs are
+fence-zero-storage-shared.{log,err}; basic three-fence and original forced-OOM
+logs are separately preserved. Current helper warp_fence_unwind.cpp SHA256:
+9d6802646e6a86a9eb2636ab07f8546de745a83319c204bfc5fee703a94e2286.
+This is protocol evidence, not an implemented production fix or clean quota
+acceptance. Eliminate redundant per-fence private storage/registry next,
+preserving argument validation and paired counters in the existing device.
+Update direct DDI tests for genuine null/zero-private handles rather than
+retained handle identity; cover full-ledger success and all native sync/shared
+and teardown paths. Existing multiple-fence event controls can run against the
+held StackWindow queue at the public metadata limit without allocating a new
+queue. No cap relaxation or new failure exception is needed for zero UMD bytes.
+
+Then remove CPU prepared vectors with explicitly borrowed checked heap/range
+storage and exact pre-admitted compiler-owned payload. Preserve owned copy/move
+semantics; do not let an owned copy's views point into the old object's vectors.
+Submission ownership still needs an allocation-free, nonblocking design that
+supports queued duplicates; naive finite blocking behind an unsignaled queued
+wait deadlocks the CPU signal path. LLVM/ORC bookkeeping and construction
+scratch, other execution/worker storage, foreign layout/failure mapping and
+remaining admitted-operation matrices still independently prevent W2 closure.
+Continue the whole objective; do not call task_complete for this checkpoint.
+
+This append preserves the preceding 9754802 bytes, SHA256
+6b4ac85633dd294da0ed9dbfb05ed03f57dfceaf2687e46649c05afa41146c3f.
