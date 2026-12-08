@@ -1360,6 +1360,42 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 pipeline-owned groupshared admission (profile224)
+
+Implementation 39465521c7f6 moves native groupshared workspace from dispatch
+allocation to HRESULT-returning compute pipeline creation. Copied memory
+callbacks opt into checked owner-plus-alignment-slack admission before either
+allocation and before publishing the pipeline. Each PSO owns its workspace;
+allocation-free retains share it through the final reference and actual
+deallocation. A per-pipeline mutex protects zeroing and complete group invocation.
+This intentionally bounds retained storage by serializing reuse within a PSO;
+validation callbacks must not recursively dispatch the same pipeline.
+Default compiler clients retain per-dispatch workspace.
+
+Focused controls cover one-byte-short rollback, exact-cap creation, separate
+PSO charges, final-reference retirement and three concurrent eight-replay streams
+(two sharing a PSO) with the ledger fully reserved. Four compiler/probe fixtures
+pass in 10.43 seconds. All 262 selected public grouped-buffer/CBV/atomic and
+adjacent controls pass in 58.66 seconds: 258 required and four extra controls.
+The strengthened quota and invalid-setting gates also pass independently.
+
+The bounded native fixture denies a real 32 KiB groupshared workspace:
+32,915 owner/alignment/payload bytes requested with 29,941 available. Public
+PSO creation returns E_OUTOFMEMORY, null output and no removal, then recovers
+after holders retire. All eight phase-specific diagnostics and 19 public
+denial labels pass. A preserved initial calibration reached this new phase but
+missed the old control-block phase after wrapper growth; reducing the final
+compiler query alignment from 8,404 to 8,402 slots restores that distinct denial.
+An earlier reflection failure is not counted as control-block evidence.
+Actual full `check-feme` at clean 39465521c7f6 passes 4,577 expanded cases
+and 1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+1,017.31 seconds.
+
+Submission snapshots, dispatch descriptor/context arrays and other execution
+workspace, compiler bookkeeping/construction scratch, worker infrastructure and
+fence metadata still need admission. Independent foreign-layout/failure-mapping
+and remaining operation matrices are unchanged; W2 remains incomplete.
+
 ### W2 bounded native BC execution storage (profile223)
 
 Implementation 1dd854444482 removes image-sized decoded texel storage and
@@ -2020,7 +2056,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile223 removes full decoded BC images/block caches from native guarded execution, retaining profile222's variable root/binding/extent/sampler and clear-payload admission. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, dispatch descriptor/context arrays, other execution/cache/worker infrastructure and fence metadata accounting. The required gate demands seven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording and root snapshots. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile224 pre-admits pipeline-owned groupshared workspace with synchronized reuse and a clean public PSO OOM/recovery phase. Profile223 removes full decoded BC images/block caches from native guarded execution, retaining profile222's variable root/binding/extent/sampler and clear-payload admission. Independent timestamp/barrier/root-snapshot public Close calls return E_OUTOFMEMORY without removal, and destruction/allocator reset/new-list recovery pass. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission snapshots, LLVM/ORC bookkeeping, construction scratch, dispatch descriptor/context arrays, other execution/cache/worker infrastructure and fence metadata accounting. The required gate demands eight actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots and pipeline groupshared workspace. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; fence creation/sizing OOM still removes the device and needs a different boundary. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.

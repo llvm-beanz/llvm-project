@@ -771,6 +771,79 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v224 pipeline-owned groupshared workspace
+
+Implementation 39465521c7f6 pre-admits the immutable compiled groupshared
+size plus alignment slack and the complete workspace owner before either heap
+allocation. Compute pipeline publication waits until both allocations and
+alignment succeed. A custom owner deleter keeps its allowance through payload
+and owner deallocation. Each separately created PSO owns its workspace;
+allocation-free retains share it and preserve the final-reference lifetime.
+Zero-sized stages allocate no workspace owner.
+
+Copied memory callbacks opt into this bounded-storage contract. A per-pipeline
+mutex covers zeroing and complete group invocation, permitting dispatches to
+interleave groups but not concurrently reuse that storage. Validation callbacks
+must not recursively dispatch the same pipeline. Default clients retain their
+per-dispatch allocation and existing concurrency. No late execution quota
+request, bridge-layout change or global worker-policy change is introduced.
+
+Four compiler/probe fixtures pass in 10.43 seconds
+(`build-rel\w2-v224-tested-focused.log`). Extended accounting controls require
+one-byte-short rollback and exact-cap PSO creation, distinct PSO charges and
+complete shader/pipeline/final-retain retirement. A grouped original-DXIL fixture
+also executes three concurrent eight-replay streams, two through the same
+retained PSO, with all remaining ledger allowance reserved. Every output and
+guard word is checked; the ledger remains full during execution and returns
+to its baseline after final retirement.
+
+Both strengthened public admission/invalid-setting gates pass in 5.02 seconds
+(`build-rel\w2-v224-tested-admission-gates.log`). At the committed revision,
+all 262 selected public controls pass in 58.66 seconds
+(`build-rel\w2-v224-public-regression.log`): 258 required and four extra
+grouped-buffer/CBV/atomic/root/query/indirect/bundle/seam/residency/clear controls.
+This is not a complete public-probe sweep.
+
+The real bounded 4 MiB native phase uses a runtime-indexed 8,192-word
+groupshared shader, avoiding optimization to a smaller array. A 32,915-byte
+owner/alignment/32-KiB-payload reservation fails with 29,941 available.
+Public PSO creation returns E_OUTOFMEMORY, null output and a healthy device.
+After metadata holders retire the same PSO creates and destroys successfully.
+Committed provenance/commands report the implementation revision, 3/3 balanced
+shader/shared-pipeline lifetimes and six dispatches.
+
+Preserve `build-rel\w2-v224-initial-native-admission.log` as calibration:
+although the new workspace phase passed, fixed wrapper growth made the
+old 8,404-slot control-block window fail at reflection instead. Reducing only
+that alignment to 8,402 slots restores the distinct 40-byte control-block
+denial with 13 available. The final calibrated and committed logs require
+exactly one reflection marker and one control-block marker, not two copies of
+an earlier failure (`build-rel\w2-v224-calibrated-native-admission.log`,
+`build-rel\w2-v224-committed-native-admission.log`).
+
+All eight quota phases and 19 public denial labels/recovery controls pass.
+Other requests/available bytes are queue/stack 1,048,752/24,981, mapped
+JIT 131,152/3,685, reflection 708/465, timestamp and barrier nodes
+2,080/1,329 each, and root snapshot 2,560/1,329. Metadata controls remain
+19 lists, one signature and no additional queues. Profile224 strengthens
+the existing gate with its eighth required diagnostic, retaining bridge23,
+null product feature level and the unchanged 8,136 required / 8,191 registered /
+8,157 compiler-name inventory.
+
+Actual full `check-feme` at clean 39465521c7f6 passes 4,577 expanded cases
+and 1,502 unique physical PASS records, 15 skipped and 10 unsupported in
+1,017.31 seconds (`build-rel\w2-v224-check-feme.log`, source pin in
+`build-rel\w2-v224-full-source.log`), after same-shell FeMe Vulkan preflight.
+Adding a RUN line to the existing grouped fixture does not add a physical
+registration. This shared-host run is regression evidence, not a controlled
+performance comparison.
+
+Submission snapshots, dispatch descriptor/context arrays, other execution/cache
+workspace, LLVM/ORC bookkeeping and construction scratch, other worker
+infrastructure and fence metadata remain. Fence public failure mapping,
+foreign legacy texture interoperability/refusal and other operation matrices
+still independently prevent W2 closure.
+
 #### Profile v223 fixed-scratch native BC execution
 
 Implementation 1dd854444482 replaces native guarded BC full-image decoded
