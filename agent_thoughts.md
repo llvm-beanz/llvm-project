@@ -151014,3 +151014,85 @@ profile, capability or W2 acceptance boundary.
 
 This append preserves the preceding 9688144 bytes, SHA256
 d6940ae57d5d16141e70270f82ba480fd7e28aac1c3f370d0a488b1ea84e2643.
+
+# W2 profile216: retained CPU stage and reflection admission
+
+Implementation d7f29c97e33f extends the existing bridge23 UMD-ledger callbacks
+to fixed CPU compiled-stage storage and retained backend reflection/signature
+capacities. The fixed stage is charged before CPU compilation. After native
+entry creation, a separate lease admits entry-name, static-index, bound-range
+and signature capacities plus any reference-invocation mutex before the stage
+is transferred into its shared owner. Inline/SSO capacity is conservative.
+Member destruction retires the stage/reflection before returning these leases.
+There is no new compiler ABI/export, and compute retains remain allocation-free.
+
+The callback test traces the third, post-compilation reservation. A repeat
+compile receives one byte less than the first shader's total charge, reaches
+that reservation, returns E_OUTOFMEMORY/null and rolls back earlier leases
+without changing the original shader's charge. Existing two-pipeline sharing,
+shader-first retirement, full-ledger retain versus denied new allocation and
+last-reference recovery still pass for DXBC/DXIL. The callback table/context
+remain alive until every derived test owner retires.
+
+The required 4 MiB native fixture now uses an SM5.1 application DXBC shader:
+128 input SRVs, four more register spaces and an output UAV across six finite
+ranges. The runtime supplies1553-word DXIL. A bounded91-descriptor window and
+an eight-slot timestamp-heap alignment holder let earlier captured-binding,
+wrapper and fixed-stage reservations succeed, then deny an actual708-byte
+post-compilation reflection request with697 bytes available. Charged/pending
+storage is4193607 of4194304 bytes, a real11-byte shortfall. Public compute PSO
+creation returns exact E_OUTOFMEMORY, null output and no removal. After metadata
+retirement it compiles successfully with the upload holder unchanged.
+The ARM64 run admits11 lists, zero signatures and4 idle queues; subsequent
+successful signature creation still proves recovery. All12 public quota
+denials remain clean. No commands are submitted by these saturation queues.
+
+The new output checker preserves the child's return status and combined output
+and requires the reflection-phase diagnostic. The required admission gate
+therefore cannot silently accept an earlier captured-binding OOM or a later
+wrapper OOM instead. Its portable regression checks matching output, missing
+output and a failing child with matching output. Initial window calibration
+logs are preserved but are not evidence of this boundary: one rejected captured
+bindings, another admitted the PSO and another reached a later wrapper.
+
+All4 compiler/checker fixtures pass4.33s. The first public136 run passed135 but
+failed wrapper launch because Python3_EXECUTABLE was local to the initializer
+CMake function; resolving Python in the compiler-profile scope fixes it.
+Preserve build-rel\w2-v216-public-regression-python-scope-failed.log.
+The exact phase-enforcing gate then passes2.62s and all136 selected public
+regressions at d7f29c97e33f pass60.82s, including132 required and4 additional
+controls. An empty anchored selector ran no tests and is not passing evidence.
+An external source-banner assertion also failed because memory-admission mode
+does not print that banner; paired default provenance and matching DLLs verify
+the module instead. New Python/test files were normalized to LF before commit.
+
+Actual check-feme at d7f29c97e33f passes4574 expanded cases with1501 unique
+physical PASS records,15 skipped and10 unsupported in648.82s after the
+same-shell FeMe CPU Vulkan Device preflight. The new output-checker test
+accounts for the single physical/expanded increase. Source and logs are
+build-rel\w2-v216-{full-source,check-feme,vulkan-preflight}.log.
+Native default and commands probes at the implementation revision return zero
+source/device/resource/provenance/removal gates with3/3 shader/pipeline
+lifetimes and6 dispatches. Matching compiler DLL SHA256 is
+2615e557c7a8e074aee8d91f98dcc8e848877e2ca0d161d6c8541ae47b7f46aa.
+The exact-name inventory remains8136 unique required/8191 registered/8157
+compiler names, schema216, bridge23, W2-in-progress and null product feature
+level. Design/roadmap/evidence are committed at16b3358fa05f. Final metadata-only
+rebuilds use the scoped warp-compiler-harness target and the
+build-rel\w2-v216-final-* logs; they do not relabel the full-suite revision.
+
+This accounts for retained storage, not compilation peak memory. Reflection
+construction still precedes its retained lease, and frontend/raising/requirement
+scratch, CPU shared-pointer control blocks, LLVM/JIT/code, dynamic recording/
+submission, decoded images, execution/cache storage, worker stacks and fence
+admission remain unaccounted. Fixed storage allowances must not masquerade as
+an allocator/worker design that genuinely bounds LLVM/JIT peak allocations.
+A fresh read of unchanged fence creation supplies no new verified clean
+failure boundary; do not repeat HRESULT/sizing substitutions or add a late
+recording quota check. Foreign legacy layouts/refusal and the remaining
+admitted-operation matrices remain independent blockers. No host pressure,
+fake unsupported-operation OOM, guessed layout, acceptance exception,
+feature-level change or push. The W2 objective is not complete.
+
+This append preserves the preceding 9689310 bytes, SHA256
+ddf0ef1be7f91a1e29dec4ef920240fe0f24d9476104fd38700318fff2dd4c47.
