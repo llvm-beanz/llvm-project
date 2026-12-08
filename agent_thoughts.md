@@ -150994,3 +150994,23 @@ The W2 objective remains incomplete.
 
 This append preserves the preceding 9683323 bytes, SHA256
 8acb21faea17b0ea80468e7be85e3f41956ed3f53fcffc3e624781548b544eb8.
+
+# W2 profile215 final package build-target qualification
+
+The final main compiler rebuild at6e6422fe7f09 succeeds, but requesting the
+package's default all target also rebuilds unrelated noncompiler diagnostic
+shims. warp-device-context-shim fails on the already documented C4100 warnings
+in the noncompiler readSharedTextureLayout fallback under /WX. Preserve that
+failure in build-rel\w2-v215-final-build-all-variants-failed.log; do not describe
+it as an all-variant package build success or change unrelated fallback code.
+
+Guidance bfb4ae28ed35 selects the existing warp-compiler-harness target, which
+depends on warp-compiler-shim, after building the main compiler. Verify matching
+main/package DLL hashes and the exact final source revision. Compiler-profile
+/W4 /WX, assertions, object caching and disabled PCH remain unchanged. The
+final-build/native/admission/audit logs record that scoped validation, not a
+relabelled all-target result. This qualification changes no implementation,
+profile, capability or W2 acceptance boundary.
+
+This append preserves the preceding 9688144 bytes, SHA256
+d6940ae57d5d16141e70270f82ba480fd7e28aac1c3f370d0a488b1ea84e2643.
