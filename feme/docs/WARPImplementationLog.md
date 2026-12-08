@@ -771,6 +771,83 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v216 retained CPU stage and reflection admission
+
+Implementation d7f29c97e33f extends the existing bridge23 leases without a new
+export or compiler ABI revision. Fixed CPU compiled-stage storage is charged
+before entering CPU compilation. A separate lease admits retained entry-name,
+static-index, bound-range and signature capacities, plus any reference mutex,
+after compilation and before transferring the stage to its shared owner.
+Inline/SSO capacity remains a conservative allowance. Shared-owner destruction
+retires the stage and reflection before either lease; compute retention still
+only increments references.
+
+The callback controls trace the post-compilation reservation. A second compile
+gets one byte less than the first shader's total charge, reaches reflection
+admission, returns E_OUTOFMEMORY/null and rolls back every earlier reservation
+without changing the original shader's charge. Existing two-pipeline sharing,
+shader-first retirement, full-ledger allocation-free retain versus denied new
+creation, and final-reference recovery remain covered in DXBC and DXIL.
+
+The required 4 MiB native fixture compiles an application SM5.1 DXBC shader
+with 128 SRVs, four additional register spaces and one UAV across six finite
+ranges. The runtime supplies 1,553-word DXIL to the shader DDI. A bounded
+91-descriptor window and retained eight-slot timestamp heap align the residual
+queue-sized allowance: the real post-compilation reflection request is 708 bytes,
+with charged/pending storage 4,193,607 of 4,194,304 bytes, leaving 697.
+Public compute PSO creation returns E_OUTOFMEMORY, null output and no removal.
+Retiring metadata permits compilation with the upload holder unchanged.
+The ARM64 run admits 11 lists, zero signatures and four idle queues.
+All twelve public quota denials remain clean; zero initial signature admission
+is valid because later successful creation still proves recovery.
+
+The required public gate runs the native probe through `CheckProbeOutput.py`.
+It preserves the child's failure and output and additionally requires the
+reflection-phase diagnostic. An earlier captured-binding OOM or later wrapper
+OOM cannot stand in for the new boundary. Focused controls cover matching output,
+missing output and a failing child with otherwise matching output.
+
+Validation:
+
+- All four DXBC compute/vertex, DXIL and output-checker fixtures pass in
+  4.33 seconds (`build-rel\w2-v216-focused.log`).
+- Actual `check-feme` at d7f29c97e33f passes all 4,574 expanded cases with
+  1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+  648.82 seconds (`build-rel\w2-v216-check-feme.log`), after the same-shell
+  FeMe CPU Vulkan Device preflight (`build-rel\w2-v216-vulkan-preflight.log`).
+  The new portable output-checker regression adds one physical/expanded case.
+- All 136 selected public regressions at d7f29c97e33f pass in 60.82 seconds,
+  including all 132 selected required gates plus four additional controls
+  (`build-rel\w2-v216-public-regression.log`).
+- The exact phase-enforcing gate passes in 2.62 seconds
+  (`build-rel\w2-v216-phase-gate.log`). Detailed actual denial and recovery
+  are in `build-rel\w2-v216-committed-native-admission.log`.
+- Default and `--commands` native probes verify source d7f29c97e33f, zero
+  source/device/resource/removal gates, balanced 3/3 shader/pipeline lifetimes
+  and six dispatches (`build-rel\w2-v216-native-{provenance,commands}.log`).
+  Matching main/package compiler DLL SHA256 is
+  `2615e557c7a8e074aee8d91f98dcc8e848877e2ca0d161d6c8541ae47b7f46aa`.
+- Exact PASS names preserve 8,136 required/8,191 registered/8,157 compiler-prefix
+  names, profile216, bridge23, W2-in-progress and null product feature level.
+
+Preserved calibration logs are not reflection-admission acceptance.
+The initial descriptor window rejected captured bindings; another reached a
+later wrapper. The first 136-control run passed 135 but failed the Python
+wrapper launch: the interpreter found inside `feme_initialize_probe_tests`
+was function-local. Resolving Python in the compiler-profile scope fixes it;
+the original failed log remains
+`build-rel\w2-v216-public-regression-python-scope-failed.log`.
+An empty selector run and an invalid source-string assertion are not passing
+evidence either: memory-admission mode omits the revision banner, so its source
+is established by the paired default probe and matching DLLs.
+
+CPU shared-pointer control blocks, LLVM/JIT/code and compilation scratch,
+including reflection construction before its retained lease, remain unaccounted.
+Dynamic recording/submission, decoded images, execution/cache storage, worker
+stacks, fence admission, foreign layouts/refusal and remaining operation matrices
+still block W2. This does not bound compilation peak memory or authorize a new
+refusal exception. No pressure experiment or feature-level change.
+
 #### Profile v215 shared compiler metadata admission
 
 Implementation c54aabd99659 adds bridge23 optional retained-storage callbacks.

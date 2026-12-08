@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile215 implements the configuration and
+under global memory pressure. Profile216 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1494,12 +1494,17 @@ rather than creating a separate DLL budget. Compiler wrappers and conservatively
 sized captured binding metadata remain charged through their final retaining
 shader/pipeline reference. Compute retains add references without allocating
 or requesting more allowance during recording/submission.
+Fixed CPU compiled-stage storage is precharged with its shared owner.
+After compilation, retained entry-name, static-index, bound-range and signature
+capacities, plus any reference-invocation mutex, receive a separate lease before
+the stage is transferred to that owner. Last-reference retirement releases both
+leases after the stage and its reflection are destroyed.
 Pure compiler clients may omit the callbacks; native shader creation supplies
 them. The compiler copies the callback table, whose functions and context must
 remain valid until all derived owners retire.
-CPU-backend/JIT, compilation scratch, execution/cache and dynamically retained
-command/pipeline accounting still needs implementation and validation; this is
-not a completed acceptance gate.
+CPU shared-pointer control blocks, LLVM/JIT/code, compilation scratch,
+execution/cache and dynamically retained command/pipeline accounting still need
+implementation and validation; this is not a completed acceptance gate.
 The UMD continues forwarding heap residency to the runtime/KMD. This decision
 does not waive other W2 gates or the completed product's feature level 12_2
 obligations.
@@ -1592,19 +1597,23 @@ does not coordinate them or guarantee a pressure-free shared host.
   Binding vector and function-name capacities are conservative allowances,
   including inline/SSO capacity, reserved before moving the capture into its
   retained owner. Parsing, raising and requirement extraction still precede
-  that reservation and remain unaccounted compilation scratch. CPU compiled
-  stages, their shared-pointer control blocks, backend reflection, JIT payload
-  and caches remain outside this slice.
+  that reservation and remain unaccounted compilation scratch. Profile216
+  precharges fixed CPU stages and admits their retained reflection/signature
+  capacities before publication. Reflection construction still precedes that
+  second lease and remains compilation scratch until transfer; this is not a
+  bound on compilation peak memory. CPU shared-pointer control blocks, LLVM/JIT
+  payload and caches remain outside this slice.
 - Shader compilation occurs in the void shader-creation callback before
   HRESULT-returning pipeline acquisition. The 4 MiB public control now denies
-  a real 800-byte compiler-storage lease after shader-private admission,
+  a real 708-byte post-compilation reflection lease with 697 bytes available,
   returning public compute PSO E_OUTOFMEMORY, null output and a healthy device.
   The application supplies DXBC and the runtime delivers DXIL to the shader DDI.
   Retirement permits successful compilation with the upload holder unchanged.
-  This replaces inference from injection with an actual production quota
-  check for that path, not acceptance of every shader/stage or full compiler
-  accounting. A later pipeline-private reservation still cannot retrospectively
-  admit compilation scratch.
+  The required gate checks the reflection-phase diagnostic as well as public
+  success/failure, preventing an earlier compiler quota failure or later wrapper
+  failure from standing in for this boundary. This is not acceptance of every
+  shader/stage or full compiler accounting. A later reservation still cannot
+  retrospectively admit compilation scratch.
 - Fixed list/pool/recorder charges do not cover dynamically captured root
   ranges/static samplers, recorded commands, copied submission chains, decoded
   images or execution/cache workspace. Fence-private metadata and queue worker
