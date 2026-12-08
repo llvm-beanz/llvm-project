@@ -1541,7 +1541,7 @@ request or global worker-policy change is introduced.
 Native frontend dispatch workspaces are additionally admitted during recording,
 after binding identities are deduplicated. Checked extents cover the owner,
 descriptor-slot map, buffer bindings/access spans, image bindings/resources and
-fixed sixteen-mip layouts, samplers and per-class error arrays. Binding classes
+fixed-capacity mip layouts, samplers and per-class error arrays. Binding classes
 and static-sampler counts fix these capacities without freezing descriptors.
 Zero-binding commands need no workspace owner. Partial allocation failure rolls
 back before publication; final retirement keeps the lease through actual array

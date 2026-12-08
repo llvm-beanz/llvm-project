@@ -78,7 +78,7 @@
   "recorded_dispatch_workspace_admission_scope": [
     "profile225 reserves the complete native frontend dispatch workspace owner and exact binding-derived arrays before allocation during recoverable command recording",
     "buffer, image and sampler counts derive from immutable recorded binding classes plus static samplers; zero-binding commands require no workspace owner",
-    "admitted arrays include descriptor-slot maps, buffer bindings and access spans, image bindings and resources, sixteen-mip layouts, samplers and per-class descriptor errors",
+    "admitted arrays include descriptor-slot maps, buffer bindings and access spans, image bindings and resources, fixed-capacity mip layouts, samplers and per-class descriptor errors",
     "partial allocation failure rolls back; the lease survives actual array and owner deallocation; existing command-node admission includes the added owning reference",
     "recording-domain bundle copies and submission-domain copies retain the same intrusive workspace without allocating another workspace or making a late quota request",
     "an exclusive per-workspace lock covers resolution and the complete direct or indirect dispatch loop; every iteration resets rows and refreshes volatile descriptors, errors, root constants and arguments",
