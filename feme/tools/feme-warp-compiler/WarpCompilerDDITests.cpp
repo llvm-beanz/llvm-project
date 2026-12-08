@@ -47,6 +47,81 @@ bool CancelCPUWait = false;
 std::atomic<UINT> HeldReadyFence{0};
 std::atomic<HANDLE> HeldReadyEvent{nullptr};
 HANDLE ReadyWaitRegistered = nullptr;
+
+struct KernelCommand {
+  bool Wait = false;
+  UINT Fence = 0;
+  UINT64 Value = 0;
+};
+
+struct KernelQueue {
+  static constexpr UINT MaxCommands = 256;
+  std::array<KernelCommand, MaxCommands> Commands{};
+  UINT First = 0;
+  UINT Count = 0;
+  HANDLE CPUEvent = nullptr;
+  UINT64 CPUTarget = 0;
+};
+
+SRWLOCK KernelLock = SRWLOCK_INIT;
+// Each test queue owns consecutive Ready/Done fence handles.
+std::array<KernelQueue, 2> KernelQueues{};
+
+struct KernelAccess {
+  KernelAccess() { AcquireSRWLockExclusive(&KernelLock); }
+  ~KernelAccess() { ReleaseSRWLockExclusive(&KernelLock); }
+};
+
+HRESULT notifyCPU(UINT Index) {
+  auto &Queue = KernelQueues[Index / 2];
+  if (!Queue.CPUEvent || FenceValues[Index] < Queue.CPUTarget)
+    return S_OK;
+  HANDLE Event = Queue.CPUEvent;
+  Queue.CPUEvent = nullptr;
+  if (Index + 1 == HeldReadyFence.load()) {
+    HeldReadyEvent = Event;
+    return SetEvent(ReadyWaitRegistered) ? S_OK
+                                         : HRESULT_FROM_WIN32(GetLastError());
+  }
+  if (CancelCPUWait)
+    InterlockedExchange64(
+        reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]), 0);
+  return SetEvent(Event) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+HRESULT advanceKernelQueue(UINT Index) {
+  auto &Queue = KernelQueues[Index];
+  while (Queue.Count) {
+    const auto &Command = Queue.Commands[Queue.First];
+    if (Command.Wait) {
+      if (FenceValues[Command.Fence] < Command.Value)
+        break;
+    } else {
+      FenceValues[Command.Fence] = Command.Value;
+      InterlockedExchange64(reinterpret_cast<volatile LONG64 *>(
+                                &MappedFenceValues[Command.Fence]),
+                            static_cast<LONG64>(Command.Value));
+      HRESULT Result = notifyCPU(Command.Fence);
+      if (FAILED(Result))
+        return Result;
+    }
+    Queue.First = (Queue.First + 1) % KernelQueue::MaxCommands;
+    --Queue.Count;
+  }
+  return S_OK;
+}
+
+HRESULT enqueueKernelCommand(UINT Index, KernelCommand Command) {
+  auto &Queue = KernelQueues[Index];
+  if (Queue.Count == Queue.Commands.size()) {
+    std::fprintf(stderr, "test kernel command FIFO exhausted\n");
+    return E_UNEXPECTED;
+  }
+  Queue.Commands[(Queue.First + Queue.Count) % Queue.Commands.size()] = Command;
+  ++Queue.Count;
+  return advanceKernelQueue(Index);
+}
+
 void APIENTRY setError(D3D12DDI_HRTDEVICE, HRESULT Result) {
   LastError = Result;
 }
@@ -80,8 +155,12 @@ HRESULT APIENTRY createSync(HANDLE Device,
     return E_INVALIDARG;
   if (NextFence == 1 && FAILED(FenceCreationResult))
     return FenceCreationResult;
+  KernelAccess Access;
+  if (!(NextFence % 2))
+    KernelQueues[NextFence / 2] = {};
   Args->Info.MonitoredFence.FenceValueCPUVirtualAddress =
       &MappedFenceValues[NextFence];
+  FenceValues[NextFence] = 0;
   MappedFenceValues[NextFence] = 0;
   Args->hSyncObject = ++NextFence;
   ++LiveFences;
@@ -92,6 +171,9 @@ HRESULT APIENTRY
 destroySync(HANDLE Device, const D3DDDICB_DESTROYSYNCHRONIZATIONOBJECT *Args) {
   if (!Device || !Args->hSyncObject || Args->hSyncObject > 4 || !LiveFences)
     return E_INVALIDARG;
+  KernelAccess Access;
+  if (Args->hSyncObject % 2)
+    KernelQueues[(Args->hSyncObject - 1) / 2] = {};
   --LiveFences;
   return S_OK;
 }
@@ -102,20 +184,20 @@ HRESULT APIENTRY signalGPU(
       (Args->ObjectHandleArray[0] != 1 && Args->ObjectHandleArray[0] != 3))
     return E_INVALIDARG;
   UINT Index = Args->ObjectHandleArray[0] - 1;
-  FenceValues[Index] = Args->MonitoredFenceValueArray[0];
-  InterlockedExchange64(
-      reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]),
-      static_cast<LONG64>(Args->MonitoredFenceValueArray[0]));
-  return S_OK;
+  KernelAccess Access;
+  return enqueueKernelCommand(
+      Index / 2, {false, Index, Args->MonitoredFenceValueArray[0]});
 }
 
 HRESULT APIENTRY waitGPU(
     HANDLE Device, const D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU *Args) {
-  return Args->hContext == Device && Args->ObjectCount == 1 &&
-                 (Args->ObjectHandleArray[0] == 2 ||
-                  Args->ObjectHandleArray[0] == 4)
-             ? S_OK
-             : E_INVALIDARG;
+  if (Args->hContext != Device || Args->ObjectCount != 1 ||
+      (Args->ObjectHandleArray[0] != 2 && Args->ObjectHandleArray[0] != 4))
+    return E_INVALIDARG;
+  UINT Index = Args->ObjectHandleArray[0] - 1;
+  KernelAccess Access;
+  return enqueueKernelCommand(Index / 2,
+                              {true, Index, Args->MonitoredFenceValueArray[0]});
 }
 
 HRESULT APIENTRY signalCPU(
@@ -124,11 +206,13 @@ HRESULT APIENTRY signalCPU(
       (Args->ObjectHandleArray[0] != 2 && Args->ObjectHandleArray[0] != 4))
     return E_INVALIDARG;
   UINT Index = Args->ObjectHandleArray[0] - 1;
+  KernelAccess Access;
   FenceValues[Index] = Args->FenceValueArray[0];
   InterlockedExchange64(
       reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]),
       static_cast<LONG64>(Args->FenceValueArray[0]));
-  return Index == 1 ? CPUSignalResult.load() : S_OK;
+  HRESULT Result = Index == 1 ? CPUSignalResult.load() : S_OK;
+  return FAILED(Result) ? Result : advanceKernelQueue(Index / 2);
 }
 
 HRESULT APIENTRY waitCPU(
@@ -138,20 +222,84 @@ HRESULT APIENTRY waitCPU(
       !Args->hAsyncEvent)
     return E_INVALIDARG;
   UINT Index = Args->ObjectHandleArray[0] - 1;
-  if (FenceValues[Index] < Args->FenceValueArray[0])
-    return E_INVALIDARG;
   if (FAILED(CPUWaitResult.load()))
     return CPUWaitResult.load();
-  if (Args->ObjectHandleArray[0] == HeldReadyFence.load()) {
-    HeldReadyEvent = Args->hAsyncEvent;
-    return SetEvent(ReadyWaitRegistered) ? S_OK
-                                         : HRESULT_FROM_WIN32(GetLastError());
+  KernelAccess Access;
+  auto &Queue = KernelQueues[Index / 2];
+  if (Queue.CPUEvent)
+    return E_INVALIDARG;
+  Queue.CPUEvent = Args->hAsyncEvent;
+  Queue.CPUTarget = Args->FenceValueArray[0];
+  return notifyCPU(Index);
+}
+
+bool testKernelQueueOrdering() {
+  if (LiveFences || LiveContexts)
+    return false;
+  NextFence = 0;
+  UINT DeviceStorage = 0;
+  HANDLE Device = &DeviceStorage;
+  HANDLE Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!Event)
+    return false;
+  std::array<D3DKMT_HANDLE, 2> Fences{};
+  bool Good = true;
+  for (auto &Fence : Fences) {
+    D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 Create{};
+    Create.Info.Type = D3DDDI_MONITORED_FENCE;
+    Good &= createSync(Device, &Create) == S_OK;
+    Fence = Create.hSyncObject;
   }
-  if (CancelCPUWait)
-    InterlockedExchange64(
-        reinterpret_cast<volatile LONG64 *>(&MappedFenceValues[Index]), 0);
-  return SetEvent(Args->hAsyncEvent) ? S_OK
-                                     : HRESULT_FROM_WIN32(GetLastError());
+  auto WaitCPU = [&](UINT64 Value) {
+    D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU Wait{};
+    Wait.ObjectCount = 1;
+    Wait.ObjectHandleArray = &Fences[0];
+    Wait.FenceValueArray = &Value;
+    Wait.hAsyncEvent = Event;
+    return waitCPU(Device, &Wait);
+  };
+  auto Submit = [&](UINT64 Value) {
+    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal{};
+    Signal.hContext = Device;
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray = &Fences[0];
+    Signal.MonitoredFenceValueArray = &Value;
+    D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU Wait{};
+    Wait.hContext = Device;
+    Wait.ObjectCount = 1;
+    Wait.ObjectHandleArray = &Fences[1];
+    Wait.MonitoredFenceValueArray = &Value;
+    return signalGPU(Device, &Signal) == S_OK && waitGPU(Device, &Wait) == S_OK;
+  };
+  auto Complete = [&](UINT64 Value) {
+    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMCPU Signal{};
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray = &Fences[1];
+    Signal.FenceValueArray = &Value;
+    return signalCPU(Device, &Signal) == S_OK;
+  };
+  Good &= WaitCPU(1) == S_OK && WaitForSingleObject(Event, 0) == WAIT_TIMEOUT;
+  Good &= Submit(1) && Submit(5) && Submit(6) && FenceValues[0] == 1 &&
+          MappedFenceValues[0] == 1 &&
+          WaitForSingleObject(Event, 0) == WAIT_OBJECT_0;
+  Good &= WaitCPU(2) == S_OK && WaitForSingleObject(Event, 0) == WAIT_TIMEOUT &&
+          Complete(1) && FenceValues[0] == 5 && MappedFenceValues[0] == 5 &&
+          WaitForSingleObject(Event, 0) == WAIT_OBJECT_0;
+  Good &= WaitCPU(6) == S_OK && WaitForSingleObject(Event, 0) == WAIT_TIMEOUT &&
+          Complete(5) && FenceValues[0] == 6 && MappedFenceValues[0] == 6 &&
+          WaitForSingleObject(Event, 0) == WAIT_OBJECT_0 && Complete(6) &&
+          !KernelQueues[0].Count;
+  for (auto Fence : Fences) {
+    D3DDDICB_DESTROYSYNCHRONIZATIONOBJECT Destroy{Fence};
+    Good &= destroySync(Device, &Destroy) == S_OK;
+  }
+  Good &= CloseHandle(Event) != FALSE;
+  NextFence = 0;
+  for (auto &Value : FenceValues)
+    Value = 0;
+  if (!Good)
+    std::fprintf(stderr, "test kernel signal/wait ordering failed\n");
+  return Good;
 }
 
 struct Storage {
@@ -2240,6 +2388,8 @@ bool testWarpCompilerRuntimeOutputDDIs(const std::vector<std::uint32_t> &Tokens,
 }
 
 bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
+  if (!testKernelQueueOrdering())
+    return false;
   NextFence = LiveFences = 0;
   LiveContexts = 0;
   FenceValues[0] = FenceValues[1] = 0;
