@@ -91,14 +91,13 @@ Expected<uint32_t> getHeapSize(ArrayRef<BoundResourceRange> Ranges,
 }
 
 /// Keeps finite and dynamic indices stable, then appends runtime-sized ranges.
-/// The caller must have checked all extents with getHeapSize.
+/// The caller must have checked extents with getHeapSize and zeroed Heap.
 template <typename DescriptorT, typename BindingT>
-std::vector<DescriptorT> materializeHeap(
+void materializeHeapInto(
     ArrayRef<BoundResourceRange> Ranges, BoundResourceClass Class,
     uint32_t ReservedSize, ArrayRef<BindingT> Bindings,
-    ArrayRef<DescriptorT> DynamicHeap, uint32_t Total,
+    ArrayRef<DescriptorT> DynamicHeap, MutableArrayRef<DescriptorT> Heap,
     MutableArrayRef<PreparedBoundResourceRange> PreparedRanges = {}) {
-  std::vector<DescriptorT> Heap(Total, DescriptorT{});
   uint32_t Next = ReservedSize + static_cast<uint32_t>(DynamicHeap.size());
   for (auto [Index, Range] : llvm::enumerate(Ranges)) {
     if (Range.Class != Class)
@@ -120,6 +119,17 @@ std::vector<DescriptorT> materializeHeap(
   }
 
   llvm::copy(DynamicHeap, Heap.begin() + ReservedSize);
+}
+
+template <typename DescriptorT, typename BindingT>
+std::vector<DescriptorT> materializeHeap(
+    ArrayRef<BoundResourceRange> Ranges, BoundResourceClass Class,
+    uint32_t ReservedSize, ArrayRef<BindingT> Bindings,
+    ArrayRef<DescriptorT> DynamicHeap, uint32_t Total,
+    MutableArrayRef<PreparedBoundResourceRange> PreparedRanges = {}) {
+  std::vector<DescriptorT> Heap(Total, DescriptorT{});
+  materializeHeapInto<DescriptorT>(Ranges, Class, ReservedSize, Bindings,
+                                   DynamicHeap, Heap, PreparedRanges);
   return Heap;
 }
 
@@ -185,6 +195,53 @@ Error validateBoundImageBindings(const ResourceInfo &Info,
   return validateBindings(Info, Bindings, BoundResourceClass::Image);
 }
 
+namespace {
+
+struct DispatchHeapSizes {
+  uint32_t Buffers, Images, Samplers, Ranges;
+};
+
+Expected<DispatchHeapSizes>
+getDispatchHeapSizes(const ResourceInfo &Info,
+                     const DispatchResources &Resources) {
+  if (Error E = validateBoundResourceBindings(Info, Resources.BoundResources))
+    return E;
+  if (Error E = validateBoundImageBindings(Info, Resources.BoundImages))
+    return E;
+  if (Resources.RootConstants.size() > UINT32_MAX)
+    return createStringError(inconvertibleErrorCode(),
+                             "root constant block exceeds uint32 extent");
+  if (Info.BoundRanges.size() > UINT32_MAX)
+    return createStringError(inconvertibleErrorCode(),
+                             "bound range table exceeds uint32 extent");
+  auto Buffers =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Buffer,
+                  Info.ReservedResourceHeapSize, Resources.BoundResources,
+                  Resources.ResourceHeap.size());
+  if (!Buffers)
+    return Buffers.takeError();
+  auto Images =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Image,
+                  Info.ReservedImageHeapSize, Resources.BoundImages,
+                  Resources.ImageHeap.size());
+  if (!Images)
+    return Images.takeError();
+  auto Samplers =
+      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Sampler,
+                  Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
+                  Resources.SamplerHeap.size());
+  if (!Samplers)
+    return Samplers.takeError();
+  bool HasUnbounded = llvm::any_of(Info.BoundRanges, [](const auto &Range) {
+    return Range.RangeSize == UINT32_MAX;
+  });
+  return DispatchHeapSizes{
+      *Buffers, *Images, *Samplers,
+      HasUnbounded ? static_cast<uint32_t>(Info.BoundRanges.size()) : 0};
+}
+
+} // namespace
+
 std::vector<FemeDescriptor>
 materializeResourceHeap(const ResourceInfo &Info,
                         ArrayRef<BoundResourceBinding> Bindings,
@@ -235,6 +292,13 @@ PreparedDispatch::PreparedDispatch(
       RootConstants(RootConstants), GroupCount(GroupCount),
       ExecutionGuard(ExecutionGuard) {}
 
+PreparedDispatch::PreparedDispatch(DispatchStorage Storage,
+                                   ArrayRef<uint8_t> RootConstants,
+                                   std::array<uint32_t, 3> GroupCount,
+                                   const FemeExecutionGuard *ExecutionGuard)
+    : BorrowedStorage(Storage), RootConstants(RootConstants),
+      GroupCount(GroupCount), ExecutionGuard(ExecutionGuard) {}
+
 PreparedDispatch PreparedDispatch::create(const ResourceInfo &Info,
                                           const DispatchResources &Resources,
                                           std::array<uint32_t, 3> GroupCount) {
@@ -245,54 +309,64 @@ Expected<PreparedDispatch>
 PreparedDispatch::createChecked(const ResourceInfo &Info,
                                 const DispatchResources &Resources,
                                 std::array<uint32_t, 3> GroupCount) {
-  if (Error E = validateBoundResourceBindings(Info, Resources.BoundResources))
-    return E;
-  if (Error E = validateBoundImageBindings(Info, Resources.BoundImages))
-    return E;
-  if (Resources.RootConstants.size() > UINT32_MAX)
-    return createStringError(inconvertibleErrorCode(),
-                             "root constant block exceeds uint32 extent");
-  if (Info.BoundRanges.size() > UINT32_MAX)
-    return createStringError(inconvertibleErrorCode(),
-                             "bound range table exceeds uint32 extent");
-  auto BufferSize =
-      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Buffer,
-                  Info.ReservedResourceHeapSize, Resources.BoundResources,
-                  Resources.ResourceHeap.size());
-  if (!BufferSize)
-    return BufferSize.takeError();
-  auto ImageSize =
-      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Image,
-                  Info.ReservedImageHeapSize, Resources.BoundImages,
-                  Resources.ImageHeap.size());
-  if (!ImageSize)
-    return ImageSize.takeError();
-  auto SamplerSize =
-      getHeapSize(ArrayRef(Info.BoundRanges), BoundResourceClass::Sampler,
-                  Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
-                  Resources.SamplerHeap.size());
-  if (!SamplerSize)
-    return SamplerSize.takeError();
-
-  bool HasUnbounded = llvm::any_of(Info.BoundRanges, [](const auto &Range) {
-    return Range.RangeSize == UINT32_MAX;
-  });
-  std::vector<PreparedBoundResourceRange> BoundRanges(
-      HasUnbounded ? Info.BoundRanges.size() : 0);
+  auto Sizes = getDispatchHeapSizes(Info, Resources);
+  if (!Sizes)
+    return Sizes.takeError();
+  std::vector<PreparedBoundResourceRange> BoundRanges(Sizes->Ranges);
   auto Buffers = materializeHeap<FemeDescriptor>(
       Info.BoundRanges, BoundResourceClass::Buffer,
       Info.ReservedResourceHeapSize, Resources.BoundResources,
-      Resources.ResourceHeap, *BufferSize, BoundRanges);
+      Resources.ResourceHeap, Sizes->Buffers, BoundRanges);
   auto Images = materializeHeap<FemeImageDescriptor>(
       Info.BoundRanges, BoundResourceClass::Image, Info.ReservedImageHeapSize,
-      Resources.BoundImages, Resources.ImageHeap, *ImageSize, BoundRanges);
+      Resources.BoundImages, Resources.ImageHeap, Sizes->Images, BoundRanges);
   auto Samplers = materializeHeap<FemeSamplerDescriptor>(
       Info.BoundRanges, BoundResourceClass::Sampler,
       Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
-      Resources.SamplerHeap, *SamplerSize, BoundRanges);
+      Resources.SamplerHeap, Sizes->Samplers, BoundRanges);
   return PreparedDispatch(std::move(Buffers), std::move(Images),
                           std::move(Samplers), std::move(BoundRanges),
                           Resources.RootConstants, GroupCount,
+                          Resources.ExecutionGuard);
+}
+
+Expected<PreparedDispatch> PreparedDispatch::createBorrowedChecked(
+    const ResourceInfo &Info, const DispatchResources &Resources,
+    std::array<uint32_t, 3> GroupCount, DispatchStorage Storage) {
+  auto Sizes = getDispatchHeapSizes(Info, Resources);
+  if (!Sizes)
+    return Sizes.takeError();
+  if (Storage.ResourceHeap.size() < Sizes->Buffers ||
+      Storage.ImageHeap.size() < Sizes->Images ||
+      Storage.SamplerHeap.size() < Sizes->Samplers ||
+      Storage.BoundRanges.size() < Sizes->Ranges)
+    return createStringError(inconvertibleErrorCode(),
+                             "borrowed dispatch storage too small");
+  Storage.ResourceHeap = Storage.ResourceHeap.take_front(Sizes->Buffers);
+  Storage.ImageHeap = Storage.ImageHeap.take_front(Sizes->Images);
+  Storage.SamplerHeap = Storage.SamplerHeap.take_front(Sizes->Samplers);
+  Storage.BoundRanges = Storage.BoundRanges.take_front(Sizes->Ranges);
+  std::fill(Storage.ResourceHeap.begin(), Storage.ResourceHeap.end(),
+            FemeDescriptor{});
+  std::fill(Storage.ImageHeap.begin(), Storage.ImageHeap.end(),
+            FemeImageDescriptor{});
+  std::fill(Storage.SamplerHeap.begin(), Storage.SamplerHeap.end(),
+            FemeSamplerDescriptor{});
+  std::fill(Storage.BoundRanges.begin(), Storage.BoundRanges.end(),
+            PreparedBoundResourceRange{});
+  materializeHeapInto<FemeDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Buffer,
+      Info.ReservedResourceHeapSize, Resources.BoundResources,
+      Resources.ResourceHeap, Storage.ResourceHeap, Storage.BoundRanges);
+  materializeHeapInto<FemeImageDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Image, Info.ReservedImageHeapSize,
+      Resources.BoundImages, Resources.ImageHeap, Storage.ImageHeap,
+      Storage.BoundRanges);
+  materializeHeapInto<FemeSamplerDescriptor>(
+      Info.BoundRanges, BoundResourceClass::Sampler,
+      Info.ReservedSamplerHeapSize, Resources.BoundSamplers,
+      Resources.SamplerHeap, Storage.SamplerHeap, Storage.BoundRanges);
+  return PreparedDispatch(Storage, Resources.RootConstants, GroupCount,
                           Resources.ExecutionGuard);
 }
 
@@ -300,12 +374,20 @@ FemeDispatchArgs
 PreparedDispatch::argsFor(std::array<uint32_t, 3> GroupID,
                           MutableArrayRef<uint8_t> GroupShared) const {
   FemeDispatchArgs Args{};
-  Args.Resources.ResourceHeap = ResourceHeap.data();
-  Args.Resources.ResourceHeapCount = static_cast<uint32_t>(ResourceHeap.size());
-  Args.Resources.ImageHeap = ImageHeap.data();
-  Args.Resources.ImageHeapCount = static_cast<uint32_t>(ImageHeap.size());
-  Args.Resources.SamplerHeap = SamplerHeap.data();
-  Args.Resources.SamplerHeapCount = static_cast<uint32_t>(SamplerHeap.size());
+  ArrayRef<FemeDescriptor> Buffers = ResourceHeap;
+  ArrayRef<FemeImageDescriptor> Images = ImageHeap;
+  ArrayRef<FemeSamplerDescriptor> Samplers = SamplerHeap;
+  if (BorrowedStorage) {
+    Buffers = BorrowedStorage->ResourceHeap;
+    Images = BorrowedStorage->ImageHeap;
+    Samplers = BorrowedStorage->SamplerHeap;
+  }
+  Args.Resources.ResourceHeap = Buffers.data();
+  Args.Resources.ResourceHeapCount = static_cast<uint32_t>(Buffers.size());
+  Args.Resources.ImageHeap = Images.data();
+  Args.Resources.ImageHeapCount = static_cast<uint32_t>(Images.size());
+  Args.Resources.SamplerHeap = Samplers.data();
+  Args.Resources.SamplerHeapCount = static_cast<uint32_t>(Samplers.size());
   Args.Resources.RootConstants = RootConstants.data();
   Args.Resources.RootConstantSize = static_cast<uint32_t>(RootConstants.size());
   Args.GroupCount[0] = GroupCount[0];
@@ -316,8 +398,9 @@ PreparedDispatch::argsFor(std::array<uint32_t, 3> GroupID,
   Args.GroupID[2] = GroupID[2];
   Args.GroupShared = GroupShared.data();
   Args.ExecutionGuard = ExecutionGuard;
-  Args.BoundRanges = BoundRanges.data();
-  Args.BoundRangeCount = static_cast<uint32_t>(BoundRanges.size());
+  auto Ranges = getBoundResourceRanges();
+  Args.BoundRanges = Ranges.data();
+  Args.BoundRangeCount = static_cast<uint32_t>(Ranges.size());
   return Args;
 }
 

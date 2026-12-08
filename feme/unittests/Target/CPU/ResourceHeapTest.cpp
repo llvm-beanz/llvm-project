@@ -149,6 +149,46 @@ TEST(ResourceHeapTest, UnboundedExtentsAreOwnedAndKeepDynamicIndicesStable) {
     EXPECT_EQ(Ranges[I].DescriptorCount, Counts[I]);
   }
 
+  auto OwnedCopy = *Prepared;
+  auto CopyArgs = OwnedCopy.argsFor({0, 0, 0}, {});
+  EXPECT_NE(CopyArgs.Resources.ResourceHeap, Args.Resources.ResourceHeap);
+  EXPECT_NE(CopyArgs.Resources.ImageHeap, Args.Resources.ImageHeap);
+  EXPECT_NE(CopyArgs.Resources.SamplerHeap, Args.Resources.SamplerHeap);
+  EXPECT_NE(CopyArgs.BoundRanges, Args.BoundRanges);
+  std::array<FemeDescriptor, 7> BorrowedBuffers{};
+  std::array<FemeImageDescriptor, 6> BorrowedImages{};
+  std::array<FemeSamplerDescriptor, 6> BorrowedSamplers{};
+  std::array<PreparedBoundResourceRange, 9> BorrowedRanges{};
+  BorrowedBuffers.back().Data = &A;
+  BorrowedImages.back().Data = &B;
+  BorrowedSamplers.back().MaxLod = 777;
+  BorrowedRanges.back() = {777, 888};
+  DispatchStorage Storage{BorrowedBuffers, BorrowedImages, BorrowedSamplers,
+                          BorrowedRanges};
+  auto Borrowed = PreparedDispatch::createBorrowedChecked(Info, Resources,
+                                                          {1, 1, 1}, Storage);
+  ASSERT_THAT_EXPECTED(Borrowed, Succeeded());
+  auto BorrowedCopy = *Borrowed;
+  auto BorrowedArgs = Borrowed->argsFor({0, 0, 0}, {});
+  EXPECT_EQ(BorrowedArgs.Resources.ResourceHeap, BorrowedBuffers.data());
+  EXPECT_EQ(BorrowedArgs.Resources.ImageHeap, BorrowedImages.data());
+  EXPECT_EQ(BorrowedArgs.Resources.SamplerHeap, BorrowedSamplers.data());
+  EXPECT_EQ(BorrowedArgs.BoundRanges, BorrowedRanges.data());
+  ASSERT_EQ(BorrowedArgs.Resources.ResourceHeapCount, 6u);
+  ASSERT_EQ(BorrowedArgs.Resources.ImageHeapCount, 5u);
+  ASSERT_EQ(BorrowedArgs.Resources.SamplerHeapCount, 5u);
+  ASSERT_EQ(BorrowedArgs.BoundRangeCount, 8u);
+  for (size_t I = 0; I != 6; ++I)
+    EXPECT_EQ(BorrowedBuffers[I].Data, Args.Resources.ResourceHeap[I].Data);
+  for (size_t I = 0; I != 5; ++I) {
+    EXPECT_EQ(BorrowedImages[I].Data, Args.Resources.ImageHeap[I].Data);
+    EXPECT_EQ(BorrowedSamplers[I].MaxLod, Args.Resources.SamplerHeap[I].MaxLod);
+  }
+  for (size_t I = 0; I != Ranges.size(); ++I) {
+    EXPECT_EQ(BorrowedRanges[I].HeapBase, Bases[I]);
+    EXPECT_EQ(BorrowedRanges[I].DescriptorCount, Counts[I]);
+  }
+
   Read[0].Data = &H;
   Buffers[2].Descriptors = ArrayRef(Read).take_front(1);
   Buffers[0].Descriptors = Read;
@@ -165,6 +205,83 @@ TEST(ResourceHeapTest, UnboundedExtentsAreOwnedAndKeepDynamicIndicesStable) {
   EXPECT_EQ(
       materializeSamplerHeap(Info, SamplerBindings, DynamicSamplers).size(),
       5u);
+  auto Refreshed = PreparedDispatch::createBorrowedChecked(Info, Resources,
+                                                           {1, 1, 1}, Storage);
+  ASSERT_THAT_EXPECTED(Refreshed, Succeeded());
+  EXPECT_EQ(BorrowedCopy.getBoundResourceRanges()[3].HeapBase, 4u);
+  EXPECT_EQ(BorrowedBuffers[3].Data, &H);
+  EXPECT_EQ(CopyArgs.Resources.ResourceHeap[3].Data, &A);
+  EXPECT_EQ(OwnedCopy.getBoundResourceRanges()[3].HeapBase, 5u);
+  Resources.BoundResources = {};
+  Resources.BoundImages = {};
+  Resources.BoundSamplers = {};
+  auto Cleared = PreparedDispatch::createBorrowedChecked(Info, Resources,
+                                                         {2, 1, 1}, Storage);
+  ASSERT_THAT_EXPECTED(Cleared, Succeeded());
+  auto ClearedArgs = Cleared->argsFor({1, 0, 0}, {});
+  EXPECT_EQ(ClearedArgs.Resources.ResourceHeapCount, 3u);
+  EXPECT_EQ(ClearedArgs.Resources.ImageHeapCount, 3u);
+  EXPECT_EQ(ClearedArgs.Resources.SamplerHeapCount, 3u);
+  EXPECT_EQ(ClearedArgs.GroupID[0], 1u);
+  EXPECT_EQ(ClearedArgs.GroupCount[0], 2u);
+  EXPECT_EQ(BorrowedBuffers[0].Data, nullptr);
+  EXPECT_EQ(BorrowedImages[0].Data, nullptr);
+  EXPECT_EQ(BorrowedSamplers[0].MaxLod, 0);
+  EXPECT_EQ(BorrowedBuffers[2].Data, &E);
+  EXPECT_EQ(BorrowedImages[2].Data, &E);
+  EXPECT_EQ(BorrowedSamplers[2].MaxLod, 55);
+  EXPECT_EQ(BorrowedRanges[0].DescriptorCount, 0u);
+  EXPECT_EQ(BorrowedBuffers.back().Data, &A);
+  EXPECT_EQ(BorrowedImages.back().Data, &B);
+  EXPECT_EQ(BorrowedSamplers.back().MaxLod, 777);
+  EXPECT_EQ(BorrowedRanges.back().HeapBase, 777u);
+  EXPECT_EQ(BorrowedRanges.back().DescriptorCount, 888u);
+}
+
+TEST(ResourceHeapTest, BorrowedPreparationRejectsShortStorageBeforeWrites) {
+  ResourceInfo Info;
+  Info.ReservedResourceHeapSize = Info.ReservedImageHeapSize =
+      Info.ReservedSamplerHeapSize = 1;
+  Info.BoundRanges = {{0, 0, UINT32_MAX, 0, BoundResourceClass::Buffer,
+                       BoundResourceNamespace::SRV}};
+  int Value = 0;
+  auto Descriptor = makeDescriptor(&Value);
+  BoundResourceBinding Binding{0, 0, ArrayRef(&Descriptor, 1),
+                               BoundResourceNamespace::SRV};
+  DispatchResources Resources;
+  Resources.BoundResources = ArrayRef(&Binding, 1);
+  FemeDescriptor Buffers[] = {Descriptor, Descriptor};
+  FemeImageDescriptor Images[] = {makeImageDescriptor(&Value)};
+  FemeSamplerDescriptor Samplers[] = {makeSamplerDescriptor()};
+  PreparedBoundResourceRange Ranges[] = {{777, 888}};
+  DispatchStorage Storage{Buffers, Images, Samplers, Ranges};
+  for (unsigned I = 0; I != 4; ++I) {
+    auto Short = Storage;
+    switch (I) {
+    case 0:
+      Short.ResourceHeap = Short.ResourceHeap.take_front(1);
+      break;
+    case 1:
+      Short.ImageHeap = {};
+      break;
+    case 2:
+      Short.SamplerHeap = {};
+      break;
+    case 3:
+      Short.BoundRanges = {};
+      break;
+    }
+    EXPECT_THAT_EXPECTED(
+        PreparedDispatch::createBorrowedChecked(Info, Resources, {1, 1, 1},
+                                                Short),
+        FailedWithMessage(testing::HasSubstr("borrowed dispatch storage")));
+    EXPECT_EQ(Buffers[0].Data, &Value);
+    EXPECT_EQ(Buffers[1].Data, &Value);
+    EXPECT_EQ(Images[0].Data, &Value);
+    EXPECT_EQ(Samplers[0].MaxLod, 1000);
+    EXPECT_EQ(Ranges[0].HeapBase, 777u);
+    EXPECT_EQ(Ranges[0].DescriptorCount, 888u);
+  }
 }
 
 TEST(ResourceHeapTest, CheckedPreparationRejectsOverflowBeforeReadingInputs) {

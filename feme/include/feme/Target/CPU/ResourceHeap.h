@@ -27,6 +27,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace feme::cpu {
@@ -117,6 +118,15 @@ struct DispatchResources {
   const FemeExecutionGuard *ExecutionGuard = nullptr;
 };
 
+/// Caller-owned physical heaps and optional runtime range table. Storage must
+/// not overlap inputs or other output arrays and must outlive prepared views.
+struct DispatchStorage {
+  llvm::MutableArrayRef<FemeDescriptor> ResourceHeap;
+  llvm::MutableArrayRef<FemeImageDescriptor> ImageHeap;
+  llvm::MutableArrayRef<FemeSamplerDescriptor> SamplerHeap;
+  llvm::MutableArrayRef<PreparedBoundResourceRange> BoundRanges;
+};
+
 using EntryPointFn = void (*)(const FemeDispatchArgs *);
 using VertexEntryPointFn = void (*)(const FemeVertexArgs *);
 using FragmentEntryPointFn = void (*)(const FemeFragmentArgs *);
@@ -136,6 +146,14 @@ public:
   createChecked(const ResourceInfo &Info, const DispatchResources &Resources,
                 std::array<uint32_t, 3> GroupCount);
 
+  /// Validates bindings, extents and every output capacity before writing.
+  /// Only required prefixes are written and borrowed; preparing again
+  /// invalidates earlier views. Copies alias the same borrowed storage.
+  /// Successful preparation does not allocate.
+  static llvm::Expected<PreparedDispatch> createBorrowedChecked(
+      const ResourceInfo &Info, const DispatchResources &Resources,
+      std::array<uint32_t, 3> GroupCount, DispatchStorage Storage);
+
   /// Low-level counterpart: invalid inputs are contract errors.
   static PreparedDispatch create(const ResourceInfo &Info,
                                  const DispatchResources &Resources,
@@ -147,10 +165,17 @@ public:
   /// Empty for finite-only dispatches; otherwise includes every reflected
   /// range.
   llvm::ArrayRef<PreparedBoundResourceRange> getBoundResourceRanges() const {
+    if (BorrowedStorage)
+      return BorrowedStorage->BoundRanges;
     return BoundRanges;
   }
 
 private:
+  PreparedDispatch(DispatchStorage Storage,
+                   llvm::ArrayRef<uint8_t> RootConstants,
+                   std::array<uint32_t, 3> GroupCount,
+                   const FemeExecutionGuard *ExecutionGuard);
+
   PreparedDispatch(std::vector<FemeDescriptor> ResourceHeap,
                    std::vector<FemeImageDescriptor> ImageHeap,
                    std::vector<FemeSamplerDescriptor> SamplerHeap,
@@ -163,6 +188,7 @@ private:
   std::vector<FemeImageDescriptor> ImageHeap;
   std::vector<FemeSamplerDescriptor> SamplerHeap;
   std::vector<PreparedBoundResourceRange> BoundRanges;
+  std::optional<DispatchStorage> BorrowedStorage;
   llvm::ArrayRef<uint8_t> RootConstants;
   std::array<uint32_t, 3> GroupCount;
   const FemeExecutionGuard *ExecutionGuard;
