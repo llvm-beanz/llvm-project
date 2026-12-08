@@ -2316,6 +2316,28 @@ struct DispatchBindings {
       std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>>
       ImageLayouts;
 
+  void reset() {
+    std::array<UINT, 3> Groups{Dispatch.GroupCount[0], Dispatch.GroupCount[1],
+                               Dispatch.GroupCount[2]};
+    Dispatch = {};
+    std::copy(Groups.begin(), Groups.end(), Dispatch.GroupCount);
+    auto Clear = [](auto &Storage) {
+      for (std::size_t I = 0; I < Storage.size(); ++I)
+        Storage[I] = {};
+    };
+    Clear(Buffers);
+    Clear(Images);
+    Clear(ImageResources);
+    Clear(Samplers);
+    Clear(BufferAccess);
+    Clear(ImageLayouts);
+    for (auto &Errors : DescriptorErrors)
+      Clear(Errors);
+    RootConstants = {};
+    Access = nullptr;
+    Owner = nullptr;
+  }
+
   static std::int32_t validateExecutionState(void *Context) {
     auto &Prepared = *static_cast<DispatchBindings *>(Context);
     return Prepared.Owner ? Prepared.Owner->QueueRemovalResult.load()
@@ -2391,6 +2413,39 @@ struct DispatchBindings {
         Prepared.Images[Index].Namespace == 2
             ? D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS
             : D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  }
+};
+
+struct DispatchWorkspace {
+  feme::probe::WarpMemoryReservation Charge{};
+  std::atomic<UINT> References{1};
+  SRWLOCK Lock = SRWLOCK_INIT;
+  DispatchBindings Prepared;
+  FeMeWarpBindingStorage<DescriptorSlot *> Slots;
+};
+
+void releaseDispatchWorkspace(DispatchWorkspace *Workspace) {
+  if (!Workspace || --Workspace->References)
+    return;
+  feme::probe::WarpMemoryReservation Charge;
+  Charge.swap(Workspace->Charge);
+  delete Workspace;
+}
+
+class DispatchWorkspaceAccess {
+  DispatchWorkspace *Workspace;
+
+public:
+  explicit DispatchWorkspaceAccess(DispatchWorkspace *Storage)
+      : Workspace(Storage) {
+    if (Workspace)
+      AcquireSRWLockExclusive(&Workspace->Lock);
+  }
+  DispatchWorkspaceAccess(const DispatchWorkspaceAccess &) = delete;
+  DispatchWorkspaceAccess &operator=(const DispatchWorkspaceAccess &) = delete;
+  ~DispatchWorkspaceAccess() {
+    if (Workspace)
+      ReleaseSRWLockExclusive(&Workspace->Lock);
   }
 };
 
@@ -2523,17 +2578,88 @@ struct RecordedCommand : RecordedCommandData {
   feme::probe::WarpMemoryReservation Charge{};
   feme::probe::WarpMemoryReservation BindingsCharge{}, ExtentsCharge{},
       SamplersCharge{};
+  DispatchWorkspace *Workspace = nullptr;
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
   std::unique_ptr<UAVClear> Clear;
 
   ~RecordedCommand() {
+    releaseDispatchWorkspace(Workspace);
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
     releaseQueryData(Queries);
   }
 };
+
+HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
+  if (!Command->BindingCount && !Command->StaticSamplerCount)
+    return S_OK;
+  std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
+  for (UINT I = 0; I < Command->BindingCount; ++I) {
+    const auto &Binding = Command->Bindings[I];
+    UINT Class = Binding.TableDescriptor ? Binding.Class : 0;
+    if (Class >= Counts.size())
+      return E_INVALIDARG;
+    ++Counts[Class];
+  }
+  for (UINT64 Count : Counts)
+    if (Count > std::numeric_limits<UINT>::max())
+      return E_INVALIDARG;
+  SIZE_T Bytes = sizeof(DispatchWorkspace);
+  auto Add = [&](UINT64 Count, SIZE_T ElementSize) {
+    if (Count > (std::numeric_limits<SIZE_T>::max() - Bytes) / ElementSize)
+      return false;
+    Bytes += static_cast<SIZE_T>(Count) * ElementSize;
+    return true;
+  };
+  if (!Add(Command->BindingCount, sizeof(DescriptorSlot *)) ||
+      !Add(Counts[0], sizeof(FeMeWarpBufferBinding)) ||
+      !Add(Counts[0], sizeof(BufferAccessSpan)) ||
+      !Add(Counts[1], sizeof(FeMeWarpImageBinding)) ||
+      !Add(Counts[1], sizeof(D3D12DDI_HRESOURCE)) ||
+      !Add(
+          Counts[1],
+          sizeof(
+              std::array<FeMeWarpImageMipLayout, FeMeWarpMaxImageMipLevels>)) ||
+      !Add(Counts[2], sizeof(FeMeWarpSamplerBinding)) ||
+      !Add(Counts[0], sizeof(HRESULT)) || !Add(Counts[1], sizeof(HRESULT)) ||
+      !Add(Counts[2], sizeof(HRESULT))) {
+    std::fprintf(stderr, "FeMe WARP dispatch workspace extent overflow\n");
+    return E_OUTOFMEMORY;
+  }
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(Bytes);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP dispatch workspace admission failed\n");
+    return Result;
+  }
+  std::unique_ptr<DispatchWorkspace, decltype(&releaseDispatchWorkspace)>
+      Pending(new (std::nothrow) DispatchWorkspace, releaseDispatchWorkspace);
+  if (!Pending) {
+    std::fprintf(stderr,
+                 "FeMe WARP dispatch workspace owner allocation failed\n");
+    return E_OUTOFMEMORY;
+  }
+  Pending->Charge.swap(Charge);
+  auto &Prepared = Pending->Prepared;
+  if (!Pending->Slots.allocate(Command->BindingCount) ||
+      !Prepared.Buffers.allocate(Counts[0]) ||
+      !Prepared.BufferAccess.allocate(Counts[0]) ||
+      !Prepared.Images.allocate(Counts[1]) ||
+      !Prepared.ImageResources.allocate(Counts[1]) ||
+      !Prepared.ImageLayouts.allocate(Counts[1]) ||
+      !Prepared.Samplers.allocate(Counts[2]) ||
+      !Prepared.DescriptorErrors[0].allocate(Counts[0]) ||
+      !Prepared.DescriptorErrors[1].allocate(Counts[1]) ||
+      !Prepared.DescriptorErrors[2].allocate(Counts[2])) {
+    std::fprintf(stderr,
+                 "FeMe WARP dispatch workspace array allocation failed\n");
+    return E_OUTOFMEMORY;
+  }
+  Command->Workspace = Pending.release();
+  return S_OK;
+}
 
 HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command,
                                 UINT64 ExtraBytes = 0) {
@@ -3738,7 +3864,7 @@ HRESULT prepareDispatch(CommandList *State,
                                       }) -
                           First);
   }
-  return S_OK;
+  return allocateDispatchWorkspace(Command.get());
 }
 
 void APIENTRY dispatch(D3D12DDI_HCOMMANDLIST List, UINT X, UINT Y, UINT Z) {
@@ -3990,6 +4116,9 @@ HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
   Copy->Queries = Command->Queries;
   if (Copy->Queries)
     ++Copy->Queries->References;
+  Copy->Workspace = Command->Workspace;
+  if (Copy->Workspace)
+    ++Copy->Workspace->References;
   appendCommand(Prepared.First, Prepared.Last, Owned.release());
   if (Command->Pipeline)
     return FeMeWarpRetainComputePipeline(Command->Pipeline, &Copy->Pipeline);
@@ -4770,14 +4899,16 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
                                 DispatchBindings &Prepared,
                                 const char *Arguments) {
   DescriptorAccess Descriptors;
-  FeMeWarpBindingStorage<DescriptorSlot *> Slots;
-  if (!Slots.allocate(Command->BindingCount))
-    return E_OUTOFMEMORY;
+  Prepared.reset();
+  auto *Slots = Command->Workspace ? &Command->Workspace->Slots : nullptr;
+  if ((Slots ? Slots->size() : 0) != Command->BindingCount)
+    return E_INVALIDARG;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
   bool ValidateDescriptors = false;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
-    auto *&Slot = Slots[J];
+    auto *&Slot = (*Slots)[J];
+    Slot = nullptr;
     if (Binding.TableDescriptor) {
       ValidateDescriptors = true;
       auto *Heap =
@@ -4800,16 +4931,16 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   for (auto Count : Counts)
     if (Count > std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
-  if (!Prepared.Buffers.allocate(Counts[0]) ||
-      !Prepared.BufferAccess.allocate(Counts[0]) ||
-      !Prepared.Images.allocate(Counts[1]) ||
-      !Prepared.ImageResources.allocate(Counts[1]) ||
-      !Prepared.ImageLayouts.allocate(Counts[1]) ||
-      !Prepared.Samplers.allocate(Counts[2]))
-    return E_OUTOFMEMORY;
+  if (Prepared.Buffers.size() != Counts[0] ||
+      Prepared.BufferAccess.size() != Counts[0] ||
+      Prepared.Images.size() != Counts[1] ||
+      Prepared.ImageResources.size() != Counts[1] ||
+      Prepared.ImageLayouts.size() != Counts[1] ||
+      Prepared.Samplers.size() != Counts[2])
+    return E_INVALIDARG;
   for (UINT Class = 0; Class != 3; ++Class)
-    if (!Prepared.DescriptorErrors[Class].allocate(Counts[Class]))
-      return E_OUTOFMEMORY;
+    if (Prepared.DescriptorErrors[Class].size() != Counts[Class])
+      return E_INVALIDARG;
   Prepared.Dispatch.Buffers = Prepared.Buffers.data();
   Prepared.Dispatch.Images = Prepared.Images.data();
   Prepared.Dispatch.Samplers = Prepared.Samplers.data();
@@ -4836,7 +4967,7 @@ HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
   Prepared.RootConstants = Command->RootConstants;
   for (UINT J = 0; J < Command->BindingCount; ++J) {
     const auto &Binding = Command->Bindings[J];
-    auto *Slot = Slots[J];
+    auto *Slot = (*Slots)[J];
     UINT Class = Binding.TableDescriptor        ? Binding.Class
                  : Slot && Slot->Namespace == 4 ? 2
                  : Slot && Slot->Image          ? 1
@@ -5208,7 +5339,10 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
     }
     if (Command->Type == RecordedCommand::Kind::Dispatch ||
         Command->Type == RecordedCommand::Kind::IndirectDispatch) {
-      DispatchBindings Prepared;
+      DispatchWorkspaceAccess WorkspaceAccess(Command->Workspace);
+      DispatchBindings Local;
+      auto &Prepared =
+          Command->Workspace ? Command->Workspace->Prepared : Local;
       std::memcpy(Prepared.Dispatch.GroupCount, Command->Dispatch.GroupCount,
                   sizeof(Prepared.Dispatch.GroupCount));
       UINT Count = 1;

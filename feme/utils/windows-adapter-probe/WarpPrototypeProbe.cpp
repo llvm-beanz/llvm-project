@@ -11560,6 +11560,247 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 }
 } // namespace
 
+HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
+                                           ID3D12RootSignature *Root) {
+  constexpr char Shader[] = R"(
+ByteAddressBuffer input : register(t0);
+RWByteAddressBuffer output : register(u0);
+[numthreads(1,1,1)] void main() { output.Store(0, input.Load(0)); }
+)";
+  ComPtr<ID3DBlob> Bytecode, Errors;
+  HRESULT Result = report(
+      "Compile dispatch workspace shader",
+      D3DCompile(Shader, sizeof(Shader) - 1, "dispatch-workspace", nullptr,
+                 nullptr, "main", "cs_5_1", 0, 0, &Bytecode, &Errors));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC PipelineDesc{};
+  PipelineDesc.pRootSignature = Root;
+  PipelineDesc.CS = {Bytecode->GetBufferPointer(), Bytecode->GetBufferSize()};
+  ComPtr<ID3D12PipelineState> Pipeline;
+  Result = report("Create dispatch workspace pipeline",
+                  Device->CreateComputePipelineState(&PipelineDesc,
+                                                     IID_PPV_ARGS(&Pipeline)));
+  if (FAILED(Result))
+    return Result;
+  auto CreateBuffer =
+      [&](D3D12_HEAP_TYPE Type, UINT64 Width, D3D12_RESOURCE_FLAGS Flags,
+          D3D12_RESOURCE_STATES State, ComPtr<ID3D12Resource> &Buffer) {
+        D3D12_HEAP_PROPERTIES Heap{};
+        Heap.Type = Type;
+        D3D12_RESOURCE_DESC Desc{};
+        Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        Desc.Width = Width;
+        Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
+        Desc.SampleDesc.Count = 1;
+        Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        Desc.Flags = Flags;
+        return Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE,
+                                               &Desc, State, nullptr,
+                                               IID_PPV_ARGS(&Buffer));
+      };
+  ComPtr<ID3D12Resource> Input, Output, Readback, Holder;
+  Result = report("Create workspace input",
+                  CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, 65536,
+                               D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_GENERIC_READ, Input));
+  if (FAILED(Result))
+    return Result;
+  Result = report("Create workspace output",
+                  CreateBuffer(D3D12_HEAP_TYPE_DEFAULT, 65536,
+                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Output));
+  if (FAILED(Result))
+    return Result;
+  Result = report("Create workspace readback",
+                  CreateBuffer(D3D12_HEAP_TYPE_READBACK, 65536,
+                               D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_COPY_DEST, Readback));
+  if (FAILED(Result))
+    return Result;
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.NumDescriptors = 133;
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  ComPtr<ID3D12DescriptorHeap> Heap;
+  Result = report("Create workspace descriptor table",
+                  Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Heap)));
+  if (FAILED(Result))
+    return Result;
+  auto Handle = Heap->GetCPUDescriptorHandleForHeapStart();
+  UINT Step = Device->GetDescriptorHandleIncrementSize(HeapDesc.Type);
+  D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+  SRV.Format = DXGI_FORMAT_R32_TYPELESS;
+  SRV.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+  SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  SRV.Buffer.NumElements = 1;
+  SRV.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+  D3D12_UNORDERED_ACCESS_VIEW_DESC UAV{};
+  UAV.Format = DXGI_FORMAT_R32_TYPELESS;
+  UAV.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+  UAV.Buffer.NumElements = 1;
+  UAV.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+  for (UINT I = 0; I < HeapDesc.NumDescriptors; ++I, Handle.ptr += Step)
+    if (I == 128)
+      Device->CreateUnorderedAccessView(Output.Get(), nullptr, &UAV, Handle);
+    else
+      Device->CreateShaderResourceView(I == 0 ? Input.Get() : nullptr, &SRV,
+                                       Handle);
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  ComPtr<ID3D12CommandQueue> Queue;
+  Result = report("Create workspace queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion, Gate;
+  for (auto **Fence : {Completion.GetAddressOf(), Gate.GetAddressOf()}) {
+    Result = report(
+        "Create workspace completion fence",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(Fence)));
+    if (FAILED(Result))
+      return Result;
+  }
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  Result = report("Create workspace allocator",
+                  Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                 IID_PPV_ARGS(&Allocator)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  auto CreateList = [&] {
+    HRESULT Created = Device->CreateCommandList(
+        0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator.Get(), Pipeline.Get(),
+        IID_PPV_ARGS(&List));
+    if (SUCCEEDED(Created)) {
+      List->SetComputeRootSignature(PipelineDesc.pRootSignature);
+      ID3D12DescriptorHeap *Heaps[] = {Heap.Get()};
+      List->SetDescriptorHeaps(1, Heaps);
+      List->SetComputeRootDescriptorTable(
+          0, Heap->GetGPUDescriptorHandleForHeapStart());
+    }
+    return Created;
+  };
+  Result = report("Create workspace denial list", CreateList());
+  if (FAILED(Result))
+    return Result;
+  UINT64 Low = 0, High = 4 * 1024 * 1024;
+  for (UINT I = 0; I < 23 && Low < High; ++I) {
+    UINT64 Width = Low + (High - Low + 1) / 2;
+    ComPtr<ID3D12Resource> Candidate;
+    HRESULT Created =
+        CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Width, D3D12_RESOURCE_FLAG_NONE,
+                     D3D12_RESOURCE_STATE_GENERIC_READ, Candidate);
+    if (Device->GetDeviceRemovedReason() != S_OK)
+      return report("Workspace holder calibration removed device", E_FAIL);
+    if (Created == S_OK && Candidate)
+      Low = Width;
+    else if (Created == E_OUTOFMEMORY && !Candidate)
+      High = Width - 1;
+    else
+      return report("Unexpected workspace holder result", E_UNEXPECTED);
+  }
+  if (Low != High || Low <= 65536)
+    return report("Workspace holder calibration did not converge", E_FAIL);
+  Result = report("Admit dispatch workspace holder",
+                  CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Low - 65536,
+                               D3D12_RESOURCE_FLAG_NONE,
+                               D3D12_RESOURCE_STATE_GENERIC_READ, Holder));
+  if (FAILED(Result))
+    return Result;
+  D3D12_QUERY_HEAP_DESC QueryDesc{};
+  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  UINT QueryLow = 0, QueryHigh = 262144;
+  for (UINT I = 0; I < 19 && QueryLow < QueryHigh; ++I) {
+    QueryDesc.Count = QueryLow + (QueryHigh - QueryLow + 1) / 2;
+    ComPtr<ID3D12QueryHeap> Candidate;
+    HRESULT Created =
+        Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Candidate));
+    if (Device->GetDeviceRemovedReason() != S_OK)
+      return report("Workspace query calibration removed device", E_FAIL);
+    if (Created == S_OK && Candidate)
+      QueryLow = QueryDesc.Count;
+    else if (Created == E_OUTOFMEMORY && !Candidate)
+      QueryHigh = QueryDesc.Count - 1;
+    else
+      return report("Unexpected workspace query result", E_UNEXPECTED);
+  }
+  if (QueryLow != QueryHigh || QueryLow <= 256)
+    return report("Workspace query calibration did not converge", E_FAIL);
+  QueryDesc.Count = QueryLow - 256;
+  ComPtr<ID3D12QueryHeap> Window;
+  Result = report("Align dispatch workspace quota",
+                  Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
+  if (FAILED(Result))
+    return Result;
+  List->Dispatch(1, 1, 1);
+  Result = report("Over-cap dispatch workspace recording Close", List->Close());
+  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+    return report("Dispatch workspace denial was not clean out-of-memory",
+                  E_FAIL);
+  List.Reset();
+  Window.Reset();
+  Holder.Reset();
+  Result = report("Recover workspace allocator after failed list destruction",
+                  Allocator->Reset());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Recover workspace recording list", CreateList());
+  if (FAILED(Result))
+    return Result;
+  List->Dispatch(1, 1, 1);
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition.pResource = Output.Get();
+  Barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  Barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  List->ResourceBarrier(1, &Barrier);
+  List->CopyBufferRegion(Readback.Get(), 0, Output.Get(), 0, sizeof(UINT));
+  std::swap(Barrier.Transition.StateBefore, Barrier.Transition.StateAfter);
+  List->ResourceBarrier(1, &Barrier);
+  Result = report("Recover dispatch workspace recording Close", List->Close());
+  if (FAILED(Result))
+    return Result;
+  for (UINT Replay = 1; Replay <= 4; ++Replay) {
+    void *Data = nullptr;
+    D3D12_RANGE NoRead{0, 0};
+    Result = Input->Map(0, &NoRead, &Data);
+    if (FAILED(Result))
+      return report("Map workspace replay input", Result);
+    UINT Expected = 0x1a2b3c00 + Replay;
+    std::memcpy(Data, &Expected, sizeof(Expected));
+    Input->Unmap(0, nullptr);
+    if (Replay == 4) {
+      Result =
+          report("Hold final workspace replay", Queue->Wait(Gate.Get(), 1));
+      if (FAILED(Result))
+        return Result;
+    }
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Queue->ExecuteCommandLists(1, Lists);
+    if (Replay == 4) {
+      List.Reset();
+      Allocator.Reset();
+      Pipeline.Reset();
+      Result = report("Release held workspace replay", Gate->Signal(1));
+      if (FAILED(Result))
+        return Result;
+    }
+    Result = waitQueue(Queue.Get(), Completion.Get(), Replay);
+    if (FAILED(Result))
+      return Result;
+    D3D12_RANGE ReadRange{0, sizeof(UINT)};
+    Result = Readback->Map(0, &ReadRange, &Data);
+    if (FAILED(Result))
+      return report("Map workspace replay readback", Result);
+    UINT Actual = 0;
+    std::memcpy(&Actual, Data, sizeof(Actual));
+    Readback->Unmap(0, &NoRead);
+    if (Actual != Expected)
+      return report("Workspace replay scalar mismatch", E_FAIL);
+  }
+  return report("Dispatch workspace recovery and held replay",
+                Device->GetDeviceRemovedReason());
+}
+
 HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", L"1"))
     return report("Change environment after budget initialization",
@@ -12084,7 +12325,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8402;
+  Queries.Count = 8401;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12233,6 +12474,9 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   First.Reset();
+  Result = exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get());
+  if (FAILED(Result))
+    return Result;
   Result = report("Admission recovery removal reason",
                   Other->GetDeviceRemovedReason());
   if (SUCCEEDED(Result))

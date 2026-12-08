@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile224 implements the configuration and
+under global memory pressure. Profile225 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1538,6 +1538,24 @@ under the memory-callback opt-in. Validation callbacks in that mode must not
 recursively dispatch the same pipeline. Default compiler clients preserve
 per-dispatch allocation and existing concurrency. No new late execution quota
 request or global worker-policy change is introduced.
+Native frontend dispatch workspaces are additionally admitted during recording,
+after binding identities are deduplicated. Checked extents cover the owner,
+descriptor-slot map, buffer bindings/access spans, image bindings/resources and
+fixed sixteen-mip layouts, samplers and per-class error arrays. Binding classes
+and static-sampler counts fix these capacities without freezing descriptors.
+Zero-binding commands need no workspace owner. Partial allocation failure rolls
+back before publication; final retirement keeps the lease through actual array
+and owner deallocation.
+Original commands, recording-domain bundle copies and submission-domain copies
+share the intrusive workspace. An exclusive per-workspace lock spans resolution
+and the complete direct/indirect loop. Every iteration resets all rows and
+refreshes live descriptor values/errors, resource state, root constants and
+indirect arguments, preserving volatile-descriptor semantics and replay.
+This intentionally serializes reuse of one recorded workspace, not distinct
+commands or global worker policy. Submission copies make no additional workspace
+allocation or quota request; their own nodes/payloads remain unaccounted.
+The compiler-side dispatch descriptor/context arrays and CPU prepared vectors
+remain separate gaps; frontend admission does not cover them.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1735,8 +1753,11 @@ does not coordinate them or guarantee a pressure-free shared host.
   profile222 adds the separate root/binding/extent/sampler and clear-payload
   charges above. Profile223 removes full decoded BC images and block caches
   from native guarded execution. Profile224 pre-admits per-pipeline groupshared
-  workspace under the opt-in contract above. Copied submission chains, dispatch
-  descriptor/context arrays, other execution/cache workspace, fence-private
+  workspace under the opt-in contract above. Profile225 admits shared native
+  frontend dispatch workspaces during recording, with a ninth independent
+  public quota phase and recovery/replay/held-lifetime checks. Copied submission
+  chains, compiler-side dispatch descriptor/context arrays and CPU prepared
+  vectors, other execution/cache workspace, fence-private
   metadata and other worker infrastructure remain
   outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence

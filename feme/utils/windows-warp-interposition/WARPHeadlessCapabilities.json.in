@@ -75,6 +75,16 @@
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
   "compiler_bridge_version": 23,
+  "recorded_dispatch_workspace_admission_scope": [
+    "profile225 reserves the complete native frontend dispatch workspace owner and exact binding-derived arrays before allocation during recoverable command recording",
+    "buffer, image and sampler counts derive from immutable recorded binding classes plus static samplers; zero-binding commands require no workspace owner",
+    "admitted arrays include descriptor-slot maps, buffer bindings and access spans, image bindings and resources, sixteen-mip layouts, samplers and per-class descriptor errors",
+    "partial allocation failure rolls back; the lease survives actual array and owner deallocation; existing command-node admission includes the added owning reference",
+    "recording-domain bundle copies and submission-domain copies retain the same intrusive workspace without allocating another workspace or making a late quota request",
+    "an exclusive per-workspace lock covers resolution and the complete direct or indirect dispatch loop; every iteration resets rows and refreshes volatile descriptors, errors, root constants and arguments",
+    "the bounded 4 MiB public fixture requires a workspace-specific recording denial, Close E_OUTOFMEMORY without removal, destruction and allocator/new-list recovery, four exact scalar replays and final held execution after source list, allocator and PSO release",
+    "compiler-side dispatch arrays and CPU prepared vectors, submission snapshots, construction scratch and bookkeeping, other workers and fence metadata remain outside this slice; W2 stays incomplete"
+  ],
   "pipeline_groupshared_admission_scope": [
     "profile224 memory-callback compute pipelines reserve complete workspace owner and alignment-slack allocation bytes before either allocation or pipeline publication",
     "checked immutable compiled groupshared size and alignment determine the workspace; zero-sized stages require no workspace owner",
