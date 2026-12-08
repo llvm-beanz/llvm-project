@@ -151655,3 +151655,142 @@ change, new acceptance exception, workflow, push or W2 completion claim.
 
 This append preserves the preceding 9724175 bytes, SHA256
 fa08ffcb7015e0a869a48eb4e39a87b9c2c47a6d3821fb8aca824e168d2963c3.
+
+# W2 profile223: fixed-scratch native BC execution
+
+## Objective and implementation
+
+The user explicitly renewed autonomous progress toward complete W2. Do not call
+task_complete at a checkpoint while implementation, validation or cleanup
+remains. W2 is still open; successful bounded slices do not waive independent
+foreign-layout, fence or operation-matrix gates.
+
+Success here means eliminating native full-image decoded BC storage/cache
+allocations without introducing late quota rejection, while preserving original
+source-block validation, format precision, mip/layer/cube behavior and default
+compiler clients. The validation loop is focused runtime/compiler controls,
+all required BC public probes plus adjacent regressions, committed full FeMe,
+native quota/provenance checks and final source/hash/history audit.
+
+Implementation1dd854444482 adds FemeImageReadAccessGuard: the ordinary
+three-field guard remains the first member, followed by a packed-texel read
+callback. An opt-in image flag selects this extension. Existing descriptor and
+ordinary-guard layouts do not change; clear-flag clients keep direct reads.
+All four float/integer2D/3D runtime fetch helpers validate after bounds/masks
+and before reading, then unpack/swizzle the returned packed texel normally.
+Read errors use the explicit frontend failure callback.
+
+Native guarded BC execution retains checked logical packed mip layouts in fixed
+context arrays. Each executed texel validates its original compressed block,
+decodes that block into128 bytes of local scratch and returns at most16 packed
+bytes through runtime scratch. Source layouts remain separate. Existing nearest
+BC3 alpha, fixed8 color interpolation, normalized16 BC4/BC5 and BC6/BC7 decoders,
+format defaults, border masks and swizzles remain. Codec implementations use
+fixed local/static data rather than per-block heap allocations.
+
+The native path no longer allocates DecodedBCImage texels/layout vectors,
+cache bitmaps or a cache mutex. Unguarded compiler clients retain eager decode.
+Repeated reads can decode a block again: this is an explicit bounded-storage
+tradeoff, not a performance improvement claim or worker-policy change.
+Dispatch descriptor/context arrays and other execution/worker storage remain
+outside this slice. No claim that complete execution accounting is finished.
+
+## Validation and provenance
+
+Two new runtime tests pass0.59s in build-rel\w2-v223-runtime-focused.log.
+They cover all four read helpers, opaque non-null data identities, guard/read
+ordering, inactive/OOB suppression, denied and failed reads, and clear-flag
+direct storage. Four existing compiler/probe fixtures pass6.68s in
+build-rel\w2-v223-focused.log, including existing guarded BC controls.
+
+All1508 selected public cases pass635.77s in
+build-rel\w2-v223-public-regression.log: every1350 required BC-named case,
+including1008 sampler cases across all14 formats, plus158 adjacent
+root/query/indirect/bundle/seam/residency/UAV-clear controls. These contain1504
+required gates and4 extra controls, not a complete public-probe sweep.
+
+This public run used the newly implemented compiler before its VCS relink,
+so its exported revision still reads911a050500a12c9a46bf6d604db1fa2856724ca8.
+Preserve that distinction rather than pretending it exported1dd854444482.
+Public binary hashes and provenance are recorded in
+build-rel\w2-v223-public-{compiler,shim}.sha256 and
+build-rel\w2-v223-public-native-provenance.log.
+Public compiler SHA256:
+6e11f61d2eafe9da66c3d59c855a193d0da83c5133c2b74d854ac49bfc1bb381.
+Public shim SHA256:
+906aad3f36ba2f8a06dcb7025976e06ce39e2d85e19ea42f8140d96954115bf1.
+Only documentation/metadata changed after the functional implementation build;
+committed native/full and final-head checks pin source independently.
+
+Actual full check-feme at clean1dd854444482 passes4577 expanded cases,
+1502 unique physical PASS records,15 skipped and10 unsupported in1058.80s.
+The two added runtime cases also increase the unit shard inventory by one.
+Evidence: build-rel\w2-v223-check-feme.log and
+build-rel\w2-v223-full-source.log, after same-shell FeMe Vulkan preflight with
+both absolute ICD overrides. This is shared-host regression evidence, not a
+controlled timing comparison with earlier profiles.
+
+Committed native provenance/commands report1dd854444482 and pass with3/3
+balanced shader/shared-pipeline lifetimes and6 dispatches. All seven exact
+quota phases and18 public denial labels/recovery controls remain unchanged:
+stack1048752/25005 available; JIT131152/3717; reflection708/497; control
+block40/13; timestamp and barrier nodes2080/1321; root snapshot2560/1321.
+Metadata controls remain19 lists,1 signature and0 additional queues.
+Evidence: build-rel\w2-v223-committed-native-admission.log.
+Committed native-tested shim SHA256:
+a3dd5011e55b0f2d736ea4df53fe465577274ab88dba7676b53883bb24647012.
+
+Main/package builds retain sccache, assertions, no PCH, explicit SDK10.0.26100.0
+and scoped production /W4 /WX targets. Existing unrelated switch warnings in
+ImageFixture.cpp are unchanged. No tools/dependencies were installed.
+Profile223 retains bridge23, null product feature level, unchanged
+8136 required /8191 registered /8157 compiler-name inventory and seven required
+quota diagnostics. Docs33581b9f4d1a record this slice and remaining work.
+
+Final notes-head rebuild, equal main/package compiler DLL hashes, native
+provenance/commands, two quota gates plus28 basic owned/reference BC controls
+(all14 formats), and audit_w2_v223.py must pass before marking this checkpoint
+done. The source audit excludes documentation changes while pinning cumulative
+LLVM/JIT/stack/recording/BC functional files to1dd854444482.
+
+## Next scoped checkpoint
+
+Pending todo w2-pipeline-groupshared-storage targets the per-dispatch groupshared
+heap allocation still visible in FeMeWarpDispatchCompute. Prefer pre-admission
+at HRESULT-returning compute pipeline creation, with a pipeline-owned aligned
+workspace retained through final pipeline references. Gate reuse/synchronization
+on the existing memory-callback opt-in so default clients preserve behavior;
+document any per-pipeline serialization tradeoff explicitly.
+
+SharedShader holds the immutable CompiledStage and its GroupSharedReqs.
+FeMeWarpCreateComputePipeline currently allocates a separate CompiledShader
+wrapper, reserves its fixed extent through Storage->Charge.callbacks(), and
+publishes it only after allocation. A private unique workspace owner on that
+wrapper can avoid new bridge ABI or control-block guessing, keep retains
+allocation-free, and preserve distinct workspaces for distinct PSOs.
+Reserve complete owner-plus-alignment-slack bytes before allocation and keep
+the lease until actual destruction. Delay public output publication until all
+workspace creation succeeds; failed creation must leave null output.
+
+Inspect and reuse existing alignment/extent validation and lifetime patterns.
+Verify rollback/retention, repeated groupshared execution and synchronization.
+A real native PSO OOM/recovery phase is required before claiming that boundary.
+A plausible bounded fixture: precompile app-side HLSL using a full32KiB
+groupshared array with a runtime index (avoid optimization shrinking it), then
+after existing recording phases rebalance retained query slots to leave enough
+for JIT/reflection/wrappers but less than the workspace. Its exact code extent
+may differ; preserve failed calibration and require a workspace-specific marker,
+not an earlier JIT/reflection denial. Recover PSO creation after holders retire.
+Do not treat this proposal as implemented or verified.
+
+Submission snapshots, LLVM/ORC bookkeeping and construction scratch, other
+execution/cache/worker storage and fence metadata still need admission.
+Eight foreign legacy texture failures still need a verified compatible layout
+or verified public clean refusal; fence creation/sizing quota failures still
+remove the device. Do not guess layouts, repeat disproven error substitutions,
+add acceptance exceptions, disguise unsupported operations as OOM or induce
+global pressure. Remaining binding/view/counter/state/query/indirect/removal
+matrices independently remain open.
+
+This append preserves the preceding 9730665 bytes, SHA256
+9d1cd2c40d624e4a858690d4704eb8022ca39ae6d5fd0758bd3394eca66078a5.
