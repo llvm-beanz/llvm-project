@@ -152582,3 +152582,159 @@ themselves establish a general unknown-layout refusal protocol.
 
 This append preserves the preceding9780781 bytes, SHA256
 d208df554ba8ee16f94a447b6cfc9d3ea8067b4db28259cfa914a7443e51f758.
+
+# 2026-12-08 W2 profile231: pre-admitted immutable submissions and refusal limits
+
+The continuing objective is full W2 closure, not another passing subset.
+This checkpoint completes native submission snapshot ownership. It does
+not close the remaining compiler/construction/infrastructure accounting,
+foreign unknown-layout refusal or admitted-operation matrices. The sole
+approved clean-refusal exception remains static-sampler filter-mode
+mismatch option2. The selected conservative process-wide admission
+contract and the prohibition on shared-host pressure testing are unchanged.
+
+The ordered fake-KMD prerequisite087b26b1fcbb preserves successive Ready
+signals behind their corresponding Done waits, including future CPU waits.
+Its bounded test-only FIFO is not a production submission queue. The native
+implementation125e9a53141c114ad26ad66b3ea74dc2b552de4c transfers original,
+already admitted command chains into independently charged immutable
+recording owners at successful direct-list Close. Close admits a charged
+cell for every compatible live queue; queue creation admits cells for
+already closed recordings. Failure rolls back before publication.
+Bundles retain their admitted recording-copy path. Execute no longer
+allocates a PendingSubmission or clones commands, bindings or payloads.
+
+Each cell has a stable, sorted dense queue-local identity and a pending
+occurrence count. A recording retains one reference per queue with pending
+work, rather than one intrusive pending link that duplicates could corrupt.
+Reset or list destruction drops only the closed-list reference. Original
+chains remain alive until their last pending occurrence retires. Cells
+persist only while their recording or pending work retains them, and freed
+identities can be reused only after all older occurrences retire. Native
+structural links and references are serialized by CommandObjectLock, with
+the global-to-queue lock order retained.
+
+Positive Ready deltas encode identity and end-of-Execute:
+delta=(identity*2+endBatch)+1. Every Ready signal has a matching Done wait,
+so a later identity cannot replace one still awaiting CPU execution.
+The worker decodes each occurrence, keeps one optional resource-state batch
+across the entire Execute call, and resets predication per recording.
+Pending references retire before Done publication. Queue failure cancels
+remaining references; failed completion signaling preserves the fatal
+cause and attempts terminal cleanup without allocating a fallback queue.
+Owner/cell/node carriers are freed before releasing their allowances.
+There is no production finite FIFO, blocking capacity limit or late
+submission quota request.
+
+Focused native coverage now requires Close-owner denial with exactly one
+list-local OOM callback and healthy device error state, failed-list
+destruction, allocator/new-list recovery, queue-cell denial with complete
+context/fence/allowance rollback, and unchanged allowance during Execute.
+A held original is submitted three times in one native Execute and again
+in a separate native Execute, then reset/replaced twice. Old owners remain
+charged while pending; completion reaches exact Ready/Done10 and returns
+the original allowance after queue retirement. Existing worker failure,
+callback removal and cancellation fixtures continue to pass. The compute
+fixture explicitly requires the new ownership/admission success marker.
+
+The first proposed public duplicate experiment was not a valid stock
+oracle: unfenced replay of a still-pending closed recording and early
+allocator retirement violate the documented public lifetime contract.
+Keep its failed logs separately; do not infer a production driver bug or
+copy its stock output into expected data. The corrected owned/reference
+controls fence completed replay, then legally reset a list while older
+distinct recordings are queued behind a CPU-released gate. List objects
+are released before opening the gate, while allocators and referenced
+objects remain live through completion. An atomic counter must be6 and
+the literal tag trace must be1,2,1,1,1,3. Complete readback padding/guards
+and unchanged upload bytes are verified, with completion/readback held
+before the gate. Native defensive duplicate-DDI coverage does not extend
+the public replay guarantee.
+
+The initial required public quota gate correctly failed: changing
+ownership metadata shifted the intended control-block denial earlier into
+reflection. Its raw exit was still zero, so a raw PASS alone was not valid
+phase coverage. Decreasing only that narrow query holder8454 to8445
+restores the exact control-block diagnostic; the other holder remains8471.
+All eleven required phase-specific OOM markers, healthy-device checks,
+runtime-owned fence operations and recovery remain required. No production
+cap, feature admission or acceptance exception was relaxed.
+
+Clean125e9a53141c passes portable geometry21, focused compiler/DDI4 and raw
+provenance, six ordinary dispatches, full fence lifecycle, bounded admission
+and both public trace controls. The exact full public audit finds all8167
+compiler controls passing in1730.05 seconds, including all8146 unique
+required gates and72 sharing controls among8201 package registrations.
+Actual check-feme passes4582 expanded cases/1502 physical PASS records in
+710.53 seconds, with15 skipped/10 unsupported after same-shell FeMe Vulkan
+preflight. Main/package builds retain caching, assertions and disabled PCH;
+package compiler-profile validation remains /W4 /WX.
+
+Evidence: build-rel\w2-v231-committed-build.log,
+w2-v231-public-regression.log, w2-v231-check-feme.log,
+w2-v231-vulkan-preflight.log, w2-v231-tested-{unit,focused}.log,
+w2-v231-committed-native-*.log and w2-v231-before-final-audit.log.
+The tested source is pinned in w2-v231-full-source.log.
+Tested compiler SHA256:
+07424204e4a6d9fa28e8cf42be574e00bbb148ffd60b92a6cdcd7e15a894c7a8.
+Tested shim SHA256:
+2187b4887cdabf347d80794427889a085e6319faf8f2d3d34d87755032649677.
+Evidence/design/roadmap commitd9bff1cc4328171048e228c6fa2a5ce9f226fdeb
+retains profile231/bridge24 and the in-progress product boundary.
+
+The session-only warp_submission_allocations.cpp diagnostic resolves the
+actual owned PDB functions and positively calibrates the actual allocating
+layout helper at three allocations/1248 bytes. It temporarily redirects
+the native Execute entry within its own process, restores the original
+entry for each measured call, and counts Debug CRT allocation/reallocation
+calls only on the submitting thread. Its thread selector is atomic.
+All six actual native Execute calls, including a two-list batch and held
+replacement recordings, allocate zero; the complete literal trace also
+passes. Final entry bytes are restored and the DLL file hash is unchanged.
+This does not claim that worker/compiler construction is allocation free.
+Source SHA256:
+d73e93ef4e9a3a8c45419dab0e5d28895172fa1d36793e65277d0eae1f8c4d4a.
+Evidence: build-rel\w2-v231-submission-allocations-final.log.
+The prior calibrated geometry diagnostic also passes all eight sizing
+cases against this implementation.
+
+The independent foreign-refusal diagnostic tests six previously untested
+HRESULTs at this clean implementation: E_INVALIDARG80070057,
+HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)80070032,
+HRESULT_FROM_WIN32(ERROR_INVALID_DATA)8007000d,
+DXGI_ERROR_INVALID_CALL887a0001, E_ACCESSDENIED80070005 and E_HANDLE80070006.
+Every open-entry override hits once, is restored, and still returns public
+0x887a0005/null with removal0x887a0020 despite valid private sizing.
+The independent stock import remains successful/healthy. The paired
+E_OUTOFMEMORY control returns0x8007000e/null/healthy, but fabricating OOM
+for an unsupported foreign layout is not allowed. Together with profile230,
+twelve tested unsupported/interface/unavailable/argument/data/access/
+handle substitutions now fail to supply clean refusal. This rules out
+those substitutions, not every architecture.
+Evidence: build-rel\w2-v231-foreign-refusal-*.log.
+No production import logic, DLL file or global environment is patched.
+
+The clean committed-source evidence audit is
+C:\Users\cbieneman\.copilot\session-state\
+dcb2e55a-c8ca-4bf7-9dc6-b0e488b1ec4e\files\audit_w2_v231.py.
+The corresponding validate_w2_v231.ps1 completed both full regressions.
+After this notes-only checkpoint, rebuild/relink at the final revision,
+check matching main/package compiler hashes, raw provenance/commands/
+fences/trace, both CRT diagnostics and the exact80 sharing/quota/fence/
+removal/trace gates. Run the final audit to bind unchanged functional
+source, these append-only notes and protected simplified Roadmap blob
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+Remaining W2 work must remain explicit: LLVM/ORC bookkeeping and genuine
+construction scratch plus other execution/cache/worker infrastructure need
+actual bounded accounting or an independently justified architecture, not
+guessed scratch allowances or late void-callback failures. Other foreign
+format/plane contracts and general unknown-contract clean refusal require
+verified contracts or an explicit policy/integration-boundary decision.
+Do not silently authorize another exception. The admitted binding/view/
+counter/state/query/indirect/removal matrices still need their own closure
+evidence; thousands of passing bounded controls do not substitute for it.
+Do not globally pressure-test this shared Windows host.
+
+This append preserves the preceding9788392 bytes, SHA256
+a0036139fa3c2085a30de6f11d44d92a0c93f72007b09a2b7f929e8b3e47de63.
