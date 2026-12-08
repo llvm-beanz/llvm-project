@@ -151944,3 +151944,102 @@ relax the sole authorized sampler exception or induce shared-host pressure.
 
 This append preserves the preceding 9738954 bytes, SHA256
 0030c6354c5eed4dbfd0d2de759bceba069e50251646bc65da8b6669c6ce8347.
+
+# W2 profile225: recording-owned native frontend dispatch workspace
+
+The W2 objective remains active. Completed and committed the next concrete
+admission boundary, not the milestone: implementation129b57b1a3d1,
+scope-only correction4d4ee376a6e1 and evidence6a4364f692ed. No global memory
+pressure, unsupported-operation fake OOM, guessed foreign layout or additional
+acceptance exception was introduced.
+
+Native DispatchBindings and its descriptor-slot map previously allocated on
+execution. Counts are fixed by deduplicated recorded binding classes plus
+static samplers, even though descriptor contents and validation are volatile.
+The new owner pre-admits exact owner/array bytes during recording: slots,
+buffers/access spans, images/resources/fixed-capacity mip layouts, samplers and
+per-class descriptor errors. Partial staging rolls back; intrusive final
+retirement moves the lease outside deletion so all arrays and the owner are
+still charged during actual deallocation. Empty binding/sampler sets need no
+workspace. The added owning pointer lives in RecordedCommand after its node
+lease, not in the copied data base, and its eight bytes are included in node
+admission.
+
+Both recording-domain bundle clones and submission-domain clones retain the
+same workspace explicitly. No cloned workspace allocation or new workspace
+budget request is introduced. A per-workspace SRW lock spans resolution and the whole indirect
+loop. Every resolution resets all default rows/errors and refreshes live heaps,
+resource state, root constants and arguments; group counts survive the reset.
+This intentionally serializes reuse of one recording's workspace rather than
+freezing volatile descriptors or changing global workers.
+
+The first new public helper failed to compile because WRL's overloaded address
+operator was used as though it produced a ComPtr pointer. The preserved
+w2-v225-native-fixture-build.log records that failure; using GetAddressOf
+interface storage fixes it without weakening /W4 /WX.
+The first large-shader calibration exhausted captured-binding growth before the
+workspace and also failed its recovery Close. Preserve
+build-rel\w2-v225-workspace-calibration.log: it is not workspace proof.
+The final small two-buffer shader isolates the desired boundary. Public bounded
+resource/query calibration leaves733 bytes; the actual848-byte owner/array
+request fails with the dedicated workspace marker. Public Close returns
+E_OUTOFMEMORY with a healthy device. Failed-list destruction, holder retirement,
+allocator reset and a fresh list recover. Four changing exact scalar replays
+pass; the fourth is held until the source list, allocator and PSO are destroyed.
+Source input/output/readback resources remain alive through all replays.
+
+The existing mandatory gate caught a separate shifted old boundary:
+fixed-node growth made the8402-slot control-block window fail at reflection.
+Preserve w2-v225-workspace-calibration-small.log and
+w2-v225-tested-admission-gates.log rather than counting a second reflection
+failure as control-block evidence. Reducing only that query window to8401
+restores the real40-byte control-block denial with13 free. Both strengthened
+quota gates pass in4.36s; all nine phase markers and twenty public denial labels
+pass in the committed native logs. Their ARM64 requests/available bytes are:
+queue stack1048752/24965, JIT131152/3669, reflection708/449, control40/13,
+query/barrier nodes2088/745 each, root2560/745, groupshared32915/29933 and
+frontend workspace848/733. Metadata controls remain19 lists, one signature,
+zero additional queues. These are fixture observations, not guessed constants.
+
+Focused compiler/probe4 PASS8.63s. An early public run was intentionally stopped
+when review found an inaccurate sixteen-mip scope description: the actual ABI
+constant is fifteen. Only wording changed at4d4ee376a6e1; preserve the partial
+w2-v225-public-before-scope-correction.log without treating it as complete.
+Rebuilt main/package, verified matching compiler DLLs, repeated native
+provenance/commands/admission, and restarted regression at clean4d4ee376a6e1.
+Public4126 exact PASS1312.11s:4114 required plus12 extra controls selected across
+buffers, images, samplers, roots, queries, indirect/bundles, clears and residency.
+The extra sampler mismatch diagnostics do not create an acceptance exception.
+Full check-feme at the same clean source PASS4577 expanded/1502 unique physical
+records,15 skipped/10 unsupported in1065.59s, with same-shell FeMe Vulkan
+preflight and two lit workers. These timings are not performance comparisons.
+Bridge23, null product feature level and8136 required/8191 registered/8157
+compiler names remain unchanged. Native commands retain3/3 shader/shared-pipeline
+lifetimes and six dispatches. Native-tested shim hashes and exact source/log
+pins remain in build-rel; final-head source/binary/provenance checks follow
+this append-only notes commit.
+
+The next concrete gap is compiler-side dispatch descriptor/context/order arrays
+and CPU PreparedDispatch vectors. Read-only trace reaches
+WarpShaderCompiler.cpp prepareRangeExtents/buildBindingOrder/bindRanges and
+FeMeWarpDispatchCompute, then ResourceHeap.h PreparedDispatch::createChecked.
+Counts and runtime extents are recording-derived, but a proposed companion
+compiler-owned workspace needs an explicit lifetime/validation/ABI contract,
+checked pre-admission and real public denial/recovery evidence. Do not silently
+move these arrays into execution-time quota failures or claim the current
+frontend owner already covers them. Default compiler clients must retain their
+existing eager unguarded-BC path unless they explicitly opt into a new contract.
+
+Submission snapshots still need immutable/pre-admitted ownership: naive finite
+blocking can deadlock CPU submission behind an unsignaled queued wait whose
+signal is only submitted after Execute returns. LLVM/ORC construction scratch
+and bookkeeping, other execution/worker infrastructure, and fence metadata
+remain. Fence creation/sizing removal and the eight foreign texture failures
+are independent blockers; no new protocol evidence justifies another HRESULT
+substitution, private layout guess or relaxed clean-refusal guarantee.
+Other admitted binding/view/counter/state/query/indirect/removal matrices
+remain open. Continue concrete W2 work; do not mark a partial checkpoint as
+the whole objective complete.
+
+This append preserves the preceding 9748291 bytes, SHA256
+9070b60e91794c42cc1f96207265651f6f9ae28cf607017a57300831f163a8d6.
