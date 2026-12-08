@@ -771,6 +771,80 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v221 original command nodes and bundle-recording copies
+
+Implementation 85fe634fbb0b centralizes complete fixed-node reservation before
+allocation. Original dispatch/indirect, buffer/atomic/texture/whole-resource
+copies, immediate writes, queries, UAV clears, barriers and predication use the
+shared helper. Its inline lease remains through retained pipeline/query release
+and destruction of later owned fields. Preparation failure rolls back temporary
+nodes; already recorded prefixes remain charged on the sticky failed list
+until retirement and cannot execute.
+
+`copyCommand` now takes an explicit recording/submission domain, separately
+from its existing `BeginsList` boolean. Bundle copies reserve before allocation;
+submission copies retain their previous behavior without a new late budget
+rejection. This does not account for submission snapshots or variable
+binding/clear payloads. Recording preparation OOM uses the verified list-local
+callback rather than removing the device through device-level reporting.
+
+The existing DDI quota controls add global-UAV-barrier exact-cap and one-byte-short
+cases alongside timestamps and failed interval ends. They distinguish list and
+device callbacks, retain admitted allowance through Close, suppress subsequent
+recording and repeated callbacks, and recover the ledger through reset/retirement.
+Four focused fixtures pass in 8.50 seconds (`build-rel\w2-v221-focused.log`).
+
+The native fixture adds a separate open-list global-UAV-barrier phase after
+timestamp failure/destruction/recovery. Each bounded loop makes at most 256
+recording calls; both deny an actual 2,056-byte node at 4,193,295 charged/pending
+bytes, leaving 1,009. Each public Close returns exact E_OUTOFMEMORY with a healthy
+device. Neither rejected list is submitted. Each destruction permits reset of
+the same allocator and successful new-list recording/close before the upload
+holder or other metadata retire.
+
+Additional original-node accounting changes the bounded fixture's alignment:
+four closed lists and two signatures fit, with no additional queues. The initial
+8,397-slot rebalancing query heap allowed the intended control block and failed
+a later 64-byte request instead; the zero-returning raw run in
+`build-rel\w2-v221-native-initial.log` is calibration, not acceptance. Rebalancing
+to 8,406 slots reaches the real 40-byte control-block denial. Committed evidence
+in `build-rel\w2-v221-committed-native-admission.log` requires six distinct phases:
+
+| Phase | Request bytes | Available bytes | Public result |
+|---|---:|---:|---|
+| Queue worker stack plus fixed metadata | 1,048,752 | 25,029 | E_OUTOFMEMORY/null/no removal |
+| Mapped JIT block and tracking | 131,152 | 3,741 | E_OUTOFMEMORY/null/no removal |
+| Retained native reflection | 708 | 521 | E_OUTOFMEMORY/null/no removal |
+| Actual shared-pointer control block | 40 | 5 | E_OUTOFMEMORY/null/no removal |
+| Original timestamp node | 2,056 | 1,009 | Close E_OUTOFMEMORY/no removal |
+| Original global-UAV-barrier node | 2,056 | 1,009 | Close E_OUTOFMEMORY/no removal |
+
+All 17 explicit public denial labels and retirement/recovery controls pass.
+The required checker demands both recording diagnostics alongside queue stack,
+mapped JIT, reflection and control block; the common node diagnostic alone
+cannot substitute for either native recording phase.
+
+All 138 selected public compiler, query, timestamp, root, sampler-budget,
+indirect, bundle, cube-seam and residency controls pass in 27.06 seconds
+(`build-rel\w2-v221-public-regression.log`). All 20 additional owned/reference
+direct/compute raw, rect, 12-byte structured and uint/float image UAV-clear
+controls pass in 7.40 seconds (`build-rel\w2-v221-public-clears.log`).
+Together these are 158 unique public cases, 154 required plus four additional,
+not a new complete public-probe sweep. Committed native provenance/commands
+return zero with balanced 3/3 shader/shared-pipeline lifetimes and six dispatches.
+Actual full `check-feme` at 85fe634fbb0b passes 4,575 expanded cases with
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+769.34 seconds (`build-rel\w2-v221-check-feme.log`, source pin in
+`build-rel\w2-v221-full-source.log`), after same-shell FeMe Vulkan preflight.
+
+Profile221 retains bridge23, null product feature level and unchanged
+8,136 required / 8,191 registered / 8,157 compiler-name inventory.
+Variable root/binding/clear payloads, submission snapshots, compiler bookkeeping
+and scratch, decoded images, execution/cache, remaining workers and fence
+metadata still need admission. Fence failure mapping, foreign-layout
+interoperability/refusal and remaining operation matrices independently block
+W2 completion.
+
 #### Profile v220 query command admission and list-local recording failure
 
 Implementation 89cb846a24be reserves `sizeof(RecordedCommand)` before allocating

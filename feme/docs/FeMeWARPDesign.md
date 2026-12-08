@@ -1496,10 +1496,15 @@ change is made. The combined queue/stack lease survives worker exit/join and
 normal backend teardown; failed creation rolls back.
 Their HRESULT-returning creation callbacks reserve before publication and roll back
 failed requests without changing guarded private output.
-Original query-command nodes now reserve their complete fixed extent before
-allocation. Their leases outlive retained query data and variable owned fields.
+Original recorded-command nodes now reserve their complete fixed extent before
+allocation: dispatch/indirect, buffer/atomic/texture/whole-resource copies,
+immediate writes, queries, UAV clears, barriers and predication. Bundle-recording
+copies use the same admission helper through an explicit recording domain.
+Submission copies use a separate domain and remain outside this slice; no new
+late submission-budget rejection is claimed as clean admission.
+Node leases outlive retained pipelines/query data and variable owned fields.
 Lists retain their genuine runtime command-list handle and a sticky recording
-error. Query recording OOM uses `pfnSetCommandListErrorCb`, not the device callback;
+error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
 The stock runtime returns the error from public `Close` and may omit the close
 DDI, so destruction must retire an otherwise still-open recorder/epoch.
@@ -1624,6 +1629,12 @@ does not coordinate them or guarantee a pressure-free shared host.
   one-byte-short rollback, sticky suppression and an admitted interval begin
   whose end cannot be admitted. This proves the query-recording boundary, not
   clean late submission rejection or accounting for all recording payloads.
+  Profile221 extends the same pre-admission protocol to all original fixed
+  nodes and bundle-recording copies. A separate bounded global-UAV-barrier
+  recording exhausts a real 2,056-byte node with 1,009 bytes available.
+  Both timestamp and barrier public `Close` calls return E_OUTOFMEMORY without
+  removal; each failed-list destruction permits allocator reset and a fresh
+  list's successful recording/close before retiring other holders.
 - Fixed pipeline-private accounting is distinct from compiler wrappers and
   shared captured binding metadata. Bridge23 charges the latter through the
   UMD ledger, including lease-token storage. Shared owners retain these charges
@@ -1645,21 +1656,21 @@ does not coordinate them or guarantee a pressure-free shared host.
   plugin storage, construction scratch or caches.
 - Shader compilation occurs in the void shader-creation callback before
   HRESULT-returning pipeline acquisition. The 4 MiB public control now denies
-  a real 131,152-byte mapped-block request with 3,605 bytes available.
+  a real 131,152-byte mapped-block request with 3,741 bytes available.
   Retiring a separate code window then reaches post-compilation reflection
-  and control-block leases: 708 bytes with 385 available, then 40 bytes with
-  13 available after bounded query-storage rebalancing. All three return public
+  and control-block leases: 708 bytes with 521 available, then 40 bytes with
+  5 available after bounded query-storage rebalancing. All three return public
   compute PSO E_OUTOFMEMORY, null output and a healthy device.
   The application supplies DXBC and the runtime delivers DXIL to the shader DDI.
   Retirement permits successful compilation with the upload holder unchanged.
   The fixture also denies a real 1,048,752-byte queue/stack request with
-  24,893 bytes available after descriptor-window retirement. That is enough
+  25,029 bytes available after descriptor-window retirement. That is enough
   for the measured 176-byte fixed queue metadata, but not its 1 MiB reserved
   stack. The public queue call returns E_OUTOFMEMORY/null/no removal;
   retiring a held idle queue permits recovery with the upload holder unchanged.
   These sizes are ARM64 observations, not production constants.
-  The required gate checks all five phase diagnostics, including query-node
-  recording admission, as well as public
+  The required gate checks all six phase diagnostics, including query and
+  nonquery barrier-node recording admission, as well as public
   success/failure, preventing another compiler or wrapper quota failure
   from standing in for any boundary. Buffer holders use bounded public
   create/retire calibration (at most 23 probes each), without private ledger
@@ -1671,7 +1682,7 @@ does not coordinate them or guarantee a pressure-free shared host.
   A later reservation still cannot
   retrospectively admit compilation scratch.
 - Fixed list/pool/recorder charges do not cover dynamically captured root
-  ranges/static samplers, nonquery recorded commands, copied submission chains, decoded
+  ranges/static samplers, variable command bindings/clear payloads, copied submission chains, decoded
   images or execution/cache workspace. Fence-private metadata and other worker
   infrastructure also remain outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence
