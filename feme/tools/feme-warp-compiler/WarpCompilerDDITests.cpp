@@ -164,6 +164,18 @@ struct QueueTeardown {
   const D3D12DDI_DEVICE_FUNCS_CORE_0072 *Core;
 };
 
+DWORD WINAPI measureThreadStack(void *Argument) {
+  ULONG_PTR Low = 0, High = 0;
+  GetCurrentThreadStackLimits(&Low, &High);
+  MEMORY_BASIC_INFORMATION Memory{};
+  if (VirtualQuery(&Low, &Memory, sizeof(Memory)) != sizeof(Memory) ||
+      High <= reinterpret_cast<ULONG_PTR>(Memory.AllocationBase))
+    return 1;
+  *static_cast<SIZE_T *>(Argument) =
+      High - reinterpret_cast<ULONG_PTR>(Memory.AllocationBase);
+  return 0;
+}
+
 DWORD WINAPI destroyTestQueue(void *Argument) {
   auto &Teardown = *static_cast<QueueTeardown *>(Argument);
   Teardown.Core->pfnDestroyCommandQueue(Teardown.Device, Teardown.Queue);
@@ -1082,16 +1094,17 @@ bool testQueueSignatureMemoryAdmission(
   Good &= !LiveContexts && !LiveFences &&
           feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
-  ULONG_PTR StackLow = 0, StackHigh = 0;
-  GetCurrentThreadStackLimits(&StackLow, &StackHigh);
-  MEMORY_BASIC_INFORMATION StackMemory{};
-  Good &= VirtualQuery(&StackLow, &StackMemory, sizeof(StackMemory)) ==
-              sizeof(StackMemory) &&
-          StackHigh > reinterpret_cast<ULONG_PTR>(StackMemory.AllocationBase);
+  SIZE_T StackSize = 0;
+  HANDLE Probe =
+      CreateThread(nullptr, 0, measureThreadStack, &StackSize, 0, nullptr);
+  if (!Probe)
+    return false;
+  DWORD ProbeResult = 1;
+  Good &= WaitForSingleObject(Probe, INFINITE) == WAIT_OBJECT_0 &&
+          GetExitCodeThread(Probe, &ProbeResult) && ProbeResult == 0;
+  Good &= CloseHandle(Probe) && StackSize;
   if (!Good)
     return false;
-  UINT64 StackSize =
-      StackHigh - reinterpret_cast<ULONG_PTR>(StackMemory.AllocationBase);
   Good &= testObjectMemoryAdmission(QueueSize, QueueSize + StackSize,
                                     CreateQueue, DestroyQueue);
   Good &= !LiveContexts && !LiveFences;
