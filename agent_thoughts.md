@@ -150803,3 +150803,57 @@ tests. This bounded native seam slice does not close W2.
 
 This append preserves the preceding 9672964 bytes, SHA256
 73d01bfa3d5ebd694cf4f22bb519f858653a4c44257cc26101cfb30c187ba2be.
+
+# W2 profile213 fixed pipeline and command metadata admission
+
+Implementation 0e935197fec3 charges pipeline private objects, command pools,
+recorders and command-list private objects before publication at their
+HRESULT-returning creation callbacks. Allocator epochs have separate charges
+that survive pool and recorder destruction while a list retains the epoch.
+Pipeline duplicate-handle validation precedes admission. No local-budget
+failure is introduced into void recording or asynchronous execution callbacks.
+
+The shared guarded admission helper preserves root-signature checks and tests
+exact caps, second-object denial, private output bytes and complete ledger
+recovery for command objects and compute/vertex pipelines. Pool controls cover
+failure of the epoch reservation after private admission. The retained-epoch
+test destroys a closed list's pool, recorder and list in that order and checks
+the exact charge after each retirement.
+
+The existing required 4 MiB public admission fixture now uses a bounded upload
+holder and at most 32 small closed-list creations to require exact E_OUTOFMEMORY,
+null output, no removal and recovery after retirement. The actual denied list
+request is 3512 bytes. All nine existing/new public denial checks remain clean;
+no system pressure, recording or submission is needed for the new case.
+
+Both callback fixtures passed in 2.50 seconds. All 136 selected public regressions
+passed in 19.50 seconds, including every 132 selected required gates plus 4 existing
+additional controls. Actual check-feme at 0e935197fec3 passed 4573 expanded cases,
+1500 unique physical PASS records, 15 skipped and 10 unsupported in 624.14 seconds
+after same-shell FeMe Vulkan preflight. This is not a full public sweep.
+The inventory remains 8136 unique required/8191 registered/8157 compiler names,
+with W2-in-progress and null product feature level.
+
+Refreshed native source/device/resource/provenance and removal gates returned
+zero at 0e935197fec3; main/package compiler DLL SHA256 matched
+b36f2104082afd1d8da64e4ead05c82331d2c6f85d95416e6810f56182bc10a1.
+Design/roadmap/inventory and exact evidence are in 1b4fbb2c1b31. Later metadata-only
+rebuilds do not relabel the full-suite evidence pinned to 0e935197fec3.
+
+Next address compiled shader/pipeline/JIT payload, dynamic root snapshots,
+recorded commands, copied submissions, decoded images, execution/cache storage
+and remaining queue/fence/signature private metadata with genuinely pre-admitted
+charges or bounded allowances. Shader compilation currently runs in a void
+shader-creation callback before pipeline acquisition. Verify that callback's
+public failure mapping or establish a tested earlier/deferred boundary; the
+timestamp-recording experiment does not prove shader-creation failure behavior.
+A later pipeline-private reservation does not retrospectively admit compilation.
+
+Foreign multi-subresource/planar layout interoperability or verified public
+clean refusal remains an independent W2 blocker. Do not guess layouts, repeat
+failed HRESULT substitutions, disguise unsupported operations as OOM, add removal
+exceptions or run shared-host pressure tests. The remaining admitted-operation
+matrices also remain open. This checkpoint does not complete the W2 objective.
+
+This append preserves the preceding 9676023 bytes, SHA256
+51dbbda347e5a23ade12f390f5e5e96c4d7ee69e8c4cb8d6b89b090333ffc57b.
