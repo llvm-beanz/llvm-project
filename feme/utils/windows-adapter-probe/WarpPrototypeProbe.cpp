@@ -1500,6 +1500,239 @@ HRESULT waitQueue(ID3D12CommandQueue *Queue, ID3D12Fence *Fence, UINT64 Value) {
   return FAILED(Result) ? Result : waitFence(Fence, Value);
 }
 
+HRESULT exerciseDuplicateSubmissions(ID3D12Device *Device) {
+  constexpr UINT Bytes = 256, Guard = 64, ReadbackBytes = Bytes + 2 * Guard;
+  constexpr char Source[] = R"(
+RWByteAddressBuffer Output : register(u0);
+cbuffer Constants : register(b0) { uint Tag; };
+[numthreads(1, 1, 1)]
+void main() {
+  uint Index;
+  Output.InterlockedAdd(0, 1, Index);
+  Output.Store(16 + 4 * Index, Tag);
+}
+)";
+  D3D12_ROOT_PARAMETER Parameters[2]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[1].Constants.Num32BitValues = 1;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = 2;
+  RootDesc.pParameters = Parameters;
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(Device, Source, sizeof(Source) - 1,
+                                         RootDesc, Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandQueue> Queue;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  Result = report("Create duplicate submission queue",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Gate, Completion;
+  for (auto **Fence : {Gate.GetAddressOf(), Completion.GetAddressOf()}) {
+    Result = report(
+        "Create duplicate submission fence",
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(Fence)));
+    if (FAILED(Result))
+      return Result;
+  }
+  ComPtr<ID3D12Resource> Output, Upload, Readback;
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = 1;
+  Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  Buffer.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  Result = report(
+      "Create duplicate submission output",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                      D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                      IID_PPV_ARGS(&Output)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Buffer.Flags = D3D12_RESOURCE_FLAG_NONE;
+  Result = report(
+      "Create duplicate submission upload",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                      D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      nullptr, IID_PPV_ARGS(&Upload)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  Buffer.Width = ReadbackBytes;
+  Result = report(
+      "Create duplicate submission readback",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                      D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                      IID_PPV_ARGS(&Readback)));
+  if (FAILED(Result))
+    return Result;
+  unsigned char Initial[Bytes];
+  std::memset(Initial, 0xa5, sizeof(Initial));
+  std::memset(Initial, 0, sizeof(UINT));
+  D3D12_RANGE None{};
+  void *Mapped = nullptr;
+  Result =
+      report("Map duplicate submission upload", Upload->Map(0, &None, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  std::memcpy(Mapped, Initial, Bytes);
+  Upload->Unmap(0, nullptr);
+  Result = report("Map duplicate submission readback initialization",
+                  Readback->Map(0, &None, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  std::memset(Mapped, 0xcd, ReadbackBytes);
+  Readback->Unmap(0, nullptr);
+  ComPtr<ID3D12CommandAllocator> Allocators[3];
+  ComPtr<ID3D12GraphicsCommandList> Lists[3];
+  for (UINT I = 0; I < 3; ++I) {
+    Result =
+        report("Create duplicate submission allocator",
+               Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                              IID_PPV_ARGS(&Allocators[I])));
+    if (SUCCEEDED(Result))
+      Result =
+          report("Create duplicate submission list",
+                 Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                           Allocators[I].Get(), Pipeline.Get(),
+                                           IID_PPV_ARGS(&Lists[I])));
+    if (FAILED(Result))
+      return Result;
+  }
+  D3D12_RESOURCE_BARRIER Transition{};
+  Transition.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Transition.Transition.pResource = Output.Get();
+  Transition.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  Transition.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+  Transition.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  Lists[2]->CopyBufferRegion(Output.Get(), 0, Upload.Get(), 0, Bytes);
+  Lists[2]->ResourceBarrier(1, &Transition);
+  Result =
+      report("Close duplicate submission initialization", Lists[2]->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Initialize[] = {Lists[2].Get()};
+  Queue->ExecuteCommandLists(1, Initialize);
+  Result = waitQueue(Queue.Get(), Completion.Get(), 1);
+  if (FAILED(Result))
+    return Result;
+  auto Record = [&](ID3D12GraphicsCommandList *List, UINT Tag) {
+    List->SetComputeRootSignature(Root.Get());
+    List->SetComputeRootUnorderedAccessView(0, Output->GetGPUVirtualAddress());
+    List->SetComputeRoot32BitConstant(1, Tag, 0);
+    List->Dispatch(1, 1, 1);
+    D3D12_RESOURCE_BARRIER UAV{};
+    UAV.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    UAV.UAV.pResource = Output.Get();
+    List->ResourceBarrier(1, &UAV);
+  };
+  for (UINT I = 0; I < 2; ++I) {
+    Record(Lists[I].Get(), I + 1);
+    Result = report("Close duplicate submission recording", Lists[I]->Close());
+    if (FAILED(Result))
+      return Result;
+  }
+  ID3D12CommandList *Repeated[] = {Lists[0].Get(), Lists[1].Get()};
+  Queue->ExecuteCommandLists(2, Repeated);
+  Result = waitQueue(Queue.Get(), Completion.Get(), 2);
+  if (FAILED(Result))
+    return Result;
+  Queue->ExecuteCommandLists(1, Repeated);
+  Result = waitQueue(Queue.Get(), Completion.Get(), 3);
+  if (FAILED(Result))
+    return Result;
+  Result = report("Hold duplicate submissions", Queue->Wait(Gate.Get(), 1));
+  if (FAILED(Result))
+    return Result;
+  Queue->ExecuteCommandLists(1, Repeated);
+  for (UINT Tag : {1u, 3u}) {
+    Result = report("Reset pending duplicate recording",
+                    Lists[0]->Reset(Allocators[0].Get(), Pipeline.Get()));
+    if (SUCCEEDED(Result)) {
+      Record(Lists[0].Get(), Tag);
+      if (Tag == 3) {
+        Transition.Transition.StateBefore =
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        Transition.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        Lists[0]->ResourceBarrier(1, &Transition);
+        Lists[0]->CopyBufferRegion(Readback.Get(), Guard, Output.Get(), 0,
+                                   Bytes);
+      }
+      Result =
+          report("Close replacement duplicate recording", Lists[0]->Close());
+    }
+    if (FAILED(Result))
+      break;
+    Queue->ExecuteCommandLists(1, Repeated);
+  }
+  if (SUCCEEDED(Result))
+    Result = report("Signal held duplicate completion",
+                    Queue->Signal(Completion.Get(), 4));
+  for (auto &List : Lists)
+    List.Reset();
+  if (SUCCEEDED(Result) && Completion->GetCompletedValue() != 3)
+    Result = report("Duplicate submissions bypassed the gate", E_FAIL);
+  if (SUCCEEDED(Result)) {
+    Result =
+        report("Map held duplicate readback", Readback->Map(0, &None, &Mapped));
+    if (SUCCEEDED(Result)) {
+      const auto *Data = static_cast<const unsigned char *>(Mapped);
+      bool Untouched = true;
+      for (UINT I = 0; I < ReadbackBytes; ++I)
+        Untouched &= Data[I] == 0xcd;
+      Readback->Unmap(0, &None);
+      if (!Untouched)
+        Result = report("Held duplicate readback changed", E_FAIL);
+    }
+  }
+  HRESULT Cleanup =
+      report("Release duplicate submission gate", Gate->Signal(1));
+  if (SUCCEEDED(Cleanup))
+    Cleanup = waitQueue(Queue.Get(), Completion.Get(), 5);
+  if (FAILED(Cleanup))
+    Result = Cleanup;
+  if (FAILED(Result))
+    return Result;
+  unsigned char Expected[ReadbackBytes];
+  std::memset(Expected, 0xcd, sizeof(Expected));
+  std::memcpy(Expected + Guard, Initial, Bytes);
+  constexpr UINT Count = 6, Tags[] = {1, 2, 1, 1, 1, 3};
+  std::memcpy(Expected + Guard, &Count, sizeof(Count));
+  std::memcpy(Expected + Guard + 16, Tags, sizeof(Tags));
+  D3D12_RANGE ReadRange{0, ReadbackBytes};
+  Result = report("Map completed duplicate readback",
+                  Readback->Map(0, &ReadRange, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  bool Valid = std::memcmp(Mapped, Expected, ReadbackBytes) == 0;
+  Readback->Unmap(0, &None);
+  if (!Valid)
+    return report("Duplicate count, order or readback guards changed", E_FAIL);
+  Result = report("Map duplicate upload preservation",
+                  Upload->Map(0, &None, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  Valid = std::memcmp(Mapped, Initial, Bytes) == 0;
+  Upload->Unmap(0, &None);
+  if (!Valid)
+    return report("Duplicate submission upload changed", E_FAIL);
+  Result = report("Duplicate submission removal reason",
+                  Device->GetDeviceRemovedReason());
+  if (SUCCEEDED(Result))
+    std::puts("W2 duplicate submissions: count=6 trace=1,2,1,1,1,3 "
+              "reset/list-release/guards PASS");
+  return Result;
+}
+
 HRESULT exerciseCrossQueueFenceProgress(ID3D12Device *Device) {
   ComPtr<ID3D12Fence> Gate, HeldDone, CopyDone;
   for (auto **Fence : {Gate.GetAddressOf(), HeldDone.GetAddressOf(),
@@ -12344,7 +12577,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8454;
+  Queries.Count = 8445;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12516,6 +12749,12 @@ RWByteAddressBuffer output : register(u0);
 }
 
 int wmain(int Argc, wchar_t **Argv) {
+  bool ReferenceDuplicates =
+      Argc == 2 &&
+      std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
+  bool DuplicateSubmissions =
+      ReferenceDuplicates ||
+      (Argc == 2 && std::wcscmp(Argv[1], L"--duplicate-submissions") == 0);
   bool MemoryAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--memory-admission") == 0;
   bool RejectMemoryBudget =
@@ -14205,13 +14444,14 @@ int wmain(int Argc, wchar_t **Argv) {
       (StructuredUAVClear && std::wcsstr(Argv[1], L"reference") != nullptr);
   bool RawLoadClear = UAVClear && std::wcscmp(Argv[3], L"raw-load") == 0;
   bool Reference =
-      ReferenceUAVHistory || ReferenceBufferAtomics || ReferenceRootPromises ||
-      ReferenceStaticSamplerBudget || ReferenceResidency || ReferencePlanar ||
-      ReferenceRecordCounters || ReferenceStatistics ||
-      ReferenceImmediateWrites || ReferenceAtomicCopies ||
-      ReferenceIndirectConstants || ReferenceTimestampQueries ||
-      ReferenceViews || ReferenceTables || ReferenceConstants || ReferenceCBV ||
-      ReferenceIndirect || ReferencePredication || ReferenceBufferCommands ||
+      ReferenceDuplicates || ReferenceUAVHistory || ReferenceBufferAtomics ||
+      ReferenceRootPromises || ReferenceStaticSamplerBudget ||
+      ReferenceResidency || ReferencePlanar || ReferenceRecordCounters ||
+      ReferenceStatistics || ReferenceImmediateWrites ||
+      ReferenceAtomicCopies || ReferenceIndirectConstants ||
+      ReferenceTimestampQueries || ReferenceViews || ReferenceTables ||
+      ReferenceConstants || ReferenceCBV || ReferenceIndirect ||
+      ReferencePredication || ReferenceBufferCommands ||
       ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
       ReferenceFences || ReferenceExplicitRemoval ||
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
@@ -14246,11 +14486,13 @@ int wmain(int Argc, wchar_t **Argv) {
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
-      !UAVHistory && !MemoryAdmission && !RejectMemoryBudget) {
+      !UAVHistory && !MemoryAdmission && !RejectMemoryBudget &&
+      !DuplicateSubmissions) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
+        "--[reference-]duplicate-submissions|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -14535,6 +14777,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseCrossQueueFenceProgress(Device.Get());
+  if (SUCCEEDED(Result) && DuplicateSubmissions)
+    Result = exerciseDuplicateSubmissions(Device.Get());
   if (SUCCEEDED(Result) && SharedBuffer)
     Result = exerciseSharedBuffer(
         Device.Get(), ReferenceSharedBuffer || OwnedSharedBufferImport,
@@ -14788,15 +15032,15 @@ int wmain(int Argc, wchar_t **Argv) {
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
           Audit.ExecutableShaderQueries == 1 && Audit.UnsupportedCalls == 0;
-      UINT ExpectedShaders = StaticSamplerMismatch              ? 3
-                             : ComputeRootValidation            ? 28
-                             : BufferCommands || RecordCounters ? 4
-                             : Commands || TextureViews || PipelineStatistics ||
-                                     IndirectConstants || RootPromises ||
-                                     Planar || RawLoadClear || BufferAtomics ||
-                                     UAVHistory
-                                 ? 3
-                                 : 2;
+      UINT ExpectedShaders =
+          StaticSamplerMismatch              ? 3
+          : ComputeRootValidation            ? 28
+          : BufferCommands || RecordCounters ? 4
+          : DuplicateSubmissions || Commands || TextureViews ||
+                  PipelineStatistics || IndirectConstants || RootPromises ||
+                  Planar || RawLoadClear || BufferAtomics || UAVHistory
+              ? 3
+              : 2;
       ValidOwned &=
           Audit.CoreTables == 1 && Audit.QueueTables == 1 &&
           Audit.CommandListTables == 2 && Audit.ExtendedTables == 1 &&
@@ -14859,7 +15103,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = ImageUAVPromises                            ? 6
+      UINT ExpectedHeaps = DuplicateSubmissions                        ? 4
+                           : ImageUAVPromises                          ? 6
                            : UnboundedPromises || FiniteBufferPromises ? 5
                            : IndirectBuffers                           ? 6
                            : AtomicCopies || IndirectConstants         ? 5
@@ -14888,7 +15133,8 @@ int wmain(int Argc, wchar_t **Argv) {
                     Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
                     Data.Maps == Data.Unmaps &&
                     Data.MakeResidentCallbacks ==
-                        (ImageUAVPromises                            ? 7u
+                        (DuplicateSubmissions                        ? 5u
+                         : ImageUAVPromises                          ? 7u
                          : UnboundedPromises || FiniteBufferPromises ? 6u
                          : IndirectBuffers                           ? 7u
                          : AtomicCopies || IndirectConstants         ? 6u
@@ -14918,8 +15164,8 @@ int wmain(int Argc, wchar_t **Argv) {
                     Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
-    if (Commands || PlacedBuffers || Footprints || TextureViews ||
-        TimestampQueries || ImmediateWrites || AtomicCopies ||
+    if (DuplicateSubmissions || Commands || PlacedBuffers || Footprints ||
+        TextureViews || TimestampQueries || ImmediateWrites || AtomicCopies ||
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
         SharedTexture || SharedTextureLayout || SharedProcess || Fences ||
@@ -15015,15 +15261,16 @@ int wmain(int Argc, wchar_t **Argv) {
                : PlacedBuffers || Footprints ? 0u
                                              : 6u) &&
           Copies ==
-              (RootPromises        ? PromiseCopiesExpected
-               : IndirectConstants ? (IndirectBuffers ? 5u : 3u) *
-                                         (OrderedIndirectConstants ? 1u : 3u)
-               : AtomicCopies      ? (OrderedAtomicCopies ? 11u : 33u)
-               : RecordCounters    ? (IndexedRecordCounters ? 8u : 6u) *
-                                         (OrderedRecordCounters ? 1u : 3u)
-               : UAVHistory        ? (TextureUAVHistory ? 10u : 4u) *
-                                         (OrderedUAVHistory ? 1u : 3u)
-               : BufferAtomics     ? (OrderedBufferAtomics ? 18u : 54u)
+              (DuplicateSubmissions ? 2u
+               : RootPromises       ? PromiseCopiesExpected
+               : IndirectConstants  ? (IndirectBuffers ? 5u : 3u) *
+                                          (OrderedIndirectConstants ? 1u : 3u)
+               : AtomicCopies       ? (OrderedAtomicCopies ? 11u : 33u)
+               : RecordCounters     ? (IndexedRecordCounters ? 8u : 6u) *
+                                          (OrderedRecordCounters ? 1u : 3u)
+               : UAVHistory         ? (TextureUAVHistory ? 10u : 4u) *
+                                          (OrderedUAVHistory ? 1u : 3u)
+               : BufferAtomics      ? (OrderedBufferAtomics ? 18u : 54u)
                : PipelineStatistics
                    ? (QueryPredicate ? 5u : 2u) * (OrderedStatistics ? 1u : 3u)
                : ImmediateWrites  ? ImmediateCopiesExpected

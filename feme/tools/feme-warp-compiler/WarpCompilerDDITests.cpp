@@ -666,7 +666,7 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
     HeldReadyEvent = nullptr;
     Good &= CloseHandle(ReadyWaitRegistered) != FALSE;
     ReadyWaitRegistered = nullptr;
-    Good &= FenceValues[3] == 1 && !Owner.LiveCommandQueues &&
+    Good &= FenceValues[3] == 2 && !Owner.LiveCommandQueues &&
             !Owner.QueueRemovalEvent &&
             Owner.QueueRemovalResult == ExpectedRemoval &&
             Core.pfnCreateCommandQueue(Device, &QueueArgs, Queue,
@@ -676,7 +676,7 @@ bool testQueueWorkerFailure(D3D12DDI_HDEVICE SourceDevice,
   CPUSignalResult = S_OK;
   CancelCPUWait = false;
   Good &= LastError == ExpectedRemoval &&
-          Owner.QueueRemovalResult == ExpectedRemoval && FenceValues[1] == 1 &&
+          Owner.QueueRemovalResult == ExpectedRemoval && FenceValues[1] == 2 &&
           !LiveFences && !LiveContexts;
   if (!Good)
     std::fprintf(stderr,
@@ -1227,9 +1227,109 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
   Reset.hDrvCommandRecorder = {RecorderData.data()};
   Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  UINT64 OpenBytes = 0, QueueBytes = 0;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, OpenBytes) == S_OK;
+  {
+    feme::probe::WarpMemoryReservation Pending;
+    Good &= Pending.reserve(Limit - OpenBytes) == S_OK;
+    LastRecordingError = S_OK;
+    RecordingErrorCalls = 0;
+    Lists.pfnCloseCommandList({ListData.data()});
+    Good &= LastRecordingError == E_OUTOFMEMORY && RecordingErrorCalls == 1 &&
+            LastError == S_OK &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+  }
+  DestroyList(ListData.data());
+  Core.pfnResetCommandPool(Device, {PoolData.data()});
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, {RecorderData.data()},
+                                                {PoolData.data()});
+  if (CreateList(ListData.data()) != S_OK)
+    return false;
+  LastRecordingError = S_OK;
+  RecordingErrorCalls = 0;
+  Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001 Queues{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_QUEUE_3D,
+                                          &Queues, sizeof(Queues), 0) != S_OK)
+    return false;
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags = ListArgs.QueueFlags;
+  Storage QueueData(Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs));
+  auto CreateQueue = [&] {
+    NextFence = 0;
+    return Core.pfnCreateCommandQueue(Device, &QueueArgs, {QueueData.data()},
+                                      {Device.pDrvPrivate});
+  };
+  Good &= feme::probe::getWarpMemoryBudget(Limit, OpenBytes) == S_OK;
+  if (CreateQueue() != S_OK)
+    return false;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged > OpenBytes;
+  QueueBytes = Charged - OpenBytes;
+  Core.pfnDestroyCommandQueue(Device, {QueueData.data()});
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == OpenBytes;
   Lists.pfnCloseCommandList({ListData.data()});
   Good &= feme::probe::getWarpMemoryBudget(Limit, WithPool) == S_OK &&
-          WithPool > Before + PoolSize + RecorderSize + ListSize;
+          WithPool > Before + PoolSize + RecorderSize + ListSize &&
+          LastRecordingError == S_OK && !RecordingErrorCalls;
+  {
+    feme::probe::WarpMemoryReservation Pending;
+    Good &= Pending.reserve(Limit - WithPool - QueueBytes) == S_OK;
+    HRESULT Created = CreateQueue();
+    Good &= Created == E_OUTOFMEMORY;
+    if (SUCCEEDED(Created))
+      Core.pfnDestroyCommandQueue(Device, {QueueData.data()});
+    Good &= !LiveContexts && !LiveFences && LastError == S_OK &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit - QueueBytes;
+  }
+  if (CreateQueue() != S_OK)
+    return false;
+  ReadyWaitRegistered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (!ReadyWaitRegistered) {
+    Core.pfnDestroyCommandQueue(Device, {QueueData.data()});
+    return false;
+  }
+  HeldReadyFence = 1;
+  UINT64 BeforeExecute = 0, Retained = 0;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, BeforeExecute) == S_OK;
+  // Defensive DDI coverage; public replay waits for previous completion.
+  D3D12DDI_HCOMMANDLIST Repeated[] = {
+      {ListData.data()}, {ListData.data()}, {ListData.data()}};
+  Queues.pfnExecuteCommandLists({QueueData.data()}, 3, Repeated);
+  Queues.pfnExecuteCommandLists({QueueData.data()}, 1, Repeated);
+  Good &= WaitForSingleObject(ReadyWaitRegistered, 10000) == WAIT_OBJECT_0 &&
+          feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == BeforeExecute;
+  Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  Lists.pfnCloseCommandList({ListData.data()});
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Retained) == S_OK &&
+          Retained > BeforeExecute;
+  Queues.pfnExecuteCommandLists({QueueData.data()}, 1, Repeated);
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Retained;
+  Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  Lists.pfnCloseCommandList({ListData.data()});
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged > Retained;
+  HeldReadyFence = 0;
+  if (HANDLE Event = HeldReadyEvent.load())
+    Good &= SetEvent(Event) != FALSE;
+  Core.pfnDestroyCommandQueue(Device, {QueueData.data()});
+  HeldReadyEvent = nullptr;
+  Good &= CloseHandle(ReadyWaitRegistered) != FALSE;
+  ReadyWaitRegistered = nullptr;
+  Good &= FenceValues[0] == 10 && FenceValues[1] == 10 && !LiveContexts &&
+          !LiveFences && LastError == S_OK && LastRecordingError == S_OK &&
+          !RecordingErrorCalls &&
+          feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == WithPool;
+  std::puts(
+      Good ? "immutable recording ownership and submission admission PASS"
+           : "immutable recording ownership and submission admission FAIL");
   DestroyPool(PoolData.data());
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == WithPool - PoolSize;
@@ -3563,7 +3663,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     LastError = S_OK;
     Core.pfnDestroyCommandQueue(Device, Queue);
     Good &= LastError == E_INVALIDARG;
-    Good &= LiveFences == 0 && FenceValues[1] == 3;
+    Good &= LiveFences == 0 && FenceValues[1] == FenceValues[0] &&
+            FenceValues[1] >= 6;
     Good &= Owner.LiveCommandQueues == 0 && Owner.LiveCommandRecorders == 0 &&
             Owner.LiveCommandLists == 0 && Owner.LiveCommandPools == 0;
   } else

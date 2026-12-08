@@ -17,4 +17,5 @@ ret
 // CHECK-NEXT: native stage=5 wave=4 artifact={{[1-9][0-9]*}}
 // CHECK-NEXT: compiled and released twice
 // BAD: rejected without object
+// DDI: immutable recording ownership and submission admission PASS
 // DDI: compiled DDI ownership PASS

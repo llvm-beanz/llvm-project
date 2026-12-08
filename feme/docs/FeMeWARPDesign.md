@@ -1375,9 +1375,9 @@ CPU-source copies.
 Owned raw SRV/UAV and CBV roots now map to bounded CPU
 descriptors; the owned compiler disables inferred single-CBV promotion.
 
-- Root constants become submission-local byte blocks, separately mapped to
+- Root constants become immutable command-local byte blocks, separately mapped to
   CBV descriptors by register/space. Partial updates affect the recording
-  state; each command and each submission owns its copied bytes. This reuses
+  state; submitted occurrences retain the original closed recording. This reuses
   descriptor-backed cbuffer lowering rather than inferring one inline block.
 - Root CBV/SRV/UAV descriptors become bounds-checked `FemeDescriptor` records.
   A root descriptor is a bare GPU virtual address with no size, so the runtime
@@ -1522,8 +1522,31 @@ Original recorded-command nodes now reserve their complete fixed extent before
 allocation: dispatch/indirect, buffer/atomic/texture/whole-resource copies,
 immediate writes, queries, UAV clears, barriers and predication. Bundle-recording
 copies use the same admission helper through an explicit recording domain.
-Submission copies use a separate domain and remain outside this slice; no new
-late submission-budget rejection is claimed as clean admission.
+Profile231 eliminates submission copies. A successful direct-list Close
+transfers the original chain to an independently charged immutable owner and
+pre-admits a charged cell for each compatible live queue. Queue creation
+similarly admits cells for existing closed recordings before publication.
+Either failure rolls back; Close reports its genuine list-local error.
+Execute retains these owners without allocating a pending node, cloning any
+commands or requesting another allowance. Per-cell pending counts preserve
+repeated native occurrences, including a reset while an older owner is queued.
+Stable queue-local identities and end-of-Execute markers are encoded in positive
+Ready-fence deltas. A Done wait follows each Ready signal, preventing later
+identities from overwriting one still being consumed. The worker keeps one
+execution batch across all lists in each Execute call, resets predication per
+recording, and releases pending references before publishing Done. Cancellation
+retires all pending references. Owner/cell storage is freed before its allowance.
+This removes native submission snapshots; LLVM/ORC construction and other
+unadmitted infrastructure remain separate gaps.
+
+Public replay follows the documented
+[ExecuteCommandLists contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists):
+previous execution must complete before resubmitting the same closed recording.
+The public control fences completed replay, then queues distinct recordings
+using legal command-list resets behind a CPU-released gate. It releases list
+objects before opening the gate, but retains allocators and referenced objects
+through completion. Native duplicate-occurrence tests exercise stronger internal
+ownership robustness, not an additional public API guarantee.
 Node leases outlive retained pipelines/query data and variable owned fields.
 Variable recording storage is also pre-admitted: copied root ranges/static
 samplers and recorded binding/runtime-extent/static-sampler array capacities.

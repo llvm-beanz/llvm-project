@@ -27,8 +27,10 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
@@ -2198,7 +2200,7 @@ void APIENTRY destroyFence(D3D12DDI_HDEVICE Device, D3D12DDI_HFENCE) {
   --Owner->LiveFences;
 }
 
-struct PendingSubmission;
+struct SubmissionCell;
 struct CommandQueue {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
@@ -2215,9 +2217,9 @@ struct CommandQueue {
   HANDLE RemovalEvent = nullptr;
   HANDLE Worker = nullptr;
   CONDITION_VARIABLE WorkAvailable = CONDITION_VARIABLE_INIT;
-  PendingSubmission *First = nullptr;
-  PendingSubmission *Last = nullptr;
+  SubmissionCell *Cells = nullptr;
   UINT64 Submitted = 0;
+  UINT64 Completed = 0;
   bool Stopping = false;
   std::atomic<HRESULT> Failure{S_OK};
   UINT64 ComputeInvocations = 0;
@@ -2529,7 +2531,6 @@ struct RecordedCommandData {
     ResolveQueries
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
-  bool BeginsList = false;
   void *Pipeline = nullptr;
   UINT64 ThreadsPerGroup = 0;
   FeMeWarpDispatchDesc Dispatch;
@@ -2685,6 +2686,8 @@ HRESULT allocateRecordedCommand(std::unique_ptr<RecordedCommand> &Command,
 void clearCommands(RecordedCommand *&First, RecordedCommand *&Last) {
   while (First) {
     auto *Next = First->Next;
+    feme::probe::WarpMemoryReservation Charge;
+    Charge.swap(First->Charge);
     delete First;
     First = Next;
   }
@@ -2700,13 +2703,110 @@ void appendCommand(RecordedCommand *&First, RecordedCommand *&Last,
   Last = Command;
 }
 
-struct PendingSubmission {
-  PendingSubmission *Next = nullptr;
-  UINT64 Value = 0;
+struct CommandChain {
   RecordedCommand *First = nullptr;
   RecordedCommand *Last = nullptr;
-  ~PendingSubmission() { clearCommands(First, Last); }
+  ~CommandChain() { clearCommands(First, Last); }
 };
+
+struct ImmutableRecording;
+
+// CommandObjectLock protects structural links and recording references.
+struct SubmissionCell {
+  feme::probe::WarpMemoryReservation Charge{};
+  CommandQueue *Queue = nullptr;
+  ImmutableRecording *Recording = nullptr;
+  SubmissionCell *QueueNext = nullptr;
+  SubmissionCell *RecordingNext = nullptr;
+  UINT64 Identity = 0;
+  UINT64 Pending = 0;
+};
+
+struct ImmutableRecording {
+  feme::probe::WarpMemoryReservation Charge{};
+  UINT64 References = 1;
+  CommandChain Commands;
+  SubmissionCell *Cells = nullptr;
+};
+
+void destroySubmissionCell(SubmissionCell *Cell) {
+  assert(!Cell->Pending);
+  auto **QueueEntry = &Cell->Queue->Cells;
+  while (*QueueEntry != Cell)
+    QueueEntry = &(*QueueEntry)->QueueNext;
+  *QueueEntry = Cell->QueueNext;
+  auto **RecordingEntry = &Cell->Recording->Cells;
+  while (*RecordingEntry != Cell)
+    RecordingEntry = &(*RecordingEntry)->RecordingNext;
+  *RecordingEntry = Cell->RecordingNext;
+  feme::probe::WarpMemoryReservation Charge;
+  Charge.swap(Cell->Charge);
+  delete Cell;
+}
+
+void releaseRecording(ImmutableRecording *Recording) {
+  if (!Recording || --Recording->References)
+    return;
+  while (Recording->Cells)
+    destroySubmissionCell(Recording->Cells);
+  feme::probe::WarpMemoryReservation Charge;
+  Charge.swap(Recording->Charge);
+  delete Recording;
+}
+
+SubmissionCell *findSubmissionCell(CommandQueue *Queue,
+                                   ImmutableRecording *Recording) {
+  for (auto *Cell = Recording->Cells; Cell; Cell = Cell->RecordingNext)
+    if (Cell->Queue == Queue)
+      return Cell;
+  return nullptr;
+}
+
+HRESULT createSubmissionCell(CommandQueue *Queue,
+                             ImmutableRecording *Recording) {
+  UINT64 Identity = 0;
+  auto **Entry = &Queue->Cells;
+  while (*Entry && (*Entry)->Identity == Identity) {
+    if (Identity >= (std::numeric_limits<UINT64>::max() - 2) / 2)
+      return E_OUTOFMEMORY;
+    ++Identity;
+    Entry = &(*Entry)->QueueNext;
+  }
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(sizeof(SubmissionCell));
+  if (FAILED(Result))
+    return Result;
+  auto *Cell = new (std::nothrow) SubmissionCell;
+  if (!Cell)
+    return E_OUTOFMEMORY;
+  Cell->Charge.swap(Charge);
+  Cell->Queue = Queue;
+  Cell->Recording = Recording;
+  Cell->Identity = Identity;
+  Cell->QueueNext = *Entry;
+  *Entry = Cell;
+  Cell->RecordingNext = Recording->Cells;
+  Recording->Cells = Cell;
+  return S_OK;
+}
+
+void cancelQueueRecordings(CommandQueue *Queue) {
+  for (;;) {
+    auto *Cell = Queue->Cells;
+    while (Cell && !Cell->Pending)
+      Cell = Cell->QueueNext;
+    if (!Cell)
+      return;
+    Cell->Pending = 0;
+    releaseRecording(Cell->Recording);
+  }
+}
+
+void destroyQueueCells(CommandQueue *Queue) {
+  cancelQueueRecordings(Queue);
+  while (Queue->Cells)
+    destroySubmissionCell(Queue->Cells);
+}
 
 struct CommandList {
   feme::probe::WarpDeviceState *Owner;
@@ -2737,9 +2837,11 @@ struct CommandList {
   UINT64 Marker = 0;
   RecordedCommand *First = nullptr;
   RecordedCommand *Last = nullptr;
+  ImmutableRecording *Closed = nullptr;
   feme::probe::WarpMemoryReservation Charge{};
 
   void clear() {
+    releaseRecording(std::exchange(Closed, nullptr));
     clearCommands(First, Last);
     if (Pipeline)
       FeMeWarpDestroyComputePipeline(Pipeline);
@@ -2753,6 +2855,40 @@ struct CommandList {
 };
 
 CommandList *CommandLists = nullptr;
+
+HRESULT closeRecording(CommandList *List) {
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(sizeof(ImmutableRecording));
+  if (FAILED(Result))
+    return Result;
+  auto *Recording = new (std::nothrow) ImmutableRecording;
+  if (!Recording)
+    return E_OUTOFMEMORY;
+  Recording->Charge.swap(Charge);
+  for (auto *Queue = CommandQueues; Queue; Queue = Queue->Next)
+    if (Queue->Owner == List->Owner && Queue->Flags == List->Flags) {
+      Result = createSubmissionCell(Queue, Recording);
+      if (FAILED(Result)) {
+        releaseRecording(Recording);
+        return Result;
+      }
+    }
+  Recording->Commands.First = std::exchange(List->First, nullptr);
+  Recording->Commands.Last = std::exchange(List->Last, nullptr);
+  List->Closed = Recording;
+  return S_OK;
+}
+
+HRESULT createQueueCells(CommandQueue *Queue) {
+  for (auto *List = CommandLists; List; List = List->Next)
+    if (List->Closed && List->Owner == Queue->Owner &&
+        List->Flags == Queue->Flags) {
+      HRESULT Result = createSubmissionCell(Queue, List->Closed);
+      if (FAILED(Result))
+        return Result;
+    }
+  return S_OK;
+}
 
 CommandList **findCommandList(D3D12DDI_HCOMMANDLIST Handle) {
   return findCommandObject(CommandLists, Handle.pDrvPrivate);
@@ -3194,10 +3330,19 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
   if (SUCCEEDED(Result))
     Result = acquireQueueRemovalEvent(State);
   if (SUCCEEDED(Result)) {
-    State->Worker = CreateThread(nullptr, StackSize, runQueue, State,
-                                 STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    if (!State->Worker)
-      Result = lastWindowsError();
+    CommandObjectAccess Access;
+    Result = createQueueCells(State);
+    if (SUCCEEDED(Result)) {
+      State->Worker = CreateThread(nullptr, StackSize, runQueue, State,
+                                   STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+      if (!State->Worker)
+        Result = lastWindowsError();
+    }
+    if (SUCCEEDED(Result)) {
+      State->Next = CommandQueues;
+      CommandQueues = State;
+    } else
+      destroyQueueCells(State);
   }
   if (FAILED(Result)) {
     std::fprintf(stderr, "FeMe queue creation failed: 0x%08lx\n",
@@ -3209,11 +3354,6 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     }
     State->~CommandQueue();
     return Result;
-  }
-  {
-    CommandObjectAccess Access;
-    State->Next = CommandQueues;
-    CommandQueues = State;
   }
   return S_OK;
 }
@@ -3246,6 +3386,10 @@ void APIENTRY destroyQueue(D3D12DDI_HDEVICE Device,
     return;
   }
   State->Worker = nullptr;
+  {
+    CommandObjectAccess Access;
+    destroyQueueCells(State);
+  }
   HRESULT Result = releaseQueueResources(State);
   if (FAILED(Result)) {
     Owner->HeapCleanupResult = Result;
@@ -3446,6 +3590,8 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
   State->SamplerHeap = {};
 }
 
+void reportRecordingError(CommandList *State, HRESULT Result);
+
 void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
   CommandObjectAccess Access;
   auto *State = *findCommandList(List);
@@ -3455,6 +3601,14 @@ void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
     Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
+  }
+  if (SUCCEEDED(State->RecordingError) &&
+      State->Type == D3D12DDI_COMMAND_LIST_TYPE_DIRECT) {
+    HRESULT Result = closeRecording(State);
+    if (FAILED(Result)) {
+      std::fprintf(stderr, "FeMe WARP immutable recording admission failed\n");
+      reportRecordingError(State, Result);
+    }
   }
   closeListState(State);
 }
@@ -4012,7 +4166,7 @@ void APIENTRY writeBufferImmediate(
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  PendingSubmission Prepared;
+  CommandChain Prepared;
   for (UINT I = 0; I < Count; ++I) {
     auto Mode = Modes ? Modes[I] : D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
     if (Parameters[I].Dst % sizeof(UINT32) ||
@@ -4051,53 +4205,38 @@ void APIENTRY writeBufferImmediate(
   }
 }
 
-enum class CommandCopyDomain { Submission, Recording };
-
-HRESULT copyCommand(const RecordedCommand *Command, PendingSubmission &Prepared,
-                    bool BeginsList, CommandCopyDomain Domain) {
+HRESULT copyCommand(const RecordedCommand *Command, CommandChain &Prepared) {
   std::unique_ptr<RecordedCommand> Owned;
-  if (Domain == CommandCopyDomain::Recording) {
-    UINT64 ExtraBytes = 0;
-    HRESULT Result =
-        Command->Clear
-            ? clearPayloadBytes(Command->Clear->Rects.size(), ExtraBytes)
-            : S_OK;
-    if (SUCCEEDED(Result))
-      Result = allocateRecordedCommand(Owned, ExtraBytes);
-    if (FAILED(Result))
-      return Result;
-  } else {
-    Owned.reset(new (std::nothrow) RecordedCommand);
-    if (!Owned)
-      return E_OUTOFMEMORY;
-  }
+  UINT64 ExtraBytes = 0;
+  HRESULT Result =
+      Command->Clear
+          ? clearPayloadBytes(Command->Clear->Rects.size(), ExtraBytes)
+          : S_OK;
+  if (SUCCEEDED(Result))
+    Result = allocateRecordedCommand(Owned, ExtraBytes);
+  if (FAILED(Result))
+    return Result;
   auto *Copy = Owned.get();
   static_cast<RecordedCommandData &>(*Copy) = *Command;
   Copy->Next = nullptr;
-  Copy->BeginsList = BeginsList;
   Copy->Pipeline = nullptr;
   Copy->Queries = nullptr;
-  auto Allocate = [&](auto &Storage, auto &Charge, std::size_t Count) {
-    return Domain == CommandCopyDomain::Recording
-               ? allocateBindingStorage(Storage, Charge, Count)
-               : (Storage.allocate(Count) ? S_OK : E_OUTOFMEMORY);
-  };
-  HRESULT Result =
-      Allocate(Copy->Bindings, Copy->BindingsCharge, Command->BindingCount);
+  Result = allocateBindingStorage(Copy->Bindings, Copy->BindingsCharge,
+                                  Command->BindingCount);
   if (FAILED(Result))
     return Result;
   if (Command->BindingCount)
     std::copy_n(Command->Bindings.data(), Command->BindingCount,
                 Copy->Bindings.data());
-  Result = Allocate(Copy->RuntimeExtents, Copy->ExtentsCharge,
-                    Command->RuntimeExtentCount);
+  Result = allocateBindingStorage(Copy->RuntimeExtents, Copy->ExtentsCharge,
+                                  Command->RuntimeExtentCount);
   if (FAILED(Result))
     return Result;
   if (Command->RuntimeExtentCount)
     std::copy_n(Command->RuntimeExtents.data(), Command->RuntimeExtentCount,
                 Copy->RuntimeExtents.data());
-  Result = Allocate(Copy->StaticSamplers, Copy->SamplersCharge,
-                    Command->StaticSamplerCount);
+  Result = allocateBindingStorage(Copy->StaticSamplers, Copy->SamplersCharge,
+                                  Command->StaticSamplerCount);
   if (FAILED(Result))
     return Result;
   if (Command->StaticSamplerCount)
@@ -4147,7 +4286,7 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  PendingSubmission Prepared;
+  CommandChain Prepared;
   for (auto *Command = Source->First; Command; Command = Command->Next) {
     // This bundle subset has no inherited graphics or root state.
     if (Command->Type != RecordedCommand::Kind::ImmediateWrite) {
@@ -4155,8 +4294,7 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
       reportObjectError(List, E_NOTIMPL);
       return;
     }
-    HRESULT Result =
-        copyCommand(Command, Prepared, false, CommandCopyDomain::Recording);
+    HRESULT Result = copyCommand(Command, Prepared);
     if (FAILED(Result)) {
       Access.unlock();
       reportRecordingError(State, Result);
@@ -4519,7 +4657,7 @@ void APIENTRY copyResource(D3D12DDI_HCOMMANDLIST List,
   D3D12DDIARG_BUFFER_PLACEMENT Dst{}, Src{};
   Dst.BaseAddress.UMD.hResource = Destination;
   Src.BaseAddress.UMD.hResource = Source;
-  PendingSubmission Prepared;
+  CommandChain Prepared;
   HRESULT Result;
   {
     feme::probe::WarpBufferAccess Access(State->Owner);
@@ -4898,7 +5036,8 @@ void APIENTRY setPredication(D3D12DDI_HCOMMANDLIST List,
   State->append(Command.release());
 }
 
-HRESULT resolveDispatchBindings(CommandQueue *State, RecordedCommand *Command,
+HRESULT resolveDispatchBindings(CommandQueue *State,
+                                const RecordedCommand *Command,
                                 feme::probe::WarpBufferAccess &Buffers,
                                 DispatchBindings &Prepared,
                                 const char *Arguments) {
@@ -5192,21 +5331,19 @@ HRESULT executeUAVClear(feme::probe::WarpBufferAccess &Access,
   return S_OK;
 }
 
-HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
-  feme::probe::WarpExecutionBatch Batch(
-      State->Owner, State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+HRESULT executeRecording(CommandQueue *State,
+                         const ImmutableRecording *Recording,
+                         feme::probe::WarpExecutionBatch &Batch) {
   if (FAILED(Batch.status()))
     return Batch.status();
   HRESULT Result = S_OK;
   bool Predicated = false;
-  for (auto *Command = Submission->First; Command && SUCCEEDED(Result);
-       Command = Command->Next) {
+  for (const auto *Command = Recording->Commands.First;
+       Command && SUCCEEDED(Result); Command = Command->Next) {
     Result = State->Owner->QueueRemovalResult.load();
     if (FAILED(Result))
       break;
     feme::probe::WarpBufferAccess Access(State->Owner, &Batch);
-    if (Command->BeginsList)
-      Predicated = false;
     if (Command->Type == RecordedCommand::Kind::Predication) {
       Predicated = false;
       if (Command->Predicate.Resource.pDrvPrivate) {
@@ -5482,28 +5619,50 @@ void failQueue(CommandQueue *State, HRESULT Result) {
   }
 }
 
+UINT64 cancelQueueWork(CommandQueue *State) {
+  CommandObjectAccess Access;
+  AcquireSRWLockExclusive(&State->Lock);
+  cancelQueueRecordings(State);
+  State->Completed = State->Submitted;
+  UINT64 Value = State->Completed;
+  ReleaseSRWLockExclusive(&State->Lock);
+  return Value;
+}
+
+HRESULT signalQueueDone(CommandQueue *State, UINT64 Value) {
+  std::atomic_thread_fence(std::memory_order_seq_cst);
+  D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMCPU Signal{};
+  Signal.ObjectCount = 1;
+  Signal.ObjectHandleArray = &State->DoneFence;
+  Signal.FenceValueArray = &Value;
+  return checkedCallbackResult(
+      State->Owner,
+      State->Owner->KTCallbacks->pfnSignalSynchronizationObjectFromCpuCb(
+          State->Owner->RTDevice, &Signal));
+}
+
 DWORD WINAPI runQueue(void *Argument) {
   auto *State = static_cast<CommandQueue *>(Argument);
+  std::optional<feme::probe::WarpExecutionBatch> Batch;
   for (;;) {
     AcquireSRWLockExclusive(&State->Lock);
-    while (!State->First && !State->Stopping) {
+    while (State->Completed == State->Submitted && !State->Stopping) {
       if (!SleepConditionVariableSRW(&State->WorkAvailable, &State->Lock,
                                      INFINITE, 0)) {
         HRESULT Result = lastWindowsError();
         State->Stopping = true;
         ReleaseSRWLockExclusive(&State->Lock);
         failQueue(State, Result);
+        cancelQueueWork(State);
         return 0;
       }
     }
-    if (!State->First) {
+    if (State->Completed == State->Submitted) {
       ReleaseSRWLockExclusive(&State->Lock);
       return 0;
     }
-    std::unique_ptr<PendingSubmission> Submission(State->First);
-    State->First = Submission->Next;
-    if (!State->First)
-      State->Last = nullptr;
+    UINT64 Previous = State->Completed;
+    UINT64 Target = Previous + 1;
     ReleaseSRWLockExclusive(&State->Lock);
 
     auto *Owner = State->Owner;
@@ -5514,7 +5673,7 @@ DWORD WINAPI runQueue(void *Argument) {
       D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU Wait{};
       Wait.ObjectCount = 1;
       Wait.ObjectHandleArray = &State->ReadyFence;
-      Wait.FenceValueArray = &Submission->Value;
+      Wait.FenceValueArray = &Target;
       Wait.hAsyncEvent = State->ReadyEvent;
       Result = checkedCallbackResult(
           Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromCpuCb(
@@ -5528,44 +5687,60 @@ DWORD WINAPI runQueue(void *Argument) {
       else if (Wait != WAIT_OBJECT_0 + 1)
         Result = Wait == WAIT_FAILED ? lastWindowsError() : E_UNEXPECTED;
     }
+    UINT64 Ready = 0;
+    SubmissionCell *Cell = nullptr;
+    bool EndsBatch = false;
     if (SUCCEEDED(Result)) {
-      UINT64 Ready = *State->ReadyValue;
-      if (Ready < Submission->Value ||
-          Ready == std::numeric_limits<UINT64>::max())
+      Ready = *State->ReadyValue;
+      if (Ready <= Previous || Ready == std::numeric_limits<UINT64>::max())
         Result = DXGI_ERROR_DEVICE_REMOVED;
+      else {
+        // Each positive delta names a cell and the Execute batch boundary.
+        UINT64 Encoded = Ready - Previous - 1;
+        EndsBatch = Encoded & 1;
+        CommandObjectAccess Access;
+        AcquireSRWLockExclusive(&State->Lock);
+        Cell = State->Cells;
+        while (Cell && Cell->Identity != Encoded / 2)
+          Cell = Cell->QueueNext;
+        if (!Cell || !Cell->Pending || Ready > State->Submitted)
+          Result = DXGI_ERROR_DEVICE_REMOVED;
+        ReleaseSRWLockExclusive(&State->Lock);
+      }
     }
-    if (SUCCEEDED(Result))
-      Result = executeSubmission(State, Submission.get());
-    if (FAILED(Result))
+    if (SUCCEEDED(Result)) {
+      if (!Batch)
+        Batch.emplace(Owner, State->Flags == D3D12DDI_COMMAND_QUEUE_FLAG_COPY);
+      Result = executeRecording(State, Cell->Recording, *Batch);
+    }
+    if (EndsBatch || FAILED(Result))
+      Batch.reset();
+    if (FAILED(Result)) {
       failQueue(State, Result);
-
-    std::atomic_thread_fence(std::memory_order_seq_cst);
-    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMCPU Signal{};
-    Signal.ObjectCount = 1;
-    Signal.ObjectHandleArray = &State->DoneFence;
-    Signal.FenceValueArray = &Submission->Value;
-    Result = checkedCallbackResult(
-        Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromCpuCb(
-                   Owner->RTDevice, &Signal));
+      Ready = cancelQueueWork(State);
+    } else {
+      CommandObjectAccess Access;
+      AcquireSRWLockExclusive(&State->Lock);
+      State->Completed = Ready;
+      if (!--Cell->Pending)
+        releaseRecording(Cell->Recording);
+      ReleaseSRWLockExclusive(&State->Lock);
+    }
+    HRESULT Signaled = signalQueueDone(State, Ready);
+    if (FAILED(Signaled)) {
+      failQueue(State, Signaled);
+      Batch.reset();
+      UINT64 Last = cancelQueueWork(State);
+      if (Last != Ready) {
+        HRESULT Cleanup = signalQueueDone(State, Last);
+        if (FAILED(Cleanup))
+          failQueue(State, Cleanup);
+      }
+      return 0;
+    }
     if (FAILED(Result))
-      failQueue(State, Result);
+      return 0;
   }
-}
-
-HRESULT snapshotSubmission(UINT Count, const D3D12DDI_HCOMMANDLIST *Lists,
-                           PendingSubmission &Submission) {
-  for (UINT I = 0; I < Count; ++I)
-    for (auto *Command =
-             static_cast<CommandList *>(Lists[I].pDrvPrivate)->First;
-         Command; Command = Command->Next) {
-      HRESULT Result = copyCommand(
-          Command, Submission,
-          Command == static_cast<CommandList *>(Lists[I].pDrvPrivate)->First,
-          CommandCopyDomain::Submission);
-      if (FAILED(Result))
-        return Result;
-    }
-  return S_OK;
 }
 
 void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
@@ -5578,75 +5753,78 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
   }
   if (!Count)
     return;
-  std::unique_ptr<PendingSubmission> Submission(new (std::nothrow)
-                                                    PendingSubmission);
-  if (!Submission) {
-    reportError({State->Owner}, E_OUTOFMEMORY);
-    return;
-  }
   HRESULT Result = S_OK;
   {
     CommandObjectAccess Access;
+    AcquireSRWLockExclusive(&State->Lock);
+    UINT64 Final = State->Submitted;
     for (UINT I = 0; I < Count; ++I) {
       auto *List = *findCommandList(Lists[I]);
       if (!List || List->Owner != State->Owner || List->Open ||
           FAILED(List->RecordingError) ||
           List->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
           List->Flags != State->Flags || !List->Epoch || !List->Epoch->Alive ||
-          List->Generation != List->Epoch->Generation) {
+          List->Generation != List->Epoch->Generation || !List->Closed) {
         Result = E_INVALIDARG;
         break;
       }
+      auto *Cell = findSubmissionCell(State, List->Closed);
+      if (!Cell) {
+        Result = E_UNEXPECTED;
+        break;
+      }
+      UINT64 Delta = Cell->Identity * 2 + (I == Count - 1) + 1;
+      if (Delta >= std::numeric_limits<UINT64>::max() - Final ||
+          (!Cell->Pending &&
+           List->Closed->References == std::numeric_limits<UINT64>::max())) {
+        Result = E_UNEXPECTED;
+        break;
+      }
+      Final += Delta;
     }
+    if (FAILED(Result)) {
+      ReleaseSRWLockExclusive(&State->Lock);
+      Access.unlock();
+      reportError({State->Owner}, Result);
+      return;
+    }
+    Result = State->Owner->QueueRemovalResult.load();
     if (SUCCEEDED(Result))
-      Result = snapshotSubmission(Count, Lists, *Submission);
-  }
-  if (FAILED(Result)) {
-    reportError({State->Owner}, Result);
-    return;
-  }
-  AcquireSRWLockExclusive(&State->Lock);
-  Result = State->Owner->QueueRemovalResult.load();
-  if (SUCCEEDED(Result))
-    Result = State->Failure.load();
-  if (SUCCEEDED(Result) &&
-      (State->Stopping ||
-       State->Submitted >= std::numeric_limits<UINT64>::max() - 1))
-    Result = E_UNEXPECTED;
-  Submission->Value = State->Submitted + 1;
-  auto *Owner = State->Owner;
-  if (SUCCEEDED(Result)) {
-    // Ready is queued after any runtime kernel waits; Done keeps subsequent
-    // runtime signals behind completion of the owned CPU commands.
-    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal{};
-    Signal.hContext = State->Context;
-    Signal.ObjectCount = 1;
-    Signal.ObjectHandleArray = &State->ReadyFence;
-    Signal.MonitoredFenceValueArray = &Submission->Value;
-    Result = checkedCallbackResult(
-        Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromGpuCb(
-                   Owner->RTDevice, &Signal));
-  }
-  if (SUCCEEDED(Result)) {
-    D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU Wait{};
-    Wait.hContext = State->Context;
-    Wait.ObjectCount = 1;
-    Wait.ObjectHandleArray = &State->DoneFence;
-    Wait.MonitoredFenceValueArray = &Submission->Value;
-    Result = checkedCallbackResult(
-        Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromGpuCb(
-                   Owner->RTDevice, &Wait));
-  }
-  if (SUCCEEDED(Result)) {
-    State->Submitted = Submission->Value;
-    if (State->Last)
-      State->Last->Next = Submission.get();
-    else
-      State->First = Submission.get();
-    State->Last = Submission.release();
+      Result = State->Failure.load();
+    if (SUCCEEDED(Result) && State->Stopping)
+      Result = E_UNEXPECTED;
+    auto *Owner = State->Owner;
+    for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
+      auto *Recording =
+          static_cast<CommandList *>(Lists[I].pDrvPrivate)->Closed;
+      auto *Cell = findSubmissionCell(State, Recording);
+      if (!Cell->Pending++)
+        ++Recording->References;
+      State->Submitted += Cell->Identity * 2 + (I == Count - 1) + 1;
+      UINT64 Value = State->Submitted;
+      // Done keeps each next Ready identity stable until CPU completion.
+      D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal{};
+      Signal.hContext = State->Context;
+      Signal.ObjectCount = 1;
+      Signal.ObjectHandleArray = &State->ReadyFence;
+      Signal.MonitoredFenceValueArray = &Value;
+      Result = checkedCallbackResult(
+          Owner, Owner->KTCallbacks->pfnSignalSynchronizationObjectFromGpuCb(
+                     Owner->RTDevice, &Signal));
+      if (SUCCEEDED(Result)) {
+        D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMGPU Wait{};
+        Wait.hContext = State->Context;
+        Wait.ObjectCount = 1;
+        Wait.ObjectHandleArray = &State->DoneFence;
+        Wait.MonitoredFenceValueArray = &Value;
+        Result = checkedCallbackResult(
+            Owner, Owner->KTCallbacks->pfnWaitForSynchronizationObjectFromGpuCb(
+                       Owner->RTDevice, &Wait));
+      }
+    }
     WakeConditionVariable(&State->WorkAvailable);
+    ReleaseSRWLockExclusive(&State->Lock);
   }
-  ReleaseSRWLockExclusive(&State->Lock);
   if (FAILED(Result))
     failQueue(State, Result);
 }

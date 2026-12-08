@@ -771,6 +771,41 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v231 pre-admitted immutable submission ownership
+
+The ordered fake-KMD prerequisite087b26b1fcbb preserves successive Ready
+signals behind their Done waits and notifies future CPU waits. The production
+submission path now transfers original chains into charged immutable owners
+at direct-list Close and pre-admits compatible queue cells at Close/queue
+creation. Execute allocates no pending node or command snapshot. Stable cell
+identities and batch boundaries use positive Ready deltas, each followed by
+a Done wait. Pending references survive list reset/destruction; cancellation
+retires them. One resource-state batch still spans each Execute call.
+
+The focused native fixture requires genuine Close-owner quota failure,
+list-local error only, allocator/new-list recovery, queue-cell denial with
+complete rollback, unchanged allowance during duplicate submissions and exact
+completion10 after held originals/replacements survive two resets.
+The first four focused fixtures pass in10.72s.
+
+The new public owned/reference controls both pass a literal atomic trace
+`1,2,1,1,1,3`, counter6, complete readback guards and unchanged upload bytes.
+They fence replay of completed recordings, legally reset pending lists and
+release list objects behind a held gate while retaining allocators and
+referenced objects until completion. The initial proposed unfenced replay
+with early allocator retirement is not a valid stock oracle; its failed logs
+are preserved separately. Native defensive duplicate-DDI tests do not extend
+the public API contract.
+
+The initial required public quota gate correctly fails because the control
+block attempt is denied earlier at reflection. Changing only its query-holder
+count8454 to8445 restores the intended control-block diagnostic; all eleven
+required phase markers and recovery checks remain. The six public replay,
+commands, fences and bounded-admission controls then pass in10.90s.
+Profile231 registers8146 unique required gates,8167 compiler controls and8201
+total package tests. These initial focused results do not replace the full
+committed-source regression or close W2's remaining obligations.
+
 #### Profile v230 allocation-free native geometry and refusal boundary
 
 Portable prerequisite5258671c5d57 preserves the existing vector-returning
