@@ -709,6 +709,7 @@ public:
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease Charge;
+  CompilerMemoryLease ReflectionCharge;
   std::shared_ptr<feme::cpu::CompiledStage> Stage;
   feme::dxil::ShaderBindingRequirements Bindings;
   bool HasBindings;
@@ -807,21 +808,19 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
                                          "feme.cpu.cooperative_execution", 1);
   constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
-  std::uint64_t Bytes = sizeof(SharedShader);
-  auto AddBytes = [&](std::uint64_t Extra) {
-    if (Extra > Maximum - Bytes)
+  std::uint64_t Bytes = sizeof(SharedShader) + sizeof(feme::cpu::CompiledStage);
+  auto AddBytes = [&](std::uint64_t Count, std::uint64_t ElementSize = 1) {
+    if (Count > Maximum / ElementSize || Count * ElementSize > Maximum - Bytes)
       return false;
-    Bytes += Extra;
+    Bytes += Count * ElementSize;
     return true;
   };
-  if (Bindings.capacity() > Maximum / sizeof(Bindings[0]) ||
-      !AddBytes(Bindings.capacity() * sizeof(Bindings[0]))) {
+  if (!AddBytes(Bindings.capacity(), sizeof(Bindings[0]))) {
     llvm::errs() << "FeMe WARP compiler: binding capacity overflow\n";
     return OutOfMemory;
   }
   for (const auto &Binding : Bindings)
-    if (Binding.Function.capacity() == Maximum ||
-        !AddBytes(Binding.Function.capacity() + 1)) {
+    if (!AddBytes(Binding.Function.capacity()) || !AddBytes(1)) {
       llvm::errs() << "FeMe WARP compiler: binding name capacity overflow\n";
       return OutOfMemory;
     }
@@ -846,6 +845,25 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   if (!(*Result)->EntryFn) {
     llvm::errs() << "FeMe WARP shader compiler: missing native entry point\n";
     return CompileFailure;
+  }
+  Bytes = 0;
+  const auto &Native = **Result;
+  const auto &Resources = Native.getResourceInfo();
+  if (!AddBytes(Resources.EntryName.capacity()) || !AddBytes(1) ||
+      !AddBytes(Resources.StaticHeapIndices.capacity(),
+                sizeof(std::uint32_t)) ||
+      !AddBytes(Resources.BoundRanges.capacity(),
+                sizeof(feme::cpu::BoundResourceRange)) ||
+      !AddBytes(Native.Signature.capacity()) ||
+      (Native.ReferenceInvocationMutex &&
+       !AddBytes(sizeof(*Native.ReferenceInvocationMutex)))) {
+    llvm::errs() << "FeMe WARP compiler: native reflection capacity overflow\n";
+    return OutOfMemory;
+  }
+  Admitted = Storage->ReflectionCharge.reserve(Info->Memory, Bytes);
+  if (Admitted) {
+    llvm::errs() << "FeMe WARP compiler: native reflection admission failed\n";
+    return Admitted;
   }
   Storage->Stage = std::move(*Result);
   auto *Object = new (std::nothrow)

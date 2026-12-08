@@ -801,8 +801,30 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
          WithoutShader = 0, Charged = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
+  struct MemoryTrace {
+    FeMeWarpMemoryCallbacks Base =
+        feme::probe::getWarpCompilerMemoryCallbacks();
+    unsigned Requests = 0;
+    UINT64 ReflectionStart = 0;
+    bool Good = true;
+  } Trace;
+  FeMeWarpMemoryCallbacks Memory;
+  Memory.Context = &Trace;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes, void **Token) {
+    auto &Trace = *static_cast<MemoryTrace *>(Context);
+    if (++Trace.Requests == 3) {
+      UINT64 Limit = 0;
+      Trace.Good &= feme::probe::getWarpMemoryBudget(
+                        Limit, Trace.ReflectionStart) == S_OK;
+    }
+    return Trace.Base.Reserve(Trace.Base.Context, Bytes, Token);
+  };
+  Memory.Release = [](void *Context, void *Token) {
+    auto &Trace = *static_cast<MemoryTrace *>(Context);
+    Trace.Base.Release(Trace.Base.Context, Token);
+  };
   FeMeWarpCompiledShaderInfo Info;
-  Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
+  Info.Memory = &Memory;
   void *Raw = nullptr;
   auto Compile = ((Tokens[0] >> 4) & 0xf) == 6 ? FeMeWarpCompileDXILProgram
                                                : FeMeWarpCompileRawDXBC;
@@ -812,9 +834,35 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
       Raw, FeMeWarpDestroyCompiledShader);
   if (Result != S_OK || !Shader)
     return false;
-  bool Good = !Info.Memory &&
+  bool Good = !Info.Memory && Trace.Good && Trace.Requests == 3 &&
               feme::probe::getWarpMemoryBudget(Limit, WithShader) == S_OK &&
-              WithShader > Before;
+              WithShader > Trace.ReflectionStart &&
+              Trace.ReflectionStart > Before;
+  if (!Good)
+    return false;
+  {
+    UINT64 Available = WithShader - Before - 1;
+    if (Available >= Limit - WithShader)
+      return false;
+    feme::probe::WarpMemoryReservation Pending;
+    if (Pending.reserve(Limit - WithShader - Available) != S_OK)
+      return false;
+    Trace.Requests = 0;
+    Trace.ReflectionStart = 0;
+    FeMeWarpCompiledShaderInfo DeniedInfo;
+    DeniedInfo.Memory = &Memory;
+    void *DeniedRaw = nullptr;
+    Result = Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
+                     &DeniedRaw, &DeniedInfo);
+    std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Denied(
+        DeniedRaw, FeMeWarpDestroyCompiledShader);
+    Good &= Result == E_OUTOFMEMORY && !Denied && Trace.Good &&
+            Trace.Requests == 3 && Trace.ReflectionStart > Limit - Available &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit - Available;
+  }
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == WithShader;
   auto DestroyPipeline =
       Compute ? FeMeWarpDestroyComputePipeline : FeMeWarpDestroyVertexPipeline;
   using PipelineHandle = std::unique_ptr<void, decltype(DestroyPipeline)>;

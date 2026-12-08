@@ -1,0 +1,12 @@
+# Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# RUN: %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "print('needle')"
+# RUN: not %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "print('other')" 2>&1 | FileCheck %s --check-prefix=MISSING
+# RUN: not %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "import sys; print('needle'); sys.exit(7)" 2>&1 | FileCheck %s --check-prefix=CHILD
+
+# MISSING: other
+# MISSING: Required probe output missing: needle
+# CHILD: needle
+# CHILD-NOT: Required probe output missing:

@@ -11793,15 +11793,46 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     return Result;
   First.Reset();
   Second.Reset();
-  constexpr char AdmissionShader[] = "[numthreads(1,1,1)] void main() {}";
+  constexpr char AdmissionShader[] = R"(
+ByteAddressBuffer input[128] : register(t0);
+ByteAddressBuffer extra1 : register(t0, space1);
+ByteAddressBuffer extra2 : register(t0, space2);
+ByteAddressBuffer extra3 : register(t0, space3);
+ByteAddressBuffer extra4 : register(t0, space4);
+RWByteAddressBuffer output : register(u0);
+[numthreads(1,1,1)] void main() {
+  uint value = extra1.Load(0) + extra2.Load(0) +
+               extra3.Load(0) + extra4.Load(0);
+  [unroll] for (uint i = 0; i < 128; ++i)
+    value += input[i].Load(0);
+  output.Store(0, value);
+}
+)";
   ComPtr<ID3DBlob> AdmissionBytecode, AdmissionRootBlob, AdmissionErrors;
   Result = report("Compile admission shader",
                   D3DCompile(AdmissionShader, sizeof(AdmissionShader) - 1,
-                             "admission", nullptr, nullptr, "main", "cs_5_0", 0,
+                             "admission", nullptr, nullptr, "main", "cs_5_1", 0,
                              0, &AdmissionBytecode, &AdmissionErrors));
   if (FAILED(Result))
     return Result;
   D3D12_ROOT_SIGNATURE_DESC AdmissionRootDesc{};
+  D3D12_DESCRIPTOR_RANGE AdmissionRanges[6]{};
+  AdmissionRanges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+  AdmissionRanges[0].NumDescriptors = 128;
+  AdmissionRanges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+  AdmissionRanges[1].NumDescriptors = 1;
+  AdmissionRanges[1].OffsetInDescriptorsFromTableStart = 128;
+  for (UINT I = 0; I < 4; ++I) {
+    AdmissionRanges[I + 2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    AdmissionRanges[I + 2].NumDescriptors = 1;
+    AdmissionRanges[I + 2].RegisterSpace = I + 1;
+    AdmissionRanges[I + 2].OffsetInDescriptorsFromTableStart = 129 + I;
+  }
+  D3D12_ROOT_PARAMETER AdmissionTable{};
+  AdmissionTable.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  AdmissionTable.DescriptorTable = {6, AdmissionRanges};
+  AdmissionRootDesc.NumParameters = 1;
+  AdmissionRootDesc.pParameters = &AdmissionTable;
   Result = report("Serialize admission shader root",
                   D3D12SerializeRootSignature(
                       &AdmissionRootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
@@ -11817,7 +11848,8 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (FAILED(Result))
     return Result;
   D3D12_DESCRIPTOR_HEAP_DESC ShaderWindowDesc{};
-  ShaderWindowDesc.NumDescriptors = 1;
+  // Admit captured bindings and the fixed stage, but not retained reflection.
+  ShaderWindowDesc.NumDescriptors = 91;
   ComPtr<ID3D12DescriptorHeap> ShaderWindow;
   Result = report("Admit shader metadata window",
                   Device->CreateDescriptorHeap(&ShaderWindowDesc,
@@ -11828,6 +11860,12 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   AdmissionPipelineDesc.pRootSignature = AdmissionRoot.Get();
   AdmissionPipelineDesc.CS = {AdmissionBytecode->GetBufferPointer(),
                               AdmissionBytecode->GetBufferSize()};
+  // Align the queue-sized remainder to deny reflection, not a later wrapper.
+  Queries.Count = 8;
+  Result = report("Admit compiler quota alignment query storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
   Desc.Width = 4 * 1024 * 1024 - 65536;
   Result =
       report("Admit command metadata budget holder", Create(Device, First));
