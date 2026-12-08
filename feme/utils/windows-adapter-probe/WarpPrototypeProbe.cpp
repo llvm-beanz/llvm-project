@@ -11793,6 +11793,41 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     return Result;
   First.Reset();
   Second.Reset();
+  Desc.Width = 4 * 1024 * 1024 - 65536;
+  Result =
+      report("Admit command metadata budget holder", Create(Device, First));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Device4> ListDevice;
+  Result = Device->QueryInterface(IID_PPV_ARGS(&ListDevice));
+  if (FAILED(Result))
+    return report("Query closed-list admission interface", Result);
+  std::vector<ComPtr<ID3D12GraphicsCommandList>> AdmittedLists;
+  ComPtr<ID3D12GraphicsCommandList> ClosedList;
+  for (UINT I = 0; I < 32; ++I) {
+    Result = ListDevice->CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                            D3D12_COMMAND_LIST_FLAG_NONE,
+                                            IID_PPV_ARGS(&ClosedList));
+    if (FAILED(Result))
+      break;
+    if (!ClosedList)
+      return report("Closed-list admission returned an empty object",
+                    E_UNEXPECTED);
+    AdmittedLists.push_back(std::move(ClosedList));
+  }
+  report("Over-cap closed command-list metadata", Result);
+  if (Result != E_OUTOFMEMORY || ClosedList || AdmittedLists.empty() ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Command-list denial was not clean out-of-memory", E_FAIL);
+  AdmittedLists.clear();
+  Result = report("Recover command-list admission after metadata retirement",
+                  ListDevice->CreateCommandList1(
+                      0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                      D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&ClosedList)));
+  if (FAILED(Result))
+    return Result;
+  ClosedList.Reset();
+  First.Reset();
   Result = report("Admission recovery removal reason",
                   Other->GetDeviceRemovedReason());
   if (SUCCEEDED(Result))

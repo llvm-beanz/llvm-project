@@ -739,65 +739,162 @@ bool testStaticSamplers(D3D12DDI_HDEVICE Device,
   return Good;
 }
 
-bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
-                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+template <typename Create, typename Destroy>
+bool testObjectMemoryAdmission(SIZE_T Size, UINT64 MinimumCharge,
+                               Create CreateObject, Destroy DestroyObject) {
   UINT64 Limit = 0, Before = 0, Charged = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
-  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
-  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
-  Args.pRootSignature_1_1 = &Desc;
-  Args.NodeMask = 1;
-  SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   if (!Size)
     return false;
   Storage Data(Size), Other(Size);
-  D3D12DDI_HROOTSIGNATURE Root{Data.data()}, Second{Other.data()};
-  if (Core.pfnCreateRootSignature(Device, &Args, Root) != S_OK)
+  if (CreateObject(Data.data()) != S_OK)
     return false;
   bool Good = feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
-              Charged > Before + Size;
+              Charged >= Before + MinimumCharge;
   UINT64 Required = Charged - Before;
-  Core.pfnDestroyRootSignature(Device, Root);
+  DestroyObject(Data.data());
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
   if (!Good || Required > Limit - Before)
     return false;
   for (UINT64 Available : {UINT64(Size - 1), UINT64(Size), Required}) {
     feme::probe::WarpMemoryReservation Pending;
-    if (Pending.reserve(Limit - Before - Available) != S_OK)
+    if (Limit - Before > Available &&
+        Pending.reserve(Limit - Before - Available) != S_OK)
       return false;
     std::memset(Data.data(), 0x5a, Size);
     LastError = S_OK;
-    HRESULT Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+    HRESULT Created = CreateObject(Data.data());
     if (Available == Required) {
       Good &= Created == S_OK &&
               feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
               Charged == Limit;
       std::memset(Other.data(), 0x5a, Size);
-      HRESULT SecondCreated =
-          Core.pfnCreateRootSignature(Device, &Args, Second);
+      HRESULT SecondCreated = CreateObject(Other.data());
       Good &= SecondCreated == E_OUTOFMEMORY;
       for (SIZE_T I = 0; I < Size; ++I)
         Good &= static_cast<unsigned char *>(Other.data())[I] == 0x5a;
       if (SecondCreated == S_OK)
-        Core.pfnDestroyRootSignature(Device, Second);
+        DestroyObject(Other.data());
     } else {
       Good &= Created == E_OUTOFMEMORY;
       for (SIZE_T I = 0; I < Size; ++I)
         Good &= static_cast<unsigned char *>(Data.data())[I] == 0x5a;
     }
     if (Created == S_OK)
-      Core.pfnDestroyRootSignature(Device, Root);
+      DestroyObject(Data.data());
     Good &= LastError == S_OK &&
             feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
             Charged == Limit - Available;
   }
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
+  return Good;
+}
+
+bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
+                             const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  Args.pRootSignature_1_1 = &Desc;
+  Args.NodeMask = 1;
+  SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+  bool Good = testObjectMemoryAdmission(
+      Size, Size + 1,
+      [&](void *Data) {
+        return Core.pfnCreateRootSignature(Device, &Args, {Data});
+      },
+      [&](void *Data) { Core.pfnDestroyRootSignature(Device, {Data}); });
   std::puts(Good ? "root signature memory admission PASS"
                  : "root signature memory admission FAIL");
+  return Good;
+}
+
+bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
+                                const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 PoolArgs{};
+  SIZE_T PoolSize = Core.pfnCalcPrivateCommandPoolSize(Device, &PoolArgs);
+  auto CreatePool = [&](void *Data) {
+    return Core.pfnCreateCommandPool(Device, &PoolArgs, {Data});
+  };
+  auto DestroyPool = [&](void *Data) {
+    Core.pfnDestroyCommandPool(Device, {Data});
+  };
+  bool Good = testObjectMemoryAdmission(PoolSize, PoolSize + 1, CreatePool,
+                                        DestroyPool);
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
+  RecorderArgs.QueueFlags =
+      D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  SIZE_T RecorderSize =
+      Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs);
+  auto CreateRecorder = [&](void *Data) {
+    return Core.pfnCreateCommandRecorder(Device, &RecorderArgs, {Data});
+  };
+  auto DestroyRecorder = [&](void *Data) {
+    Core.pfnDestroyCommandRecorder(Device, {Data});
+  };
+  Good &= testObjectMemoryAdmission(RecorderSize, RecorderSize, CreateRecorder,
+                                    DestroyRecorder);
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 ListArgs{};
+  ListArgs.NodeMask = 1;
+  ListArgs.QueueFlags = RecorderArgs.QueueFlags;
+  SIZE_T ListSize = Core.pfnCalcPrivateCommandListSize(Device, &ListArgs);
+  auto CreateList = [&](void *Data) {
+    return Core.pfnCreateCommandList(Device, &ListArgs, {Data},
+                                     {Device.pDrvPrivate});
+  };
+  auto DestroyList = [&](void *Data) {
+    Core.pfnDestroyCommandList(Device, {Data});
+  };
+  Good &=
+      testObjectMemoryAdmission(ListSize, ListSize, CreateList, DestroyList);
+  if (!Good)
+    return false;
+
+  UINT64 Limit = 0, Before = 0, Charged = 0, WithPool = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  Storage PoolData(PoolSize), RecorderData(RecorderSize), ListData(ListSize);
+  if (CreatePool(PoolData.data()) != S_OK)
+    return false;
+  if (CreateRecorder(RecorderData.data()) != S_OK) {
+    DestroyPool(PoolData.data());
+    return false;
+  }
+  if (CreateList(ListData.data()) != S_OK) {
+    DestroyRecorder(RecorderData.data());
+    DestroyPool(PoolData.data());
+    return false;
+  }
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, {RecorderData.data()},
+                                                {PoolData.data()});
+  D3D12DDI_COMMAND_LIST_FUNCS_3D_0062 Lists{};
+  if (feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_COMMAND_LIST_3D,
+                                          &Lists, sizeof(Lists), 0) != S_OK) {
+    DestroyList(ListData.data());
+    DestroyRecorder(RecorderData.data());
+    DestroyPool(PoolData.data());
+    return false;
+  }
+  D3D12DDIARG_RESETCOMMANDLIST_0040 Reset{};
+  Reset.hDrvCommandRecorder = {RecorderData.data()};
+  Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  Lists.pfnCloseCommandList({ListData.data()});
+  Good &= feme::probe::getWarpMemoryBudget(Limit, WithPool) == S_OK &&
+          WithPool > Before + PoolSize + RecorderSize + ListSize;
+  DestroyPool(PoolData.data());
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == WithPool - PoolSize;
+  DestroyRecorder(RecorderData.data());
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == WithPool - PoolSize - RecorderSize;
+  DestroyList(ListData.data());
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before && LastError == S_OK;
+  std::puts(Good ? "command metadata and retained epoch admission PASS"
+                 : "command metadata and retained epoch admission FAIL");
   return Good;
 }
 
@@ -1618,6 +1715,12 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     return false;
   Storage PipelineStorage(PipelineSize);
   D3D12DDI_HPIPELINESTATE Pipeline{PipelineStorage.data()};
+  Good &= testObjectMemoryAdmission(
+      PipelineSize, PipelineSize,
+      [&](void *Data) {
+        return Core.pfnCreatePipelineState(Device, &PipelineArgs, {Data}, {});
+      },
+      [&](void *Data) { Core.pfnDestroyPipelineState(Device, {Data}); });
   Good &= Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {}) ==
               S_OK &&
           Owner.LivePipelines == 1;
@@ -3243,6 +3346,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
   Good &= testStaticSamplers(Device, Core);
   Good &= testRootMemoryAdmission(Device, Core);
+  Good &= testCommandMemoryAdmission(Device, Core);
   Good &= testRootVolatility(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);

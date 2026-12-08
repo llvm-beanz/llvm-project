@@ -1111,6 +1111,7 @@ void APIENTRY destroyShader(D3D12DDI_HDEVICE Device, D3D12DDI_HSHADER Shader) {
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 struct PoolEpoch {
+  feme::probe::WarpMemoryReservation Charge{};
   std::atomic<UINT> References{1};
   UINT64 Generation = 0;
   UINT Recording = 0;
@@ -1308,6 +1309,7 @@ struct CommandPool {
   std::vector<UINT8> Bytes;
   PoolEpoch *Epoch;
   CommandPool *Next;
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 CommandPool *CommandPools = nullptr;
@@ -1331,11 +1333,19 @@ HRESULT APIENTRY createCommandPool(
   CommandObjectAccess Access;
   if (*findCommandObject(CommandPools, Pool.pDrvPrivate))
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge, EpochCharge;
+  HRESULT Result = Charge.reserve(sizeof(CommandPool));
+  if (SUCCEEDED(Result))
+    Result = EpochCharge.reserve(sizeof(PoolEpoch));
+  if (FAILED(Result))
+    return Result;
   auto *Epoch = new (std::nothrow) PoolEpoch;
   if (!Epoch)
     return E_OUTOFMEMORY;
+  Epoch->Charge.swap(EpochCharge);
   CommandPools =
       new (Pool.pDrvPrivate) CommandPool{Owner, {}, Epoch, CommandPools};
+  CommandPools->Charge.swap(Charge);
   ++Owner->LiveCommandPools;
   return S_OK;
 }
@@ -1890,6 +1900,7 @@ struct PipelineObject {
   void *Compiled;
   bool Compute;
   UINT64 ThreadsPerGroup;
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 PipelineObject *Pipelines = nullptr;
@@ -2029,6 +2040,12 @@ HRESULT APIENTRY createPipeline(
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Pipeline.pDrvPrivate)
     return E_INVALIDARG;
+  {
+    CommandObjectAccess Access;
+    if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate))
+      return E_INVALIDARG;
+  }
+  feme::probe::WarpMemoryReservation Charge;
   bool Compute = false;
   void *Compiled = nullptr;
   UINT64 ThreadsPerGroup = 0;
@@ -2037,6 +2054,9 @@ HRESULT APIENTRY createPipeline(
     FeMeWarpVertexPipelineDesc Desc;
     const ShaderObject *Stage = nullptr;
     HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute);
+    if (FAILED(Result))
+      return Result;
+    Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
     Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
@@ -2056,6 +2076,7 @@ HRESULT APIENTRY createPipeline(
   }
   Pipelines = new (Pipeline.pDrvPrivate)
       PipelineObject{Pipelines, Owner, Compiled, Compute, ThreadsPerGroup};
+  Pipelines->Charge.swap(Charge);
   ++Owner->LivePipelines;
   ++PipelinesCreated;
   return S_OK;
@@ -2193,6 +2214,7 @@ struct CommandRecorder {
   PoolEpoch *Target = nullptr;
   bool InUse = false;
   CommandRecorder *Next = nullptr;
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 CommandRecorder *CommandRecorders = nullptr;
@@ -2476,6 +2498,7 @@ struct CommandList {
   UINT64 Marker = 0;
   RecordedCommand *First = nullptr;
   RecordedCommand *Last = nullptr;
+  feme::probe::WarpMemoryReservation Charge{};
 
   void clear() {
     clearCommands(First, Last);
@@ -2942,8 +2965,13 @@ createRecorder(D3D12DDI_HDEVICE Device,
   CommandObjectAccess Access;
   if (*findCommandObject(CommandRecorders, Recorder.pDrvPrivate))
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result = Charge.reserve(sizeof(CommandRecorder));
+  if (FAILED(Result))
+    return Result;
   auto *State =
       new (Recorder.pDrvPrivate) CommandRecorder{Owner, Args->QueueFlags};
+  State->Charge.swap(Charge);
   State->Next = CommandRecorders;
   CommandRecorders = State;
   ++Owner->LiveCommandRecorders;
@@ -3022,8 +3050,13 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
     CommandObjectAccess Access;
     if (*findCommandList(List))
       return E_INVALIDARG;
+    feme::probe::WarpMemoryReservation Charge;
+    HRESULT Result = Charge.reserve(sizeof(CommandList));
+    if (FAILED(Result))
+      return Result;
     auto *State =
         new (List.pDrvPrivate) CommandList{Owner, Args->QueueFlags, Args->Type};
+    State->Charge.swap(Charge);
     State->Next = CommandLists;
     CommandLists = State;
     ++Owner->LiveCommandLists;
