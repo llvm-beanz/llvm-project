@@ -2884,8 +2884,11 @@ HRESULT createQueueCells(CommandQueue *Queue) {
     if (List->Closed && List->Owner == Queue->Owner &&
         List->Flags == Queue->Flags) {
       HRESULT Result = createSubmissionCell(Queue, List->Closed);
-      if (FAILED(Result))
+      if (FAILED(Result)) {
+        std::fprintf(stderr,
+                     "FeMe WARP queue recording cell admission failed\n");
         return Result;
+      }
     }
   return S_OK;
 }

@@ -6,6 +6,14 @@
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
   "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "public_submission_admission_scope": [
+    "profile232 requires a public owned-runtime submission-admission gate under the explicit4MiB software cap, without global memory pressure",
+    "bounded public timestamp-query calibration fills the allowance and independently measures fixed queue cost; it does not read the UMD ledger or guess a worker stack size",
+    "an already recorded copy must fail Close with genuine immutable-owner E_OUTOFMEMORY and a healthy device; failed-list destruction, allocator reset and a fresh list must recover",
+    "a separate aligned window admits fixed queue/stack storage but denies its existing-recording cell; two consecutive null-output E_OUTOFMEMORY results require healthy device state and subsequent queue recovery",
+    "distinct native owner/cell failure markers are mandatory; both recovered compatible queues execute the same closed recording with fresh upload patterns, complete readback guards and unchanged sources",
+    "this closes the public ownership-admission boundary, not LLVM/ORC construction, other unadmitted infrastructure, remaining matrices or the foreign clean-refusal requirement"
+  ],
   "immutable_submission_ownership_scope": [
     "profile231 transfers admitted original command chains into charged immutable recording owners at successful direct-list Close; bundle recording copies remain admitted copies",
     "Close pre-admits one charged cell per compatible live queue, and queue creation pre-admits cells for existing closed recordings; failed admission rolls back before publication",
@@ -546,6 +554,7 @@
     "os-routed-warp-compiler-reference-copy-handoff-planar-p016-array",
     "os-routed-warp-compiler-owned-budgeted-residency",
     "os-routed-warp-compiler-owned-memory-admission",
+    "os-routed-warp-compiler-owned-submission-admission",
     "os-routed-warp-compiler-owned-invalid-memory-budget",
     "os-routed-warp-compiler-reference-budgeted-residency",
     "os-routed-warp-compiler-owned-initial-residency",

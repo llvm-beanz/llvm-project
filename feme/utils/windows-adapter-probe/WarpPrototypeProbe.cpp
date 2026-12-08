@@ -11796,6 +11796,203 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 }
 } // namespace
 
+HRESULT queryAdmissionCapacity(ID3D12Device *Device, UINT &Count) {
+  D3D12_QUERY_HEAP_DESC Desc{};
+  Desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  UINT Low = 0, High = 262144;
+  for (UINT I = 0; I < 19 && Low < High; ++I) {
+    Desc.Count = Low + (High - Low + 1) / 2;
+    ComPtr<ID3D12QueryHeap> Candidate;
+    HRESULT Created = Device->CreateQueryHeap(&Desc, IID_PPV_ARGS(&Candidate));
+    if (Device->GetDeviceRemovedReason() != S_OK)
+      return report("Query quota calibration removed device", E_FAIL);
+    if (Created == S_OK && Candidate)
+      Low = Desc.Count;
+    else if (Created == E_OUTOFMEMORY && !Candidate)
+      High = Desc.Count - 1;
+    else
+      return report("Unexpected query quota result", E_UNEXPECTED);
+  }
+  if (Low != High || !Low || Low == 262144)
+    return report("Query quota calibration did not bound the budget", E_FAIL);
+  Count = Low;
+  return S_OK;
+}
+
+HRESULT exerciseSubmissionAdmission(ID3D12Device *Device) {
+  constexpr UINT Bytes = 256, Guard = 64, ReadbackBytes = Bytes + 2 * Guard;
+  ComPtr<ID3D12CommandQueue> Queue, OtherQueue;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  auto CreateQueue = [&](ComPtr<ID3D12CommandQueue> &Output) {
+    return Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Output));
+  };
+  HRESULT Result =
+      report("Create ownership admission queue", CreateQueue(Queue));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  Result = report("Create ownership admission allocator",
+                  Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                 IID_PPV_ARGS(&Allocator)));
+  if (FAILED(Result))
+    return Result;
+  auto CreateList = [&] {
+    return Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                     Allocator.Get(), nullptr,
+                                     IID_PPV_ARGS(&List));
+  };
+  Result = report("Create ownership admission recording", CreateList());
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Resource> Upload, Readback;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Result = report(
+      "Create ownership admission upload",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                      D3D12_RESOURCE_STATE_GENERIC_READ,
+                                      nullptr, IID_PPV_ARGS(&Upload)));
+  if (FAILED(Result))
+    return Result;
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  Buffer.Width = ReadbackBytes;
+  Result = report(
+      "Create ownership admission readback",
+      Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                      D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                      IID_PPV_ARGS(&Readback)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12Fence> Completion;
+  Result = report(
+      "Create ownership admission completion",
+      Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Completion)));
+  if (FAILED(Result))
+    return Result;
+  auto Record = [&] {
+    List->CopyBufferRegion(Readback.Get(), Guard, Upload.Get(), 0, Bytes);
+  };
+  Record();
+  UINT OneQueueCount = 0, TwoQueueCount = 0;
+  Result = queryAdmissionCapacity(Device, OneQueueCount);
+  if (SUCCEEDED(Result))
+    Result = report("Measure fixed ownership queue admission",
+                    CreateQueue(OtherQueue));
+  if (SUCCEEDED(Result))
+    Result = queryAdmissionCapacity(Device, TwoQueueCount);
+  if (FAILED(Result))
+    return Result;
+  OtherQueue.Reset();
+  if (OneQueueCount <= TwoQueueCount)
+    return report("Ownership queue quota measurement did not decrease", E_FAIL);
+  UINT QueueQueries = OneQueueCount - TwoQueueCount;
+  std::printf("Ownership quota calibration: one-queue=%u two-queue=%u "
+              "fixed-queue-slots=%u\n",
+              OneQueueCount, TwoQueueCount, QueueQueries);
+  D3D12_QUERY_HEAP_DESC Queries{};
+  Queries.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  Queries.Count = OneQueueCount;
+  ComPtr<ID3D12QueryHeap> Window;
+  Result = report("Fill immutable ownership quota",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&Window)));
+  if (FAILED(Result))
+    return Result;
+  Result = report("Over-cap immutable ownership Close", List->Close());
+  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+    return report("Immutable ownership Close was not clean out-of-memory",
+                  E_FAIL);
+  List.Reset();
+  Window.Reset();
+  Result = report("Recover ownership allocator after failed list destruction",
+                  Allocator->Reset());
+  if (SUCCEEDED(Result))
+    Result = report("Recover ownership recording", CreateList());
+  if (FAILED(Result))
+    return Result;
+  Record();
+  Result = report("Recover immutable ownership Close", List->Close());
+  if (FAILED(Result))
+    return Result;
+  UINT ClosedCount = 0;
+  Result = queryAdmissionCapacity(Device, ClosedCount);
+  if (FAILED(Result))
+    return Result;
+  if (ClosedCount <= QueueQueries + 1)
+    return report("Insufficient bounded ownership cell window", E_FAIL);
+  // Leave the measured fixed queue cost plus one query slot, not its cell.
+  Queries.Count = ClosedCount - QueueQueries - 1;
+  Result = report("Align queue recording cell quota",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&Window)));
+  if (FAILED(Result))
+    return Result;
+  for (UINT Attempt = 0; Attempt < 2; ++Attempt) {
+    Result = report("Over-cap queue recording cell", CreateQueue(OtherQueue));
+    if (Result != E_OUTOFMEMORY || OtherQueue ||
+        Device->GetDeviceRemovedReason() != S_OK)
+      return report("Queue cell denial was not clean out-of-memory", E_FAIL);
+  }
+  Window.Reset();
+  Result = report("Recover queue recording cell", CreateQueue(OtherQueue));
+  if (FAILED(Result))
+    return Result;
+  for (UINT Pass = 1; Pass <= 2; ++Pass) {
+    unsigned char Expected[ReadbackBytes];
+    std::memset(Expected, 0xcd, sizeof(Expected));
+    for (UINT I = 0; I < Bytes; ++I)
+      Expected[Guard + I] = static_cast<unsigned char>(I * 13 + Pass * 7);
+    D3D12_RANGE None{};
+    void *Mapped = nullptr;
+    Result = report("Map recovered ownership upload",
+                    Upload->Map(0, &None, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    std::memcpy(Mapped, Expected + Guard, Bytes);
+    Upload->Unmap(0, nullptr);
+    Result = report("Initialize recovered ownership readback",
+                    Readback->Map(0, &None, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    std::memset(Mapped, 0xcd, ReadbackBytes);
+    Readback->Unmap(0, nullptr);
+    ID3D12CommandList *Submit[] = {List.Get()};
+    auto *CurrentQueue = Pass == 1 ? OtherQueue.Get() : Queue.Get();
+    CurrentQueue->ExecuteCommandLists(1, Submit);
+    Result = waitQueue(CurrentQueue, Completion.Get(), Pass);
+    if (FAILED(Result))
+      return Result;
+    D3D12_RANGE Read{0, ReadbackBytes};
+    Result = report("Map recovered ownership readback",
+                    Readback->Map(0, &Read, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    bool Valid = std::memcmp(Mapped, Expected, ReadbackBytes) == 0;
+    Readback->Unmap(0, &None);
+    if (!Valid)
+      return report("Ownership recovery payload or guards changed", E_FAIL);
+    Result = report("Map preserved ownership upload",
+                    Upload->Map(0, &None, &Mapped));
+    if (FAILED(Result))
+      return Result;
+    Valid = std::memcmp(Mapped, Expected + Guard, Bytes) == 0;
+    Upload->Unmap(0, &None);
+    if (!Valid)
+      return report("Ownership recovery changed upload", E_FAIL);
+  }
+  Result = report("Ownership admission recovery removal reason",
+                  Device->GetDeviceRemovedReason());
+  if (SUCCEEDED(Result))
+    std::puts("Submission admission: owner Close denial and "
+              "queue-cell denial/recovery PASS");
+  return Result;
+}
+
 HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
                                            ID3D12RootSignature *Root,
                                            UINT QuerySlack,
@@ -11946,22 +12143,11 @@ RWByteAddressBuffer output : register(u0);
     return Result;
   D3D12_QUERY_HEAP_DESC QueryDesc{};
   QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-  UINT QueryLow = 0, QueryHigh = 262144;
-  for (UINT I = 0; I < 19 && QueryLow < QueryHigh; ++I) {
-    QueryDesc.Count = QueryLow + (QueryHigh - QueryLow + 1) / 2;
-    ComPtr<ID3D12QueryHeap> Candidate;
-    HRESULT Created =
-        Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Candidate));
-    if (Device->GetDeviceRemovedReason() != S_OK)
-      return report("Workspace query calibration removed device", E_FAIL);
-    if (Created == S_OK && Candidate)
-      QueryLow = QueryDesc.Count;
-    else if (Created == E_OUTOFMEMORY && !Candidate)
-      QueryHigh = QueryDesc.Count - 1;
-    else
-      return report("Unexpected workspace query result", E_UNEXPECTED);
-  }
-  if (QueryLow != QueryHigh || QueryLow <= QuerySlack)
+  UINT QueryLow = 0;
+  Result = queryAdmissionCapacity(Device, QueryLow);
+  if (FAILED(Result))
+    return Result;
+  if (QueryLow <= QuerySlack)
     return report("Workspace query calibration did not converge", E_FAIL);
   QueryDesc.Count = QueryLow - QuerySlack;
   ComPtr<ID3D12QueryHeap> Window;
@@ -12749,6 +12935,8 @@ RWByteAddressBuffer output : register(u0);
 }
 
 int wmain(int Argc, wchar_t **Argv) {
+  bool SubmissionAdmission =
+      Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
   bool ReferenceDuplicates =
       Argc == 2 &&
       std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
@@ -12759,9 +12947,10 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--memory-admission") == 0;
   bool RejectMemoryBudget =
       Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
-  if ((MemoryAdmission || RejectMemoryBudget) &&
-      !SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES",
-                               MemoryAdmission ? L"4194304" : Argv[2])) {
+  if ((MemoryAdmission || SubmissionAdmission || RejectMemoryBudget) &&
+      !SetEnvironmentVariableW(
+          L"FEME_WARP_MEMORY_BUDGET_BYTES",
+          MemoryAdmission || SubmissionAdmission ? L"4194304" : Argv[2])) {
     report("Configure bounded admission fixture",
            HRESULT_FROM_WIN32(GetLastError()));
     return 1;
@@ -14487,12 +14676,12 @@ int wmain(int Argc, wchar_t **Argv) {
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
       !UAVHistory && !MemoryAdmission && !RejectMemoryBudget &&
-      !DuplicateSubmissions) {
+      !DuplicateSubmissions && !SubmissionAdmission) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
-        "--[reference-]duplicate-submissions|"
+        "--[reference-]duplicate-submissions|--submission-admission|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -14744,6 +14933,11 @@ int wmain(int Argc, wchar_t **Argv) {
       Result = checkExports(Compiler, CompilerExports);
     else if (!ExpectShaderRejection && SUCCEEDED(Result))
       Result = report("Missing owned compiler exports", E_FAIL);
+  }
+  if (SubmissionAdmission) {
+    if (SUCCEEDED(Result))
+      Result = exerciseSubmissionAdmission(Device.Get());
+    return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {
     if (SUCCEEDED(Result))

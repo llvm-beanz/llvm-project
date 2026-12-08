@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public submission admission (profile232)
+
+The new required owned-runtime control forces the two ownership boundaries
+through public D3D12 under the explicit4MiB cap. Bounded query-heap calibration
+fills the allowance without reading private ledger state and separately
+measures fixed queue cost. An already recorded copy then requires exact
+immutable-owner Close OOM, a healthy device, failed-list destruction,
+allocator reset and fresh-list recovery.
+
+A separate aligned window allows fixed queue/stack admission but denies its
+compatible closed-recording cell. Two consecutive creations require exact
+OOM, null outputs and no removal; retirement of the holder must permit queue
+creation again. Both compatible queues execute changed upload patterns from
+the recovered closed recording, with full readback guards and preserved
+source bytes. Required native owner/cell markers distinguish these denials
+from an unrelated earlier quota failure. The original eleven memory-admission
+phases remain separately required.
+
+The initial public boundary and four compiler/DDI fixtures pass. This adds
+public acceptance evidence to profile231's native ownership tests; compiler/
+construction/infrastructure accounting, foreign refusal and remaining W2
+matrices remain open. No global pressure test or new exception is introduced.
+
 ### W2 pre-admitted immutable submission ownership (profile231)
 
 Successful direct-list Close now admits an immutable owner and one cell for
@@ -2337,7 +2360,7 @@ or repeated error-substitution experiment is made.
 |---|---|
 | Foreign texture sharing | Profile229 closes the eight recorded R32_UINT mip/array/1D-array/volume failures through independently measured compact storage and strictly selected canonical imports. All four owned/stock combinations pass guarded replay after exporter retirement, and both formerly failing directions are required gates. Preserve the explicit FeMe trailer contract and older layouts. Profile230 separately reproduces valid foreign R32_FLOAT mip/array import removal and verifies that six unsupported/interface/unavailable open-callback HRESULTs, including DXGI_DDI_ERR_UNSUPPORTED, do not provide clean public refusal. Profile231 adds six previously untested invalid-argument/unsupported-data/access/handle mappings; all likewise remove despite valid sizing, while stock import and the OOM propagation control remain healthy. This rules out the tested substitutions, not every architecture. OOM is not an honest unsupported-layout fallback. Other foreign format/plane contracts and unknown-layout public refusal remain open pending verified contracts or an explicit policy/architecture decision; the stock planar source-copy controls are not import parity. No new exception is approved. |
 | Native resource-layout construction | Satisfied by profile230: fixed inline geometry replaces pre-admission vectors, its actual resource private size is charged once, and eight calibrated native sizing probes allocate no heap storage. Other compiler/LLVM/ORC construction remains separate. |
-| Native submission ownership | Profile231 pre-admits immutable original-chain owners and compatible-queue cells at Close/queue creation. Execute retains them without cloning or new quota requests. Focused native denial/rollback/duplicate/reset controls and independent public owned/reference atomic trace controls cover this slice; remaining execution/compiler infrastructure is not inferred. |
+| Native submission ownership | Profile231 pre-admits immutable original-chain owners and compatible-queue cells at Close/queue creation. Execute retains them without cloning or new quota requests. Focused native denial/rollback/duplicate/reset controls and independent public owned/reference atomic trace controls cover this slice. Profile232 additionally requires actual public owner-Close/cell-creation quota denial, health/null-output checks, allocator/queue recovery and changed guarded replay on both compatible queues. Remaining execution/compiler infrastructure is not inferred. |
 | Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Profile231 removes native submission snapshots as described above. Finish LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 

@@ -1539,6 +1539,17 @@ retires all pending references. Owner/cell storage is freed before its allowance
 This removes native submission snapshots; LLVM/ORC construction and other
 unadmitted infrastructure remain separate gaps.
 
+Profile232 requires public ownership admission, not only callback fixtures.
+Under the explicit4MiB cap, bounded timestamp-query calibration fills the
+allowance and separately measures fixed queue cost without reading the UMD
+ledger. An already recorded copy must fail Close with owner-admission OOM
+without removal, then recover after failed-list destruction and allocator reset.
+A separate window admits fixed queue/stack storage but denies a compatible
+recording cell twice, with null outputs, no removal and later recovery.
+Both recovered queues execute changed upload patterns through the same closed
+recording, preserving complete guards and source bytes. Required owner/cell
+diagnostics prevent an earlier unrelated allocation failure from passing.
+
 Public replay follows the documented
 [ExecuteCommandLists contract](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists):
 previous execution must complete before resubmitting the same closed recording.

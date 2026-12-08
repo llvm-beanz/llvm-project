@@ -771,6 +771,34 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v232 public submission ownership admission
+
+The new bounded public control verifies the profile231 ownership charges
+through D3D12, rather than inferring public Close behavior from native callbacks.
+It records a copy before filling the explicit4MiB allowance with calibrated
+timestamp-query storage. Native owner admission requests40 bytes with13
+remaining; public Close returns exact E_OUTOFMEMORY without removal. Failed-list
+destruction, allocator reset and fresh-list recording/Close recover.
+
+Separate public one-/two-queue measurements align another query holder to
+leave fixed queue/stack storage but not the closed-recording cell. Both
+consecutive attempts reach the actual56-byte cell request with29 remaining,
+return null-output E_OUTOFMEMORY and preserve device health. Native
+createQueueCells now emits a distinct diagnostic on failure. Holder retirement
+permits queue creation, and both compatible queues execute changed upload
+patterns through the recovered closed recording with complete readback guards
+and unchanged sources. The required gate demands both native failure markers.
+
+The timestamp-query binary search is shared with the existing three workspace
+controls, preserving their phase-specific diagnostics. No private ledger
+introspection, guessed stack size, production cap change or global pressure
+test is introduced. Initial compiler/DDI4 pass in6.61s, and all seven public
+new/existing ownership, command, fence and quota controls pass in7.43s.
+Evidence: `build-rel\w2-v232-public-submission-initial.log`,
+`w2-v232-focused-initial.log` and `w2-v232-public-focused.log`.
+Profile232/bridge24 adds one required gate:8147 required,8168 compiler and8202
+total package registrations. W2 remains in progress on its other obligations.
+
 #### Profile v231 pre-admitted immutable submission ownership
 
 The ordered fake-KMD prerequisite087b26b1fcbb preserves successive Ready
