@@ -757,7 +757,8 @@ Error RuntimeDyldImpl::emitCommonSymbols(const ObjectFile &Obj,
   uint8_t *Addr = MemMgr.allocateDataSection(CommonSize, CommonAlign, SectionID,
                                              "<common symbols>", false);
   if (!Addr)
-    report_fatal_error("Unable to allocate memory for common symbols!");
+    return make_error<RuntimeDyldError>(
+        "Unable to allocate memory for common symbols!");
   uint64_t Offset = 0;
   Sections.push_back(
       SectionEntry("<common symbols>", Addr, CommonSize, CommonSize, 0));
@@ -877,7 +878,7 @@ RuntimeDyldImpl::emitSection(const ObjectFile &Obj,
                                         Name, IsReadOnly);
     }
     if (!Addr)
-      report_fatal_error("Unable to allocate section memory!");
+      return make_error<RuntimeDyldError>("Unable to allocate section memory!");
 
     // Zero-initialize or copy the data from the image
     if (IsZeroInit || IsVirtual)

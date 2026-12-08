@@ -183,6 +183,13 @@ void RTDyldObjectLinkingLayer::emit(
   }
 
   auto MemMgr = GetMemoryManager(*O);
+  if (!MemMgr) {
+    ES.reportError(
+        createStringError(std::errc::not_enough_memory,
+                          "Unable to create RuntimeDyld memory manager"));
+    R->failMaterialization();
+    return;
+  }
   auto &MemMgrRef = *MemMgr;
 
   // Switch to shared ownership of MR so that it can be captured by both

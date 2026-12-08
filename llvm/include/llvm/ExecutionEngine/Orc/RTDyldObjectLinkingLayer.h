@@ -48,6 +48,7 @@ public:
   using NotifyEmittedFunction = std::function<void(
       MaterializationResponsibility &R, std::unique_ptr<MemoryBuffer>)>;
 
+  /// Returning null reports an allocation error and fails materialization.
   using GetMemoryManagerFunction =
       unique_function<std::unique_ptr<RuntimeDyld::MemoryManager>(
           const MemoryBuffer &)>;

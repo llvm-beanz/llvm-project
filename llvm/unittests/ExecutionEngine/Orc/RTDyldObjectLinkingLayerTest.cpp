@@ -6,14 +6,17 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"
 #include "OrcTestCommon.h"
 #include "llvm/ExecutionEngine/ExecutionEngine.h"
 #include "llvm/ExecutionEngine/Orc/CompileUtils.h"
 #include "llvm/ExecutionEngine/Orc/IRCompileLayer.h"
-#include "llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h"
+#include "llvm/ExecutionEngine/RuntimeDyld.h"
 #include "llvm/ExecutionEngine/SectionMemoryManager.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/LLVMContext.h"
+#include "llvm/ObjectYAML/yaml2obj.h"
+#include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
 #include <string>
 
@@ -21,6 +24,123 @@ using namespace llvm;
 using namespace llvm::orc;
 
 namespace {
+
+static std::unique_ptr<object::ObjectFile>
+createAllocationTestObject(SmallVectorImpl<char> &Storage, StringRef Body) {
+  std::string Yaml = (Twine(R"(--- !ELF
+FileHeader:
+  Class: ELFCLASS64
+  Data: ELFDATA2LSB
+  Type: ET_REL
+  Machine: EM_X86_64
+)") + Body)
+                         .str();
+  return yaml::yaml2ObjectFile(
+      Storage, Yaml, [](const Twine &Error) { ADD_FAILURE() << Error.str(); });
+}
+
+static void testAllocationFailure(StringRef Body, StringRef Message) {
+  class RejectingMemoryManager : public SectionMemoryManager {
+  public:
+    uint8_t *allocateCodeSection(uintptr_t, unsigned, unsigned,
+                                 StringRef) override {
+      return nullptr;
+    }
+    uint8_t *allocateDataSection(uintptr_t, unsigned, unsigned, StringRef,
+                                 bool) override {
+      return nullptr;
+    }
+  } MemMgr;
+
+  SmallVector<char, 0> Storage;
+  auto Obj = createAllocationTestObject(Storage, Body);
+  ASSERT_TRUE(Obj);
+  RuntimeDyld Dyld(MemMgr, MemMgr);
+  Dyld.loadObject(*Obj);
+  ASSERT_TRUE(Dyld.hasError());
+  EXPECT_EQ(Dyld.getErrorString().trim(), Message);
+
+  SectionMemoryManager RecoveryMemMgr;
+  RuntimeDyld Recovery(RecoveryMemMgr, RecoveryMemMgr);
+  Recovery.loadObject(*Obj);
+  EXPECT_FALSE(Recovery.hasError()) << Recovery.getErrorString().str();
+  EXPECT_NE(Recovery.getSymbolLocalAddress("foo"), nullptr);
+}
+
+TEST(RTDyldObjectLinkingLayerTest, ReportsCodeAllocationFailure) {
+  testAllocationFailure(R"(
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [SHF_ALLOC, SHF_EXECINSTR]
+    Content: '00'
+Symbols:
+  - Name: foo
+    Type: STT_FUNC
+    Binding: STB_GLOBAL
+    Section: .text
+)",
+                        "Unable to allocate section memory!");
+}
+
+TEST(RTDyldObjectLinkingLayerTest, ReportsDataAllocationFailure) {
+  testAllocationFailure(R"(
+Sections:
+  - Name: .data
+    Type: SHT_PROGBITS
+    Flags: [SHF_ALLOC, SHF_WRITE]
+    Content: '00'
+Symbols:
+  - Name: foo
+    Type: STT_OBJECT
+    Binding: STB_GLOBAL
+    Section: .data
+)",
+                        "Unable to allocate section memory!");
+}
+
+TEST(RTDyldObjectLinkingLayerTest, ReportsCommonAllocationFailure) {
+  testAllocationFailure(R"(
+Symbols:
+  - Name: foo
+    Type: STT_OBJECT
+    Binding: STB_GLOBAL
+    Index: SHN_COMMON
+    Value: 8
+    Size: 8
+)",
+                        "Unable to allocate memory for common symbols!");
+}
+
+TEST(RTDyldObjectLinkingLayerTest, ReportsMemoryManagerCreationFailure) {
+  SmallVector<char, 0> Storage;
+  auto Obj = createAllocationTestObject(Storage, R"(
+Symbols:
+  - Name: foo
+    Type: STT_OBJECT
+    Binding: STB_GLOBAL
+    Index: SHN_COMMON
+    Value: 8
+    Size: 8
+)");
+  ASSERT_TRUE(Obj);
+  std::string ReportedError;
+  ExecutionSession ES(std::make_unique<UnsupportedExecutorProcessControl>());
+  ES.setErrorReporter(
+      [&](Error Err) { ReportedError = toString(std::move(Err)); });
+  auto &JD = ES.createBareJITDylib("main");
+  RTDyldObjectLinkingLayer ObjLayer(
+      ES,
+      [](const MemoryBuffer &) -> std::unique_ptr<RuntimeDyld::MemoryManager> {
+        return nullptr;
+      });
+  ASSERT_THAT_ERROR(
+      ObjLayer.add(JD, MemoryBuffer::getMemBufferCopy(Obj->getData())),
+      Succeeded());
+  EXPECT_THAT_EXPECTED(ES.lookup({&JD}, ES.intern("foo")), Failed());
+  EXPECT_EQ(ReportedError, "Unable to create RuntimeDyld memory manager");
+  EXPECT_THAT_ERROR(ES.endSession(), Succeeded());
+}
 
 // Returns whether a non-alloc section was passed to the memory manager.
 static bool testSetProcessAllSections(std::unique_ptr<MemoryBuffer> Obj,
