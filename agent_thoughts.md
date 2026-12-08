@@ -150857,3 +150857,65 @@ matrices also remain open. This checkpoint does not complete the W2 objective.
 
 This append preserves the preceding 9676023 bytes, SHA256
 51dbbda347e5a23ade12f390f5e5e96c4d7ee69e8c4cb8d6b89b090333ffc57b.
+
+# W2 profile214 queue/signature admission and independent failure boundaries
+
+The continued W2 objective produced implementation c686afc3fbbd and evidence,
+design, roadmap, inventory and process guidance in 237bf6fb8686. Fixed queue and
+indirect-command-signature private storage now participates in the existing
+process-wide admission ledger. Queue reservation precedes context, monitored
+fence and worker creation; a backend failure after creating the context and one
+fence rolls its charge back. Exact-cap callback controls check another-object
+denial, unchanged guarded private output and full ledger recovery.
+
+The native 4 MiB fixture bounds attempts to32 closed lists,16 signatures and8
+idle queues. It actually admits17 lists,2 signatures and2 idle queues before
+the respective clean E_OUTOFMEMORY/null/no-removal denials. Signature and queue
+charges are1336/176 bytes. All three classes recover after retirement while
+the upload holder remains unchanged. Eleven public denial checks, including
+the two backing denials around eviction, remain clean. No work is submitted by
+these queues and no global pressure experiment was performed.
+
+The same approach was deliberately not retained for fences. Genuine quota
+denial from pfnCreateFence returned public0x887a0005. An earlier sizing
+reservation returning zero and reporting E_OUTOFMEMORY also returned removal,
+with reason0x887a0020; its log confirms the sizing-time refusal. Callback-only
+admission tests had passed, illustrating why they cannot establish public
+failure semantics. All fence charges and sizing instrumentation were removed;
+production fence code is byte-for-byte identical to7cc77d6988b4. Public DDI
+documentation supplies the signatures, not a clean quota-refusal protocol.
+Do not fabricate private sizes, silently exclude this metadata, repeat
+HRESULT substitutions or add a new removal exception.
+
+A separate bounded diagnostic enabled a temporary injection only immediately
+before an application DXBC compute PSO call, after healthy device/root creation.
+Reporting E_OUTOFMEMORY from the void shader callback produced public
+E_OUTOFMEMORY, null pipeline output and removal reason S_OK. This measured
+boundary differs from both fence and recording behavior; do not infer other
+shader/stage paths or actual compiler accounting. All injection/environment
+hooks were removed. Production files again match c686afc3fbbd and native
+--commands passes, with balanced3/3 shader/pipeline lifetimes, six dispatches
+and zero cleanup/provenance errors.
+
+Both callback fixtures pass2.89s. All136 selected public regressions pass42.96s,
+including all132 selected required plus4 additional controls. Actual check-feme
+at c686afc3fbbd passes4573 expanded/1500 unique physical cases,15 skipped and10
+unsupported in639.35s after same-shell FeMe Vulkan preflight. Native
+source/device/resource/provenance/removal gates are zero, with matching
+main/package compiler SHA256
+8fee73e590f96386579307a111a93053bf608edf71c8faa09ecb820c62b60898.
+The inventory remains8136 unique required/8191 registered/8157 compiler names,
+W2-in-progress and null product feature level. Later metadata-only rebuilds do
+not relabel the full-suite implementation revision.
+
+Next use the independently verified DXBC compute failure boundary to develop
+genuinely pre-admitted compiler/JIT accounting, with other shader/stage paths
+verified separately. Dynamic root/recording/submission, decoded images,
+execution/cache storage and worker stacks also remain unaccounted. Fence
+metadata requires a verified different clean boundary or an explicit acceptance
+decision; the current contract is not waived. Foreign layout/refusal and the
+remaining admitted-operation matrices remain independent W2 blockers. This
+checkpoint does not complete the W2 objective.
+
+This append preserves the preceding 9679410 bytes, SHA256
+741e45d06dd9b5ebd531280e7ff82495520a0af85272e1b87dce07dafaaae0f9.
