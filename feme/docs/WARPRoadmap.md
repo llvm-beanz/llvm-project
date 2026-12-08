@@ -484,6 +484,12 @@ list, allocator and handle; only then does guarded readback and replay run.
 Both processes check their selected UMD and owned compiler provenance.
 Stock BC allocation UAV permissions no longer cause import removal or
 grant unsupported UAV resource states.
+Profile229 adds the independently measured compact R32_UINT stock-layout
+contract and eight required cross-UMD mip/array/volume process gates. Both
+directions now pass the original guarded replay after exporter retirement;
+the historical failures below are preserved, not reclassified. FeMe exports
+retain version1 trailers, including backward import of older 512-byte slices.
+Other foreign formats/planes and unknown-layout clean refusal remain open.
 Profile v188 also transports explicit NV12/P010/P016 plane layouts for
 scalar and two-layer textures. Twelve owned same-process/separate-process
 controls verify every plane/layer, exporter release, guarded copies and
@@ -1360,6 +1366,44 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 verified compact R32 shared layouts (profile229)
+
+Implementation c4962856f2d6 closes the eight recorded cross-UMD failures
+for R32_UINT mip chains, 1D/2D arrays and volumes. The independent physical
+offset probes recorded with profiles227/228 establish compact mip-major
+storage: packed four-byte rows, 16-byte-aligned array slices, packed volume
+depth slices and 16-byte mip starts. Native implicit R32-family geometry now
+uses those rules; the portable helper separates mip alignment from slice
+padding while preserving all default Vulkan callers.
+
+Canonical stock R32_UINT imports require exact base pitch and allocation
+extent equal to the 64 KiB-rounded compact data size, plus existing
+dimension/permission/state and original-mapping validation. FeMe complex
+exports still reserve their separately charged 64 KiB version1 trailer.
+Larger imports require valid explicit metadata and cannot fall back after a
+malformed trailer. Older 512-byte-slice trailers, explicit required pitches,
+other format families and planar layouts retain their behavior. Native tests
+cover canonical and legacy imports, wrong canonical format/pitch, truncated
+mappings, corrupt trailers and updated physical barrier extents.
+
+Twenty portable geometry tests and four compiler/DDI fixtures pass; the
+committed focused run takes 4.88 seconds. All 72 registered sharing controls
+pass, including eight newly required process gates using the unchanged
+payload/padding/guard oracle, exporter/list/allocator/handle release and
+imported-resource replay. Clean committed source passes all 8,165 public
+compiler controls in 2,098.81 seconds, including all 8,144 required gates
+among 8,199 registrations. Actual `check-feme` passes 4,581 expanded cases
+and 1,502 unique physical tests in 842.55 seconds; 15 skip and 10 unsupported
+results are not counted as passes. Same-shell FeMe Vulkan preflight,
+native provenance, six dispatches, full fence/sharing controls and bounded
+admission also pass. Evidence: `build-rel\w2-v229-{public-regression,check-feme,
+tested-unit,tested-focused,committed-native-*,before-final-audit}.log`.
+
+This closes these eight interoperability failures, not all foreign-format/
+plane contracts or unknown-layout refusal. Submission ownership, construction/
+LLVM/ORC scratch, other execution infrastructure and remaining admitted-operation
+matrices still prevent whole-W2 closure. No new acceptance exception is added.
+
 ### W2 prepared CPU dispatch heaps (profile228)
 
 Prerequisite f33eaf229983 adds checked borrowed CPU preparation; implementation
@@ -2193,7 +2237,7 @@ or repeated error-substitution experiment is made.
 
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
-| Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
+| Foreign texture sharing | Profile229 closes the eight recorded R32_UINT mip/array/1D-array/volume failures through independently measured compact storage and strictly selected canonical imports. All four owned/stock combinations pass guarded replay after exporter retirement, and both formerly failing directions are required gates. Preserve the explicit FeMe trailer contract and older layouts. Other foreign format/plane contracts and unknown-layout public refusal without device removal remain open; the stock planar source-copy controls are not import parity. |
 | Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission ownership, LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
@@ -2219,7 +2263,7 @@ or DDI-only tests do not close a public gate:
 |---|---|
 | W2(a) | The accepted 2026-12-02 option 2 decision excludes static-sampler filter-mode mismatches from the clean-refusal guarantee; retain their diagnostics without counting device removal as clean rejection or mismatched execution support. Correct execution of supported matching configurations remains required. Compute admission now checks SRV/UAV array register/range/space/class/visibility, CBV compatibility, typed buffer/texture root eligibility, and static or descriptor-table regular/comparison sampler bindings. Extend retained-shader checks beyond this passing matrix. Representative 1D/2D/3D, 1D/2D-array, cube and cube-array SRV tables now execute; finish remaining admitted format/filter/address and sampler-mode coverage. Finite image tables cover static descriptors and static/static-while-set read-only data with volatile, GPU-written UAV data; expand remaining view-kind and sampler combinations. |
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
-| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copies, normalized/integer SRVs, independent plane/layer state histories, fresh replay and queue-held teardown; other admitted plane/state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Separate-process controls cover both same-UMD routes for the single-plane textures and both cross-UMD directions for the five admitted single-subresource shapes. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish broader format/plane and multi-subresource cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Implement and validate the selected conservative residency admission contract above; passing budgeted upload-buffer and bounded reservation controls alone do not establish its accounting, public denial or KMD protocol acceptance. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
+| W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copies, normalized/integer SRVs, independent plane/layer state histories, fresh replay and queue-held teardown; other admitted plane/state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Profile229 adds both cross-UMD directions for R32_UINT mip chains, 1D/2D arrays and volumes to the five prior single-subresource shapes; all four owned/stock combinations pass guarded replay after exporter retirement. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish other format/plane cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Implement and validate the selected conservative residency admission contract above; passing budgeted upload-buffer and bounded reservation controls alone do not establish its accounting, public denial or KMD protocol acceptance. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
 
 Root-signature lifecycle, pipeline admission, indirect signature admission

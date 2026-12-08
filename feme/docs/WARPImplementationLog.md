@@ -771,6 +771,58 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v229 verified compact R32 foreign sharing
+
+Implementation c4962856f2d6 implements the independently measured stock
+R32_UINT mip-major layout: tight rows, 16-byte array slices and mip starts,
+but packed volume slices. The portable helper's independent mip alignment
+preserves default Vulkan geometry. Native TYPELESS/FLOAT/UINT/SINT geometry
+stays consistent for compatible placed aliases. Canonical foreign admission
+is restricted to R32_UINT, exact pitch and exact minimal rounded allocation
+extent, followed by original-mapping validation. FeMe version1 trailers remain
+separately allocated/charged and mandatory for larger allocations; corrupt
+trailers cannot fall back. Older 512-byte explicit slices still import.
+
+All eight original unrelabelled public reproductions pass in both cross-UMD
+directions for mips/array/1d-array/volume, with complete guarded imported
+readback and replay after exporter retirement. They are now required process
+gates. All72 sharing controls pass together in6.98 seconds. Native tests cover
+canonical/legacy imports, wrong format/pitch, truncated mappings and corrupt
+trailers; physical barrier extents use the changed geometry. The initial
+focused run correctly failed its old512-byte barrier literals; updating those
+dependent expectations yields all4 passing, without changing production
+barrier checks or the public byte oracle.
+
+Clean c4962856f2d6 passes portable20, focused4 (4.88 seconds), native
+provenance/six-dispatch/fences/admission, all8165 public compiler controls
+(2098.81 seconds), and actual check-feme4581 expanded/1502 physical
+(842.55 seconds,15 skipped/10 unsupported). All8144 required gates among8199
+registrations have exact public PASS records. Same-shell FeMe Vulkan preflight
+passes. Logs use `build-rel\w2-v229-*`; `before-final-audit.log` independently
+checks names, counts, source revision, original reproductions and protected
+notes/roadmap. An initial anchored public selector matched zero tests and
+was rejected; its preserved empty-filter logs are not validation evidence.
+
+A separate bounded owned-only prototype additionally verifies the future
+submission admission boundary. Using exact PDB data/function identifiers, it
+temporarily traps/restores only this process's closeList entry, reports
+list-local E_OUTOFMEMORY, and lets the original callback run. Public Close
+returns0x8007000e without removal; destroying the failed list, resetting its
+allocator and closing a fresh list all succeed. This is callback-boundary
+evidence, not real submission storage admission or a new passing gate.
+Source `files\warp_close_error.cpp` SHA256
+06ba5e68d86386602d5d0b0f511caf08072489635ead6edafd890ac7ee6b5e6d;
+logs `build-rel\w2-v229-close-error-recovery{,-build}.log`. Earlier broad PDB
+wildcards also matched UnsupportedDDI functions and EH destructor funclets;
+their rejected attempts are preserved.
+
+Other foreign formats/planes and clean unknown-layout refusal remain open.
+Submission ownership, LLVM/ORC and construction scratch, other execution
+infrastructure and admitted-operation matrices still block whole W2. Native
+resource geometry's temporary vector before admission is a separately
+identified bounded construction-scratch gap, not fixed by this layout work.
+No new acceptance exception, host-pressure run or product feature level.
+
 #### Profiles v227/v228 fence elimination and prepared CPU heaps
 
 Fence implementation eb666104d2fb removes unused placement copies and the
