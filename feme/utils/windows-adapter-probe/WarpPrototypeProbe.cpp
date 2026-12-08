@@ -11819,6 +11819,48 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (Result != E_OUTOFMEMORY || ClosedList || AdmittedLists.empty() ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Command-list denial was not clean out-of-memory", E_FAIL);
+  D3D12_INDIRECT_ARGUMENT_DESC Argument{};
+  Argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  D3D12_COMMAND_SIGNATURE_DESC SignatureDesc{};
+  SignatureDesc.ByteStride = 3 * sizeof(UINT);
+  SignatureDesc.NumArgumentDescs = 1;
+  SignatureDesc.pArgumentDescs = &Argument;
+  std::vector<ComPtr<ID3D12CommandSignature>> AdmittedSignatures;
+  ComPtr<ID3D12CommandSignature> Signature;
+  for (UINT I = 0; I < 16; ++I) {
+    Result = Device->CreateCommandSignature(&SignatureDesc, nullptr,
+                                            IID_PPV_ARGS(&Signature));
+    if (FAILED(Result))
+      break;
+    if (!Signature)
+      return report("Signature admission returned an empty object",
+                    E_UNEXPECTED);
+    AdmittedSignatures.push_back(std::move(Signature));
+  }
+  report("Over-cap command-signature metadata", Result);
+  if (Result != E_OUTOFMEMORY || Signature || AdmittedSignatures.empty() ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Signature denial was not clean out-of-memory", E_FAIL);
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  std::vector<ComPtr<ID3D12CommandQueue>> AdmittedQueues;
+  ComPtr<ID3D12CommandQueue> Queue;
+  for (UINT I = 0; I < 8; ++I) {
+    Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+    if (FAILED(Result))
+      break;
+    if (!Queue)
+      return report("Queue admission returned an empty object", E_UNEXPECTED);
+    AdmittedQueues.push_back(std::move(Queue));
+  }
+  report("Over-cap command-queue metadata", Result);
+  if (Result != E_OUTOFMEMORY || Queue || AdmittedQueues.empty() ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Queue denial was not clean out-of-memory", E_FAIL);
+  std::printf(
+      "Admitted metadata controls: lists=%zu signatures=%zu queues=%zu\n",
+      AdmittedLists.size(), AdmittedSignatures.size(), AdmittedQueues.size());
+  AdmittedQueues.clear();
+  AdmittedSignatures.clear();
   AdmittedLists.clear();
   Result = report("Recover command-list admission after metadata retirement",
                   ListDevice->CreateCommandList1(
@@ -11827,6 +11869,21 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (FAILED(Result))
     return Result;
   ClosedList.Reset();
+  Result = report("Recover signature admission after metadata retirement",
+                  Device->CreateCommandSignature(&SignatureDesc, nullptr,
+                                                 IID_PPV_ARGS(&Signature)));
+  if (FAILED(Result))
+    return Result;
+  Signature.Reset();
+  Result = report("Recover queue admission after metadata retirement",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (FAILED(Result))
+    return Result;
+  Queue.Reset();
+  Result = report("Metadata recovery removal reason",
+                  Device->GetDeviceRemovedReason());
+  if (FAILED(Result))
+    return Result;
   First.Reset();
   Result = report("Admission recovery removal reason",
                   Other->GetDeviceRemovedReason());

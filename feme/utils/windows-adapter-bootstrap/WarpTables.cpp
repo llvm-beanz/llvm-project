@@ -2191,6 +2191,7 @@ struct CommandQueue {
   UINT64 ComputeInvocations = 0;
   UINT64 RasterSamples = 0;
   CommandQueue *Next = nullptr;
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 CommandQueue *CommandQueues = nullptr;
@@ -2530,6 +2531,7 @@ struct CommandSignature {
   feme::probe::WarpDeviceState *Owner;
   UINT ByteStride;
   IndirectDispatchLayout Layout;
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 SRWLOCK CommandSignatureLock = SRWLOCK_INIT;
@@ -2670,8 +2672,13 @@ createCommandSignature(D3D12DDI_HDEVICE Device,
   CommandSignatureAccess Access;
   if (*findCommandSignature(Handle))
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  Result = Charge.reserve(sizeof(CommandSignature));
+  if (FAILED(Result))
+    return Result;
   auto *Signature = new (Handle.pDrvPrivate)
       CommandSignature{CommandSignatures, Owner, Args->ByteStride, Layout};
+  Signature->Charge.swap(Charge);
   CommandSignatures = Signature;
   ++Owner->LiveImmutableStates;
   return S_OK;
@@ -2853,7 +2860,12 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     return Result;
   if (lookupCommandQueue(Queue))
     return E_INVALIDARG;
+  feme::probe::WarpMemoryReservation Charge;
+  Result = Charge.reserve(sizeof(CommandQueue));
+  if (FAILED(Result))
+    return Result;
   auto *State = new (Queue.pDrvPrivate) CommandQueue{Owner, Args->QueueFlags};
+  State->Charge.swap(Charge);
   State->Runtime = Runtime;
   State->BufferSize = sizeof(State->Buffer);
   feme::probe::WarpPrivateContextBuffer Private{&State->Buffer,

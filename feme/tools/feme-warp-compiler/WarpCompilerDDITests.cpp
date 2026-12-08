@@ -898,6 +898,62 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   return Good;
 }
 
+bool testQueueSignatureMemoryAdmission(
+    D3D12DDI_HDEVICE Device, const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  D3D12DDI_INDIRECT_ARGUMENT_DESC Argument{};
+  Argument.Type = D3D12DDI_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+  D3D12DDIARG_CREATE_COMMAND_SIGNATURE_0001 SignatureArgs{};
+  SignatureArgs.NodeMask = 1;
+  SignatureArgs.ByteStride = 3 * sizeof(UINT);
+  SignatureArgs.NumArgumentDescs = 1;
+  SignatureArgs.pArgumentDescs = &Argument;
+  SIZE_T SignatureSize =
+      Core.pfnCalcPrivateCommandSignatureSize(Device, &SignatureArgs);
+  bool Good = testObjectMemoryAdmission(
+      SignatureSize, SignatureSize,
+      [&](void *Data) {
+        return Core.pfnCreateCommandSignature(Device, &SignatureArgs, {Data});
+      },
+      [&](void *Data) { Core.pfnDestroyCommandSignature(Device, {Data}); });
+  if (LiveContexts || LiveFences || FenceCreationResult != S_OK ||
+      ContextCreationResult != S_OK)
+    return false;
+  D3D12DDIARG_CREATECOMMANDQUEUE_0050 QueueArgs{};
+  QueueArgs.NodeMask = 1;
+  QueueArgs.QueueFlags =
+      D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  SIZE_T QueueSize = Core.pfnCalcPrivateCommandQueueSize(Device, &QueueArgs);
+  auto CreateQueue = [&](void *Data) {
+    if (!LiveContexts)
+      NextFence = 0;
+    return Core.pfnCreateCommandQueue(Device, &QueueArgs, {Data},
+                                      {Device.pDrvPrivate});
+  };
+  auto DestroyQueue = [&](void *Data) {
+    Core.pfnDestroyCommandQueue(Device, {Data});
+  };
+  UINT64 Limit = 0, Before = 0, Charged = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  Storage QueueData(QueueSize);
+  FenceCreationResult = E_OUTOFMEMORY;
+  LastError = S_OK;
+  HRESULT Created = CreateQueue(QueueData.data());
+  FenceCreationResult = S_OK;
+  Good &= Created == E_OUTOFMEMORY && LastError == S_OK;
+  if (Created == S_OK)
+    DestroyQueue(QueueData.data());
+  Good &= !LiveContexts && !LiveFences &&
+          feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  Good &= testObjectMemoryAdmission(QueueSize, QueueSize, CreateQueue,
+                                    DestroyQueue);
+  Good &= !LiveContexts && !LiveFences;
+  std::puts(Good ? "queue signature memory admission PASS"
+                 : "queue signature memory admission FAIL");
+  return Good;
+}
+
 bool testRootVolatility(D3D12DDI_HDEVICE Device,
                         const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
   D3D12DDI_DESCRIPTOR_RANGE_0013 Range{};
@@ -3347,6 +3403,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= testStaticSamplers(Device, Core);
   Good &= testRootMemoryAdmission(Device, Core);
   Good &= testCommandMemoryAdmission(Device, Core);
+  Good &= testQueueSignatureMemoryAdmission(Device, Core);
   Good &= testRootVolatility(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);
