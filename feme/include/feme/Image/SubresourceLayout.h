@@ -81,6 +81,16 @@ computeSubresourceLayouts(bool Is3D, uint32_t Width, uint32_t Height,
                           uint32_t SliceAlignment = 1,
                           uint32_t MipAlignment = 1);
 
+/// Fill caller-owned storage with the same layouts without allocating.
+/// \p Layouts must have at least \p MipLevels entries. Only that prefix is
+/// written; the result is the total byte extent, including alignment padding.
+uint64_t computeSubresourceLayouts(
+    feme::cpu::FemeImageSubresourceLayout *Layouts, bool Is3D, uint32_t Width,
+    uint32_t Height, uint32_t Depth, uint32_t MipLevels, uint32_t ArrayLayers,
+    uint32_t SampleCount, uint32_t BlockWidth, uint32_t BlockHeight,
+    uint32_t BytesPerBlock, uint32_t RowAlignment = 1,
+    uint32_t SliceAlignment = 1, uint32_t MipAlignment = 1);
+
 /// Derives one `(MipLevel, ArrayLayer)` subresource's layout from mip
 /// level `MipLevel`'s already-computed table entry \p L -- shared by a
 /// live, bound image (whose table is already computed) and an info-only

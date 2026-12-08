@@ -19,6 +19,8 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
+
 using namespace feme::cpu;
 using namespace feme::image;
 
@@ -167,6 +169,30 @@ TEST(SubresourceLayoutTest, MipAlignmentDoesNotPadVolumeSlices) {
   auto Base = computeSubresourceLayout(true, 3, Layouts[0], 0, 0);
   EXPECT_EQ(Base.Size, 924u);
   EXPECT_LT(Base.Offset + Base.Size, Layouts[1].Offset);
+  EXPECT_EQ(TotalSize, 1012u);
+}
+
+TEST(SubresourceLayoutTest, CallerOwnedVolumeLayoutsPreserveUnusedTail) {
+  std::array<FemeImageSubresourceLayout, 6> Layouts;
+  for (auto &Layout : Layouts)
+    Layout = {0x1234, 0x5678, 0x9abc, 0xdef0};
+  uint64_t TotalSize = computeSubresourceLayouts(Layouts.data(), true, 11, 7, 3,
+                                                 4, 1, 1, 1, 1, 4, 1, 1, 16);
+  const uint64_t Offsets[] = {0, 928, 992, 1008};
+  const uint64_t Rows[] = {44, 20, 8, 4};
+  const uint64_t Slices[] = {308, 60, 8, 4};
+  for (unsigned I = 0; I < 4; ++I) {
+    EXPECT_EQ(Layouts[I].Offset, Offsets[I]);
+    EXPECT_EQ(Layouts[I].RowPitch, Rows[I]);
+    EXPECT_EQ(Layouts[I].SlicePitch, Slices[I]);
+    EXPECT_EQ(Layouts[I].SampleStride, 0u);
+  }
+  for (unsigned I = 4; I < Layouts.size(); ++I) {
+    EXPECT_EQ(Layouts[I].Offset, 0x1234u);
+    EXPECT_EQ(Layouts[I].RowPitch, 0x5678u);
+    EXPECT_EQ(Layouts[I].SlicePitch, 0x9abcu);
+    EXPECT_EQ(Layouts[I].SampleStride, 0xdef0u);
+  }
   EXPECT_EQ(TotalSize, 1012u);
 }
 
