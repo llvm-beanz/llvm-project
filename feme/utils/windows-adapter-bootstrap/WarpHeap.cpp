@@ -17,6 +17,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -443,7 +444,10 @@ public:
 struct ResourceGeometry {
   UINT64 ByteSize = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  std::vector<feme::cpu::FemeImageSubresourceLayout> Mips;
+  std::array<feme::cpu::FemeImageSubresourceLayout,
+             WarpSharedTextureLayout::MaxMips>
+      Mips{};
+  UINT MipCount = 0;
 #endif
 };
 
@@ -495,19 +499,12 @@ UINT subresourceCount(const ResourceState &Resource) {
          (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
 }
 
-UINT64 resourceMetadataBytes(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
-                             const ResourceGeometry &Geometry) {
+UINT64 resourceMetadataBytes(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
   UINT64 Count =
       UINT64(Desc.MipLevels) * layerCount(Desc) *
       (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
-  UINT64 Bytes = sizeof(ResourceState) +
-                 Count * (sizeof(PendingTransition) + sizeof(ExecutionState));
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  Bytes += Geometry.Mips.capacity() * sizeof(Geometry.Mips[0]);
-#else
-  (void)Geometry;
-#endif
-  return Bytes;
+  return sizeof(ResourceState) +
+         Count * (sizeof(PendingTransition) + sizeof(ExecutionState));
 }
 
 WarpDeviceState *deviceState(D3D12DDI_HDEVICE Device) {
@@ -826,7 +823,7 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     UINT MaxMips = 0;
     for (; MaxExtent; MaxExtent >>= 1)
       ++MaxMips;
-    if (Args->MipLevels > MaxMips)
+    if (Args->MipLevels > MaxMips || Args->MipLevels > Result.Mips.size())
       return E_INVALIDARG;
     if (Planar &&
         (Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->Width % 2 ||
@@ -838,24 +835,25 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
     bool Compact =
         !Args->pRowMajorLayout &&
         warpTextureFormatFamily(Args->Format) == DXGI_FORMAT_R32_TYPELESS;
-    auto Layout = feme::image::computeSubresourceLayouts(
-        Is3D, static_cast<UINT>(Args->Width), Args->Height,
+    Result.MipCount = Args->MipLevels;
+    Result.ByteSize = feme::image::computeSubresourceLayouts(
+        Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width), Args->Height,
         Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
         Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
         RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
     if (Planar) {
-      auto Chroma = feme::image::computeSubresourceLayouts(
-          false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2, 1, 1,
-          Args->DepthOrArraySize, 1, 1, 1, 2 * ElementSize, 256, 512);
-      Chroma.first[0].Offset += Layout.second;
-      Layout.first.push_back(Chroma.first[0]);
-      Layout.second += Chroma.second;
+      auto &Chroma = Result.Mips[Result.MipCount++];
+      UINT64 ChromaSize = feme::image::computeSubresourceLayouts(
+          &Chroma, false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2,
+          1, 1, Args->DepthOrArraySize, 1, 1, 1, 2 * ElementSize, 256, 512);
+      Chroma.Offset += Result.ByteSize;
+      Result.ByteSize += ChromaSize;
     }
     if (Args->pRowMajorLayout) {
       if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->MipLevels != 1 ||
           (!Is3D && Args->DepthOrArraySize != 1))
         return E_INVALIDARG;
-      auto &Mip = Layout.first[0];
+      auto &Mip = Result.Mips[0];
       const auto &Required = *Args->pRowMajorLayout;
       if (Required.RowPitch)
         Mip.RowPitch = Required.RowPitch;
@@ -868,10 +866,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
         Mip.SlicePitch = Required.SlicePitch;
       if (Mip.SlicePitch % 256 || Mip.SlicePitch < Mip.RowPitch * Rows)
         return E_INVALIDARG;
-      Layout.second = Mip.SlicePitch * (Is3D ? Args->DepthOrArraySize : 1);
+      Result.ByteSize = Mip.SlicePitch * (Is3D ? Args->DepthOrArraySize : 1);
     }
-    Result.ByteSize = Layout.second;
-    Result.Mips = std::move(Layout.first);
 #else
     return E_NOTIMPL;
 #endif
@@ -1152,9 +1148,9 @@ HRESULT allocateHeap(HeapState *State,
       return E_OUTOFMEMORY;
     PrivateInfo.TotalSize += BufferAlignment;
   }
-  HRESULT Result = State->Charge.reserve(
-      UINT64(PrivateInfo.TotalSize) + sizeof(HeapState) +
-      (Resource ? resourceMetadataBytes(*Resource, Geometry) : 0));
+  HRESULT Result =
+      State->Charge.reserve(UINT64(PrivateInfo.TotalSize) + sizeof(HeapState) +
+                            (Resource ? resourceMetadataBytes(*Resource) : 0));
   if (FAILED(Result))
     return Result;
   // This DDI does not expose the application's sharing choice.
@@ -1191,7 +1187,7 @@ HRESULT allocateHeap(HeapState *State,
     std::memset(State->Memory, 0, State->ByteSize);
     if (LayoutStorage) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      if (Geometry.Mips.size() > WarpSharedTextureLayout::MaxMips)
+      if (Geometry.MipCount > WarpSharedTextureLayout::MaxMips)
         return E_NOTIMPL;
       WarpSharedTextureLayout Layout{};
       Layout.Magic = WarpSharedTextureLayout::Signature;
@@ -1207,7 +1203,7 @@ HRESULT allocateHeap(HeapState *State,
       Layout.Format = Resource->Format;
       Layout.Flags = Resource->Flags;
       Layout.Layout = Resource->Layout;
-      Layout.LayoutCount = static_cast<UINT32>(Geometry.Mips.size());
+      Layout.LayoutCount = Geometry.MipCount;
       for (UINT I = 0; I < Layout.LayoutCount; ++I) {
         const auto &Mip = Geometry.Mips[I];
         Layout.Mips[I] = {Mip.Offset, Mip.RowPitch, Mip.SlicePitch,
@@ -1306,7 +1302,7 @@ HRESULT APIENTRY createHeapAndResource(
       Result = E_INVALIDARG;
     WarpMemoryReservation Charge;
     if (SUCCEEDED(Result))
-      Result = Charge.reserve(resourceMetadataBytes(*ResourceArgs, Geometry));
+      Result = Charge.reserve(resourceMetadataBytes(*ResourceArgs));
     if (SUCCEEDED(Result)) {
       auto *Buffer = ::new (Resource.pDrvPrivate)
           ResourceState{Owner, Backing->Heap, *ResourceArgs, std::move(Charge),
@@ -1353,7 +1349,7 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // FeMe complex textures always carry an extra allocation-granularity trailer.
   // Only the independently verified stock format may omit that trailer.
-  return Desc.Format == DXGI_FORMAT_R32_UINT && !Geometry.Mips.empty() &&
+  return Desc.Format == DXGI_FORMAT_R32_UINT && Geometry.MipCount &&
          Info.Pitch == Geometry.Mips[0].RowPitch &&
          Info.TotalSize == ((Geometry.ByteSize + BufferAlignment - 1) &
                             ~UINT64(BufferAlignment - 1));
@@ -1442,7 +1438,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
                : E_INVALIDARG;
   if (Desc.ResourceType != D3D12DDI_RT_BUFFER) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-    if (Geometry.Mips.size() != 1)
+    if (Geometry.MipCount != 1)
       return E_INVALIDARG;
     UINT Element = warpTextureElementSize(Desc.Format);
     UINT Block = warpTextureBlockExtent(Desc.Format);
@@ -1492,8 +1488,7 @@ HRESULT readSharedTextureLayout(HeapState &State,
   HRESULT Result = validateResource(&Desc, Required, &Geometry);
   if (FAILED(Result))
     return Result;
-  if (Required > Layout.PayloadSize ||
-      Layout.LayoutCount != Geometry.Mips.size())
+  if (Required > Layout.PayloadSize || Layout.LayoutCount != Geometry.MipCount)
     return E_INVALIDARG;
   bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
   bool Planar = planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN;
@@ -1568,7 +1563,7 @@ HRESULT APIENTRY openHeapAndResource(
       HeapState{Owner, RTResource.handle, Info.TotalSize,
                 D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE};
   Result = State->Charge.reserve(UINT64(Info.TotalSize) + sizeof(HeapState) +
-                                 resourceMetadataBytes(Desc, Geometry));
+                                 resourceMetadataBytes(Desc));
   if (FAILED(Result)) {
     State->~HeapState();
     return Result;
@@ -2373,7 +2368,7 @@ HRESULT WarpBufferAccess::imageView(
         !Entry->Heap->Locked || !Entry->Heap->Memory ||
         FirstMip >= Desc.MipLevels || FirstLayer >= Layers ||
         LayerCount > Layers - FirstLayer ||
-        Entry->Geometry.Mips.size() != Desc.MipLevels * (Planar ? 2u : 1u) ||
+        Entry->Geometry.MipCount != Desc.MipLevels * (Planar ? 2u : 1u) ||
         (View.ResourceDimension == D3D12DDI_RD_TEXTURECUBE &&
          Desc.Width != Desc.Height))
       return E_INVALIDARG;

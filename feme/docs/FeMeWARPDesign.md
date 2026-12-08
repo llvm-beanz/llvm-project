@@ -1483,6 +1483,17 @@ registry is charged once until its last retaining root retires; temporary
 serialization input arrays have separate short-lived charges. Fixed-metadata
 accounting also covers pipeline private objects, command pools,
 recorders, command-list, queue and indirect-command-signature private objects.
+Profile230 constructs native resource geometry in a fixed inline16-entry
+mip/plane table. The admitted dimension limits need at most15 mip records;
+the supported planar textures instead need two single-mip plane records.
+Array layers and volume depth are represented by each record's slice pitch,
+not additional records. Sizing callbacks fill caller-owned stack storage
+without temporary layout vectors. Creation and opening retain the same table
+inside `ResourceState`, and charge its actual complete private size, including
+unused entries for buffers. The old separate vector-capacity charge is removed,
+not added again. Compact layouts, explicit pitches, legacy shared metadata and
+mapping validation are unchanged. This removes native layout construction
+scratch, not general compiler/LLVM/ORC construction or submission storage.
 Queue admission precedes context, synchronization-object and worker creation;
 failed backend creation returns the private-object charge. Allocator epochs
 carry independent charges until their final pool/recorder/list reference retires.
