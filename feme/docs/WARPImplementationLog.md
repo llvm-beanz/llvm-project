@@ -771,6 +771,85 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v217 retained CPU shared-pointer control-block admission
+
+Implementation 8bf32d44e4d4 extends bridge23 retained admission to CPU stage
+shared-pointer control blocks. A standard-conforming rebound allocator records
+its actual requested byte extent with checked arithmetic. Its allocator copies
+own an intrusive accounting node, independently admitted before CPU compilation.
+The node's final lease admits control-block bytes before shader publication.
+Copies retain both leases through allocator retirement, including extended
+control-block lifetime, without retaining a shader or shared pointer cyclically.
+No standard-library private type or fixed control-block-size estimate is used.
+The existing stage/reflection destruction order and allocation-free compute
+retains remain unchanged.
+
+DXBC compute/vertex and DXIL callback fixtures now trace five reservations:
+shared/fixed stage storage, compiler wrapper, accounting node, retained
+reflection and actual control-block bytes. They require null output and complete
+rollback with each final reservation one byte short, then successful publication
+at the exact total cap. Candidate destruction returns its full allowance while
+the original shader remains unchanged. Existing shader-first/two-pipeline,
+full-ledger allocation-free retain versus denied new creation, and final-owner
+recovery controls remain.
+
+The bounded 4 MiB native control retains the six-range application DXBC shader
+and 91-descriptor window. A nine-slot timestamp holder aligns a real 708-byte
+reflection request with 4,193,687 charged/pending bytes, leaving 617.
+After that clean public failure, replacing nine slots with three releases
+96 bytes: reflection admission succeeds and the actual 40-byte control-block
+request is denied with 4,194,299 charged/pending bytes, leaving five.
+The measured 40 bytes include the UMD lease token; production records allocator
+bytes rather than hardcoding this ARM64 observation.
+Both public PSO calls return E_OUTOFMEMORY, null output and no removal.
+Retiring metadata permits compiler, list, signature and queue recovery with
+the upload holder unchanged. Eleven lists, zero signatures and two idle queues
+are admitted initially; all thirteen public quota denials are clean.
+
+The required gate demands both reflection and control-block diagnostics.
+`CheckProbeOutput.py` accepts repeated required markers and rejects any missing
+marker while preserving child failures. Its portable regression adds all-present
+and partial-output controls. The initial eight-to-three-slot calibration denied
+reflection twice; the strengthened gate rejected it. That log remains
+`build-rel\w2-v217-native-admission-initial.log`, not passing acceptance.
+
+Validation:
+
+- All four compiler/output-checker fixtures pass in 6.75 seconds
+  (`build-rel\w2-v217-focused.log`).
+- Actual `check-feme` at 8bf32d44e4d4 passes 4,574 expanded cases with
+  1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+  599.55 seconds (`build-rel\w2-v217-check-feme.log`), after the same-shell
+  FeMe CPU Vulkan Device preflight (`build-rel\w2-v217-vulkan-preflight.log`).
+- All 136 selected public regressions pass in 41.76 seconds, including all
+  132 selected required gates plus four additional controls
+  (`build-rel\w2-v217-public-regression.log`).
+- Committed-source default/`--commands` native probes verify 8bf32d44e4d4,
+  zero source/device/resource/removal gates, balanced 3/3 shader/pipeline
+  lifetimes and six dispatches
+  (`build-rel\w2-v217-native-{provenance,commands}.log`).
+  Detailed both-phase denials/recovery are in
+  `build-rel\w2-v217-committed-native-admission.log`.
+  Matching main/package compiler DLL SHA256 is
+  `c8a9af4613f119c7d84d191a2cf672af8845067e108e896220478571196da09e`.
+- The capability inventory remains 8,136 required gates, 8,191 registrations
+  and 8,157 compiler-prefix names; profile217 retains bridge23,
+  W2-in-progress and null product feature level.
+
+The first full-suite launch never started CMake: its PATH was available only
+inside the earlier VS setup process. That failure is preserved in
+`build-rel\w2-v217-check-feme-cmake-launch-failed.log`. Running the full target
+inside the same `cmd.exe` process as `vcvarsall` fixes the launch; the scoped
+instructions now record this requirement. It is not a test failure or passing run.
+
+Construction of the control block still precedes its final admission and is
+compilation scratch until then. This is retained-storage admission, not a
+compiler peak-memory bound. LLVM/JIT/code, other compilation construction
+scratch, dynamic recording/submission, decoded images, execution/cache, worker
+stacks and fence admission remain unaccounted. Foreign layout/refusal and the
+remaining admitted-operation matrices still prevent W2 closure; no new
+exception, feature-level change or shared-host pressure experiment is made.
+
 #### Profile v216 retained CPU stage and reflection admission
 
 Implementation d7f29c97e33f extends the existing bridge23 leases without a new

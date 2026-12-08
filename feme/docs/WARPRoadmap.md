@@ -1360,6 +1360,38 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 retained CPU shared-pointer control-block admission (profile217)
+
+Implementation 8bf32d44e4d4 records the actual standard allocator's rebound
+control-block extent rather than estimating a vendor-specific size. An
+independently precharged intrusive accounting node is retained by allocator
+copies, keeping node/control-block leases through actual deallocation without
+a shared-pointer ownership cycle. Bridge23 and allocation-free compute retains
+remain unchanged. Construction before the final lease remains compilation
+scratch, not a proven peak-memory bound.
+
+All four compiler/output-checker fixtures pass in 6.75 seconds, covering
+one-byte-short reflection and control-block failures, complete rollback,
+exact-total-cap success and existing shared-owner lifetime controls.
+All 136 selected public regressions pass in 41.76 seconds, including all
+132 selected required gates plus four existing additional controls.
+Actual `check-feme` at 8bf32d44e4d4 passes 4,574 expanded cases with
+1,501 unique physical PASS records, 15 skipped and 10 unsupported in
+599.55 seconds. This is not a new complete public-probe sweep.
+
+The bounded 4 MiB native fixture denies a real 708-byte reflection request
+with 617 bytes free, then a 40-byte control-block request with five bytes free.
+Both public PSO calls return E_OUTOFMEMORY/null/no removal; metadata retirement
+permits successful compilation. The required gate demands both phase markers.
+All thirteen public quota denials are clean. The initial calibration rejected
+reflection twice and is preserved as failed calibration, not acceptance.
+
+LLVM/JIT/code, compilation construction scratch, dynamic recording/submission,
+decoded images, execution/cache, worker stacks and fence admission still need
+accounting. Foreign layout/refusal and the remaining operation matrices also
+prevent W2 closure. See
+[the implementation log](WARPImplementationLog.md#profile-v217-retained-cpu-shared-pointer-control-block-admission).
+
 ### W2 retained CPU stage and reflection admission (profile216)
 
 Implementation d7f29c97e33f precharges fixed CPU compiled-stage storage through
@@ -1779,7 +1811,7 @@ or repeated error-substitution experiment is made.
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
 | Foreign texture sharing | A verified stock-compatible export/import layout contract, or verified public refusal without device removal. Re-run both failing directions for all four shapes with independent imported-resource byte/guard checks; expected-failure audit success is not acceptance. |
-| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile216 additionally precharges fixed CPU compiled stages and admits retained reflection/signature capacities through shared bridge23 leases; prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding accounting and allocation-free retains remain. Finish CPU shared-pointer control blocks, LLVM/JIT/code, frontend/requirement/reflection construction scratch, decoded-image, execution/cache, dynamic command/submission, worker-stack and fence metadata accounting. Actual post-compilation reflection quota denial returns clean public compute PSO OOM/null/no removal and recovers; a required phase check prevents unrelated OOM from substituting for it. Other shader/stage boundaries are not inferred. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
+| Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile217 additionally admits actual allocator-recorded CPU shared-pointer control-block bytes with independently precharged bookkeeping retained through deallocation; prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection accounting and allocation-free retains remain. Finish LLVM/JIT/code, frontend/requirement/reflection/control-block construction scratch, decoded-image, execution/cache, dynamic command/submission, worker-stack and fence metadata accounting. Actual reflection and control-block quota denials return clean public compute PSO OOM/null/no removal and recover; the required gate checks both phases, preventing unrelated OOM from substituting for either. Other shader/stage boundaries are not inferred. Native recording and fence creation/sizing OOM remove the device and are not clean-admission strategies. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 
 Further passing profile controls cannot substitute for these prerequisites.
