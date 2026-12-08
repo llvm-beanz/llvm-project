@@ -151794,3 +151794,153 @@ matrices independently remain open.
 
 This append preserves the preceding 9730665 bytes, SHA256
 9d1cd2c40d624e4a858690d4704eb8022ca39ae6d5fd0758bd3394eca66078a5.
+
+# W2 profile224: pipeline-owned groupshared admission
+
+## Completed preceding checkpoint
+
+Profile223 finalized at d9b98d32dd62a2d55493a9cb2baf53b1fd395507.
+Its full4577/1502,1508 public and final30 controls all pass; final controls
+take18.46s. The final source/hash/history audit is clean in
+build-rel\w2-v223-final-audit.log. Final matching compiler DLL SHA256:
+63b9185965cb0ba5ec8098191274be555bfa2e8dbf93726101e3d1dfaf5aba23.
+Final relinked shim SHA256:
+d9774cf107485ecc9350cc233f6092006120e9956d754aeb7e40edb273109539.
+Its public WIP pre-relink metadata distinction remains recorded, not erased.
+
+## Goal, implementation and validation loop
+
+The next concrete goal was to remove native per-dispatch groupshared heap
+allocation, admitting its real extent at recoverable pipeline creation instead.
+Validation: exact/short rollback and lifetime controls, saturated concurrent
+replay, actual native workspace OOM/recovery, affected public controls, committed
+full FeMe and final provenance/hash/history checks. The user still requests
+complete W2; do not mark the overall task complete at a partial checkpoint.
+
+Implementation39465521c7f6 checks immutable GroupSharedReqs size/alignment,
+reserves sizeof(PipelineGroupShared) plus raw payload/alignment slack before
+either allocation, and delays public pipeline publication until all succeed.
+Each separately created PSO owns its workspace; allocation-free retains share
+that wrapper/workspace. Zero-sized stages allocate no workspace owner.
+The custom workspace deleter moves its lease outside deletion so payload and
+owner storage retire before allowance returns, including failed staging.
+
+Memory callbacks select this opt-in contract. A per-pipeline mutex protects
+zeroing and each full group invocation; concurrent dispatches may interleave
+groups but cannot reuse the same storage simultaneously. Different PSOs retain
+independent workspaces even with shared compiled code. Validation callbacks
+must not recursively dispatch the same pipeline. Default clients keep their
+old per-dispatch allocation and concurrency. The native path cannot silently
+fall back to late allocation if its required workspace is missing.
+No global worker policy or bridge/ordinary runtime descriptor layout change.
+
+The CompiledShader private wrapper grows by one pointer. Existing exact-size
+charges include it automatically. Profile224/bridge23 strengthens the existing
+memory-admission gate with an eighth required diagnostic, adding no registration,
+feature-level claim, acceptance exception or speculative foreign layout.
+
+## Evidence
+
+Initial main/package build passes in build-rel\w2-v224-initial-build.log.
+Initial focused4 pass13.75s; the initial native log reaches the real groupshared
+phase, but loses the separate control-block phase after fixed wrapper growth.
+Preserve build-rel\w2-v224-initial-native-admission.log as calibration: it has
+two reflection failures and no control-block marker, so is not proof of eight
+phases. Reduce only the final compiler alignment from8404 to8402 query slots;
+the original8418-slot reflection window remains. Retuned native calibration
+passes all eight distinct markers. No acceptance criterion is weakened.
+
+After the owner-through-deallocation correction, focused4 pass10.43s in
+build-rel\w2-v224-tested-focused.log and the two strengthened public admission
+gates pass5.02s in build-rel\w2-v224-tested-admission-gates.log.
+The grouped original-DXIL fixture exercises one-byte-short rollback, exact-cap
+PSO creation, independent PSO charges and final shader/pipeline/retain retirement.
+Three concurrent eight-replay streams (two using the same retained PSO) run with
+the entire remaining ledger allowance reserved. Exact output and guards pass;
+execution adds no groupshared admission, and final retirement restores baseline.
+
+All262 selected public controls pass58.66s at committed39465521c7f6 in
+build-rel\w2-v224-public-regression.log:258 required plus4 extra grouped
+buffer/CBV/atomic and adjacent root/query/indirect/bundle/seam/residency/clear
+controls. This is not a complete public-probe sweep.
+
+Actual full check-feme at clean39465521c7f6 passes4577 expanded cases,
+1502 unique physical PASS records,15 skipped and10 unsupported in1017.31s.
+Evidence: build-rel\w2-v224-check-feme.log and -full-source.log, after
+same-shell FeMe Vulkan preflight with both absolute ICD overrides. The new
+RUN line is inside an existing fixture, so physical/expanded counts stay stable.
+This shared-host result is not a controlled performance comparison.
+
+Committed native provenance/commands pin the same implementation revision,
+3/3 balanced shader/shared-pipeline lifetimes and6 dispatches.
+All eight exact quota phases and19 public denial labels/recoveries pass in
+build-rel\w2-v224-committed-native-admission.log. Request/available bytes:
+queue-stack1048752/24981; mapped-JIT131152/3685; reflection708/465;
+control-block40/13; timestamp and barrier nodes2080/1329 each;
+root snapshot2560/1329; groupshared workspace32915/29941.
+The workspace includes144 owner bytes,32768 payload bytes and3 alignment bytes.
+Runtime-indexed8192-word HLSL prevents shrinking the array. Public PSO creation
+returns E_OUTOFMEMORY, null output and a healthy device; the same PSO creates
+after holders retire. Metadata controls remain19 lists,1 signature,0 queues.
+
+Main/package builds retain caching, assertions, no PCH, explicit SDK10.0.26100.0
+and scoped /W4 /WX targets. No dependency installs or global pressure tests.
+Current inventory remains8136 required/8191 registered/8157 compiler names.
+Contract changes are in FeMeWARPDesign; evidence docs288355359901 update the
+WARP roadmap/log without changing the simplified protected Roadmap.
+Final notes-head main/package build, native provenance/commands,30 controls
+(two admission gates and28 basic owned/reference BC formats), matching compiler
+hashes and audit_w2_v224.py are still required before marking this slice done.
+
+## Next concrete accounting slice
+
+Pending w2-recorded-dispatch-workspace targets frontend DispatchBindings arrays,
+not the separate compiler-side arrays/PreparedDispatch vectors. Read-only trace:
+WarpTables.cpp DispatchBindings near2304; prepareDispatch sorts/deduplicates
+RecordedBinding identities before returning near3736; resolveDispatchBindings
+allocates a slot map and all frontend arrays during execution near4766;
+executeCommands uses a stack DispatchBindings near5211.
+
+Counts are immutable after recording: TableDescriptor ? Binding.Class :0 for
+each recorded binding, plus StaticSamplerCount for samplers. Live heap slots
+change descriptor values/errors but not these counts. Pre-admit a complete
+workspace owner plus checked array extents at the end of prepareDispatch,
+before append, so real quota failure follows the verified command-list-local
+Close path. Keep slot pointers, buffer/access/image/layout/resource/sampler/error
+arrays in that owner. Zero-binding/no-static commands need no heap owner and can
+keep their existing stack Prepared with zero-sized arrays.
+
+Use allocation-free intrusive references for source, bundle-recording and
+submission copies. Put the owning ref in RecordedCommand AFTER its node lease,
+not in RecordedCommandData: base destruction would occur after the derived node
+lease returns. Explicitly retain the owner in both copy domains. Keep its own
+allowance through actual owner/array deallocation, without guessed shared_ptr
+control blocks. Source/clone immutable capacities can share a workspace if
+per-workspace synchronization protects reset/refill and complete execution.
+
+Reset every row and Dispatch defaults before reuse, preserving the current
+group counts and live descriptor/root/indirect resolution. Never cache volatile
+values early, retain stale descriptor errors or alter indirect argument semantics.
+SRWLOCK/RAII is existing native prior art. Check lock ordering against the
+outer WarpBufferAccess and DescriptorAccess scopes; do not introduce inversion.
+Existing indirect loops currently reallocate on each iteration, so their refill
+must also become allocation-free. Command destruction/reset/held bundle/submission
+lifetime, replay, invalid/null/live descriptors, original DXBC/DXIL and a real
+workspace-specific clean Close denial/recovery all need evidence.
+
+Compiler descriptor/context arrays and CPU PreparedDispatch vectors still remain
+after that slice. Submission snapshots require a separate immutable ownership
+design, not late quota failure or naive bounded blocking behind an unsignaled
+queue wait. LLVM/ORC bookkeeping/construction scratch, other worker infrastructure
+and fences remain. Fence and foreign failures are independent blockers.
+
+Read-only review of the old profile214 logs confirms public fence creation
+removal on a real48-byte request with24 free; sizing refusal plus error callback
+also removes with driver-internal error. Public Microsoft CREATEFENCE docs only
+state HRESULT, not a clean unsupported/OOM/unwind guarantee; signature confirmation
+is not new evidence. No new fence diagnostic or HRESULT substitution was made.
+Do not guess layouts, reclassify metadata, fake OOM for unsupported operations,
+relax the sole authorized sampler exception or induce shared-host pressure.
+
+This append preserves the preceding 9738954 bytes, SHA256
+0030c6354c5eed4dbfd0d2de759bceba069e50251646bc65da8b6669c6ce8347.
