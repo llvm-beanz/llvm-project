@@ -1428,7 +1428,32 @@ bool testWarpCompilerGroupSharedMemory(
   UINT64 Limit = 0, Before = 0, WithShader = 0, Active = 0, Charged = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  auto Memory = feme::probe::getWarpCompilerMemoryCallbacks();
+  struct MemoryTrace {
+    FeMeWarpMemoryCallbacks Base =
+        feme::probe::getWarpCompilerMemoryCallbacks();
+    std::array<UINT64, 2> Requests{}, Starts{};
+    UINT Calls = 0;
+    bool Record = false, Good = true;
+  } Trace;
+  FeMeWarpMemoryCallbacks Memory;
+  Memory.Context = &Trace;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes, void **Token) {
+    auto &Trace = *static_cast<MemoryTrace *>(Context);
+    if (Trace.Record) {
+      if (Trace.Calls < Trace.Requests.size()) {
+        Trace.Requests[Trace.Calls] = Bytes;
+        UINT64 Limit = 0;
+        Trace.Good &= feme::probe::getWarpMemoryBudget(
+                          Limit, Trace.Starts[Trace.Calls]) == S_OK;
+      }
+      ++Trace.Calls;
+    }
+    return Trace.Base.Reserve(Trace.Base.Context, Bytes, Token);
+  };
+  Memory.Release = [](void *Context, void *Token) {
+    auto &Trace = *static_cast<MemoryTrace *>(Context);
+    Trace.Base.Release(Trace.Base.Context, Token);
+  };
   FeMeWarpCompiledShaderInfo Info;
   Info.Memory = &Memory;
   void *Raw = nullptr;
@@ -1461,6 +1486,69 @@ bool testWarpCompilerGroupSharedMemory(
   if (feme::probe::getWarpMemoryBudget(Limit, Active) != S_OK)
     return false;
   bool Good = true;
+  using WorkspaceHandle =
+      std::unique_ptr<void, decltype(&FeMeWarpDestroyComputeDispatchWorkspace)>;
+  WorkspaceHandle FirstWorkspace(nullptr,
+                                 FeMeWarpDestroyComputeDispatchWorkspace),
+      SecondWorkspace(nullptr, FeMeWarpDestroyComputeDispatchWorkspace);
+  FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
+  WorkspaceDesc.BufferCount = 1;
+  auto CreateWorkspace = [&](void *Pipeline, WorkspaceHandle &Output) {
+    void *Object = nullptr;
+    HRESULT Created = FeMeWarpCreateComputeDispatchWorkspace(
+        Pipeline, &WorkspaceDesc, &Object);
+    Output.reset(Object);
+    return Created;
+  };
+  Trace.Record = true;
+  if (CreateWorkspace(First.get(), FirstWorkspace) != S_OK ||
+      Trace.Calls != Trace.Requests.size() ||
+      feme::probe::getWarpMemoryBudget(Limit, Charged) != S_OK)
+    return false;
+  UINT64 Required = Charged - Active;
+  UINT64 OwnerCharge = Trace.Starts[1] - Active;
+  Good &= Trace.Good && Trace.Starts[0] == Active &&
+          OwnerCharge >= Trace.Requests[0] &&
+          Required - OwnerCharge >= Trace.Requests[1] && Trace.Requests[0] &&
+          Trace.Requests[1];
+  Trace.Record = false;
+  FirstWorkspace.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Active;
+  for (UINT64 Available : {OwnerCharge - 1, Required - 1, Required}) {
+    feme::probe::WarpMemoryReservation Pending;
+    if (!Good || Available > Limit - Active ||
+        (Available < Limit - Active &&
+         Pending.reserve(Limit - Active - Available) != S_OK))
+      return false;
+    WorkspaceHandle Candidate(nullptr, FeMeWarpDestroyComputeDispatchWorkspace);
+    bool Success = Available == Required;
+    HRESULT Created = CreateWorkspace(First.get(), Candidate);
+    Good &= Created == (Success ? S_OK : E_OUTOFMEMORY) &&
+            static_cast<bool>(Candidate) == Success &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == (Success ? Limit : Limit - Available);
+    Candidate.reset();
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit - Available;
+  }
+  WorkspaceDesc.BufferCount = 0;
+  Good &= CreateWorkspace(First.get(), FirstWorkspace) == E_INVALIDARG &&
+          !FirstWorkspace &&
+          feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Active;
+  WorkspaceDesc.BufferCount = 1;
+  if (!Good || CreateWorkspace(First.get(), FirstWorkspace) != S_OK ||
+      CreateWorkspace(Second.get(), SecondWorkspace) != S_OK ||
+      feme::probe::getWarpMemoryBudget(Limit, Active) != S_OK)
+    return false;
+  FeMeWarpBufferBinding NullBinding;
+  FeMeWarpDispatchDesc WrongPipeline;
+  WrongPipeline.BufferCount = 1;
+  WrongPipeline.Buffers = &NullBinding;
+  Good &=
+      FeMeWarpDispatchComputeWithWorkspace(Second.get(), FirstWorkspace.get(),
+                                           &WrongPipeline) == E_INVALIDARG;
   {
     feme::probe::WarpMemoryReservation Pending;
     if (Active >= Limit || Pending.reserve(Limit - Active) != S_OK)
@@ -1473,7 +1561,7 @@ bool testWarpCompilerGroupSharedMemory(
     First.reset();
     Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
             Charged == Limit;
-    auto Run = [](void *Pipeline, UINT Bias) {
+    auto Run = [](void *Pipeline, void *Workspace, UINT Bias) {
       std::array<UINT, 196> Words;
       Words.fill(0x5a5a5a5a);
       for (UINT I = 0; I < 180; ++I)
@@ -1486,8 +1574,24 @@ bool testWarpCompilerGroupSharedMemory(
       Desc.GroupCount[1] = 2;
       Desc.BufferCount = 1;
       Desc.Buffers = &Buffer;
+      if (Workspace) {
+        auto Bad = Desc;
+        Bad.BufferCount = 0;
+        Bad.Buffers = nullptr;
+        if (FeMeWarpDispatchComputeWithWorkspace(Pipeline, Workspace, &Bad) !=
+            E_INVALIDARG)
+          return false;
+        Bad = Desc;
+        Bad.GroupCount[0] = 65536;
+        if (FeMeWarpDispatchComputeWithWorkspace(Pipeline, Workspace, &Bad) !=
+            E_INVALIDARG)
+          return false;
+      }
       for (UINT Repeat = 1; Repeat <= 8; ++Repeat) {
-        if (FeMeWarpDispatchCompute(Pipeline, &Desc) != S_OK)
+        auto Result = Workspace ? FeMeWarpDispatchComputeWithWorkspace(
+                                      Pipeline, Workspace, &Desc)
+                                : FeMeWarpDispatchCompute(Pipeline, &Desc);
+        if (Result != S_OK)
           return false;
         for (UINT I = 0; I < 180; ++I) {
           UINT X = I % 15, Y = I / 15 % 6, Z = I / 90;
@@ -1503,25 +1607,41 @@ bool testWarpCompilerGroupSharedMemory(
       }
       return true;
     };
-    bool Results[3]{};
-    std::thread A([&] { Results[0] = Run(Retained.get(), 0); });
-    std::thread B([&] { Results[1] = Run(Retained.get(), 1000); });
-    std::thread C([&] { Results[2] = Run(Second.get(), 2000); });
+    bool Results[4]{};
+    std::thread A(
+        [&] { Results[0] = Run(Retained.get(), FirstWorkspace.get(), 0); });
+    std::thread B(
+        [&] { Results[1] = Run(Retained.get(), FirstWorkspace.get(), 1000); });
+    std::thread C(
+        [&] { Results[2] = Run(Second.get(), SecondWorkspace.get(), 2000); });
+    std::thread D([&] { Results[3] = Run(Second.get(), nullptr, 3000); });
     A.join();
     B.join();
     C.join();
-    Good &= Results[0] && Results[1] && Results[2] &&
+    D.join();
+    Good &= Results[0] && Results[1] && Results[2] && Results[3] &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+    void *Pinned = Retained.get();
+    Retained.reset();
+    Second.reset();
+    Good &= Run(Pinned, FirstWorkspace.get(), 4000) &&
             feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
             Charged == Limit;
   }
-  Retained.reset();
-  Second.reset();
+  FirstWorkspace.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged > Before;
+  SecondWorkspace.reset();
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
   std::puts(
       Good
           ? "pipeline groupshared admission, replay and concurrent reuse PASS"
           : "pipeline groupshared admission, replay and concurrent reuse FAIL");
+  std::puts(
+      Good ? "compiler dispatch workspace admission and retained replay PASS"
+           : "compiler dispatch workspace admission and retained replay FAIL");
   return Good;
 }
 

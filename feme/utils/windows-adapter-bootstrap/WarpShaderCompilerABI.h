@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 23;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 24;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -34,7 +34,7 @@ constexpr bool FeMeWarpValidComponentMapping(std::uint32_t Mapping) {
 #define FEME_WARP_COMPILER_API __declspec(dllimport)
 #endif
 
-/// Borrowed allocator callbacks must outlive all derived shader/pipeline refs.
+/// Borrowed callbacks must outlive all derived shader/pipeline/workspace refs.
 /// Opting in pre-admits per-pipeline groupshared workspace. Concurrent uses of
 /// that pipeline serialize group invocation; validation callbacks must not
 /// recursively dispatch the same pipeline.
@@ -247,6 +247,21 @@ struct FeMeWarpDispatchDesc {
   void *DescriptorBindingContext = nullptr;
 };
 
+/// Immutable input capacities and range extents for prepared native dispatch.
+/// Creation requires retained-memory callbacks on the pipeline. Images must use
+/// access validation when dispatched; eager unguarded BC clients use the
+/// original dispatch API. No descriptor values or resource storage are
+/// captured.
+struct FeMeWarpDispatchWorkspaceDesc {
+  std::uint32_t Size = sizeof(FeMeWarpDispatchWorkspaceDesc);
+  std::uint32_t Version = FeMeWarpCompilerBridgeVersion;
+  std::uint32_t BufferCount = 0;
+  std::uint32_t ImageCount = 0;
+  std::uint32_t SamplerCount = 0;
+  std::uint32_t RuntimeExtentCount = 0;
+  const FeMeWarpRuntimeBindingExtent *RuntimeExtents = nullptr;
+};
+
 extern "C" {
 FEME_WARP_COMPILER_API const char *FeMeWarpCompilerRevision();
 /// Pack one admitted typed UAV texel into 16 caller-owned bytes.
@@ -288,6 +303,21 @@ FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained);
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpDispatchCompute(void *Pipeline, const FeMeWarpDispatchDesc *Desc);
+/// Reserve and allocate compiler-side dispatch arrays before recording closes.
+/// The workspace retains its pipeline; failure leaves a null output.
+FEME_WARP_COMPILER_API std::int32_t FeMeWarpCreateComputeDispatchWorkspace(
+    void *Pipeline, const FeMeWarpDispatchWorkspaceDesc *Desc,
+    void **Workspace);
+FEME_WARP_COMPILER_API void
+FeMeWarpDestroyComputeDispatchWorkspace(void *Workspace);
+/// Serialize workspace reuse while refreshing live inputs and validation.
+/// Input counts and per-class total range sizes must match creation. Callers
+/// retain the workspace through invocation and must not recursively dispatch
+/// it. A null workspace is accepted only when no compiler binding arrays are
+/// needed.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpDispatchComputeWithWorkspace(void *Pipeline, void *Workspace,
+                                     const FeMeWarpDispatchDesc *Desc);
 }
 
 #undef FEME_WARP_COMPILER_API

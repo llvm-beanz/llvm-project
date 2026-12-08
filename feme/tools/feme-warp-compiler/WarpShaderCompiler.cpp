@@ -551,9 +551,9 @@ template <typename Input> auto bindingKey(const Input &Binding) {
 template <typename Input>
 std::int32_t buildBindingOrder(llvm::ArrayRef<Input> Inputs,
                                FeMeWarpBindingStorage<std::uint32_t> &Order) {
-  if (!Order.allocate(Inputs.size())) {
-    llvm::errs() << "FeMe WARP dispatch: binding index allocation failed\n";
-    return OutOfMemory;
+  if (Order.size() != Inputs.size()) {
+    llvm::errs() << "FeMe WARP dispatch: invalid binding index storage\n";
+    return InvalidArgument;
   }
   for (unsigned I = 0; I < Inputs.size(); ++I)
     Order[I] = I;
@@ -658,9 +658,9 @@ prepareRangeExtents(const feme::cpu::ResourceInfo &Info,
                     llvm::ArrayRef<FeMeWarpRuntimeBindingExtent> Extents,
                     FeMeWarpBindingStorage<std::uint32_t> &Sizes,
                     std::array<std::uint32_t, 3> &Totals) {
-  if (!Sizes.allocate(Info.BoundRanges.size())) {
-    llvm::errs() << "FeMe WARP dispatch: range extent allocation failed\n";
-    return OutOfMemory;
+  if (Sizes.size() != Info.BoundRanges.size()) {
+    llvm::errs() << "FeMe WARP dispatch: invalid range extent storage\n";
+    return InvalidArgument;
   }
   auto RangeKey = [](const feme::cpu::BoundResourceRange &Range) {
     auto Namespace = Range.Class == feme::cpu::BoundResourceClass::Sampler
@@ -1023,6 +1023,190 @@ struct CompiledShader : llvm::ThreadSafeRefCountedBase<CompiledShader> {
   CompiledShader(CompilerMemoryLease &&Charge, SharedShader *Storage)
       : Charge(std::move(Charge)), Storage(Storage) {}
 };
+
+struct CompilerDispatchWorkspace {
+  CompilerMemoryLease Charge, ArraysCharge;
+  llvm::IntrusiveRefCntPtr<CompiledShader> Pipeline;
+  std::mutex Mutex;
+  std::array<std::uint32_t, 3> InputCounts{}, DescriptorCounts{};
+  FeMeWarpBindingStorage<std::uint32_t> RangeSizes;
+  FeMeWarpBindingStorage<std::uint32_t> BufferOrder, ImageOrder, SamplerOrder;
+  FeMeWarpBindingStorage<feme::cpu::FemeDescriptor> InputDescriptors,
+      Descriptors;
+  FeMeWarpBindingStorage<feme::cpu::BoundResourceBinding> Bindings;
+  FeMeWarpBindingStorage<BufferAccessContext> AccessContexts;
+  FeMeWarpBindingStorage<feme::cpu::FemeResourceAccessGuard> AccessGuards;
+  FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> InputImages, Images;
+  FeMeWarpBindingStorage<std::array<feme::cpu::FemeImageSubresourceLayout,
+                                    FeMeWarpMaxImageMipLevels>>
+      ImageLayouts;
+  FeMeWarpBindingStorage<feme::image::DecodedBCImage> DecodedImages;
+  FeMeWarpBindingStorage<ImageAccessContext> ImageContexts;
+  FeMeWarpBindingStorage<feme::cpu::FemeImageReadAccessGuard> ImageGuards;
+  FeMeWarpBindingStorage<feme::cpu::BoundImageBinding> ImageBindings;
+  FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> InputSamplers,
+      Samplers;
+  FeMeWarpBindingStorage<feme::cpu::BoundSamplerBinding> SamplerBindings;
+
+  CompilerDispatchWorkspace() = default;
+  CompilerDispatchWorkspace(CompilerMemoryLease &&Charge,
+                            CompiledShader *Pipeline)
+      : Charge(std::move(Charge)), Pipeline(Pipeline) {}
+
+  bool allocateOrders() {
+    return BufferOrder.allocate(InputCounts[0]) &&
+           ImageOrder.allocate(InputCounts[1]) &&
+           SamplerOrder.allocate(InputCounts[2]);
+  }
+
+  bool allocateBufferArrays(std::size_t RangeCount, bool ValidateBuffers) {
+    return InputDescriptors.allocate(InputCounts[0]) &&
+           Descriptors.allocate(DescriptorCounts[0]) &&
+           Bindings.allocate(RangeCount) &&
+           (!ValidateBuffers || (AccessContexts.allocate(InputCounts[0]) &&
+                                 AccessGuards.allocate(InputCounts[0])));
+  }
+
+  bool allocateImageArrays(std::size_t RangeCount, bool ValidateImages) {
+    return InputImages.allocate(InputCounts[1]) &&
+           Images.allocate(DescriptorCounts[1]) &&
+           ImageLayouts.allocate(InputCounts[1]) &&
+           (ValidateImages || DecodedImages.allocate(InputCounts[1])) &&
+           ImageContexts.allocate(InputCounts[1]) &&
+           (!ValidateImages || ImageGuards.allocate(InputCounts[1])) &&
+           ImageBindings.allocate(RangeCount) &&
+           InputSamplers.allocate(InputCounts[2]) &&
+           Samplers.allocate(DescriptorCounts[2]) &&
+           SamplerBindings.allocate(RangeCount);
+  }
+
+  void reset() {
+    auto Clear = [](auto &Storage) {
+      for (std::size_t I = 0; I < Storage.size(); ++I)
+        Storage[I] = {};
+    };
+    Clear(InputDescriptors);
+    Clear(Descriptors);
+    Clear(Bindings);
+    Clear(AccessContexts);
+    Clear(AccessGuards);
+    Clear(InputImages);
+    Clear(Images);
+    Clear(ImageLayouts);
+    Clear(ImageContexts);
+    Clear(ImageGuards);
+    Clear(ImageBindings);
+    Clear(InputSamplers);
+    Clear(Samplers);
+    Clear(SamplerBindings);
+  }
+};
+
+struct CompilerDispatchWorkspaceDeleter {
+  void operator()(CompilerDispatchWorkspace *Storage) const {
+    CompilerMemoryLease Charge(std::move(Storage->Charge));
+    CompilerMemoryLease ArraysCharge(std::move(Storage->ArraysCharge));
+    delete Storage;
+  }
+};
+
+using CompilerDispatchWorkspaceOwner =
+    std::unique_ptr<CompilerDispatchWorkspace,
+                    CompilerDispatchWorkspaceDeleter>;
+
+std::int32_t
+createCompilerDispatchWorkspace(CompiledShader *Pipeline,
+                                const FeMeWarpDispatchWorkspaceDesc &Desc,
+                                CompilerDispatchWorkspaceOwner &Storage) {
+  auto &Shader = *Pipeline->Storage;
+  const auto &Info = Shader.Stage->getResourceInfo();
+  const auto *Callbacks = Shader.Charge.callbacks();
+  if (!Callbacks || Shader.Stage->getStage() != feme::ShaderStage::Compute ||
+      Info.RootConstantSize || Shader.UsesNativeImageOrSamplerHeap ||
+      Info.BoundRanges.size() > UINT32_MAX) {
+    llvm::errs() << "FeMe WARP compiler: invalid prepared dispatch pipeline\n";
+    return InvalidArgument;
+  }
+  auto Add = [](std::size_t &Bytes, std::size_t Count, std::size_t Element) {
+    if (Count > (std::numeric_limits<std::size_t>::max() - Bytes) / Element)
+      return false;
+    Bytes += Count * Element;
+    return true;
+  };
+  std::size_t Bytes = sizeof(CompilerDispatchWorkspace);
+  if (!Add(Bytes, Info.BoundRanges.size(), sizeof(std::uint32_t))) {
+    llvm::errs() << "FeMe WARP compiler: dispatch workspace extent overflow\n";
+    return InvalidArgument;
+  }
+  CompilerMemoryLease Charge;
+  if (auto Result = Charge.reserve(Callbacks, Bytes)) {
+    llvm::errs() << "FeMe WARP compiler: dispatch workspace admission failed\n";
+    return Result;
+  }
+  auto Pending = CompilerDispatchWorkspaceOwner(new (
+      std::nothrow) CompilerDispatchWorkspace(std::move(Charge), Pipeline));
+  if (!Pending) {
+    llvm::errs()
+        << "FeMe WARP compiler: dispatch workspace allocation failed\n";
+    return OutOfMemory;
+  }
+  Pending->InputCounts = {Desc.BufferCount, Desc.ImageCount, Desc.SamplerCount};
+  if (!Pending->RangeSizes.allocate(Info.BoundRanges.size())) {
+    llvm::errs() << "FeMe WARP compiler: range extent allocation failed\n";
+    return OutOfMemory;
+  }
+  if (auto Result = prepareRangeExtents(
+          Info, {Desc.RuntimeExtents, Desc.RuntimeExtentCount},
+          Pending->RangeSizes, Pending->DescriptorCounts))
+    return Result;
+  for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
+    if (Pending->RangeSizes[Index] >
+        Pending->InputCounts[static_cast<unsigned>(Range.Class)]) {
+      llvm::errs() << "FeMe WARP compiler: insufficient workspace inputs\n";
+      return InvalidArgument;
+    }
+  Bytes = 0;
+  auto AddStorage = [&](const auto &Storage, std::size_t Count) {
+    return Add(Bytes, Count, sizeof(Storage[0]));
+  };
+  const auto &Inputs = Pending->InputCounts;
+  const auto &Totals = Pending->DescriptorCounts;
+  auto Ranges = Info.BoundRanges.size();
+  if (!AddStorage(Pending->BufferOrder, Inputs[0]) ||
+      !AddStorage(Pending->ImageOrder, Inputs[1]) ||
+      !AddStorage(Pending->SamplerOrder, Inputs[2]) ||
+      !AddStorage(Pending->InputDescriptors, Inputs[0]) ||
+      !AddStorage(Pending->Descriptors, Totals[0]) ||
+      !AddStorage(Pending->Bindings, Ranges) ||
+      !AddStorage(Pending->AccessContexts, Inputs[0]) ||
+      !AddStorage(Pending->AccessGuards, Inputs[0]) ||
+      !AddStorage(Pending->InputImages, Inputs[1]) ||
+      !AddStorage(Pending->Images, Totals[1]) ||
+      !AddStorage(Pending->ImageLayouts, Inputs[1]) ||
+      !AddStorage(Pending->ImageContexts, Inputs[1]) ||
+      !AddStorage(Pending->ImageGuards, Inputs[1]) ||
+      !AddStorage(Pending->ImageBindings, Ranges) ||
+      !AddStorage(Pending->InputSamplers, Inputs[2]) ||
+      !AddStorage(Pending->Samplers, Totals[2]) ||
+      !AddStorage(Pending->SamplerBindings, Ranges)) {
+    llvm::errs() << "FeMe WARP compiler: dispatch array extent overflow\n";
+    return InvalidArgument;
+  }
+  if (Bytes)
+    if (auto Result = Pending->ArraysCharge.reserve(Callbacks, Bytes)) {
+      llvm::errs()
+          << "FeMe WARP compiler: dispatch workspace admission failed\n";
+      return Result;
+    }
+  if (!Pending->allocateOrders() ||
+      !Pending->allocateBufferArrays(Ranges, true) ||
+      !Pending->allocateImageArrays(Ranges, true)) {
+    llvm::errs() << "FeMe WARP compiler: dispatch array allocation failed\n";
+    return OutOfMemory;
+  }
+  Storage = std::move(Pending);
+  return 0;
+}
 
 struct VertexPipeline {
   CompilerMemoryLease Charge;
@@ -1628,8 +1812,35 @@ void FeMeWarpDestroyComputePipeline(void *Pipeline) {
     static_cast<CompiledShader *>(Pipeline)->Release();
 }
 
-std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
-                                     const FeMeWarpDispatchDesc *Desc) {
+std::int32_t FeMeWarpCreateComputeDispatchWorkspace(
+    void *Pipeline, const FeMeWarpDispatchWorkspaceDesc *Desc,
+    void **Workspace) {
+  if (Workspace)
+    *Workspace = nullptr;
+  if (!Pipeline || !Desc || !Workspace || Desc->Size != sizeof(*Desc) ||
+      Desc->Version != FeMeWarpCompilerBridgeVersion ||
+      (Desc->RuntimeExtentCount && !Desc->RuntimeExtents)) {
+    llvm::errs() << "FeMe WARP compiler: invalid workspace descriptor or ABI\n";
+    return InvalidArgument;
+  }
+  CompilerDispatchWorkspaceOwner Pending;
+  if (auto Result = createCompilerDispatchWorkspace(
+          static_cast<CompiledShader *>(Pipeline), *Desc, Pending))
+    return Result;
+  *Workspace = Pending.release();
+  return 0;
+}
+
+void FeMeWarpDestroyComputeDispatchWorkspace(void *Workspace) {
+  if (Workspace)
+    CompilerDispatchWorkspaceDeleter{}(
+        static_cast<CompilerDispatchWorkspace *>(Workspace));
+}
+
+static std::int32_t dispatchCompute(void *Pipeline,
+                                    const FeMeWarpDispatchDesc *Desc,
+                                    CompilerDispatchWorkspace *Workspace,
+                                    bool RequireWorkspace) {
   if (!Pipeline || !Desc || Desc->Size != sizeof(*Desc) ||
       Desc->Version != FeMeWarpCompilerBridgeVersion ||
       (Desc->BufferCount && !Desc->Buffers) ||
@@ -1656,6 +1867,23 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     llvm::errs() << "FeMe WARP dispatch: unsupported stage or bindings\n";
     return InvalidArgument;
   }
+  const std::array<std::uint32_t, 3> InputCounts{
+      Desc->BufferCount, Desc->ImageCount, Desc->SamplerCount};
+  if ((Workspace && (Workspace->Pipeline.get() != PipelineObject ||
+                     Workspace->InputCounts != InputCounts ||
+                     (Desc->ImageCount && !Desc->ValidateImageAccess))) ||
+      (!Workspace && RequireWorkspace &&
+       (InputCounts != std::array<std::uint32_t, 3>{} ||
+        !Info.BoundRanges.empty()))) {
+    llvm::errs() << "FeMe WARP dispatch: incompatible prepared workspace\n";
+    return InvalidArgument;
+  }
+  std::unique_lock<std::mutex> WorkspaceLock;
+  if (Workspace)
+    WorkspaceLock = std::unique_lock<std::mutex>(Workspace->Mutex);
+  CompilerDispatchWorkspace LocalWorkspace;
+  auto &Storage = Workspace ? *Workspace : LocalWorkspace;
+  Storage.reset();
   feme::direct3d::ComputeDispatchPlan Plan;
   Plan.GroupSize = Stage.getGroupSize();
   Plan.GroupCount = {Desc->GroupCount[0], Desc->GroupCount[1],
@@ -1673,19 +1901,29 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     if (auto Error = feme::direct3d::validateComputeDispatchPlan(Plan))
       return report(std::move(Error));
 
-  FeMeWarpBindingStorage<std::uint32_t> RangeSizes;
+  auto &RangeSizes = Storage.RangeSizes;
+  if (!Workspace && !RangeSizes.allocate(Info.BoundRanges.size())) {
+    llvm::errs() << "FeMe WARP dispatch: range extent allocation failed\n";
+    return OutOfMemory;
+  }
   std::array<std::uint32_t, 3> DescriptorCounts{};
   if (auto Result = prepareRangeExtents(
           Info, {Desc->RuntimeExtents, Desc->RuntimeExtentCount}, RangeSizes,
           DescriptorCounts))
     return Result;
-  const std::array<std::uint32_t, 3> InputCounts{
-      Desc->BufferCount, Desc->ImageCount, Desc->SamplerCount};
+  if (Workspace && DescriptorCounts != Workspace->DescriptorCounts) {
+    llvm::errs() << "FeMe WARP dispatch: changed workspace range totals\n";
+    return InvalidArgument;
+  }
   for (auto [Index, Range] : llvm::enumerate(Info.BoundRanges))
     if (RangeSizes[Index] > InputCounts[static_cast<unsigned>(Range.Class)]) {
       llvm::errs() << "FeMe WARP dispatch: insufficient range descriptors\n";
       return InvalidArgument;
     }
+  if (!Workspace) {
+    Storage.InputCounts = InputCounts;
+    Storage.DescriptorCounts = DescriptorCounts;
+  }
 
   llvm::ArrayRef<FeMeWarpBufferBinding> BufferInputs(Desc->Buffers,
                                                      Desc->BufferCount);
@@ -1693,25 +1931,30 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
                                                    Desc->ImageCount);
   llvm::ArrayRef<FeMeWarpSamplerBinding> SamplerInputs(Desc->Samplers,
                                                        Desc->SamplerCount);
-  FeMeWarpBindingStorage<std::uint32_t> BufferOrder, ImageOrder, SamplerOrder;
-  if (auto Result = buildBindingOrder(BufferInputs, BufferOrder))
+  auto &BufferOrder = Storage.BufferOrder;
+  auto &ImageOrder = Storage.ImageOrder;
+  auto &SamplerOrder = Storage.SamplerOrder;
+  auto BuildOrder = [&](auto Inputs, auto &Order) {
+    if (!Workspace && !Order.allocate(Inputs.size())) {
+      llvm::errs() << "FeMe WARP dispatch: binding index allocation failed\n";
+      return OutOfMemory;
+    }
+    return buildBindingOrder(Inputs, Order);
+  };
+  if (auto Result = BuildOrder(BufferInputs, BufferOrder))
     return Result;
-  if (auto Result = buildBindingOrder(ImageInputs, ImageOrder))
+  if (auto Result = BuildOrder(ImageInputs, ImageOrder))
     return Result;
-  if (auto Result = buildBindingOrder(SamplerInputs, SamplerOrder))
+  if (auto Result = BuildOrder(SamplerInputs, SamplerOrder))
     return Result;
-  FeMeWarpBindingStorage<feme::cpu::FemeDescriptor> InputDescriptors,
-      Descriptors;
-  FeMeWarpBindingStorage<feme::cpu::BoundResourceBinding> Bindings;
+  auto &InputDescriptors = Storage.InputDescriptors;
+  auto &Descriptors = Storage.Descriptors;
+  auto &Bindings = Storage.Bindings;
   std::atomic<std::int32_t> AccessFailure{0};
-  FeMeWarpBindingStorage<BufferAccessContext> AccessContexts;
-  FeMeWarpBindingStorage<feme::cpu::FemeResourceAccessGuard> AccessGuards;
-  if (!InputDescriptors.allocate(Desc->BufferCount) ||
-      !Descriptors.allocate(DescriptorCounts[0]) ||
-      !Bindings.allocate(Info.BoundRanges.size()) ||
-      (Desc->ValidateBufferAccess &&
-       (!AccessContexts.allocate(Desc->BufferCount) ||
-        !AccessGuards.allocate(Desc->BufferCount)))) {
+  auto &AccessContexts = Storage.AccessContexts;
+  auto &AccessGuards = Storage.AccessGuards;
+  if (!Workspace && !Storage.allocateBufferArrays(Info.BoundRanges.size(),
+                                                  Desc->ValidateBufferAccess)) {
     llvm::errs() << "FeMe WARP dispatch: buffer binding allocation failed\n";
     return OutOfMemory;
   }
@@ -1764,28 +2007,18 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
       Descriptor.AccessGuard = &AccessGuards[I];
     }
   }
-  FeMeWarpBindingStorage<feme::cpu::FemeImageDescriptor> InputImages, Images;
-  FeMeWarpBindingStorage<std::array<feme::cpu::FemeImageSubresourceLayout,
-                                    FeMeWarpMaxImageMipLevels>>
-      ImageLayouts;
-  FeMeWarpBindingStorage<feme::image::DecodedBCImage> DecodedImages;
-  FeMeWarpBindingStorage<ImageAccessContext> ImageContexts;
-  FeMeWarpBindingStorage<feme::cpu::FemeImageReadAccessGuard> ImageGuards;
-  FeMeWarpBindingStorage<feme::cpu::BoundImageBinding> ImageBindings;
-  FeMeWarpBindingStorage<feme::cpu::FemeSamplerDescriptor> InputSamplers,
-      Samplers;
-  FeMeWarpBindingStorage<feme::cpu::BoundSamplerBinding> SamplerBindings;
-  if (!InputImages.allocate(Desc->ImageCount) ||
-      !Images.allocate(DescriptorCounts[1]) ||
-      !ImageLayouts.allocate(Desc->ImageCount) ||
-      (!Desc->ValidateImageAccess &&
-       !DecodedImages.allocate(Desc->ImageCount)) ||
-      !ImageContexts.allocate(Desc->ImageCount) ||
-      (Desc->ValidateImageAccess && !ImageGuards.allocate(Desc->ImageCount)) ||
-      !ImageBindings.allocate(Info.BoundRanges.size()) ||
-      !InputSamplers.allocate(Desc->SamplerCount) ||
-      !Samplers.allocate(DescriptorCounts[2]) ||
-      !SamplerBindings.allocate(Info.BoundRanges.size())) {
+  auto &InputImages = Storage.InputImages;
+  auto &Images = Storage.Images;
+  auto &ImageLayouts = Storage.ImageLayouts;
+  auto &DecodedImages = Storage.DecodedImages;
+  auto &ImageContexts = Storage.ImageContexts;
+  auto &ImageGuards = Storage.ImageGuards;
+  auto &ImageBindings = Storage.ImageBindings;
+  auto &InputSamplers = Storage.InputSamplers;
+  auto &Samplers = Storage.Samplers;
+  auto &SamplerBindings = Storage.SamplerBindings;
+  if (!Workspace && !Storage.allocateImageArrays(Info.BoundRanges.size(),
+                                                 Desc->ValidateImageAccess)) {
     llvm::errs()
         << "FeMe WARP dispatch: image/sampler binding allocation failed\n";
     return OutOfMemory;
@@ -2011,4 +2244,17 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
           return Result;
       }
   return 0;
+}
+
+std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
+                                     const FeMeWarpDispatchDesc *Desc) {
+  return dispatchCompute(Pipeline, Desc, nullptr, false);
+}
+
+std::int32_t
+FeMeWarpDispatchComputeWithWorkspace(void *Pipeline, void *Workspace,
+                                     const FeMeWarpDispatchDesc *Desc) {
+  return dispatchCompute(Pipeline, Desc,
+                         static_cast<CompilerDispatchWorkspace *>(Workspace),
+                         true);
 }

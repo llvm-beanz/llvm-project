@@ -141,14 +141,17 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpCompilerRevision",
     "FeMeWarpPackUAVClear",
     "FeMeWarpCreateComputePipeline",
+    "FeMeWarpCreateComputeDispatchWorkspace",
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
     "FeMeWarpValidateComputeRootSignature",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
     "FeMeWarpDestroyComputePipeline",
+    "FeMeWarpDestroyComputeDispatchWorkspace",
     "FeMeWarpDestroyVertexPipeline",
     "FeMeWarpDispatchCompute",
+    "FeMeWarpDispatchComputeWithWorkspace",
     "FeMeWarpRetainComputePipeline",
     "__jit_debug_descriptor",
     "__jit_debug_register_code"};
@@ -11561,7 +11564,8 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 } // namespace
 
 HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
-                                           ID3D12RootSignature *Root) {
+                                           ID3D12RootSignature *Root,
+                                           bool CompilerWorkspace) {
   constexpr char Shader[] = R"(
 ByteAddressBuffer input : register(t0);
 RWByteAddressBuffer output : register(u0);
@@ -11723,16 +11727,20 @@ RWByteAddressBuffer output : register(u0);
     else
       return report("Unexpected workspace query result", E_UNEXPECTED);
   }
-  if (QueryLow != QueryHigh || QueryLow <= 256)
+  UINT Slack = CompilerWorkspace ? 320 : 256;
+  if (QueryLow != QueryHigh || QueryLow <= Slack)
     return report("Workspace query calibration did not converge", E_FAIL);
-  QueryDesc.Count = QueryLow - 256;
+  QueryDesc.Count = QueryLow - Slack;
   ComPtr<ID3D12QueryHeap> Window;
   Result = report("Align dispatch workspace quota",
                   Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
   if (FAILED(Result))
     return Result;
   List->Dispatch(1, 1, 1);
-  Result = report("Over-cap dispatch workspace recording Close", List->Close());
+  Result = report(CompilerWorkspace
+                      ? "Over-cap compiler dispatch workspace recording Close"
+                      : "Over-cap dispatch workspace recording Close",
+                  List->Close());
   if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
     return report("Dispatch workspace denial was not clean out-of-memory",
                   E_FAIL);
@@ -12474,7 +12482,12 @@ RWByteAddressBuffer output : register(u0);
   if (FAILED(Result))
     return Result;
   First.Reset();
-  Result = exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get());
+  Result =
+      exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get(), false);
+  if (FAILED(Result))
+    return Result;
+  Result =
+      exerciseDispatchWorkspaceAdmission(Device, AdmissionRoot.Get(), true);
   if (FAILED(Result))
     return Result;
   Result = report("Admission recovery removal reason",

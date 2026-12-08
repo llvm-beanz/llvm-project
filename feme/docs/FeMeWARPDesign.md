@@ -1475,7 +1475,7 @@ The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
 stock-runtime/KMD residency protocol**, not demonstrated priority ordering
-under global memory pressure. Profile225 implements the configuration and
+under global memory pressure. Profile226 implements the configuration and
 accounting for KMD backing, resource/transition metadata, descriptor slots and
 retained query storage, root signatures and their serialized/range/static-sampler
 storage, with bounded public denial/recovery controls. The shared static-sampler
@@ -1521,8 +1521,8 @@ returns one packed texel through at most 16 bytes of runtime scratch. Existing
 decoder precision, format defaults, swizzles and border handling are preserved.
 Repeated reads can decode a block again, trading cache reuse for bounded storage
 without changing worker policy. Unguarded compiler clients retain eager decode.
-This removes native decoded-image/cache allocations, not the remaining dispatch
-descriptor/context arrays, execution workspace or other worker infrastructure.
+This removes native decoded-image/cache allocations; dispatch arrays and
+execution workspace require the separate admission boundaries below.
 Compute pipelines using the retained-memory callbacks additionally pre-admit
 their entire groupshared workspace owner and aligned raw allocation before
 either allocation or pipeline publication. The immutable compiled size and
@@ -1554,8 +1554,29 @@ indirect arguments, preserving volatile-descriptor semantics and replay.
 This intentionally serializes reuse of one recorded workspace, not distinct
 commands or global worker policy. Submission copies make no additional workspace
 allocation or quota request; their own nodes/payloads remain unaccounted.
-The compiler-side dispatch descriptor/context arrays and CPU prepared vectors
-remain separate gaps; frontend admission does not cover them.
+Bridge24 additionally exposes explicit compiler dispatch-workspace creation,
+destruction and prepared invocation without changing existing dispatch descriptor
+layouts. Native recording creates one compiler workspace inside the shared
+frontend owner. Retained-memory callbacks admit its owner and range-size table,
+then its checked exact input/order/descriptor/binding/access-context/guard/
+image-layout/sampler arrays before allocating them or publishing ownership.
+Native callback lease-node overhead remains independently charged.
+Finite reflection and recorded runtime extents determine capacities without
+reading live descriptor values or resource contents. Partial staging rolls back;
+the workspace strongly retains its pipeline and keeps both allowance leases
+through final array/owner deallocation.
+A per-compiler-workspace mutex protects reset, live input/guard refresh and the
+complete invocation. Pipeline identity, input counts and per-class range totals
+must match preparation; images require access validation so guarded BC reads
+remain bounded. Callers must not recursively dispatch the same workspace.
+Native bundle/submission copies share this workspace through their existing
+frontend owner, without additional allocation or execution-time admission.
+The ordinary dispatch entry point preserves existing allocation/validation
+ordering, eager unguarded BC behavior and concurrency. The new prepared API is
+an explicit opt-in; memory-callback pipeline creation alone does not move an
+ordinary compiler client's dispatch arrays into this scope.
+CPU PreparedDispatch vectors, submission nodes/payloads and other compiler
+construction scratch remain separate gaps; neither workspace covers them.
 Lists retain their genuine runtime command-list handle and a sticky recording
 error. Recording allocation OOM uses `pfnSetCommandListErrorCb`, not the device callback;
 later recording cannot append, and failed lists cannot execute or be used as bundles.
@@ -1755,9 +1776,10 @@ does not coordinate them or guarantee a pressure-free shared host.
   from native guarded execution. Profile224 pre-admits per-pipeline groupshared
   workspace under the opt-in contract above. Profile225 admits shared native
   frontend dispatch workspaces during recording, with a ninth independent
-  public quota phase and recovery/replay/held-lifetime checks. Copied submission
-  chains, compiler-side dispatch descriptor/context arrays and CPU prepared
-  vectors, other execution/cache workspace, fence-private
+  public quota phase and recovery/replay/held-lifetime checks. Profile226 admits
+  native compiler-side dispatch arrays through bridge24 preparation and a tenth
+  independent public quota phase. Copied submission chains, CPU prepared vectors,
+  other execution/cache workspace, fence-private
   metadata and other worker infrastructure remain
   outside this slice. These require explicit charges or
   bounded allowances and appropriate public denial/rollback/lifetime evidence

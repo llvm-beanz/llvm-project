@@ -273,6 +273,7 @@ void main() {}
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
 // SHARED: pipeline groupshared admission, replay and concurrent reuse PASS
+// SHARED-NEXT: compiler dispatch workspace admission and retained replay PASS
 // COUNTER: executed counter guard PASS
 // LOOP: cooperative compute loop cancellation PASS
 // BAD: rejected without object

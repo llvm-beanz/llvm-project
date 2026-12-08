@@ -979,7 +979,11 @@ std::int32_t reserveCompilerMemory(void *, std::uint64_t Bytes, void **Lease) {
 }
 
 void releaseCompilerMemory(void *, void *Lease) {
-  delete static_cast<feme::probe::WarpMemoryReservation *>(Lease);
+  auto *Storage = static_cast<feme::probe::WarpMemoryReservation *>(Lease);
+  feme::probe::WarpMemoryReservation Charge;
+  if (Storage)
+    Charge.swap(*Storage);
+  delete Storage;
 }
 
 constexpr FeMeWarpMemoryCallbacks CompilerMemory{
@@ -2422,6 +2426,11 @@ struct DispatchWorkspace {
   SRWLOCK Lock = SRWLOCK_INIT;
   DispatchBindings Prepared;
   FeMeWarpBindingStorage<DescriptorSlot *> Slots;
+  void *CompilerWorkspace = nullptr;
+
+  ~DispatchWorkspace() {
+    FeMeWarpDestroyComputeDispatchWorkspace(CompilerWorkspace);
+  }
 };
 
 void releaseDispatchWorkspace(DispatchWorkspace *Workspace) {
@@ -2593,7 +2602,8 @@ struct RecordedCommand : RecordedCommandData {
 };
 
 HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
-  if (!Command->BindingCount && !Command->StaticSamplerCount)
+  if (!Command->BindingCount && !Command->StaticSamplerCount &&
+      !Command->RuntimeExtentCount)
     return S_OK;
   std::array<UINT64, 3> Counts{0, 0, Command->StaticSamplerCount};
   for (UINT I = 0; I < Command->BindingCount; ++I) {
@@ -2657,6 +2667,16 @@ HRESULT allocateDispatchWorkspace(RecordedCommand *Command) {
                  "FeMe WARP dispatch workspace array allocation failed\n");
     return E_OUTOFMEMORY;
   }
+  FeMeWarpDispatchWorkspaceDesc Desc;
+  Desc.BufferCount = static_cast<UINT>(Counts[0]);
+  Desc.ImageCount = static_cast<UINT>(Counts[1]);
+  Desc.SamplerCount = static_cast<UINT>(Counts[2]);
+  Desc.RuntimeExtentCount = Command->RuntimeExtentCount;
+  Desc.RuntimeExtents = Command->RuntimeExtents.data();
+  Result = FeMeWarpCreateComputeDispatchWorkspace(Command->Pipeline, &Desc,
+                                                  &Pending->CompilerWorkspace);
+  if (FAILED(Result))
+    return Result;
   Command->Workspace = Pending.release();
   return S_OK;
 }
@@ -5399,8 +5419,11 @@ HRESULT executeSubmission(CommandQueue *State, PendingSubmission *Submission) {
               Result = E_INVALIDARG;
         }
         if (SUCCEEDED(Result))
-          Result =
-              FeMeWarpDispatchCompute(Command->Pipeline, &Prepared.Dispatch);
+          Result = FeMeWarpDispatchComputeWithWorkspace(
+              Command->Pipeline,
+              Command->Workspace ? Command->Workspace->CompilerWorkspace
+                                 : nullptr,
+              &Prepared.Dispatch);
         if (SUCCEEDED(Result)) {
           UINT64 Invocations = Command->ThreadsPerGroup;
           for (UINT Dimension : Prepared.Dispatch.GroupCount)

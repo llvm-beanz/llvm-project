@@ -74,7 +74,17 @@
     "command_list": "D3D12DDI_COMMAND_LIST_FUNCS_3D_0062",
     "command_queue": "D3D12DDI_COMMAND_QUEUE_FUNCS_CORE_0001"
   },
-  "compiler_bridge_version": 23,
+  "compiler_bridge_version": 24,
+  "compiler_dispatch_workspace_admission_scope": [
+    "profile226 bridge24 adds explicit create, destroy and prepared-dispatch entry points without changing existing dispatch descriptor layouts; native recording creates one compiler workspace per shared frontend workspace",
+    "retained-memory callbacks admit the owner and range-size table first, then checked exact input/order/descriptor/binding/access-context/guard/image-layout/sampler arrays before allocating those arrays or publishing the workspace",
+    "input counts and reflected finite or recorded runtime range sizes determine capacities without reading descriptor values or resource contents; native callback lease-node overhead remains independently charged",
+    "partial failure retires all pending arrays and owner allowances; a strong pipeline reference keeps compiled code and its groupshared workspace alive through final workspace retirement and actual deallocation",
+    "native original, bundle and submission command copies share the existing intrusive frontend owner and its compiler workspace without additional compiler workspace allocations or execution-time admission",
+    "a per-compiler-workspace mutex protects reset, live input/guard refresh and complete execution; pipeline identity, input counts and per-class range totals must match, validated images are required, and recursive dispatch of the same workspace is prohibited",
+    "focused controls require owner and array one-byte-short rollback, exact-cap creation, fully reserved ledger execution, four concurrent replay streams with shared/distinct prepared workspaces and a legacy client, and execution after external pipeline references retire; the bounded native fixture separately denies a real compiler array request with clean public Close OOM and recovery",
+    "ordinary dispatch clients preserve their existing allocation, validation order and eager unguarded-BC behavior; CPU PreparedDispatch vectors, submission snapshots, compiler construction scratch/bookkeeping, other execution/workers and fences remain outside this slice and W2 remains incomplete"
+  ],
   "recorded_dispatch_workspace_admission_scope": [
     "profile225 reserves the complete native frontend dispatch workspace owner and exact binding-derived arrays before allocation during recoverable command recording",
     "buffer, image and sampler counts derive from immutable recorded binding classes plus static samplers; zero-binding commands require no workspace owner",
