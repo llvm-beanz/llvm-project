@@ -11908,6 +11908,22 @@ RWByteAddressBuffer output : register(u0);
       Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&StackWindow)));
   if (FAILED(Result))
     return Result;
+  ComPtr<ID3D12CommandAllocator> RecordingAllocator;
+  Result =
+      report("Admit query recording allocator",
+             Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                            IID_PPV_ARGS(&RecordingAllocator)));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12GraphicsCommandList> RecordingList;
+  auto CreateRecordingList = [&] {
+    return Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                     RecordingAllocator.Get(), nullptr,
+                                     IID_PPV_ARGS(&RecordingList));
+  };
+  Result = report("Admit query recording list", CreateRecordingList());
+  if (FAILED(Result))
+    return Result;
   Result = CalibrateHolder(0);
   if (FAILED(Result))
     return Result;
@@ -12004,7 +12020,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8412;
+  Queries.Count = 8397;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12016,6 +12032,27 @@ RWByteAddressBuffer output : register(u0);
   if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Control-block denial was not clean out-of-memory", E_FAIL);
+  for (UINT I = 0; I < 256; ++I)
+    RecordingList->EndQuery(QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+  Result =
+      report("Over-cap query command recording Close", RecordingList->Close());
+  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+    return report("Recording denial was not clean out-of-memory", E_FAIL);
+  RecordingList.Reset();
+  Result = report("Recover allocator after failed recording destruction",
+                  RecordingAllocator->Reset());
+  if (FAILED(Result))
+    return Result;
+  Result = report("Recover new list after failed recording destruction",
+                  CreateRecordingList());
+  if (FAILED(Result))
+    return Result;
+  RecordingList->EndQuery(QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+  Result = report("Recover query recording Close", RecordingList->Close());
+  if (FAILED(Result))
+    return Result;
+  RecordingList.Reset();
+  RecordingAllocator.Reset();
   AdmittedQueues.clear();
   StackWindow.Reset();
   AdmittedSignatures.clear();

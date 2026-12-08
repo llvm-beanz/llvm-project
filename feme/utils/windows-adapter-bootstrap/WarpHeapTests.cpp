@@ -1662,6 +1662,12 @@ void APIENTRY setRangeListTable(D3D12DDI_HRTCOMMANDLIST List,
   Errors->ValidCallbacks &= Table.handle == Errors;
 }
 
+void APIENTRY setRangeListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
+  auto *Errors = static_cast<ErrorState *>(List.handle);
+  ++Errors->Calls;
+  Errors->Result = Result;
+}
+
 template <typename Record>
 bool withRecordingList(Fixture &F, Record RecordCommands) {
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
@@ -1679,6 +1685,7 @@ bool withRecordingList(Fixture &F, Record RecordCommands) {
     Table.handle = &F.Errors;
   F.State.CommandListTables = Tables;
   F.Callbacks.pfnSetCommandListDDITableCb = setRangeListTable;
+  F.Callbacks.pfnSetCommandListErrorCb = setRangeListError;
   auto Storage = [](SIZE_T Size) {
     return std::vector<std::max_align_t>((Size + sizeof(std::max_align_t) - 1) /
                                          sizeof(std::max_align_t));
@@ -1729,6 +1736,7 @@ bool withRecordingList(Fixture &F, Record RecordCommands) {
     Core.pfnDestroyCommandPool(F.Device, Pool);
   F.State.CommandListTables = nullptr;
   F.Callbacks.pfnSetCommandListDDITableCb = nullptr;
+  F.Callbacks.pfnSetCommandListErrorCb = nullptr;
   return Valid;
 }
 

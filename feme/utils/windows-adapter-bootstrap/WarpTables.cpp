@@ -2479,6 +2479,7 @@ struct RecordedCommandData {
 };
 
 struct RecordedCommand : RecordedCommandData {
+  feme::probe::WarpMemoryReservation Charge{};
   FeMeWarpBindingStorage<RecordedBinding> Bindings;
   FeMeWarpBindingStorage<FeMeWarpRuntimeBindingExtent> RuntimeExtents;
   FeMeWarpBindingStorage<FeMeWarpSamplerBinding> StaticSamplers{};
@@ -2521,6 +2522,8 @@ struct CommandList {
   feme::probe::WarpDeviceState *Owner;
   D3D12DDI_COMMAND_QUEUE_FLAGS Flags;
   D3D12DDI_COMMAND_LIST_TYPE Type = D3D12DDI_COMMAND_LIST_TYPE_DIRECT;
+  D3D12DDI_HRTCOMMANDLIST Runtime{};
+  HRESULT RecordingError = S_OK;
   CommandList *Next = nullptr;
   CommandRecorder *Recorder = nullptr;
   PoolEpoch *Epoch = nullptr;
@@ -2552,6 +2555,7 @@ struct CommandList {
     Pipeline = nullptr;
     ThreadsPerGroup = 0;
     ActiveQueries = 0;
+    RecordingError = S_OK;
   }
 
   void append(RecordedCommand *Command) { appendCommand(First, Last, Command); }
@@ -3161,6 +3165,7 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
         D3D12DDI_COMMAND_LIST_FLAG_0010_ENABLE_FULLPIPELINE_MARKERS))
     return E_INVALIDARG;
   if (!Runtime.handle || !Owner->UMCallbacks ||
+      !Owner->UMCallbacks->pfnSetCommandListErrorCb ||
       !Owner->UMCallbacks->pfnSetCommandListDDITableCb ||
       !Owner->CommandListTables || !Owner->CommandListTables[Args->Type].handle)
     return E_NOINTERFACE;
@@ -3175,6 +3180,7 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
     auto *State =
         new (List.pDrvPrivate) CommandList{Owner, Args->QueueFlags, Args->Type};
     State->Charge.swap(Charge);
+    State->Runtime = Runtime;
     State->Next = CommandLists;
     CommandLists = State;
     ++Owner->LiveCommandLists;
@@ -3252,13 +3258,25 @@ void APIENTRY resetList(D3D12DDI_HCOMMANDLIST List,
 void APIENTRY closeList(D3D12DDI_HCOMMANDLIST List) {
   CommandObjectAccess Access;
   auto *State = *findCommandList(List);
-  if (!State || !State->Open || State->ActiveQueries) {
+  if (!State || !State->Open ||
+      (State->ActiveQueries && SUCCEEDED(State->RecordingError))) {
     D3D12DDI_HDEVICE Device{State ? State->Owner : nullptr};
     Access.unlock();
     reportError(Device, E_INVALIDARG);
     return;
   }
   closeListState(State);
+}
+
+void reportRecordingError(CommandList *State, HRESULT Result) {
+  if (Result != E_OUTOFMEMORY) {
+    reportError({State->Owner}, Result);
+    return;
+  }
+  if (SUCCEEDED(State->RecordingError)) {
+    State->RecordingError = Result;
+    State->Owner->UMCallbacks->pfnSetCommandListErrorCb(State->Runtime, Result);
+  }
 }
 
 CommandList *recordingList(D3D12DDI_HCOMMANDLIST List) {
@@ -3268,7 +3286,7 @@ CommandList *recordingList(D3D12DDI_HCOMMANDLIST List) {
     reportObjectError(List, E_INVALIDARG);
     return nullptr;
   }
-  return State;
+  return FAILED(State->RecordingError) ? nullptr : State;
 }
 
 void APIENTRY setPipeline(D3D12DDI_HCOMMANDLIST List,
@@ -3877,7 +3895,8 @@ void APIENTRY executeBundle(D3D12DDI_HCOMMANDLIST List,
       !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) || !Source ||
       Source->Owner != State->Owner ||
       Source->Type != D3D12DDI_COMMAND_LIST_TYPE_BUNDLE || Source->Open ||
-      !Source->Epoch || !Source->Epoch->Alive ||
+      FAILED(Source->RecordingError) || !Source->Epoch ||
+      !Source->Epoch->Alive ||
       Source->Generation != Source->Epoch->Generation) {
     Access.unlock();
     reportObjectError(List, E_INVALIDARG);
@@ -3934,12 +3953,20 @@ std::unique_ptr<RecordedCommand> prepareQuery(CommandList *State,
     Result = E_INVALIDARG;
     return nullptr;
   }
+  feme::probe::WarpMemoryReservation Charge;
+  Result = Charge.reserve(sizeof(RecordedCommand));
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP query recording admission failed\n");
+    releaseQueryData(Data);
+    return nullptr;
+  }
   std::unique_ptr<RecordedCommand> Command(new (std::nothrow) RecordedCommand);
   if (!Command) {
     releaseQueryData(Data);
     Result = E_OUTOFMEMORY;
     return nullptr;
   }
+  Command->Charge.swap(Charge);
   Command->Queries = Data;
   Command->FirstQuery = First;
   Command->QueryCount = Count;
@@ -3979,7 +4006,7 @@ void APIENTRY beginQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
   HRESULT Result = S_OK;
   auto Command = prepareQuery(State, Heap, Type, Index, 1, Result);
   if (FAILED(Result)) {
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
     return;
   }
   if (isQueryActive(State, Command->Queries, Index)) {
@@ -3999,7 +4026,7 @@ void APIENTRY endQuery(D3D12DDI_HCOMMANDLIST List, D3D12DDI_HQUERYHEAP Heap,
   HRESULT Result = S_OK;
   auto Command = prepareQuery(State, Heap, Type, Index, 1, Result);
   if (FAILED(Result)) {
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
     return;
   }
   bool Interval = Command->Queries->isInterval();
@@ -4034,7 +4061,7 @@ void APIENTRY resolveQueries(D3D12DDI_HCOMMANDLIST List,
                        State->Owner, Destination, Offset,
                        UINT64(Count) * Command->Queries->resultSize(), Memory);
   if (FAILED(Result)) {
-    reportObjectError(List, Result);
+    reportRecordingError(State, Result);
     return;
   }
   Command->Type = RecordedCommand::Kind::ResolveQueries;
@@ -5307,6 +5334,7 @@ void APIENTRY executeLists(D3D12DDI_HCOMMANDQUEUE Queue, UINT Count,
     for (UINT I = 0; I < Count; ++I) {
       auto *List = *findCommandList(Lists[I]);
       if (!List || List->Owner != State->Owner || List->Open ||
+          FAILED(List->RecordingError) ||
           List->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
           List->Flags != State->Flags || !List->Epoch || !List->Epoch->Alive ||
           List->Generation != List->Epoch->Generation) {

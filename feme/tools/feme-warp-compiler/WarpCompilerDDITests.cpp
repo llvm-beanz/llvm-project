@@ -30,6 +30,8 @@ extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
 std::atomic<HRESULT> LastError{S_OK};
+std::atomic<HRESULT> LastRecordingError{S_OK};
+std::atomic<UINT> RecordingErrorCalls{0};
 std::atomic<UINT64> FenceValues[4]{};
 alignas(8) UINT64 MappedFenceValues[4]{};
 UINT NextFence = 0;
@@ -188,6 +190,13 @@ void APIENTRY setListTable(D3D12DDI_HRTCOMMANDLIST List,
     LastError = E_INVALIDARG;
   else
     LastError = S_OK;
+}
+
+void APIENTRY setListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
+  if (!List.handle)
+    LastError = E_INVALIDARG;
+  LastRecordingError = Result;
+  ++RecordingErrorCalls;
 }
 
 bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
@@ -973,8 +982,9 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
   bool Good = testObjectMemoryAdmission(PoolSize, PoolSize + 1, CreatePool,
                                         DestroyPool);
   D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 RecorderArgs{};
-  RecorderArgs.QueueFlags =
-      D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE | D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  RecorderArgs.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                            D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
   SIZE_T RecorderSize =
       Core.pfnCalcPrivateCommandRecorderSize(Device, &RecorderArgs);
   auto CreateRecorder = [&](void *Data) {
@@ -1043,6 +1053,99 @@ bool testCommandMemoryAdmission(D3D12DDI_HDEVICE Device,
           Charged == Before && LastError == S_OK;
   std::puts(Good ? "command metadata and retained epoch admission PASS"
                  : "command metadata and retained epoch admission FAIL");
+  if (!Good)
+    return false;
+
+  if (CreatePool(PoolData.data()) != S_OK)
+    return false;
+  if (CreateRecorder(RecorderData.data()) != S_OK) {
+    DestroyPool(PoolData.data());
+    return false;
+  }
+  if (CreateList(ListData.data()) != S_OK) {
+    DestroyRecorder(RecorderData.data());
+    DestroyPool(PoolData.data());
+    return false;
+  }
+  Core.pfnCommandRecorderSetCommandPoolAsTarget(Device, {RecorderData.data()},
+                                                {PoolData.data()});
+  Lists.pfnResetCommandList({ListData.data()}, &Reset);
+  D3D12DDIARG_CREATE_QUERY_HEAP_0001 QueryArgs{};
+  QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
+  QueryArgs.Count = 1;
+  QueryArgs.NodeMask = 1;
+  Storage QueryStorage(Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs));
+  D3D12DDI_HQUERYHEAP Query{QueryStorage.data()};
+  bool QueryLive = Core.pfnCreateQueryHeap(Device, &QueryArgs, Query) == S_OK;
+  QueryArgs.Type = D3D12DDI_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+  Storage IntervalStorage(Core.pfnCalcPrivateQueryHeapSize(Device, &QueryArgs));
+  D3D12DDI_HQUERYHEAP Interval{IntervalStorage.data()};
+  bool IntervalLive =
+      Core.pfnCreateQueryHeap(Device, &QueryArgs, Interval) == S_OK;
+  if (QueryLive && IntervalLive) {
+    UINT64 WithMetadata = 0, WithCommand = 0;
+    Good &= feme::probe::getWarpMemoryBudget(Limit, WithMetadata) == S_OK;
+    Lists.pfnEndQuery({ListData.data()}, Query, D3D12DDI_QUERY_TYPE_TIMESTAMP,
+                      0);
+    Good &= feme::probe::getWarpMemoryBudget(Limit, WithCommand) == S_OK &&
+            WithCommand > WithMetadata && LastError == S_OK;
+    Lists.pfnCloseCommandList({ListData.data()});
+    Lists.pfnResetCommandList({ListData.data()}, &Reset);
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == WithMetadata;
+    if (Good) {
+      UINT64 Required = WithCommand - WithMetadata;
+      for (UINT Mode : {0u, 1u, 2u}) {
+        bool Exact = Mode != 0, IsInterval = Mode == 2;
+        auto Selected = IsInterval ? Interval : Query;
+        auto Type = IsInterval ? D3D12DDI_QUERY_TYPE_PIPELINE_STATISTICS
+                               : D3D12DDI_QUERY_TYPE_TIMESTAMP;
+        UINT64 Available = Required - (Exact ? 0 : 1);
+        {
+          feme::probe::WarpMemoryReservation Pending;
+          Good &= Pending.reserve(Limit - WithMetadata - Available) == S_OK;
+          LastError = LastRecordingError = S_OK;
+          RecordingErrorCalls = 0;
+          if (IsInterval)
+            Lists.pfnBeginQuery({ListData.data()}, Selected, Type, 0);
+          else
+            Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+          Good &= LastError == S_OK &&
+                  LastRecordingError == (Exact ? S_OK : E_OUTOFMEMORY) &&
+                  RecordingErrorCalls == (Exact ? 0u : 1u) &&
+                  feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                  Charged == (Exact ? Limit : Limit - Available);
+          if (Exact)
+            Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+          Lists.pfnEndQuery({ListData.data()}, Selected, Type, 0);
+          Good &= LastError == S_OK && LastRecordingError == E_OUTOFMEMORY &&
+                  RecordingErrorCalls == 1 &&
+                  feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                  Charged == (Exact ? Limit : Limit - Available);
+          Lists.pfnCloseCommandList({ListData.data()});
+        }
+        Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                Charged == (Exact ? WithCommand : WithMetadata);
+        Lists.pfnResetCommandList({ListData.data()}, &Reset);
+        Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+                Charged == WithMetadata;
+      }
+    }
+  } else
+    Good = false;
+  if (IntervalLive)
+    Core.pfnDestroyQueryHeap(Device, Interval);
+  if (QueryLive)
+    Core.pfnDestroyQueryHeap(Device, Query);
+  DestroyList(ListData.data());
+  DestroyRecorder(RecorderData.data());
+  DestroyPool(PoolData.data());
+  LastRecordingError = S_OK;
+  RecordingErrorCalls = 0;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before && LastError == S_OK;
+  std::puts(Good ? "query command admission and local recording error PASS"
+                 : "query command admission and local recording error FAIL");
   return Good;
 }
 
@@ -1538,6 +1641,7 @@ static bool testWarpCompilerRootDDIs(
     Callbacks = *Owner.UMCallbacks;
   Callbacks.pfnSetErrorCb = setError;
   Callbacks.pfnSetCommandListDDITableCb = setListTable;
+  Callbacks.pfnSetCommandListErrorCb = setListError;
   Callbacks.pfnCreateContextVirtualCb = createQueueContext;
   Callbacks.pfnDestroyContextCb = destroyQueueContext;
   Owner.UMCallbacks = &Callbacks;
@@ -1793,6 +1897,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Callbacks.pfnCreateContextVirtualCb = createQueueContext;
   Callbacks.pfnDestroyContextCb = destroyQueueContext;
   Callbacks.pfnSetCommandListDDITableCb = setListTable;
+  Callbacks.pfnSetCommandListErrorCb = setListError;
   Owner.UMCallbacks = Other.UMCallbacks = &Callbacks;
   Owner.RTDevice = &Owner;
   D3DDDI_DEVICECALLBACKS KTCallbacks{};
