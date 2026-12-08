@@ -11861,7 +11861,7 @@ RWByteAddressBuffer output : register(u0);
   AdmissionPipelineDesc.CS = {AdmissionBytecode->GetBufferPointer(),
                               AdmissionBytecode->GetBufferSize()};
   // Align the queue-sized remainder to deny reflection, not a later wrapper.
-  Queries.Count = 8;
+  Queries.Count = 9;
   Result = report("Admit compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -11941,6 +11941,19 @@ RWByteAddressBuffer output : register(u0);
   if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
+  QueryHeap.Reset();
+  Queries.Count = 3;
+  Result = report("Rebalance compiler quota alignment query storage",
+                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+  if (FAILED(Result))
+    return Result;
+  Result =
+      report("Over-cap compiled shader control-block storage",
+             Device->CreateComputePipelineState(
+                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+  if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Control-block denial was not clean out-of-memory", E_FAIL);
   AdmittedQueues.clear();
   AdmittedSignatures.clear();
   AdmittedLists.clear();

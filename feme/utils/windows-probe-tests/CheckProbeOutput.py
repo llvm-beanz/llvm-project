@@ -9,7 +9,7 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--required", required=True)
+    parser.add_argument("--required", action="append", required=True)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not args.command:
@@ -25,8 +25,10 @@ def main():
     sys.stdout.flush()
     if result.returncode:
         return result.returncode
-    if args.required not in result.stdout:
-        print(f"Required probe output missing: {args.required}", file=sys.stderr)
+    missing = [text for text in args.required if text not in result.stdout]
+    if missing:
+        for text in missing:
+            print(f"Required probe output missing: {text}", file=sys.stderr)
         return 1
     return 0
 

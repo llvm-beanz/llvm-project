@@ -5,8 +5,12 @@
 # RUN: %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "print('needle')"
 # RUN: not %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "print('other')" 2>&1 | FileCheck %s --check-prefix=MISSING
 # RUN: not %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required needle %python -c "import sys; print('needle'); sys.exit(7)" 2>&1 | FileCheck %s --check-prefix=CHILD
+# RUN: %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required first --required second %python -c "print('first second')"
+# RUN: not %python %S/../../utils/windows-probe-tests/CheckProbeOutput.py --required first --required second %python -c "print('first')" 2>&1 | FileCheck %s --check-prefix=PARTIAL
 
 # MISSING: other
 # MISSING: Required probe output missing: needle
 # CHILD: needle
 # CHILD-NOT: Required probe output missing:
+# PARTIAL: first
+# PARTIAL: Required probe output missing: second

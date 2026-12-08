@@ -805,17 +805,20 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
     FeMeWarpMemoryCallbacks Base =
         feme::probe::getWarpCompilerMemoryCallbacks();
     unsigned Requests = 0;
-    UINT64 ReflectionStart = 0;
+    UINT64 ReflectionStart = 0, ControlStart = 0;
     bool Good = true;
   } Trace;
   FeMeWarpMemoryCallbacks Memory;
   Memory.Context = &Trace;
   Memory.Reserve = [](void *Context, std::uint64_t Bytes, void **Token) {
     auto &Trace = *static_cast<MemoryTrace *>(Context);
-    if (++Trace.Requests == 3) {
+    ++Trace.Requests;
+    if (Trace.Requests == 4 || Trace.Requests == 5) {
       UINT64 Limit = 0;
-      Trace.Good &= feme::probe::getWarpMemoryBudget(
-                        Limit, Trace.ReflectionStart) == S_OK;
+      Trace.Good &=
+          feme::probe::getWarpMemoryBudget(
+              Limit, Trace.Requests == 4 ? Trace.ReflectionStart
+                                         : Trace.ControlStart) == S_OK;
     }
     return Trace.Base.Reserve(Trace.Base.Context, Bytes, Token);
   };
@@ -834,14 +837,17 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
       Raw, FeMeWarpDestroyCompiledShader);
   if (Result != S_OK || !Shader)
     return false;
-  bool Good = !Info.Memory && Trace.Good && Trace.Requests == 3 &&
+  bool Good = !Info.Memory && Trace.Good && Trace.Requests == 5 &&
               feme::probe::getWarpMemoryBudget(Limit, WithShader) == S_OK &&
-              WithShader > Trace.ReflectionStart &&
+              WithShader > Trace.ControlStart &&
+              Trace.ControlStart > Trace.ReflectionStart &&
               Trace.ReflectionStart > Before;
   if (!Good)
     return false;
-  {
-    UINT64 Available = WithShader - Before - 1;
+  UINT64 Required = WithShader - Before;
+  std::array<UINT64, 3> AvailableBytes{Trace.ControlStart - Before - 1,
+                                       Required - 1, Required};
+  for (UINT64 Available : AvailableBytes) {
     if (Available >= Limit - WithShader)
       return false;
     feme::probe::WarpMemoryReservation Pending;
@@ -849,16 +855,22 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
       return false;
     Trace.Requests = 0;
     Trace.ReflectionStart = 0;
-    FeMeWarpCompiledShaderInfo DeniedInfo;
-    DeniedInfo.Memory = &Memory;
-    void *DeniedRaw = nullptr;
+    Trace.ControlStart = 0;
+    FeMeWarpCompiledShaderInfo CandidateInfo;
+    CandidateInfo.Memory = &Memory;
+    void *CandidateRaw = nullptr;
     Result = Compile(Tokens.data(), static_cast<std::uint32_t>(Tokens.size()),
-                     &DeniedRaw, &DeniedInfo);
-    std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Denied(
-        DeniedRaw, FeMeWarpDestroyCompiledShader);
-    Good &= Result == E_OUTOFMEMORY && !Denied && Trace.Good &&
-            Trace.Requests == 3 && Trace.ReflectionStart > Limit - Available &&
+                     &CandidateRaw, &CandidateInfo);
+    std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Candidate(
+        CandidateRaw, FeMeWarpDestroyCompiledShader);
+    bool Success = Available == Required;
+    Good &= Result == (Success ? S_OK : E_OUTOFMEMORY) &&
+            static_cast<bool>(Candidate) == Success && Trace.Good &&
+            Trace.Requests == (Available == AvailableBytes[0] ? 4u : 5u) &&
             feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == (Success ? Limit : Limit - Available);
+    Candidate.reset();
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
             Charged == Limit - Available;
   }
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
