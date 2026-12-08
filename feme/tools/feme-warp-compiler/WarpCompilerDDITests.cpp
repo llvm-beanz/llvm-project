@@ -804,7 +804,9 @@ bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
   FeMeWarpCompiledShaderInfo Info;
   Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
   void *Raw = nullptr;
-  HRESULT Result = FeMeWarpCompileRawDXBC(
+  auto Compile = ((Tokens[0] >> 4) & 0xf) == 6 ? FeMeWarpCompileDXILProgram
+                                               : FeMeWarpCompileRawDXBC;
+  HRESULT Result = Compile(
       Tokens.data(), static_cast<std::uint32_t>(Tokens.size()), &Raw, &Info);
   std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Shader(
       Raw, FeMeWarpDestroyCompiledShader);
