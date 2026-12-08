@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <vector>
 
 bool testWarpHeapRangeBounds();
@@ -758,7 +759,8 @@ bool testObjectMemoryAdmission(SIZE_T Size, UINT64 MinimumCharge,
           Charged == Before;
   if (!Good || Required > Limit - Before)
     return false;
-  for (UINT64 Available : {UINT64(Size - 1), UINT64(Size), Required}) {
+  for (UINT64 Available :
+       {UINT64(Size - 1), UINT64(Size), Required - 1, Required}) {
     feme::probe::WarpMemoryReservation Pending;
     if (Limit - Before > Available &&
         Pending.reserve(Limit - Before - Available) != S_OK)
@@ -790,6 +792,80 @@ bool testObjectMemoryAdmission(SIZE_T Size, UINT64 MinimumCharge,
   }
   Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
+  return Good;
+}
+
+bool testCompilerMemoryAdmission(const std::vector<std::uint32_t> &Tokens) {
+  bool Compute = (Tokens[0] >> 16) == 5;
+  UINT64 Limit = 0, Before = 0, WithShader = 0, WithOne = 0, WithTwo = 0,
+         WithoutShader = 0, Charged = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  FeMeWarpCompiledShaderInfo Info;
+  Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
+  void *Raw = nullptr;
+  HRESULT Result = FeMeWarpCompileRawDXBC(
+      Tokens.data(), static_cast<std::uint32_t>(Tokens.size()), &Raw, &Info);
+  std::unique_ptr<void, decltype(&FeMeWarpDestroyCompiledShader)> Shader(
+      Raw, FeMeWarpDestroyCompiledShader);
+  if (Result != S_OK || !Shader)
+    return false;
+  bool Good = !Info.Memory &&
+              feme::probe::getWarpMemoryBudget(Limit, WithShader) == S_OK &&
+              WithShader > Before;
+  auto DestroyPipeline =
+      Compute ? FeMeWarpDestroyComputePipeline : FeMeWarpDestroyVertexPipeline;
+  using PipelineHandle = std::unique_ptr<void, decltype(DestroyPipeline)>;
+  PipelineHandle First(nullptr, DestroyPipeline),
+      Second(nullptr, DestroyPipeline), Retained(nullptr, DestroyPipeline);
+  auto CreatePipeline = [&](void *Input, PipelineHandle &Output) {
+    void *Object = nullptr;
+    FeMeWarpVertexPipelineDesc Desc;
+    HRESULT Created = Compute
+                          ? FeMeWarpCreateComputePipeline(Input, &Object)
+                          : FeMeWarpCreateVertexPipeline(Input, &Desc, &Object);
+    Output.reset(Object);
+    return Created;
+  };
+  if (CreatePipeline(Shader.get(), First) != S_OK || !First)
+    return false;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, WithOne) == S_OK;
+  if (CreatePipeline(Shader.get(), Second) != S_OK || !Second)
+    return false;
+  Good &= feme::probe::getWarpMemoryBudget(Limit, WithTwo) == S_OK &&
+          WithOne > WithShader && WithTwo - WithOne == WithOne - WithShader;
+  UINT64 PipelineCharge = WithTwo - WithOne;
+  Shader.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, WithoutShader) == S_OK &&
+          WithoutShader < WithTwo &&
+          WithoutShader > Before + 2 * PipelineCharge;
+  First.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == WithoutShader - PipelineCharge;
+  if (!Good)
+    return false;
+  if (Compute) {
+    feme::probe::WarpMemoryReservation Pending;
+    if (Limit > Charged && Pending.reserve(Limit - Charged) != S_OK)
+      return false;
+    Raw = nullptr;
+    Result = FeMeWarpRetainComputePipeline(Second.get(), &Raw);
+    Retained.reset(Raw);
+    Good &= Result == S_OK && Retained &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+    PipelineHandle Denied(nullptr, DestroyPipeline);
+    Good &= CreatePipeline(Retained.get(), Denied) == E_OUTOFMEMORY && !Denied;
+    Second.reset();
+    Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Limit;
+  }
+  Second.reset();
+  Retained.reset();
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  std::puts(Good ? "compiler shared storage admission PASS"
+                 : "compiler shared storage admission FAIL");
   return Good;
 }
 
@@ -1715,6 +1791,14 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   bool Good = LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 0;
   for (SIZE_T I = 0; I < Size; ++I)
     Good &= static_cast<unsigned char *>(ShaderStorage.data())[I] == 0x5a;
+  Good &= testObjectMemoryAdmission(
+      Size, Size + 1,
+      [&](void *Data) {
+        LastError = S_OK;
+        Create(Device, &ShaderArgs, {Data});
+        return LastError.exchange(S_OK);
+      },
+      [&](void *Data) { Core.pfnDestroyShader(Device, {Data}); });
   LastError = S_OK;
   Create(Device, &ShaderArgs, Shader);
   Good &= LastError == S_OK && Owner.LiveCompiledShaders == 1;
@@ -3404,6 +3488,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   Good &= testRootMemoryAdmission(Device, Core);
   Good &= testCommandMemoryAdmission(Device, Core);
   Good &= testQueueSignatureMemoryAdmission(Device, Core);
+  Good &= testCompilerMemoryAdmission(Tokens);
   Good &= testRootVolatility(Device, Core);
   Good &= Owner.LiveImmutableStates == 0 && Owner.LiveRootSignatures == 0;
   Good &= testQueueWorkerFailure(Device, Core, true);

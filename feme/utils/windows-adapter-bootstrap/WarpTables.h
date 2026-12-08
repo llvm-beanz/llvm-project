@@ -12,6 +12,8 @@
 
 #include "WarpDeviceState.h"
 
+struct FeMeWarpMemoryCallbacks;
+
 namespace feme {
 namespace probe {
 
@@ -21,6 +23,11 @@ namespace probe {
 /// implementation.
 HRESULT fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type, void *Table,
                                SIZE_T Size, UINT TableIndex);
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+/// Lease compiler-owned storage against the same process-wide UMD ledger.
+const FeMeWarpMemoryCallbacks &getWarpCompilerMemoryCallbacks();
+#endif
 
 } // namespace probe
 } // namespace feme

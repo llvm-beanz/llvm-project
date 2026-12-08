@@ -957,6 +957,36 @@ void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
   ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
 }
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+std::int32_t reserveCompilerMemory(void *, std::uint64_t Bytes, void **Lease) {
+  if (!Lease || !Bytes)
+    return E_INVALIDARG;
+  *Lease = nullptr;
+  if (Bytes > std::numeric_limits<UINT64>::max() -
+                  sizeof(feme::probe::WarpMemoryReservation))
+    return E_OUTOFMEMORY;
+  feme::probe::WarpMemoryReservation Charge;
+  HRESULT Result =
+      Charge.reserve(Bytes + sizeof(feme::probe::WarpMemoryReservation));
+  if (FAILED(Result))
+    return Result;
+  auto *Storage =
+      new (std::nothrow) feme::probe::WarpMemoryReservation(std::move(Charge));
+  if (!Storage)
+    return E_OUTOFMEMORY;
+  *Lease = Storage;
+  return S_OK;
+}
+
+void releaseCompilerMemory(void *, void *Lease) {
+  delete static_cast<feme::probe::WarpMemoryReservation *>(Lease);
+}
+
+constexpr FeMeWarpMemoryCallbacks CompilerMemory{
+    sizeof(FeMeWarpMemoryCallbacks), nullptr, reserveCompilerMemory,
+    releaseCompilerMemory};
+#endif
+
 struct ShaderObject {
   feme::probe::WarpDeviceState *Owner;
   ShaderObject *Next = nullptr;
@@ -964,6 +994,7 @@ struct ShaderObject {
   void *Compiled = nullptr;
   FeMeWarpCompiledShaderInfo Info{};
 #endif
+  feme::probe::WarpMemoryReservation Charge{};
 };
 
 SRWLOCK ShaderLock = SRWLOCK_INIT;
@@ -1041,9 +1072,22 @@ void APIENTRY createShader(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
+  AcquireSRWLockShared(&ShaderLock);
+  bool Exists = *findShader(Shader) != nullptr;
+  ReleaseSRWLockShared(&ShaderLock);
+  if (Exists) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
   ShaderObject Input{Owner};
+  Result = Input.Charge.reserve(sizeof(ShaderObject));
+  if (FAILED(Result)) {
+    reportError(Device, Result);
+    return;
+  }
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Args->pShaderCode) {
+    Input.Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
     auto Compile = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
                        ? FeMeWarpCompileDXILProgram
                        : FeMeWarpCompileRawDXBC;
@@ -1067,9 +1111,9 @@ void APIENTRY createShader(D3D12DDI_HDEVICE Device,
     return;
   }
   Input.Next = Shaders;
-  Shaders = new (Shader.pDrvPrivate) ShaderObject{Input};
+  Shaders = new (Shader.pDrvPrivate) ShaderObject(std::move(Input));
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  if (Input.Compiled) {
+  if (Shaders->Compiled) {
     ++Owner->LiveCompiledShaders;
     ++CompiledShadersCreated;
   } else
@@ -5298,6 +5342,12 @@ HRESULT publish(void *Destination, SIZE_T Size, const Table &Source,
   return S_OK;
 }
 } // namespace
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+const FeMeWarpMemoryCallbacks &feme::probe::getWarpCompilerMemoryCallbacks() {
+  return CompilerMemory;
+}
+#endif
 
 HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
                                             void *Destination, SIZE_T Size,

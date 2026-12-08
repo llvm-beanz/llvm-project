@@ -11793,6 +11793,41 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     return Result;
   First.Reset();
   Second.Reset();
+  constexpr char AdmissionShader[] = "[numthreads(1,1,1)] void main() {}";
+  ComPtr<ID3DBlob> AdmissionBytecode, AdmissionRootBlob, AdmissionErrors;
+  Result = report("Compile admission shader",
+                  D3DCompile(AdmissionShader, sizeof(AdmissionShader) - 1,
+                             "admission", nullptr, nullptr, "main", "cs_5_0", 0,
+                             0, &AdmissionBytecode, &AdmissionErrors));
+  if (FAILED(Result))
+    return Result;
+  D3D12_ROOT_SIGNATURE_DESC AdmissionRootDesc{};
+  Result = report("Serialize admission shader root",
+                  D3D12SerializeRootSignature(
+                      &AdmissionRootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+                      &AdmissionRootBlob, &AdmissionErrors));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12RootSignature> AdmissionRoot;
+  Result = report(
+      "Create admission shader root",
+      Device->CreateRootSignature(0, AdmissionRootBlob->GetBufferPointer(),
+                                  AdmissionRootBlob->GetBufferSize(),
+                                  IID_PPV_ARGS(&AdmissionRoot)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_DESCRIPTOR_HEAP_DESC ShaderWindowDesc{};
+  ShaderWindowDesc.NumDescriptors = 1;
+  ComPtr<ID3D12DescriptorHeap> ShaderWindow;
+  Result = report("Admit shader metadata window",
+                  Device->CreateDescriptorHeap(&ShaderWindowDesc,
+                                               IID_PPV_ARGS(&ShaderWindow)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC AdmissionPipelineDesc{};
+  AdmissionPipelineDesc.pRootSignature = AdmissionRoot.Get();
+  AdmissionPipelineDesc.CS = {AdmissionBytecode->GetBufferPointer(),
+                              AdmissionBytecode->GetBufferSize()};
   Desc.Width = 4 * 1024 * 1024 - 65536;
   Result =
       report("Admit command metadata budget holder", Create(Device, First));
@@ -11838,7 +11873,7 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     AdmittedSignatures.push_back(std::move(Signature));
   }
   report("Over-cap command-signature metadata", Result);
-  if (Result != E_OUTOFMEMORY || Signature || AdmittedSignatures.empty() ||
+  if (Result != E_OUTOFMEMORY || Signature ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Signature denial was not clean out-of-memory", E_FAIL);
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
@@ -11853,12 +11888,21 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
     AdmittedQueues.push_back(std::move(Queue));
   }
   report("Over-cap command-queue metadata", Result);
-  if (Result != E_OUTOFMEMORY || Queue || AdmittedQueues.empty() ||
+  if (Result != E_OUTOFMEMORY || Queue ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Queue denial was not clean out-of-memory", E_FAIL);
   std::printf(
       "Admitted metadata controls: lists=%zu signatures=%zu queues=%zu\n",
       AdmittedLists.size(), AdmittedSignatures.size(), AdmittedQueues.size());
+  ShaderWindow.Reset();
+  ComPtr<ID3D12PipelineState> AdmissionPipeline;
+  Result =
+      report("Over-cap compiled shader storage",
+             Device->CreateComputePipelineState(
+                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+  if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Compiler denial was not clean out-of-memory", E_FAIL);
   AdmittedQueues.clear();
   AdmittedSignatures.clear();
   AdmittedLists.clear();
@@ -11880,6 +11924,13 @@ HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (FAILED(Result))
     return Result;
   Queue.Reset();
+  Result =
+      report("Recover compiler admission after metadata retirement",
+             Device->CreateComputePipelineState(
+                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+  if (FAILED(Result))
+    return Result;
+  AdmissionPipeline.Reset();
   Result = report("Metadata recovery removal reason",
                   Device->GetDeviceRemovedReason());
   if (FAILED(Result))

@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 22;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 23;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -34,6 +34,15 @@ constexpr bool FeMeWarpValidComponentMapping(std::uint32_t Mapping) {
 #define FEME_WARP_COMPILER_API __declspec(dllimport)
 #endif
 
+/// Borrowed allocator callbacks must outlive all derived shader/pipeline refs.
+struct FeMeWarpMemoryCallbacks {
+  std::uint32_t Size = sizeof(FeMeWarpMemoryCallbacks);
+  void *Context = nullptr;
+  std::int32_t (*Reserve)(void *Context, std::uint64_t Bytes,
+                          void **Lease) = nullptr;
+  void (*Release)(void *Context, void *Lease) = nullptr;
+};
+
 /// POD boundary between the standalone DDI prototype and the shared compiler.
 /// The compiler owns and releases its opaque CompiledStage, including its JIT.
 struct FeMeWarpCompiledShaderInfo {
@@ -45,6 +54,8 @@ struct FeMeWarpCompiledShaderInfo {
   std::uint32_t HasNativeEntry = 0;
   /// Logical compute dimensions, without SIMD padding; zero for other stages.
   std::uint32_t GroupSize[3] = {};
+  /// Optional input-only callbacks for retained compiler storage admission.
+  const FeMeWarpMemoryCallbacks *Memory = nullptr;
 };
 
 /// Owned shader requirements, enumerated without borrowing compiler storage.

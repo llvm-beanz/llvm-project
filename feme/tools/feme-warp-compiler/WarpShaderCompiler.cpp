@@ -27,6 +27,7 @@
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
 #include "feme/Translate/DXSA/DXSATranslator.h"
 
+#include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/BinaryFormat/DXContainer.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -51,6 +52,7 @@
 #include <optional>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 #include <dxgiformat.h>
 
@@ -666,10 +668,78 @@ prepareRangeExtents(const feme::cpu::ResourceInfo &Info,
   return 0;
 }
 
-struct CompiledShader {
+class CompilerMemoryLease {
+  FeMeWarpMemoryCallbacks Callbacks;
+  void *Token = nullptr;
+
+public:
+  CompilerMemoryLease() = default;
+  CompilerMemoryLease(const CompilerMemoryLease &) = delete;
+  CompilerMemoryLease &operator=(const CompilerMemoryLease &) = delete;
+  CompilerMemoryLease(CompilerMemoryLease &&Other)
+      : Callbacks(Other.Callbacks), Token(std::exchange(Other.Token, nullptr)) {
+  }
+  ~CompilerMemoryLease() {
+    if (Token)
+      Callbacks.Release(Callbacks.Context, Token);
+  }
+  const FeMeWarpMemoryCallbacks *callbacks() const {
+    return Callbacks.Reserve ? &Callbacks : nullptr;
+  }
+  std::int32_t reserve(const FeMeWarpMemoryCallbacks *Memory,
+                       std::uint64_t Bytes) {
+    if (!Memory)
+      return 0;
+    if (Memory->Size != sizeof(*Memory) || !Memory->Reserve ||
+        !Memory->Release) {
+      llvm::errs() << "FeMe WARP compiler: invalid memory callbacks\n";
+      return InvalidArgument;
+    }
+    Callbacks = *Memory;
+    auto Result = Callbacks.Reserve(Callbacks.Context, Bytes, &Token);
+    if (Result || !Token) {
+      llvm::errs() << "FeMe WARP compiler: memory admission failed\n";
+      if (Token)
+        Callbacks.Release(Callbacks.Context, std::exchange(Token, nullptr));
+      return Result < 0 ? Result : Unexpected;
+    }
+    return 0;
+  }
+};
+
+struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
+  CompilerMemoryLease Charge;
   std::shared_ptr<feme::cpu::CompiledStage> Stage;
+  feme::dxil::ShaderBindingRequirements Bindings;
+  bool HasBindings;
   bool UsesNativeImageOrSamplerHeap = false;
-  std::shared_ptr<const feme::dxil::ShaderBindingRequirements> Bindings;
+  SharedShader(CompilerMemoryLease &&Charge,
+               feme::dxil::ShaderBindingRequirements &&Bindings,
+               bool HasBindings, bool NativeImageHeap)
+      : Charge(std::move(Charge)), Bindings(std::move(Bindings)),
+        HasBindings(HasBindings),
+        UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
+};
+
+struct CompiledShader : llvm::ThreadSafeRefCountedBase<CompiledShader> {
+  CompilerMemoryLease Charge;
+  llvm::IntrusiveRefCntPtr<SharedShader> Storage;
+  CompiledShader(CompilerMemoryLease &&Charge, SharedShader *Storage)
+      : Charge(std::move(Charge)), Storage(Storage) {}
+};
+
+struct VertexPipeline {
+  CompilerMemoryLease Charge;
+  llvm::IntrusiveRefCntPtr<SharedShader> Storage;
+  feme::graphics::GraphicsPipeline Pipeline;
+  VertexPipeline(CompilerMemoryLease &&Charge, SharedShader *Storage,
+                 feme::graphics::PrimitiveTopology Topology,
+                 const feme::graphics::RasterState &Raster)
+      : Charge(std::move(Charge)), Storage(Storage),
+        Pipeline(Storage->Stage, nullptr, Topology, Raster,
+                 feme::graphics::DepthState{},
+                 feme::graphics::BlendMode::Replace, 1,
+                 std::vector<feme::graphics::AttachmentFormat>{}) {}
 };
 
 std::int32_t report(llvm::Error Error) {
@@ -684,7 +754,7 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   llvm::ModuleAnalysisManager Analyses;
   feme::dxil::OpRaisingPass().run(Module.getLLVMModule(), Analyses);
   feme::dxil::MetadataRaisingPass().run(Module.getLLVMModule(), Analyses);
-  std::shared_ptr<const feme::dxil::ShaderBindingRequirements> Bindings;
+  feme::dxil::ShaderBindingRequirements Bindings;
   if (Stage == feme::ShaderStage::Compute) {
     const llvm::Function *Entry = nullptr;
     for (const auto &F : Module.getLLVMModule())
@@ -703,17 +773,11 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     auto Requirements = feme::dxil::getShaderBindingRequirements(*Entry);
     if (!Requirements)
       return report(Requirements.takeError());
-    auto *Captured = new (std::nothrow)
-        feme::dxil::ShaderBindingRequirements(std::move(*Requirements));
-    if (!Captured) {
-      llvm::errs() << "FeMe WARP shader compiler: binding allocation failed\n";
-      return OutOfMemory;
-    }
+    Bindings = std::move(*Requirements);
     // DXC encodes unsized arrays as zero; root coverage uses UINT32_MAX.
-    for (auto &Binding : *Captured)
+    for (auto &Binding : Bindings)
       if (!Binding.Count)
         Binding.Count = UINT32_MAX;
-    Bindings.reset(Captured);
   }
   bool NativeImageHeap = false;
   for (const auto &F : Module.getLLVMModule())
@@ -726,10 +790,9 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   Options.Stage = Stage;
   Options.WaveSize = 4;
   Options.PromoteInferredRootConstants = false;
-  bool RuntimeBindings =
-      Bindings && llvm::any_of(*Bindings, [](const auto &Binding) {
-        return !Binding.Count || Binding.Count == UINT32_MAX;
-      });
+  bool RuntimeBindings = llvm::any_of(Bindings, [](const auto &Binding) {
+    return !Binding.Count || Binding.Count == UINT32_MAX;
+  });
   if (auto *Flag = llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
           Module.getLLVMModule().getModuleFlag("feme.cpu.unbounded_bindings"));
       Flag && !Flag->isZero() && !RuntimeBindings)
@@ -743,6 +806,39 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
   if (Stage == feme::ShaderStage::Compute)
     Module.getLLVMModule().addModuleFlag(llvm::Module::Warning,
                                          "feme.cpu.cooperative_execution", 1);
+  constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t Bytes = sizeof(SharedShader);
+  auto AddBytes = [&](std::uint64_t Extra) {
+    if (Extra > Maximum - Bytes)
+      return false;
+    Bytes += Extra;
+    return true;
+  };
+  if (Bindings.capacity() > Maximum / sizeof(Bindings[0]) ||
+      !AddBytes(Bindings.capacity() * sizeof(Bindings[0]))) {
+    llvm::errs() << "FeMe WARP compiler: binding capacity overflow\n";
+    return OutOfMemory;
+  }
+  for (const auto &Binding : Bindings)
+    if (Binding.Function.capacity() == Maximum ||
+        !AddBytes(Binding.Function.capacity() + 1)) {
+      llvm::errs() << "FeMe WARP compiler: binding name capacity overflow\n";
+      return OutOfMemory;
+    }
+  CompilerMemoryLease Charge, WrapperCharge;
+  auto Admitted = Charge.reserve(Info->Memory, Bytes);
+  if (!Admitted)
+    Admitted = WrapperCharge.reserve(Info->Memory, sizeof(CompiledShader));
+  if (Admitted)
+    return Admitted;
+  llvm::IntrusiveRefCntPtr<SharedShader> Storage(
+      new (std::nothrow)
+          SharedShader(std::move(Charge), std::move(Bindings),
+                       Stage == feme::ShaderStage::Compute, NativeImageHeap));
+  if (!Storage) {
+    llvm::errs() << "FeMe WARP compiler: shared shader allocation failed\n";
+    return OutOfMemory;
+  }
   auto Result =
       feme::cpu::CompiledStage::create(Context, std::move(Module), Options);
   if (!Result)
@@ -751,20 +847,22 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     llvm::errs() << "FeMe WARP shader compiler: missing native entry point\n";
     return CompileFailure;
   }
+  Storage->Stage = std::move(*Result);
   auto *Object = new (std::nothrow)
-      CompiledShader{std::move(*Result), NativeImageHeap, std::move(Bindings)};
+      CompiledShader(std::move(WrapperCharge), Storage.get());
   if (!Object) {
     llvm::errs()
         << "FeMe WARP shader compiler: native wrapper allocation failed\n";
     return OutOfMemory;
   }
+  Object->Retain();
   FeMeWarpCompiledShaderInfo Output;
   Output.ArtifactVersion = feme::cpu::ArtifactAbiVersion;
-  Output.Stage = static_cast<std::uint32_t>(Object->Stage->getStage());
-  Output.WaveSize = Object->Stage->getWaveSize();
+  Output.Stage = static_cast<std::uint32_t>(Storage->Stage->getStage());
+  Output.WaveSize = Storage->Stage->getWaveSize();
   Output.HasNativeEntry = 1;
-  if (Object->Stage->getStage() == feme::ShaderStage::Compute) {
-    auto GroupSize = Object->Stage->getGroupSize();
+  if (Storage->Stage->getStage() == feme::ShaderStage::Compute) {
+    auto GroupSize = Storage->Stage->getGroupSize();
     for (unsigned I = 0; I != 3; ++I)
       Output.GroupSize[I] = GroupSize[I];
   }
@@ -977,7 +1075,8 @@ std::int32_t FeMeWarpCompileDXILProgram(const std::uint32_t *Program,
 }
 
 void FeMeWarpDestroyCompiledShader(void *Compiled) {
-  delete static_cast<CompiledShader *>(Compiled);
+  if (Compiled)
+    static_cast<CompiledShader *>(Compiled)->Release();
 }
 
 std::int32_t FeMeWarpCreateVertexPipeline(
@@ -990,7 +1089,8 @@ std::int32_t FeMeWarpCreateVertexPipeline(
     llvm::errs() << "FeMe WARP compiler: invalid vertex pipeline descriptor\n";
     return InvalidArgument;
   }
-  auto &Stage = static_cast<CompiledShader *>(Shader)->Stage;
+  auto *Storage = static_cast<CompiledShader *>(Shader)->Storage.get();
+  auto &Stage = Storage->Stage;
   if (Stage->getStage() != feme::ShaderStage::Vertex) {
     llvm::errs() << "FeMe WARP compiler: pipeline requires a vertex stage\n";
     return InvalidArgument;
@@ -1007,16 +1107,24 @@ std::int32_t FeMeWarpCreateVertexPipeline(
                                              : FrontFace::Clockwise;
   Raster.Polygon = Desc->Wireframe ? PolygonMode::Line : PolygonMode::Fill;
   Raster.DepthClampEnable = Desc->DepthClamp != 0;
-  auto Result = std::make_unique<GraphicsPipeline>(
-      Stage, nullptr, Topologies[Desc->Topology], Raster, DepthState{},
-      BlendMode::Replace, 1, std::vector<AttachmentFormat>{});
-  Result->setSampleMask(Desc->SampleMask);
-  *Pipeline = Result.release();
+  CompilerMemoryLease Charge;
+  auto Admitted =
+      Charge.reserve(Storage->Charge.callbacks(), sizeof(VertexPipeline));
+  if (Admitted)
+    return Admitted;
+  auto *Result = new (std::nothrow) VertexPipeline(
+      std::move(Charge), Storage, Topologies[Desc->Topology], Raster);
+  if (!Result) {
+    llvm::errs() << "FeMe WARP compiler: vertex pipeline allocation failed\n";
+    return OutOfMemory;
+  }
+  Result->Pipeline.setSampleMask(Desc->SampleMask);
+  *Pipeline = Result;
   return 0;
 }
 
 void FeMeWarpDestroyVertexPipeline(void *Pipeline) {
-  delete static_cast<feme::graphics::GraphicsPipeline *>(Pipeline);
+  delete static_cast<VertexPipeline *>(Pipeline);
 }
 
 std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
@@ -1026,19 +1134,24 @@ std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
     llvm::errs() << "FeMe WARP compiler: missing compute pipeline input\n";
     return InvalidArgument;
   }
-  auto &Stage = static_cast<CompiledShader *>(Shader)->Stage;
+  auto *Storage = static_cast<CompiledShader *>(Shader)->Storage.get();
+  auto &Stage = Storage->Stage;
   if (Stage->getStage() != feme::ShaderStage::Compute) {
     llvm::errs() << "FeMe WARP compiler: pipeline requires a compute stage\n";
     return InvalidArgument;
   }
-  *Pipeline = new (std::nothrow) CompiledShader{
-      Stage,
-      static_cast<CompiledShader *>(Shader)->UsesNativeImageOrSamplerHeap,
-      static_cast<CompiledShader *>(Shader)->Bindings};
+  CompilerMemoryLease Charge;
+  auto Admitted =
+      Charge.reserve(Storage->Charge.callbacks(), sizeof(CompiledShader));
+  if (Admitted)
+    return Admitted;
+  auto *Object = new (std::nothrow) CompiledShader(std::move(Charge), Storage);
+  *Pipeline = Object;
   if (!*Pipeline) {
     llvm::errs() << "FeMe WARP compiler: compute pipeline allocation failed\n";
     return OutOfMemory;
   }
+  Object->Retain();
   return 0;
 }
 
@@ -1049,9 +1162,9 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
     llvm::errs() << "FeMe WARP root signature: invalid input\n";
     return InvalidArgument;
   }
-  auto *Object = static_cast<CompiledShader *>(Shader);
+  auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
   if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->Bindings) {
+      !Object->HasBindings) {
     llvm::errs() << "FeMe WARP root signature: missing compute requirements\n";
     return InvalidArgument;
   }
@@ -1063,7 +1176,7 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
     return InvalidArgument;
   }
   if (auto Error = Plan->checkShaderBindings(
-          *Object->Bindings, llvm::dxbc::ShaderVisibility::All)) {
+          Object->Bindings, llvm::dxbc::ShaderVisibility::All)) {
     llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                                 "FeMe WARP root signature: ");
     return InvalidArgument;
@@ -1072,7 +1185,17 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
-  return FeMeWarpCreateComputePipeline(Pipeline, Retained);
+  if (Retained)
+    *Retained = nullptr;
+  if (!Pipeline || !Retained ||
+      static_cast<CompiledShader *>(Pipeline)->Storage->Stage->getStage() !=
+          feme::ShaderStage::Compute) {
+    llvm::errs() << "FeMe WARP compiler: invalid compute retain input\n";
+    return InvalidArgument;
+  }
+  static_cast<CompiledShader *>(Pipeline)->Retain();
+  *Retained = Pipeline;
+  return 0;
 }
 
 std::int32_t
@@ -1082,15 +1205,15 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
     llvm::errs() << "FeMe WARP bindings: invalid input\n";
     return InvalidArgument;
   }
-  auto *Object = static_cast<CompiledShader *>(Shader);
+  auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
   if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->Bindings) {
+      !Object->HasBindings) {
     llvm::errs() << "FeMe WARP bindings: missing compute requirements\n";
     return InvalidArgument;
   }
-  if (Index >= Object->Bindings->size())
+  if (Index >= Object->Bindings.size())
     return 1;
-  const auto &Binding = (*Object->Bindings)[Index];
+  const auto &Binding = Object->Bindings[Index];
   *Requirement = {sizeof(*Requirement),
                   static_cast<std::uint32_t>(Binding.Class) + 1,
                   Binding.Space,
@@ -1114,13 +1237,13 @@ std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
     llvm::errs() << "FeMe WARP root buffer: invalid input\n";
     return InvalidArgument;
   }
-  auto *Object = static_cast<CompiledShader *>(Shader);
+  auto *Object = static_cast<CompiledShader *>(Shader)->Storage.get();
   if (Object->Stage->getStage() != feme::ShaderStage::Compute ||
-      !Object->Bindings || Address % (Namespace == 3 ? 256 : 4)) {
+      !Object->HasBindings || Address % (Namespace == 3 ? 256 : 4)) {
     llvm::errs() << "FeMe WARP root buffer: invalid stage or base alignment\n";
     return InvalidArgument;
   }
-  for (const auto &Binding : *Object->Bindings) {
+  for (const auto &Binding : Object->Bindings) {
     if (static_cast<std::uint32_t>(Binding.Class) + 1 != Namespace ||
         Binding.Space != Space || Register < Binding.Register ||
         std::uint64_t{Register} >=
@@ -1138,7 +1261,8 @@ std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
 }
 
 void FeMeWarpDestroyComputePipeline(void *Pipeline) {
-  delete static_cast<CompiledShader *>(Pipeline);
+  if (Pipeline)
+    static_cast<CompiledShader *>(Pipeline)->Release();
 }
 
 std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
@@ -1160,10 +1284,11 @@ std::int32_t FeMeWarpDispatchCompute(void *Pipeline,
     llvm::errs() << "FeMe WARP dispatch: invalid descriptor or ABI\n";
     return InvalidArgument;
   }
-  auto &Stage = *static_cast<CompiledShader *>(Pipeline)->Stage;
+  auto *Object = static_cast<CompiledShader *>(Pipeline)->Storage.get();
+  auto &Stage = *Object->Stage;
   const auto &Info = Stage.getResourceInfo();
   if (Stage.getStage() != feme::ShaderStage::Compute || Info.RootConstantSize ||
-      static_cast<CompiledShader *>(Pipeline)->UsesNativeImageOrSamplerHeap) {
+      Object->UsesNativeImageOrSamplerHeap) {
     llvm::errs() << "FeMe WARP dispatch: unsupported stage or bindings\n";
     return InvalidArgument;
   }
