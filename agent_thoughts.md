@@ -151366,3 +151366,88 @@ feature-level or concurrency change, pressure experiment, workflow or push.
 
 This append preserves the preceding 9706362 bytes, SHA256
 aba51bef4740caadf6bc3aa4170ec760a281211f021d3986df156d64ccd929b7.
+
+# WARP profile220: original query nodes and a verified list-local OOM boundary
+
+The SDK's separate SetCommandListError callback is a genuinely different
+protocol from the device callback used by the earlier unsuccessful timestamp
+injection. Implementation89cb846a24be saves the actual runtime list handle,
+requires that callback, and gives recording failure a sticky list-local state.
+The first genuine original-query-node quota failure reports E_OUTOFMEMORY to
+that callback, subsequent recording cannot append, and failed lists cannot
+execute or serve as bundles. Other query validation keeps its prior behavior.
+No injection or guessed runtime/device-handle conversion was needed.
+
+Pre-admit sizeof(RecordedCommand) before allocating original BeginQuery,
+EndQuery and ResolveQueryData nodes. Put the lease before variable owned
+members so it outlives their destruction and the destructor body's query-data
+release. Failure releases the temporary query reference without appending
+anything. The explicit base-only clone assignment does not copy the lease:
+submission-copy storage remains unaccounted, rather than receiving a new late
+budget rejection incorrectly described as clean admission.
+
+The refined existing DDI fixtures independently capture list/device errors.
+Measure the actual node charge, deny one byte short, admit exactly one node at
+the cap, deny the next, suppress repeated callbacks/appends, retain the successful
+node through Close and recover on Reset/retirement. Also admit an interval begin
+whose end runs out of allowance: closing that failed list must not turn its
+unmatched begin into a device error. The three fake-runtime callback setups
+all provide the typed callback. DDI Reset coverage does not claim that public
+Reset on an already failed runtime list succeeds.
+
+The native4MiB fixture holds an open list and allocator before saturation.
+At most256 timestamp attempts exhaust actual node allowance: a2056-byte request
+is denied at4193287 charged/pending bytes, leaving1017. Public Close returns
+exact0x8007000e and GetDeviceRemovedReason staysS_OK. Never submit the rejected
+list or signal success for it. Destruction closes the still-open driver
+recorder/epoch when the runtime omits its close DDI. The same allocator then
+resets, a fresh list records a timestamp and closes successfully, before the
+upload holder or other metadata retire.
+
+The extra recording objects/private runtime fields shift calibration:
+5 lists/1 signature/0 additional queues fit. The initial raw native run with
+the old8412-slot query rebalancing heap returned zero but repeated reflection
+OOM, missing the intended control-block boundary. Preserve native-initial.log;
+it is calibration, not passing acceptance.8397 slots reach the actual40-byte
+control block with13 free. Other current failures are queue1048752 with24893
+free, JIT131152 with3605 free, reflection708 with385 free and query2056 with1017
+free. The required checker now demands all five diagnostics. All16 explicit
+public denial labels, null factory outputs where applicable, no removal and
+retirement/recovery controls pass.
+
+Four refined focused fixtures PASS5.81s.138 selected public compiler/query/
+timestamp/root/sampler/indirect/bundle/seam/residency cases PASS60.80s:
+134 required plus4 additional. Actual full check-feme at89cb846a24be passes
+4575 expanded/1501 unique physical PASS records,15 skipped/10 unsupported in
+795.40s, after same-shell FeMe Vulkan preflight. Committed default/commands
+controls return zero with3/3 shader/shared-pipeline lifetimes and6 dispatches.
+Logs are build-rel\w2-v220-{focused-refined,public-regression,check-feme,
+full-source,vulkan-preflight,committed-native-admission,native-provenance,
+native-commands}.log. Design/roadmap/evidence commitbe3db59bec3d distinguishes
+the earlier device-error experiment, preserves historical evidence and
+records the remaining contract. Profile220/bridge23; inventory8136/8191/8157,
+product feature level null and W2 still in progress.
+
+Next extend original-node admission to dispatch/indirect, buffer/texture copies,
+immediate writes, clears, barriers and predication, plus bundle-recording copies.
+Centralize checked node admission and use the proven list-local error path;
+do not add late quota rejection to submission and claim clean failure.
+Important: copyCommand's third boolean is BeginsList, not a binding-capture
+switch; add an explicit, separately meaningful recording-admission mechanism
+when handling bundle copies. Add a real native nonquery denial/recovery control.
+Variable snapshots, copied submissions, compiler/LLVM bookkeeping and scratch,
+decoded images, execution/cache, remaining workers and fence metadata still need
+admission. Fence OOM mapping, foreign legacy layouts/refusal and operation
+matrices remain independent blockers. Do not waive them, guess layouts, stress
+the shared host, advertise unsupported capability or mark W2 complete.
+
+Before considering this checkpoint final, rebuild the final notes HEAD,
+refresh the package, run native provenance/commands and exact admission/invalid
+budget gates, then run files\audit_w2_v220.py. It checks full-source provenance,
+all five real failure phases,16 exact denial labels, required gate names,
+matching compiler DLLs, cumulative LLVM/JIT/stack/query code identity, protected
+roadmap, this append's preserved prefix and a clean tree. Retain the tested and
+final relinked shim hashes without asserting identity after a relink.
+
+This append preserves the preceding 9712692 bytes, SHA256
+f080b70cbdbfc09c8306e4f899c33b38b817032139ea21b39e0dfb075119b919.
