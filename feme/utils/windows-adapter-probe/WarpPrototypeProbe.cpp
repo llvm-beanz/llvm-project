@@ -11901,6 +11901,13 @@ RWByteAddressBuffer output : register(u0);
   Result = report("Admit JIT mapping window", Create(Device, CodeWindow));
   if (FAILED(Result))
     return Result;
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  ComPtr<ID3D12CommandQueue> StackWindow;
+  Result = report(
+      "Admit queue worker stack window",
+      Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&StackWindow)));
+  if (FAILED(Result))
+    return Result;
   Result = CalibrateHolder(0);
   if (FAILED(Result))
     return Result;
@@ -11951,7 +11958,6 @@ RWByteAddressBuffer output : register(u0);
   if (Result != E_OUTOFMEMORY || Signature ||
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Signature denial was not clean out-of-memory", E_FAIL);
-  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
   std::vector<ComPtr<ID3D12CommandQueue>> AdmittedQueues;
   ComPtr<ID3D12CommandQueue> Queue;
   for (UINT I = 0; I < 8; ++I) {
@@ -11970,6 +11976,11 @@ RWByteAddressBuffer output : register(u0);
       "Admitted metadata controls: lists=%zu signatures=%zu queues=%zu\n",
       AdmittedLists.size(), AdmittedSignatures.size(), AdmittedQueues.size());
   ShaderWindow.Reset();
+  Result = report("Over-cap queue worker stack reservation",
+                  Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue)));
+  if (Result != E_OUTOFMEMORY || Queue ||
+      Device->GetDeviceRemovedReason() != S_OK)
+    return report("Worker stack denial was not clean out-of-memory", E_FAIL);
   ComPtr<ID3D12PipelineState> AdmissionPipeline;
   Result =
       report("Over-cap JIT mapped storage",
@@ -11980,7 +11991,7 @@ RWByteAddressBuffer output : register(u0);
     return report("JIT mapping denial was not clean out-of-memory", E_FAIL);
   CodeWindow.Reset();
   QueryHeap.Reset();
-  Queries.Count = 8396;
+  Queries.Count = 8418;
   Result = report("Align retained compiler quota storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -11993,7 +12004,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8390;
+  Queries.Count = 8412;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -12006,6 +12017,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Control-block denial was not clean out-of-memory", E_FAIL);
   AdmittedQueues.clear();
+  StackWindow.Reset();
   AdmittedSignatures.clear();
   AdmittedLists.clear();
   QueryHeap.Reset();

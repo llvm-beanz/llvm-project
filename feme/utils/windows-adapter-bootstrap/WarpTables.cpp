@@ -2880,6 +2880,56 @@ HRESULT releaseQueueResources(CommandQueue *State) {
   return S_OK;
 }
 
+HRESULT queueStackReservation(SIZE_T &Size) {
+  auto Image = GetModuleHandleW(nullptr);
+  if (!Image)
+    return lastWindowsError();
+  IMAGE_DOS_HEADER DOS{};
+  SIZE_T Read = 0;
+  if (!ReadProcessMemory(GetCurrentProcess(), Image, &DOS, sizeof(DOS), &Read))
+    return lastWindowsError();
+  if (Read != sizeof(DOS) || DOS.e_magic != IMAGE_DOS_SIGNATURE ||
+      DOS.e_lfanew < 0)
+    return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
+  auto Base = reinterpret_cast<ULONG_PTR>(Image);
+  constexpr auto Maximum = std::numeric_limits<SIZE_T>::max();
+  if (static_cast<SIZE_T>(DOS.e_lfanew) > Maximum - Base)
+    return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
+  auto Address = Base + DOS.e_lfanew;
+  IMAGE_NT_HEADERS Headers{};
+  if (Address > Maximum - sizeof(Headers))
+    return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
+  if (!ReadProcessMemory(GetCurrentProcess(),
+                         reinterpret_cast<const void *>(Address), &Headers,
+                         sizeof(Headers), &Read))
+    return lastWindowsError();
+  if (Read != sizeof(Headers) || Headers.Signature != IMAGE_NT_SIGNATURE ||
+      Headers.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC ||
+      Headers.FileHeader.SizeOfOptionalHeader <
+          sizeof(Headers.OptionalHeader) ||
+      !Headers.OptionalHeader.SizeOfStackReserve)
+    return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
+  SYSTEM_INFO Info{};
+  GetSystemInfo(&Info);
+  SIZE_T Reserve = Headers.OptionalHeader.SizeOfStackReserve;
+  SIZE_T Commit = Headers.OptionalHeader.SizeOfStackCommit;
+  SIZE_T Alignment = Info.dwAllocationGranularity;
+  if (!Alignment || !Info.dwPageSize ||
+      Commit > Maximum - (Info.dwPageSize - 1))
+    return E_OUTOFMEMORY;
+  Commit = ((Commit + Info.dwPageSize - 1) / Info.dwPageSize) * Info.dwPageSize;
+  // Match CreateThread's executable defaults, including its large-commit rule.
+  if (Commit >= Reserve) {
+    Reserve = Commit;
+    if (Alignment < 1024 * 1024)
+      Alignment = 1024 * 1024;
+  }
+  if (Reserve > Maximum - (Alignment - 1))
+    return E_OUTOFMEMORY;
+  Size = ((Reserve + Alignment - 1) / Alignment) * Alignment;
+  return S_OK;
+}
+
 HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
                              const D3D12DDIARG_CREATECOMMANDQUEUE_0050 *Args,
                              D3D12DDI_HCOMMANDQUEUE Queue,
@@ -2904,10 +2954,21 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
     return Result;
   if (lookupCommandQueue(Queue))
     return E_INVALIDARG;
-  feme::probe::WarpMemoryReservation Charge;
-  Result = Charge.reserve(sizeof(CommandQueue));
-  if (FAILED(Result))
+  SIZE_T StackSize = 0;
+  Result = queueStackReservation(StackSize);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe queue stack sizing failed: 0x%08lx\n",
+                 static_cast<unsigned long>(Result));
     return Result;
+  }
+  if (StackSize > std::numeric_limits<SIZE_T>::max() - sizeof(CommandQueue))
+    return E_OUTOFMEMORY;
+  feme::probe::WarpMemoryReservation Charge;
+  Result = Charge.reserve(sizeof(CommandQueue) + StackSize);
+  if (FAILED(Result)) {
+    std::fprintf(stderr, "FeMe WARP queue worker stack admission failed\n");
+    return Result;
+  }
   auto *State = new (Queue.pDrvPrivate) CommandQueue{Owner, Args->QueueFlags};
   State->Charge.swap(Charge);
   State->Runtime = Runtime;
@@ -2938,7 +2999,8 @@ HRESULT APIENTRY createQueue(D3D12DDI_HDEVICE Device,
   if (SUCCEEDED(Result))
     Result = acquireQueueRemovalEvent(State);
   if (SUCCEEDED(Result)) {
-    State->Worker = CreateThread(nullptr, 0, runQueue, State, 0, nullptr);
+    State->Worker = CreateThread(nullptr, StackSize, runQueue, State,
+                                 STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!State->Worker)
       Result = lastWindowsError();
   }

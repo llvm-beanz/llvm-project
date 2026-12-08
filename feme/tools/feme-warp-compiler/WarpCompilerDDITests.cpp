@@ -1082,8 +1082,18 @@ bool testQueueSignatureMemoryAdmission(
   Good &= !LiveContexts && !LiveFences &&
           feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
           Charged == Before;
-  Good &= testObjectMemoryAdmission(QueueSize, QueueSize, CreateQueue,
-                                    DestroyQueue);
+  ULONG_PTR StackLow = 0, StackHigh = 0;
+  GetCurrentThreadStackLimits(&StackLow, &StackHigh);
+  MEMORY_BASIC_INFORMATION StackMemory{};
+  Good &= VirtualQuery(&StackLow, &StackMemory, sizeof(StackMemory)) ==
+              sizeof(StackMemory) &&
+          StackHigh > reinterpret_cast<ULONG_PTR>(StackMemory.AllocationBase);
+  if (!Good)
+    return false;
+  UINT64 StackSize =
+      StackHigh - reinterpret_cast<ULONG_PTR>(StackMemory.AllocationBase);
+  Good &= testObjectMemoryAdmission(QueueSize, QueueSize + StackSize,
+                                    CreateQueue, DestroyQueue);
   Good &= !LiveContexts && !LiveFences;
   std::puts(Good ? "queue signature memory admission PASS"
                  : "queue signature memory admission FAIL");
