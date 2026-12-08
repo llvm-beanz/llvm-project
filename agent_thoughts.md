@@ -150919,3 +150919,78 @@ checkpoint does not complete the W2 objective.
 
 This append preserves the preceding 9679410 bytes, SHA256
 741e45d06dd9b5ebd531280e7ff82495520a0af85272e1b87dce07dafaaae0f9.
+
+# W2 profile215: shared compiler metadata admission
+
+The measured shader-creation failure boundary from profile214 permits a useful
+bounded implementation, unlike the still-blocked fence and recording paths.
+Implementation c54aabd99659 adds bridge23 optional retained-storage callbacks
+and uses the native UMD's existing process-wide ledger rather than a separate
+compiler DLL budget. The table is copied; its functions and context must outlive
+all derived owners. Lease-token allocation/deletion stay in the UMD, preserving
+the different compiler/UMD CRT ownership boundaries.
+
+Shader-private objects reserve before compilation. Compiler shader/compute/
+vertex wrappers and shared captured binding metadata reserve before publication.
+Vector/function-name capacities conservatively include inline/SSO allowance.
+Intrusive shared ownership keeps metadata charged after shader destruction
+until the final derived owner retires. Compute retains only add references:
+recording, dispatch capture and submission copying do not allocate another
+compiler wrapper or request allowance at an unsafe late boundary.
+
+The focused controls check exact cap, one-byte-short rollback, two-pipeline
+sharing, shader-first retirement, full-ledger allocation-free retain versus
+denied new creation, and final-reference recovery. An initial harness mismatch
+expected a returned HRESULT instead of the void shader callback's error result;
+the adapter now consumes LastError explicitly. The initial failed DDI log is
+preserved, not counted as passing evidence.
+
+The required 4 MiB native fixture now precreates root, DXBC bytecode and a
+one-slot descriptor window. After bounded metadata saturation, releasing the
+window admits shader-private storage but not an actual 800-byte compiler lease.
+The cap is4194304 and charged/pending storage4194060, leaving244 bytes. Public
+compute PSO creation returns exact E_OUTOFMEMORY, null output and no removal.
+The application supplies DXBC; the runtime delivers DXIL program tokens to the
+DDI. Retiring metadata permits compilation with the upload holder unchanged.
+All12 public quota-denial checks are clean. The actual ARM64 run admits16 lists,
+one signature and two idle queues. Signature/queue recovery proves admission
+without requiring their residual startup gap to admit at least one object.
+
+Compute/vertex callback fixtures pass3.12s and all136 selected public regressions
+pass39.98s, including132 required gates and4 existing additional controls.
+The first full run at c54 passes4572 but fails warp-compiler-dxil.hlsl in621.81s:
+the new lease fixture incorrectly passes DXIL to the raw DXBC compiler.
+Fixture-only correction c0440fe5d45b selects the matching compiler. All3 DXBC
+compute/vertex and DXIL fixtures then pass6.30s. Actual check-feme at c044 passes
+all4573 expanded cases,1500 unique physical PASS records,15 skipped and10
+unsupported in626.10s after the same-shell FeMe CPU Vulkan Device preflight.
+The original failed run is retained separately; this is a code-corrected rerun,
+not an unchanged retry or relabelled result.
+
+Native default and commands probes at c54 return zero source/device/resource/
+provenance/removal gates, with balanced3/3 shader/pipeline lifetimes and6
+dispatches. Matching main/package compiler DLL SHA256 is
+d6386f2a12b5fe14adc0d73bf70d2842193b7a8bb3280bafa8e76ee9ee3b7d33.
+The exact-name audit preserves8136 unique required/8191 registered/8157 compiler
+names. Design, roadmap, implementation log and inventory evidence are committed
+at3bd7d5b2c5e4. Final metadata-only rebuild/provenance checks use the
+build-rel\w2-v215-final-* logs and do not relabel the full-suite revision.
+
+These are retained-metadata leases, not a bound on compiler peak memory.
+Parsing, raising and requirement extraction still precede admission. CPU stages,
+control blocks, backend reflection, LLVM/JIT/code, execution/cache workspace,
+dynamic recording/submission, decoded images, worker stacks and fence-private
+admission remain unaccounted. A future backend allocator/memory-manager design
+must preserve actual allocation lifetimes and genuine OOM propagation; arbitrary
+estimates do not establish peak-memory bounding. Do not introduce late recording
+quota checks or repeat the failed fence HRESULT/sizing experiments.
+
+Foreign legacy texture layout/refusal and the remaining admitted-operation
+matrices remain independent blockers. Fence metadata still requires a verified
+different clean boundary or an explicit acceptance decision. The agreed memory
+cap does not authorize removal, guessed layouts, fake OOM or silent exclusions.
+No shared-host pressure, acceptance exception, feature-level change or push.
+The W2 objective remains incomplete.
+
+This append preserves the preceding 9683323 bytes, SHA256
+8acb21faea17b0ea80468e7be85e3f41956ed3f53fcffc3e624781548b544eb8.
