@@ -151273,3 +151273,96 @@ exception, capability relaxation, feature-level change, agent workflow or push.
 
 This append preserves the preceding 9700006 bytes, SHA256
 f63bc69ff9412320c69d9a50eab5038ee28faa4b5a836062b336348825cb8ba8.
+
+# W2 profile219: admit full queue-worker stack reservations
+
+The next finite managed allocation was the queue worker's stack. Its size is
+the process executable's PE reserve/commit policy, not the UMD DLL's policy
+and not a universal 1 MiB constant. Production 088714597bf1 safely reads native
+DOS/PE headers with checked offsets and ReadProcessMemory, handles page and
+allocation-granularity rounding plus Windows' large-commit rule, and admits
+the complete reserved extent with queue metadata before backend/worker creation.
+CreateThread receives that reservation explicitly without changing concurrency.
+Charging uncommitted pages avoids a new quota decision during execution.
+The existing queue owner keeps the combined lease through worker exit/join and
+normal context/fence/event cleanup; failed creation rolls back.
+
+The initial fixture used the actual main-thread allocation as an independent
+oracle. That works for this LLVM executable's 10,000,000-byte PE reserve,
+rounded to 10,027,008, but a bounded four-case Windows probe found that the
+main thread has a separate 256 KiB minimum when default workers can reserve
+only 64 KiB. Corrected fixture b38044dd33ed measures a temporary default worker
+directly instead. Default versus explicit worker extents match in all four
+bounded cases: 65536, 1048576, 131072 and 1048576 bytes. Equal 64 KiB reserve
+and commit expands to 1 MiB as documented. A requested 65537-byte reserve is
+first rounded by the linker to 65540, then by Windows to 131072.
+The diagnostic's source is a session artifact and its output is
+build-rel\w2-v219-stack-rounding.log. No global memory pressure is involved.
+The scoped instructions record the executable/DLL and main/worker distinctions.
+
+Existing callback controls now demand the independently measured full stack
+in the queue's charge, guarded one-byte-short and exact-cap outcomes, a denied
+second queue at the cap, backend-failure rollback and complete final release.
+Four focused compiler/output-checker controls pass in 6.84 seconds.
+The production reservation logic did not change when correcting the fixture.
+
+The 4 MiB native fixture holds an idle queue across bounded holder calibration.
+Its command backing holder is now 2621440 bytes; six lists, one signature and
+zero additional idle queues fit initially. Releasing the descriptor window
+still leaves only 25133 bytes when an actual 1048752-byte queue/stack request
+is denied. Fixed queue metadata is only176 bytes and would fit: this verifies
+stack admission, not merely the old metadata boundary. Public creation returns
+E_OUTOFMEMORY, null output and a healthy device. The mapped-JIT request131152
+denies with3845 free. Query counts8418 and8412 preserve actual708/40-byte
+reflection/control-block denials with625/13 free. Retiring the held queue and
+command/query metadata permits queue/compiler/list/signature recovery without
+releasing the upload holder. All15 explicit public quota-denial labels are
+clean, and the required gate checks stack plus all three compiler markers.
+The first native query alignment became too loose; its intended reflection
+denial succeeded. That failed calibration remains separate evidence.
+
+All136 selected public regressions pass34.21s:132 required plus4 additional.
+Both additional owned/reference budgeted-residency gates pass0.69s, for138
+unique public controls including134 required. Actual check-feme at the corrected
+fixture pin b38044dd33ed passes4575 expanded cases,1501 unique physical PASS,
+15 skipped and10 unsupported in825.71s after the same-shell FeMe Vulkan preflight.
+The initial main-oracle suite also passed4575 at088714597bf1 in821.37s; that
+host-specific pass does not establish a general oracle and its logs are preserved.
+Native default/--commands probes verify b38044dd33ed, zero source/device/resource/
+removal gates, balanced3/3 lifetimes and6 dispatches. Matching compiler DLL SHA256
+is956cd0d360c0556ea8061ea2209ade27dc1ce4d7560af7a8bc1ab9618979f535.
+Documentation86ea57219d72 records these results and the exact scope.
+
+Finalization rebuilds compiler/package at the notes HEAD, checks native
+default/commands and exact two required four-phase-aware admission/invalid-budget
+gates, matching DLLs, unchanged cumulative LLVM/JIT/stack code, source pins,
+inventory8136 required/8191 registered/8157 compiler names, clean tree and
+append-only history. Audits and full/native/failed-calibration logs are outside
+tracked source under build-rel and the session artifact folder. W2 remains
+in progress, bridge23 and null product feature level; this is not a full public
+sweep, complete compiler peak-memory bound or milestone closure.
+
+There is a concrete next recording investigation rather than another late
+device-error substitution. Primary Microsoft callback-table documentation and
+the installed SDK expose pfnSetCommandListErrorCb, distinct from pfnSetErrorCb:
+its signature uses D3D12DDI_HRTCOMMANDLIST and HRESULT. Current CommandList does
+not retain that runtime handle. The earlier recording OOM experiment used the
+device-level callback, which explains why its failure cannot prove this separate
+protocol. Verify genuine bounded quota denial through the command-list callback,
+public Close E_OUTOFMEMORY, healthy device, cleanup and new-list recovery before
+revising the design warning or charging retained recorded nodes. The existing
+RecordedCommandData/RecordedCommand split permits an original-node lease without
+copying it into submission clones; clones and variable captured bindings must
+remain explicitly unaccounted until their own strategy exists. No clean native
+result for this newly identified callback has been measured yet.
+
+Other LLVM/ORC bookkeeping, construction scratch, dynamic recording/submission,
+decoded images, execution/cache, other worker infrastructure and fence metadata
+still need admission. Fence creation/sizing errors and foreign legacy texture
+interoperability/refusal remain independent unresolved protocols. Finish remaining
+binding/view/counter/state/query/indirect/removal matrices independently.
+No guessed layouts, fake unsupported-operation OOM, new acceptance exception,
+feature-level or concurrency change, pressure experiment, workflow or push.
+
+This append preserves the preceding 9706362 bytes, SHA256
+aba51bef4740caadf6bc3aa4170ec760a281211f021d3986df156d64ccd929b7.
