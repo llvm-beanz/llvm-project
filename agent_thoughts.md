@@ -152458,3 +152458,127 @@ acceptance.
 
 This append preserves the preceding9771336 bytes, SHA256
 10d914d0fbbe56c2e419a3c46c08d8526d8a16370ca657fdbed8d4e8f7cfb4c4.
+
+# 2026-12-08 W2 profile230: inline geometry and unsupported-import boundary
+
+The continuing objective is full W2 acceptance, not another passing subset.
+This checkpoint closes one specific construction-scratch gap and captures
+a separately reproduced clean-refusal obstacle. It does not close W2 or
+authorize another exception.
+
+Portable prerequisite5258671c5d5725594d234d579ef16f69880b32e9 adds caller-owned
+layout output while preserving the original vector wrapper. Its literal
+volume test checks offsets, pitches, total extent and untouched trailing
+records. Native implementation154b4269fc2d595d0182ae9ed774dc46624871e0 uses
+that overload directly with an inline16-entry ResourceGeometry table and
+explicit MipCount. Native dimension bounds require at most15 mips; supported
+single-mip planar images require only two records. No per-layer expansion
+is needed. The chroma record is written directly into the second slot.
+
+This deliberately spends a fixed table even for buffer ResourceState
+objects: their actual complete private size is now charged, instead of
+allocating an unadmitted vector before backing/metadata admission. The
+separate vector-capacity term is removed. All table-count checks use the
+live prefix; compact R32, legacy512-slice imports, explicit pitches, planar
+geometry, trailer/mapping validation and ownership rollback remain.
+Sizing now only needs bounded stack storage. Default Vulkan/portable
+clients retain their allocating wrapper and previous behavior.
+
+The session Debug CRT diagnostic warp_layout_allocations.cpp calibrates
+through the actual native vector helper, observing three allocations and
+the expected1248-byte layout. The same hook then sees zero allocations
+in eight actual native sizing callbacks: compact2D-array,1D-array,volume,
+maximum15-mip texture, small placement, and NV12/P010/P016 arrays. The large
+maximum geometry is queried, not allocated. Source SHA256:
+ee769190c52053c0e86439244428b709704ac27397b667d1ba7658da686124ea.
+It reuses the unchanged warp_ready_identity.cpp helper from the previous
+checkpoint, with the old entry renamed. No production hook is installed.
+
+The initial bounded quota run correctly exposed a changed test boundary:
+extra resource metadata changed the number of admitted signatures, leaving
+enough residual allowance for reflection that previously failed. Preserve
+build-rel\w2-v230-native-memory-admission.log. Both narrow query-holder
+counts increase by53 (8471/8454), restoring the exact reflection/control-
+block failure phases. All11 quota phases, runtime-owned fence operations
+and allocator/new-list/resource recovery remain required. Do not weaken
+those markers or infer one phase from another phase's OOM.
+
+Clean154b4269fc2d passes21 portable geometry tests,4 focused compiler/DDI
+fixtures, raw provenance/six dispatches/full fences/bounded admission, and
+all8165 public compiler controls in1829.77 seconds. This includes all8144
+required gates and all72 sharing controls among8199 registrations.
+Actual check-feme passes4582 expanded cases/1502 unique physical records
+in827.57 seconds,15 skipped/10 unsupported, after same-shell FeMe Vulkan
+preflight. The full source was clean and pinned before both regressions.
+Tested compiler SHA256:
+7cec755a849c04e6287b3fef67467d77cc262efed7254fb856609b9a646a9497.
+Tested shim SHA256:
+e95f8a491ff0aeed4b60e6aab9ed4a9da16d3f05c5efac0d63e07b329114d4f3.
+Profile230 preserves bridge24, registrations, feature-level boundary,
+conservative memory policy and the sole static-sampler option2 exception.
+
+The session validate_w2_v230.ps1 pins implementation154b and audits exact
+public names, source revision and matching compiler DLLs before actual
+check-feme. The first conditional single-argument string splat printed
+usage rather than running --commands. That rejected log is preserved;
+explicit [string[]] storage fixes the script, and the complete corrected
+run passed. The environment lesson is now in feme\.instructions.md.
+audit_w2_v230.py --before-final passes the complete evidence; its default
+mode additionally checks final-head provenance, all78 exact final controls,
+allocation-free sizing, DLL hashes, source equivalence, clean tree,
+protected roadmap and notes-only final commit.
+
+While full regression ran, I independently reproduced unknown-contract
+foreign import behavior without modifying production sources or DLL files.
+warp_foreign_refusal.cpp creates a stock named shared R32_FLOAT11x7 texture
+with3 layers and4 mips. A separate stock consumer opens it successfully;
+the same input on FeMe returns public0x887a0005 with null output and device
+removal0x887a0020. Both stock exporter devices remain healthy. This is a
+valid input/reference control, not a malformed header or host pressure.
+Final source SHA256:
+0c53344b719647b65cde69aba49fead2c52b2ea43d89c5587f57db40bd7f69c8.
+Logs: w2-v230-foreign-refusal-stock-control.log and
+w2-v230-foreign-refusal-confirmed.log.
+
+The separate warp_foreign_refusal_deferred.cpp resolves exact owned PDB
+calcPrivateOpenedSizes/openHeapAndResource entries. A restored process-local
+ARM64 entry trap changes FLOAT to UINT only in a copied sizing description,
+letting the actual native sizing callback produce valid private sizes.
+The real open still receives the original FLOAT description and still
+removes. Separate restored open-entry traps return controlled failure
+HRESULTs without taking allocation ownership. E_NOTIMPL, DXGI_ERROR_
+UNSUPPORTED, DXGI_DDI_ERR_UNSUPPORTED (SDK value0x887b0002 is statically
+verified), E_NOINTERFACE, D3DDDIERR_NOTAVAILABLE and DXGI_ERROR_NOT_CURRENTLY_
+AVAILABLE all become public device removal/internal-driver-error.
+The E_OUTOFMEMORY control returns0x8007000e, null output and healthy device.
+Each final injection records one sizing hit, one open hit and successful
+restoration. Logs: w2-v230-foreign-refusal-final-HRESULT.log.
+Final source SHA256:
+97ea714ed54edfb81fe2b53f73a7ea54c8f285c5a07b824c5ca9337b9e61c3b6.
+The initial missing-DDI-header/external-header build failures are preserved
+separately; the final diagnostics retain /W4 /WX.
+
+These experiments rule out the tested simple early-sizing/HRESULT fixes;
+they do not prove that every possible architecture is impossible.
+Microsoft's opened-size/open callback documentation specifies sizes and
+HRESULT signatures, not a guaranteed unsupported-import refusal mapping.
+Never fabricate OOM for an unsupported layout, count an injection as a
+passing acceptance gate, or silently permit a second device-removal
+exception. Preserve the existing clean-refusal requirement pending an
+independently verified additional foreign contract or explicit policy/
+architecture decision. Docs commit479b32de5390 records this distinction.
+
+Other W2 obligations remain: immutable submission ownership, LLVM/ORC and
+other construction/infrastructure storage, additional foreign formats and
+planes, and the remaining admitted binding/view/counter/state/query/
+indirect/removal matrices. The prior Close-boundary and positive-delta
+KMD transport experiments remain useful for submission implementation;
+do not repeat pointer/decreasing/reset experiments or weaken the fake
+KMD backend to accommodate a production shortcut. The detailed owner/cell,
+duplicate-order, batch/predication and cancellation notes in the previous
+append remain the next implementation design. Additional verified R32
+foreign contracts can avoid specific current rejections but do not by
+themselves establish a general unknown-layout refusal protocol.
+
+This append preserves the preceding9780781 bytes, SHA256
+d208df554ba8ee16f94a447b6cfc9d3ea8067b4db28259cfa914a7443e51f758.
