@@ -151180,3 +151180,96 @@ new acceptance exception, feature-level change or push.
 
 This append preserves the preceding 9694752 bytes, SHA256
 59ddb1bddeae9c627470e7ee7ed2ec6c51eb5a13e8c811e29545db10d5296c54.
+
+# W2 profile218: pre-admit real JIT mappings rather than a retained estimate
+
+The next conservative-admission boundary needed to precede executable/data
+allocation, not reserve an estimated JIT size after compilation. Windows LLJIT
+uses RuntimeDyld for this COFF path. Inspection and isolated bounded tests found
+two prerequisites outside FeMe: RuntimeDyld terminated on null code/data/common
+allocations, and its ORC layer dereferenced a null memory-manager factory result.
+Neither is an acceptable quota path. Separate LLVM commit 5ffe80c0f906 reports
+these through existing load/materialization errors. The four new ELF YAML
+controls do not execute foreign code and all pass; four existing x86-dependent
+tests skip on ARM64. Normal reload controls distinguish recoverable denial from
+an engine left unusable. Original fatal code/common exits and factory access
+violation remain in the before logs. An initial trailing-newline assertion
+mismatch is preserved separately, not counted as production failure or success.
+
+FeMe implementation ef974da8c52d supplies an optional CPU-stage COFF factory
+without changing default linker selection for other clients. It retains the
+existing RuntimeDyld COFF flags. Fixed section-manager/mapper storage is admitted
+before construction; every actual mapped extent is rounded with checked Windows
+allocation granularity and admitted with its tracking node before allocation.
+The UMD adds its lease-token storage. This is a real allocation boundary, not a
+vendor-private section estimate. LLVM errors retain the original quota HRESULT.
+The section manager dies before the mapper and its fixed lease. Successful OS
+release precedes mapped/tracker charge return; cleanup errors are diagnosed and
+retain their allowances. No shared-pointer ownership cycle or allocation during
+compute retain was introduced.
+
+The compiler callback fixtures discover the reservation sequence, then deny
+each new manager/mapping and final retained lease one byte short. They verify
+null output, complete rollback, exact-total-cap publication and exact
+shader-wrapper-only retirement while pipelines retain the JIT. Final owners
+return all retained storage. The four compiler/output-checker controls pass in
+6.37 seconds, and both selected CPU controls pass. Initial Windows build failures
+were macro pollution and a missing algorithm include; target-local NOMINMAX and
+WIN32_LEAN_AND_MEAN plus the include fix them without weakening compiler /W4 /WX.
+
+Charging startup code adds 205248 bytes to the old 5803-byte native baseline.
+The public fixture therefore calibrates buffer holders through at most 23
+bounded create/retire probes each, not private-ledger reads. KMD backing rounds
+to 64 KiB, so the largest buffer gives a residual band, not exact slack. The
+initial old holder failed; the next shared-static-registry holder left too much
+room; a subsequent query alignment let the intended late compiler call succeed.
+All three failed calibrations are retained and rejected as acceptance.
+The scoped instructions now codify granularity and phase-marker requirements.
+
+The corrected 4 MiB fixture admits 6 lists/1 signature/3 idle queues. Its actual
+131152-byte mapped-block request is denied with 3493 bytes available. Retiring
+the separate 256 KiB code window and aligning 8396 query slots reaches the 708-byte
+reflection request with 625 free; 8390 slots then reach the 40-byte control-block
+request with 13 free. All three public compute PSO calls return E_OUTOFMEMORY,
+null output and a healthy device. Metadata/query retirement permits compiler,
+list, signature and queue recovery without releasing the upload holder.
+All 14 explicit public quota-denial labels are clean; calibration and internal
+diagnostics are not extra acceptance cases. The required gate demands all three
+phase markers, so an unrelated compiler OOM cannot substitute for a boundary.
+
+At implementation ef974da8c52d, actual check-feme passes 4575 expanded cases
+with 1501 unique physical PASS records, 15 skipped and 10 unsupported in 836.48s,
+after same-shell FeMe CPU Vulkan Device preflight. All 136 selected public
+regressions pass in 44.10s: 132 required gates plus 4 additional controls. This is
+not a new complete 8157-case public sweep. Default and --commands native probes
+report the exact implementation revision, zero provenance/device/resource/removal
+gates, balanced 3/3 shader/pipeline lifetimes and 6 dispatches. Matching compiler
+DLL SHA256 is 889e1979c570f66d9bb4065ae506fda2eef8908a7cefd354d83513dc32cfe460.
+Raw evidence is in build-rel\w2-v218-{check-feme,public-regression,focused,
+committed-native-admission,native-provenance,native-commands}.log, with the
+separate LLVM baseline/final and CPU logs. Documentation 8033984ac80f records
+the scope and measured results.
+
+Finalization rebuilds the compiler and scoped package at the final notes HEAD,
+then verifies default/commands provenance, matching DLLs, exact two required
+three-phase-aware admission/invalid-budget gates, unchanged LLVM and FeMe
+implementation files, inventory 8136 required/8191 registered/8157 compiler names,
+protected simplified roadmap and append-only history. The profile218 audit script
+and final logs live outside tracked source. W2 stays in progress with null
+product feature level and bridge23.
+
+Next steps remain substantive, not more retained-size estimates: account for
+heap-grown section-manager vectors, other LLVM/ORC bookkeeping and compiler
+construction scratch; pre-admit dynamic recording/submission, decoded images,
+execution/cache and worker stacks. Fence creation/sizing quota failures remove
+the device, so fence metadata needs a verified different protocol or explicit
+acceptance decision, not repeated HRESULT substitutions. Foreign legacy texture
+sharing still needs a verified layout/interoperability or clean-refusal contract;
+new GUID layouts do not decode those legacy resources. Finish the remaining
+binding/view/counter/state/query/indirect/removal matrices independently.
+Mapped-payload admission does not bound total compiler peak memory or close W2.
+No global pressure, guessed layouts, fake unsupported-operation OOM, acceptance
+exception, capability relaxation, feature-level change, agent workflow or push.
+
+This append preserves the preceding 9700006 bytes, SHA256
+f63bc69ff9412320c69d9a50eab5038ee28faa4b5a836062b336348825cb8ba8.
