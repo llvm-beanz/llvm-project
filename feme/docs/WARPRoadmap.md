@@ -1366,6 +1366,56 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 allocation-free native resource geometry (profile230)
+
+Portable prerequisite5258671c5d57 adds caller-owned layout output while
+preserving the allocating vector API for existing clients. Native
+implementation154b4269fc2d replaces resource geometry's vector with a fixed
+16-entry table and an explicit mip/plane count. The admitted dimensions need
+at most15 mip records, or two records for a supported single-mip planar
+texture. Sizing fills stack storage; creation and opening retain the table
+inside the actual charged resource private object. Buffers also pay that
+complete inline size. No separate vector-capacity charge remains.
+Compact/legacy layouts, explicit pitches, mapping validation and backing
+ownership are unchanged.
+
+A bounded Debug CRT probe first detects three allocations through the actual
+native allocating helper, then observes zero in eight actual sizing callback
+cases: mipmapped arrays, 1D arrays, volumes, maximum15-mip geometry, small
+placement and NV12/P010/P016 arrays. The maximum geometry case queries size
+only; it does not allocate that backing. All21 portable geometry tests,
+four compiler/DDI fixtures, raw provenance/six-dispatch/fence/admission
+controls and78 public sharing/quota/fence/removal controls pass.
+The larger resource metadata changes the bounded fixture's remaining
+signature admissions; increasing both narrow query-holder counts by53
+restores the original reflection/control-block denial phases without
+weakening their markers or recovery checks.
+
+Clean154b4269fc2d passes all8165 public compiler controls in1829.77 seconds,
+including all8144 required gates and72 sharing controls among8199
+registrations. Actual `check-feme` passes4582 expanded cases/1502 physical
+records in827.57 seconds, with15 skipped/10 unsupported, after same-shell
+FeMe Vulkan preflight. Profile230 retains bridge24 and the in-progress
+headless/product-feature-level boundary. This closes native resource-layout
+construction scratch, not submission ownership, LLVM/ORC construction or
+the other W2 prerequisites.
+
+An independent valid stock R32_FLOAT11x7/three-layer/four-mip shared texture
+exposes a separate refusal obstacle. Stock-to-stock import succeeds; owned
+import instead returns0x887a0005 with removal0x887a0020. A session-only,
+restored own-process sizing override provides valid private sizes without
+changing the real open description; genuine open rejection still removes.
+Separate exact open-callback overrides of E_NOTIMPL, DXGI_ERROR_UNSUPPORTED,
+DXGI_DDI_ERR_UNSUPPORTED, E_NOINTERFACE, D3DDDIERR_NOTAVAILABLE and
+DXGI_ERROR_NOT_CURRENTLY_AVAILABLE also remove. The E_OUTOFMEMORY control
+alone among these tested values returns a null resource and healthy device.
+Fabricating OOM for an unsupported layout is not a valid solution.
+These are runtime-boundary diagnostics, not passing acceptance gates, an
+exhaustive proof about every possible implementation, or an approved new
+exception. Preserve the clean-refusal requirement pending a verified
+additional foreign layout contract or an explicit policy/architecture
+decision.
+
 ### W2 verified compact R32 shared layouts (profile229)
 
 Implementation c4962856f2d6 closes the eight recorded cross-UMD failures
@@ -2237,7 +2287,8 @@ or repeated error-substitution experiment is made.
 
 | Prerequisite | Evidence needed before W2 closure |
 |---|---|
-| Foreign texture sharing | Profile229 closes the eight recorded R32_UINT mip/array/1D-array/volume failures through independently measured compact storage and strictly selected canonical imports. All four owned/stock combinations pass guarded replay after exporter retirement, and both formerly failing directions are required gates. Preserve the explicit FeMe trailer contract and older layouts. Other foreign format/plane contracts and unknown-layout public refusal without device removal remain open; the stock planar source-copy controls are not import parity. |
+| Foreign texture sharing | Profile229 closes the eight recorded R32_UINT mip/array/1D-array/volume failures through independently measured compact storage and strictly selected canonical imports. All four owned/stock combinations pass guarded replay after exporter retirement, and both formerly failing directions are required gates. Preserve the explicit FeMe trailer contract and older layouts. Profile230 separately reproduces valid foreign R32_FLOAT mip/array import removal and verifies that the six tested unsupported/interface/unavailable open-callback HRESULTs, including DXGI_DDI_ERR_UNSUPPORTED, do not provide clean public refusal. OOM is not an honest unsupported-layout fallback. Other foreign format/plane contracts and unknown-layout public refusal remain open pending verified contracts or an explicit policy/architecture decision; the stock planar source-copy controls are not import parity. No new exception is approved. |
+| Native resource-layout construction | Satisfied by profile230: fixed inline geometry replaces pre-admission vectors, its actual resource private size is charged once, and eight calibrated native sizing probes allocate no heap storage. Other compiler/LLVM/ORC construction and submission ownership below remain separate obligations. |
 | Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Finish submission ownership, LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
 

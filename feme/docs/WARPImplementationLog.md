@@ -771,6 +771,67 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v230 allocation-free native geometry and refusal boundary
+
+Portable prerequisite5258671c5d57 preserves the existing vector-returning
+layout API and adds caller-owned output, tested with literal compact volume
+offsets and untouched tail canaries. Native154b4269fc2d uses a fixed16-entry
+table plus count for resource geometry, directly writes the second planar
+record, and charges the complete actual ResourceState rather than vector
+capacity. The supported bounds need at most15 mip records or two plane
+records. Buffers also pay the full inline object size; shared layouts,
+legacy trailers, required pitches and mapping/ownership checks are unchanged.
+
+The session `warp_layout_allocations.cpp` Debug CRT hook calibrates through
+the actual native allocating helper (three observed allocations,1248-byte
+layout), then reports zero allocations for eight real sizing callbacks:
+the compact array/1D-array/volume shapes, maximum15-mip sizing, small
+placement and three planar array formats. This is sizing-only evidence,
+not a large backing allocation or a global pressure test.
+
+The first raw quota run correctly rejects the old fixture alignment:
+reflection creation unexpectedly succeeds after changed private metadata
+alters the number of admitted signatures. The failed log remains
+`build-rel\w2-v230-native-memory-admission.log`. Both narrow query-holder
+counts increase by53; all eleven original phase-specific quota denials,
+runtime-owned fence operations and recovery remain required and pass.
+No production quota default, phase marker or exception changes.
+An initial validation-script singleton string was not a safe native
+argument splat; the preserved rejected-usage log precedes the corrected
+explicit string-array run.
+
+Clean154b4269fc2d passes portable21, focused4, raw native provenance,
+six dispatches, complete fences and bounded admission. All8165 public
+compiler controls pass in1829.77 seconds, including all8144 required
+and72 sharing controls among8199 registrations. Actual `check-feme`
+passes4582 expanded/1502 physical in827.57 seconds,15 skipped/10 unsupported,
+after same-shell FeMe Vulkan preflight. Tested compiler SHA256:
+`7cec755a849c04e6287b3fef67467d77cc262efed7254fb856609b9a646a9497`;
+shim:
+`e95f8a491ff0aeed4b60e6aab9ed4a9da16d3f05c5efac0d63e07b329114d4f3`.
+Logs and exact inventory/source audits use `build-rel\w2-v230-*`.
+
+Separate session-only `warp_foreign_refusal.cpp` creates a named stock
+R32_FLOAT11x7/three-layer/four-mip resource. Stock-to-stock import returns
+S_OK with a resource and healthy devices; owned import returns0x887a0005,
+null output and removal0x887a0020. `warp_foreign_refusal_deferred.cpp`
+resolves exact owned PDB sizing/open entries and temporarily traps/restores
+only those process-local entries. Substituting R32_UINT only in the sizing
+description gives private sizes while preserving the original real-open
+FLOAT description; real rejection still removes. Injected E_NOTIMPL,
+DXGI_ERROR_UNSUPPORTED, DXGI_DDI_ERR_UNSUPPORTED, E_NOINTERFACE,
+D3DDDIERR_NOTAVAILABLE and DXGI_ERROR_NOT_CURRENTLY_AVAILABLE also remove.
+The E_OUTOFMEMORY control alone among the tested values propagates that
+error with null output and a healthy device. Each final diagnostic records
+one sizing/open override and successful restoration; no production code,
+DLL file, global environment or acceptance gate is patched.
+Final logs are `w2-v230-foreign-refusal-final-HRESULT.log`, plus stock-control
+and confirmed baseline logs. These results rule out the tested simple
+error-substitution fixes, not every possible architecture. Do not fabricate
+OOM or silently authorize unsupported-import removal. Additional verified
+foreign contracts or an explicit clean-refusal policy/architecture decision
+remain necessary; W2 is not complete.
+
 #### Profile v229 verified compact R32 foreign sharing
 
 Implementation c4962856f2d6 implements the independently measured stock

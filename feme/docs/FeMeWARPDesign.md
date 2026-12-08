@@ -2326,6 +2326,17 @@ through their explicit metadata. Explicit required row-major pitches, other
 format families and planar layouts are unchanged. Eight cross-UMD process
 gates add both directions for mip chains, 1D/2D arrays and volumes using the
 unchanged guarded imported-resource replay after exporter retirement.
+Profile230 separately measures the refusal boundary for an unrecognized
+stock R32_FLOAT mip/array import. Stock import succeeds, but the owned
+rejection removes the device. Providing valid private sizes while retaining
+the original open description does not repair it; tested unsupported,
+interface and unavailable HRESULTs, including DXGI_DDI_ERR_UNSUPPORTED,
+also map to removal. A control returning E_OUTOFMEMORY propagates cleanly,
+but that is not an honest substitute for unsupported-layout rejection.
+There is no verified general clean-refusal path from these experiments.
+The requirement remains unchanged: extend independently verified foreign
+contracts or obtain an explicit policy/architecture decision before claiming
+the remaining sharing boundary closed. No second exception is authorized.
 NV12/P010/P016 scalar and two-layer textures retain both explicit plane
 records in same-process and separate-process owned imports. Stock imported
 planar readback currently removes its device; independent stock source-copy
