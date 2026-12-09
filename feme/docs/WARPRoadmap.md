@@ -1387,8 +1387,13 @@ Profile234/bridge24 has8771 required,8792 compiler and8826 total registrations.
 All696 sharing controls include458 process gates; the new184 same-process and
 368 process gates cover the remaining23 typed formats with larger simultaneous-
 access shapes, full padding/guards, upload preservation, exporter retirement
-and fresh replay. Full clean regression remains to be recorded. Foreign BC/
-plane and unknown-format contracts, compiler/construction accounting and the
+and fresh replay. Clean `b562262f9f85` passes all8792 public controls in2240.39s,
+including every8771 required and all552 new gates. Actual `check-feme`
+passes4582 expanded/1502 physical cases in905.96s,15 skipped/10 unsupported;
+portable geometry21, compiler/DDI4, provenance, both allocation-free probes
+and native ownership/quota/trace controls pass. The original post-run physical-
+count audit is corrected without rerunning or relabeling the successful tests.
+Foreign BC/plane and unknown-format contracts, compiler/construction accounting and the
 remaining W2 operation matrices are not inferred.
 
 ### W2 canonical R32-family sharing (profile233)

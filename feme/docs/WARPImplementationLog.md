@@ -809,10 +809,51 @@ All705 initial public sharing and directly dependent ownership/quota, command,
 fence, trace and removal gates pass in124.97s
 (`build-rel\w2-v234-public-initial.log`). Final initial compiler/DDI4 pass
 in7.05s (`w2-v234-native-final-initial.log`), including the explicit selector
-and unchanged BC/plane minimum-pitch path. Full clean validation is still
-pending; the earlier full sweeps remain separately pinned. Unknown formats,
-foreign BC/planes, general clean refusal, compiler/construction accounting and
-remaining W2 operation matrices remain open.
+and unchanged BC/plane minimum-pitch path.
+
+Clean implementation `b562262f9f8555cd0774d274b5a54dabd1e78e49` then passes
+all8792 public compiler controls in2240.39s, including every8771 required,
+all552 new typed controls and696 sharing/458 separate-process gates.
+Exact unique names match the generated profile234 registry; portable geometry21,
+compiler/DDI4 (10.33s), provenance, commands, fences, all eleven actual public
+quota phases, ownership denial/recovery and both duplicate trace modes pass.
+Calibrated actual native sizing8 and submission6 probes allocate no heap storage
+and restore original code. Main/package compiler DLL SHA256 is
+`80c20f443fb4a8cee7021f301a2d0f782cd4b6cb2567d840ef8d58c0a706f73b`;
+shim `60bfd42299bdc54c738a7d215a31c60cc0c68ca4a3b069f1568cd31ead5412a6`.
+
+The actual same-shell-preflight `check-feme` command succeeds in905.96s:
+4582 expanded cases,1502 unique physical PASS,15 skipped and10 unsupported.
+The first post-run audit incorrectly expects4582 physical PASS lines and fails;
+the corrected audit checks the expanded summary separately from the1502
+physical names. Preserve that audit error, not a fictional test failure or
+second full run. Logs: `build-rel\w2-v234-{public-regression,check-feme,
+tested-unit,tested-focused,committed-native-*,committed-*-allocations,
+vulkan-preflight,full-source}.log`.
+
+Further independent measurements on that implementation pass128 controls for
+eight remaining uncompressed TYPELESS aliases; all eight unmodified array
+imports still remove. Four sampled-only formats (RG8/R16/RG16 UNORM and RGBA8
+SRGB) instead reject before canonical selection: stock allocation bindings
+are0x108, including a UAV permission unused by the exported resource.
+Restricting that permission to0x8 in the process-local input and selecting the
+candidate format passes all64 guarded shape/route controls. Leaving the original
+permission still removes all four imports even with the canonical adjustment.
+The exact underlying sampled-only check already exists in native validation.
+These are measurements for a follow-up, not implemented profile234 acceptance.
+
+Diagnostics reuse the actual larger public guarded fixture and restore original
+entries and DLL file. Session `warp_foreign_color_aliases.cpp` SHA256:
+`5889984679903378283456d0dbeac83dce8b635b6bc2a88703c303e7efbd7b0c`;
+`warp_foreign_color_permissions.cpp`:
+`3be838948172e193f5f815c478c90ea24b9a1c3c0f4833e7b148bcac4cecc4b8`.
+Evidence: `w2-v234-color-alias-*.log`,
+`w2-v234-sampled-color-*.log`. The failed unmodified-permission run is retained.
+Adding simultaneous access alone to a stock NV12 export does not repair stock
+import/readback (`w2-v234-planar-flags-nv12-stock-to-stock.log`); its device
+vtable is restored. No production flag change is justified by that experiment.
+Unknown formats, foreign BC/planes, general clean refusal, compiler/construction
+accounting and remaining W2 operation matrices remain open.
 
 #### Profile v233 canonical R32-family sharing
 
