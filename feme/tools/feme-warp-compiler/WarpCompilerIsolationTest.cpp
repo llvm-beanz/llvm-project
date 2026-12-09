@@ -405,7 +405,7 @@ public:
 };
 
 HRESULT reflect(void *Shader, Message &M) {
-  const auto &Stage = feme::warp::getCompiledStage(Shader);
+  const auto &Stage = feme::warp::getExecutableStage(Shader);
   const auto &Info = Stage.getResourceInfo();
   auto &R = M.Reflection;
   if (Info.BoundRanges.size() > R.Ranges.size()) {
@@ -517,7 +517,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
           RemoteCompile(Words, Count, &Shader, &M.Info, Link, Notify, Lookup);
       M.Info.Memory = nullptr;
       if (M.Result == S_OK && Shader) {
-        const auto &Stage = feme::warp::getCompiledStage(Shader);
+        const auto &Stage = feme::warp::getExecutableStage(Shader);
         M.Entry = reinterpret_cast<std::uintptr_t>(Stage.EntryFn);
         M.ExecutionFlags = unsigned(Stage.SupportsExecutionGuard) |
                            (unsigned(Stage.SupportsRuntimeBindings) << 1);

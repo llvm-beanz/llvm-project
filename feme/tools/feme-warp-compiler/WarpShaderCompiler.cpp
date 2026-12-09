@@ -573,7 +573,7 @@ std::int32_t buildBindingOrder(llvm::ArrayRef<Input> Inputs,
 }
 
 template <typename Input, typename Descriptor, typename Binding>
-bool bindRanges(const feme::cpu::ResourceInfo &Info,
+bool bindRanges(feme::cpu::ResourceInfoView Info,
                 feme::cpu::BoundResourceClass Class,
                 const FeMeWarpBindingStorage<std::uint32_t> &RangeSizes,
                 llvm::ArrayRef<Input> Inputs,
@@ -632,7 +632,7 @@ bool bindRanges(const feme::cpu::ResourceInfo &Info,
 
 template <typename Input>
 std::optional<std::uint32_t> descriptorSourceIndex(
-    const feme::cpu::ResourceInfo &Info,
+    feme::cpu::ResourceInfoView Info,
     llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents,
     llvm::ArrayRef<std::uint32_t> Sizes, std::uint32_t Class,
     std::uint32_t HeapIndex, llvm::ArrayRef<Input> Inputs,
@@ -656,7 +656,7 @@ std::optional<std::uint32_t> descriptorSourceIndex(
 }
 
 std::int32_t
-prepareRangeExtents(const feme::cpu::ResourceInfo &Info,
+prepareRangeExtents(feme::cpu::ResourceInfoView Info,
                     llvm::ArrayRef<FeMeWarpRuntimeBindingExtent> Extents,
                     FeMeWarpBindingStorage<std::uint32_t> &Sizes,
                     std::array<std::uint32_t, 3> &Totals) {
@@ -888,7 +888,7 @@ public:
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease Charge;
   CompilerMemoryLease ReflectionCharge;
-  std::shared_ptr<feme::cpu::CompiledStage> Stage;
+  std::shared_ptr<feme::cpu::ExecutableStage> Stage;
   feme::dxil::ShaderBindingRequirements Bindings;
   bool HasBindings;
   bool UsesNativeImageOrSamplerHeap = false;
@@ -1637,7 +1637,8 @@ std::int32_t feme::warp::compileDXILProgram(
                       std::move(NotifyLoaded), std::move(LookupSymbol));
 }
 
-const feme::cpu::CompiledStage &feme::warp::getCompiledStage(void *Compiled) {
+const feme::cpu::ExecutableStage &
+feme::warp::getExecutableStage(void *Compiled) {
   return *static_cast<CompiledShader *>(Compiled)->Storage->Stage;
 }
 
@@ -2172,7 +2173,7 @@ static std::int32_t dispatchCompute(void *Pipeline,
   struct ExecutionContext {
     const FeMeWarpDispatchDesc *Desc;
     std::atomic<std::int32_t> *Failure;
-    const feme::cpu::ResourceInfo *Info;
+    const feme::cpu::ResourceInfoView *Info;
     llvm::ArrayRef<feme::cpu::PreparedBoundResourceRange> Extents;
     llvm::ArrayRef<std::uint32_t> Sizes;
     std::array<llvm::ArrayRef<std::uint32_t>, 3> Orders;

@@ -28,7 +28,7 @@
 #include "feme/Graphics/Geometry.h"
 #include "feme/Graphics/Mesh.h"
 #include "feme/Graphics/PatchPipeline.h"
-#include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -592,8 +592,8 @@ public:
   /// early-depth-test with no per-fragment shading at all. Callers must
   /// check `hasFragmentStage()` before calling `getFragmentStage()`.
   GraphicsPipeline(
-      std::shared_ptr<cpu::CompiledStage> VertexStage,
-      std::shared_ptr<cpu::CompiledStage> FragmentStage,
+      std::shared_ptr<cpu::ExecutableStage> VertexStage,
+      std::shared_ptr<cpu::ExecutableStage> FragmentStage,
       PrimitiveTopology Topology, RasterState Raster, DepthState Depth,
       BlendMode Blend, uint32_t SampleCount,
       std::vector<AttachmentFormat> Attachments,
@@ -606,12 +606,14 @@ public:
       bool PreRasterViewIndexIsDeviceIndex = false,
       bool FragmentViewIndexIsDeviceIndex = false);
 
-  const cpu::CompiledStage &getVertexStage() const { return *VertexStage; }
+  const cpu::ExecutableStage &getVertexStage() const { return *VertexStage; }
   /// Whether this pipeline has a fragment stage at all (roadmap H2j); false
   /// for a depth/stencil-only pipeline that omitted one.
   bool hasFragmentStage() const { return FragmentStage != nullptr; }
   /// Only valid to call when `hasFragmentStage()` is true.
-  const cpu::CompiledStage &getFragmentStage() const { return *FragmentStage; }
+  const cpu::ExecutableStage &getFragmentStage() const {
+    return *FragmentStage;
+  }
   PrimitiveTopology getTopology() const { return Topology; }
   const RasterState &getRasterState() const { return Raster; }
   const DepthState &getDepthState() const { return Depth; }
@@ -702,10 +704,11 @@ public:
   /// own per-domain-point outputs in place of the vertex stage's, so the
   /// domain stage -- not the vertex stage -- is what must write
   /// `SV_Position` and every varying the fragment stage consumes.
-  void setTessellationStages(std::shared_ptr<cpu::CompiledStage> HullStage,
-                             std::shared_ptr<cpu::CompiledStage> PatchConstant,
-                             std::shared_ptr<cpu::CompiledStage> DomainStage,
-                             TessellationState State);
+  void
+  setTessellationStages(std::shared_ptr<cpu::ExecutableStage> HullStage,
+                        std::shared_ptr<cpu::ExecutableStage> PatchConstant,
+                        std::shared_ptr<cpu::ExecutableStage> DomainStage,
+                        TessellationState State);
 
   /// Whether this pipeline tessellates (roadmap H4). True exactly when
   /// `setTessellationStages` has been called; a pipeline for which this is
@@ -713,13 +716,13 @@ public:
   /// false must not.
   bool hasTessellationStages() const { return DomainStage != nullptr; }
   /// Only valid to call when `hasTessellationStages()` is true.
-  const cpu::CompiledStage &getHullStage() const { return *HullStage; }
+  const cpu::ExecutableStage &getHullStage() const { return *HullStage; }
   /// Only valid to call when `hasTessellationStages()` is true.
-  const cpu::CompiledStage &getPatchConstantStage() const {
+  const cpu::ExecutableStage &getPatchConstantStage() const {
     return *PatchConstantStage;
   }
   /// Only valid to call when `hasTessellationStages()` is true.
-  const cpu::CompiledStage &getDomainStage() const { return *DomainStage; }
+  const cpu::ExecutableStage &getDomainStage() const { return *DomainStage; }
   /// Only valid to call when `hasTessellationStages()` is true.
   const TessellationState &getTessellationState() const { return Tessellation; }
 
@@ -734,14 +737,16 @@ public:
   /// in place of the vertex/domain stage's output -- the same "last
   /// pre-rasterization stage" substitution `setTessellationStages`'s own
   /// `RasterSig` chaining already established.
-  void setGeometryStage(std::shared_ptr<cpu::CompiledStage> GeometryStage,
+  void setGeometryStage(std::shared_ptr<cpu::ExecutableStage> GeometryStage,
                         GeometryState State);
 
   /// Whether this pipeline runs a geometry stage (roadmap H5d). True
   /// exactly when `setGeometryStage` has been called.
   bool hasGeometryStages() const { return GeometryStage != nullptr; }
   /// Only valid to call when `hasGeometryStages()` is true.
-  const cpu::CompiledStage &getGeometryStage() const { return *GeometryStage; }
+  const cpu::ExecutableStage &getGeometryStage() const {
+    return *GeometryStage;
+  }
   /// Only valid to call when `hasGeometryStages()` is true.
   const GeometryState &getGeometryState() const { return Geometry; }
 
@@ -779,8 +784,8 @@ public:
   /// `Executor::executeDraws`), mirroring
   /// `VkPhysicalDeviceMeshShaderPropertiesEXT::maxTaskPayloadSize` the
   /// same way \p MeshLimits/\p TaskLimits mirror their own properties.
-  void setMeshStage(std::shared_ptr<cpu::CompiledStage> TaskStage,
-                    std::shared_ptr<cpu::CompiledStage> MeshStage,
+  void setMeshStage(std::shared_ptr<cpu::ExecutableStage> TaskStage,
+                    std::shared_ptr<cpu::ExecutableStage> MeshStage,
                     MeshState State, AmplificationDispatchLimits MeshLimits,
                     AmplificationDispatchLimits TaskLimits = {},
                     uint32_t MaxTaskPayloadBytes = 0);
@@ -789,12 +794,12 @@ public:
   /// when `setMeshStage` has been called.
   bool hasMeshStages() const { return MeshStage != nullptr; }
   /// Only valid to call when `hasMeshStages()` is true.
-  const cpu::CompiledStage &getMeshStage() const { return *MeshStage; }
+  const cpu::ExecutableStage &getMeshStage() const { return *MeshStage; }
   /// Whether a task (amplification) stage was bound alongside the mesh
   /// stage. Only valid to call when `hasMeshStages()` is true.
   bool hasTaskStage() const { return TaskStage != nullptr; }
   /// Only valid to call when `hasTaskStage()` is true.
-  const cpu::CompiledStage &getTaskStage() const { return *TaskStage; }
+  const cpu::ExecutableStage &getTaskStage() const { return *TaskStage; }
   /// Only valid to call when `hasMeshStages()` is true.
   const MeshState &getMeshState() const { return Mesh; }
   /// Only valid to call when `hasMeshStages()` is true. See `setMeshStage`'s
@@ -812,16 +817,16 @@ public:
   uint32_t getMaxTaskPayloadBytes() const { return MaxTaskPayloadBytes; }
 
 private:
-  std::shared_ptr<cpu::CompiledStage> VertexStage;
-  std::shared_ptr<cpu::CompiledStage> FragmentStage;
-  std::shared_ptr<cpu::CompiledStage> HullStage;
-  std::shared_ptr<cpu::CompiledStage> PatchConstantStage;
-  std::shared_ptr<cpu::CompiledStage> DomainStage;
+  std::shared_ptr<cpu::ExecutableStage> VertexStage;
+  std::shared_ptr<cpu::ExecutableStage> FragmentStage;
+  std::shared_ptr<cpu::ExecutableStage> HullStage;
+  std::shared_ptr<cpu::ExecutableStage> PatchConstantStage;
+  std::shared_ptr<cpu::ExecutableStage> DomainStage;
   TessellationState Tessellation;
-  std::shared_ptr<cpu::CompiledStage> GeometryStage;
+  std::shared_ptr<cpu::ExecutableStage> GeometryStage;
   GeometryState Geometry;
-  std::shared_ptr<cpu::CompiledStage> TaskStage;
-  std::shared_ptr<cpu::CompiledStage> MeshStage;
+  std::shared_ptr<cpu::ExecutableStage> TaskStage;
+  std::shared_ptr<cpu::ExecutableStage> MeshStage;
   MeshState Mesh;
   AmplificationDispatchLimits MeshLimits;
   AmplificationDispatchLimits TaskLimits;

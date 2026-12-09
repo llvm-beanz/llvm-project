@@ -15,8 +15,8 @@
 using namespace feme::graphics;
 
 GraphicsPipeline::GraphicsPipeline(
-    std::shared_ptr<cpu::CompiledStage> VertexStage,
-    std::shared_ptr<cpu::CompiledStage> FragmentStage,
+    std::shared_ptr<cpu::ExecutableStage> VertexStage,
+    std::shared_ptr<cpu::ExecutableStage> FragmentStage,
     PrimitiveTopology Topology, RasterState Raster, DepthState Depth,
     BlendMode Blend, uint32_t SampleCount,
     std::vector<AttachmentFormat> Attachments, StencilState Stencil,
@@ -38,9 +38,10 @@ GraphicsPipeline::GraphicsPipeline(
       FragmentViewIndexIsDeviceIndex(FragmentViewIndexIsDeviceIndex) {}
 
 void GraphicsPipeline::setTessellationStages(
-    std::shared_ptr<cpu::CompiledStage> HullStage,
-    std::shared_ptr<cpu::CompiledStage> PatchConstant,
-    std::shared_ptr<cpu::CompiledStage> DomainStage, TessellationState State) {
+    std::shared_ptr<cpu::ExecutableStage> HullStage,
+    std::shared_ptr<cpu::ExecutableStage> PatchConstant,
+    std::shared_ptr<cpu::ExecutableStage> DomainStage,
+    TessellationState State) {
   assert(HullStage && PatchConstant && DomainStage &&
          "a tessellation-enabled pipeline needs all three stages");
   this->HullStage = std::move(HullStage);
@@ -50,15 +51,15 @@ void GraphicsPipeline::setTessellationStages(
 }
 
 void GraphicsPipeline::setGeometryStage(
-    std::shared_ptr<cpu::CompiledStage> GeometryStage, GeometryState State) {
+    std::shared_ptr<cpu::ExecutableStage> GeometryStage, GeometryState State) {
   assert(GeometryStage && "a geometry-enabled pipeline needs its stage");
   this->GeometryStage = std::move(GeometryStage);
   this->Geometry = State;
 }
 
 void GraphicsPipeline::setMeshStage(
-    std::shared_ptr<cpu::CompiledStage> TaskStage,
-    std::shared_ptr<cpu::CompiledStage> MeshStage, MeshState State,
+    std::shared_ptr<cpu::ExecutableStage> TaskStage,
+    std::shared_ptr<cpu::ExecutableStage> MeshStage, MeshState State,
     AmplificationDispatchLimits MeshLimits,
     AmplificationDispatchLimits TaskLimits, uint32_t MaxTaskPayloadBytes) {
   assert(MeshStage && "a mesh pipeline needs its own mesh stage");

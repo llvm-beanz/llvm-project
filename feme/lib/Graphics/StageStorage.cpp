@@ -8,7 +8,7 @@
 
 #include "feme/Graphics/StageStorage.h"
 
-#include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/ExecutableStage.h"
 
 #include "llvm/Support/Error.h"
 
@@ -37,8 +37,8 @@ uint32_t scalarKindFor(SignatureComponentType Ty) {
 
 } // namespace
 
-Expected<EntrySignature> getStageSignature(const cpu::CompiledStage &Stage) {
-  std::vector<uint8_t> Bytes = Stage.getArtifactInfo().Signature;
+Expected<EntrySignature> getStageSignature(const cpu::ExecutableStage &Stage) {
+  ArrayRef<uint8_t> Bytes = Stage.getSignature();
   if (Bytes.empty())
     return createStringError(inconvertibleErrorCode(),
                              "compiled stage has no attached signature "

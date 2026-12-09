@@ -1691,6 +1691,24 @@ reconstruction, production worker integration and all corresponding lifetime
 charges remain required. Prototype capacities and uncharged infrastructure
 are not product admission or a W2 closure claim.
 
+Checkpoint249 changes shared public shader storage and every software graphics
+stage slot to `ExecutableStage`. Ordinary compiled shared pointers convert
+without another allocation or control block; native stages no longer require a
+compiled-stage downcast. Runtime binding helpers consume borrowed reflection,
+and graphics signature lookup reads the signature span directly rather than
+copying a complete artifact. Fragment side-effect decisions similarly read the
+stage's existing side-effect bits without allocating artifact reflection.
+FeMeGraphics depends on the CPU runtime rather than the CPU compiler; its
+existing Core/signature dependencies are unchanged.
+
+A compiler-free native vertex unit case supplies owned signature/range storage,
+retains it through a graphics pipeline after the original stage reference
+retires, prepares the reflected nonzero descriptor slot, executes permuted
+vertex invocations and verifies values before final owner retirement. Ordinary
+graphics/JIT and public native controls remain required as well. This enables
+runtime-stage consumers; the public compile entry points still construct their
+stages in-process and full worker/admission integration remains open.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

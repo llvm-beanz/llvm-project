@@ -771,6 +771,37 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint249 runtime-stage public and graphics storage
+
+SharedShader stores shared ExecutableStage ownership; ordinary compiled pointers
+convert without allocating a new control block. GraphicsPipeline and patch/
+geometry/task/mesh execution use runtime-stage interfaces. Binding helpers borrow
+ResourceInfoView and execution callbacks retain a view with dispatch lifetime.
+The private worker getter now exposes the runtime interface, not a required
+CompiledStage downcast. FeMeGraphics depends on FeMeTargetCPURuntime; tests that
+actually compile shaders declare their compiler dependency explicitly.
+
+Signature lookup borrows the stage's signature span instead of copying a full
+artifact with resource arrays. Fragment coverage/depth decisions read the same
+discard/demote/memory/early-test side-effect bits directly, avoiding another
+artifact snapshot. No new public ABI, ownership allocation or admission policy.
+The public compilation implementation remains in-process.
+
+The new native vertex case has no JIT/compiler-owned stage: a type-erased owner
+holds its signature and actual resource-range storage, the graphics pipeline
+retains it after the original shared reference retires, and reflected heap
+slot2 feeds three permuted invocations with independent expected outputs.
+Metadata ownership retires exactly once after execution.
+
+Initial build and graphics431 pass (12.365s); focused native9 pass52.62s.
+The dependency cleanup also exposes an existing ImageFixture.cpp switch warning
+for two planar formats; it is not suppressed or incorrectly called warning-free.
+Logs: `build-rel\w2-v249-{initial-build,graphics,initial-native}.log`.
+Clean committed/full validation is pending. Finish complete original metadata/
+binding transport, fallible parent ownership, shared normalized root validation,
+production worker integration and all corresponding lifetime charges, plus the
+other explicit W2 prerequisites. This consumer migration does not close W2.
+
 #### Checkpoint248 compiler-free stage ownership and invocation
 
 `ExecutableStage` owns native storage through a type-erased deleter and borrows

@@ -33,5 +33,6 @@ add_feme_unittest(FeMeGraphicsTests
 target_link_libraries(FeMeGraphicsTests
   PRIVATE
   FeMeGraphics
+  FeMeTargetCPU
   FeMeTransformsDXIL
   )

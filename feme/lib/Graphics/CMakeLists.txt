@@ -29,5 +29,5 @@ add_feme_library(FeMeGraphics
 
   LINK_LIBS PUBLIC
   FeMeCore
-  FeMeTargetCPU
+  FeMeTargetCPURuntime
   )

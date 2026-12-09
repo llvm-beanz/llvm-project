@@ -11,7 +11,7 @@
 #include "feme/Core/Signature.h"
 #include "feme/Graphics/DomainInvocations.h"
 #include "feme/Graphics/Patch.h"
-#include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Target/CPU/ResourceHeap.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 

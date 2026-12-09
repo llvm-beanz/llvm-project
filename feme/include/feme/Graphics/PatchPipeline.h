@@ -52,7 +52,7 @@
 #include <cstdint>
 
 namespace feme::cpu {
-class CompiledStage;
+class ExecutableStage;
 struct DispatchResources;
 } // namespace feme::cpu
 
@@ -61,9 +61,9 @@ namespace feme::graphics {
 /// The three compiled stages one patch pipeline chains, in the order they
 /// run.
 struct PatchPipelineStages {
-  const cpu::CompiledStage &Hull;
-  const cpu::CompiledStage &PatchConstant;
-  const cpu::CompiledStage &Domain;
+  const cpu::ExecutableStage &Hull;
+  const cpu::ExecutableStage &PatchConstant;
+  const cpu::ExecutableStage &Domain;
 };
 
 /// The fixed-function tessellator state a patch pipeline runs with: what a

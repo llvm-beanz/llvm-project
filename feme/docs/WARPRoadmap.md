@@ -1366,6 +1366,24 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 runtime-stage public and graphics storage (checkpoint249)
+
+Shared public shaders and all software graphics stage slots now retain
+ExecutableStage, including tessellation/geometry/task/mesh paths. Existing
+compiled shared pointers convert without a second control block. Runtime binding
+helpers accept borrowed reflection; signature and fragment-side-effect lookups
+avoid copying full artifact metadata. The graphics library depends on the CPU
+runtime, with compiler dependencies explicit at compilation/test producers.
+
+A native vertex stage with no JIT is retained through a graphics pipeline,
+consumes its borrowed signature and reflected nonzero descriptor slot, executes
+permuted invocations, and retires its metadata owner exactly once. Initial
+graphics431 pass in12.365s; native9 pass in52.62s. Clean full validation is
+pending. Complete original binding/reflection/signature transport, fallible
+parent artifact construction, normalized root validation and production worker/
+full lifetime admission remain, alongside unknown-layout clean refusal and
+other admitted-operation gates. W2 remains incomplete.
+
 ### W2 compiler-free stage runtime (checkpoint248)
 
 Native ownership, borrowed typed reflection/signatures, resource preparation and

@@ -39,7 +39,7 @@
 #include <vector>
 
 namespace feme::cpu {
-class CompiledStage;
+class ExecutableStage;
 } // namespace feme::cpu
 
 namespace feme::graphics {
@@ -122,7 +122,7 @@ struct StageStorage {
 /// `Error` if it has none -- every stage the executor runs must have been
 /// imported/authored with its signature attached (roadmap R17/R18).
 llvm::Expected<EntrySignature>
-getStageSignature(const cpu::CompiledStage &Stage);
+getStageSignature(const cpu::ExecutableStage &Stage);
 
 /// Builds a `StageStorage` for every \p Direction-matching element of
 /// \p Sig, sized for \p InvocationCount invocations. A system-value

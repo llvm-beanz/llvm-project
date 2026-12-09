@@ -29,7 +29,7 @@ compileDXILProgram(const std::uint32_t *Program, std::uint32_t Count,
                    cpu::COFFSymbolLookup LookupSymbol = {});
 
 // Borrowed until the non-null compiled shader is destroyed.
-const cpu::CompiledStage &getCompiledStage(void *Compiled);
+const cpu::ExecutableStage &getExecutableStage(void *Compiled);
 
 } // namespace feme::warp
 

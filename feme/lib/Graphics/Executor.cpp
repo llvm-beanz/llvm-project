@@ -80,7 +80,7 @@
 #include "feme/Graphics/StageStorage.h"
 #include "feme/Graphics/TaskPayload.h"
 #include "feme/Graphics/TriangleRasterization.h"
-#include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Target/CPU/ResourceHeap.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
@@ -2783,7 +2783,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
   // at all -- matching "only vertex-stage clip/rasterize/early-depth-test,
   // no per-fragment shading" exactly.
   uint32_t FSFlags = Pipeline.hasFragmentStage()
-                         ? Pipeline.getFragmentStage().getArtifactInfo().Flags
+                         ? Pipeline.getFragmentStage().SideEffectFlags
                          : 0;
   bool FSMayDiscard = (FSFlags & (cpu::FEME_CPU_ARTIFACT_USES_DISCARD |
                                   cpu::FEME_CPU_ARTIFACT_USES_DEMOTE)) != 0;
@@ -4709,7 +4709,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         std::array<std::array<float, 2>, 8> PaddedSamplePositions{};
         llvm::copy(*SamplePositions, PaddedSamplePositions.begin());
         FRes.SamplePositions = PaddedSamplePositions;
-        const cpu::CompiledStage &FS = Pipeline.getFragmentStage();
+        const cpu::ExecutableStage &FS = Pipeline.getFragmentStage();
         cpu::PreparedFragmentBatch PFB =
             cpu::PreparedFragmentBatch::create(FS.getResourceInfo(), FRes);
         if (Error E = FS.invokeFragments(PFB))
@@ -5009,7 +5009,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     const AmplificationDispatchLimits &MeshLimits =
         Pipeline.getMeshDispatchLimits();
 
-    const cpu::CompiledStage &MSStage = Pipeline.getMeshStage();
+    const cpu::ExecutableStage &MSStage = Pipeline.getMeshStage();
     const MeshState &Mesh = Pipeline.getMeshState();
     uint32_t VerticesPerPrim = getVerticesPerPrimitive(Mesh.OutputTopology);
 
@@ -5133,7 +5133,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       SmallVector<Meshlet, 4> Meshlets;
 
       if (Pipeline.hasTaskStage()) {
-        const cpu::CompiledStage &TS = Pipeline.getTaskStage();
+        const cpu::ExecutableStage &TS = Pipeline.getTaskStage();
         // (roadmap H6f) The task stage's own dispatch (`MDC.GroupCount`,
         // mirroring `vkCmdDrawMeshTasksEXT`'s shape when a task stage is
         // bound) is validated against `Pipeline.getTaskDispatchLimits()`
