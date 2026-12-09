@@ -790,8 +790,17 @@ Quadratic pairwise complexity is unchanged; scratch is constant stack storage.
 The same nine actual controls now observe zero allocation requests, with the
 positive CRT calibration still one; native9 PASS/49.49s. Evidence:
 `build-rel\w2-v251-{initial-build,root-allocation-probe,initial-native}.log`.
-Required clean full validation pending; separate public pipeline root parsing,
-general compiler construction, worker lifetime admission and W2 remain open.
+Cleanddcda959e45a passes native9, exact943 public controls/348.60s (941 required),
+all11 quota phases, ownership/three actual allocator probes and all six paired
+stage transports with retirement. The committed native root allocation probe
+also passes all nine controls with zero requests and preserved statuses.
+Actual same-shell-preflight check-feme passes4590 expanded/1507 unique physical
+in521.04s,15 skipped/10 unsupported. Exact physical names match250 completely;
+the post-run audit independently verifies expanded/physical counts, source
+identity, skips/unsupported, no failed cases and actual root-allocation results.
+Both compiler-construction observations remain585/152444 before first admission.
+Separate public pipeline root parsing, general compiler construction, worker
+lifetime admission and W2 remain open.
 
 #### Checkpoint250 shared normalized-root checker
 

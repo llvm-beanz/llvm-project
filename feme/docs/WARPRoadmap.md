@@ -1378,8 +1378,13 @@ overlap/visibility rules and quadratic comparison complexity are preserved,
 with constant stack storage.
 
 The same nine actual-function controls now observe zero allocations; the CRT
-positive calibration remains one. Initial native9 pass in49.49s. Required clean
-validation remains pending. This removes native root-construction scratch,
+positive calibration remains one. Initial native9 pass in49.49s. Clean
+ddcda959e45a additionally passes exact943 public controls/348.60s (941 required),
+native9, all11 quota phases and all six paired transports. Its actual
+same-shell-preflight `check-feme` passes4590 expanded/1507 unique physical in
+521.04s,15 skipped/10 unsupported, with the exact same physical names as250.
+The nine actual root probes still allocate zero on that committed source.
+This removes native root-construction scratch,
 not the public pipeline's separate serialized-root frontend reconstruction or
 general compiler/worker admission. Complete normalized native projection,
 original binding/reflection/signature transport, production worker/lifetime
