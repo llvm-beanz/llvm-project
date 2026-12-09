@@ -805,6 +805,34 @@ general reflection/signature/ownership transport, import/synthetic/common/multip
 objects, public compilation, full startup/worker/parent/artifact admission,
 unknown-layout clean refusal and remaining W2 admitted-operation gates.
 
+Clean implementation `4b3216a384ba` subsequently passes native9 in47.47s,
+exact943 public controls in329.74s (941 required plus the two existing
+placed-residency diagnostics), all11 native quota phases, both metadata-limit
+markers, owner/cell recovery, trace modes, shared allocator denial/order and
+three calibrated actual-allocation probes. Both direct empty14-control,
+buffer15-control and external17-control DXBC/DXIL experiments pass. Missing
+parent symbols fail without child fallback or invocation; malformed names fail
+at Symbol8; real CRT math, all180 results, guards, cancellation, recovery,
+unwinding and retired jobs pass. The independent restored compiler observer
+still measures585 calls/152444 cumulative requested bytes before the first
+reservation, including when that reservation denies everything. These are not
+retained/peak/total bytes.
+
+The committed build is warning-free; exact native provenance and matching
+main/package DLLs pass. Profile242/bridge24 and10955 required/10976 public/
+11010 total registrations remain unchanged. Actual same-shell-preflight
+`check-feme` passes4586 expanded/1505 unique physical in523.74s,15 skipped/
+10 unsupported. The one extra physical test is the genuine external-reference
+DXBC fixture; no CTS execution is claimed.
+Logs: `build-rel\w2-v247-{full-source,committed-build,committed-native-*,committed-focused,committed-public,committed-ownership,committed-*-allocations,construction,committed-isolation-dxbc,committed-isolation-dxil,committed-binding-dxbc,committed-binding-dxil,committed-external-dxbc,committed-external-dxil,supervisor-imports,compiler-exports,binary-hashes,vulkan-preflight,check-feme}.log`.
+Tested compiler SHA256:
+`795f514519328e5df93cb62fb162730921d92ccb0d519a3adfb9baa595e3011b`;
+shim `dbfa8c4e8206685def1f09edf31e9155812b8c1ba96adf219a8d0eb66f6c5dbf`;
+worker `6fa8ae1ca76ccb55376d308661a2dde4bb27abb6a3520a5444d748a5f1eba952`;
+parent `ef396ce921b236b1b61922f26c2bf0ab38bde014ebb4a77a02a0496e0ac93f28`.
+These identify the fully tested implementation, not later provenance relinks.
+W2 remains incomplete on the explicitly listed production/admission gates.
+
 #### Checkpoint246 parent-bound buffer transport
 
 The test worker now transports pointer-free CPU bound-range assignments,

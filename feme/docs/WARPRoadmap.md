@@ -1380,6 +1380,12 @@ Seventeen external-shader controls additionally require genuine missing-parent
 symbol failure, malformed symbol-packet rejection, no invocation and fresh
 recovery. Ordinary empty/buffer experiments retain14/15 controls. This does not
 change ordinary public compilation or establish full import/artifact transport.
+Clean `4b3216a384ba` passes native9 in47.47s, exact943 public controls in329.74s
+(941 required), all11 quota phases and actual allocator/ownership probes.
+All six direct14/15/17-control transports pass. Actual same-shell-preflight
+`check-feme` passes4586 expanded/1505 unique physical in523.74s,15 skipped/
+10 unsupported. The production585-request/152444-byte pre-admission compiler
+counterexample is independently reproduced, not closed by this transport hook.
 Finish general reflection/signature ownership, other binding classes/stages,
 synthetic/common/multi-object handling, production integration and complete
 worker/parent/shared/startup/image/full-stack/artifact admission. Unknown-layout
