@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 measured BC shared layouts (profile236)
+
+The168 independent guarded process measurements justify explicit admission of
+all21 BC storage formats in2D mip chains/arrays. Implicit BC geometry retains
+block rows and uses16-byte slices/mip starts; required pitches, uncompressed
+color and planar geometry are unchanged. The canonical selector now lists60
+nonplanar formats, independently of codec/capability growth. Native canonical
+and older512-byte-slice imports cover every BC format with and without arrays,
+retaining exact pitch/extent, original mapping, malformed metadata rollback
+and unsupported UAV-state rejection.
+
+Profile236/bridge24 adds252 required public gates (84 same-process/168 process),
+for9311 required/9332 compiler/9366 registrations and1236 sharing/818 process
+controls. BC shapes use block-valid12x8 top dimensions, four mips, three array
+layers and simultaneous access. Full payload/padding/guards, upload preservation,
+exporter retirement and fresh replay remain mandatory. Storage-only format
+lookup selects the longest prefix; BC1D/3D shapes are not admitted.
+Initial compiler/DDI4 pass in8.02s and all1245 focused required public controls
+pass in126.72s, including every252 new gate and1236 sharing/818 process
+controls. Full clean validation is pending. Foreign planes, unknown-layout refusal, compiler/
+construction accounting and remaining W2 operation matrices remain open.
+
 ### W2 complete admitted color sharing (profile235)
 
 The explicitly measured canonical set extends from27 to all39 locally

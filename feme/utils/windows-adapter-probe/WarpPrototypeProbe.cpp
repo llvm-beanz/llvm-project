@@ -77,19 +77,52 @@ constexpr TypedFormatInfo TypedImageFormats[] = {
     {L"unorm8", DXGI_FORMAT_R8_UNORM, 1, 1, true, true},
     {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM, 1, 4, true, true}};
 
-constexpr TypedFormatInfo SharedStorageFormats[] = {
-    {L"typeless8", DXGI_FORMAT_R8_TYPELESS, 1, 1, false},
-    {L"typeless8x2", DXGI_FORMAT_R8G8_TYPELESS, 1, 2, false},
-    {L"unorm8x2", DXGI_FORMAT_R8G8_UNORM, 1, 2, true, true},
-    {L"typeless16", DXGI_FORMAT_R16_TYPELESS, 2, 1, false},
-    {L"unorm16", DXGI_FORMAT_R16_UNORM, 2, 1, true, true},
-    {L"typeless16x2", DXGI_FORMAT_R16G16_TYPELESS, 2, 2, false},
-    {L"unorm16x2", DXGI_FORMAT_R16G16_UNORM, 2, 2, true, true},
-    {L"typeless8x4", DXGI_FORMAT_R8G8B8A8_TYPELESS, 1, 4, false},
-    {L"srgb8x4", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1, 4, true, true},
-    {L"typeless16x4", DXGI_FORMAT_R16G16B16A16_TYPELESS, 2, 4, false},
-    {L"typeless32x2", DXGI_FORMAT_R32G32_TYPELESS, 4, 2, false},
-    {L"typeless32x4", DXGI_FORMAT_R32G32B32A32_TYPELESS, 4, 4, false}};
+struct SharedFormatInfo {
+  const wchar_t *Name = nullptr;
+  DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
+};
+
+constexpr SharedFormatInfo SharedStorageFormats[] = {
+    {L"typeless8", DXGI_FORMAT_R8_TYPELESS},
+    {L"typeless8x2", DXGI_FORMAT_R8G8_TYPELESS},
+    {L"unorm8x2", DXGI_FORMAT_R8G8_UNORM},
+    {L"typeless16", DXGI_FORMAT_R16_TYPELESS},
+    {L"unorm16", DXGI_FORMAT_R16_UNORM},
+    {L"typeless16x2", DXGI_FORMAT_R16G16_TYPELESS},
+    {L"unorm16x2", DXGI_FORMAT_R16G16_UNORM},
+    {L"typeless8x4", DXGI_FORMAT_R8G8B8A8_TYPELESS},
+    {L"srgb8x4", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB},
+    {L"typeless16x4", DXGI_FORMAT_R16G16B16A16_TYPELESS},
+    {L"typeless32x2", DXGI_FORMAT_R32G32_TYPELESS},
+    {L"typeless32x4", DXGI_FORMAT_R32G32B32A32_TYPELESS},
+    {L"bc1", DXGI_FORMAT_BC1_UNORM},
+    {L"bc1-srgb", DXGI_FORMAT_BC1_UNORM_SRGB},
+    {L"bc1-typeless", DXGI_FORMAT_BC1_TYPELESS},
+    {L"bc2", DXGI_FORMAT_BC2_UNORM},
+    {L"bc2-srgb", DXGI_FORMAT_BC2_UNORM_SRGB},
+    {L"bc2-typeless", DXGI_FORMAT_BC2_TYPELESS},
+    {L"bc3", DXGI_FORMAT_BC3_UNORM},
+    {L"bc3-srgb", DXGI_FORMAT_BC3_UNORM_SRGB},
+    {L"bc3-typeless", DXGI_FORMAT_BC3_TYPELESS},
+    {L"bc4", DXGI_FORMAT_BC4_UNORM},
+    {L"bc4-snorm", DXGI_FORMAT_BC4_SNORM},
+    {L"bc4-typeless", DXGI_FORMAT_BC4_TYPELESS},
+    {L"bc5", DXGI_FORMAT_BC5_UNORM},
+    {L"bc5-snorm", DXGI_FORMAT_BC5_SNORM},
+    {L"bc5-typeless", DXGI_FORMAT_BC5_TYPELESS},
+    {L"bc6", DXGI_FORMAT_BC6H_UF16},
+    {L"bc6-sfloat", DXGI_FORMAT_BC6H_SF16},
+    {L"bc6-typeless", DXGI_FORMAT_BC6H_TYPELESS},
+    {L"bc7", DXGI_FORMAT_BC7_UNORM},
+    {L"bc7-srgb", DXGI_FORMAT_BC7_UNORM_SRGB},
+    {L"bc7-typeless", DXGI_FORMAT_BC7_TYPELESS}};
+
+bool isSharedBCFormat(DXGI_FORMAT Format) {
+  return (Format >= DXGI_FORMAT_BC1_TYPELESS &&
+          Format <= DXGI_FORMAT_BC5_SNORM) ||
+         (Format >= DXGI_FORMAT_BC6H_TYPELESS &&
+          Format <= DXGI_FORMAT_BC7_UNORM_SRGB);
+}
 
 HRESULT report(const char *Name, HRESULT Result) {
   std::printf("%s: 0x%08lx\n", Name, static_cast<unsigned long>(Result));
@@ -781,24 +814,28 @@ struct SharedTextureProcess {
   }
 };
 
-const TypedFormatInfo *sharedTypedTextureFormat(const wchar_t *Shape) {
-  auto Find = [Shape](const auto &Formats) -> const TypedFormatInfo * {
+SharedFormatInfo sharedTextureFormatInfo(const wchar_t *Shape) {
+  SharedFormatInfo Result;
+  size_t PrefixLength = 0;
+  auto Find = [&](const auto &Formats) {
     for (const auto &Format : Formats) {
       auto Length = std::wcslen(Format.Name);
-      if (std::wcsncmp(Shape, Format.Name, Length) == 0 &&
-          Shape[Length] == L'-')
-        return &Format;
+      if (Length > PrefixLength &&
+          std::wcsncmp(Shape, Format.Name, Length) == 0 &&
+          Shape[Length] == L'-') {
+        Result = {Format.Name, Format.Format};
+        PrefixLength = Length;
+      }
     }
-    return nullptr;
   };
-  if (auto *Format = Find(TypedImageFormats))
-    return Format;
-  return Find(SharedStorageFormats);
+  Find(TypedImageFormats);
+  Find(SharedStorageFormats);
+  return Result;
 }
 
 const wchar_t *sharedTextureShape(const wchar_t *Shape) {
-  if (auto *Format = sharedTypedTextureFormat(Shape))
-    return Shape + std::wcslen(Format->Name) + 1;
+  if (auto Format = sharedTextureFormatInfo(Shape); Format.Name)
+    return Shape + std::wcslen(Format.Name) + 1;
   for (auto *Prefix : {L"float-", L"sint-", L"typeless-"}) {
     auto Length = std::wcslen(Prefix);
     if (std::wcsncmp(Shape, Prefix, Length) == 0)
@@ -808,8 +845,8 @@ const wchar_t *sharedTextureShape(const wchar_t *Shape) {
 }
 
 DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
-  if (auto *Format = sharedTypedTextureFormat(Shape))
-    return Format->Format;
+  if (auto Format = sharedTextureFormatInfo(Shape); Format.Name)
+    return Format.Format;
   if (std::wcsncmp(Shape, L"float-", 6) == 0)
     return DXGI_FORMAT_R32_FLOAT;
   if (std::wcsncmp(Shape, L"sint-", 5) == 0)
@@ -839,14 +876,15 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
     Shape = sharedTextureShape(Shape);
   bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
                 Format == DXGI_FORMAT_P016;
+  bool Compressed = isSharedBCFormat(Format);
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = OneD ? D3D12_RESOURCE_DIMENSION_TEXTURE1D
                         : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-  Desc.Width = Planar || Format == DXGI_FORMAT_BC1_UNORM ? 8 : 7;
-  Desc.Height = OneD ? 1 : Planar ? 6 : Format == DXGI_FORMAT_BC1_UNORM ? 8 : 5;
+  Desc.Width = Planar || Compressed ? 8 : 7;
+  Desc.Height = OneD ? 1 : Planar ? 6 : Compressed ? 8 : 5;
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.Format = Format;
   Desc.SampleDesc.Count = 1;
@@ -861,8 +899,8 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
     }
   }
   if (ExtendedTyped) {
-    Desc.Width = 11;
-    Desc.Height = OneD ? 1 : 7;
+    Desc.Width = Compressed ? 12 : 11;
+    Desc.Height = OneD ? 1 : Compressed ? 8 : 7;
     Desc.MipLevels = 4;
     Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
     if (std::wcscmp(Shape, L"volume") == 0)
@@ -14572,6 +14610,9 @@ int wmain(int Argc, wchar_t **Argv) {
                            std::wcscmp(SharedShape, L"array") == 0 ||
                            std::wcscmp(SharedShape, L"volume") == 0 ||
                            std::wcscmp(SharedShape, L"1d-array") == 0);
+  if (SharedTypedShape && isSharedBCFormat(sharedTextureFormat(Argv[2])))
+    SharedTypedShape = std::wcscmp(SharedShape, L"mips") == 0 ||
+                       std::wcscmp(SharedShape, L"array") == 0;
   bool SharedTextureLayout =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--shared-texture-layout") == 0 ||

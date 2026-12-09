@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v236 measured BC shared layouts
+
+The profile235 diagnostic independently passes168 guarded controls across all21
+BC storage formats,2D mip chains/arrays and four stock/owned process routes.
+Production applies the measured16-byte implicit BC slice/mip alignment while
+retaining block rows and required pitches. All60 nonplanar canonical formats
+are explicitly listed; unrelated codecs do not broaden foreign admission.
+Native controls cover canonical and older512-byte-slice metadata, array and
+nonarray BC imports, block-aware minimum rows, malformed metadata rollback
+and unsupported UAV initial states/transitions. The wrong-format oracle now
+uses unverified NV12 rather than BC1.
+
+Public BC fixtures use12x8 top dimensions, four mips, three array layers and
+simultaneous access, preserving all payload/padding/guards, uploads, exporter
+retirement and fresh replay checks. Longest-prefix parsing distinguishes BC1
+from BC1 SRGB/TYPELESS; storage metadata contains names/enums only and does not
+expand typed shader operations. BC1D/3D arguments are not admitted.
+The252 new required controls add84 same-process and168 process routes.
+Profile236/bridge24 has9311 required/9332 compiler/9366 registrations and1236
+sharing/818 process controls. Initial compiler/DDI4 pass in8.02s and all1245
+selected required public controls pass in126.72s, including every252 new gate
+and1236 sharing/818 process controls
+(`build-rel\w2-v236-{native,public}-initial.log`).
+Clean full validation remains pending.
+Foreign planes, unknown-layout clean refusal, compiler/construction accounting
+and remaining W2 operation matrices are not inferred.
+
 #### Profile v235 remaining uncompressed shared color formats
 
 The independent profile234 measurements verify128 controls for eight remaining

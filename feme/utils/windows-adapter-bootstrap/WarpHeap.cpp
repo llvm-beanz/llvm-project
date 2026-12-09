@@ -831,8 +831,10 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
     // ROW_MAJOR without a required pitch still uses implicit stock storage.
-    bool Compact = !Planar && !Args->pRowMajorLayout && Block == 1;
-    UINT RowAlignment = Planar || Args->pRowMajorLayout ? 256 : Compact ? 4 : 1;
+    bool Compact = !Planar && !Args->pRowMajorLayout;
+    UINT RowAlignment = Planar || Args->pRowMajorLayout ? 256
+                        : Block == 1                    ? 4
+                                                        : 1;
     Result.MipCount = Args->MipLevels;
     Result.ByteSize = feme::image::computeSubresourceLayouts(
         Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width), Args->Height,
@@ -1348,6 +1350,27 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   // FeMe complex textures always carry an extra allocation-granularity trailer.
   // Only independently verified stock formats may omit that trailer.
   switch (Desc.Format) {
+  case DXGI_FORMAT_BC1_TYPELESS:
+  case DXGI_FORMAT_BC1_UNORM:
+  case DXGI_FORMAT_BC1_UNORM_SRGB:
+  case DXGI_FORMAT_BC2_TYPELESS:
+  case DXGI_FORMAT_BC2_UNORM:
+  case DXGI_FORMAT_BC2_UNORM_SRGB:
+  case DXGI_FORMAT_BC3_TYPELESS:
+  case DXGI_FORMAT_BC3_UNORM:
+  case DXGI_FORMAT_BC3_UNORM_SRGB:
+  case DXGI_FORMAT_BC4_TYPELESS:
+  case DXGI_FORMAT_BC4_UNORM:
+  case DXGI_FORMAT_BC4_SNORM:
+  case DXGI_FORMAT_BC5_TYPELESS:
+  case DXGI_FORMAT_BC5_UNORM:
+  case DXGI_FORMAT_BC5_SNORM:
+  case DXGI_FORMAT_BC6H_TYPELESS:
+  case DXGI_FORMAT_BC6H_UF16:
+  case DXGI_FORMAT_BC6H_SF16:
+  case DXGI_FORMAT_BC7_TYPELESS:
+  case DXGI_FORMAT_BC7_UNORM:
+  case DXGI_FORMAT_BC7_UNORM_SRGB:
   case DXGI_FORMAT_R8_TYPELESS:
   case DXGI_FORMAT_R8_UINT:
   case DXGI_FORMAT_R8_SINT:

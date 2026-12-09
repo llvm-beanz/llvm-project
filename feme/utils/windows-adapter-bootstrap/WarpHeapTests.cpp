@@ -2601,13 +2601,17 @@ bool sharedTextureLayoutImport(
     SharedTextureLayoutKind Kind = SharedTextureLayoutKind::Versioned) {
   bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
                 Format == DXGI_FORMAT_P016;
+  UINT Block = feme::probe::warpTextureBlockExtent(Format);
   Fixture Producer;
   Producer.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
   Producer.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
   auto &Desc = Producer.ResourceArgs;
   Desc.ResourceType = static_cast<D3D12DDI_RESOURCE_TYPE>(Dimension);
-  Desc.Width = Planar ? 8 : 7;
-  Desc.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1 : Planar ? 6 : 5;
+  Desc.Width = Planar ? 8 : Block > 1 ? 12 : 7;
+  Desc.Height = Dimension == D3D10DDIRESOURCE_TEXTURE1D ? 1
+                : Planar                                ? 6
+                : Block > 1                             ? 8
+                                                        : 5;
   Desc.DepthOrArraySize = Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 4
                           : Array                                 ? 2
                                                                   : 1;
@@ -2631,7 +2635,7 @@ bool sharedTextureLayoutImport(
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
-  bool SampledOnly = Format == DXGI_FORMAT_R8G8_UNORM ||
+  bool SampledOnly = Block > 1 || Format == DXGI_FORMAT_R8G8_UNORM ||
                      Format == DXGI_FORMAT_R16_UNORM ||
                      Format == DXGI_FORMAT_R16G16_UNORM ||
                      Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -2644,10 +2648,14 @@ bool sharedTextureLayoutImport(
       auto &Mip = Original.Mips[I];
       Mip.Offset = End;
       if (Kind == SharedTextureLayoutKind::LegacyPackedRows)
-        Mip.RowPitch = std::max(UINT64(1), Desc.Width >> I) *
-                       feme::probe::warpTextureElementSize(Format);
+        Mip.RowPitch =
+            ((std::max(UINT64(1), Desc.Width >> I) + Block - 1) / Block) *
+            feme::probe::warpTextureElementSize(Format);
       Mip.SlicePitch =
-          (Mip.RowPitch * std::max(1u, Desc.Height >> I) + 511) & ~UINT64(511);
+          (Mip.RowPitch *
+               ((std::max(1u, Desc.Height >> I) + Block - 1) / Block) +
+           511) &
+          ~UINT64(511);
       UINT Slices = Dimension == D3D10DDIRESOURCE_TEXTURE3D
                         ? std::max(1u, UINT(Desc.DepthOrArraySize) >> I)
                         : Desc.DepthOrArraySize;
@@ -2695,7 +2703,7 @@ bool sharedTextureLayoutImport(
       if (!Fault)
         Info.Pitch += 4;
       else
-        Info.Format = DXGI_FORMAT_BC1_UNORM;
+        Info.Format = DXGI_FORMAT_NV12;
       auto Sizes =
           F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
       Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
@@ -2825,7 +2833,28 @@ bool sharedTextureLayoutImport(
 }
 
 bool canonicalSharedTextureImports() {
-  for (auto Format : {DXGI_FORMAT_R8_TYPELESS,
+  for (auto Format : {DXGI_FORMAT_BC1_TYPELESS,
+                      DXGI_FORMAT_BC1_UNORM,
+                      DXGI_FORMAT_BC1_UNORM_SRGB,
+                      DXGI_FORMAT_BC2_TYPELESS,
+                      DXGI_FORMAT_BC2_UNORM,
+                      DXGI_FORMAT_BC2_UNORM_SRGB,
+                      DXGI_FORMAT_BC3_TYPELESS,
+                      DXGI_FORMAT_BC3_UNORM,
+                      DXGI_FORMAT_BC3_UNORM_SRGB,
+                      DXGI_FORMAT_BC4_TYPELESS,
+                      DXGI_FORMAT_BC4_UNORM,
+                      DXGI_FORMAT_BC4_SNORM,
+                      DXGI_FORMAT_BC5_TYPELESS,
+                      DXGI_FORMAT_BC5_UNORM,
+                      DXGI_FORMAT_BC5_SNORM,
+                      DXGI_FORMAT_BC6H_TYPELESS,
+                      DXGI_FORMAT_BC6H_UF16,
+                      DXGI_FORMAT_BC6H_SF16,
+                      DXGI_FORMAT_BC7_TYPELESS,
+                      DXGI_FORMAT_BC7_UNORM,
+                      DXGI_FORMAT_BC7_UNORM_SRGB,
+                      DXGI_FORMAT_R8_TYPELESS,
                       DXGI_FORMAT_R8G8_TYPELESS,
                       DXGI_FORMAT_R8G8_UNORM,
                       DXGI_FORMAT_R16_TYPELESS,
@@ -2866,12 +2895,23 @@ bool canonicalSharedTextureImports() {
                       DXGI_FORMAT_R32G32B32A32_SINT})
     for (auto Dimension :
          {D3D10DDIRESOURCE_TEXTURE1D, D3D10DDIRESOURCE_TEXTURE2D,
-          D3D10DDIRESOURCE_TEXTURE3D})
+          D3D10DDIRESOURCE_TEXTURE3D}) {
+      if (feme::probe::warpTextureBlockExtent(Format) > 1 &&
+          Dimension != D3D10DDIRESOURCE_TEXTURE2D)
+        continue;
       if (!sharedTextureLayoutImport(Dimension, Format, true,
                                      SharedTextureLayoutKind::Canonical) ||
           !sharedTextureLayoutImport(Dimension, Format, true,
                                      SharedTextureLayoutKind::LegacyPackedRows))
         return false;
+      if (feme::probe::warpTextureBlockExtent(Format) > 1 &&
+          (!sharedTextureLayoutImport(Dimension, Format, false,
+                                      SharedTextureLayoutKind::Canonical) ||
+           !sharedTextureLayoutImport(
+               Dimension, Format, false,
+               SharedTextureLayoutKind::LegacyPackedRows)))
+        return false;
+    }
   return true;
 }
 

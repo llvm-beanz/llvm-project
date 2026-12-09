@@ -2427,6 +2427,28 @@ The288 additional required public controls preserve the four larger shapes and
 all six same/separate-process routes. No foreign BC/plane or unknown-layout
 inference, error substitution or additional refusal exception is introduced.
 
+Profile236 adds all21 independently measured BC storage formats to the explicit
+canonical selector, for60 nonplanar formats. Implicit BC storage retains its
+block rows and uses16-byte nonvolume slices and mip starts. Required row-major
+pitches, color and planar geometry are unchanged. The168 independent guarded
+process measurements cover four-mip2D textures and three-layer arrays through
+all four stock/owned routes with block-valid12x8 top dimensions and simultaneous
+access. Without the candidate, all21 inbound array imports remove; BC1 outbound
+array readback also corrupts subresource1. Original diagnostic entry bytes and
+the DLL file are restored.
+
+Native canonical and older512-byte-slice metadata controls cover every BC
+format with and without array layers. Block-aware physical row validation,
+exact pitch/extent, original-allocation mapping, malformed-trailer rollback
+and UAV-state restrictions remain. The unverified-format negative now uses
+NV12 rather than newly admitted BC1. No BC1D/3D support is implied.
+The252 additional required public controls cover84 same-process and168
+separate-process routes. They retain the full byte/padding/guard, upload,
+exporter-retirement and fresh replay oracles. Shared format parsing selects
+the longest prefix, distinguishing BC1 from BC1 SRGB/TYPELESS; its storage-only
+name/enum metadata does not add ordinary typed shader operations. Foreign
+planes and unknown-layout clean refusal remain separate W2 requirements.
+
 Profile230 separately measured the refusal boundary for the then-unrecognized
 stock R32_FLOAT mip/array import. Stock import succeeded, but the owned
 rejection removes the device. Providing valid private sizes while retaining
