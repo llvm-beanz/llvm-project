@@ -771,6 +771,28 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint251 native root-validation scratch
+
+Source review of the next native normalized-root consumer finds original
+validateRoot allocating an extent array without a prior reservation. A bounded
+actual Debug UMD/PDB function probe, with a forwarded positive CRT allocation-hook
+calibration, measures one allocation on accepted CBV, finite/unbounded table,
+sampler and2033-sampler roots and on early/late overlap rejection. Empty roots
+allocate zero. Preserve both the initial seven-control and expanded nine-control
+counterexample logs under `build-rel\w2-v250-root-allocation-*.log`.
+The diagnostic's initial /W4 /WX build catches one size_t-to-UINT conversion;
+the explicit cast fixes it without weakening flags.
+
+Replay the previously validated original input prefix in the existing overlap
+check instead of copying extent records into heap storage. Keep validation/error
+order, all native namespace/space/visibility checks and bounded arithmetic.
+Quadratic pairwise complexity is unchanged; scratch is constant stack storage.
+The same nine actual controls now observe zero allocation requests, with the
+positive CRT calibration still one; native9 PASS/49.49s. Evidence:
+`build-rel\w2-v251-{initial-build,root-allocation-probe,initial-native}.log`.
+Required clean full validation pending; separate public pipeline root parsing,
+general compiler construction, worker lifetime admission and W2 remain open.
+
 #### Checkpoint250 shared normalized-root checker
 
 Extract root coverage/compatibility from the IR-linked root-plan implementation
@@ -784,7 +806,21 @@ parsing; check complete ranges, visibility, UINT32_MAX, root SRV/UAV eligibility
 static sampler modes and native heap flags, and observe a subsequent owner
 record change. Initial root33 PASS/1ms; compiler/native-test targets build.
 
-Full clean validation pending. Public native pipeline validation still reparses
+Cleanaf422e78057a passes native9, exact943 public controls/335.74s (941 required),
+all11 quota phases, ownership/actual allocator probes and all six paired stage
+transports. Actual same-shell-preflight check-feme passes4590 expanded/
+1507 unique physical in547.57s,15 skipped/10 unsupported. Exact-name auditing
+preserves every non-DXIL physical name and verifies the complete DXIL partitions.
+The outer validator's extra audit was unreachable after its nested scriptblock
+exit; run the exact-name audit separately against the successful retained log,
+not by rerunning or relabeling the suite. Both the standard full audit and this
+separate audit pass. Runtime object undefined symbols are only visibility
+validation, assertion and security cookies; visibility validation is a generated
+enum switch. No allocator, LLVM Error or IR linkage is introduced in that object.
+Production compiler construction still precedes admission: both success/denial
+observe585 requests/152444 cumulative requested bytes before the first callback,
+not retained/peak/total bytes.
+Public native pipeline validation still reparses
 serialized roots into an owned RootBindingPlan; next expose checked native
 normalized projections and native error reporting. Complete original binding/
 reflection/signature transport, fallible parent construction, worker integration/

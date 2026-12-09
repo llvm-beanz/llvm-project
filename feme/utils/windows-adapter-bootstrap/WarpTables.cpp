@@ -672,26 +672,63 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
     BufferRootParameter Binding;
     UINT64 End;
   };
-  FeMeWarpBindingStorage<BindingExtent> Bindings;
-  if (!Bindings.allocate(static_cast<UINT>(Capacity)))
-    return E_OUTOFMEMORY;
-  auto AddBinding = [&](BufferRootParameter Binding, UINT Count = 1) {
+  auto Extent = [](BufferRootParameter Binding, UINT Count = 1) {
     UINT64 End = Count == std::numeric_limits<UINT>::max()
                      ? UINT64{1} << 32
                      : UINT64{Binding.Register} + Count;
-    if (BindingCount == Bindings.size())
+    return BindingExtent{Binding, End};
+  };
+  struct BindingCursor {
+    UINT Parameter = 0;
+    UINT Range = 0;
+    UINT Sampler = 0;
+  };
+  auto ReadBinding = [&](BindingCursor &Cursor) {
+    while (Cursor.Parameter < Root.NumParameters) {
+      const auto &Parameter = Root.pRootParameters[Cursor.Parameter];
+      auto Binding = getRootParameter(Parameter);
+      if (Parameter.ParameterType !=
+          D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
+        ++Cursor.Parameter;
+        return Extent(Binding);
+      }
+      const auto &Table = Parameter.DescriptorTable;
+      if (Cursor.Range < Table.NumDescriptorRanges) {
+        const auto &Range = Table.pDescriptorRanges[Cursor.Range++];
+        Binding.Namespace = rangeNamespace(Range.RangeType);
+        Binding.Space = Range.RegisterSpace;
+        Binding.Register = Range.BaseShaderRegister;
+        return Extent(Binding, Range.NumDescriptors);
+      }
+      ++Cursor.Parameter;
+      Cursor.Range = 0;
+    }
+    const auto &Sampler = Root.pStaticSamplers[Cursor.Sampler++];
+    BufferRootParameter Binding;
+    Binding.Namespace = 4;
+    Binding.Space = Sampler.RegisterSpace;
+    Binding.Register = Sampler.ShaderRegister;
+    Binding.Visibility = Sampler.ShaderVisibility;
+    return Extent(Binding);
+  };
+  auto AddBinding = [&](BufferRootParameter Binding, UINT Count = 1) {
+    auto Candidate = Extent(Binding, Count);
+    if (BindingCount == Capacity)
       return false;
+    // Replay only the already validated input prefix, without heap scratch.
+    BindingCursor Cursor;
     for (UINT I = 0; I < BindingCount; ++I) {
-      const auto &Other = Bindings[I].Binding;
+      auto Previous = ReadBinding(Cursor);
+      const auto &Other = Previous.Binding;
       if (Binding.Namespace == Other.Namespace &&
-          Binding.Space == Other.Space && Binding.Register < Bindings[I].End &&
-          Other.Register < End &&
+          Binding.Space == Other.Space && Binding.Register < Previous.End &&
+          Other.Register < Candidate.End &&
           (Binding.Visibility == Other.Visibility ||
            Binding.Visibility == D3D12DDI_SHADER_VISIBILITY_ALL ||
            Other.Visibility == D3D12DDI_SHADER_VISIBILITY_ALL))
         return false;
     }
-    Bindings[BindingCount++] = {Binding, End};
+    ++BindingCount;
     return true;
   };
   for (UINT I = 0; I < Root.NumParameters; ++I) {

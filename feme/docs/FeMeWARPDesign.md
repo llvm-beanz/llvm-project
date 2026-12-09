@@ -1736,6 +1736,20 @@ owned frontend root plan from serialized bytes; projecting its existing
 normalized root records and replacing that path remains required. This
 extraction alone does not remove that allocation or admit compiler construction.
 
+Checkpoint251 separately removes original-DDI root validation scratch.
+The native validator previously allocated one temporary extent array before
+retained root admission, even for later overlap rejection. It now replays only
+the already validated prefix of the caller's original parameter/range/sampler
+records for the existing pairwise overlap check. This preserves first-error
+ordering, namespace/space/visibility and UINT32_MAX extents without copied
+storage. The pairwise algorithm remains quadratic; stack storage is constant,
+including for the existing count-sized2033-sampler controls.
+An actual Debug UMD function probe with positive CRT-hook calibration observes
+one allocation before this change and zero afterward on all eight nonempty
+accept/reject controls (the empty ninth control allocates neither before nor
+after). Native pipeline validation's separate owned frontend root parse remains
+open; this fix is not a new exclusion, cap, ABI or compiler-isolation claim.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 native root-validation scratch (checkpoint251)
+
+The actual Debug UMD validator still made one unadmitted CRT allocation for
+every nonempty root before its retained-storage leases. A calibrated actual
+native-function probe observes this for accepted CBV/table/sampler roots and
+overlap rejection, including2033 samplers and a last-record duplicate. The
+validator now replays only the previously validated original input prefix
+instead of allocating a binding-extent array. Existing order, error classes,
+overlap/visibility rules and quadratic comparison complexity are preserved,
+with constant stack storage.
+
+The same nine actual-function controls now observe zero allocations; the CRT
+positive calibration remains one. Initial native9 pass in49.49s. Required clean
+validation remains pending. This removes native root-construction scratch,
+not the public pipeline's separate serialized-root frontend reconstruction or
+general compiler/worker admission. Complete normalized native projection,
+original binding/reflection/signature transport, production worker/lifetime
+integration, unknown-layout clean refusal and remaining admitted-operation
+matrices still gate W2.
+
 ### W2 shared normalized-root checker (checkpoint250)
 
 Root coverage and shader/root compatibility now share a borrowed normalized
@@ -1378,8 +1398,14 @@ eligibility and native heap flags use the same algorithm.
 
 All33 root tests initially pass, including the existing IR/captured-requirement
 matrix and two direct flat-layout controls with no parser. The latter also
-prove that refreshed validation reads the actual owner records. Clean full
-validation remains pending. The native public bridge still reparses serialized
+prove that refreshed validation reads the actual owner records. Clean
+af422e78057a passes exact943 public controls/335.74s (941 required), native9,
+all11 quota phases and all six paired transports. Actual same-shell-preflight
+`check-feme` passes4590 expanded/1507 unique physical in547.57s,15 skipped/
+10 unsupported; complete DXIL gtest partitions and unchanged other physical
+names are audited. The runtime object imports only visibility validation,
+assertion and stack-cookie support, not allocators/LLVM Error/IR.
+The native public bridge still reparses serialized
 roots: integrate a checked projection over its existing normalized records,
 with native diagnostics, before claiming allocation-free public root checks.
 Full original binding/signature/reflection transport, fallible parent ownership,
