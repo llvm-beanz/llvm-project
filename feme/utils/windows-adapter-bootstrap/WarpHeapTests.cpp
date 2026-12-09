@@ -2631,6 +2631,12 @@ bool sharedTextureLayoutImport(
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
+  bool SampledOnly = Format == DXGI_FORMAT_R8G8_UNORM ||
+                     Format == DXGI_FORMAT_R16_UNORM ||
+                     Format == DXGI_FORMAT_R16G16_UNORM ||
+                     Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  if (SampledOnly)
+    Info.BindFlags |= D3D11_DDI_BIND_UNORDERED_ACCESS;
   if (Kind == SharedTextureLayoutKind::Legacy ||
       Kind == SharedTextureLayoutKind::LegacyPackedRows) {
     UINT64 End = 0;
@@ -2689,7 +2695,7 @@ bool sharedTextureLayoutImport(
       if (!Fault)
         Info.Pitch += 4;
       else
-        Info.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        Info.Format = DXGI_FORMAT_BC1_UNORM;
       auto Sizes =
           F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
       Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
@@ -2760,6 +2766,16 @@ bool sharedTextureLayoutImport(
               "malformed layout releases mapping without taking ownership");
   }
   std::memcpy(Errors.Memory, Bytes.data(), Bytes.size());
+  if (SampledOnly) {
+    Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+    auto Sizes =
+        F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
+    Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
+                       Errors.Locks == Errors.Unlocks,
+                   "allocation UAV permission does not admit a sampled-only "
+                   "initial UAV state");
+    Args.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
+  }
   auto Sizes =
       F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
   Valid &= check(Sizes.Heap && Sizes.Resource,
@@ -2770,6 +2786,13 @@ bool sharedTextureLayoutImport(
   }
   {
     feme::probe::WarpBufferAccess Access(&F.State);
+    if (SampledOnly) {
+      D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
+      Transition.hResource = F.Resource;
+      Transition.StateAfter = D3D12DDI_RESOURCE_STATE_UNORDERED_ACCESS;
+      Valid &= check(Access.validateTransition(Transition) == E_INVALIDARG,
+                     "sampled-only imports retain their UAV state restriction");
+    }
     UINT Layers =
         Dimension == D3D10DDIRESOURCE_TEXTURE3D ? 1 : Desc.DepthOrArraySize;
     for (UINT Plane = 0; Plane < (Planar ? 2u : 1u); ++Plane)
@@ -2802,7 +2825,19 @@ bool sharedTextureLayoutImport(
 }
 
 bool canonicalSharedTextureImports() {
-  for (auto Format : {DXGI_FORMAT_R8_UINT,
+  for (auto Format : {DXGI_FORMAT_R8_TYPELESS,
+                      DXGI_FORMAT_R8G8_TYPELESS,
+                      DXGI_FORMAT_R8G8_UNORM,
+                      DXGI_FORMAT_R16_TYPELESS,
+                      DXGI_FORMAT_R16_UNORM,
+                      DXGI_FORMAT_R16G16_TYPELESS,
+                      DXGI_FORMAT_R16G16_UNORM,
+                      DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                      DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                      DXGI_FORMAT_R16G16B16A16_TYPELESS,
+                      DXGI_FORMAT_R32G32_TYPELESS,
+                      DXGI_FORMAT_R32G32B32A32_TYPELESS,
+                      DXGI_FORMAT_R8_UINT,
                       DXGI_FORMAT_R8_SINT,
                       DXGI_FORMAT_R8_UNORM,
                       DXGI_FORMAT_R8G8_UINT,

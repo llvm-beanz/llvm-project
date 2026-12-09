@@ -1366,6 +1366,30 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 complete admitted color sharing (profile235)
+
+The explicitly measured canonical set extends from27 to all39 locally
+supported uncompressed color storage formats:26 mapped typed, nine TYPELESS
+and four sampled-only formats. The192 new process measurements preserve exact
+larger mip/array/1D-array/volume shapes, complete padding/guards, unchanged
+upload, exporter retirement and fresh imported-resource replay.
+
+Stock allocation UAV permission is not proof of resource UAV support.
+The sampled-only RG8/R16/RG16 UNORM and RGBA8 SRGB imports now restrict that
+unused permission through the existing sampled-only predicate, just as BC
+imports already do. Canonical and older packed-row metadata controls cover
+all39 formats and retain unsupported initial UAV-state/transition rejection.
+The extra storage formats do not expand mapped UAV codecs or capabilities.
+No geometry, private-data ABI, KMD permission or runtime error mapping changes.
+
+Profile235/bridge24 adds288 required public gates (96 same-process/192 process),
+for9059 required/9080 compiler/9114 registrations and984 sharing/650 process
+controls. Initial compiler/DDI4 pass in15.75s; all993 selected required public
+controls, including every288 new gate and984 sharing/650 process routes, pass
+in134.86s. Exact manifest/selected/required names are audited. Clean validation
+is pending, not a full9080 sweep. Foreign BC/plane and unknown-layout refusal,
+compiler/construction accounting and remaining W2 operation matrices stay open.
+
 ### W2 mapped typed sharing layouts (profile234)
 
 The measured DWORD-row compact contract now covers all26 mapped typed formats,

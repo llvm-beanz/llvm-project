@@ -1348,20 +1348,30 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   // FeMe complex textures always carry an extra allocation-granularity trailer.
   // Only independently verified stock formats may omit that trailer.
   switch (Desc.Format) {
+  case DXGI_FORMAT_R8_TYPELESS:
   case DXGI_FORMAT_R8_UINT:
   case DXGI_FORMAT_R8_SINT:
   case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8G8_TYPELESS:
+  case DXGI_FORMAT_R8G8_UNORM:
   case DXGI_FORMAT_R8G8_UINT:
   case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+  case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
   case DXGI_FORMAT_R8G8B8A8_UINT:
   case DXGI_FORMAT_R8G8B8A8_SINT:
   case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R16_TYPELESS:
+  case DXGI_FORMAT_R16_UNORM:
   case DXGI_FORMAT_R16_UINT:
   case DXGI_FORMAT_R16_SINT:
   case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16G16_TYPELESS:
+  case DXGI_FORMAT_R16G16_UNORM:
   case DXGI_FORMAT_R16G16_UINT:
   case DXGI_FORMAT_R16G16_SINT:
   case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_TYPELESS:
   case DXGI_FORMAT_R16G16B16A16_UINT:
   case DXGI_FORMAT_R16G16B16A16_SINT:
   case DXGI_FORMAT_R16G16B16A16_FLOAT:
@@ -1369,9 +1379,11 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   case DXGI_FORMAT_R32_FLOAT:
   case DXGI_FORMAT_R32_UINT:
   case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R32G32_TYPELESS:
   case DXGI_FORMAT_R32G32_FLOAT:
   case DXGI_FORMAT_R32G32_UINT:
   case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R32G32B32A32_TYPELESS:
   case DXGI_FORMAT_R32G32B32A32_FLOAT:
   case DXGI_FORMAT_R32G32B32A32_UINT:
   case DXGI_FORMAT_R32G32B32A32_SINT:
@@ -1433,10 +1445,11 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
       ((Info.BindFlags & D3D11_DDI_BIND_UNORDERED_ACCESS)
            ? D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
            : 0));
-  // Stock allocations can permit UAV binding even for block-compressed data.
+  // Stock allocations can permit UAV binding even for sampled-only formats.
   // Keep the imported resource's format restrictions, not that extra
   // permission.
-  if (warpTextureBlockExtent(Desc.Format) > 1)
+  if (warpTextureBlockExtent(Desc.Format) > 1 ||
+      isSampledOnlyFormat(Desc.Format))
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
   if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||

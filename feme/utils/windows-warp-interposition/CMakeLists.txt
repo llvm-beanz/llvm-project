@@ -514,7 +514,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(FEME_WARP_PROFILE_VERSION 234)
+  set(FEME_WARP_PROFILE_VERSION 235)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -756,7 +756,10 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   foreach(format IN ITEMS float sint typeless uint8 sint8 uint16 sint16
       uint8x4 sint8x4 uint16x4 sint16x4 uint8x2 sint8x2 uint16x2 sint16x2
       uint32x2 uint32x4 sint32x2 sint32x4 float32x2 float32x4
-      float16 float16x2 float16x4 unorm8 unorm8x4)
+      float16 float16x2 float16x4 unorm8 unorm8x4
+      typeless8 typeless8x2 unorm8x2 typeless16 unorm16
+      typeless16x2 unorm16x2 typeless8x4 srgb8x4 typeless16x4
+      typeless32x2 typeless32x4)
     foreach(shape IN ITEMS mips array volume 1d-array)
       list(APPEND WARP_TYPED_SHARED_SHAPES "${format}-${shape}")
     endforeach()

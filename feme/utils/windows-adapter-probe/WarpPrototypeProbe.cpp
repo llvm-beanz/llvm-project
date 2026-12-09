@@ -77,6 +77,20 @@ constexpr TypedFormatInfo TypedImageFormats[] = {
     {L"unorm8", DXGI_FORMAT_R8_UNORM, 1, 1, true, true},
     {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM, 1, 4, true, true}};
 
+constexpr TypedFormatInfo SharedStorageFormats[] = {
+    {L"typeless8", DXGI_FORMAT_R8_TYPELESS, 1, 1, false},
+    {L"typeless8x2", DXGI_FORMAT_R8G8_TYPELESS, 1, 2, false},
+    {L"unorm8x2", DXGI_FORMAT_R8G8_UNORM, 1, 2, true, true},
+    {L"typeless16", DXGI_FORMAT_R16_TYPELESS, 2, 1, false},
+    {L"unorm16", DXGI_FORMAT_R16_UNORM, 2, 1, true, true},
+    {L"typeless16x2", DXGI_FORMAT_R16G16_TYPELESS, 2, 2, false},
+    {L"unorm16x2", DXGI_FORMAT_R16G16_UNORM, 2, 2, true, true},
+    {L"typeless8x4", DXGI_FORMAT_R8G8B8A8_TYPELESS, 1, 4, false},
+    {L"srgb8x4", DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1, 4, true, true},
+    {L"typeless16x4", DXGI_FORMAT_R16G16B16A16_TYPELESS, 2, 4, false},
+    {L"typeless32x2", DXGI_FORMAT_R32G32_TYPELESS, 4, 2, false},
+    {L"typeless32x4", DXGI_FORMAT_R32G32B32A32_TYPELESS, 4, 4, false}};
+
 HRESULT report(const char *Name, HRESULT Result) {
   std::printf("%s: 0x%08lx\n", Name, static_cast<unsigned long>(Result));
   std::fflush(stdout);
@@ -768,12 +782,18 @@ struct SharedTextureProcess {
 };
 
 const TypedFormatInfo *sharedTypedTextureFormat(const wchar_t *Shape) {
-  for (const auto &Format : TypedImageFormats) {
-    auto Length = std::wcslen(Format.Name);
-    if (std::wcsncmp(Shape, Format.Name, Length) == 0 && Shape[Length] == L'-')
-      return &Format;
-  }
-  return nullptr;
+  auto Find = [Shape](const auto &Formats) -> const TypedFormatInfo * {
+    for (const auto &Format : Formats) {
+      auto Length = std::wcslen(Format.Name);
+      if (std::wcsncmp(Shape, Format.Name, Length) == 0 &&
+          Shape[Length] == L'-')
+        return &Format;
+    }
+    return nullptr;
+  };
+  if (auto *Format = Find(TypedImageFormats))
+    return Format;
+  return Find(SharedStorageFormats);
 }
 
 const wchar_t *sharedTextureShape(const wchar_t *Shape) {

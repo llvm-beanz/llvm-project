@@ -771,6 +771,43 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v235 remaining uncompressed shared color formats
+
+The independent profile234 measurements verify128 controls for eight remaining
+TYPELESS aliases and64 for four sampled-only formats, all four larger shapes
+and four stock/owned process routes. Original entry bytes and the DLL file are
+restored. All eight unmodified alias imports remove. For RG8/R16/RG16 UNORM
+and RGBA8 SRGB, a canonical selector adjustment alone still removes before that
+selector is reached. Stock allocation bindings0x108 include unused UAV
+permission. Restricting that permission to0x8 resolves all64 guarded controls.
+
+Production explicitly admits the measured twelve additional formats, for all39
+locally supported uncompressed color formats. Foreign description construction
+reuses `isSampledOnlyFormat` with the existing BC allocation-permission
+restriction: unused allocation UAV permission does not become an unsupported
+logical resource flag. The allocation/data, exact pitch/extent and original
+mapping, compact geometry, version1 trailer and older packed-row imports
+remain unchanged. No mapped typed UAV codecs or capabilities are added.
+
+Native canonical and legacy-packed tests cover all39 formats in1D/2D/3D.
+The four sampled-only cases use permissive allocation bindings, reject initial
+UAV states and later UAV transitions, and retain every malformed-header/
+mapping/pitch rollback check. The unverified-format negative uses BC1 instead
+of the newly admitted RGBA8_TYPELESS. Public shared format lookup includes a
+separate storage-only table; the ordinary typed shader matrices are unchanged.
+
+The288 additional required public controls add96 same-process and192 process
+routes, retaining all subresources/padding/guards, unchanged upload, exporter/
+list/allocator/handle retirement and fresh replay. Profile235/bridge24 has
+9059 required/9080 compiler/9114 registrations,984 sharing/650 process gates.
+Initial compiler/DDI4 pass in15.75s and all993 selected required public controls
+pass in134.86s, including every288 new gate and984 sharing/650 process controls
+(`build-rel\w2-v235-{native,public}-initial.log`). The regenerated manifest
+and exact selected/required names are audited. Clean implementation validation
+remains to be recorded; this is not a full9080-control sweep. Foreign BC/planes, unknown-layout clean
+refusal, general compiler/construction accounting and remaining W2 operations
+are not inferred.
+
 #### Profile v234 mapped typed sharing layouts
 
 The416 independent guarded measurements recorded under profile233 establish

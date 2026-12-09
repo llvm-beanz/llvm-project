@@ -2406,6 +2406,27 @@ guard, unchanged-upload, exporter-retirement and imported-resource replay
 oracles. This implements the mapped typed storage contracts; it does not infer
 foreign BC/plane layouts, unknown-format refusal or full W2 acceptance.
 
+Profile235 separately verifies the remaining eight TYPELESS aliases and four
+sampled-only formats: RG8/R16/RG16 UNORM and RGBA8 SRGB. All39 locally supported
+uncompressed color storage formats now have explicit canonical contracts.
+Their geometry is unchanged from profile234. The extra formats are not added
+to the mapped typed UAV codec table; admitting shared storage does not add
+format operations or capabilities.
+
+The four sampled-only stock allocations additionally permit UAV binding
+(`0x108` rather than `0x8`), even though the exported resource does not use it.
+That permission must not become an unsupported resource UAV flag. Foreign
+description construction reuses the existing sampled-only predicate alongside
+the BC restriction, retaining the original allocation and data while narrowing
+logical resource permissions. Native canonical and legacy-packed controls
+include these permissive allocations, reject initial UAV states and later UAV
+transitions, and preserve the malformed-header and original-mapping checks.
+The192 independent guarded measurements establish the new twelve-format
+contract before implementation; original entries and the DLL file are restored.
+The288 additional required public controls preserve the four larger shapes and
+all six same/separate-process routes. No foreign BC/plane or unknown-layout
+inference, error substitution or additional refusal exception is introduced.
+
 Profile230 separately measured the refusal boundary for the then-unrecognized
 stock R32_FLOAT mip/array import. Stock import succeeded, but the owned
 rejection removes the device. Providing valid private sizes while retaining
