@@ -9,6 +9,7 @@
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
+#include "WarpStageOwnership.h"
 
 #include "feme/Core/Context.h"
 #include "feme/Core/Module.h"
@@ -755,51 +756,15 @@ public:
   }
 };
 
-// Allocator copies retain these leases through control-block deallocation.
 struct StageAllocationState
     : llvm::ThreadSafeRefCountedBase<StageAllocationState> {
   CompilerMemoryLease Charge;
-  CompilerMemoryLease BlockCharge;
-  std::uint64_t Bytes = 0;
-  bool Overflow = false;
   std::atomic<std::int32_t> JITFailure{0};
   explicit StageAllocationState(CompilerMemoryLease &&Charge)
       : Charge(std::move(Charge)) {}
   void recordJITFailure(std::int32_t Result) {
     std::int32_t Expected = 0;
     JITFailure.compare_exchange_strong(Expected, Result);
-  }
-};
-
-template <typename T> struct StageAllocator {
-  using value_type = T;
-  llvm::IntrusiveRefCntPtr<StageAllocationState> State;
-
-  explicit StageAllocator(llvm::IntrusiveRefCntPtr<StageAllocationState> State)
-      : State(std::move(State)) {}
-  template <typename U>
-  StageAllocator(const StageAllocator<U> &Other) : State(Other.State) {}
-
-  T *allocate(std::size_t Count) {
-    auto *Data = std::allocator<T>{}.allocate(Count);
-    constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
-    if (Count > Maximum / sizeof(T) ||
-        Count * sizeof(T) > Maximum - State->Bytes)
-      State->Overflow = true;
-    else
-      State->Bytes += Count * sizeof(T);
-    return Data;
-  }
-  void deallocate(T *Data, std::size_t Count) noexcept {
-    std::allocator<T>{}.deallocate(Data, Count);
-  }
-  template <typename U>
-  bool operator==(const StageAllocator<U> &Other) const noexcept {
-    return State.get() == Other.State.get();
-  }
-  template <typename U>
-  bool operator!=(const StageAllocator<U> &Other) const noexcept {
-    return !(*this == Other);
   }
 };
 
@@ -1420,19 +1385,10 @@ std::int32_t compileStage(feme::Context &Context, feme::Module Module,
     llvm::errs() << "FeMe WARP compiler: native reflection admission failed\n";
     return Admitted;
   }
-  std::shared_ptr<feme::cpu::CompiledStage> Owned(
-      Result->release(), std::default_delete<feme::cpu::CompiledStage>{},
-      StageAllocator<feme::cpu::CompiledStage>(Allocations));
-  if (Allocations->Overflow || !Allocations->Bytes) {
-    llvm::errs()
-        << "FeMe WARP compiler: invalid control-block allocation size\n";
-    return Allocations->Overflow ? OutOfMemory : Unexpected;
-  }
-  Admitted = Allocations->BlockCharge.reserve(Info->Memory, Allocations->Bytes);
-  if (Admitted) {
-    llvm::errs() << "FeMe WARP compiler: control-block admission failed\n";
+  std::shared_ptr<feme::cpu::CompiledStage> Owned;
+  Admitted = feme::warp::shareStage(std::move(*Result), Info->Memory, Owned);
+  if (Admitted)
     return Admitted;
-  }
   Storage->Stage = std::move(Owned);
   auto *Object = new (std::nothrow)
       CompiledShader(std::move(WrapperCharge), Storage.get());

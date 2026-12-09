@@ -1512,6 +1512,28 @@ or additional passing workload matrices does not establish that contract.
 This is a current counterexample, not proof that every architecture is
 impossible and not authorization to exclude compiler memory.
 
+Checkpoint243 fixes the separate late shared-control-block charge. A dedicated
+exception-enabled ownership translation unit instantiates the standard shared
+pointer with an allocator that reserves the exact rebound control-block request
+plus its aligned allocation header before calling `malloc`. The header retains
+the callback values and lease until control-block deallocation, including any
+weak-reference tail; storage is freed before the lease is released. Quota denial
+preserves the native error, malformed callback success becomes E_UNEXPECTED,
+and an actual null allocation becomes E_OUTOFMEMORY. All failure paths destroy
+the incoming stage and leave the destination unchanged.
+
+Only this ownership helper and its test enable C++ exceptions/RTTI; the compiler
+and LLVM retain their existing flags. The boundary catches its admission failure
+and `std::bad_alloc` before returning to exception-disabled code. Its accounting
+covers the requested control-block/header storage, not CRT allocator overhead,
+exception-runtime infrastructure, parser/import/LLVM construction or ORC
+bookkeeping. This narrows the measured gap without claiming complete compiler
+admission or selecting an isolation architecture. A calibrated test redirects
+only its own executable's actual malloc import, verifies pre-admission and zero
+control-block allocation on quota denial, injects one bounded null return after
+successful admission, checks rollback and restores the import. It does not
+inject host pressure or alter production imports.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

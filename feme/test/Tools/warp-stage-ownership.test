@@ -1,0 +1,9 @@
+# Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# REQUIRES: feme-warp-compiler
+# RUN: feme-warp-stage-ownership-test 2>&1 | FileCheck %s
+
+# CHECK: Actual shared allocator calibration/order/failure: PASS restored=1
+# CHECK-NEXT: Pre-admitted shared ownership PASS
