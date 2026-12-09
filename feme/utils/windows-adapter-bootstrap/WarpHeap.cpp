@@ -1348,9 +1348,9 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                               const ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // FeMe complex textures always carry an extra allocation-granularity trailer.
-  // Only the independently verified stock format may omit that trailer.
-  return Desc.Format == DXGI_FORMAT_R32_UINT && Geometry.MipCount &&
-         Info.Pitch == Geometry.Mips[0].RowPitch &&
+  // Only the independently verified stock family may omit that trailer.
+  return warpTextureFormatFamily(Desc.Format) == DXGI_FORMAT_R32_TYPELESS &&
+         Geometry.MipCount && Info.Pitch == Geometry.Mips[0].RowPitch &&
          Info.TotalSize == ((Geometry.ByteSize + BufferAlignment - 1) &
                             ~UINT64(BufferAlignment - 1));
 #else

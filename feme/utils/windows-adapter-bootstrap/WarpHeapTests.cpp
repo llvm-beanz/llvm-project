@@ -2594,7 +2594,8 @@ bool sharedTextureLayoutImport(
     D3D10DDIRESOURCE_TYPE Dimension, DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
     bool Array = true,
     SharedTextureLayoutKind Kind = SharedTextureLayoutKind::Versioned) {
-  bool Planar = Format != DXGI_FORMAT_R32_UINT;
+  bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
+                Format == DXGI_FORMAT_P016;
   Fixture Producer;
   Producer.HeapArgs.CPUPageProperty = D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
   Producer.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
@@ -2678,12 +2679,12 @@ bool sharedTextureLayoutImport(
       if (!Fault)
         Info.Pitch += 4;
       else
-        Info.Format = DXGI_FORMAT_R32_FLOAT;
+        Info.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
       auto Sizes =
           F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
       Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
                          !Errors.Locks,
-                     "canonical imports require the verified format and pitch");
+                     "canonical imports require the verified family and pitch");
       Info.Pitch = Pitch;
       Info.Format = Format;
     }
@@ -2790,6 +2791,18 @@ bool sharedTextureLayoutImport(
          Errors.Locks == Errors.Unlocks && Errors.Deallocations == 1;
 }
 
+bool canonicalSharedTextureImports() {
+  for (auto Format : {DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT,
+                      DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_SINT})
+    for (auto Dimension :
+         {D3D10DDIRESOURCE_TEXTURE1D, D3D10DDIRESOURCE_TEXTURE2D,
+          D3D10DDIRESOURCE_TEXTURE3D})
+      if (!sharedTextureLayoutImport(Dimension, Format, true,
+                                     SharedTextureLayoutKind::Canonical))
+        return false;
+  return true;
+}
+
 bool testWarpHeapRangeBounds() {
   return runHeapScenario(L"memory-admission") &&
          runHeapScenario(L"placement") &&
@@ -2809,15 +2822,7 @@ bool testWarpHeapRangeBounds() {
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D,
                                    DXGI_FORMAT_R32_UINT, true,
                                    SharedTextureLayoutKind::Legacy) &&
-         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE1D,
-                                   DXGI_FORMAT_R32_UINT, true,
-                                   SharedTextureLayoutKind::Canonical) &&
-         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,
-                                   DXGI_FORMAT_R32_UINT, true,
-                                   SharedTextureLayoutKind::Canonical) &&
-         sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE3D,
-                                   DXGI_FORMAT_R32_UINT, true,
-                                   SharedTextureLayoutKind::Canonical) &&
+         canonicalSharedTextureImports() &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D, DXGI_FORMAT_NV12,
                                    false) &&
          sharedTextureLayoutImport(D3D10DDIRESOURCE_TEXTURE2D,

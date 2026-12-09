@@ -771,6 +771,43 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v233 canonical R32-family sharing
+
+The compact native geometry already preserves TYPELESS/FLOAT/UINT/SINT placed
+aliases. Only UINT had been admitted as a trailer-free canonical foreign
+resource. Independent session-only measurements extend the evidence before
+changing that selector:48 guarded process controls cover TYPELESS/FLOAT/SINT,
+four mip/array/1D-array/volume shapes and all four stock/owned combinations.
+Only the process-local format predicate input is adjusted; original geometry,
+pitch/extent and mapping checks remain, original entry bytes are restored and
+the DLL file hash is unchanged. Twelve unmodified stock-to-owned controls
+reproduce exact public0x887a0005/removal0x887a0020.
+Evidence: `build-rel\w2-v232-r32-layout-*.log` and
+`w2-v232-r32-unmodified-*.log`. These measurements are not production acceptance.
+
+Production now selects the verified R32 family while retaining every other
+canonical check and explicit/legacy trailer path. Native canonical imports
+cover all four formats in1D/2D/3D, wrong family/pitch, oversized dimensions,
+truncated mappings and rollback. FLOAT is now valid, so the former wrong-format
+negative uses an unverified RGBA8 family instead.
+
+Seventy-two additional required public controls cover24 same-process and48
+separate-process routes. Width11, four mips, height7 where applicable, three
+array layers and depth5 volume shapes with simultaneous access exercise complete
+payload/padding/guards,
+source preservation, exporter/list/allocator/handle retirement and fresh
+imported-resource replay. The11x7 three-layer four-mip FLOAT shape reproduces
+the original refused resource without a diagnostic override.
+
+Initial compiler/DDI4 pass in12.65s; all153 sharing and directly dependent
+ownership, quota, fence, command, trace and removal controls pass in14.46s
+(`build-rel\w2-v233-r32-native-focused.log` and
+`w2-v233-r32-public-final-initial.log`). Profile233/bridge24 has8219 required,
+8240 compiler and8274 total registrations, including144 sharing gates.
+The full public8168/main4582 baseline at clean profile232 remains separate.
+Other foreign families/planes, general clean refusal, compiler/construction
+accounting and remaining W2 admitted-operation matrices remain open.
+
 #### Profile v232 public submission ownership admission
 
 The new bounded public control verifies the profile231 ownership charges

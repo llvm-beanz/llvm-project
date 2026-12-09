@@ -2349,7 +2349,7 @@ the TYPELESS/FLOAT/UINT/SINT family preserves compatible placed alias layouts.
 The portable layout helper has an optional independent mip alignment;
 existing default callers retain their geometry.
 
-A canonical foreign R32_UINT complex texture requires its exact base pitch
+A canonical foreign R32-family complex texture requires its exact base pitch
 and allocation size equal to the 64 KiB-rounded compact data extent, as well
 as all existing dimension, binding, state and original-mapping checks. This
 is a positively selected stock contract, not pitch inference from allocation
@@ -2360,8 +2360,27 @@ through their explicit metadata. Explicit required row-major pitches, other
 format families and planar layouts are unchanged. Eight cross-UMD process
 gates add both directions for mip chains, 1D/2D arrays and volumes using the
 unchanged guarded imported-resource replay after exporter retirement.
-Profile230 separately measures the refusal boundary for an unrecognized
-stock R32_FLOAT mip/array import. Stock import succeeds, but the owned
+
+Profile233 extends this positively selected contract from UINT to the
+independently verified TYPELESS/FLOAT/SINT members, not other format families.
+Before changing the selector,48 guarded process measurements verify the three
+additional formats in all four stock/owned directions and mip/array/1D-array/
+volume shapes. The diagnostic changes only the process-local format gate;
+original predicate bytes are restored and the DLL file is unchanged. Twelve
+unmodified owned imports reproduce removal. Permanent controls need no
+override:72 additional required gates cover24 same-process and48 separate-process
+routes, retaining exporter retirement, full guards/padding, upload preservation
+and imported-resource replay. They use width11 and four mips, height7 where
+applicable, three array layers or volume depth5, with simultaneous access.
+This includes the previously
+rejected11x7 three-layer four-mip FLOAT description. Native tests admit all four
+formats in1D/2D/3D while preserving wrong-family/pitch, oversized dimensions,
+truncated mapping and rollback checks. The old FLOAT-as-wrong-format fixture
+now uses an unverified RGBA8 family instead; FLOAT is no longer a rejection
+oracle.
+
+Profile230 separately measured the refusal boundary for the then-unrecognized
+stock R32_FLOAT mip/array import. Stock import succeeded, but the owned
 rejection removes the device. Providing valid private sizes while retaining
 the original open description does not repair it; tested unsupported,
 interface and unavailable HRESULTs, including DXGI_DDI_ERR_UNSUPPORTED,
@@ -2374,6 +2393,9 @@ and E_HANDLE. Each still returns public0x887a0005 with removal0x887a0020.
 The stock importer and OOM propagation controls remain healthy. These results
 rule out those substitutions, not all possible integration architectures.
 There is no verified general clean-refusal path from these experiments.
+Profile233 repairs that particular resource by implementing its measured
+storage contract; it does not turn the historical HRESULT experiments into
+a general rejection guarantee.
 The requirement remains unchanged: extend independently verified foreign
 contracts or obtain an explicit policy/architecture decision before claiming
 the remaining sharing boundary closed. No second exception is authorized.
