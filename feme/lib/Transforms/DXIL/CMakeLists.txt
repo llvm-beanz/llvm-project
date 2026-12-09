@@ -1,4 +1,14 @@
+add_feme_library(FeMeDXILBindingRuntime
+  PARTIAL_SOURCES_INTENDED
+  RootBindingView.cpp
+
+  LINK_COMPONENTS
+  BinaryFormat
+  Support
+  )
+
 add_feme_library(FeMeTransformsDXIL
+  PARTIAL_SOURCES_INTENDED
   IntrinsicExpansion.cpp
   MetadataRaising.cpp
   OpRaising.cpp
@@ -14,5 +24,6 @@ add_feme_library(FeMeTransformsDXIL
   TargetParser
 
   LINK_LIBS PUBLIC
+  FeMeDXILBindingRuntime
   FeMeCore
   )

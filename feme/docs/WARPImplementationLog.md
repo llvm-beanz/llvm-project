@@ -771,6 +771,26 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint250 shared normalized-root checker
+
+Extract root coverage/compatibility from the IR-linked root-plan implementation
+into a separate BinaryFormat/Support-only runtime library. Callback readers
+project actual normalized owner records; they do not allocate/copy binding
+containers. Structured failures retain coverage cursor and sampler details,
+with existing LLVM diagnostic formatting only in the compiler wrapper.
+The existing captured-requirement/IR validation matrix now exercises this shared
+algorithm. Two additional flat-layout tests use stack-owned records without
+parsing; check complete ranges, visibility, UINT32_MAX, root SRV/UAV eligibility,
+static sampler modes and native heap flags, and observe a subsequent owner
+record change. Initial root33 PASS/1ms; compiler/native-test targets build.
+
+Full clean validation pending. Public native pipeline validation still reparses
+serialized roots into an owned RootBindingPlan; next expose checked native
+normalized projections and native error reporting. Complete original binding/
+reflection/signature transport, fallible parent construction, worker integration/
+full lifetime admission and unknown-layout refusal remain. No ABI version,
+profile, capability or residency-policy change; W2 remains open.
+
 #### Checkpoint249 runtime-stage public and graphics storage
 
 SharedShader stores shared ExecutableStage ownership; ordinary compiled pointers

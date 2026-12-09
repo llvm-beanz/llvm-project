@@ -22,6 +22,7 @@
 #include "gtest/gtest.h"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 using namespace llvm;
@@ -444,6 +445,95 @@ TEST(RootBindingPlanTest, StaticSamplersParticipateInCoverage) {
   EXPECT_THAT_ERROR(
       Plan->checkBindingCoverage(Class::Sampler, 7, 3, 1, Stage::All),
       Failed());
+}
+
+TEST(RootBindingPlanTest, BorrowedFlatLayoutChecksCompleteRangesAndRootKinds) {
+  using Class = dxil::ResourceClass;
+  using Stage = dxbc::ShaderVisibility;
+  using Kind = dxbc::RootParameterType;
+  using Failure = RootBindingFailureKind;
+  std::array<VisibleRootBinding, 3> Bindings{{
+      {{Class::SRV, 2, 7, 2}, Kind::DescriptorTable, Stage::Vertex},
+      {{Class::SRV, 2, 9, 1}, Kind::DescriptorTable, Stage::Vertex},
+      {{Class::UAV, 2, 10, 1}, Kind::UAV, Stage::All},
+  }};
+  RootBindingPlanView View{
+      0, &Bindings,
+      [](const void *Context, RootBindingPlanView::Cursor &Position,
+         VisibleRootBinding &Result) {
+        const auto &Bindings =
+            *static_cast<const std::array<VisibleRootBinding, 3> *>(Context);
+        if (Position.Binding == Bindings.size())
+          return false;
+        Result = Bindings[Position.Binding++];
+        return true;
+      }};
+  EXPECT_FALSE(View.checkBindingCoverage(Class::SRV, 2, 7, 2, Stage::Vertex));
+  auto Missing = View.checkBindingCoverage(Class::SRV, 2, 7, 3, Stage::Vertex);
+  EXPECT_EQ(Missing.Kind, Failure::Uncovered);
+  EXPECT_EQ(Missing.Cursor, 9u);
+  EXPECT_EQ(View.checkBindingCoverage(Class::SRV, 2, 7, 1, Stage::All).Kind,
+            Failure::Uncovered);
+  EXPECT_FALSE(
+      View.checkBindingCoverage(Class::SRV, 2, 8, UINT32_MAX, Stage::Vertex));
+  EXPECT_EQ(
+      View.checkBindingCoverage(Class::UAV, 2, 10, UINT32_MAX, Stage::All).Kind,
+      Failure::Uncovered);
+  EXPECT_EQ(
+      View.checkBindingCoverage(Class::UAV, 2, UINT32_MAX, 2, Stage::All).Kind,
+      Failure::RegisterOverflow);
+  ShaderRootBinding Requirement{Class::UAV, 2, 10, 1, 0, true, std::nullopt};
+  EXPECT_FALSE(View.checkShaderBinding(Requirement, Stage::All));
+  Requirement.IsRawBuffer = false;
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::All).Kind,
+            Failure::RootDescriptorMismatch);
+  Requirement = {Class::SRV, 2, 7, 2, 0, false, std::nullopt};
+  EXPECT_FALSE(View.checkShaderBinding(Requirement, Stage::Vertex));
+  // The reader borrows the owner's actual records, not a copied projection.
+  Bindings[0].Binding.Count = 1;
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::Vertex).Kind,
+            Failure::Uncovered);
+}
+
+TEST(RootBindingPlanTest, BorrowedSamplersAndHeapFlagsReturnStructuredErrors) {
+  using Class = dxil::ResourceClass;
+  using Stage = dxbc::ShaderVisibility;
+  using Failure = RootBindingFailureKind;
+  std::array<RootStaticSamplerView, 2> Samplers{{
+      {2, 4, 0x180, Stage::All},
+      {2, 5, 0x80, Stage::Pixel},
+  }};
+  RootBindingPlanView View{
+      0, &Samplers, nullptr, Samplers.size(),
+      [](const void *Context, size_t Index) {
+        return (*static_cast<const std::array<RootStaticSamplerView, 2> *>(
+            Context))[Index];
+      }};
+  ShaderRootBinding Requirement{Class::Sampler, 2, 4, 1, 0, false, 0};
+  EXPECT_FALSE(View.checkShaderBinding(Requirement, Stage::All));
+  Requirement.SamplerMode = 1;
+  auto Mismatch = View.checkShaderBinding(Requirement, Stage::All);
+  EXPECT_EQ(Mismatch.Kind, Failure::SamplerMismatch);
+  EXPECT_EQ(Mismatch.Filter, 0x180u);
+  EXPECT_EQ(Mismatch.SamplerMode, 0u);
+  Requirement.Register = 5;
+  EXPECT_FALSE(View.checkShaderBinding(Requirement, Stage::Pixel));
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::All).Kind,
+            Failure::Uncovered);
+  Requirement.SamplerMode.reset();
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::Pixel).Kind,
+            Failure::MissingSamplerMode);
+  Requirement = {Class::Sampler, 2, 4, 2, 0, false, 0};
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::Pixel).Kind,
+            Failure::Uncovered);
+  Requirement.RequiredRootFlags =
+      uint32_t(dxbc::RootFlags::SamplerHeapDirectlyIndexed);
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage::All).Kind,
+            Failure::MissingRootFlags);
+  View.Flags = Requirement.RequiredRootFlags;
+  EXPECT_FALSE(View.checkShaderBinding(Requirement, Stage::All));
+  EXPECT_EQ(View.checkShaderBinding(Requirement, Stage(UINT32_MAX)).Kind,
+            Failure::InvalidVisibility);
 }
 
 CallInst *addBinding(Module &M, Function &F, TargetExtType *Ty,

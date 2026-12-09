@@ -1718,6 +1718,24 @@ With production sources unchanged, corrected68a16b69c5dc passes4588 expanded/
 preflight (15 skipped/10 unsupported). These are runtime-consumer regression
 controls, not production isolation/admission or complete W2 acceptance.
 
+Checkpoint250 extracts the existing root coverage/compatibility algorithm into
+`RootBindingPlanView` and the BinaryFormat/Support-only `FeMeDXILBindingRuntime`.
+The view borrows normalized binding/static-sampler readers over actual owner
+storage. It does not own vectors, parse root blobs, inspect IR, or allocate
+diagnostic errors. Structured failures preserve the uncovered-register cursor,
+filter and required sampler mode; the compiler wrapper formats its existing
+LLVM diagnostics. The narrow `ShaderRootBinding` projection contains only root
+compatibility inputs, not complete original requirements or a transport format.
+
+The owned frontend root plan projects into this same checker. Direct flat
+record tests also cover visibility, finite/unbounded single-range coverage,
+root-kind eligibility, sampler reduction bits and heap flags. Runtime and
+compiler must reuse these semantics rather than duplicate or infer them from
+the lossy public binding ABI. The public native bridge still constructs its
+owned frontend root plan from serialized bytes; projecting its existing
+normalized root records and replacing that path remains required. This
+extraction alone does not remove that allocation or admit compiler construction.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

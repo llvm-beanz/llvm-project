@@ -1366,6 +1366,27 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared normalized-root checker (checkpoint250)
+
+Root coverage and shader/root compatibility now share a borrowed normalized
+layout checker in a separate BinaryFormat/Support-only library. Readers project
+the owner's actual binding/sampler records, without rebuilding LLVM containers.
+Validation returns structured failures without allocating error strings; the
+compiler wrapper preserves existing detailed diagnostics. Finite/unbounded
+coverage, class/space/visibility, static sampler reduction modes, root descriptor
+eligibility and native heap flags use the same algorithm.
+
+All33 root tests initially pass, including the existing IR/captured-requirement
+matrix and two direct flat-layout controls with no parser. The latter also
+prove that refreshed validation reads the actual owner records. Clean full
+validation remains pending. The native public bridge still reparses serialized
+roots: integrate a checked projection over its existing normalized records,
+with native diagnostics, before claiming allocation-free public root checks.
+Full original binding/signature/reflection transport, fallible parent ownership,
+production worker/lifetime admission, unknown-layout clean refusal and remaining
+admitted-operation matrices remain. This is a shared semantic foundation, not
+compiler admission or W2 closure; no bridge/profile/policy change is made.
+
 ### W2 runtime-stage public and graphics storage (checkpoint249)
 
 Shared public shaders and all software graphics stage slots now retain

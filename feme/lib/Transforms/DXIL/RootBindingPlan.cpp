@@ -96,6 +96,30 @@ StringRef className(ResourceClass Class) {
   llvm_unreachable("invalid resource class");
 }
 
+Error coverageError(RootBindingFailure Failure, ResourceClass Class,
+                    uint32_t Space, uint32_t Register, uint32_t Count,
+                    dxbc::ShaderVisibility Stage) {
+  switch (Failure.Kind) {
+  case RootBindingFailureKind::None:
+    return Error::success();
+  case RootBindingFailureKind::InvalidBinding:
+    return invalid("invalid shader binding class, visibility or empty range");
+  case RootBindingFailureKind::RegisterOverflow:
+    return invalid("shader binding register range overflows");
+  case RootBindingFailureKind::Uncovered:
+    return createStringError(
+        inconvertibleErrorCode(),
+        "root binding mismatch: %s space=%u register=%u count=%u is not "
+        "covered "
+        "at register=%llu for visibility=%u (one root range must cover the "
+        "whole declaration)",
+        className(Class).data(), Space, Register, Count,
+        static_cast<unsigned long long>(Failure.Cursor), uint32_t(Stage));
+  default:
+    llvm_unreachable("not a coverage failure");
+  }
+}
+
 } // namespace
 
 Expected<RootBindingPlan> RootBindingPlan::parse(ArrayRef<uint8_t> Bytes) {
@@ -290,58 +314,39 @@ RootBindingPlan::findBinding(ResourceClass Class, uint32_t Space,
   return nullptr;
 }
 
-const dxbc::RTS0::v1::StaticSampler *
-RootBindingPlan::findStaticSampler(uint32_t Space, uint32_t Register,
-                                   dxbc::ShaderVisibility Stage) const {
-  auto It = llvm::find_if(StaticSamplers, [&](const auto &Sampler) {
-    return Sampler.RegisterSpace == Space &&
-           Sampler.ShaderRegister == Register &&
-           (Sampler.ShaderVisibility == uint32_t(dxbc::ShaderVisibility::All) ||
-            Sampler.ShaderVisibility == uint32_t(Stage));
-  });
-  return It == StaticSamplers.end() ? nullptr : &*It;
+RootBindingPlanView RootBindingPlan::getView() const {
+  return {Flags, this,
+          [](const void *Context, RootBindingPlanView::Cursor &Position,
+             VisibleRootBinding &Result) {
+            const auto &Plan = *static_cast<const RootBindingPlan *>(Context);
+            while (Position.Parameter < Plan.Parameters.size()) {
+              const auto &Parameter = Plan.Parameters[Position.Parameter];
+              if (Position.Binding < Parameter.Bindings.size()) {
+                Result = {Parameter.Bindings[Position.Binding++],
+                          Parameter.Kind, Parameter.Visibility};
+                return true;
+              }
+              ++Position.Parameter;
+              Position.Binding = 0;
+            }
+            return false;
+          },
+          StaticSamplers.size(),
+          [](const void *Context, size_t Index) {
+            const auto &Sampler = static_cast<const RootBindingPlan *>(Context)
+                                      ->StaticSamplers[Index];
+            return RootStaticSamplerView{
+                Sampler.RegisterSpace, Sampler.ShaderRegister, Sampler.Filter,
+                static_cast<dxbc::ShaderVisibility>(Sampler.ShaderVisibility)};
+          }};
 }
 
 Error RootBindingPlan::checkBindingCoverage(
     ResourceClass Class, uint32_t Space, uint32_t Register, uint32_t Count,
     dxbc::ShaderVisibility Stage) const {
-  if (uint32_t(Class) > uint32_t(ResourceClass::LastEntry) ||
-      !dxbc::isValidShaderVisibility(uint32_t(Stage)) || !Count)
-    return invalid("invalid shader binding class, visibility or empty range");
-  uint64_t RequiredEnd =
-      Count == Unbounded ? uint64_t(1) << 32 : uint64_t(Register) + Count;
-  if (RequiredEnd > (uint64_t(1) << 32))
-    return invalid("shader binding register range overflows");
-  uint64_t Cursor = Register;
-  for (const RootParameter &Parameter : Parameters) {
-    if (Parameter.Visibility != dxbc::ShaderVisibility::All &&
-        Parameter.Visibility != Stage)
-      continue;
-    for (const RootBinding &Binding : Parameter.Bindings)
-      if (Binding.Class == Class && Binding.Space == Space &&
-          Binding.Register <= Register && Register < endRegister(Binding)) {
-        uint64_t End = endRegister(Binding);
-        // A finite descriptor table can supply an unbounded shader array.
-        if (End >= RequiredEnd ||
-            (Count == Unbounded &&
-             Parameter.Kind == dxbc::RootParameterType::DescriptorTable))
-          return Error::success();
-        Cursor = std::max(Cursor, End);
-      }
-  }
-  if (Class == ResourceClass::Sampler)
-    if (const auto *Sampler = findStaticSampler(Space, Register, Stage)) {
-      if (Count == 1)
-        return Error::success();
-      Cursor = std::max(Cursor, uint64_t(Sampler->ShaderRegister) + 1);
-    }
-  return createStringError(
-      inconvertibleErrorCode(),
-      "root binding mismatch: %s space=%u register=%u count=%u is not covered "
-      "at register=%llu for visibility=%u (one root range must cover the "
-      "whole declaration)",
-      className(Class).data(), Space, Register, Count,
-      static_cast<unsigned long long>(Cursor), uint32_t(Stage));
+  return coverageError(
+      getView().checkBindingCoverage(Class, Space, Register, Count, Stage),
+      Class, Space, Register, Count, Stage);
 }
 
 Error RootBindingPlan::checkShaderBindings(const Function &Entry,
@@ -493,63 +498,55 @@ Error RootBindingPlan::checkShaderBindings(
     dxbc::ShaderVisibility Stage) const {
   if (!dxbc::isValidShaderVisibility(uint32_t(Stage)))
     return invalid("invalid shader binding visibility");
+  auto View = getView();
   for (const auto &Requirement : Requirements) {
-    if (Requirement.RequiredRootFlags) {
+    auto Failure = View.checkShaderBinding(
+        {Requirement.Class, Requirement.Space, Requirement.Register,
+         Requirement.Count, Requirement.RequiredRootFlags,
+         Requirement.IsRawBuffer, Requirement.SamplerMode},
+        Stage);
+    auto Class = Requirement.Class;
+    switch (Failure.Kind) {
+    case RootBindingFailureKind::None:
+      break;
+    case RootBindingFailureKind::InvalidVisibility:
+      return invalid("invalid shader binding visibility");
+    case RootBindingFailureKind::MissingRootFlags: {
       bool Sampler = Requirement.RequiredRootFlags ==
                      uint32_t(dxbc::RootFlags::SamplerHeapDirectlyIndexed);
-      if (!(Flags & Requirement.RequiredRootFlags))
-        return createStringError(
-            inconvertibleErrorCode(),
-            "native %s heap access in '%s' requires root flag %s",
-            Sampler ? "sampler" : "resource", Requirement.Function.c_str(),
-            Sampler ? "SAMPLER_HEAP_DIRECTLY_INDEXED"
-                    : "CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED");
-      continue;
+      return createStringError(
+          inconvertibleErrorCode(),
+          "native %s heap access in '%s' requires root flag %s",
+          Sampler ? "sampler" : "resource", Requirement.Function.c_str(),
+          Sampler ? "SAMPLER_HEAP_DIRECTLY_INDEXED"
+                  : "CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED");
     }
-    auto Class = Requirement.Class;
-    if (Class == ResourceClass::Sampler && !Requirement.SamplerMode)
+    case RootBindingFailureKind::MissingSamplerMode:
       return invalid("malformed sampler shader binding type");
-    if (Error E =
-            checkBindingCoverage(Class, Requirement.Space, Requirement.Register,
-                                 Requirement.Count, Stage))
-      return createStringError(inconvertibleErrorCode(), "in '%s': %s",
-                               Requirement.Function.c_str(),
-                               toString(std::move(E)).c_str());
-    if (Class == ResourceClass::Sampler)
-      if (const auto *Sampler = findStaticSampler(
-              Requirement.Space, Requirement.Register, Stage)) {
-        // Maximum filters also set bit 7; compare both reduction bits.
-        bool Comparison = (Sampler->Filter & 0x180) == 0x80;
-        uint32_t Mode = static_cast<uint32_t>(
-            Comparison ? llvm::dxil::SamplerType::Comparison
-                       : llvm::dxil::SamplerType::Default);
-        if (Requirement.SamplerMode != Mode)
-          return createStringError(
-              inconvertibleErrorCode(),
-              "static sampler mismatch: sampler space=%u register=%u in "
-              "'%s' declares mode=%u but filter=%u requires mode=%u",
-              Requirement.Space, Requirement.Register,
-              Requirement.Function.c_str(), *Requirement.SamplerMode,
-              Sampler->Filter, Mode);
-      }
-    if (!Requirement.IsRawBuffer) {
-      const RootBinding *Matched =
-          findBinding(Class, Requirement.Space, Requirement.Register, Stage);
-      for (const RootParameter &Parameter : Parameters) {
-        if (Parameter.Kind != dxbc::RootParameterType::SRV &&
-            Parameter.Kind != dxbc::RootParameterType::UAV)
-          continue;
-        if (llvm::any_of(Parameter.Bindings, [&](const RootBinding &Binding) {
-              return &Binding == Matched;
-            }))
-          return createStringError(
-              inconvertibleErrorCode(),
-              "root descriptor mismatch: %s space=%u register=%u in '%s' "
-              "requires a raw or structured buffer; use a descriptor table "
-              "for typed buffers or textures",
-              className(Class).data(), Requirement.Space, Requirement.Register,
-              Requirement.Function.c_str());
-      }
+    case RootBindingFailureKind::InvalidBinding:
+    case RootBindingFailureKind::RegisterOverflow:
+    case RootBindingFailureKind::Uncovered:
+      return createStringError(
+          inconvertibleErrorCode(), "in '%s': %s", Requirement.Function.c_str(),
+          toString(coverageError(Failure, Class, Requirement.Space,
+                                 Requirement.Register, Requirement.Count,
+                                 Stage))
+              .c_str());
+    case RootBindingFailureKind::SamplerMismatch:
+      return createStringError(
+          inconvertibleErrorCode(),
+          "static sampler mismatch: sampler space=%u register=%u in "
+          "'%s' declares mode=%u but filter=%u requires mode=%u",
+          Requirement.Space, Requirement.Register, Requirement.Function.c_str(),
+          *Requirement.SamplerMode, Failure.Filter, Failure.SamplerMode);
+    case RootBindingFailureKind::RootDescriptorMismatch:
+      return createStringError(
+          inconvertibleErrorCode(),
+          "root descriptor mismatch: %s space=%u register=%u in '%s' "
+          "requires a raw or structured buffer; use a descriptor table "
+          "for typed buffers or textures",
+          className(Class).data(), Requirement.Space, Requirement.Register,
+          Requirement.Function.c_str());
     }
   }
   return Error::success();

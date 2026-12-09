@@ -9,6 +9,8 @@
 #ifndef FEME_TRANSFORMS_DXIL_ROOTBINDINGPLAN_H
 #define FEME_TRANSFORMS_DXIL_ROOTBINDINGPLAN_H
 
+#include "feme/Transforms/DXIL/RootBindingView.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/BinaryFormat/DXContainer.h"
@@ -25,15 +27,6 @@ class raw_ostream;
 } // namespace llvm
 
 namespace feme::dxil {
-
-struct RootBinding {
-  llvm::dxil::ResourceClass Class;
-  uint32_t Space;
-  uint32_t Register;
-  uint32_t Count;
-  uint32_t TableOffset = 0;
-  uint32_t Flags = 0;
-};
 
 struct RootParameter {
   llvm::dxbc::RootParameterType Kind;
@@ -82,10 +75,6 @@ class RootBindingPlan {
 
   RootBindingPlan() = default;
 
-  const llvm::dxbc::RTS0::v1::StaticSampler *
-  findStaticSampler(uint32_t Space, uint32_t Register,
-                    llvm::dxbc::ShaderVisibility Stage) const;
-
 public:
   static llvm::Expected<RootBindingPlan> parse(llvm::ArrayRef<uint8_t> Bytes);
   /// Accepts a standalone serialized root blob or a DXBC/DXIL container's
@@ -95,6 +84,8 @@ public:
   uint32_t getVersion() const { return Version; }
   uint32_t getFlags() const { return Flags; }
   uint32_t getDWORDCost() const { return DWORDCost; }
+  /// Borrows this plan without allocating or reparsing serialized bytes.
+  RootBindingPlanView getView() const;
   llvm::ArrayRef<RootParameter> getParameters() const { return Parameters; }
   llvm::ArrayRef<llvm::dxbc::RTS0::v1::StaticSampler>
   getStaticSamplers() const {
