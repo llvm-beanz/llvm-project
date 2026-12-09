@@ -2588,7 +2588,12 @@ bool sharedTextureImport(D3D10DDIRESOURCE_TYPE Dimension,
                "shared texture import balances the original allocation");
 }
 
-enum class SharedTextureLayoutKind { Versioned, Legacy, Canonical };
+enum class SharedTextureLayoutKind {
+  Versioned,
+  Legacy,
+  LegacyPackedRows,
+  Canonical
+};
 
 bool sharedTextureLayoutImport(
     D3D10DDIRESOURCE_TYPE Dimension, DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
@@ -2626,11 +2631,15 @@ bool sharedTextureLayoutImport(
   std::memcpy(&Original, Bytes.data() + Producer.Errors.ExpectedSize,
               sizeof(Original));
   Producer.destroy();
-  if (Kind == SharedTextureLayoutKind::Legacy) {
+  if (Kind == SharedTextureLayoutKind::Legacy ||
+      Kind == SharedTextureLayoutKind::LegacyPackedRows) {
     UINT64 End = 0;
     for (UINT I = 0; I < Original.LayoutCount; ++I) {
       auto &Mip = Original.Mips[I];
       Mip.Offset = End;
+      if (Kind == SharedTextureLayoutKind::LegacyPackedRows)
+        Mip.RowPitch = std::max(UINT64(1), Desc.Width >> I) *
+                       feme::probe::warpTextureElementSize(Format);
       Mip.SlicePitch =
           (Mip.RowPitch * std::max(1u, Desc.Height >> I) + 511) & ~UINT64(511);
       UINT Slices = Dimension == D3D10DDIRESOURCE_TEXTURE3D
@@ -2639,6 +2648,7 @@ bool sharedTextureLayoutImport(
       End += Mip.SlicePitch * Slices;
     }
     Original.DataSize = End;
+    Info.Pitch = static_cast<UINT>(Original.Mips[0].RowPitch);
     std::memcpy(Bytes.data() + Producer.Errors.ExpectedSize, &Original,
                 sizeof(Original));
   } else if (Kind == SharedTextureLayoutKind::Canonical) {
@@ -2679,12 +2689,12 @@ bool sharedTextureLayoutImport(
       if (!Fault)
         Info.Pitch += 4;
       else
-        Info.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        Info.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
       auto Sizes =
           F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
       Valid &= check(!Sizes.Heap && !Sizes.Resource && Open() == E_INVALIDARG &&
                          !Errors.Locks,
-                     "canonical imports require the verified family and pitch");
+                     "canonical imports require a verified format and pitch");
       Info.Pitch = Pitch;
       Info.Format = Format;
     }
@@ -2792,13 +2802,40 @@ bool sharedTextureLayoutImport(
 }
 
 bool canonicalSharedTextureImports() {
-  for (auto Format : {DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT,
-                      DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_SINT})
+  for (auto Format : {DXGI_FORMAT_R8_UINT,
+                      DXGI_FORMAT_R8_SINT,
+                      DXGI_FORMAT_R8_UNORM,
+                      DXGI_FORMAT_R8G8_UINT,
+                      DXGI_FORMAT_R8G8_SINT,
+                      DXGI_FORMAT_R8G8B8A8_UINT,
+                      DXGI_FORMAT_R8G8B8A8_SINT,
+                      DXGI_FORMAT_R8G8B8A8_UNORM,
+                      DXGI_FORMAT_R16_UINT,
+                      DXGI_FORMAT_R16_SINT,
+                      DXGI_FORMAT_R16_FLOAT,
+                      DXGI_FORMAT_R16G16_UINT,
+                      DXGI_FORMAT_R16G16_SINT,
+                      DXGI_FORMAT_R16G16_FLOAT,
+                      DXGI_FORMAT_R16G16B16A16_UINT,
+                      DXGI_FORMAT_R16G16B16A16_SINT,
+                      DXGI_FORMAT_R16G16B16A16_FLOAT,
+                      DXGI_FORMAT_R32_TYPELESS,
+                      DXGI_FORMAT_R32_FLOAT,
+                      DXGI_FORMAT_R32_UINT,
+                      DXGI_FORMAT_R32_SINT,
+                      DXGI_FORMAT_R32G32_FLOAT,
+                      DXGI_FORMAT_R32G32_UINT,
+                      DXGI_FORMAT_R32G32_SINT,
+                      DXGI_FORMAT_R32G32B32A32_FLOAT,
+                      DXGI_FORMAT_R32G32B32A32_UINT,
+                      DXGI_FORMAT_R32G32B32A32_SINT})
     for (auto Dimension :
          {D3D10DDIRESOURCE_TEXTURE1D, D3D10DDIRESOURCE_TEXTURE2D,
           D3D10DDIRESOURCE_TEXTURE3D})
       if (!sharedTextureLayoutImport(Dimension, Format, true,
-                                     SharedTextureLayoutKind::Canonical))
+                                     SharedTextureLayoutKind::Canonical) ||
+          !sharedTextureLayoutImport(Dimension, Format, true,
+                                     SharedTextureLayoutKind::LegacyPackedRows))
         return false;
   return true;
 }

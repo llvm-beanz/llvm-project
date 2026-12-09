@@ -767,7 +767,18 @@ struct SharedTextureProcess {
   }
 };
 
+const TypedFormatInfo *sharedTypedTextureFormat(const wchar_t *Shape) {
+  for (const auto &Format : TypedImageFormats) {
+    auto Length = std::wcslen(Format.Name);
+    if (std::wcsncmp(Shape, Format.Name, Length) == 0 && Shape[Length] == L'-')
+      return &Format;
+  }
+  return nullptr;
+}
+
 const wchar_t *sharedTextureShape(const wchar_t *Shape) {
+  if (auto *Format = sharedTypedTextureFormat(Shape))
+    return Shape + std::wcslen(Format->Name) + 1;
   for (auto *Prefix : {L"float-", L"sint-", L"typeless-"}) {
     auto Length = std::wcslen(Prefix);
     if (std::wcsncmp(Shape, Prefix, Length) == 0)
@@ -777,6 +788,8 @@ const wchar_t *sharedTextureShape(const wchar_t *Shape) {
 }
 
 DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
+  if (auto *Format = sharedTypedTextureFormat(Shape))
+    return Format->Format;
   if (std::wcsncmp(Shape, L"float-", 6) == 0)
     return DXGI_FORMAT_R32_FLOAT;
   if (std::wcsncmp(Shape, L"sint-", 5) == 0)
@@ -801,7 +814,7 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                               SharedTextureProcess *Process = nullptr,
                               bool ReadExporter = false) {
   constexpr UINT Bytes = 16384;
-  bool ExtendedR32 = Shape && sharedTextureShape(Shape) != Shape;
+  bool ExtendedTyped = Shape && sharedTextureShape(Shape) != Shape;
   if (Shape)
     Shape = sharedTextureShape(Shape);
   bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
@@ -827,7 +840,7 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
       Desc.DepthOrArraySize = 2;
     }
   }
-  if (ExtendedR32) {
+  if (ExtendedTyped) {
     Desc.Width = 11;
     Desc.Height = OneD ? 1 : 7;
     Desc.MipLevels = 4;
@@ -14534,11 +14547,11 @@ int wmain(int Argc, wchar_t **Argv) {
                     std::wcscmp(Argv[2], L"p016") == 0 ||
                     std::wcscmp(Argv[2], L"p016-array") == 0);
   const wchar_t *SharedShape = Argc >= 3 ? sharedTextureShape(Argv[2]) : L"";
-  bool SharedR32Shape = Argc >= 3 && SharedShape != Argv[2] &&
-                        (std::wcscmp(SharedShape, L"mips") == 0 ||
-                         std::wcscmp(SharedShape, L"array") == 0 ||
-                         std::wcscmp(SharedShape, L"volume") == 0 ||
-                         std::wcscmp(SharedShape, L"1d-array") == 0);
+  bool SharedTypedShape = Argc >= 3 && SharedShape != Argv[2] &&
+                          (std::wcscmp(SharedShape, L"mips") == 0 ||
+                           std::wcscmp(SharedShape, L"array") == 0 ||
+                           std::wcscmp(SharedShape, L"volume") == 0 ||
+                           std::wcscmp(SharedShape, L"1d-array") == 0);
   bool SharedTextureLayout =
       Argc == 3 &&
       (std::wcscmp(Argv[1], L"--shared-texture-layout") == 0 ||
@@ -14549,7 +14562,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"array") == 0 ||
        std::wcscmp(Argv[2], L"volume") == 0 ||
        std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape ||
-       SharedR32Shape);
+       SharedTypedShape);
   bool ReferenceSharedTextureLayout =
       SharedTextureLayout && std::wcsstr(Argv[1], L"reference") != nullptr;
   bool SharedProcess =
@@ -14567,7 +14580,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"bc1") == 0 ||
        std::wcscmp(Argv[2], L"uint-1d") == 0 ||
        std::wcscmp(Argv[2], L"rgba8-1d") == 0 || SharedPlanarShape ||
-       SharedR32Shape);
+       SharedTypedShape);
   bool ReferenceSharedProcess =
       SharedProcess && std::wcsncmp(Argv[1], L"--reference-", 12) == 0;
   SharedTextureProcess TextureProcess;
@@ -14587,7 +14600,7 @@ int wmain(int Argc, wchar_t **Argv) {
       SharedTextureSubresources *= 2;
     if (SharedPlanarShape)
       SharedTextureSubresources *= 2;
-    if (SharedR32Shape)
+    if (SharedTypedShape)
       SharedTextureSubresources = std::wcsstr(SharedShape, L"array") ? 12 : 4;
   }
   bool ReferenceExplicitRemoval =
@@ -15033,7 +15046,7 @@ int wmain(int Argc, wchar_t **Argv) {
                   std::wcscmp(Argv[2], L"array") == 0 ||
                   std::wcscmp(Argv[2], L"volume") == 0 ||
                   std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape ||
-                  SharedR32Shape;
+                  SharedTypedShape;
     DXGI_FORMAT Format = sharedTextureFormat(Argv[2]);
     Result = exerciseSharedTexture(Device.Get(), Format,
                                    std::wcsstr(Argv[2], L"1d") != nullptr,

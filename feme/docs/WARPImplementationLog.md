@@ -771,6 +771,49 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v234 mapped typed sharing layouts
+
+The416 independent guarded measurements recorded under profile233 establish
+DWORD-aligned rows,16-byte nonvolume slices/mip starts and packed volume slices
+for all26 mapped typed formats. The earlier row1 candidate fails R8 outgoing
+copy at row1/readback byte768; it remains a failed log, not a contract.
+All23 then-unadmitted typed array imports reproduce public removal without
+the diagnostic. Original process-local entry bytes and the DLL file are restored
+after every successful measurement.
+
+Production applies the measured geometry to implicit uncompressed color
+storage and compatible aliases. Required pitches, BC/planes and private-data ABI
+are unchanged. Canonical foreign admission has a dedicated explicit27-format
+selector: the mapped26 plus previously verified R32_TYPELESS. It retains exact
+base pitch, rounded extent, validated permissions and original-mapping checks;
+unrelated format-support changes cannot silently widen this boundary.
+
+Version1 headers remain authoritative for explicit row/slice geometry.
+Their minimum row validation uses actual physical bytes, not the new implicit
+DWORD alignment, preserving older byte-packed rows and512-byte slices.
+Native controls cover canonical and legacy-packed imports for all27 formats
+in1D/2D/3D, exact row/mip/array addressing, payload preservation, oversized
+dimensions, malformed metadata, invalid pitches/unverified formats and truncated
+mapping rollback. RGBA8_TYPELESS replaces the now-valid RGBA8_UNORM negative.
+Legacy R32 slices, single-subresource imported pitches and the separately
+charged64KiB explicit trailer remain unchanged.
+
+The552 new required public gates add184 same-process and368 separate-process
+routes for the remaining23 typed formats. They reuse the larger width11/four-
+mip/three-layer/depth5 shapes with simultaneous access, complete payload/
+padding/guards, unchanged upload, exporter/list/allocator/handle retirement and
+fresh imported-resource replay. Profile234/bridge24 has8771 required,8792
+compiler and8826 total registrations, including696 sharing/458 process gates.
+
+All705 initial public sharing and directly dependent ownership/quota, command,
+fence, trace and removal gates pass in124.97s
+(`build-rel\w2-v234-public-initial.log`). Final initial compiler/DDI4 pass
+in7.05s (`w2-v234-native-final-initial.log`), including the explicit selector
+and unchanged BC/plane minimum-pitch path. Full clean validation is still
+pending; the earlier full sweeps remain separately pinned. Unknown formats,
+foreign BC/planes, general clean refusal, compiler/construction accounting and
+remaining W2 operation matrices remain open.
+
 #### Profile v233 canonical R32-family sharing
 
 The compact native geometry already preserves TYPELESS/FLOAT/UINT/SINT placed

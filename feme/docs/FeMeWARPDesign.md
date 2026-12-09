@@ -2379,6 +2379,33 @@ truncated mapping and rollback checks. The old FLOAT-as-wrong-format fixture
 now uses an unverified RGBA8 family instead; FLOAT is no longer a rejection
 oracle.
 
+Profile234 extends the independently verified canonical set to all26 mapped
+typed formats, retaining R32_TYPELESS separately. A dedicated explicit selector
+keeps that foreign contract independent of future codec or view-format additions.
+The416 original guarded measurements cover26 formats, four shapes and all
+four stock/owned process routes. They establish DWORD-aligned color rows,
+16-byte nonvolume slices/mip starts and packed volume slices. The earlier
+byte-packed-row candidate fails an R8 outgoing row at readback byte768; preserve
+that failed experiment rather than treating UINT-sized rows as a general rule.
+Implicit uncompressed color aliases now use the measured geometry. Required
+row-major pitches, BC and planar geometry remain unchanged.
+
+Explicit version1 imports continue to validate their actual physical minimum
+row bytes, not the new implicit row alignment. Native controls exercise all27
+canonical formats and older byte-packed rows with512-byte slices in1D/2D/3D,
+including exact original row/mip/array addressing, payload preservation,
+malformed headers, wrong pitches/unverified formats and mapping rollback.
+The old wrong-format negative now uses an unverified RGBA8_TYPELESS import,
+not the newly admitted RGBA8_UNORM. Existing legacy single-subresource pitch
+handling and the separately charged64KiB metadata trailer are preserved.
+
+The552 additional required public controls cover the remaining23 typed formats
+through184 same-process and368 separate-process routes. They retain the larger
+four-mip, simultaneous-access array/volume shapes and complete byte/padding/
+guard, unchanged-upload, exporter-retirement and imported-resource replay
+oracles. This implements the mapped typed storage contracts; it does not infer
+foreign BC/plane layouts, unknown-format refusal or full W2 acceptance.
+
 Profile230 separately measured the refusal boundary for the then-unrecognized
 stock R32_FLOAT mip/array import. Stock import succeeded, but the owned
 rejection removes the device. Providing valid private sizes while retaining

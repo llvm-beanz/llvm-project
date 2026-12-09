@@ -830,11 +830,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          Args->Height % 2 || Args->MipLevels != 1 || Args->pRowMajorLayout ||
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
-    // The runtime can select ROW_MAJOR without specifying a storage pitch.
-    UINT RowAlignment = !Planar && !Args->pRowMajorLayout ? 1 : 256;
-    bool Compact =
-        !Args->pRowMajorLayout &&
-        warpTextureFormatFamily(Args->Format) == DXGI_FORMAT_R32_TYPELESS;
+    // ROW_MAJOR without a required pitch still uses implicit stock storage.
+    bool Compact = !Planar && !Args->pRowMajorLayout && Block == 1;
+    UINT RowAlignment = Planar || Args->pRowMajorLayout ? 256 : Compact ? 4 : 1;
     Result.MipCount = Args->MipLevels;
     Result.ByteSize = feme::image::computeSubresourceLayouts(
         Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width), Args->Height,
@@ -1348,9 +1346,40 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                               const ResourceGeometry &Geometry) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // FeMe complex textures always carry an extra allocation-granularity trailer.
-  // Only the independently verified stock family may omit that trailer.
-  return warpTextureFormatFamily(Desc.Format) == DXGI_FORMAT_R32_TYPELESS &&
-         Geometry.MipCount && Info.Pitch == Geometry.Mips[0].RowPitch &&
+  // Only independently verified stock formats may omit that trailer.
+  switch (Desc.Format) {
+  case DXGI_FORMAT_R8_UINT:
+  case DXGI_FORMAT_R8_SINT:
+  case DXGI_FORMAT_R8_UNORM:
+  case DXGI_FORMAT_R8G8_UINT:
+  case DXGI_FORMAT_R8G8_SINT:
+  case DXGI_FORMAT_R8G8B8A8_UINT:
+  case DXGI_FORMAT_R8G8B8A8_SINT:
+  case DXGI_FORMAT_R8G8B8A8_UNORM:
+  case DXGI_FORMAT_R16_UINT:
+  case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_R16G16_UINT:
+  case DXGI_FORMAT_R16G16_SINT:
+  case DXGI_FORMAT_R16G16_FLOAT:
+  case DXGI_FORMAT_R16G16B16A16_UINT:
+  case DXGI_FORMAT_R16G16B16A16_SINT:
+  case DXGI_FORMAT_R16G16B16A16_FLOAT:
+  case DXGI_FORMAT_R32_TYPELESS:
+  case DXGI_FORMAT_R32_FLOAT:
+  case DXGI_FORMAT_R32_UINT:
+  case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_R32G32_FLOAT:
+  case DXGI_FORMAT_R32G32_UINT:
+  case DXGI_FORMAT_R32G32_SINT:
+  case DXGI_FORMAT_R32G32B32A32_FLOAT:
+  case DXGI_FORMAT_R32G32B32A32_UINT:
+  case DXGI_FORMAT_R32G32B32A32_SINT:
+    break;
+  default:
+    return false;
+  }
+  return Geometry.MipCount && Info.Pitch == Geometry.Mips[0].RowPitch &&
          Info.TotalSize == ((Geometry.ByteSize + BufferAlignment - 1) &
                             ~UINT64(BufferAlignment - 1));
 #else
@@ -1503,8 +1532,14 @@ HRESULT readSharedTextureLayout(HeapState &State,
                        : Desc.DepthOrArraySize;
     UINT Element = warpTextureElementSize(
         Planar ? planeStorageFormat(Desc.Format, I) : Desc.Format);
+    // Version1 metadata retains older byte-packed rows as explicit pitches.
+    UINT64 MinimumRowPitch =
+        Planar || Block != 1
+            ? Target.RowPitch
+            : ((std::max(UINT64(1), Desc.Width >> I) + Block - 1) / Block) *
+                  Target.SampleStride;
     if (!Rows || !Element || Mip.Offset % Element ||
-        Mip.RowPitch < Target.RowPitch || Mip.RowPitch % Element ||
+        Mip.RowPitch < MinimumRowPitch || Mip.RowPitch % Element ||
         Mip.SampleStride != Target.SampleStride ||
         Mip.RowPitch > Layout.DataSize / Rows ||
         Mip.SlicePitch < Mip.RowPitch * Rows || Mip.SlicePitch % Element ||
