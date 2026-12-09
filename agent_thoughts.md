@@ -153537,3 +153537,59 @@ Commit this append alone/last, relink main/package, and verify exact final
 provenance plus the focused gate against identical fully tested functional code.
 The preceding9845299 bytes retain SHA256
 6316dd64c08efc79a68e3d6adb91589ea463d9ed83bd7f4f42f753950400d906.
+
+# W2 checkpoint249: runtime-stage consumer storage
+
+The public SharedShader and software graphics pipeline no longer require a
+CompiledStage owner. Existing compiled shared pointers upcast to ExecutableStage
+without another control block or allocation. All graphics slots, patch stages
+and executor references use the runtime interface. Resource binding helpers
+borrow reflection; signature and fragment-side-effect lookups no longer copy a
+complete artifact just to inspect existing metadata. FeMeGraphics links the CPU
+runtime; shader-producing tests explicitly retain the compiler dependency.
+
+The native vertex test owns its signature/range storage, survives release of
+the original stage reference through pipeline retention, prepares a nonzero
+physical descriptor slot, executes permuted vertices with independent expected
+values and retires its metadata owner exactly once. Initial graphics431 pass
+in12.365s and native9 pass in52.62s.
+
+Implementation16da880dfe9a additionally passes native9/46.97s, exact943 public
+controls/352.53s (941 required plus two retained placed-residency diagnostics),
+all11 quota phases, ownership/trace controls, actual allocator probes and all
+six paired empty/buffer/CRT transports with actual stage retirement.
+The restored compiler observer still proves pre-admission construction:
+success583 requests/151356 cumulative requested bytes; denial585/152444.
+These are not retained, peak or total memory measurements.
+
+The required full build then catches a real dependent test regression:
+Vulkan GraphicsPipelineTest.cpp had relied on Pipeline.h transitively including
+CompiledStage.h. Four member calls require the complete compiler type. Commit
+68a16b69c5dc supplies that test's explicit include, preserving the compiler-free
+generic graphics interface. The failed compile is retained separately as
+build-rel\w2-v249-initial-check-feme.log; it executed no full suite.
+
+The corrected clean source has identical production files to16da, verified by
+git diff excluding docs/tests. It builds FeMeVulkanTests, relinks main/package
+with matching DLL hashes and exact source provenance, then passes the actual
+same-shell FeMe Vulkan-preflight check-feme target:4588 expanded/1506 unique
+physical PASS in545.78s,15 skipped/10 unsupported. Exact-name auditing preserves
+every non-graphics physical name and verifies the complete graphics partition
+set. Corrected source/build/provenance/preflight and full-suite logs are distinct
+from the original16da public/native logs; do not relabel old runs as new ones.
+The pre-existing ImageFixture planar-format switch warning remains recorded,
+not suppressed or described as a warning-free build.
+
+Evidence3bbac9cf2c7a closes this consumer migration, not W2. Public compilation
+still constructs compiler/LLVM/ORC state before admission. Next transport full
+original requirements, reflection and signatures into fallibly owned parent
+artifacts; share nonallocating normalized root validation; integrate real
+production workers and charge parent/worker/shared/startup/image/full-stack/
+artifact lifetimes from the same global cap. Unknown-layout clean refusal and
+other admitted-operation matrices remain. No new exception, production capacity,
+compiler-memory exclusion or residency-policy change is authorized.
+
+Commit this append alone/last, relink main/package and check exact final source
+provenance plus the focused gate against the fully tested functional sources.
+The preceding9849271 bytes retain SHA256
+aa856e11dc95c994f329eb6966f520ec1ffa89425aa9f3c1c9c5f605c42a7371.
