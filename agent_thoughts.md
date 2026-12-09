@@ -153032,3 +153032,119 @@ This append preserves the preceding9805461 bytes, SHA256
 1a1c791a46e177b97bb66387b7070602adb12704afef6ffe56e0d311abc18dd6.
 The protected simplified feme\docs\Roadmap.md blob remains
 2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+# W2 checkpoint243: actual shared-control-block pre-admission
+
+## Continued objective and selected bounded repair
+
+The user explicitly requested further implementation rather than declaring the
+entire milestone complete. W2 remains the full objective. Review of the measured
+compiler gap found one separately actionable defect: StageAllocator called its
+standard allocator before asking the memory policy to admit the control block.
+Its copied intrusive state kept the eventual charge alive correctly, but neither
+pre-admission nor recoverable allocation failure was established for that block.
+Do not confuse fixing this slice with the585-request pre-first-callback gap.
+
+Implementation ac682e3848c9099d210e6392043dc16026204aca replaces that path with
+a rebound standard shared-pointer allocator in a dedicated exception-enabled
+ownership translation unit. The allocator requests exactly the implementation's
+control-block size plus an aligned header before malloc, not a guessed STL block
+size, shader multiplier or early token charge. The header stores callback values
+and its lease; deallocation copies them out, frees storage, then releases the
+token. Weak references retain the lease until final control-block deallocation.
+The stage allocation state no longer carries an after-the-fact block charge,
+byte accumulator or overflow flag.
+
+The standard allocator interface cannot signal allocation failure by returning
+null. This helper throws only its private admission error or std::bad_alloc and
+catches both locally before returning a native result to exception-disabled
+compiler code. Callback denial preserves a negative native error, invalid success
+or positive result becomes E_UNEXPECTED, and a real null malloc becomes
+E_OUTOFMEMORY. Every failure destroys the incoming stage and preserves the
+existing destination. This is not permission to throw through LLVM or broadly
+enable exceptions in the compiler. Generated build rules retain /EHs-c-,/GR-
+and _HAS_EXCEPTIONS=0 for WarpShaderCompiler.cpp; only helper/test use /EHsc,/GR.
+Both preserve sccache and -UNDEBUG. No PCH or production import patch was added.
+
+## Persistent exact regression and initial fixture failure
+
+Added feme-warp-stage-ownership-test and its Tools lit gate as dependencies of
+check-feme. The helper's actual allocator is shared with this test, not replaced
+by an unrelated mock implementation. Its own executable's single malloc import
+is temporarily redirected and restored, with a real one-call calibrator.
+Three cases observe successful allocation, quota denial and one injected null
+return after successful admission. Actual malloc calls are1/0/1; every policy
+callback sees0 prior calls. Requested bytes match the charged bytes for successful
+and failed allocation. Destruction, token rollback, no destination mutation,
+overflow-before-admission, malformed callbacks, negative-error-with-token
+rollback, unbudgeted callers and a weak-reference tail also execute.
+The injected failure is confined to this small process-local test allocation,
+not global exhaustion or a fabricated public runtime failure.
+
+The first observer fixture failed because it returned a nonnull token on denial
+while expecting0 releases. The implementation correctly released that token.
+The ordinary denial now supplies null; a separate negative-error-with-token
+case retains the rollback assertion. Preserve the failed fixture log
+build-rel\w2-v243-ownership.log; do not describe it as a production baseline.
+The corrected persistent native result and exact counters pass.
+
+Test-only afff915dbc66 replaces PE64 import types with native Windows aliases.
+Its exact allocator gate passes again in0.40s. That is a native ARM64 result,
+not a newly executed32-bit compatibility claim.
+
+## Clean implementation evidence
+
+At clean ac682e3848c9, exact943 selected public controls pass in377.49s:
+941 required plus the two existing placed-residency diagnostics. These cover
+the256 mip and672 normalized sampler controls plus15 ownership/residency cases.
+Native/compiler/ownership6 pass40.43s. All11 quota phases remain independently
+present, including actual control-block denial; both metadata-limit success
+markers, owner/cell recovery, duplicate submission trace modes and three actual
+calibrated sizing/submission/residency probes pass.
+
+The actual same-shell FeMe Vulkan-preflight check-feme target passes4584
+expanded cases and1503 unique physical PASS records in493.55s,15 skipped/
+10 unsupported. The persistent allocation regression is included. This full
+run is pinned to ac682e3848c9; the subsequent native-PE alias-only test adjustment
+has its own focused passing result. Do not relabel this as a full run at a later
+documentation/notes HEAD or as all10976 public compiler gates.
+
+Main/package compiler SHA256:
+61108e8866c474a7592452e52f1c710fc2983f21d1bb4d6a61c25caa18dc303c.
+Shim SHA256:
+9aa4e6f595da5fbd1f2806431a56546b00d115933c0117a16b7301c0d1a7ccbb.
+No new capability/profile or manifest gate is advertised: profile242/bridge24
+remains10955 required/10976 compiler/11010 total public-package registrations.
+Evidence is recorded in cac67b232864. Logs are build-rel\w2-v243-committed-*,
+w2-v243-check-feme.log, w2-v243-vulkan-preflight.log and
+w2-v243-test-portability.log; the full source revision has its own log.
+
+## What remains and final-HEAD checks
+
+The calibrated compiler-only observer still records585 direct allocation
+requests/152444 cumulative requested bytes before the first reservation, even
+when that first callback denies allowance. It returns real native OOM/null
+shader with no outstanding leases and restores all four imports. These counts
+are not total/live/peak memory or public pressure proof. Exact shared-control-
+block pre-admission removes one late-admission defect, not parser/import/LLVM
+construction, retained ORC/JIT bookkeeping, CRT allocator overhead or exception-
+runtime infrastructure. The complete compiler allocation domain remains open.
+Do not use the isolated helper's success as a general compiler OOM guarantee.
+
+Unknown foreign layouts/permissions still need a verified clean public refusal
+contract or explicit policy/architecture decision. The known63 storage-format
+sharing contracts remain repaired. Remaining admitted binding/view/counter/
+state/query/indirect/removal matrices also remain open. No new refusal exception,
+isolation architecture, COM runtime or host pressure test was selected.
+
+This append is committed alone and last. After it, relink main/package at that
+final HEAD, verify exact native source provenance and matching DLL hashes, rerun
+native6, the exact943 public controls, all three calibrated allocation probes
+and the first-denied compiler observer. Functional compiler source must remain
+identical to fully tested ac682e3848c9; only the separately validated native-PE
+alias test adjustment and documentation/notes may differ. Do not fabricate a new
+full-regression result. W2 is not complete and task_complete must not be used.
+
+This append preserves the preceding9816467 bytes, SHA256
+ad256cc67c7b25cafcc39d3b615477603edbdd76f18d673db0287f239e89fe39,
+including the earlier protected9805461-byte prefix and simplified Roadmap blob.
