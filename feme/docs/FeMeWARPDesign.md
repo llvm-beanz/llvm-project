@@ -1619,6 +1619,31 @@ the existing process-wide cap, and public compilation does not use this worker.
 Production integration, all retained lifetimes and public quota recovery remain
 required alongside unknown-layout clean refusal and the other W2 gates.
 
+Checkpoint246 adds a **bounded buffer-binding experiment** to that candidate.
+Pointer-free metadata transports actual CPU range assignments, physical heap
+prefixes, groupshared requirements and C-ABI shader binding requirements.
+The compiler-free parent validates the fixture's single raw u0 UAV contract,
+uses its reflected heap slot rather than guessing descriptor order, and reserves
+a64KiB groupshared slab inside the existing16MiB experimental arena. This fixed
+transport has room for64 range/requirement entries; it does not establish a
+general product limit or complete reflection representation.
+
+Existing matching DXBC/DXIL shaders execute six5x3x2-thread groups after worker
+retirement, exchanging neighboring values through groupshared memory and
+reading/writing180 parent-owned words. Scalar oracles check every word,
+descriptor rebinding preserves the old buffer, actual access denial and
+cooperative cancellation preserve storage, and fresh execution recovers.
+Output, shared-workspace and section canaries must remain intact. Invalid
+reflected heap slots are rejected before invocation despite successful native
+compilation. All envelope/retirement checks must pass before any parent call.
+
+Undefined object symbols are rejected explicitly inside this test worker rather
+than allowing child-process addresses into parent execution; general external
+resolution is still unimplemented. This is diagnostic containment, not an
+approved public refusal policy. Other binding classes, arrays, root constants,
+full reflection/signatures, external references, synthetic/common/multiple
+objects and production lifetime/admission integration remain separate work.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

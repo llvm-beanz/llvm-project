@@ -15,6 +15,7 @@
 #include "llvm/ExecutionEngine/RTDyldMemoryManager.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/raw_ostream.h"
 #include <memory>
 #include <utility>
 #include <vector>
@@ -41,7 +42,10 @@ constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
+constexpr std::uint32_t ProtocolVersion = 3;
+constexpr std::uint32_t MaxBindings = 64;
 #ifndef FEME_WARP_ISOLATION_WORKER
+constexpr std::uint32_t SharedCapacity = 65536;
 constexpr DWORD WorkerLimitFlags =
     JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY |
     JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -62,12 +66,14 @@ enum class Control : std::uint32_t {
   BadPacket,
   BadEntry,
   MixedAdmission,
-  BadMetadata
+  BadMetadata,
+  BadReflection
 };
 
 bool transportsCode(Control Mode) {
   return Mode == Control::Relocate || Mode == Control::BadPacket ||
-         Mode == Control::BadEntry || Mode == Control::BadMetadata;
+         Mode == Control::BadEntry || Mode == Control::BadMetadata ||
+         Mode == Control::BadReflection;
 }
 
 enum class Request : std::uint32_t {
@@ -91,11 +97,25 @@ struct Packet {
   HRESULT Result = E_PENDING;
 };
 
+struct RemoteRange {
+  std::uint32_t Space = 0, Register = 0, Count = 0, HeapBase = 0;
+  std::uint32_t Class = 0, Namespace = 0;
+};
+
+struct RemoteReflection {
+  std::uint32_t RangeCount = 0, RequirementCount = 0;
+  std::uint32_t HeapSize[3]{}, RootConstantSize = 0;
+  std::uint64_t SharedSize = 0, SharedAlignment = 1;
+  std::array<RemoteRange, MaxBindings> Ranges{};
+  std::array<FeMeWarpBindingRequirement, MaxBindings> Requirements{};
+};
+
 struct Message {
   std::uint32_t Signature = Magic;
-  std::uint32_t Version = 2;
+  std::uint32_t Version = ProtocolVersion;
   std::uint32_t Words = 0;
   std::uint32_t DXIL = 0;
+  std::uint32_t Bindings = 0;
   Control Mode = Control::Compile;
   SIZE_T Limit = WorkerLimit;
   LONG Started = 0;
@@ -112,6 +132,7 @@ struct Message {
   std::uint64_t Entry = 0;
   std::uint32_t ExecutionFlags = 0;
   LONG AdmissionCalls = 0;
+  RemoteReflection Reflection;
   Packet Transfer;
   std::array<unsigned char, PacketSize> Payload{};
 };
@@ -286,7 +307,27 @@ public:
   }
 
   void notifyObjectLoaded(llvm::RuntimeDyld &Dyld,
-                          const llvm::object::ObjectFile &) override {
+                          const llvm::object::ObjectFile &Object) override {
+    for (const auto &Symbol : Object.symbols()) {
+      auto Flags = Symbol.getFlags();
+      if (!Flags) {
+        llvm::logAllUnhandledErrors(Flags.takeError(), llvm::errs(),
+                                    "Compiler worker symbol flags: ");
+        Failed = true;
+        return;
+      }
+      if (*Flags & llvm::object::SymbolRef::SF_Undefined) {
+        auto Name = Symbol.getName();
+        if (Name)
+          llvm::errs() << "Compiler worker cannot transport external symbol: "
+                       << *Name << '\n';
+        else
+          llvm::logAllUnhandledErrors(Name.takeError(), llvm::errs(),
+                                      "Compiler worker symbol name: ");
+        Failed = true;
+        return;
+      }
+    }
     for (const auto &S : Sections)
       Dyld.mapSectionAddress(S.Local, S.Remote);
   }
@@ -351,6 +392,46 @@ public:
   }
 };
 
+HRESULT reflect(void *Shader, Message &M) {
+  const auto &Stage = feme::warp::getCompiledStage(Shader);
+  const auto &Info = Stage.getResourceInfo();
+  auto &R = M.Reflection;
+  if (Info.BoundRanges.size() > R.Ranges.size()) {
+    std::fputs("Compiler worker reflection exceeds test transport capacity\n",
+               stderr);
+    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
+  R.HeapSize[0] = Info.ReservedResourceHeapSize;
+  R.HeapSize[1] = Info.ReservedImageHeapSize;
+  R.HeapSize[2] = Info.ReservedSamplerHeapSize;
+  R.RootConstantSize = Info.RootConstantSize;
+  R.SharedSize = Stage.GroupSharedReqs.Size;
+  R.SharedAlignment = Stage.GroupSharedReqs.Alignment;
+  for (const auto &Range : Info.BoundRanges)
+    R.Ranges[R.RangeCount++] = {Range.Space,
+                                Range.BaseRegister,
+                                Range.RangeSize,
+                                Range.HeapBase,
+                                std::uint32_t(Range.Class),
+                                std::uint32_t(Range.Namespace)};
+  for (unsigned I = 0; I <= R.Requirements.size(); ++I) {
+    FeMeWarpBindingRequirement Requirement;
+    auto Result = FeMeWarpGetComputeBindingRequirement(Shader, I, &Requirement);
+    if (Result == 1)
+      return S_OK;
+    if (Result)
+      return Result;
+    if (I == R.Requirements.size()) {
+      std::fputs(
+          "Compiler worker requirements exceed test transport capacity\n",
+          stderr);
+      return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    }
+    R.Requirements[R.RequirementCount++] = Requirement;
+  }
+  return E_UNEXPECTED;
+}
+
 int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   View Shared;
   Shared.Data = MapViewOfFile(Mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
@@ -359,8 +440,8 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   auto &M = *static_cast<Message *>(Shared.Data);
   WorkerMessage = &M;
   WorkerHandlers Handlers;
-  if (M.Signature != Magic || M.Version != 2 || M.Words < 2 ||
-      M.Words > MaxWords || M.DXIL > 1)
+  if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
+      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
   auto Compile = M.DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
@@ -424,8 +505,11 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
         M.Entry = reinterpret_cast<std::uintptr_t>(Stage.EntryFn);
         M.ExecutionFlags = unsigned(Stage.SupportsExecutionGuard) |
                            (unsigned(Stage.SupportsRuntimeBindings) << 1);
+        M.Result = reflect(Shader, M);
         if (M.Mode == Control::BadEntry)
           M.Entry = UINT64_MAX;
+        if (M.Mode == Control::BadReflection)
+          M.Reflection.Ranges[0].HeapBase = UINT32_MAX;
       }
     } else {
       M.Result = Compile(Words, Count, &Shader, &M.Info);
@@ -506,7 +590,8 @@ struct ExecutableArtifact {
       SIZE_T Offset = (Used + Alignment - 1) & ~(Alignment - 1);
       SIZE_T Rounded = (SIZE_T(P.Size) + Guard.size() + System.dwPageSize - 1) &
                        ~(SIZE_T(System.dwPageSize) - 1);
-      if (Offset > ArtifactLimit || Rounded > ArtifactLimit - Offset)
+      constexpr auto CodeCapacity = ArtifactLimit - SharedCapacity;
+      if (Offset > CodeCapacity || Rounded > CodeCapacity - Offset)
         return E_OUTOFMEMORY;
       P.Section = Count;
       P.Address = reinterpret_cast<std::uintptr_t>(Base) + Offset;
@@ -607,7 +692,8 @@ struct ExecutableArtifact {
     for (unsigned I = 0; I < Count; ++I)
       Finalized &= Sections[I].Finalized;
     if (!containsCode(M.Entry) || !Finalized || M.Entry > UINTPTR_MAX ||
-        M.ExecutionFlags != 1)
+        !(M.ExecutionFlags & 1) || (M.ExecutionFlags & ~3u) ||
+        !validReflection(M))
       return false;
     MEMORY_BASIC_INFORMATION Memory{};
     if (VirtualQuery(
@@ -658,31 +744,189 @@ struct ExecutableArtifact {
   }
 #endif
 
+  bool validReflection(const Message &M) const {
+    const auto &R = M.Reflection;
+    if (R.RootConstantSize || R.HeapSize[1] || R.HeapSize[2])
+      return false;
+    if (!M.Bindings)
+      return !R.RangeCount && !R.RequirementCount && !R.HeapSize[0] &&
+             !R.SharedSize;
+    if (R.RangeCount != 1 || R.RequirementCount != 1 || !R.HeapSize[0] ||
+        R.HeapSize[0] > MaxBindings || !R.SharedSize ||
+        R.SharedSize > SharedCapacity - Guard.size() || !R.SharedAlignment ||
+        (R.SharedAlignment & (R.SharedAlignment - 1)) ||
+        R.SharedAlignment > SharedCapacity ||
+        (reinterpret_cast<std::uintptr_t>(Base) + ArtifactLimit -
+         SharedCapacity) %
+            R.SharedAlignment)
+      return false;
+    const auto &Range = R.Ranges[0];
+    const auto &Requirement = R.Requirements[0];
+    return !Range.Space && !Range.Register && Range.Count == 1 &&
+           !Range.Class && Range.Namespace == 2 &&
+           Range.HeapBase < R.HeapSize[0] &&
+           Requirement.Size == sizeof(Requirement) && !Requirement.Space &&
+           !Requirement.Register && Requirement.Count == 1 &&
+           !Requirement.Class && Requirement.Namespace == 2 &&
+           !Requirement.Kind && !Requirement.StructuredStride &&
+           !Requirement.ImageKind && Requirement.SamplerMode == UINT32_MAX;
+  }
+
+  struct Invocation {
+    unsigned Polls = 0, Failures = 0, Accesses = 0;
+    std::int32_t Result = S_OK, Recorded = S_OK, AccessResult = S_OK;
+    const ExecutableArtifact *Code = nullptr;
+    bool Unwound = false, AccessGeometry = true;
+  };
+
+  static void recordFailure(void *Context, std::int32_t Result) {
+    auto &S = *static_cast<Invocation *>(Context);
+    ++S.Failures;
+    if (S.Recorded == S_OK)
+      S.Recorded = S.Result = Result;
+  }
+
+  static feme::cpu::FemeExecutionGuard executionGuard(Invocation &State) {
+    return {[](void *Context) -> std::int32_t {
+              auto &S = *static_cast<Invocation *>(Context);
+              ++S.Polls;
+#ifdef _WIN64
+              S.Unwound |= S.Code->unwindsThroughCode();
+#endif
+              return S.Result;
+            },
+            recordFailure, &State};
+  }
+
+  bool invokeBindings(const Message &M) {
+    constexpr unsigned Words = 180;
+    constexpr std::uint32_t Canary = 0xfeedc0de;
+    using Buffer = std::array<std::uint32_t, Words + 2>;
+    auto Fill = [=](Buffer &B, std::uint32_t Seed) {
+      B.fill(Canary);
+      for (unsigned I = 0; I < Words; ++I)
+        B[I + 1] = Seed + 17 * I;
+    };
+    auto Index = [](unsigned X, unsigned Y, unsigned Local) {
+      return X * 5 + Local % 5 +
+             15 * (Y * 3 + (Local / 5) % 3 + 6 * (Local / 15));
+    };
+    auto Verify = [&](const Buffer &B, std::uint32_t Seed) {
+      if (B.front() != Canary || B.back() != Canary)
+        return false;
+      for (unsigned Y = 0; Y < 2; ++Y)
+        for (unsigned X = 0; X < 3; ++X)
+          for (unsigned Local = 0; Local < 30; ++Local) {
+            auto I = Index(X, Y, Local);
+            auto Expected = Seed + 17 * I + Index(X, Y, (Local + 1) % 30) + 23;
+            if (B[I + 1] != Expected) {
+              std::fprintf(stderr,
+                           "Transported binding mismatch index=%u "
+                           "actual=%u expected=%u\n",
+                           I, B[I + 1], Expected);
+              return false;
+            }
+          }
+      return true;
+    };
+    Buffer First{}, Second{};
+    Fill(First, 1000);
+    Fill(Second, 2000);
+    Invocation State;
+    State.Code = this;
+    auto ExecutionGuard = executionGuard(State);
+    feme::cpu::FemeResourceAccessGuard AccessGuard{
+        [](void *Context, std::uint64_t Offset, std::uint64_t Size,
+           std::uint32_t Flags) -> std::int32_t {
+          auto &S = *static_cast<Invocation *>(Context);
+          ++S.Accesses;
+          if (!Size || Size > 16 || Size % 4 || Offset % 4 || Flags ||
+              Offset > Words * 4 || Size > Words * 4 - Offset) {
+            S.AccessGeometry = false;
+            return E_UNEXPECTED;
+          }
+          return S.AccessResult;
+        },
+        recordFailure, &State};
+    std::array<feme::cpu::FemeDescriptor, MaxBindings> Heap{};
+    auto &Descriptor = Heap[M.Reflection.Ranges[0].HeapBase];
+    Descriptor.Data = First.data() + 1;
+    Descriptor.SizeInBytes = Words * 4;
+    Descriptor.Kind = std::uint32_t(feme::cpu::ResourceKind::Raw);
+    Descriptor.Flags = feme::cpu::FEME_DESCRIPTOR_UAV;
+    Descriptor.AccessGuard = &AccessGuard;
+    auto *Shared =
+        static_cast<unsigned char *>(Base) + ArtifactLimit - SharedCapacity;
+    feme::cpu::FemeDispatchArgs Args{};
+    Args.Resources.ResourceHeap = Heap.data();
+    Args.Resources.ResourceHeapCount = M.Reflection.HeapSize[0];
+    Args.GroupCount[0] = 3;
+    Args.GroupCount[1] = 2;
+    Args.GroupCount[2] = 1;
+    Args.GroupShared = Shared;
+    Args.ExecutionGuard = &ExecutionGuard;
+    auto Entry =
+        reinterpret_cast<void (*)(const feme::cpu::FemeDispatchArgs *)>(
+            static_cast<std::uintptr_t>(M.Entry));
+    auto Invoke = [&] {
+      std::memset(Shared, 0, SIZE_T(M.Reflection.SharedSize));
+      std::memcpy(Shared + M.Reflection.SharedSize, Guard.data(), Guard.size());
+      Entry(&Args);
+      ++Invocations;
+      return !std::memcmp(Shared + M.Reflection.SharedSize, Guard.data(),
+                          Guard.size());
+    };
+    auto Dispatch = [&] {
+      bool Good = true;
+      for (unsigned Y = 0; Y < 2; ++Y)
+        for (unsigned X = 0; X < 3; ++X) {
+          Args.GroupID[0] = X;
+          Args.GroupID[1] = Y;
+          Good &= Invoke();
+        }
+      return Good;
+    };
+    bool Good = Dispatch() && Verify(First, 1000) && State.Accesses &&
+                State.Polls && !State.Failures;
+    auto FirstResult = First;
+    Descriptor.Data = Second.data() + 1;
+    Good &= Dispatch() && Verify(Second, 2000) && First == FirstResult &&
+            !State.Failures;
+    auto SecondResult = Second;
+    State.AccessResult = E_ACCESSDENIED;
+    auto Accesses = State.Accesses;
+    Good &= Invoke() && State.Accesses > Accesses && State.Failures &&
+            State.Recorded == E_ACCESSDENIED && Second == SecondResult &&
+            First == FirstResult;
+    State.Result = E_ABORT;
+    State.Recorded = S_OK;
+    State.AccessResult = S_OK;
+    Accesses = State.Accesses;
+    Good &= Invoke() && State.Accesses == Accesses &&
+            State.Recorded == E_ABORT && Second == SecondResult;
+    State.Result = State.Recorded = S_OK;
+    Fill(Second, 3000);
+    Good &= Dispatch() && Verify(Second, 3000) && First == FirstResult &&
+            State.Recorded == S_OK && State.AccessGeometry;
+#ifdef _WIN64
+    Good &= State.Unwound;
+#endif
+    std::printf("Transported bound execution words=%u ranges=%u "
+                "requirements=%u accesses=%u unwind=%u recovery=%u: %s\n",
+                Words, M.Reflection.RangeCount, M.Reflection.RequirementCount,
+                State.Accesses, unsigned(State.Unwound),
+                unsigned(State.Recorded == S_OK), Good ? "PASS" : "FAIL");
+    return Good;
+  }
+
   bool invoke(const Message &M) {
     if (!valid(M))
       return false;
-    struct Invocation {
-      unsigned Polls = 0, Failures = 0;
-      std::int32_t Result = S_OK, Recorded = S_OK;
-      const ExecutableArtifact *Code = nullptr;
-      bool Unwound = false;
-    } State;
+    if (M.Bindings)
+      return invokeBindings(M);
+    Invocation State;
     State.Code = this;
-    feme::cpu::FemeExecutionGuard ExecutionGuard{
-        [](void *Context) -> std::int32_t {
-          auto &S = *static_cast<Invocation *>(Context);
-          ++S.Polls;
-#ifdef _WIN64
-          S.Unwound |= S.Code->unwindsThroughCode();
-#endif
-          return S.Result;
-        },
-        [](void *Context, std::int32_t Result) {
-          auto &S = *static_cast<Invocation *>(Context);
-          ++S.Failures;
-          S.Recorded = Result;
-        },
-        &State};
+    auto ExecutionGuard = executionGuard(State);
     feme::cpu::FemeDispatchArgs Args{};
     Args.GroupCount[0] = Args.GroupCount[1] = Args.GroupCount[2] = 1;
     Args.ExecutionGuard = &ExecutionGuard;
@@ -711,7 +955,7 @@ struct ExecutableArtifact {
 };
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
-         Control Mode) {
+         Control Mode, bool Bindings) {
   Handle Job(CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return error("CreateJobObjectW");
@@ -743,6 +987,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   auto &M = *new (Shared.Data) Message;
   M.Words = Count;
   M.DXIL = DXIL;
+  M.Bindings = Bindings;
   M.Mode = Mode;
   auto *Input = reinterpret_cast<std::uint32_t *>(&M + 1);
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
@@ -907,8 +1152,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
             M.Info.BridgeVersion != FeMeWarpCompilerBridgeVersion ||
             !M.Info.ArtifactVersion || M.Info.Stage != 5 ||
             M.Info.WaveSize != 4 || !M.Info.HasNativeEntry ||
-            M.Info.GroupSize[0] != 1 || M.Info.GroupSize[1] != 1 ||
-            M.Info.GroupSize[2] != 1 || M.Info.Memory)))
+            M.Info.GroupSize[0] != (Bindings ? 5u : 1u) ||
+            M.Info.GroupSize[1] != (Bindings ? 3u : 1u) ||
+            M.Info.GroupSize[2] != (Bindings ? 2u : 1u) || M.Info.Memory)))
         return false;
       if (transportsCode(Mode) && M.Result == S_OK && !Artifact.valid(M))
         TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
@@ -940,20 +1186,21 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
       break;
     Sleep(10);
   }
-  bool Good =
-      Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
-      Observed.ProcessMemoryLimit == EnforcedLimit &&
-      Observed.JobMemoryLimit == EnforcedLimit &&
-      (Observed.BasicLimitInformation.LimitFlags & WorkerLimitFlags) ==
-          WorkerLimitFlags &&
-      Observed.PeakProcessMemoryUsed &&
-      Observed.PeakProcessMemoryUsed <= WorkerLimit &&
-      Observed.PeakJobMemoryUsed && Observed.PeakJobMemoryUsed <= WorkerLimit &&
-      M.Signature == Magic && M.Version == 2 && M.Words == Count &&
-      M.Mode == Mode && M.DXIL == unsigned(DXIL) && M.Limit == EnforcedLimit &&
-      std::memcmp(Input, Words, SIZE_T(Count) * 4) == 0 &&
-      std::memcmp(Tail, Guard.data(), Guard.size()) == 0 &&
-      Artifact.guardsIntact();
+  bool Good = Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
+              Observed.ProcessMemoryLimit == EnforcedLimit &&
+              Observed.JobMemoryLimit == EnforcedLimit &&
+              (Observed.BasicLimitInformation.LimitFlags & WorkerLimitFlags) ==
+                  WorkerLimitFlags &&
+              Observed.PeakProcessMemoryUsed &&
+              Observed.PeakProcessMemoryUsed <= WorkerLimit &&
+              Observed.PeakJobMemoryUsed &&
+              Observed.PeakJobMemoryUsed <= WorkerLimit &&
+              M.Signature == Magic && M.Version == ProtocolVersion &&
+              M.Words == Count && M.Mode == Mode && M.DXIL == unsigned(DXIL) &&
+              M.Limit == EnforcedLimit && M.Bindings == unsigned(Bindings) &&
+              std::memcmp(Input, Words, SIZE_T(Count) * 4) == 0 &&
+              std::memcmp(Tail, Guard.data(), Guard.size()) == 0 &&
+              Artifact.guardsIntact();
   std::printf(
       "Job detail total=%lu signature=%x words=%u/%u input=%d guard=%d "
       "calibration=%ld error=%lu stage=%u group=%u,%u,%u destroyed=%ld\n",
@@ -984,14 +1231,15 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     Good &= Result == E_INVALIDARG && M.Entered && M.Returned && M.Destroyed &&
             !M.StageAlive && !M.MemoryFailure;
   else if (Mode == Control::Relocate)
-    Good &= Result == S_OK && TransportResult == S_OK && M.Entered &&
-            M.Returned && M.Destroyed && !M.MemoryFailure && Artifact.invoke(M);
+    Good = Good && Result == S_OK && TransportResult == S_OK && M.Entered &&
+           M.Returned && M.Destroyed && !M.MemoryFailure &&
+           Artifact.invoke(M) && Artifact.guardsIntact();
   else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
-           Mode == Control::BadMetadata) {
+           Mode == Control::BadMetadata || Mode == Control::BadReflection) {
     Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && M.Entered &&
             M.Returned && M.Destroyed && !M.MemoryFailure &&
             !Artifact.Invocations && !Artifact.valid(M);
-    if (Mode == Control::BadEntry)
+    if (Mode == Control::BadEntry || Mode == Control::BadReflection)
       Good &= M.Result == S_OK && M.StageAlive &&
               RejectedOperation == Request::None;
     else
@@ -1088,15 +1336,23 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   return 2;
 #else
-  if (Argc < 2 || Argc > 3 || (Argc == 3 && std::wcscmp(Argv[2], L"--dxil")))
+  if (Argc < 2 || Argc > 4)
     return 2;
+  bool DXIL = false, Bindings = false;
+  for (int I = 2; I < Argc; ++I) {
+    if (!std::wcscmp(Argv[I], L"--dxil") && !DXIL)
+      DXIL = true;
+    else if (!std::wcscmp(Argv[I], L"--bindings") && !Bindings)
+      Bindings = true;
+    else
+      return 2;
+  }
   bool Good = false;
   {
     Handle File, Mapping;
     View Mapped;
     const std::uint32_t *Words = nullptr;
     std::uint32_t Count = 0;
-    bool DXIL = Argc == 3;
     if (!readInput(Argv[1], DXIL, File, Mapping, Mapped, Words, Count)) {
       std::fputs("Invalid compiler isolation fixture\n", stderr);
       return 2;
@@ -1107,8 +1363,10 @@ int wmain(int Argc, wchar_t **Argv) {
           Control::Compile, Control::InvalidProgram, Control::Exit,
           Control::Timeout, Control::Compile, Control::Relocate,
           Control::BadMetadata, Control::BadPacket, Control::BadEntry,
-          Control::MixedAdmission, Control::Relocate})
-      Good &= run(Words, Count, DXIL, Mode);
+          Control::MixedAdmission, Control::BadReflection, Control::Relocate}) {
+      if (Mode != Control::BadReflection || Bindings)
+        Good &= run(Words, Count, DXIL, Mode, Bindings);
+    }
   }
   Good &= !CleanupFailures;
   std::puts(Good ? "Bounded compiler process experiment PASS"

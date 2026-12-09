@@ -5,6 +5,7 @@
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
 // RUN: feme-warp-compiler-test %t.dxbc --dispatch | FileCheck %s
+// RUN: feme-warp-compiler-isolation-test %t.dxbc --bindings | FileCheck %s --check-prefix=TRANSPORT
 
 // Exchange the next local thread's global index through groupshared memory.
 // Six 30-thread groups exercise partial four-lane waves and a group barrier.
@@ -33,3 +34,8 @@ store_raw u0.x, r0.x, r1.x
 ret
 
 // CHECK: native grouped dispatch and concurrent PSOs PASS
+// TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}recovery=1: PASS
+// TRANSPORT: Transport rejection mode=11 native=0x00000000 op=0 calls=0 guards=1: PASS
+// TRANSPORT: mode=11 result=0x8007000d {{.*}}active=0: PASS
+// TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}recovery=1: PASS
+// TRANSPORT: Bounded compiler process experiment PASS

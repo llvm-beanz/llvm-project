@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 parent-bound buffer transport experiment (checkpoint246)
+
+The compiler-free parent can now consume pointer-free actual range, binding and
+groupshared reflection for matching DXBC/DXIL raw-UAV shaders. After worker
+retirement, six5x3x2-thread groups exchange data through parent groupshared memory
+and read/write180 guarded words. Scalar checks cover every word, changed
+descriptor storage, unchanged old storage, real access denial, cooperative
+cancellation and fresh recovery. Actual Windows unwinding remains mandatory.
+Invalid heap-slot reflection is rejected before invocation after successful
+native compilation; buffer runs have fifteen controls, empty runs retain14.
+
+This is a fixed-capacity, single-raw-u0 diagnostic slice. Finish general binding/
+reflection/signature transport, external symbol resolution, synthetic/common
+and multi-object handling, production public compilation and complete admission
+of worker/parent/shared/startup/image/full-stack/artifact infrastructure from the
+same process-wide cap. Unknown-layout clean refusal and remaining admitted-
+operation gates remain. No production compiler implementation, profile/bridge,
+registration, policy exception or accounting exclusion changes; W2 is incomplete.
+
 ### W2 executable-section transport experiment (checkpoint245)
 
 The kernel-limited worker can now relocate real code for a distinct, compiler-free
@@ -2793,7 +2812,8 @@ this is not full LLVM/ORC construction or retained-metadata accounting.
 
 Checkpoint244 validates the kernel-limited compiler-process candidate;
 checkpoint245 adds actual executable/unwind transport and parent execution for
-an empty compute shader after worker retirement. Full binding/reflection and
+an empty compute shader after worker retirement; checkpoint246 additionally
+executes a parent-bound raw-UAV/groupshared shader. Full binding/reflection and
 external-reference transport, production integration and complete startup/
 transport/lifetime admission remain unimplemented; the table's compiler-
 construction and unknown-layout prerequisites remain open.

@@ -771,6 +771,47 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint246 parent-bound buffer transport
+
+The test worker now transports pointer-free CPU bound-range assignments,
+physical heap prefixes, groupshared size/alignment and existing C-ABI binding
+requirements. The compiler-free parent validates the fixture's raw-u0 contract
+and bounds, then places its descriptor at the actual reflected heap slot.
+Groupshared storage occupies a dedicated64KiB slab inside the existing16MiB
+arena; sections cannot overlap it. Fixed64-entry reflection capacity and the
+single-UAV fixture are test limits, not new product admission settings.
+
+The existing paired DXBC/DXIL grouped shaders execute after worker retirement:
+six5x3x2-thread groups exchange neighboring values through shared storage and
+read/write180 words. Independent scalar oracles check every result and outer
+canaries. Descriptor rebinding targets a second parent buffer without changing
+the first; real executed-access denial and execution cancellation leave storage
+unchanged, and fresh data/dispatch recover. Shared and section canaries are
+checked after invocation. Table-driven Windows unwinding remains required.
+Fifteen buffer controls add invalid reflected heap-slot rejection after successful
+native compile with zero invocations; empty fixtures retain their14 controls.
+
+Object undefined symbols fail explicitly in the worker instead of allowing
+child-process addresses into parent execution. External resolution is still
+unimplemented; this is a test safety boundary, not a new approved public
+clean-refusal exception. A review also closes a parent fail-open condition:
+compound boolean assignment evaluated invocation even when an earlier envelope/
+retirement invariant had failed. Invocation now short-circuits on all prior
+checks and rechecks section canaries afterward.
+
+The initial focused4 pass7.66s. A worker-only unused SharedCapacity constant is
+moved into the parent branch; the subsequent build is warning-free and both
+direct fifteen-control buffer experiments pass, reporting180 words,1 range/
+requirement,1088 actual executed-access callbacks, unwind1 and recovery1.
+Logs: `build-rel\w2-v246-binding-transport-{build,tests}.log` and
+`build-rel\w2-v246-guarded-bindings-{build,dxbc,dxil}.log`.
+These preliminary results are not clean-source full-suite evidence.
+
+No production compiler/DDI code or public contract changes. Complete reflection/
+signatures, other bindings and stages, external/synthetic/common/multiple-object
+support, production integration, full lifetime/residency admission and public
+quota recovery remain open alongside unknown-layout refusal and other W2 gates.
+
 #### Checkpoint245 actual executable-section transport
 
 The test-only worker now uses private compiler helpers and an alternate COFF
