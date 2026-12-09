@@ -1382,6 +1382,13 @@ writes, rejected entry addresses, rejected mixed admission and fresh transport
 recovery. Rejection phases, intact canaries, no accidental invocation and
 zero active job members are mandatory.
 
+Clean `fdb0904d6bd9` passes both direct fourteen-control experiments and native7
+in45.45s. The exact943 public controls pass in395.69s (941 required), with all11
+quota phases, ownership recovery and calibrated allocator probes intact.
+Actual same-shell-preflight `check-feme` passes4585 expanded/1504 unique physical
+cases in523.83s,15 skipped/10 unsupported. This is scoped validation, not a new
+complete public compiler-gate sweep or CTS execution.
+
 This is not public compilation or full shader transport. Finish runtime-binding/
 reflection and external-reference transport, synthetic/common and multi-object
 handling, and production admission of enforced worker ceilings plus parent/
@@ -2784,10 +2791,12 @@ allocations recover locally, and weak references keep the lease through free.
 The first-admission construction counterexample in the table is unchanged;
 this is not full LLVM/ORC construction or retained-metadata accounting.
 
-Checkpoint244 additionally validates the kernel-limited compiler-process
-candidate described above. Executable/binding transport, parent-side execution
-and complete startup/transport/lifetime admission are not yet implemented; the
-table's compiler-construction and unknown-layout prerequisites remain open.
+Checkpoint244 validates the kernel-limited compiler-process candidate;
+checkpoint245 adds actual executable/unwind transport and parent execution for
+an empty compute shader after worker retirement. Full binding/reflection and
+external-reference transport, production integration and complete startup/
+transport/lifetime admission remain unimplemented; the table's compiler-
+construction and unknown-layout prerequisites remain open.
 
 Further passing profile controls cannot substitute for these prerequisites.
 W2 remains in progress; the static-sampler option2 decision remains the only

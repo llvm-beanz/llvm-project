@@ -821,6 +821,48 @@ or admission of parent/shared/startup/image/full-stack/artifact infrastructure.
 The original compiler-construction counterexample and other W2 gates remain;
 no new clean-refusal exception, accounting exclusion or W2 closure is claimed.
 
+Clean implementation `fdb0904d6bd9` passes native/compiler/ownership/isolation7
+in45.45s and exact943 public mip/normalized-sampler/residency/ownership controls
+in395.69s (941 required and two existing placed-residency diagnostics). All11
+phase-specific quota denials, both metadata-limit success markers, owner/cell
+recovery, both trace modes, actual shared-control-block allocation order/failure
+and all three calibrated allocation probes pass. Both direct fourteen-control
+DXBC/DXIL transports pass: each positive artifact uses3 sections/12288 occupied
+section-page bytes within the separately committed16MiB arena,10 requests,
+3 actual guard polls,1 recorded E_ABORT and a successful table-driven unwind.
+Metadata and packet rejection identify Describe7 and Copy5 respectively; invalid
+entry rejection follows successful native compilation without invocation.
+Every worker retires with1 total/0 active job members and intact canaries.
+The actual tight DXBC/DXIL private-commit limit/peak is1982464/1986560 bytes
+respectively, not a total resident-memory charge.
+
+The warmed production DXIL observer still measures585 direct CRT requests/
+152444 cumulative requested bytes before its first admission callback, including
+first-callback denial. It restores all four imports and observes native OOM/
+null shader for denial. This remains a concrete production counterexample;
+passing isolated transport does not erase it. No full compiler admission claim
+is made.
+
+After the same-shell joined Vulkan summary confirms `FeMe CPU Vulkan Device`,
+the actual sccache/assertions/no-PCH `check-feme` target passes4585 expanded/
+1504 unique physical cases in523.83s,15 skipped/10 unsupported. The existing
+system-Vulkan-CTS feature remains unavailable; this does not establish a CTS
+execution result. Main/package compiler hashes match, the package reports
+the exact committed source, and private compiler helpers are absent from PE
+exports. Profile242/bridge24 inventory remains10955 required/10976 compiler/
+11010 total public-package registrations.
+Logs: `build-rel\w2-v245-{full-source,committed-build,committed-native-*,
+committed-focused,committed-public,committed-ownership,committed-*-allocations,
+committed-isolation-dxbc,committed-isolation-dxil,construction,supervisor-imports,
+compiler-exports,binary-hashes,vulkan-preflight,check-feme}.log`.
+Compiler/main/package SHA256:
+`2534bfdc5a5ebb4fd138441a2d4862207a4abd92fdd116dd37d3ff02ea4ad3cc`;
+shim `cc60876b8b2d21767b41ab6efe9f14cbe7f21d0a8a1beadb4d8d5bdc014eaac0`;
+worker `ed6beb267b40508fe40b6536f40688b4b96f1076b763e2a0ca1b9167d0d2f746`;
+supervisor `8dfdf65d5d1371bc4d3051bc3e0933a9c25248ec50157c3b53015c2251a072c0`.
+These hashes identify the fully tested implementation, not subsequent
+documentation-only provenance relinks.
+
 #### Checkpoint244 actual kernel-limited compiler process
 
 Adds a compiler-free supervisor and a GUI-subsystem worker that compiles the
