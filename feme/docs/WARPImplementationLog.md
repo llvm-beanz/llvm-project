@@ -808,6 +808,37 @@ The full public8168/main4582 baseline at clean profile232 remains separate.
 Other foreign families/planes, general clean refusal, compiler/construction
 accounting and remaining W2 admitted-operation matrices remain open.
 
+At clean2c5b598da87118da323b58b226e226f0a0f99c88, the rebuilt main/package
+compiler DLL hash matches
+`efc4814adf38174cbc7ae989c3b8de7d34d4ac08f4da3740bdf92717a478dcb6`;
+the shim hash is
+`9321f9e40d789e12766acc31fc9960b477b0767498858fbbd6f8a9e5c5f55d5b`.
+All153 selected required public controls pass in17.48s, with exact-name coverage
+of all72 new gates and144 sharing gates. Native provenance reports the exact
+source revision; actual sizing8 and submission6 remain allocation free under
+the calibrated Debug CRT controls. Actual `check-feme` passes4582 expanded
+cases and1502 unique physical tests,15 skipped and10 unsupported, in705.63s
+after same-shell FeMe CPU Vulkan preflight. Evidence:
+`build-rel\w2-v233-public-regression.log`,
+`w2-v233-committed-{provenance,layout-allocations,submission-allocations}.log`,
+`w2-v233-vulkan-preflight.log`, `w2-v233-full-source.log` and
+`w2-v233-check-feme.log`. The complete public8168 sweep remains the separately
+pinned profile232 baseline; this is not a relabeled full8240 sweep or a
+controlled performance comparison.
+
+A read-only follow-up reproduces valid array-import removal for all23 remaining
+mapped typed formats (`build-rel\w2-v233-unmodified-typed-*-array-inbound.log`).
+Session-only canonical/inline-geometry hooks independently measure416 guarded
+controls,26 formats by four shapes by four stock/owned routes, with DWORD-row
+alignment,16-byte nonvolume slices/mip starts and packed volume slices
+(`w2-v233-compact-row4-*.log`). Both process-local entries are restored and the
+DLL file is unchanged. Preserve `w2-v233-compact-62-mips-owned-to-stock.log`:
+the earlier row1 candidate corrupts R8 row1 at readback byte768; it is not a
+passing contract. The successful broader candidate is not yet production
+acceptance. A future geometry change must preserve older explicit version1
+row1/512-byte-slice metadata, required pitches and the independently selected
+foreign format boundary. No BC/plane contract is inferred.
+
 #### Profile v232 public submission ownership admission
 
 The new bounded public control verifies the profile231 ownership charges

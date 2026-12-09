@@ -1390,6 +1390,14 @@ including144 sharing gates. This implements the known R32-family contracts;
 it does not establish general unknown-layout refusal or complete W2 acceptance.
 The full profile232 baseline remains separately pinned below.
 
+At clean2c5b598da871, all153 selected required controls pass in17.48s.
+Native provenance and calibrated sizing/submission allocation diagnostics pass.
+Actual full `check-feme` passes4582 expanded cases and1502 physical tests,
+15 skipped and10 unsupported, in705.63s after same-shell FeMe Vulkan preflight.
+This is not a full8240 public sweep. Further read-only work reproduces23 other
+mapped typed import removals and measures a416-control DWORD-row compact
+candidate; it is not yet implemented and does not close those remaining gates.
+
 ### W2 public submission admission (profile232)
 
 The new required owned-runtime control forces the two ownership boundaries
