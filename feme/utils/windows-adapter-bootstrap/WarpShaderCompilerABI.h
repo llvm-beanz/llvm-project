@@ -81,6 +81,42 @@ struct FeMeWarpBindingRequirement {
   std::uint32_t ComponentType = 0;
 };
 
+/// Borrowed normalized root records. Kind uses serialized root kinds:
+/// 0 table, 1 constants, 2 CBV, 3 SRV, 4 UAV. Namespace is 1/2/3/4.
+struct FeMeWarpRootBinding {
+  std::uint32_t Size = sizeof(FeMeWarpRootBinding);
+  std::uint32_t Namespace = 0;
+  std::uint32_t Space = 0;
+  std::uint32_t Register = 0;
+  std::uint32_t Count = 0;
+  std::uint32_t Kind = 0;
+  std::uint32_t Visibility = 0;
+};
+
+struct FeMeWarpRootStaticSampler {
+  std::uint32_t Size = sizeof(FeMeWarpRootStaticSampler);
+  std::uint32_t Space = 0;
+  std::uint32_t Register = 0;
+  std::uint32_t Filter = 0;
+  std::uint32_t Visibility = 0;
+};
+
+/// Projects an already validated root owner without constructing containers.
+/// Readers must be allocation-free, return S_OK for every declared record and
+/// keep all input records unchanged through validation. Other results propagate
+/// as failures; S_FALSE within a declared count is invalid input, not EOF.
+struct FeMeWarpRootSignatureView {
+  std::uint32_t Size = sizeof(FeMeWarpRootSignatureView);
+  std::uint32_t Flags = 0;
+  std::uint32_t BindingCount = 0;
+  std::uint32_t StaticSamplerCount = 0;
+  const void *Context = nullptr;
+  std::int32_t (*GetBinding)(const void *, std::uint32_t,
+                             FeMeWarpRootBinding *) = nullptr;
+  std::int32_t (*GetStaticSampler)(const void *, std::uint32_t,
+                                   FeMeWarpRootStaticSampler *) = nullptr;
+};
+
 /// Actual dense extent of one unbounded shader declaration, not a heap size
 /// inferred from individual bindings. Class 0/1/2 selects buffer/image/sampler;
 /// Namespace 1/2/3/4 selects SRV/UAV/CBV/sampler. Zero Count is an empty range.
@@ -290,6 +326,11 @@ extern "C" FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpValidateComputeRootSignature(void *CompiledShader,
                                      const std::uint8_t *Root,
                                      std::uint32_t RootSize);
+/// Validate existing normalized owner records against complete captured shader
+/// declarations. Additive interface; existing serialized-root API remains.
+FEME_WARP_COMPILER_API std::int32_t
+FeMeWarpValidateNormalizedComputeRoot(void *CompiledShader,
+                                      const FeMeWarpRootSignatureView *Root);
 /// Return S_FALSE at the end; both shader and retained pipeline are accepted.
 FEME_WARP_COMPILER_API std::int32_t
 FeMeWarpGetComputeBindingRequirement(void *CompiledShader, std::uint32_t Index,

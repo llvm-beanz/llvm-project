@@ -771,6 +771,29 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint252 normalized-root bridge
+
+Add a checked borrowed private ABI projection into the shared root checker;
+retain all existing layouts, bridge24 and the serialized API. Use complete
+original retained requirements, not lossy public binding enumeration. Validate
+every declared row; preserve callback E_OUTOFMEMORY/E_FAIL, including a failure
+after initial validation, and reject S_FALSE as malformed declared input.
+Existing compatibility controls compare serialized and normalized paths,
+including2033 samplers. Malformed envelopes/readers/overflow/filter and fresh
+recovery are covered. Initial test compilation finds an existing local-name
+collision; rename InvalidBytes without weakening warnings. Initial corrected
+root test passes6.57s; the late-reader control passes15.64s.
+
+The actual compiler CRT-import observer calibrates4 requests/192 bytes, then
+observes one504-byte request for equivalent serialized acceptance and zero
+requests for normalized acceptance, uncovered rejection, malformed rejection
+and recovery. Imports restore successfully. Diagnostics print bounded scalar
+requirement/failure data, not allocated LLVM errors or arbitrary function names.
+Evidence: `build-rel\w2-v252-{normalized-allocation-probe-build,
+normalized-allocations,late-reader-build,late-reader-root}.log`; retain the
+initial collision build failure separately. UMD integration, clean public/full
+regressions and production worker/lifetime admission remain pending.
+
 #### Checkpoint251 native root-validation scratch
 
 Source review of the next native normalized-root consumer finds original

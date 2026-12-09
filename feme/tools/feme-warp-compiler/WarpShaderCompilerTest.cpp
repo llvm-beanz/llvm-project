@@ -546,6 +546,83 @@ static bool testCounterGuard(const std::vector<std::uint32_t> &Tokens,
   return Good;
 }
 
+static FeMeWarpRootSignatureView
+rootView(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC &Desc) {
+  const auto &Root = Desc.Desc_1_1;
+  FeMeWarpRootSignatureView View;
+  View.Flags = Root.Flags;
+  View.Context = &Desc;
+  View.StaticSamplerCount = Root.NumStaticSamplers;
+  for (UINT I = 0; I < Root.NumParameters; ++I) {
+    const auto &Parameter = Root.pParameters[I];
+    View.BindingCount +=
+        Parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
+            ? Parameter.DescriptorTable.NumDescriptorRanges
+            : 1;
+  }
+  View.GetBinding = [](const void *Context, std::uint32_t Index,
+                       FeMeWarpRootBinding *Output) -> std::int32_t {
+    const auto &Root =
+        static_cast<const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *>(Context)
+            ->Desc_1_1;
+    for (UINT I = 0; I < Root.NumParameters; ++I) {
+      const auto &Parameter = Root.pParameters[I];
+      if (Parameter.ParameterType ==
+          D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
+        const auto &Table = Parameter.DescriptorTable;
+        if (Index < Table.NumDescriptorRanges) {
+          const auto &Range = Table.pDescriptorRanges[Index];
+          *Output = {sizeof(*Output),
+                     std::uint32_t(Range.RangeType) + 1,
+                     Range.RegisterSpace,
+                     Range.BaseShaderRegister,
+                     Range.NumDescriptors,
+                     0,
+                     std::uint32_t(Parameter.ShaderVisibility)};
+          return S_OK;
+        }
+        Index -= Table.NumDescriptorRanges;
+        continue;
+      }
+      if (Index) {
+        --Index;
+        continue;
+      }
+      bool Constants =
+          Parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+      *Output = {sizeof(*Output),
+                 Parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV ? 1u
+                 : Parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_UAV
+                     ? 2u
+                     : 3u,
+                 Constants ? Parameter.Constants.RegisterSpace
+                           : Parameter.Descriptor.RegisterSpace,
+                 Constants ? Parameter.Constants.ShaderRegister
+                           : Parameter.Descriptor.ShaderRegister,
+                 1,
+                 std::uint32_t(Parameter.ParameterType),
+                 std::uint32_t(Parameter.ShaderVisibility)};
+      return S_OK;
+    }
+    return E_INVALIDARG;
+  };
+  View.GetStaticSampler =
+      [](const void *Context, std::uint32_t Index,
+         FeMeWarpRootStaticSampler *Output) -> std::int32_t {
+    const auto &Root =
+        static_cast<const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *>(Context)
+            ->Desc_1_1;
+    if (Index >= Root.NumStaticSamplers)
+      return E_INVALIDARG;
+    const auto &Sampler = Root.pStaticSamplers[Index];
+    *Output = {sizeof(*Output), Sampler.RegisterSpace, Sampler.ShaderRegister,
+               std::uint32_t(Sampler.Filter),
+               std::uint32_t(Sampler.ShaderVisibility)};
+    return S_OK;
+  };
+  return View;
+}
+
 static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
   void *Shader = nullptr, *Pipeline = nullptr, *Retained = nullptr;
   FeMeWarpCompiledShaderInfo Info;
@@ -597,11 +674,91 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
     auto Expected = Accepted ? S_OK : E_INVALIDARG;
     bool Passed =
         FeMeWarpValidateComputeRootSignature(Retained, Bytes, Size) == Expected;
+    auto View = rootView(Desc);
+    Passed &=
+        FeMeWarpValidateNormalizedComputeRoot(Retained, &View) == Expected;
     Passed &= FeMeWarpValidateComputeRootSignature(Retained, Bytes, 3) ==
               E_INVALIDARG;
     Blob->Release();
     return Passed;
   };
+  Good &= Check(true);
+  auto Valid = rootView(Desc);
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(nullptr, &Valid) == E_INVALIDARG;
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, nullptr) == E_INVALIDARG;
+  auto Invalid = Valid;
+  Invalid.Size = 0;
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid = Valid;
+  Invalid.Flags = 0x80000000u;
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid = Valid;
+  Invalid.GetBinding = nullptr;
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid = Valid;
+  Invalid.GetBinding = [](const void *, std::uint32_t,
+                          FeMeWarpRootBinding *) -> std::int32_t {
+    return S_FALSE;
+  };
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid.GetBinding = [](const void *, std::uint32_t,
+                          FeMeWarpRootBinding *) -> std::int32_t {
+    return E_OUTOFMEMORY;
+  };
+  Good &= FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) ==
+          E_OUTOFMEMORY;
+  Invalid.GetBinding = [](const void *, std::uint32_t,
+                          FeMeWarpRootBinding *) -> std::int32_t {
+    return E_FAIL;
+  };
+  Good &= FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_FAIL;
+  Invalid.GetBinding = [](const void *, std::uint32_t,
+                          FeMeWarpRootBinding *Output) -> std::int32_t {
+    *Output = {sizeof(*Output), 1, 0, UINT32_MAX, 2, 0, 0};
+    return S_OK;
+  };
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid = Valid;
+  Invalid.StaticSamplerCount = 1;
+  Invalid.GetStaticSampler = nullptr;
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid.GetStaticSampler = [](const void *, std::uint32_t,
+                                FeMeWarpRootStaticSampler *) -> std::int32_t {
+    return S_FALSE;
+  };
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  Invalid.GetStaticSampler =
+      [](const void *, std::uint32_t,
+         FeMeWarpRootStaticSampler *Output) -> std::int32_t {
+    *Output = {sizeof(*Output), 0, 0, UINT32_MAX, 0};
+    return S_OK;
+  };
+  Good &=
+      FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
+  struct LateFailure {
+    FeMeWarpRootSignatureView Valid;
+    mutable std::uint32_t Calls = 0;
+  } Late{Valid};
+  Invalid = Valid;
+  Invalid.Context = &Late;
+  Invalid.GetBinding = [](const void *Context, std::uint32_t Index,
+                          FeMeWarpRootBinding *Output) -> std::int32_t {
+    const auto &State = *static_cast<const LateFailure *>(Context);
+    if (++State.Calls > State.Valid.BindingCount)
+      return E_OUTOFMEMORY;
+    return State.Valid.GetBinding(State.Valid.Context, Index, Output);
+  };
+  Good &= FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) ==
+          E_OUTOFMEMORY;
   Good &= Check(true);
   Ranges[0].RegisterSpace = 8;
   Good &= Check(false);
@@ -662,12 +819,12 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
   Desc.Desc_1_1.NumStaticSamplers = 0;
   Parameters[2] = SamplerTable;
   Good &= Check(true);
-  const std::uint8_t Invalid[] = {1, 2, 3};
-  Good &=
-      FeMeWarpValidateComputeRootSignature(nullptr, Invalid, 3) == E_INVALIDARG;
+  const std::uint8_t InvalidBytes[] = {1, 2, 3};
+  Good &= FeMeWarpValidateComputeRootSignature(nullptr, InvalidBytes, 3) ==
+          E_INVALIDARG;
   Good &= FeMeWarpValidateComputeRootSignature(Retained, nullptr, 3) ==
           E_INVALIDARG;
-  Good &= FeMeWarpValidateComputeRootSignature(Retained, Invalid, 0) ==
+  Good &= FeMeWarpValidateComputeRootSignature(Retained, InvalidBytes, 0) ==
           E_INVALIDARG;
   std::vector<std::uint8_t> LargeInvalid(65537);
   Good &= FeMeWarpValidateComputeRootSignature(

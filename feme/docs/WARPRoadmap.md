@@ -1366,6 +1366,21 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 normalized-root bridge (checkpoint252)
+
+An additive private bridge projects borrowed normalized root records into the
+shared checker against complete retained shader requirements. It validates all
+declared rows, preserves reader error classes (including late failures), rejects
+S_FALSE within declared counts and emits bounded scalar diagnostics without
+constructing LLVM errors. Existing serialized-root APIs and bridge24 remain.
+The existing retained-wrapper compatibility matrix compares both paths,
+including2033 static samplers; malformed-reader and recovery cases also pass.
+An actual compiler-import probe calibrates four requests/192 bytes, observes
+one504-byte request in the old positive parser, and zero requests in normalized
+positive, uncovered, malformed and recovery calls. Imports are restored.
+Native UMD integration and removal of serialization remain required; this
+additive foundation does not close production compiler admission or W2.
+
 ### W2 native root-validation scratch (checkpoint251)
 
 The actual Debug UMD validator still made one unadmitted CRT allocation for

@@ -1750,6 +1750,21 @@ accept/reject controls (the empty ninth control allocates neither before nor
 after). Native pipeline validation's separate owned frontend root parse remains
 open; this fix is not a new exclusion, cap, ABI or compiler-isolation claim.
 
+Checkpoint252 adds a private normalized-root bridge over borrowed callback
+records, retaining the serialized interface and existing ABI layouts/version.
+It validates record envelopes/enums/extents and every declared reader row
+before checking full original retained shader requirements. Reader failures
+remain distinct from root incompatibility, including failures during the
+subsequent compatibility traversal; S_FALSE inside a declared count is invalid.
+Diagnostics contain bounded scalar fields rather than allocated LLVM errors or
+unbounded function names. Callers must retain immutable, already validated root
+owners and supply allocation-free readers. This is not an arbitrary root-layout
+parser: native creation must still validate complete DDI layout semantics.
+The actual compiler-import probe observes zero requests for normalized
+acceptance, incompatibility, malformed rows and recovery, versus one504-byte
+request for the equivalent serialized positive control. UMD integration and
+eliminating its now-redundant serialization remain separate required work.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
