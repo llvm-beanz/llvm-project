@@ -8,11 +8,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
+#include "feme/Target/CPU/RuntimeABI.h"
 
 #ifdef FEME_WARP_ISOLATION_WORKER
+#include "WarpCompilerInternal.h"
+#include "llvm/ExecutionEngine/RTDyldMemoryManager.h"
+#include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/ErrorHandling.h"
+#include <memory>
+#include <utility>
+#include <vector>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -30,6 +38,9 @@ constexpr DWORD WorkerOOM = 0xe0460001;
 constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
+constexpr std::uint32_t MaxSections = 32;
+constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
+constexpr std::uint32_t PacketSize = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr DWORD WorkerLimitFlags =
     JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY |
@@ -46,12 +57,43 @@ enum class Control : std::uint32_t {
   TightCompile,
   Exit,
   Timeout,
-  InvalidProgram
+  InvalidProgram,
+  Relocate,
+  BadPacket,
+  BadEntry,
+  MixedAdmission,
+  BadMetadata
+};
+
+bool transportsCode(Control Mode) {
+  return Mode == Control::Relocate || Mode == Control::BadPacket ||
+         Mode == Control::BadEntry || Mode == Control::BadMetadata;
+}
+
+enum class Request : std::uint32_t {
+  None,
+  Code,
+  ReadOnly,
+  ReadWrite,
+  Unwind,
+  Copy,
+  Finalize,
+  Describe
+};
+
+struct Packet {
+  Request Operation = Request::None;
+  std::uint32_t Section = 0;
+  std::uint64_t Size = 0;
+  std::uint64_t Alignment = 0;
+  std::uint64_t Address = 0;
+  std::uint64_t Offset = 0;
+  HRESULT Result = E_PENDING;
 };
 
 struct Message {
   std::uint32_t Signature = Magic;
-  std::uint32_t Version = 1;
+  std::uint32_t Version = 2;
   std::uint32_t Words = 0;
   std::uint32_t DXIL = 0;
   Control Mode = Control::Compile;
@@ -67,6 +109,11 @@ struct Message {
   HRESULT Result = E_UNEXPECTED;
   DWORD Error = 0;
   FeMeWarpCompiledShaderInfo Info;
+  std::uint64_t Entry = 0;
+  std::uint32_t ExecutionFlags = 0;
+  LONG AdmissionCalls = 0;
+  Packet Transfer;
+  std::array<unsigned char, PacketSize> Payload{};
 };
 
 bool error(const char *Operation) {
@@ -154,9 +201,157 @@ struct WorkerHandlers {
   }
 };
 
+class RemoteMemoryManager;
+struct RemoteLinkState {
+  std::vector<RemoteMemoryManager *> Managers;
+};
+
+class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
+  struct Section {
+    void *Local;
+    std::uint64_t Remote;
+    std::uint32_t Index;
+    SIZE_T Size;
+    bool Described = false;
+  };
+  Message &M;
+  HANDLE Go, Done;
+  std::vector<Section> Sections;
+  std::shared_ptr<RemoteLinkState> State;
+  bool Failed = false;
+
+  bool request(Packet P) {
+    M.Transfer = P;
+    if (!SetEvent(Done) || WaitForSingleObject(Go, 30000) != WAIT_OBJECT_0) {
+      error("Compiler transfer handshake");
+      return false;
+    }
+    return M.Transfer.Result == S_OK;
+  }
+
+  std::uint8_t *allocate(uintptr_t Size, unsigned Alignment, Request Kind) {
+    Packet P;
+    P.Operation = Kind;
+    P.Size = Size;
+    P.Alignment = Alignment;
+    if (!Size || Size > ArtifactLimit || Sections.size() == MaxSections ||
+        !request(P))
+      return nullptr;
+    auto *Local =
+        VirtualAlloc(nullptr, Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!Local) {
+      auto LastError = GetLastError();
+      if (LastError == ERROR_NOT_ENOUGH_MEMORY ||
+          LastError == ERROR_COMMITMENT_LIMIT ||
+          LastError == ERROR_NOT_ENOUGH_QUOTA)
+        allocationFailure();
+      error("Allocate local relocation storage");
+      return nullptr;
+    }
+    Sections.push_back({Local, M.Transfer.Address, M.Transfer.Section, Size});
+    return static_cast<std::uint8_t *>(Local);
+  }
+
+public:
+  using llvm::RTDyldMemoryManager::notifyObjectLoaded;
+
+  RemoteMemoryManager(Message &M, HANDLE Go, HANDLE Done,
+                      std::shared_ptr<RemoteLinkState> State)
+      : M(M), Go(Go), Done(Done), State(std::move(State)) {
+    this->State->Managers.push_back(this);
+  }
+  ~RemoteMemoryManager() override {
+    auto &Managers = State->Managers;
+    Managers.erase(std::remove(Managers.begin(), Managers.end(), this),
+                   Managers.end());
+    for (auto &S : Sections)
+      if (!VirtualFree(S.Local, 0, MEM_RELEASE)) {
+        error("Free local relocation storage");
+        ++CleanupFailures;
+      }
+  }
+
+  std::uint8_t *allocateCodeSection(uintptr_t Size, unsigned Alignment,
+                                    unsigned, llvm::StringRef) override {
+    return allocate(Size, Alignment, Request::Code);
+  }
+
+  std::uint8_t *allocateDataSection(uintptr_t Size, unsigned Alignment,
+                                    unsigned, llvm::StringRef Name,
+                                    bool ReadOnly) override {
+    return allocate(Size, Alignment,
+                    Name == ".pdata"
+                        ? Request::Unwind
+                        : (ReadOnly ? Request::ReadOnly : Request::ReadWrite));
+  }
+
+  void notifyObjectLoaded(llvm::RuntimeDyld &Dyld,
+                          const llvm::object::ObjectFile &) override {
+    for (const auto &S : Sections)
+      Dyld.mapSectionAddress(S.Local, S.Remote);
+  }
+
+  void describe(const llvm::object::ObjectFile &Object,
+                const llvm::RuntimeDyld::LoadedObjectInfo &Info) {
+    for (const auto &Source : Object.sections()) {
+      auto Address = Info.getSectionLoadAddress(Source);
+      if (!Address)
+        continue;
+      for (auto &S : Sections) {
+        if (S.Remote != Address || S.Described)
+          continue;
+        Packet P;
+        P.Operation = Request::Describe;
+        P.Section = S.Index;
+        P.Size = M.Mode == Control::BadMetadata ? S.Size + 1 : Source.getSize();
+        if (!request(P)) {
+          Failed = true;
+          return;
+        }
+        S.Described = true;
+      }
+    }
+  }
+
+  // The parent owns Windows unwind registration.
+  void registerEHFrames(std::uint8_t *, std::uint64_t, SIZE_T) override {}
+  void deregisterEHFrames() override {}
+
+  bool finalizeMemory(std::string *Error) override {
+    auto Fail = [&] {
+      if (Error)
+        *Error = "remote executable section transfer failed";
+      return true;
+    };
+    if (Failed)
+      return Fail();
+    std::uint64_t Base = UINT64_MAX;
+    for (const auto &S : Sections) {
+      if (!S.Described)
+        return Fail();
+      Base = std::min(Base, S.Remote);
+      for (SIZE_T Offset = 0; Offset < S.Size;) {
+        SIZE_T Bytes = std::min(S.Size - Offset, SIZE_T(PacketSize));
+        std::memcpy(M.Payload.data(),
+                    static_cast<unsigned char *>(S.Local) + Offset, Bytes);
+        Packet P;
+        P.Operation = Request::Copy;
+        P.Section = S.Index;
+        P.Offset = Offset;
+        P.Size = M.Mode == Control::BadPacket ? S.Size + 1 : Bytes;
+        if (!request(P))
+          return Fail();
+        Offset += Bytes;
+      }
+    }
+    Packet P;
+    P.Operation = Request::Finalize;
+    P.Address = Base;
+    return request(P) ? false : Fail();
+  }
+};
+
 int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
-  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
   View Shared;
   Shared.Data = MapViewOfFile(Mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
   if (!Shared.Data)
@@ -164,7 +359,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   auto &M = *static_cast<Message *>(Shared.Data);
   WorkerMessage = &M;
   WorkerHandlers Handlers;
-  if (M.Signature != Magic || M.Version != 1 || M.Words < 2 ||
+  if (M.Signature != Magic || M.Version != 2 || M.Words < 2 ||
       M.Words > MaxWords || M.DXIL > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
@@ -197,8 +392,44 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
     InterlockedExchange(&M.Entered, 1);
     void *Shader = nullptr;
     auto Count = M.Words - unsigned(M.Mode == Control::InvalidProgram);
-    M.Result = Compile(reinterpret_cast<const std::uint32_t *>(&M + 1), Count,
-                       &Shader, &M.Info);
+    auto *Words = reinterpret_cast<const std::uint32_t *>(&M + 1);
+    if (transportsCode(M.Mode) || M.Mode == Control::MixedAdmission) {
+      auto State = std::make_shared<RemoteLinkState>();
+      auto Link = [&M, Go, Done,
+                   State]() -> std::unique_ptr<llvm::RTDyldMemoryManager> {
+        return std::make_unique<RemoteMemoryManager>(M, Go, Done, State);
+      };
+      auto Notify = [State](const llvm::object::ObjectFile &Object,
+                            const llvm::RuntimeDyld::LoadedObjectInfo &Info) {
+        for (auto *Manager : State->Managers)
+          Manager->describe(Object, Info);
+      };
+      auto RemoteCompile =
+          M.DXIL ? feme::warp::compileDXILProgram : feme::warp::compileRawDXBC;
+      FeMeWarpMemoryCallbacks Callbacks;
+      Callbacks.Context = &M;
+      Callbacks.Reserve = [](void *Context, std::uint64_t,
+                             void **Lease) -> std::int32_t {
+        InterlockedIncrement(&static_cast<Message *>(Context)->AdmissionCalls);
+        *Lease = nullptr;
+        return E_OUTOFMEMORY;
+      };
+      Callbacks.Release = [](void *, void *) {};
+      if (M.Mode == Control::MixedAdmission)
+        M.Info.Memory = &Callbacks;
+      M.Result = RemoteCompile(Words, Count, &Shader, &M.Info, Link, Notify);
+      M.Info.Memory = nullptr;
+      if (M.Result == S_OK && Shader) {
+        const auto &Stage = feme::warp::getCompiledStage(Shader);
+        M.Entry = reinterpret_cast<std::uintptr_t>(Stage.EntryFn);
+        M.ExecutionFlags = unsigned(Stage.SupportsExecutionGuard) |
+                           (unsigned(Stage.SupportsRuntimeBindings) << 1);
+        if (M.Mode == Control::BadEntry)
+          M.Entry = UINT64_MAX;
+      }
+    } else {
+      M.Result = Compile(Words, Count, &Shader, &M.Info);
+    }
     InterlockedExchange(&M.StageAlive, Shader != nullptr);
     InterlockedExchange(&M.Returned, 1);
     if (!SetEvent(Done) || WaitForSingleObject(Go, 30000) != WAIT_OBJECT_0)
@@ -219,6 +450,265 @@ bool setLimits(HANDLE Job, SIZE_T Bytes) {
                                  &Limits, sizeof(Limits)) ||
          error("SetInformationJobObject limits");
 }
+
+struct ExecutableArtifact {
+  struct Section {
+    SIZE_T Offset = 0, Size = 0, Received = 0, LogicalSize = 0;
+    Request Kind = Request::None;
+    bool Finalized = false;
+    bool Registered = false;
+    bool Described = false;
+  };
+  void *Base = nullptr;
+  SIZE_T Used = 0;
+  std::array<Section, MaxSections> Sections{};
+  unsigned Count = 0, Transfers = 0;
+  unsigned Invocations = 0;
+
+  ~ExecutableArtifact() {
+#ifdef _WIN64
+    for (auto &S : Sections) {
+      if (S.Registered &&
+          !RtlDeleteFunctionTable(reinterpret_cast<PRUNTIME_FUNCTION>(
+              static_cast<unsigned char *>(Base) + S.Offset))) {
+        std::fputs("Delete transported unwind table failed\n", stderr);
+        ++CleanupFailures;
+      }
+    }
+#endif
+    if (Base && !VirtualFree(Base, 0, MEM_RELEASE)) {
+      error("Free transported executable");
+      ++CleanupFailures;
+    }
+  }
+
+  bool initialize() {
+    Base = VirtualAlloc(nullptr, ArtifactLimit, MEM_RESERVE | MEM_COMMIT,
+                        PAGE_READWRITE);
+    return Base || error("Allocate bounded executable arena");
+  }
+
+  HRESULT transfer(Message &M) {
+    auto &P = M.Transfer;
+    if (++Transfers > MaxSections * 4 + ArtifactLimit / PacketSize)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (P.Operation == Request::Code || P.Operation == Request::ReadOnly ||
+        P.Operation == Request::ReadWrite || P.Operation == Request::Unwind) {
+      SYSTEM_INFO System{};
+      GetSystemInfo(&System);
+      if (!Base || Count == Sections.size() || !P.Size ||
+          P.Size > ArtifactLimit || !P.Alignment ||
+          (P.Alignment & (P.Alignment - 1)) ||
+          P.Alignment > System.dwAllocationGranularity)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      SIZE_T Alignment =
+          std::max(SIZE_T(P.Alignment), SIZE_T(System.dwPageSize));
+      SIZE_T Offset = (Used + Alignment - 1) & ~(Alignment - 1);
+      SIZE_T Rounded = (SIZE_T(P.Size) + Guard.size() + System.dwPageSize - 1) &
+                       ~(SIZE_T(System.dwPageSize) - 1);
+      if (Offset > ArtifactLimit || Rounded > ArtifactLimit - Offset)
+        return E_OUTOFMEMORY;
+      P.Section = Count;
+      P.Address = reinterpret_cast<std::uintptr_t>(Base) + Offset;
+      Sections[Count++] = {Offset, SIZE_T(P.Size), 0, 0, P.Operation};
+      std::memcpy(static_cast<unsigned char *>(Base) + Offset + SIZE_T(P.Size),
+                  Guard.data(), Guard.size());
+      Used = Offset + Rounded;
+      return S_OK;
+    }
+    if (P.Operation == Request::Describe) {
+      if (P.Section >= Count)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      auto &S = Sections[P.Section];
+      if (S.Described || S.Finalized || S.Received || P.Size > S.Size)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      S.LogicalSize = SIZE_T(P.Size);
+      S.Described = true;
+      return S_OK;
+    }
+    if (P.Operation == Request::Copy) {
+      if (P.Section >= Count)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      auto &S = Sections[P.Section];
+      if (!S.Described || S.Finalized || !P.Size || P.Size > M.Payload.size() ||
+          P.Offset != S.Received || P.Size > S.Size - S.Received)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      std::memcpy(static_cast<unsigned char *>(Base) + S.Offset + S.Received,
+                  M.Payload.data(), SIZE_T(P.Size));
+      S.Received += SIZE_T(P.Size);
+      return S_OK;
+    }
+    if (P.Operation != Request::Finalize || !Count)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    std::uint64_t ImageBase = UINT64_MAX;
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto &S = Sections[I];
+      if (!S.Finalized) {
+        if (!S.Described || S.Received != S.Size)
+          return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+        ImageBase = std::min(
+            ImageBase,
+            std::uint64_t(reinterpret_cast<std::uintptr_t>(Base)) + S.Offset);
+      }
+    }
+    if (P.Address != ImageBase)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    for (unsigned I = 0; I < Count; ++I) {
+      auto &S = Sections[I];
+      if (S.Finalized)
+        continue;
+      auto *Address = static_cast<unsigned char *>(Base) + S.Offset;
+      DWORD Previous = 0;
+      DWORD Protection = S.Kind == Request::Code        ? PAGE_EXECUTE_READ
+                         : S.Kind == Request::ReadWrite ? PAGE_READWRITE
+                                                        : PAGE_READONLY;
+      if (!VirtualProtect(Address, S.Size, Protection, &Previous) ||
+          (S.Kind == Request::Code &&
+           !FlushInstructionCache(GetCurrentProcess(), Address, S.Size)))
+        return HRESULT_FROM_WIN32(GetLastError());
+#ifdef _WIN64
+      if (S.Kind == Request::Unwind) {
+        if (!S.LogicalSize || S.LogicalSize % sizeof(RUNTIME_FUNCTION) ||
+            !RtlAddFunctionTable(
+                reinterpret_cast<PRUNTIME_FUNCTION>(Address),
+                DWORD(S.LogicalSize / sizeof(RUNTIME_FUNCTION)), ImageBase))
+          return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+        S.Registered = true;
+      }
+#endif
+      S.Finalized = true;
+    }
+    return S_OK;
+  }
+
+  bool guardsIntact() const {
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto &S = Sections[I];
+      if (std::memcmp(static_cast<unsigned char *>(Base) + S.Offset + S.Size,
+                      Guard.data(), Guard.size()))
+        return false;
+    }
+    return true;
+  }
+
+  bool containsCode(std::uint64_t Address) const {
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto &S = Sections[I];
+      auto Start = reinterpret_cast<std::uintptr_t>(Base) + S.Offset;
+      if (S.Kind == Request::Code && Address >= Start &&
+          Address - Start < S.LogicalSize)
+        return true;
+    }
+    return false;
+  }
+
+  bool valid(const Message &M) const {
+    bool Finalized = Count != 0;
+    for (unsigned I = 0; I < Count; ++I)
+      Finalized &= Sections[I].Finalized;
+    if (!containsCode(M.Entry) || !Finalized || M.Entry > UINTPTR_MAX ||
+        M.ExecutionFlags != 1)
+      return false;
+    MEMORY_BASIC_INFORMATION Memory{};
+    if (VirtualQuery(
+            reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry)),
+            &Memory, sizeof(Memory)) != sizeof(Memory) ||
+        Memory.Protect != PAGE_EXECUTE_READ)
+      return false;
+#ifdef _WIN64
+    DWORD64 ImageBase = 0;
+    if (!RtlLookupFunctionEntry(M.Entry, &ImageBase, nullptr)) {
+      std::fprintf(stderr,
+                   "Transported entry has no unwind metadata: sections=%u\n",
+                   Count);
+      return false;
+    }
+#endif
+    return true;
+  }
+
+#ifdef _WIN64
+  bool unwindsThroughCode() const {
+    CONTEXT Context{};
+    RtlCaptureContext(&Context);
+    bool Generated = false;
+    for (unsigned I = 0; I < 32; ++I) {
+#ifdef _M_ARM64
+      auto PC = Context.Pc;
+#else
+      auto PC = Context.Rip;
+#endif
+      Generated |= containsCode(PC);
+      MEMORY_BASIC_INFORMATION Memory{};
+      if (Generated &&
+          VirtualQuery(reinterpret_cast<void *>(PC), &Memory, sizeof(Memory)) ==
+              sizeof(Memory) &&
+          Memory.AllocationBase == GetModuleHandleW(nullptr))
+        return true;
+      DWORD64 ImageBase = 0;
+      auto *Function = RtlLookupFunctionEntry(PC, &ImageBase, nullptr);
+      if (!Function)
+        return false;
+      void *HandlerData = nullptr;
+      DWORD64 Frame = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, ImageBase, PC, Function, &Context,
+                       &HandlerData, &Frame, nullptr);
+    }
+    return false;
+  }
+#endif
+
+  bool invoke(const Message &M) {
+    if (!valid(M))
+      return false;
+    struct Invocation {
+      unsigned Polls = 0, Failures = 0;
+      std::int32_t Result = S_OK, Recorded = S_OK;
+      const ExecutableArtifact *Code = nullptr;
+      bool Unwound = false;
+    } State;
+    State.Code = this;
+    feme::cpu::FemeExecutionGuard ExecutionGuard{
+        [](void *Context) -> std::int32_t {
+          auto &S = *static_cast<Invocation *>(Context);
+          ++S.Polls;
+#ifdef _WIN64
+          S.Unwound |= S.Code->unwindsThroughCode();
+#endif
+          return S.Result;
+        },
+        [](void *Context, std::int32_t Result) {
+          auto &S = *static_cast<Invocation *>(Context);
+          ++S.Failures;
+          S.Recorded = Result;
+        },
+        &State};
+    feme::cpu::FemeDispatchArgs Args{};
+    Args.GroupCount[0] = Args.GroupCount[1] = Args.GroupCount[2] = 1;
+    Args.ExecutionGuard = &ExecutionGuard;
+    auto Entry =
+        reinterpret_cast<void (*)(const feme::cpu::FemeDispatchArgs *)>(
+            static_cast<std::uintptr_t>(M.Entry));
+    Entry(&Args);
+    ++Invocations;
+    bool Good = State.Polls && !State.Failures;
+    State.Result = E_ABORT;
+    auto Before = State.Polls;
+    Entry(&Args);
+    ++Invocations;
+    Good &= State.Polls > Before && State.Failures && State.Recorded == E_ABORT;
+#ifdef _WIN64
+    Good &= State.Unwound;
+#endif
+    std::printf("Transported parent execution sections=%u bytes=%zu "
+                "requests=%u polls=%u failures=%u unwind=%u "
+                "recorded=0x%08x: %s\n",
+                Count, Used, Transfers, State.Polls, State.Failures,
+                unsigned(State.Unwound), unsigned(State.Recorded),
+                Good ? "PASS" : "FAIL");
+    return Good;
+  }
+};
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode) {
@@ -258,6 +748,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
   auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
   std::memcpy(Tail, Guard.data(), Guard.size());
+  ExecutableArtifact Artifact;
+  if (transportsCode(Mode) && !Artifact.initialize())
+    return false;
 
   Attributes Attr;
   SIZE_T AttrBytes = 0;
@@ -369,11 +862,44 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   if (!SetEvent(Go.Value))
     return error("Release compiler worker");
   bool TimedOut = false;
-  if (Mode == Control::Compile || Mode == Control::TightCompile ||
-      Mode == Control::Timeout || Mode == Control::InvalidProgram) {
+  HRESULT TransportResult = S_OK;
+  Request RejectedOperation = Request::None;
+  if (Mode != Control::Calibrate && Mode != Control::Exit) {
     HANDLE DoneOrExit[]{Done.Value, Process.Process.Value};
-    auto Wait = WaitForMultipleObjects(2, DoneOrExit, FALSE,
-                                       Mode == Control::Timeout ? 100 : 30000);
+    DWORD Wait;
+    for (;;) {
+      Wait = WaitForMultipleObjects(2, DoneOrExit, FALSE,
+                                    Mode == Control::Timeout ? 100 : 30000);
+      if (Wait != WAIT_OBJECT_0 || M.Returned || !transportsCode(Mode))
+        break;
+      auto Result = Artifact.transfer(M);
+      if (FAILED(Result)) {
+        std::fprintf(stderr,
+                     "Compiler transfer rejected: op=%u section=%u "
+                     "size=%llu offset=%llu address=%llx result=0x%08x\n",
+                     unsigned(M.Transfer.Operation), M.Transfer.Section,
+                     static_cast<unsigned long long>(M.Transfer.Size),
+                     static_cast<unsigned long long>(M.Transfer.Offset),
+                     static_cast<unsigned long long>(M.Transfer.Address),
+                     unsigned(Result));
+        for (unsigned I = 0; I < Artifact.Count; ++I) {
+          const auto &S = Artifact.Sections[I];
+          std::fprintf(stderr,
+                       "  section=%u kind=%u offset=%zu size=%zu logical=%zu "
+                       "received=%zu described=%u finalized=%u registered=%u\n",
+                       I, unsigned(S.Kind), S.Offset, S.Size, S.LogicalSize,
+                       S.Received, unsigned(S.Described), unsigned(S.Finalized),
+                       unsigned(S.Registered));
+        }
+        if (SUCCEEDED(TransportResult)) {
+          TransportResult = Result;
+          RejectedOperation = M.Transfer.Operation;
+        }
+      }
+      M.Transfer.Result = Result;
+      if (!SetEvent(Go.Value))
+        return error("Reply to compiler transfer");
+    }
     if (Wait == WAIT_OBJECT_0) {
       if (!M.Returned ||
           (M.Result == S_OK &&
@@ -384,6 +910,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
             M.Info.GroupSize[0] != 1 || M.Info.GroupSize[1] != 1 ||
             M.Info.GroupSize[2] != 1 || M.Info.Memory)))
         return false;
+      if (transportsCode(Mode) && M.Result == S_OK && !Artifact.valid(M))
+        TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       if (!SetEvent(Go.Value))
         return error("Release retained compiled stage");
     } else if (Wait == WAIT_TIMEOUT && Mode == Control::Timeout) {
@@ -421,10 +949,11 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
       Observed.PeakProcessMemoryUsed &&
       Observed.PeakProcessMemoryUsed <= WorkerLimit &&
       Observed.PeakJobMemoryUsed && Observed.PeakJobMemoryUsed <= WorkerLimit &&
-      M.Signature == Magic && M.Version == 1 && M.Words == Count &&
+      M.Signature == Magic && M.Version == 2 && M.Words == Count &&
       M.Mode == Mode && M.DXIL == unsigned(DXIL) && M.Limit == EnforcedLimit &&
       std::memcmp(Input, Words, SIZE_T(Count) * 4) == 0 &&
-      std::memcmp(Tail, Guard.data(), Guard.size()) == 0;
+      std::memcmp(Tail, Guard.data(), Guard.size()) == 0 &&
+      Artifact.guardsIntact();
   std::printf(
       "Job detail total=%lu signature=%x words=%u/%u input=%d guard=%d "
       "calibration=%ld error=%lu stage=%u group=%u,%u,%u destroyed=%ld\n",
@@ -437,7 +966,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   if (Exit == WorkerOOM && M.MemoryFailure)
     Result = E_OUTOFMEMORY;
   else if (!Exit && M.Returned)
-    Result = M.Result;
+    Result = FAILED(TransportResult) ? TransportResult : M.Result;
   else if (TimedOut && Exit == ERROR_TIMEOUT)
     Result = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
   else if (!Exit && Mode == Control::Calibrate && M.Calibration)
@@ -454,6 +983,31 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   else if (Mode == Control::InvalidProgram)
     Good &= Result == E_INVALIDARG && M.Entered && M.Returned && M.Destroyed &&
             !M.StageAlive && !M.MemoryFailure;
+  else if (Mode == Control::Relocate)
+    Good &= Result == S_OK && TransportResult == S_OK && M.Entered &&
+            M.Returned && M.Destroyed && !M.MemoryFailure && Artifact.invoke(M);
+  else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
+           Mode == Control::BadMetadata) {
+    Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && M.Entered &&
+            M.Returned && M.Destroyed && !M.MemoryFailure &&
+            !Artifact.Invocations && !Artifact.valid(M);
+    if (Mode == Control::BadEntry)
+      Good &= M.Result == S_OK && M.StageAlive &&
+              RejectedOperation == Request::None;
+    else
+      Good &=
+          FAILED(M.Result) && !M.StageAlive &&
+          RejectedOperation ==
+              (Mode == Control::BadPacket ? Request::Copy : Request::Describe);
+    std::printf("Transport rejection mode=%u native=0x%08x op=%u calls=%u "
+                "guards=%u: %s\n",
+                unsigned(Mode), unsigned(M.Result), unsigned(RejectedOperation),
+                Artifact.Invocations, unsigned(Artifact.guardsIntact()),
+                Good ? "PASS" : "FAIL");
+  } else if (Mode == Control::MixedAdmission)
+    Good &= Result == E_INVALIDARG && M.Entered && M.Returned && M.Destroyed &&
+            !M.StageAlive && !M.MemoryFailure && !M.AdmissionCalls &&
+            !Artifact.Count;
   else
     Good &= Result == HRESULT_FROM_WIN32(ERROR_TIMEOUT) && TimedOut;
   std::printf(
@@ -516,6 +1070,8 @@ bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #ifdef FEME_WARP_ISOLATION_WORKER
   if (Argc == 6 && !std::wcscmp(Argv[1], L"--worker")) {
     HANDLE Handles[4]{};
@@ -549,7 +1105,9 @@ int wmain(int Argc, wchar_t **Argv) {
     for (auto Mode :
          {Control::Calibrate, Control::Compile, Control::TightCompile,
           Control::Compile, Control::InvalidProgram, Control::Exit,
-          Control::Timeout, Control::Compile})
+          Control::Timeout, Control::Compile, Control::Relocate,
+          Control::BadMetadata, Control::BadPacket, Control::BadEntry,
+          Control::MixedAdmission, Control::Relocate})
       Good &= run(Words, Count, DXIL, Mode);
   }
   Good &= !CleanupFailures;

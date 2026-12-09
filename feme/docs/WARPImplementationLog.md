@@ -771,6 +771,56 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint245 actual executable-section transport
+
+The test-only worker now uses private compiler helpers and an alternate COFF
+memory manager to relocate for parent addresses. Ordinary exported calls retain
+their defaults; alternate linking plus native memory callbacks returns
+E_INVALIDARG before invoking those callbacks. Explicit remote linking requests
+asynchronous unwind tables and the host COFF module triple only on that path.
+The public ABI/profile stays bridge24/profile242.
+
+The compiler-free supervisor owns a bounded16MiB arena, at most32 sections and
+64KiB packets. It checks logical metadata and sequential write bounds, applies
+RX/RO/RW protections, flushes the instruction cache and registers real Windows
+unwind tables until artifact destruction. The worker's original ObjectFile
+sizes are matched to parent target addresses through LoadedObjectInfo, rather
+than guessing section-name identity or interpreting allocation capacity as the
+logical unwind-table length. After native stage destruction, worker exit and
+zero active job membership, the parent actually calls the transported empty
+1x1x1 compute entry. Actual guard polls, E_ABORT reporting and table-driven
+unwinding through generated code to its caller are required.
+
+The first unwind attempt exposed two separate distinctions. The module still
+had its DXIL triple despite IR unwind attributes; explicitly requesting the host
+COFF triple emits the actual .pdata/.xdata sections. RuntimeDyld working-memory
+content is not the original logical object size; its previous implementation
+also returned116 bytes for a103-byte allocation. Independent LLVM regressions
+reproduce28-byte views over15- and8-byte requests and a nonempty null-backed ELF
+debug-section view. Outside-only fix `02a48522a450` returns allocated, emitted
+bytes and no view for an unloaded section. Both new regressions fail before the
+fix; afterwards6 linker unit tests pass/4 host-dependent tests skip, and9
+RuntimeDyld relocation/stub tests pass/38 are unsupported on this host.
+This fix does not substitute working-memory sizes for logical ObjectFile sizes.
+
+CaptureStackBackTrace omitted the generated frame on this ARM64 host despite
+successful unwind lookup. The accepted test instead captures CONTEXT and walks
+actual registered metadata with RtlVirtualUnwind; missing generated/caller
+frames fail. Earlier failing probes are retained in
+`build-rel\w2-v245-unwind-*.log`; the LLVM pre-fix reproducer is
+`build-rel\w2-v245-section-span-before-repro3-tests.log`, with fixed unit/lit
+results in `build-rel\w2-v245-section-span-{final-unit,fixed-lit}.log`.
+
+The expanded fourteen controls additionally reject oversized logical metadata
+at Describe, oversized writes at Copy, invalid entry addresses before execution
+and mixed admission before callbacks. Canary integrity, no accidental negative
+invocation, exact native/error classification and a fresh successful transported
+execution remain mandatory. This is not transport of general binding/reflection/
+external/synthetic/common/multiple-object state, production public integration
+or admission of parent/shared/startup/image/full-stack/artifact infrastructure.
+The original compiler-construction counterexample and other W2 gates remain;
+no new clean-refusal exception, accounting exclusion or W2 closure is claimed.
+
 #### Checkpoint244 actual kernel-limited compiler process
 
 Adds a compiler-free supervisor and a GUI-subsystem worker that compiles the

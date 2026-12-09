@@ -23,6 +23,7 @@
 #include "feme/Transforms/CPU/GroupSharedInfo.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ExecutionEngine/RuntimeDyld.h"
 #include "llvm/Support/Error.h"
 
 #include <array>
@@ -52,15 +53,23 @@ struct JITOptions;
 using COFFMemoryManagerFactory =
     std::function<std::unique_ptr<llvm::RTDyldMemoryManager>()>;
 
+/// Receives mapped object sections before relocation finalization.
+using COFFObjectLoadedCallback =
+    std::function<void(const llvm::object::ObjectFile &,
+                       const llvm::RuntimeDyld::LoadedObjectInfo &)>;
+
 class CompiledStage {
 public:
   static llvm::Expected<std::unique_ptr<CompiledStage>>
   create(Context &Ctx, feme::Module M, const JITOptions &Opts,
          COFFMemoryManagerFactory CreateMemoryManager = {});
 
+  /// Explicit unwind/object hooks require a COFF memory manager.
   static llvm::Expected<std::unique_ptr<CompiledStage>>
   create(Context &Ctx, feme::Module M, const StageCompileOptions &Opts,
-         COFFMemoryManagerFactory CreateMemoryManager = {});
+         COFFMemoryManagerFactory CreateMemoryManager = {},
+         bool EmitUnwindTables = false,
+         COFFObjectLoadedCallback NotifyLoaded = {});
 
   ~CompiledStage();
   CompiledStage(CompiledStage &&) noexcept;

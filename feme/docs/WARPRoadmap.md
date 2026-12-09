@@ -1366,6 +1366,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 executable-section transport experiment (checkpoint245)
+
+The kernel-limited worker can now relocate real code for a distinct, compiler-free
+parent address space. A bounded packet protocol transports allocated sections
+and their original logical sizes separately; the parent applies final memory
+protections and owns unwind registration. Both raw DXBC and DXIL must execute
+the transported empty compute shader after the worker and its LLVM/ORC stage
+have retired. Parent guard/cancellation callbacks and actual table-driven
+unwinding through generated code are required, not inferred from compilation.
+
+Fourteen controls retain the original eight worker controls and add actual
+parent execution, rejected oversized logical metadata, rejected oversized
+writes, rejected entry addresses, rejected mixed admission and fresh transport
+recovery. Rejection phases, intact canaries, no accidental invocation and
+zero active job members are mandatory.
+
+This is not public compilation or full shader transport. Finish runtime-binding/
+reflection and external-reference transport, synthetic/common and multi-object
+handling, and production admission of enforced worker ceilings plus parent/
+shared/startup/image/full-stack/artifact infrastructure from the same existing
+process-wide cap. Establish public denial/recovery without rebuilding LLVM/ORC
+in the parent. Unknown-layout clean refusal and remaining admitted-operation
+gates remain open. No new refusal exception or accounting exclusion is selected;
+profile242/bridge24 remain unchanged and W2 remains incomplete.
+
 ### W2 kernel-limited compiler-process experiment (checkpoint244)
 
 The new persistent raw-DXBC and DXIL gates exercise the real compiler inside a

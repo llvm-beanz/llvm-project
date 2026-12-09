@@ -155,7 +155,11 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     Context &Ctx, feme::Module M, ShaderStage Stage, StringRef EntryPoint,
     unsigned RequestedWaveSize, CodeGenOptLevel OptLevel, bool Reference,
     bool UseRootSignatureForConstants, bool PromoteInferredRootConstants,
-    COFFMemoryManagerFactory CreateMemoryManager) {
+    COFFMemoryManagerFactory CreateMemoryManager, bool EmitUnwindTables,
+    COFFObjectLoadedCallback NotifyLoaded) {
+  if ((NotifyLoaded || EmitUnwindTables) && !CreateMemoryManager)
+    return createStringError(inconvertibleErrorCode(),
+                             "COFF linking hooks require a memory manager");
   static llvm::once_flag InitFlag;
   llvm::call_once(InitFlag, [] {
     InitializeNativeTarget();
@@ -389,6 +393,10 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
   if (::getenv("FEME_DUMP_IR_PREOPT"))
     Mod.print(errs(), nullptr);
   OptimizerPipeline().run(Mod, OptimizerOptions{toOptimizationLevel(OptLevel)});
+  if (EmitUnwindTables)
+    for (Function &F : Mod)
+      if (!F.isDeclaration())
+        F.setUWTableKind(UWTableKind::Async);
   if (::getenv("FEME_DUMP_IR_POSTOPT"))
     Mod.print(errs(), nullptr);
   if (verifyModule(Mod, &errs()))
@@ -403,9 +411,12 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     if (!JTMB->getTargetTriple().isOSBinFormatCOFF())
       return createStringError(inconvertibleErrorCode(),
                                "COFF memory manager requires a COFF target");
+    if (EmitUnwindTables)
+      Mod.setTargetTriple(JTMB->getTargetTriple());
     Builder.setJITTargetMachineBuilder(std::move(*JTMB));
     Builder.setObjectLinkingLayerCreator(
-        [CreateMemoryManager = std::move(CreateMemoryManager)](
+        [CreateMemoryManager = std::move(CreateMemoryManager),
+         NotifyLoaded = std::move(NotifyLoaded)](
             orc::ExecutionSession &ES, jitlink::JITLinkMemoryManager &)
             -> Expected<std::unique_ptr<orc::ObjectLayer>> {
           auto Layer = std::make_unique<orc::RTDyldObjectLinkingLayer>(
@@ -414,6 +425,14 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
               });
           Layer->setOverrideObjectFlagsWithResponsibilityFlags(true);
           Layer->setAutoClaimResponsibilityForObjectSymbols(true);
+          if (NotifyLoaded)
+            Layer->setNotifyLoaded(
+                [NotifyLoaded = std::move(NotifyLoaded)](
+                    orc::MaterializationResponsibility &,
+                    const object::ObjectFile &Object,
+                    const RuntimeDyld::LoadedObjectInfo &Info) {
+                  NotifyLoaded(Object, Info);
+                });
           return std::unique_ptr<orc::ObjectLayer>(std::move(Layer));
         });
   }
@@ -493,22 +512,24 @@ CompiledStage::create(Context &Ctx, feme::Module M, const JITOptions &Opts,
                        /*RequestedWaveSize=*/0, Opts.OptLevel,
                        /*Reference=*/true, Opts.UseRootSignatureForConstants,
                        /*PromoteInferredRootConstants=*/true,
-                       std::move(CreateMemoryManager));
+                       std::move(CreateMemoryManager), false, {});
 
-  return createStage(
-      Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint, Opts.WaveSize,
-      Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
-      /*PromoteInferredRootConstants=*/true, std::move(CreateMemoryManager));
+  return createStage(Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint,
+                     Opts.WaveSize, Opts.OptLevel, /*Reference=*/false,
+                     Opts.UseRootSignatureForConstants,
+                     /*PromoteInferredRootConstants=*/true,
+                     std::move(CreateMemoryManager), false, {});
 }
 
-Expected<std::unique_ptr<CompiledStage>>
-CompiledStage::create(Context &Ctx, feme::Module M,
-                      const StageCompileOptions &Opts,
-                      COFFMemoryManagerFactory CreateMemoryManager) {
+Expected<std::unique_ptr<CompiledStage>> CompiledStage::create(
+    Context &Ctx, feme::Module M, const StageCompileOptions &Opts,
+    COFFMemoryManagerFactory CreateMemoryManager, bool EmitUnwindTables,
+    COFFObjectLoadedCallback NotifyLoaded) {
   return createStage(
       Ctx, std::move(M), Opts.Stage, Opts.EntryPoint, Opts.WaveSize,
       Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
-      Opts.PromoteInferredRootConstants, std::move(CreateMemoryManager));
+      Opts.PromoteInferredRootConstants, std::move(CreateMemoryManager),
+      EmitUnwindTables, std::move(NotifyLoaded));
 }
 
 Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,

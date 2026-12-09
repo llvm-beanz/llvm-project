@@ -1556,8 +1556,8 @@ Fresh workers compile successfully after failures. The256MiB ceiling is an
 enforced experimental limit; the64KiB margin is a failure probe, not a guessed
 compiler charge, accepted shader limit or proposed product configuration.
 
-This does not transport executable code, reflection/binding tables or stage
-ownership into the application process. It changes no public compiler path,
+Checkpoint244 alone does not transport executable code, reflection/binding tables
+or stage ownership into the application process. It changes no public compiler path,
 profile, capability or residency setting. Job private commit is not total
 resident memory: shared mappings, mapped executable images and uncommitted
 address reservations are not thereby admitted. Parent transport, process/job
@@ -1580,6 +1580,44 @@ The job is supplied at creation because
 The test does not infer failure reasons from job completion-port messages:
 [their delivery is generally not guaranteed](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects#job-limits-and-notifications).
 This is private-commit enforcement, not a security sandbox.
+
+Checkpoint245 extends this **test-only candidate** with real executable-section
+transport. Private compiler helpers accept an alternate COFF memory manager and
+an object-loaded callback; ordinary exported compiler calls keep their existing
+defaults. An alternate linker cannot be combined with native memory callbacks.
+Explicit remote linking requests asynchronous unwind tables and the host COFF
+module triple for code generation, without changing ordinary compilation.
+The public C ABI, bridge24, profile242 and residency settings are unchanged.
+
+The worker relocates for distinct parent addresses using
+`RuntimeDyld::mapSectionAddress`, then copies its allocated section storage in
+bounded64KiB packets. The experimental parent arena is16MiB with at most32
+sections. Original `ObjectFile` section sizes, matched through
+`LoadedObjectInfo` mapped addresses, describe logical code and unwind data;
+allocation/padding/stub capacity is kept separate. Working-memory spans are not
+logical section lengths. The parent checks bounds and sequential writes, applies
+RX/RO/RW protections, flushes the instruction cache and owns Windows unwind-table
+registration until artifact destruction. The compiler-free parent does not
+recreate LLVM or ORC.
+
+Only after the worker destroys its stage, exits and leaves zero active job
+members does the parent invoke the transported empty1x1x1 compute entry.
+Both raw DXBC and DXIL must execute actual parent-side guard callbacks, preserve
+E_ABORT cancellation reporting and unwind through the generated frame back to
+the parent using Windows function-table lookup and `RtlVirtualUnwind`.
+Malformed logical sizes and writes must fail at their respective protocol
+operations; an out-of-range entry must fail before invocation. Canaries remain
+intact, mixed-admission callbacks are never charged, and a fresh successful
+transport follows the negative controls.
+
+This establishes an executable/unwind transport slice, not complete shader
+transport or a product admission boundary. Runtime-binding/reflection payloads,
+parent-side external symbol resolution, synthetic/common sections and general
+multi-object behavior are not established by this empty shader. The parent
+arena and transport/startup/image/stack infrastructure are not yet charged to
+the existing process-wide cap, and public compilation does not use this worker.
+Production integration, all retained lifetimes and public quota recovery remain
+required alongside unknown-layout clean refusal and the other W2 gates.
 
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
