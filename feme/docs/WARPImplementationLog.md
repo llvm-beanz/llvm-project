@@ -771,6 +771,39 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint253 native normalized-root consumer
+
+Replace native pipeline serialized-root parsing with checked readers over the
+retained native owner under RootSignatureLock. Remove serialized fields/leases,
+scratch conversion arrays and D3D12SerializeVersionedRootSignature, including
+its Blob construction before output-size admission. Native creation explicitly
+retains known/local flag constraints and cross-class descriptor-slot overlap;
+the bounded4096-combination actual serializer probe previously observed2049
+accepted/2047 rejected/zero unexpected flag results.
+
+Add focused native creation/sizing controls for invalid flags/local combinations,
+adjacent/APPEND/same-class aliases and unbounded cross-class overlap, plus guarded
+failure outputs and recovery. Initial native sweep catches the stale empty-root
+minimum (formerly larger because of serialized storage); use the actual owner
+size, not a dummy charge. Corrected native9 pass47.68s. The package's /W4 /WX
+build catches shadowed Flags; rename RootFlags without weakening warnings.
+The exact-export audit also catches the additive252 export; update its explicit
+allowlist.
+
+The initial packaged memory control returns overall success but the independent
+phase audit correctly rejects it: both intended reflection/control-block windows
+hit reflection. Actual query-row delta is16 bytes; the second has693 free before
+the708-byte reflection request. Reduce8422 timestamp rows to8419, leaving33
+bytes after reflection for genuine104-byte control-block denial. All11 distinct
+quota diagnostics then pass with no removal and held replay recovery.
+Native PE imports contain no D3D12Serialize entry. Preserve all failed logs;
+evidence is `build-rel\w2-v253-{initial-*,root-charge-*,corrected-package-build,
+root-memory-admission,export-*,quota-calibration-build,
+calibrated-memory-admission,native-imports}.log`.
+Clean committed public/full regressions remain pending. General original
+metadata transport, fallible parent ownership, compiler/worker full lifetime
+admission, unknown-layout clean refusal and remaining W2 operations stay open.
+
 #### Checkpoint252 normalized-root bridge
 
 Add a checked borrowed private ABI projection into the shared root checker;

@@ -197,6 +197,7 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
     "FeMeWarpValidateComputeRootSignature",
+    "FeMeWarpValidateNormalizedComputeRoot",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
     "FeMeWarpDestroyComputePipeline",
@@ -13023,7 +13024,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8422;
+  Queries.Count = 8419;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))

@@ -1763,7 +1763,27 @@ parser: native creation must still validate complete DDI layout semantics.
 The actual compiler-import probe observes zero requests for normalized
 acceptance, incompatibility, malformed rows and recovery, versus one504-byte
 request for the equivalent serialized positive control. UMD integration and
-eliminating its now-redundant serialization remain separate required work.
+eliminating its now-redundant serialization are implemented by checkpoint253
+below; general compiler construction/admission remains open.
+
+Checkpoint253 projects the UMD's existing root parameters/ranges/static samplers
+under its root registry read lock. Compute pipeline validation no longer invokes
+the serialized frontend parser. Root ownership no longer stores serialized
+bytes or their charge; root creation also removes the scratch conversions and
+external serializer Blob constructed before its size was known. Admitted root
+metadata now consists only of its actual retained native owner/ranges/samplers.
+Native validation explicitly preserves known/local root-flag constraints and
+cross-class table-slot overlap checks formerly supplied by serialization or
+the frontend parser. Prefix replay keeps constant scratch, APPEND/unbounded
+extent rules and permitted same-class slot aliases. Invalid creation leaves
+private output unchanged.
+
+The empty-root admission test uses the actual reduced owner size. Measured
+public quota alignment requires three fewer16-byte timestamp rows to reach the
+control-block phase after reflection; retaining dummy charges or accepting a
+generic earlier out-of-memory would not prove that phase. All11 distinct
+denial diagnostics and recovery remain required. These root-path changes do not
+admit general compiler/JIT construction or exclude any lifetime from the cap.
 
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development

@@ -787,6 +787,69 @@ bool testSamplerDescriptors(D3D12DDI_HDEVICE Device,
   return Good;
 }
 
+bool testNormalizedRootLayouts(D3D12DDI_HDEVICE Device,
+                               const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Args{};
+  Args.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  Args.pRootSignature_1_1 = &Desc;
+  Args.NodeMask = 1;
+  SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+  if (!Size)
+    return false;
+  Storage Data(Size);
+  std::vector<unsigned char> Guard(Size, 0x5a);
+  D3D12DDI_HROOTSIGNATURE Root{Data.data()};
+  auto Check = [&](HRESULT Expected) {
+    std::memcpy(Data.data(), Guard.data(), Size);
+    LastError = S_OK;
+    SIZE_T ActualSize = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
+    bool Good =
+        ActualSize == (Expected == S_OK ? Size : 0) && LastError == Expected;
+    HRESULT Created = Core.pfnCreateRootSignature(Device, &Args, Root);
+    Good &= Created == Expected;
+    if (Created == S_OK)
+      Core.pfnDestroyRootSignature(Device, Root);
+    else
+      Good &= std::memcmp(Data.data(), Guard.data(), Size) == 0;
+    return Good;
+  };
+  Desc.Flags = static_cast<D3D12DDI_ROOT_SIGNATURE_FLAGS>(0x80000000u);
+  bool Good = Check(E_INVALIDARG);
+  Desc.Flags = static_cast<D3D12DDI_ROOT_SIGNATURE_FLAGS>(0x80);
+  Good &= Check(S_OK);
+  Desc.Flags = static_cast<D3D12DDI_ROOT_SIGNATURE_FLAGS>(0x81);
+  Good &= Check(E_INVALIDARG);
+  Desc.Flags = static_cast<D3D12DDI_ROOT_SIGNATURE_FLAGS>(0);
+  std::array<D3D12DDI_DESCRIPTOR_RANGE_0013, 2> Ranges{};
+  Ranges[0].RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV;
+  Ranges[0].NumDescriptors = 2;
+  Ranges[1].RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV;
+  Ranges[1].NumDescriptors = 1;
+  Ranges[1].OffsetInDescriptorsFromTableStart = 1;
+  D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
+  Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameter.DescriptorTable = {2, Ranges.data()};
+  Desc.NumParameters = 1;
+  Desc.pRootParameters = &Parameter;
+  Good &= Check(E_INVALIDARG);
+  Ranges[1].OffsetInDescriptorsFromTableStart = 2;
+  Good &= Check(S_OK);
+  Ranges[1].OffsetInDescriptorsFromTableStart = UINT_MAX;
+  Good &= Check(S_OK);
+  Ranges[1].OffsetInDescriptorsFromTableStart = 0;
+  Ranges[1].RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_SRV;
+  Ranges[1].BaseShaderRegister = 4;
+  Good &= Check(S_OK);
+  Ranges[0].NumDescriptors = UINT_MAX;
+  Ranges[1].RangeType = D3D12DDI_DESCRIPTOR_RANGE_TYPE_UAV;
+  Good &= Check(E_INVALIDARG);
+  Ranges[0].NumDescriptors = 2;
+  Ranges[1].OffsetInDescriptorsFromTableStart = UINT_MAX;
+  Good &= Check(S_OK);
+  return Good;
+}
+
 bool testStaticSamplers(D3D12DDI_HDEVICE Device,
                         const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core) {
   std::array<D3D12DDI_STATIC_SAMPLER, 2> Samplers{};
@@ -1126,7 +1189,7 @@ bool testRootMemoryAdmission(D3D12DDI_HDEVICE Device,
   Args.NodeMask = 1;
   SIZE_T Size = Core.pfnCalcPrivateRootSignatureSize(Device, &Args);
   bool Good = testObjectMemoryAdmission(
-      Size, Size + 1,
+      Size, Size,
       [&](void *Data) {
         return Core.pfnCreateRootSignature(Device, &Args, {Data});
       },
@@ -4292,6 +4355,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
           LastError == E_INVALIDARG;
   Good &= Owner.LiveImmutableStates == 0;
   Good &= testSamplerDescriptors(Device, OtherDevice, Core);
+  Good &= testNormalizedRootLayouts(Device, Core);
   Good &= testStaticSamplers(Device, Core);
   Good &= testRootMemoryAdmission(Device, Core);
   Good &= testCommandMemoryAdmission(Device, Core);

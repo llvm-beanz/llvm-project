@@ -386,9 +386,6 @@ struct RootSignature {
   FeMeWarpBindingStorage<BufferTableRange> Ranges{};
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   UINT64 Identity = 0;
-  feme::probe::WarpMemoryReservation SerializedCharge{};
-  std::unique_ptr<UINT8[]> Serialized{};
-  UINT SerializedSize = 0;
   UINT StaticSamplerCount = 0;
   FeMeWarpBindingStorage<StaticSamplerState> StaticSamplers{};
 #endif
@@ -436,112 +433,65 @@ HRESULT rootRangeCount(const D3D12DDI_ROOT_SIGNATURE_0013 &Root, UINT &Count) {
   return S_OK;
 }
 
-HRESULT serializeRoot(const D3D12DDI_ROOT_SIGNATURE_0013 &Root,
-                      std::unique_ptr<UINT8[]> &Bytes, UINT &Size,
-                      feme::probe::WarpMemoryReservation &SerializedCharge) {
-  std::array<D3D12_ROOT_PARAMETER1, MaxRootParameters> Parameters{};
-  UINT RangeCount = 0;
-  HRESULT Result = rootRangeCount(Root, RangeCount);
-  if (FAILED(Result))
-    return Result;
-  feme::probe::WarpMemoryReservation ScratchCharge;
-  UINT64 ScratchBytes =
-      UINT64(RangeCount) * sizeof(D3D12_DESCRIPTOR_RANGE1) +
-      UINT64(Root.NumStaticSamplers) * sizeof(D3D12_STATIC_SAMPLER_DESC);
-  if (ScratchBytes) {
-    Result = ScratchCharge.reserve(ScratchBytes);
-    if (FAILED(Result))
-      return Result;
-  }
-  FeMeWarpBindingStorage<D3D12_DESCRIPTOR_RANGE1> Ranges;
-  if (!Ranges.allocate(RangeCount))
-    return E_OUTOFMEMORY;
-  FeMeWarpBindingStorage<D3D12_STATIC_SAMPLER_DESC> Samplers;
-  if (!Samplers.allocate(Root.NumStaticSamplers))
-    return E_OUTOFMEMORY;
-  UINT RangeCursor = 0;
-  for (UINT I = 0; I < Root.NumParameters; ++I) {
-    const auto &Input = Root.pRootParameters[I];
-    auto &Output = Parameters[I];
-    Output.ParameterType =
-        static_cast<D3D12_ROOT_PARAMETER_TYPE>(Input.ParameterType);
-    Output.ShaderVisibility =
-        static_cast<D3D12_SHADER_VISIBILITY>(Input.ShaderVisibility);
-    if (Input.ParameterType == D3D12DDI_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
-      const auto &Table = Input.DescriptorTable;
-      if (Table.NumDescriptorRanges > Ranges.size() - RangeCursor)
-        return E_INVALIDARG;
-      Output.DescriptorTable = {Table.NumDescriptorRanges,
-                                Ranges.data() + RangeCursor};
-      for (UINT J = 0; J < Table.NumDescriptorRanges; ++J) {
-        const auto &Range = Table.pDescriptorRanges[J];
-        Ranges[RangeCursor++] = {
-            static_cast<D3D12_DESCRIPTOR_RANGE_TYPE>(Range.RangeType),
-            Range.NumDescriptors,
-            Range.BaseShaderRegister,
-            Range.RegisterSpace,
-            static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(Range.Flags),
-            Range.OffsetInDescriptorsFromTableStart};
+FeMeWarpRootSignatureView rootView(const RootSignature &Root) {
+  FeMeWarpRootSignatureView View;
+  View.Flags = Root.Flags;
+  View.Context = &Root;
+  View.BindingCount = Root.RangeCount;
+  for (UINT I = 0; I < Root.Count; ++I)
+    if (!Root.Parameters[I].RangeCount)
+      ++View.BindingCount;
+  View.StaticSamplerCount = Root.StaticSamplerCount;
+  View.GetBinding = [](const void *Context, std::uint32_t Index,
+                       FeMeWarpRootBinding *Output) -> std::int32_t {
+    const auto &Root = *static_cast<const RootSignature *>(Context);
+    for (UINT I = 0; I < Root.Count; ++I) {
+      const auto &Parameter = Root.Parameters[I];
+      if (Parameter.RangeCount) {
+        if (Index < Parameter.RangeCount) {
+          const auto &Range = Root.Ranges[Parameter.RangeBase + Index];
+          *Output = {sizeof(*Output),
+                     Range.Namespace,
+                     Range.Space,
+                     Range.Register,
+                     Range.Count,
+                     0,
+                     std::uint32_t(Parameter.Visibility)};
+          return S_OK;
+        }
+        Index -= Parameter.RangeCount;
+        continue;
       }
-    } else if (Input.ParameterType ==
-               D3D12DDI_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
-      Output.Constants = {Input.Constants.ShaderRegister,
-                          Input.Constants.RegisterSpace,
-                          Input.Constants.Num32BitValues};
-    else
-      Output.Descriptor = {
-          Input.Descriptor.ShaderRegister, Input.Descriptor.RegisterSpace,
-          static_cast<D3D12_ROOT_DESCRIPTOR_FLAGS>(Input.Descriptor.Flags)};
-  }
-  for (UINT I = 0; I < Root.NumStaticSamplers; ++I) {
-    const auto &Input = Root.pStaticSamplers[I];
-    auto State = nativeSamplerState(Input);
-    Samplers[I] = {
-        static_cast<D3D12_FILTER>(Input.Filter),
-        static_cast<D3D12_TEXTURE_ADDRESS_MODE>(Input.AddressU),
-        static_cast<D3D12_TEXTURE_ADDRESS_MODE>(Input.AddressV),
-        static_cast<D3D12_TEXTURE_ADDRESS_MODE>(Input.AddressW),
-        State.MipLODBias,
-        State.MaxAnisotropy,
-        static_cast<D3D12_COMPARISON_FUNC>(State.ComparisonFunc),
-        static_cast<D3D12_STATIC_BORDER_COLOR>(Input.BorderColor),
-        Input.MinLOD,
-        Input.MaxLOD,
-        Input.ShaderRegister,
-        Input.RegisterSpace,
-        static_cast<D3D12_SHADER_VISIBILITY>(Input.ShaderVisibility)};
-  }
-  D3D12_VERSIONED_ROOT_SIGNATURE_DESC Desc{};
-  Desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-  Desc.Desc_1_1 = {Root.NumParameters, Parameters.data(),
-                   Root.NumStaticSamplers, Samplers.data(),
-                   static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(Root.Flags)};
-  ID3DBlob *Blob = nullptr;
-  Result = D3D12SerializeVersionedRootSignature(&Desc, &Blob, nullptr);
-  if (FAILED(Result)) {
-    if (Blob)
-      Blob->Release();
-    return Result;
-  }
-  if (!Blob || Blob->GetBufferSize() > std::numeric_limits<UINT>::max()) {
-    if (Blob)
-      Blob->Release();
-    return E_UNEXPECTED;
-  }
-  Size = static_cast<UINT>(Blob->GetBufferSize());
-  Result = SerializedCharge.reserve(Size);
-  if (FAILED(Result)) {
-    Blob->Release();
-    return Result;
-  }
-  Bytes.reset(new (std::nothrow) UINT8[Size]);
-  if (!Bytes) {
-    Blob->Release();
-    return E_OUTOFMEMORY;
-  }
-  std::memcpy(Bytes.get(), Blob->GetBufferPointer(), Size);
-  Blob->Release();
-  return S_OK;
+      if (Index) {
+        --Index;
+        continue;
+      }
+      *Output = {sizeof(*Output),
+                 Parameter.Namespace,
+                 Parameter.Space,
+                 Parameter.Register,
+                 1,
+                 Parameter.ConstantCount    ? 1u
+                 : Parameter.Namespace == 1 ? 3u
+                 : Parameter.Namespace == 2 ? 4u
+                                            : 2u,
+                 std::uint32_t(Parameter.Visibility)};
+      return S_OK;
+    }
+    return E_INVALIDARG;
+  };
+  View.GetStaticSampler =
+      [](const void *Context, std::uint32_t Index,
+         FeMeWarpRootStaticSampler *Output) -> std::int32_t {
+    const auto &Root = *static_cast<const RootSignature *>(Context);
+    if (Index >= Root.StaticSamplerCount)
+      return E_INVALIDARG;
+    const auto &State = Root.StaticSamplers[Index];
+    *Output = {sizeof(*Output), State.Sampler.Space, State.Sampler.Register,
+               State.Sampler.Filter, std::uint32_t(State.Visibility)};
+    return S_OK;
+  };
+  return View;
 }
 #endif
 
@@ -655,6 +605,24 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
   if (Root.NumParameters || Root.NumStaticSamplers)
     return E_NOTIMPL;
 #else
+  constexpr UINT KnownFlags =
+      D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_VERTEX_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_PIXEL_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT |
+      D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_AMPLIFICATION_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_DENY_MESH_SHADER_ROOT_ACCESS |
+      D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+      D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+  UINT RootFlags = Root.Flags;
+  if ((RootFlags & ~KnownFlags) ||
+      ((RootFlags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE) &&
+       RootFlags != D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE))
+    return E_INVALIDARG;
   if (Root.NumParameters > MaxRootParameters ||
       (Root.NumParameters && !Root.pRootParameters) ||
       (Root.NumStaticSamplers && !Root.pStaticSamplers))
@@ -794,14 +762,31 @@ HRESULT validateRoot(const D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 *Args) {
             (!Unbounded &&
              Offset > std::numeric_limits<UINT>::max() - Range.NumDescriptors))
           return E_INVALIDARG;
+        UINT64 End = Unbounded ? std::numeric_limits<UINT>::max()
+                               : Offset + Range.NumDescriptors;
+        UINT64 PreviousEnd = 0;
+        for (UINT K = 0; K < J; ++K) {
+          const auto &Previous = Ranges.pDescriptorRanges[K];
+          UINT64 PreviousOffset =
+              Previous.OffsetInDescriptorsFromTableStart ==
+                      std::numeric_limits<UINT>::max()
+                  ? PreviousEnd
+                  : Previous.OffsetInDescriptorsFromTableStart;
+          PreviousEnd =
+              Previous.NumDescriptors == std::numeric_limits<UINT>::max()
+                  ? std::numeric_limits<UINT>::max()
+                  : PreviousOffset + Previous.NumDescriptors;
+          if (Previous.RangeType != Range.RangeType && Offset < PreviousEnd &&
+              PreviousOffset < End)
+            return E_INVALIDARG;
+        }
         auto Element = Binding;
         Element.Namespace = Namespace;
         Element.Space = Range.RegisterSpace;
         Element.Register = Range.BaseShaderRegister;
         if (!AddBinding(Element, Range.NumDescriptors))
           return E_INVALIDARG;
-        Cursor = Unbounded ? std::numeric_limits<UINT>::max()
-                           : Offset + Range.NumDescriptors;
+        Cursor = End;
       }
       continue;
     }
@@ -869,13 +854,6 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   if (FAILED(Result))
     return Result;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  feme::probe::WarpMemoryReservation SerializedCharge;
-  std::unique_ptr<UINT8[]> Serialized;
-  UINT SerializedSize = 0;
-  Result = serializeRoot(*Args->pRootSignature_1_1, Serialized, SerializedSize,
-                         SerializedCharge);
-  if (FAILED(Result))
-    return Result;
   FeMeWarpBindingStorage<BufferTableRange> Ranges;
   if (!Ranges.allocate(RangeCount))
     return E_OUTOFMEMORY;
@@ -916,7 +894,6 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   State->Charge.swap(Charge);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   State->Identity = Generation + 1;
-  State->SerializedCharge.swap(SerializedCharge);
   State->Ranges = std::move(Ranges);
   State->StaticSamplers = std::move(Samplers);
 #endif
@@ -948,8 +925,6 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
     }
   }
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  State->Serialized = std::move(Serialized);
-  State->SerializedSize = SerializedSize;
   State->StaticSamplerCount = Args->pRootSignature_1_1->NumStaticSamplers;
 #endif
   State->Next = static_cast<RootSignature *>(Owner->RootSignatureList);
@@ -2043,8 +2018,9 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       return E_INVALIDARG;
     Stage = ComputeShader;
     Compute = true;
-    return FeMeWarpValidateComputeRootSignature(
-        ComputeShader->Compiled, Root->Serialized.get(), Root->SerializedSize);
+    auto View = rootView(*Root);
+    return FeMeWarpValidateNormalizedComputeRoot(ComputeShader->Compiled,
+                                                 &View);
   }
   if (OtherGraphics)
     return E_NOTIMPL;

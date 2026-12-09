@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 native normalized-root consumer (checkpoint253)
+
+Native compute pipeline validation now projects the retained root's actual
+parameters, ranges and samplers under its existing registry lock. It no longer
+reconstructs an owned frontend root plan. Remove the unused serialized owner,
+leases, scratch copies and native D3D12 serializer call. Native creation now
+checks known/local flag combinations and cross-class table-slot overlap before
+publication, preserving the serializer/frontend checks being removed;
+same-class slot aliases with disjoint registers remain valid.
+
+Focused DDI controls cover malformed flags, local-root combinations, adjacent/
+APPEND/aliased/unbounded table slots, unchanged private outputs and recovery.
+Native9 pass47.68s after updating the empty-root admission expectation to its
+actual smaller ownership. The packaged warning-clean build also audits the new
+compiler export. Removing real storage changes quota alignment: three fewer
+timestamp rows restore the measured control-block denial window, and all11
+distinct denial diagnostics/recovery pass. Full clean regressions are pending.
+This removes a concrete native construction/reparse gap, not general compiler
+construction, full worker/lifetime admission or the other W2 gates.
+
 ### W2 normalized-root bridge (checkpoint252)
 
 An additive private bridge projects borrowed normalized root records into the
