@@ -1384,10 +1384,16 @@ source bytes. Required native owner/cell markers distinguish these denials
 from an unrelated earlier quota failure. The original eleven memory-admission
 phases remain separately required.
 
-The initial public boundary and four compiler/DDI fixtures pass. This adds
-public acceptance evidence to profile231's native ownership tests; compiler/
-construction/infrastructure accounting, foreign refusal and remaining W2
-matrices remain open. No global pressure test or new exception is introduced.
+At clean c0764d1b3934, all8168 public compiler controls pass in2066.63s,
+including all8147 required gates,72 sharing controls and the new ownership
+boundary. Portable layout21, compiler/DDI4, native provenance/commands/fences,
+both trace modes and actual sizing/submission allocation diagnostics also pass.
+Actual `check-feme` passes4582 expanded cases and1502 unique physical tests,
+with15 skipped and10 unsupported, in927.55s after same-shell FeMe Vulkan
+preflight. This adds public acceptance evidence to profile231's native
+ownership tests; compiler/construction/infrastructure accounting, foreign
+refusal and remaining W2 matrices remain open. No global pressure test or
+new exception is introduced.
 
 ### W2 pre-admitted immutable submission ownership (profile231)
 

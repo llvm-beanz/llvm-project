@@ -799,6 +799,29 @@ Evidence: `build-rel\w2-v232-public-submission-initial.log`,
 Profile232/bridge24 adds one required gate:8147 required,8168 compiler and8202
 total package registrations. W2 remains in progress on its other obligations.
 
+At clean c0764d1b393453f80b833a2582966671415b5be4, main and package
+compiler DLL hashes match
+`6bcb0cbbdd8af82b282c1293d2163c4a38ea02bcc904ac0e2e8358d9ff6acbef`;
+the shim hash is
+`0bb5789970de60882d07982da0b7c90b6aa737a39bfa3f4a061601f6edb9c94c`.
+All8168 unique public compiler controls pass in2066.63s, including every8147
+required gate and72 sharing controls. The exact-name audit rejects missing,
+duplicate or unexpected names. Portable geometry21 and focused compiler/DDI4
+pass; raw native provenance/commands/fences, all eleven prior memory phases,
+the new owner/cell boundary and both public trace modes pass. Actual native
+sizing8 and all six submitting-thread callbacks remain allocation free under
+the independently calibrated Debug CRT diagnostics.
+
+The actual full `check-feme` passes4582 expanded cases and1502 unique physical
+PASS records,15 skipped and10 unsupported, in927.55s with same-shell FeMe CPU
+Vulkan preflight. Evidence: `build-rel\w2-v232-public-regression.log`,
+`w2-v232-tested-{unit,focused}.log`,
+`w2-v232-committed-native-{provenance,commands,fences,memory-admission,submission-admission,duplicate-submissions,reference-duplicate-submissions}.log`,
+`w2-v232-committed-{layout,submission}-allocations.log`,
+`w2-v232-vulkan-preflight.log`, `w2-v232-full-source.log` and
+`w2-v232-check-feme.log`. These shared-host times are not performance
+comparisons, and the passing inventory does not close the remaining W2 gates.
+
 #### Profile v231 pre-admitted immutable submission ownership
 
 The ordered fake-KMD prerequisite087b26b1fcbb preserves successive Ready
