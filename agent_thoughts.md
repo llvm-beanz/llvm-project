@@ -153439,3 +153439,40 @@ Commit this append alone/last, relink main/package provenance and verify the
 focused gate against identical tested functional sources before continuing W2.
 The preceding9841124 bytes retain SHA256
 186d99d0cce160c39328a322aed12be9b983908c91669e96eef0f2650690ce8d.
+
+# W2 checkpoint247: actual executor-resolved CRT calls
+
+The next real counterexample was sinf: ordinary grouped DXIL compiled in the
+worker, while transport rejected its undefined symbol. Implementation4b3216a384ba
+replaces ORC process lookup with explicit executor lookup on opt-in COFF linking.
+The parent resolves its own exports and retains actual target modules through
+artifact retirement. Missing parent resolution cannot fall back to worker sinf;
+oversized packets reject before lookup. Loader errors are not missing exports.
+Paired DXBC/DXIL shaders validate all180 quadrant/group results, rebinding,
+access denial, cancellation, recovery, guards and real Windows unwinding.
+
+Clean native9 passes47.47s; exact943 public controls pass329.74s,941 required.
+All11 quota phases, both metadata-limit markers, owner/cell recovery, trace
+modes, actual allocator probes and all six direct14/15/17-control transports
+pass. Actual same-shell-preflight check-feme passes4586 expanded/1505 unique
+physical in523.74s,15 skipped/10 unsupported. Evidenceaf8e204cc398 records exact
+logs and implementation hashes. Production still makes585 requests/152444
+cumulative requested bytes before its first reservation, even when denied.
+The observer restores imports; counts are not retained/peak/total memory.
+
+Next, integrate a genuinely fallible parent artifact rather than extend fixture
+matrices. ResourceInfo owns strings/vectors; SharedShader retains LLVM
+SmallVector requirements; native root validation reparses an already normalized
+UMD root blob. Those must not recreate unadmitted/fail-fast LLVM construction in
+the parent. Investigate compiler-free runtime stage ownership and borrowed
+reflection over admitted storage, preserving all ranges, static heaps, root
+fields, signatures and original binding constraints. Reuse shared validation
+instead of duplicating binding rules. Then complete public worker integration
+and full worker/parent/shared/startup/job/image/full-stack/artifact charges,
+public denial/recovery, unknown-layout clean refusal and remaining W2 gates.
+No new policy exception, exclusion or completion claim.
+
+Commit this append alone/last, relink main/package, verify exact final provenance
+and the focused gate against identical fully tested functional sources.
+The preceding9842909 bytes retain SHA256
+5835197363c32c4de936094c3b581d1e19e9e94243dd6aa54ce3c2ffd4d17542.
