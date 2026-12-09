@@ -1366,6 +1366,27 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 kernel-limited compiler-process experiment (checkpoint244)
+
+The new persistent raw-DXBC and DXIL gates exercise the real compiler inside a
+creation-time Windows job with a hard256MiB private-commit ceiling. They verify
+the actual single worker PID, configured process/job limits, retained native
+stage destruction, unchanged input/guards and zero active members after join.
+A calibrated real allocation denial precedes successful compilation, genuine
+tight-quota compiler OOM, recovery, native invalid-input failure, unrelated exit,
+timeout and a final fresh-worker recovery. No host-wide pressure is generated.
+
+This is an experimental prerequisite, not the public compilation path or a
+complete memory boundary. Finish checked executable/reflection/binding transport
+and parent loading/execution without unaccounted LLVM/ORC construction; pre-admit
+worker ceilings, parent/shared transport, infrastructure and complete retained
+lifetimes from the same existing process-wide allowance. Job private commit
+alone does not cover shared mappings, image mappings or reserved stacks.
+The256MiB test ceiling and current-commit-plus64KiB failure probe are not product
+admission settings or shader-size multipliers. Public quota denial/recovery,
+unknown-layout clean refusal and remaining admitted-operation gates stay open.
+Profile242/bridge24 and the public inventory are unchanged; W2 is incomplete.
+
 ### W2 shared-control-block pre-admission (checkpoint243)
 
 Implementation `ac682e3848c9` replaces the late shared-JIT-control-block charge

@@ -5,6 +5,7 @@
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme-warp-compiler-test %t.dxil --dxil | FileCheck %s
+// RUN: feme-warp-compiler-isolation-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm
 // RUN: feme-warp-compiler-test %t.dxil --dxil-ddi | FileCheck %s --check-prefix=DDI
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-length 2>&1 | FileCheck %s --check-prefix=BAD
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-offset 2>&1 | FileCheck %s --check-prefix=BAD

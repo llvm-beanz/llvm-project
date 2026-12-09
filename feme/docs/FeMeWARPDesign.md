@@ -1534,6 +1534,53 @@ control-block allocation on quota denial, injects one bounded null return after
 successful admission, checks rollback and restores the import. It does not
 inject host pressure or alter production imports.
 
+Checkpoint244 adds a **test-only compiler-process candidate**, not a production
+admission boundary. A compiler-free supervisor creates a Windows job with hard
+256MiB process/job private-commit limits, one active process and kill-on-close.
+It supplies the job atomically through `PROC_THREAD_ATTRIBUTE_JOB_LIST`, before
+worker code runs, and explicitly allowlists inherited transport/standard
+handles. A Windows-subsystem worker, with the normal CRT entry, compiles the
+actual WARP compiler implementation and compiler libraries. The test verifies
+the configured limits and actual sole worker PID, retains a successfully
+compiled native stage through a parent handshake, destroys it in the worker,
+joins the job and requires zero active members.
+
+Both raw DXBC and DXIL controls calibrate an actual denied VirtualAlloc, compile
+successfully, then lower the initialized worker's real limit to page-rounded
+current private commit plus64KiB. Real compiler allocation failure invokes the
+worker-local LLVM/C++ allocation-failure handlers, records an explicit shared
+marker and terminates only the disposable worker. The supervisor reports
+E_OUTOFMEMORY only for that tagged failure or a returned native OOM; invalid
+input, unrelated exit37 and a deliberately timed-out worker remain distinct.
+Fresh workers compile successfully after failures. The256MiB ceiling is an
+enforced experimental limit; the64KiB margin is a failure probe, not a guessed
+compiler charge, accepted shader limit or proposed product configuration.
+
+This does not transport executable code, reflection/binding tables or stage
+ownership into the application process. It changes no public compiler path,
+profile, capability or residency setting. Job private commit is not total
+resident memory: shared mappings, mapped executable images and uncommitted
+address reservations are not thereby admitted. Parent transport, process/job
+infrastructure, full stack reservations and retained artifacts still need
+explicit accounting. A product boundary would reserve its enforced worker
+allowance from the existing process-wide cap before startup and retain it
+through join, alongside separately admitted transport/parent storage. Multiple
+workers must share that cap, not each acquire an independent allowance.
+
+Remaining implementation must define checked, bounded executable/reflection/
+binding transport, preserve WARP runtime-binding/access-guard semantics and
+provide parent execution without recreating unaccounted LLVM/ORC construction.
+It must also establish all startup, failure, cancellation and artifact-lifetime
+charges and public quota recovery. The in-process construction counterexample
+therefore remains valid; this experiment is not W2 completion or a newly
+authorized accounting exclusion.
+
+The job is supplied at creation because
+[late association does not examine earlier memory operations](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject).
+The test does not infer failure reasons from job completion-port messages:
+[their delivery is generally not guaranteed](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects#job-limits-and-notifications).
+This is private-commit enforcement, not a security sandbox.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

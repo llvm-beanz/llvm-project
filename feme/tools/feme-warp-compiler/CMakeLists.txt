@@ -20,11 +20,12 @@ function(add_warp_stage_ownership)
 endfunction()
 add_warp_stage_ownership()
 
-add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
-  WarpShaderCompiler.cpp
-  LINK_LIBS PRIVATE
+set(FEME_WARP_COMPILER_LIBS
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership)
+add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
+  WarpShaderCompiler.cpp
+  LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS})
 target_compile_definitions(feme_warp_compiler PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
 add_dependencies(feme_warp_compiler llvm_vcsrevision_h)
@@ -39,3 +40,25 @@ target_compile_definitions(feme-warp-compiler-test PRIVATE
   FEME_WARP_HEAP_TEST_LIBRARY=1)
 target_link_libraries(feme-warp-compiler-test PRIVATE
   feme_warp_compiler FeMeImage LLVMObject d3d12)
+
+add_llvm_executable(feme-warp-compiler-isolation-test
+  PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp)
+target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
+  psapi)
+add_llvm_executable(feme-warp-compiler-worker-test
+  PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
+target_compile_definitions(feme-warp-compiler-worker-test PRIVATE
+  FEME_WARP_ISOLATION_WORKER FEME_WARP_COMPILER_EXPORTS
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(feme-warp-compiler-worker-test PRIVATE
+  ${FEME_WARP_COMPILER_LIBS})
+# CREATE_NO_WINDOW alone still adds a console host to the worker's job.
+set_target_properties(feme-warp-compiler-worker-test PROPERTIES
+  WIN32_EXECUTABLE TRUE)
+target_link_options(feme-warp-compiler-worker-test PRIVATE
+  /ENTRY:wmainCRTStartup)
+add_dependencies(feme-warp-compiler-worker-test llvm_vcsrevision_h)
+add_dependencies(feme-warp-compiler-isolation-test
+  feme-warp-compiler-worker-test)

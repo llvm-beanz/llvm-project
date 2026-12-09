@@ -771,6 +771,56 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint244 actual kernel-limited compiler process
+
+Adds a compiler-free supervisor and a GUI-subsystem worker that compiles the
+actual `WarpShaderCompiler.cpp` and the existing compiler library set. The
+worker is assigned to its preconfigured256MiB process/job private-commit limit
+at creation with an explicit inherited-handle allowlist. Live PID membership
+must contain exactly that worker; after join the cumulative count is1 and
+active count0. Shared input/canary checks and retained native-stage destruction
+are mandatory. This is diagnostic scaffolding, not a changed public compiler.
+
+Eight controls run for both raw DXBC and DXIL: real small/oversized VirtualAlloc
+calibration, successful compilation, real compiler OOM under a lowered hard
+limit, successful recovery, native E_INVALIDARG, unrelated exit37, owned timeout
+and successful recovery again. Allocation handlers execute only on actual
+worker failures, set a shared tag and terminate that worker without unsafe
+unwinding through LLVM. Arbitrary crashes/exits are not relabeled OOM, and
+completion-port notifications are not used as a reliable failure oracle.
+
+Initial console-worker experiments admitted a second actual conhost PID even
+with CREATE_NO_WINDOW and ActiveProcessLimit1. The check was not relaxed:
+a Windows-subsystem worker with explicit CRT entry leaves exactly one PID.
+A DLL-loaded worker could not replace the compiler DLL's private LLVM allocator
+handler; compiling the real implementation into the disposable worker establishes
+the process-local handler boundary without changing production compiler code.
+The expanded test also exposed raw-token fixture parsing and invalid GUI-worker
+stderr: LLVM's error-stream shutdown changed an ordinary invalid-input return
+into exit1. Bounded raw-token parsing and explicit inherited standard handles
+fix those fixture/process issues while preserving native diagnostics and strict
+exit classification. Initial failures remain in
+`build-rel\w2-v244-registered-{build,tests}.log`.
+
+The hardened focused3 pass5.41s. In the retained direct DXIL observation,
+VirtualAlloc is denied with error1455; successful compiler private-commit peak
+is4550656 bytes; the actual tight compiler limit/peak is1990656 bytes, with
+entered1/returned0/allocation-failure1 and exit0xe0460001. Native invalid input
+returns0x80070057 with exit0, unrelated exit37 remains E_FAIL, and timeout remains
+0x800705b4. Every job has exactly1 total/0 active members and intact guards.
+Logs: `build-rel\w2-v244-hardened-{build,tests,isolation}.log`.
+These are private-commit observations, not total/live resident-memory accounting.
+
+The enforced256MiB test ceiling and page-rounded ready-commit-plus64KiB failure
+probe are not proposed product admission values. Shared transport, parent/job
+infrastructure, mapped images, full stack reservation and retained executable/
+reflection/binding artifacts require their own defined charges/lifetimes.
+No executable artifact is transported or executed in the supervisor; the stage
+is compiled, retained and destroyed inside the worker. Public integration must
+reserve worker/transport storage from the existing process-wide cap and avoid
+unaccounted LLVM/ORC reconstruction in the parent. Profile242/bridge24 and all
+public registrations remain unchanged. W2 remains incomplete.
+
 #### Checkpoint243 fallible shared-JIT ownership
 
 Implementation `ac682e3848c9` removes allocation-then-charge from shared stage

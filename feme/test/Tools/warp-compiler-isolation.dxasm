@@ -1,0 +1,21 @@
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: feme-warp-compiler
+// RUN: dxbc-as %s -o %t.dxbc
+// RUN: feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
+
+cs_5_0
+dcl_thread_group 1, 1, 1
+ret
+
+// CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
+// CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
+// CHECK: mode=2 result=0x8007000e {{.*}}entered=1 {{.*}}active=0: PASS
+// CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
+// CHECK: mode=5 result=0x80070057 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
+// CHECK: mode=3 result=0x80004005 {{.*}}allocation-failure=0 active=0: PASS
+// CHECK: mode=4 result=0x800705b4 {{.*}}active=0: PASS
+// CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
+// CHECK: Bounded compiler process experiment PASS
