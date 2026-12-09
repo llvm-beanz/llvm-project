@@ -9045,6 +9045,20 @@ enum class TextureViewDimension {
   TextureCubeArray
 };
 
+enum class MipFilterPattern { None, Uniform, Mixed, Swapped, MixedSwapped };
+
+D3D12_FILTER mipSamplerFilter(MipFilterPattern Pattern, UINT Index) {
+  constexpr D3D12_FILTER Filters[][2] = {
+      {D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_FILTER_MIN_MAG_MIP_LINEAR},
+      {D3D12_FILTER_MIN_LINEAR_MAG_MIP_POINT,
+       D3D12_FILTER_MIN_POINT_MAG_MIP_LINEAR},
+      {D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR,
+       D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT},
+      {D3D12_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR,
+       D3D12_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT}};
+  return Filters[static_cast<UINT>(Pattern) - 1][Index];
+}
+
 // Independent block/two-row oracles: BC6 half bits and BC7 UNORM bytes.
 struct BCSamplerFixture {
   unsigned char Block[16];
@@ -9251,7 +9265,10 @@ HRESULT exerciseTextureViews(
     bool BatchSplit = false,
     D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT,
     bool AnisotropicSampling = false, bool CubeSeams = false,
-    bool ReferenceRuntime = false) {
+    bool ReferenceRuntime = false,
+    MipFilterPattern MipPattern = MipFilterPattern::None,
+    bool ClampedMipSampling = false) {
+  bool MipSampling = MipPattern != MipFilterPattern::None;
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -9386,10 +9403,13 @@ HRESULT exerciseTextureViews(
                           : Cube                 ? 12
                           : Volume || ScalarView ? 2
                                                  : 6;
-  UINT Threads = CubeSeams ? 80 : Cube || AnisotropicSampling ? 8 : 4;
+  UINT Threads = CubeSeams                     ? 80
+                 : MipSampling                 ? 12
+                 : Cube || AnisotropicSampling ? 8
+                                               : 4;
   UINT Words = 2 + Threads * (Atomics ? 16 : 8), Bytes = Words * sizeof(UINT);
   UINT SeedOffset = UploadBytes - ((Bytes + 511) & ~511u);
-  bool CheckTextureStorage = TextureUAV || Compressed;
+  bool CheckTextureStorage = TextureUAV || Compressed || MipSampling;
   UINT OutputOffset = CheckTextureStorage ? UploadBytes : 0;
   UINT ReadbackBytes = OutputOffset + Bytes;
   std::vector<UINT> Seed(Words, 42);
@@ -9728,6 +9748,14 @@ HRESULT exerciseTextureViews(
   const UINT StaticSamplerCount = LargeStaticSampling ? 2033 : 2;
   std::vector<D3D12_STATIC_SAMPLER_DESC> StaticSamplers(
       StaticSampling ? StaticSamplerCount : 0);
+  auto ConfigureMipSampler = [&](auto &Sampler, UINT Index) {
+    Sampler.Filter = mipSamplerFilter(MipPattern, Index);
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+        D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    Sampler.MipLODBias = 0.25f;
+    Sampler.MinLOD = ClampedMipSampling ? 0.25f : 0.0f;
+    Sampler.MaxLOD = ClampedMipSampling ? 0.75f : 1.0f;
+  };
   if (StaticSampling) {
     for (UINT I = 0; I < StaticSamplerCount; ++I) {
       bool Used = I + 2 >= StaticSamplerCount;
@@ -9758,6 +9786,8 @@ HRESULT exerciseTextureViews(
         Sampler.ComparisonFunc = ComparisonFunc;
       Sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
       Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+      if (MipSampling)
+        ConfigureMipSampler(Sampler, Kind);
       Sampler.ShaderRegister =
           LargeStaticSampling && !Used ? (I < 3 ? I : I + 2) : 3 + Kind;
       Sampler.RegisterSpace = 7;
@@ -9807,8 +9837,8 @@ HRESULT exerciseTextureViews(
   D3D12_SHADER_RESOURCE_VIEW_DESC View{};
   View.Format = Typeless ? Narrow : TextureDesc.Format;
   auto WriteViews = [&](bool Selected, bool Null) {
-    UINT FirstMip = Selected && !AnisotropicSampling ? 1 : 0;
-    UINT Mips = Selected && !AnisotropicSampling ? 1 : 2;
+    UINT FirstMip = Selected && !AnisotropicSampling && !MipSampling ? 1 : 0;
+    UINT Mips = Selected && !AnisotropicSampling && !MipSampling ? 1 : 2;
     UINT FirstLayer = Selected && !ScalarView ? 1 : 0;
     UINT Layers = Selected ? (SingleLayer ? 1 : 2) : 3;
     if (CubeArray) {
@@ -9931,6 +9961,8 @@ HRESULT exerciseTextureViews(
           constexpr std::array<float, 4> HalfBorder{0.1f, 0.3f, 0.7f, 0.9f};
           std::copy(HalfBorder.begin(), HalfBorder.end(), Sampler.BorderColor);
         }
+        if (MipSampling && Selected)
+          ConfigureMipSampler(Sampler, I);
         Device->CreateSampler(&Sampler, {Source.ptr + I * SamplerStep});
       }
       Device->CopyDescriptorsSimple(
@@ -10435,6 +10467,25 @@ HRESULT exerciseTextureViews(
             std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
             continue;
           }
+          if (MipSampling) {
+            constexpr double Lods[] = {-1, -0.25, 0, 0.5, 0.75, 2};
+            double Lod = std::clamp(Lods[Thread / 2] + 0.25,
+                                    ClampedMipSampling ? 0.25 : 0.0,
+                                    ClampedMipSampling ? 0.75 : 1.0);
+            UINT Filter = mipSamplerFilter(MipPattern, Index);
+            bool Linear = (Filter >> (Lod <= 0 ? 2 : 4)) & 1;
+            double Fine = Linear ? 18.5 : 24;
+            double Coarse = 100 + (Linear ? 6.5 : 12);
+            UINT Layer = ScalarView ? 0 : 1 + ((Thread / 2) & 1);
+            double Common = Index * 1000 + Layer * 40 + C * 10000;
+            double Sample = (Filter & 1) ? Fine + (Coarse - Fine) * Lod
+                            : Lod < 0.5  ? Fine
+                                         : Coarse;
+            float Value =
+                static_cast<float>(Null && !Index ? 0 : 2 * (Common + Sample));
+            std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
+            continue;
+          }
           double LinearBorder =
               StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
           if (C >= Components)
@@ -10499,8 +10550,9 @@ HRESULT exerciseTextureViews(
         }
       for (UINT C = 0; C < 4; ++C)
         Expected[5 + Thread * 8 + C] =
-            C == 0   ? (AnisotropicSampling ? 8 : 4)
+            C == 0   ? (AnisotropicSampling || MipSampling ? 8 : 4)
             : C == 1 ? (AnisotropicSampling ? 4
+                        : MipSampling       ? 4
                         : Cube              ? 4
                         : OneDimension      ? 1
                                             : 2)
@@ -10508,7 +10560,7 @@ HRESULT exerciseTextureViews(
                         : CubeArray                         ? 2
                         : Cube || SingleLayer || ScalarView ? 1
                                                             : 2)
-                     : (AnisotropicSampling ? 2 : 1);
+                     : (AnisotropicSampling || MipSampling ? 2 : 1);
     }
     // Check float tolerances separately; byte comparison still covers guards.
     bool SamplesValid = true;
@@ -13952,6 +14004,8 @@ int wmain(int Argc, wchar_t **Argv) {
   bool NarrowSamplerViews = false, StaticNarrowSamplerViews = false;
   bool MirrorNarrowSamplerViews = false, AnisotropicSamplerViews = false;
   bool CubeSeamSamplerViews = false;
+  MipFilterPattern MipPattern = MipFilterPattern::None;
+  bool ClampedMipSamplerViews = false;
   bool ReferenceNarrowSamplerViews = false, OrderedNarrowSamplerViews = false;
   bool TypelessTextureSRVViews =
       Argc == 6 && !std::wcscmp(Argv[5], L"typeless");
@@ -13990,6 +14044,34 @@ int wmain(int Argc, wchar_t **Argv) {
               OrderedNarrowSamplerViews =
                   std::wcsstr(Prefix, L"ordered") != nullptr;
             }
+  if (Argc == 5 || TypelessTextureSRVViews)
+    for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
+      for (bool Static : {false, true})
+        for (bool Clamped : {false, true}) {
+          const struct {
+            const wchar_t *Name;
+            MipFilterPattern Pattern;
+          } Patterns[] = {{L"uniform", MipFilterPattern::Uniform},
+                          {L"mixed", MipFilterPattern::Mixed},
+                          {L"swapped", MipFilterPattern::Swapped},
+                          {L"mixed-swapped", MipFilterPattern::MixedSwapped}};
+          for (const auto &Pattern : Patterns) {
+            std::wstring Mode = std::wstring(L"--") + Prefix +
+                                (Static ? L"static-" : L"") +
+                                (Clamped ? L"clamped-" : L"") + L"mip-" +
+                                Pattern.Name + L"-narrow-sampler-views";
+            if (Mode != Argv[1])
+              continue;
+            NarrowSamplerViews = true;
+            StaticNarrowSamplerViews = Static;
+            MipPattern = Pattern.Pattern;
+            ClampedMipSamplerViews = Clamped;
+            ReferenceNarrowSamplerViews =
+                std::wcsstr(Prefix, L"reference") != nullptr;
+            OrderedNarrowSamplerViews =
+                std::wcsstr(Prefix, L"ordered") != nullptr;
+          }
+        }
   TypelessTextureSRVViews &= NarrowSamplerViews || TextureLoadViews;
   bool StaticMirrorSamplerViews =
       Argc == 3 &&
@@ -14237,6 +14319,13 @@ int wmain(int Argc, wchar_t **Argv) {
        (TextureDimension != TextureViewDimension::Texture2D &&
         TextureDimension != TextureViewDimension::Texture2DArray))) {
     report("Unsupported anisotropic sampler fixture", E_INVALIDARG);
+    return 2;
+  }
+  if (MipPattern != MipFilterPattern::None &&
+      (NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT ||
+       (TextureDimension != TextureViewDimension::Texture2D &&
+        TextureDimension != TextureViewDimension::Texture2DArray))) {
+    report("Unsupported mip sampler fixture", E_INVALIDARG);
     return 2;
   }
   SamplerViews |= DimensionTextureViews &&
@@ -15343,7 +15432,8 @@ int wmain(int Argc, wchar_t **Argv) {
         BatchSplitTextureViews,
         BatchSplitTextureViews && Argc == 4 ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                             : D3D12_COMMAND_LIST_TYPE_DIRECT,
-        AnisotropicSamplerViews, CubeSeamSamplerViews, Reference);
+        AnisotropicSamplerViews, CubeSeamSamplerViews, Reference, MipPattern,
+        ClampedMipSamplerViews);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);
@@ -15611,7 +15701,8 @@ int wmain(int Argc, wchar_t **Argv) {
       UINT TextureCopiesExpected =
           2 * TextureSubresources + 1 +
           (TextureAtomics ? 4 * TextureSubresources + 2
-           : TextureUAVViews || NarrowFormat == DXGI_FORMAT_BC1_UNORM ||
+           : TextureUAVViews || MipPattern != MipFilterPattern::None ||
+                   NarrowFormat == DXGI_FORMAT_BC1_UNORM ||
                    NarrowFormat == DXGI_FORMAT_BC1_UNORM_SRGB ||
                    NarrowFormat == DXGI_FORMAT_BC2_UNORM ||
                    NarrowFormat == DXGI_FORMAT_BC2_UNORM_SRGB ||

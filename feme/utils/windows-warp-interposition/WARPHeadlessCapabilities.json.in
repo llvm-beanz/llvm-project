@@ -6,6 +6,14 @@
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
   "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "explicit_mip_sampler_fixture_scope": [
+    "profile242 adds256 required RGBA32 FLOAT 2D/2D-array controls covering all eight basic min/mag/mip filter combinations through four paired patterns, full/fractional sampler clamps, typed/typeless, dynamic/static and owned/reference normal/held routes",
+    "twelve lanes span source LODs-1,-0.25,0,0.5,0.75,2 with sampler bias+0.25, avoiding nearest-mip ties; full0..1 or fractional0.25..0.75 clamps precede min/mag choice and mip blending",
+    "both physical mips stay visible; independent literal center values18.5/24 and106.5/112 distinguish spatial linear/point filtering, mip selection and fractional blending across resources, array layers and components",
+    "the original DXIL workload checks logical dimensions and mip counts, live view/sampler replacement, nulls, all physical mip/layer bytes, transfer padding, upload/output guards, fresh replay and queue-held teardown",
+    "exact owned copy provenance includes the new physical texture readbacks:normal20/52 and held10/26 for scalar/array respectively; eight CLI negatives retain pre-device rejection of unsupported fixture formats and dimensions",
+    "sampler bias follows D3D11.3 sections7.18.11 and22.4.18, confirmed by independent stock execution; no runtime, tolerance, capability or ABI change, and other dimensions/formats/operations plus W2 admission/refusal prerequisites remain open"
+  ],
   "sampled_only_normalized_fixture_scope": [
     "profile241 adds672 required sampler controls for the already admitted R8G8_UNORM, R16_UNORM and R16G16_UNORM formats; their purpose-specific metadata never enters the typed UAV or buffer fixture table",
     "each format has112 normal controls across seven shapes,80 mirrored controls across five noncube shapes and32 cube/cube-array seam controls, with typed/typeless, dynamic/static and owned/reference normal/held routes",

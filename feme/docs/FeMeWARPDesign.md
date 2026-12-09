@@ -3307,6 +3307,29 @@ comparison/plane or binding matrix. Twelve pre-device CLI checks confirm the
 new names cannot enable UAV or unrelated Load fixtures; existing native
 sampled-only UAV restrictions and all production capabilities remain unchanged.
 
+Profile242 adds explicit mip LOD coverage for RGBA32 FLOAT2D/2D-array views
+with both physical mips exposed. Four paired filter patterns exercise all eight
+basic min/mag/mip combinations. Twelve lanes use source LODs
+`[-1,-0.25,0,0.5,0.75,2]`, sampler bias+0.25, and either full0..1 or
+fractional0.25..0.75 sampler clamps, avoiding nearest-mip half ties.
+[D3D11.3 section22.4.18](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#inst_SAMPLE_L)
+explicitly honors sampler bias for `sample_l`; section7.18.11 applies bias
+before sampler clamps and chooses minification/magnification afterward.
+Independent stock execution confirms this ordering, rather than assuming
+explicit LOD ignores bias.
+
+The scalar oracle uses literal centered spatial values18.5/24 for mip0 and
+106.5/112 for mip1 (linear/point), plus independent resource/layer/component
+offsets and fractional mip blending. Another256 required controls span
+typed/typeless storage, static/dynamic samplers, both clamp ranges and
+owned/reference normal/held routes. Logical dimensions/mip counts, live view/
+sampler replacement, nulls, complete physical mip/layer storage and padding,
+upload/output guards, fresh replay and held teardown remain exact. Owned
+copy provenance includes these physical readbacks; eight CLI negatives retain
+pre-device rejection of unsupported fixture formats/dimensions. No runtime,
+tolerance, capability or ABI changes are made. Other dimension/format/operation
+combinations and remaining W2 acceptance obligations are not inferred.
+
 Native BC1-BC7 scalar/array2D Load controls additionally reuse the compressed
 source fixtures and independent first-row float oracles on typed/typeless
 storage. Component mappings select blue/red or forced one/zero. Negative/upper

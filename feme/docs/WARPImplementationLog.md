@@ -771,6 +771,35 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v242 explicit sampler mip LOD
+
+Adds256 required RGBA32 FLOAT2D/2D-array controls covering all eight basic
+min/mag/mip filters via four paired patterns, two clamp ranges, typed/typeless,
+dynamic/static and owned/reference normal/held routes. Twelve lanes use source
+LODs-1,-0.25,0,0.5,0.75,2 and sampler bias+0.25 with both physical mips visible.
+Full0..1 and fractional0.25..0.75 clamps precede min/mag choice and mip blending;
+independent literal center values18.5/24 and106.5/112 distinguish spatial
+linear/point sampling, with resource/layer/component offsets. D3D11.3
+sections7.18.11/22.4.18 explicitly honor sampler bias for `sample_l`; stock
+execution confirms it. No nearest-mip half ties or tolerance changes.
+
+Dimensions/mip counts, live replacements, nulls, full physical mip/layer bytes,
+transfer padding, upload/output guards, replay and held teardown are checked.
+Initial256 numeric/storage/lifetime checks pass on both routes, but128 owned
+controls fail the old provenance copy audit because the new physical readbacks
+are not counted. Correct expected copies are20/52 normal and10/26 held for
+scalar/array respectively. After this fixture correction all256 pass141.27s.
+No production behavior is changed. Native/compiler and sampler-shader5
+pass44.01s; eight CLI negatives preserve pre-device E_INVALIDARG/exit2 for
+unsupported fixture formats/dimensions.
+Logs: `build-rel\w2-v242-{mip-initial,mip-fixed,focused-initial,invalid-*}.log`.
+
+Profile242/bridge24 has10955 required/10976 compiler/11010 total registrations.
+Other dimension/format/filter/address/comparison/plane and remaining admitted
+binding/resource/synchronization matrices, construction/accounting and
+unknown-layout clean refusal remain open. No runtime/capability/ABI changes;
+this is not W2 completion.
+
 #### Profile v241 sampled-only normalized sampler fixtures
 
 Adds672 required controls for the already-admitted R8G8_UNORM, R16_UNORM and

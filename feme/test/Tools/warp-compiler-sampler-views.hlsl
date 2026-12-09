@@ -89,6 +89,10 @@
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.array-seams.dxil -o %t.array-seams.o
 // RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DCUBE=1 -DCUBE_ARRAY=1 -DCUBE_SEAMS=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-array-seams.dxil %s
 // RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-array-seams.dxil -o %t.static-array-seams.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIP_LOD=1 -DSCALAR_VIEW=1 -Fo %t.mip-2d.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.mip-2d.dxil -o %t.mip-2d.o
+// RUN: %dxil_dxc -T cs_6_0 -E main -DFLOAT_SAMPLES=1 -DMIP_LOD=1 -DSTATIC_SAMPLERS=1 -Fo %t.static-mip-array.dxil %s
+// RUN: feme --wave-size=4 --target=%feme_host_triple %t.static-mip-array.dxil -o %t.static-mip-array.o
 // clang-format on
 
 #ifdef COMPARISON
@@ -122,6 +126,8 @@ RWByteAddressBuffer output : register(u0);
 
 #ifdef CUBE_SEAMS
 [numthreads(80, 1, 1)]
+#elif defined(MIP_LOD)
+[numthreads(12, 1, 1)]
 #elif defined(CUBE) || defined(ANISOTROPIC_SAMPLERS)
 [numthreads(8, 1, 1)]
 #else
@@ -219,6 +225,18 @@ RWByteAddressBuffer output : register(u0);
       float3 secondCoordinate = float3(outside, vertical, id.x >> 1);
 #endif
 #endif
+#ifdef MIP_LOD
+      static const float lods[] = {-1, -0.25, 0, 0.5, 0.75, 2};
+      float lod = lods[id.x >> 1];
+#ifdef SCALAR_VIEW
+      coordinate = float2(0.5, 0.5);
+#else
+      coordinate = float3(0.5, 0.5, (id.x >> 1) & 1);
+#endif
+      secondCoordinate = coordinate;
+#else
+      float lod = 0;
+#endif
       float4 value;
 #ifdef COMPARISON
       float reference = 140.5 + 1000 * index + 40 * (id.x >> 1);
@@ -268,20 +286,20 @@ RWByteAddressBuffer output : register(u0);
 #endif
 #elif defined(STATIC_SAMPLERS)
       if (index) {
-        value = input[index].SampleLevel(sampling1, coordinate, 0);
+        value = input[index].SampleLevel(sampling1, coordinate, lod);
 #ifndef CUBE_SEAMS
-        value += input[index].SampleLevel(sampling1, secondCoordinate, 0);
+        value += input[index].SampleLevel(sampling1, secondCoordinate, lod);
 #endif
       } else {
-        value = input[index].SampleLevel(sampling0, coordinate, 0);
+        value = input[index].SampleLevel(sampling0, coordinate, lod);
 #ifndef CUBE_SEAMS
-        value += input[index].SampleLevel(sampling0, secondCoordinate, 0);
+        value += input[index].SampleLevel(sampling0, secondCoordinate, lod);
 #endif
       }
 #else
-      value = input[index].SampleLevel(sampling[index], coordinate, 0);
+      value = input[index].SampleLevel(sampling[index], coordinate, lod);
 #ifndef CUBE_SEAMS
-      value += input[index].SampleLevel(sampling[index], secondCoordinate, 0);
+      value += input[index].SampleLevel(sampling[index], secondCoordinate, lod);
 #endif
 #endif
 #endif

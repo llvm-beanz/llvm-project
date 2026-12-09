@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 explicit sampler mip LOD (profile242)
+
+Adds256 required RGBA32 FLOAT2D/2D-array controls: all eight basic min/mag/mip
+filter combinations via four paired patterns, full/fractional sampler clamps,
+typed/typeless storage, dynamic/static samplers and owned/reference normal/held
+routes. Twelve lanes exercise source LODs-1,-0.25,0,0.5,0.75,2 with sampler
+bias+0.25 and both mips visible. Independent literal spatial values and
+fractional-mip blending check bias/clamp/filter ordering without nearest-mip
+half ties. D3D11.3 explicitly honors sampler bias for `sample_l`; independent
+stock controls agree.
+
+Dimensions/mip counts, replacements, nulls, full physical mip/layer bytes,
+padding, upload/output guards, replay and held teardown remain mandatory.
+Initial numeric/storage/lifetime checks pass on both routes, but128 owned
+controls fail the old copy-count audit; updating it to include the new physical
+readbacks yields all256 PASS in141.27s. This is a fixture audit correction,
+not a production runtime fix. Native/compiler and sampler-shader5 pass44.01s;
+eight invalid fixture format/dimension CLI checks reject before device work.
+Profile242/bridge24 has10955 required/10976 compiler/11010 total registrations.
+No tolerance/capability/runtime/ABI change. Remaining admitted operations,
+construction/accounting and unknown-layout clean refusal keep W2 open.
+
 ### W2 sampled-only normalized sampler fixtures (profile241)
 
 Adds672 required controls for the already-admitted RG8/R16/RG16 UNORM formats,
