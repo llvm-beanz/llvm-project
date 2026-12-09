@@ -19,6 +19,10 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#else
+#include "feme/Target/CPU/ExecutableStage.h"
+#include "llvm/Support/raw_ostream.h"
+#include <optional>
 #endif
 
 #include <algorithm>
@@ -562,8 +566,15 @@ struct ExecutableArtifact {
   unsigned ImportCount = 0, MissingSymbols = 0;
   unsigned Count = 0, Transfers = 0;
   unsigned Invocations = 0;
+  std::array<feme::cpu::BoundResourceRange, MaxBindings> Ranges{};
+  std::optional<feme::cpu::ExecutableStage> Stage;
 
   ~ExecutableArtifact() {
+    Stage.reset();
+    release();
+  }
+
+  void release() {
 #ifdef _WIN64
     for (auto &S : Sections) {
       if (S.Registered &&
@@ -572,17 +583,76 @@ struct ExecutableArtifact {
         std::fputs("Delete transported unwind table failed\n", stderr);
         ++CleanupFailures;
       }
+      S.Registered = false;
     }
 #endif
     if (Base && !VirtualFree(Base, 0, MEM_RELEASE)) {
       error("Free transported executable");
       ++CleanupFailures;
     }
+    Base = nullptr;
     for (unsigned I = 0; I < ImportCount; ++I)
       if (!FreeLibrary(Imports[I])) {
         error("Release executor symbol module");
         ++CleanupFailures;
       }
+    ImportCount = 0;
+  }
+
+  bool importStage(const Message &M) {
+    if (Stage || !valid(M))
+      return false;
+    for (unsigned I = 0; I < M.Reflection.RangeCount; ++I) {
+      const auto &R = M.Reflection.Ranges[I];
+      Ranges[I] = {R.Space,
+                   R.Register,
+                   R.Count,
+                   R.HeapBase,
+                   feme::cpu::BoundResourceClass(R.Class),
+                   feme::cpu::BoundResourceNamespace(R.Namespace)};
+    }
+    feme::cpu::ResourceInfoView Info;
+    Info.RootConstantSize = M.Reflection.RootConstantSize;
+    Info.ReservedResourceHeapSize = M.Reflection.HeapSize[0];
+    Info.ReservedImageHeapSize = M.Reflection.HeapSize[1];
+    Info.ReservedSamplerHeapSize = M.Reflection.HeapSize[2];
+    Info.BoundRanges = {Ranges.data(), M.Reflection.RangeCount};
+    Stage.emplace(
+        feme::cpu::ExecutableStage::StorageOwner(
+            this,
+            [](void *Context) {
+              static_cast<ExecutableArtifact *>(Context)->release();
+            }),
+        reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry)),
+        feme::ShaderStage::Compute, Info, M.Info.WaveSize,
+        std::array<std::uint32_t, 3>{M.Info.GroupSize[0], M.Info.GroupSize[1],
+                                     M.Info.GroupSize[2]},
+        feme::cpu::GroupSharedRequirements{M.Reflection.SharedSize,
+                                           M.Reflection.SharedAlignment},
+        0, llvm::ArrayRef<std::uint8_t>{}, M.ExecutionFlags & 1,
+        M.ExecutionFlags & 2);
+    return true;
+  }
+
+  bool retireStage(const Message &M) {
+    if (!Stage)
+      return false;
+    Stage.reset();
+    bool Good = !Base && !ImportCount &&
+                std::all_of(Sections.begin(), Sections.end(),
+                            [](const auto &S) { return !S.Registered; });
+    MEMORY_BASIC_INFORMATION Memory{};
+    Good &= VirtualQuery(
+                reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry)),
+                &Memory, sizeof(Memory)) == sizeof(Memory) &&
+            Memory.State == MEM_FREE;
+#ifdef _WIN64
+    DWORD64 ImageBase = 0;
+    Good &= !RtlLookupFunctionEntry(M.Entry, &ImageBase, nullptr);
+#endif
+    std::printf("Runtime stage retirement code=0 imports=%u unwind=0: %s\n",
+                ImportCount, Good ? "PASS" : "FAIL");
+    return Good;
   }
 
   bool initialize() {
@@ -930,7 +1000,7 @@ struct ExecutableArtifact {
         },
         recordFailure, &State};
     std::array<feme::cpu::FemeDescriptor, MaxBindings> Heap{};
-    auto &Descriptor = Heap[M.Reflection.Ranges[0].HeapBase];
+    feme::cpu::FemeDescriptor Descriptor{};
     Descriptor.Data = First.data() + 1;
     Descriptor.SizeInBytes = Words * 4;
     Descriptor.Kind = std::uint32_t(feme::cpu::ResourceKind::Raw);
@@ -938,21 +1008,38 @@ struct ExecutableArtifact {
     Descriptor.AccessGuard = &AccessGuard;
     auto *Shared =
         static_cast<unsigned char *>(Base) + ArtifactLimit - SharedCapacity;
-    feme::cpu::FemeDispatchArgs Args{};
-    Args.Resources.ResourceHeap = Heap.data();
-    Args.Resources.ResourceHeapCount = M.Reflection.HeapSize[0];
-    Args.GroupCount[0] = 3;
-    Args.GroupCount[1] = 2;
-    Args.GroupCount[2] = 1;
-    Args.GroupShared = Shared;
-    Args.ExecutionGuard = &ExecutionGuard;
-    auto Entry =
-        reinterpret_cast<void (*)(const feme::cpu::FemeDispatchArgs *)>(
-            static_cast<std::uintptr_t>(M.Entry));
+    const auto &Range = Ranges[0];
+    feme::cpu::BoundResourceBinding Binding{
+        Range.Space, Range.BaseRegister, {&Descriptor, 1}, Range.Namespace};
+    feme::cpu::DispatchResources Resources;
+    Resources.BoundResources = {&Binding, 1};
+    Resources.ExecutionGuard = &ExecutionGuard;
+    feme::cpu::DispatchStorage Storage;
+    Storage.ResourceHeap = Heap;
+    std::optional<feme::cpu::PreparedDispatch> Prepared;
+    auto Prepare = [&] {
+      auto Next = feme::cpu::PreparedDispatch::createBorrowedChecked(
+          Stage->getResourceInfo(), Resources, {3, 2, 1}, Storage);
+      if (!Next) {
+        llvm::logAllUnhandledErrors(Next.takeError(), llvm::errs(),
+                                    "Prepare transported bindings: ");
+        return false;
+      }
+      Prepared.emplace(std::move(*Next));
+      return true;
+    };
+    if (!Prepare())
+      return false;
+    std::array<std::uint32_t, 3> GroupID{};
     auto Invoke = [&] {
       std::memset(Shared, 0, SIZE_T(M.Reflection.SharedSize));
       std::memcpy(Shared + M.Reflection.SharedSize, Guard.data(), Guard.size());
-      Entry(&Args);
+      if (auto E = Stage->invokeGroup(
+              *Prepared, GroupID, {Shared, SIZE_T(M.Reflection.SharedSize)})) {
+        llvm::logAllUnhandledErrors(std::move(E), llvm::errs(),
+                                    "Invoke transported bindings: ");
+        return false;
+      }
       ++Invocations;
       return !std::memcmp(Shared + M.Reflection.SharedSize, Guard.data(),
                           Guard.size());
@@ -961,8 +1048,8 @@ struct ExecutableArtifact {
       bool Good = true;
       for (unsigned Y = 0; Y < 2; ++Y)
         for (unsigned X = 0; X < 3; ++X) {
-          Args.GroupID[0] = X;
-          Args.GroupID[1] = Y;
+          GroupID[0] = X;
+          GroupID[1] = Y;
           Good &= Invoke();
         }
       return Good;
@@ -971,6 +1058,8 @@ struct ExecutableArtifact {
                 State.Polls && !State.Failures;
     auto FirstResult = First;
     Descriptor.Data = Second.data() + 1;
+    if (!Prepare())
+      return false;
     Good &= Dispatch() && Verify(Second, 2000) && First == FirstResult &&
             !State.Failures;
     auto SecondResult = Second;
@@ -1001,25 +1090,38 @@ struct ExecutableArtifact {
   }
 
   bool invoke(const Message &M) {
-    if (!valid(M))
+    if (!importStage(M))
       return false;
     if (M.Bindings)
       return invokeBindings(M);
     Invocation State;
     State.Code = this;
     auto ExecutionGuard = executionGuard(State);
-    feme::cpu::FemeDispatchArgs Args{};
-    Args.GroupCount[0] = Args.GroupCount[1] = Args.GroupCount[2] = 1;
-    Args.ExecutionGuard = &ExecutionGuard;
-    auto Entry =
-        reinterpret_cast<void (*)(const feme::cpu::FemeDispatchArgs *)>(
-            static_cast<std::uintptr_t>(M.Entry));
-    Entry(&Args);
+    feme::cpu::DispatchResources Resources;
+    Resources.ExecutionGuard = &ExecutionGuard;
+    auto Prepared = feme::cpu::PreparedDispatch::createBorrowedChecked(
+        Stage->getResourceInfo(), Resources, {1, 1, 1}, {});
+    if (!Prepared) {
+      llvm::logAllUnhandledErrors(Prepared.takeError(), llvm::errs(),
+                                  "Prepare transported stage: ");
+      return false;
+    }
+    auto Invoke = [&] {
+      if (auto E = Stage->invokeGroup(*Prepared, {0, 0, 0}, {})) {
+        llvm::logAllUnhandledErrors(std::move(E), llvm::errs(),
+                                    "Invoke transported stage: ");
+        return false;
+      }
+      return true;
+    };
+    if (!Invoke())
+      return false;
     ++Invocations;
     bool Good = State.Polls && !State.Failures;
     State.Result = E_ABORT;
     auto Before = State.Polls;
-    Entry(&Args);
+    if (!Invoke())
+      return false;
     ++Invocations;
     Good &= State.Polls > Before && State.Failures && State.Recorded == E_ABORT;
 #ifdef _WIN64
@@ -1317,7 +1419,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     Good = Good && Result == S_OK && TransportResult == S_OK && M.Entered &&
            M.Returned && M.Destroyed && !M.MemoryFailure &&
            (!Externals || Artifact.ImportCount) && Artifact.invoke(M) &&
-           Artifact.guardsIntact();
+           Artifact.guardsIntact() && Artifact.retireStage(M);
   else if (Mode == Control::MissingSymbol || Mode == Control::BadSymbolPacket) {
     Good &= FAILED(M.Result) && M.Result != E_OUTOFMEMORY && !Exit &&
             M.Entered && M.Returned && M.Destroyed && !M.StageAlive &&

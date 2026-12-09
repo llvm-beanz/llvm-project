@@ -45,7 +45,7 @@ struct BoundResourceBinding {
 /// bindings. Unqualified bindings retain their legacy meaning when only one
 /// register namespace is reflected at that identity.
 llvm::Error
-validateBoundResourceBindings(const ResourceInfo &Info,
+validateBoundResourceBindings(ResourceInfoView Info,
                               llvm::ArrayRef<BoundResourceBinding> Bindings);
 
 /// The same, for a bound sampled/storage image range
@@ -60,7 +60,7 @@ struct BoundImageBinding {
 /// The image counterpart of validateBoundResourceBindings, admitting only
 /// SRV/UAV qualification or an unambiguous legacy unqualified binding.
 llvm::Error
-validateBoundImageBindings(const ResourceInfo &Info,
+validateBoundImageBindings(ResourceInfoView Info,
                            llvm::ArrayRef<BoundImageBinding> Bindings);
 
 /// The same, for a bound sampler range (`BoundResourceClass::Sampler`).
@@ -84,7 +84,7 @@ using PreparedBoundResourceRange = FemeBoundResourceRange;
 /// treats binding/extent violations as contract errors. JIT dispatch returns
 /// these errors. Host materialization does not enable shader admission.
 std::vector<FemeDescriptor>
-materializeResourceHeap(const ResourceInfo &Info,
+materializeResourceHeap(ResourceInfoView Info,
                         llvm::ArrayRef<BoundResourceBinding> Bindings,
                         llvm::ArrayRef<FemeDescriptor> DynamicHeap);
 
@@ -95,13 +95,13 @@ materializeResourceHeap(const ResourceInfo &Info,
 /// Bindings must satisfy validateBoundImageBindings; low-level preparation
 /// treats violations as contract errors. JIT dispatch returns these errors.
 std::vector<FemeImageDescriptor>
-materializeImageHeap(const ResourceInfo &Info,
+materializeImageHeap(ResourceInfoView Info,
                      llvm::ArrayRef<BoundImageBinding> Bindings,
                      llvm::ArrayRef<FemeImageDescriptor> DynamicHeap);
 
 /// The sampler-heap counterpart of `materializeResourceHeap`.
 std::vector<FemeSamplerDescriptor>
-materializeSamplerHeap(const ResourceInfo &Info,
+materializeSamplerHeap(ResourceInfoView Info,
                        llvm::ArrayRef<BoundSamplerBinding> Bindings,
                        llvm::ArrayRef<FemeSamplerDescriptor> DynamicHeap);
 
@@ -143,7 +143,7 @@ public:
   /// UINT32_MAX range sizes use the matching binding's runtime descriptor
   /// count, never a guessed finite shader declaration.
   static llvm::Expected<PreparedDispatch>
-  createChecked(const ResourceInfo &Info, const DispatchResources &Resources,
+  createChecked(ResourceInfoView Info, const DispatchResources &Resources,
                 std::array<uint32_t, 3> GroupCount);
 
   /// Validates bindings, extents and every output capacity before writing.
@@ -151,11 +151,11 @@ public:
   /// invalidates earlier views. Copies alias the same borrowed storage.
   /// Successful preparation does not allocate.
   static llvm::Expected<PreparedDispatch> createBorrowedChecked(
-      const ResourceInfo &Info, const DispatchResources &Resources,
+      ResourceInfoView Info, const DispatchResources &Resources,
       std::array<uint32_t, 3> GroupCount, DispatchStorage Storage);
 
   /// Low-level counterpart: invalid inputs are contract errors.
-  static PreparedDispatch create(const ResourceInfo &Info,
+  static PreparedDispatch create(ResourceInfoView Info,
                                  const DispatchResources &Resources,
                                  std::array<uint32_t, 3> GroupCount);
 
@@ -198,7 +198,7 @@ void invokeGroup(EntryPointFn EntryFn, const PreparedDispatch &Prepared,
                  std::array<uint32_t, 3> GroupID,
                  llvm::MutableArrayRef<uint8_t> GroupShared);
 
-void runDispatch(EntryPointFn EntryFn, const ResourceInfo &Info,
+void runDispatch(EntryPointFn EntryFn, ResourceInfoView Info,
                  const DispatchResources &Resources,
                  std::array<uint32_t, 3> GroupCount);
 
@@ -224,7 +224,7 @@ struct VertexResources {
 /// call that consumes this object.
 class PreparedVertexBatch {
 public:
-  static PreparedVertexBatch create(const ResourceInfo &Info,
+  static PreparedVertexBatch create(ResourceInfoView Info,
                                     const VertexResources &Resources);
 
   FemeVertexArgs args() const;
@@ -299,7 +299,7 @@ struct FragmentResources {
 /// storage and quad records.
 class PreparedFragmentBatch {
 public:
-  static PreparedFragmentBatch create(const ResourceInfo &Info,
+  static PreparedFragmentBatch create(ResourceInfoView Info,
                                       const FragmentResources &Resources);
 
   FemeFragmentArgs args() const;
@@ -373,7 +373,7 @@ struct PatchResources {
 /// them alive through the `invokePatch` call that consumes this object.
 class PreparedPatchBatch {
 public:
-  static PreparedPatchBatch create(const ResourceInfo &Info,
+  static PreparedPatchBatch create(ResourceInfoView Info,
                                    const PatchResources &Resources);
 
   FemePatchArgs args() const;
@@ -450,7 +450,7 @@ struct PatchConstantResources {
 class PreparedPatchConstantBatch {
 public:
   static PreparedPatchConstantBatch
-  create(const ResourceInfo &Info, const PatchConstantResources &Resources);
+  create(ResourceInfoView Info, const PatchConstantResources &Resources);
 
   FemePatchConstantArgs args() const;
 
@@ -519,7 +519,7 @@ struct DomainResources {
 /// `invokeDomain` call that consumes this object.
 class PreparedDomainBatch {
 public:
-  static PreparedDomainBatch create(const ResourceInfo &Info,
+  static PreparedDomainBatch create(ResourceInfoView Info,
                                     const DomainResources &Resources);
 
   FemeDomainArgs args() const;
@@ -600,7 +600,7 @@ struct GeometryResources {
 /// them alive through the `invokeGeometry` call that consumes this object.
 class PreparedGeometryBatch {
 public:
-  static PreparedGeometryBatch create(const ResourceInfo &Info,
+  static PreparedGeometryBatch create(ResourceInfoView Info,
                                       const GeometryResources &Resources);
 
   FemeGeometryArgs args() const;
@@ -682,7 +682,7 @@ struct MeshResources {
 /// them alive through the `invokeMesh` call that consumes this object.
 class PreparedMeshBatch {
 public:
-  static PreparedMeshBatch create(const ResourceInfo &Info,
+  static PreparedMeshBatch create(ResourceInfoView Info,
                                   const MeshResources &Resources);
 
   FemeMeshArgs args() const;
@@ -758,7 +758,7 @@ struct TaskResources {
 /// them alive through the `invokeTask` call that consumes this object.
 class PreparedTaskBatch {
 public:
-  static PreparedTaskBatch create(const ResourceInfo &Info,
+  static PreparedTaskBatch create(ResourceInfoView Info,
                                   const TaskResources &Resources);
 
   FemeTaskArgs args() const;

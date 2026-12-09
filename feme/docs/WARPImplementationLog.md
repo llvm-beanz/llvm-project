@@ -771,6 +771,36 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint248 compiler-free stage ownership and invocation
+
+`ExecutableStage` owns native storage through a type-erased deleter and borrows
+typed reflection and signature views. `CompiledStage` retains LLVM/ORC, its
+owned metadata and existing metadata API, deriving from this runtime base.
+Custom move construction/assignment rebind borrowed views after moving owned
+strings and containers; a focused real-shader test destroys the source and
+executes through the moved stage's runtime interface.
+
+`FeMeTargetCPURuntime` splits executable invocation and resource preparation
+from compiler construction, linking only LLVM Support. Read-only heap
+preparation accepts `ResourceInfoView`, preserving ordinary owned callers
+through implicit borrowing. The compiler-free transport parent copies actual
+range metadata into typed fixed storage, imports a runtime stage, and uses
+checked caller-owned descriptor preparation. Rebinding refreshes that prepared
+storage rather than relying on raw descriptor aliases. Its runtime storage
+owner retires sections, unwind registrations and retained parent-module
+references; paired empty/buffer/CRT fixtures require actual retirement after
+the existing scalar, denial, cancellation, recovery and unwind checks.
+
+The initial build passes, the real-shader move test passes, and all9 focused
+native fixtures pass in50.05s. Logs:
+`build-rel\w2-v248-{initial-build,runtime-move,initial-native}.log`.
+Clean committed/full validation is pending. Public/shared graphics storage migration,
+complete reflection/signature/original-binding transport, fallible parent
+ownership, normalized root validation, production worker integration and full
+admission remain open. No bridge/profile/registration or policy changes.
+The production pre-admission compiler counterexample is not closed; neither
+prototype resource capacities nor this runtime split complete W2.
+
 #### Checkpoint247 parent-resolved external references
 
 A real grouped sine DXIL fixture reproduces the checkpoint246 limitation:

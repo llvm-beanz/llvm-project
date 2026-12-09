@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler-free stage runtime (checkpoint248)
+
+Native ownership, borrowed typed reflection/signatures, resource preparation and
+invocation now have a separate Support-only runtime library. Ordinary compiled
+stages derive from the runtime stage while retaining their existing owned
+metadata and JIT. Custom moves rebind borrowed views after short-string and
+container moves. The transport parent now uses the real runtime stage and
+checked borrowed descriptor preparation instead of duplicating its raw ABI.
+Stage retirement owns executable mappings, unwind registrations and executor
+module references; paired DXBC/DXIL fixtures require actual release.
+
+The initial build, moved-stage execution test and all9 focused native fixtures
+pass (native50.05s); clean committed/full validation is pending.
+This is not public compilation isolation or complete
+admission. Next, convert public/shared graphics stage storage to the runtime
+type; transport complete reflection/signatures and original binding requirements
+into fallibly owned parent storage; reuse normalized root validation without
+LLVM container reconstruction; integrate production workers and charge all
+worker/parent/shared/startup/image/full-stack/artifact infrastructure. Preserve
+public denial/recovery, unknown-layout clean-refusal and remaining admitted-
+operation gates. W2 remains incomplete; no policy exclusion or new product
+capacity is introduced.
+
 ### W2 executor-symbol transport (checkpoint247)
 
 An actual grouped DXIL sine shader exposed the next transport blocker:

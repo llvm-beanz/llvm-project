@@ -39,8 +39,10 @@ ret
 
 // TRANSPORT: Executor symbol name=sinf pinned=1: PASS
 // TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}unwind=1 recovery=1: PASS
+// TRANSPORT: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // TRANSPORT: External rejection mode=12 missing=1 op=0 calls=0 guards=1: PASS
 // TRANSPORT: External rejection mode=13 missing=0 op=8 calls=0 guards=1: PASS
 // TRANSPORT: Executor symbol name=sinf pinned=1: PASS
 // TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}unwind=1 recovery=1: PASS
+// TRANSPORT: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // TRANSPORT: Bounded compiler process experiment PASS

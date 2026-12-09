@@ -102,6 +102,45 @@ compile(Context &Ctx, unsigned WaveSize = 4, bool Cooperative = false,
   return CompiledStage::create(Ctx, std::move(Mod), Opts);
 }
 
+TEST(CompiledStageTest, MovedStagesRebindBorrowedRuntimeReflection) {
+  Context Ctx;
+  auto Original = compile(Ctx);
+  ASSERT_THAT_EXPECTED(Original, Succeeded());
+  CompiledStage Moved(std::move(**Original));
+  const ExecutableStage &MovedRuntime = Moved;
+  EXPECT_EQ(MovedRuntime.getResourceInfo().EntryName.data(),
+            Moved.getResourceInfo().EntryName.data());
+  Original->reset();
+
+  auto Destination = compile(Ctx);
+  ASSERT_THAT_EXPECTED(Destination, Succeeded());
+  **Destination = std::move(Moved);
+  const ExecutableStage &Runtime = **Destination;
+  EXPECT_EQ(Runtime.getResourceInfo().EntryName.data(),
+            (*Destination)->getResourceInfo().EntryName.data());
+  EXPECT_EQ(Runtime.getResourceInfo().StaticHeapIndices.data(),
+            (*Destination)->getResourceInfo().StaticHeapIndices.data());
+
+  uint32_t Output[] = {99, 99, 99};
+  FemeDescriptor Descriptor{};
+  Descriptor.Data = Output;
+  Descriptor.SizeInBytes = sizeof(Output);
+  Descriptor.Kind = uint32_t(ResourceKind::Raw);
+  Descriptor.Flags = FEME_DESCRIPTOR_UAV;
+  DispatchResources Resources;
+  Resources.ResourceHeap = {&Descriptor, 1};
+  FemeDescriptor Heap{};
+  DispatchStorage Storage;
+  Storage.ResourceHeap = {&Heap, 1};
+  auto Prepared = PreparedDispatch::createBorrowedChecked(
+      Runtime.getResourceInfo(), Resources, {3, 1, 1}, Storage);
+  ASSERT_THAT_EXPECTED(Prepared, Succeeded());
+  for (uint32_t I = 0; I < 3; ++I)
+    ASSERT_THAT_ERROR(Runtime.invokeGroup(*Prepared, {I, 0, 0}, {}),
+                      Succeeded());
+  EXPECT_EQ(ArrayRef(Output), ArrayRef<uint32_t>({0, 1, 2}));
+}
+
 struct CooperativePolicy {
   unsigned Calls = 0;
   unsigned CancelAt = 64;

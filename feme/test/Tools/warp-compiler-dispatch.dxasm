@@ -35,7 +35,9 @@ ret
 
 // CHECK: native grouped dispatch and concurrent PSOs PASS
 // TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}recovery=1: PASS
+// TRANSPORT: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // TRANSPORT: Transport rejection mode=11 native=0x00000000 op=0 calls=0 guards=1: PASS
 // TRANSPORT: mode=11 result=0x8007000d {{.*}}active=0: PASS
 // TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}recovery=1: PASS
+// TRANSPORT: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // TRANSPORT: Bounded compiler process experiment PASS

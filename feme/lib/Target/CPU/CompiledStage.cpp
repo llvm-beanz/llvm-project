@@ -527,18 +527,33 @@ CompiledStage::CompiledStage(
     GroupSharedRequirements GroupSharedReqs, uint32_t SideEffectFlags,
     std::vector<uint8_t> Signature, bool SupportsExecutionGuard,
     bool SupportsRuntimeBindings, bool Reference)
-    : JIT(std::move(JIT)), EntryFn(EntryFn), Stage(Stage),
-      Info(std::move(Info)), WaveSize(WaveSize), GroupSize(GroupSize),
-      GroupSharedReqs(GroupSharedReqs), SideEffectFlags(SideEffectFlags),
-      Signature(std::move(Signature)),
-      SupportsExecutionGuard(SupportsExecutionGuard),
-      SupportsRuntimeBindings(SupportsRuntimeBindings),
-      ReferenceInvocationMutex(Reference ? std::make_unique<std::mutex>()
-                                         : nullptr) {}
+    : ExecutableStage({nullptr, nullptr}, EntryFn, Stage, {}, WaveSize,
+                      GroupSize, GroupSharedReqs, SideEffectFlags, {},
+                      SupportsExecutionGuard, SupportsRuntimeBindings),
+      JIT(std::move(JIT)), Info(std::move(Info)),
+      Signature(std::move(Signature)) {
+  setReflection(this->Info, this->Signature);
+  if (Reference)
+    ReferenceInvocationMutex = std::make_unique<std::mutex>();
+}
 
 CompiledStage::~CompiledStage() = default;
-CompiledStage::CompiledStage(CompiledStage &&) noexcept = default;
-CompiledStage &CompiledStage::operator=(CompiledStage &&) noexcept = default;
+CompiledStage::CompiledStage(CompiledStage &&Other) noexcept
+    : ExecutableStage(std::move(Other)), JIT(std::move(Other.JIT)),
+      Info(std::move(Other.Info)), Signature(std::move(Other.Signature)) {
+  setReflection(Info, Signature);
+}
+
+CompiledStage &CompiledStage::operator=(CompiledStage &&Other) noexcept {
+  if (this != &Other) {
+    JIT = std::move(Other.JIT);
+    Info = std::move(Other.Info);
+    Signature = std::move(Other.Signature);
+    ExecutableStage::operator=(std::move(Other));
+    setReflection(Info, Signature);
+  }
+  return *this;
+}
 
 Expected<std::unique_ptr<CompiledStage>>
 CompiledStage::create(Context &Ctx, feme::Module M, const JITOptions &Opts,
@@ -566,128 +581,4 @@ Expected<std::unique_ptr<CompiledStage>> CompiledStage::create(
       Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
       Opts.PromoteInferredRootConstants, std::move(CreateMemoryManager),
       EmitUnwindTables, std::move(NotifyLoaded), std::move(LookupSymbol));
-}
-
-Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,
-                                 std::array<uint32_t, 3> GroupID,
-                                 MutableArrayRef<uint8_t> GroupShared) const {
-  if (Stage != ShaderStage::Compute)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokeGroup is only legal for compute stages");
-  auto Ranges = Prepared.getBoundResourceRanges();
-  if (!Ranges.empty() && !SupportsRuntimeBindings)
-    return createStringError(inconvertibleErrorCode(),
-                             "compute stage has no runtime-binding support");
-  if (llvm::any_of(
-          Info.BoundRanges,
-          [](const auto &Range) { return Range.RangeSize == UINT32_MAX; }) &&
-      Ranges.size() != Info.BoundRanges.size())
-    return createStringError(inconvertibleErrorCode(),
-                             "runtime bound range table has the wrong extent");
-  if (const auto *Guard = Prepared.getExecutionGuard()) {
-    if (!SupportsExecutionGuard)
-      return createStringError(inconvertibleErrorCode(),
-                               "compute stage has no execution-guard support");
-    if (!Guard->Validate || !Guard->RecordFailure)
-      return createStringError(inconvertibleErrorCode(),
-                               "execution guard requires both callbacks");
-  }
-  std::unique_lock<std::mutex> ReferenceLock;
-  if (ReferenceInvocationMutex)
-    ReferenceLock = std::unique_lock<std::mutex>(*ReferenceInvocationMutex);
-  feme::cpu::invokeGroup(reinterpret_cast<EntryPointFn>(EntryFn), Prepared,
-                         GroupID, GroupShared);
-  return Error::success();
-}
-
-Error CompiledStage::invokeVertices(const PreparedVertexBatch &Prepared) const {
-  if (Stage != ShaderStage::Vertex)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokeVertices is only legal for vertex stages");
-  FemeVertexArgs Args = Prepared.args();
-  reinterpret_cast<VertexEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokeFragments(
-    const PreparedFragmentBatch &Prepared) const {
-  if (Stage != ShaderStage::Fragment)
-    return createStringError(
-        inconvertibleErrorCode(),
-        "invokeFragments is only legal for fragment stages");
-  FemeFragmentArgs Args = Prepared.args();
-  reinterpret_cast<FragmentEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokePatch(const PreparedPatchBatch &Prepared) const {
-  if (Stage != ShaderStage::Hull)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokePatch is only legal for hull stages");
-  FemePatchArgs Args = Prepared.args();
-  reinterpret_cast<PatchEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokePatchConstant(
-    const PreparedPatchConstantBatch &Prepared) const {
-  if (Stage != ShaderStage::Hull)
-    return createStringError(
-        inconvertibleErrorCode(),
-        "invokePatchConstant is only legal for hull stages");
-  FemePatchConstantArgs Args = Prepared.args();
-  reinterpret_cast<PatchConstantEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokeDomain(const PreparedDomainBatch &Prepared) const {
-  if (Stage != ShaderStage::Domain)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokeDomain is only legal for domain stages");
-  FemeDomainArgs Args = Prepared.args();
-  reinterpret_cast<DomainEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokeGeometry(
-    const PreparedGeometryBatch &Prepared) const {
-  if (Stage != ShaderStage::Geometry)
-    return createStringError(
-        inconvertibleErrorCode(),
-        "invokeGeometry is only legal for geometry stages");
-  FemeGeometryArgs Args = Prepared.args();
-  reinterpret_cast<GeometryEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokeMesh(const PreparedMeshBatch &Prepared) const {
-  if (Stage != ShaderStage::Mesh)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokeMesh is only legal for mesh stages");
-  FemeMeshArgs Args = Prepared.args();
-  reinterpret_cast<MeshEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-Error CompiledStage::invokeTask(const PreparedTaskBatch &Prepared) const {
-  if (Stage != ShaderStage::Amplification)
-    return createStringError(inconvertibleErrorCode(),
-                             "invokeTask is only legal for task stages");
-  FemeTaskArgs Args = Prepared.args();
-  reinterpret_cast<TaskEntryPointFn>(EntryFn)(&Args);
-  return Error::success();
-}
-
-StageArtifactInfo CompiledStage::getArtifactInfo() const {
-  StageArtifactInfo Artifact = StageArtifactInfo::fromResourceInfo(Info);
-  Artifact.Stage = Stage;
-  Artifact.WaveSize = WaveSize;
-  Artifact.GroupSize[0] = GroupSize[0];
-  Artifact.GroupSize[1] = GroupSize[1];
-  Artifact.GroupSize[2] = GroupSize[2];
-  Artifact.GroupSharedSize = static_cast<uint32_t>(GroupSharedReqs.Size);
-  Artifact.GroupSharedAlign = static_cast<uint32_t>(GroupSharedReqs.Alignment);
-  Artifact.Flags |= SideEffectFlags;
-  Artifact.Signature = Signature;
-  return Artifact;
 }

@@ -1,8 +1,17 @@
+add_feme_library(FeMeTargetCPURuntime
+  PARTIAL_SOURCES_INTENDED
+  ExecutableStage.cpp
+  ResourceHeap.cpp
+
+  LINK_COMPONENTS
+  Support
+  )
+
 add_feme_library(FeMeTargetCPU
+  PARTIAL_SOURCES_INTENDED
   CompiledStage.cpp
   JITEngine.cpp
   Pipeline.cpp
-  ResourceHeap.cpp
   ResourceInfo.cpp
   WaveSize.cpp
 
@@ -19,6 +28,7 @@ add_feme_library(FeMeTargetCPU
   native
 
   LINK_LIBS PUBLIC
+  FeMeTargetCPURuntime
   FeMeAnalysisCPU
   FeMeCore
   FeMeOptimizer

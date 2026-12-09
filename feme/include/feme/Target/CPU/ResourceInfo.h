@@ -49,6 +49,7 @@
 
 #include "feme/Core/ShaderStage.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
@@ -216,6 +217,35 @@ struct ResourceInfo {
                                                 llvm::StringRef EntryName);
 };
 
+/// Read-only execution reflection, borrowing either compiler-owned containers
+/// or admitted artifact storage. All referenced storage must outlive the view.
+struct ResourceInfoView {
+  llvm::StringRef EntryName;
+  uint32_t RootConstantSize = 0;
+  uint32_t RootConstantSpace = 0;
+  uint32_t RootConstantRegister = 0;
+  uint32_t RootConstantMinOffset = 0;
+  bool UsesSamplerHeap = false;
+  llvm::ArrayRef<uint32_t> StaticHeapIndices;
+  uint32_t ReservedResourceHeapSize = 0;
+  uint32_t ReservedImageHeapSize = 0;
+  uint32_t ReservedSamplerHeapSize = 0;
+  llvm::ArrayRef<BoundResourceRange> BoundRanges;
+
+  ResourceInfoView() = default;
+  ResourceInfoView(const ResourceInfo &Info)
+      : EntryName(Info.EntryName), RootConstantSize(Info.RootConstantSize),
+        RootConstantSpace(Info.RootConstantSpace),
+        RootConstantRegister(Info.RootConstantRegister),
+        RootConstantMinOffset(Info.RootConstantMinOffset),
+        UsesSamplerHeap(Info.UsesSamplerHeap),
+        StaticHeapIndices(Info.StaticHeapIndices),
+        ReservedResourceHeapSize(Info.ReservedResourceHeapSize),
+        ReservedImageHeapSize(Info.ReservedImageHeapSize),
+        ReservedSamplerHeapSize(Info.ReservedSamplerHeapSize),
+        BoundRanges(Info.BoundRanges) {}
+};
+
 /// The current version of the `StageArtifactInfo` byte layout. Bumped
 /// whenever that layout changes incompatibly; `parseArtifact` rejects any
 /// other value rather than guessing at a different field order.
@@ -367,7 +397,7 @@ struct StageArtifactInfo {
   /// at their default (0) -- a caller that also knows the resolved
   /// execution shape (`feme::cpu::CompiledStage::getArtifactInfo`,
   /// `feme::Driver`'s CPU retargeting path) sets those itself afterward.
-  static StageArtifactInfo fromResourceInfo(const ResourceInfo &Info);
+  static StageArtifactInfo fromResourceInfo(ResourceInfoView Info);
 };
 
 /// The AOT artifact symbol name for an entry point named \p EntryName (see

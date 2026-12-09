@@ -1665,6 +1665,32 @@ not general public shader transport or complete import/synthetic/common/
 multiple-object handling. Other bindings, arrays, root constants, complete
 reflection/signatures and production lifetime/admission integration remain open.
 
+Checkpoint248 separates native ownership and invocation from LLVM/ORC
+construction. `ExecutableStage` borrows typed resource/signature views and owns
+native storage through a type-erased deleter. `CompiledStage` derives from it,
+retaining its existing owned reflection, signature and JIT; moving a compiled
+stage rebinds borrowed views, including short-string entry names. Ordinary
+compilation and its public metadata API remain unchanged.
+
+The shared `FeMeTargetCPURuntime` library contains executable-stage invocation
+and resource preparation, with LLVM Support but no compiler/IR/MLIR/ORC
+dependency. The compiler-free parent imports typed reflection without
+reconstructing compiler containers, prepares caller-owned descriptor heaps with
+`PreparedDispatch::createBorrowedChecked`, and invokes `ExecutableStage`.
+Rebinding explicitly refreshes prepared storage. The stage's storage owner keeps
+sections, unwind tables and executor-module references alive through execution;
+retirement must release mappings, registrations and retained module references.
+The existing paired empty/buffer/CRT fixtures retain their scalar, denial,
+cancellation, recovery, unwind and malformed-input controls.
+
+This removes a compiler/runtime coupling, not the production allocation
+counterexample. The public bridge and graphics pipelines still retain compiled
+stages. Complete reflection/signatures and original binding requirements,
+fallible artifact ownership, normalized root validation without compiler
+reconstruction, production worker integration and all corresponding lifetime
+charges remain required. Prototype capacities and uncharged infrastructure
+are not product admission or a W2 closure claim.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

@@ -134,7 +134,7 @@ std::vector<DescriptorT> materializeHeap(
 }
 
 template <typename BindingT>
-Error validateBindings(const ResourceInfo &Info, ArrayRef<BindingT> Bindings,
+Error validateBindings(ResourceInfoView Info, ArrayRef<BindingT> Bindings,
                        BoundResourceClass Class) {
   const char *Name = Class == BoundResourceClass::Buffer ? "buffer" : "image";
   auto MaxNamespace = Class == BoundResourceClass::Buffer
@@ -185,12 +185,12 @@ Error validateBindings(const ResourceInfo &Info, ArrayRef<BindingT> Bindings,
 
 } // namespace
 
-Error validateBoundResourceBindings(const ResourceInfo &Info,
+Error validateBoundResourceBindings(ResourceInfoView Info,
                                     ArrayRef<BoundResourceBinding> Bindings) {
   return validateBindings(Info, Bindings, BoundResourceClass::Buffer);
 }
 
-Error validateBoundImageBindings(const ResourceInfo &Info,
+Error validateBoundImageBindings(ResourceInfoView Info,
                                  ArrayRef<BoundImageBinding> Bindings) {
   return validateBindings(Info, Bindings, BoundResourceClass::Image);
 }
@@ -202,7 +202,7 @@ struct DispatchHeapSizes {
 };
 
 Expected<DispatchHeapSizes>
-getDispatchHeapSizes(const ResourceInfo &Info,
+getDispatchHeapSizes(ResourceInfoView Info,
                      const DispatchResources &Resources) {
   if (Error E = validateBoundResourceBindings(Info, Resources.BoundResources))
     return E;
@@ -243,7 +243,7 @@ getDispatchHeapSizes(const ResourceInfo &Info,
 } // namespace
 
 std::vector<FemeDescriptor>
-materializeResourceHeap(const ResourceInfo &Info,
+materializeResourceHeap(ResourceInfoView Info,
                         ArrayRef<BoundResourceBinding> Bindings,
                         ArrayRef<FemeDescriptor> DynamicHeap) {
   cantFail(validateBoundResourceBindings(Info, Bindings));
@@ -256,7 +256,7 @@ materializeResourceHeap(const ResourceInfo &Info,
 }
 
 std::vector<FemeImageDescriptor>
-materializeImageHeap(const ResourceInfo &Info,
+materializeImageHeap(ResourceInfoView Info,
                      ArrayRef<BoundImageBinding> Bindings,
                      ArrayRef<FemeImageDescriptor> DynamicHeap) {
   cantFail(validateBoundImageBindings(Info, Bindings));
@@ -269,7 +269,7 @@ materializeImageHeap(const ResourceInfo &Info,
 }
 
 std::vector<FemeSamplerDescriptor>
-materializeSamplerHeap(const ResourceInfo &Info,
+materializeSamplerHeap(ResourceInfoView Info,
                        ArrayRef<BoundSamplerBinding> Bindings,
                        ArrayRef<FemeSamplerDescriptor> DynamicHeap) {
   uint32_t Total = cantFail(
@@ -299,14 +299,14 @@ PreparedDispatch::PreparedDispatch(DispatchStorage Storage,
     : BorrowedStorage(Storage), RootConstants(RootConstants),
       GroupCount(GroupCount), ExecutionGuard(ExecutionGuard) {}
 
-PreparedDispatch PreparedDispatch::create(const ResourceInfo &Info,
+PreparedDispatch PreparedDispatch::create(ResourceInfoView Info,
                                           const DispatchResources &Resources,
                                           std::array<uint32_t, 3> GroupCount) {
   return cantFail(createChecked(Info, Resources, GroupCount));
 }
 
 Expected<PreparedDispatch>
-PreparedDispatch::createChecked(const ResourceInfo &Info,
+PreparedDispatch::createChecked(ResourceInfoView Info,
                                 const DispatchResources &Resources,
                                 std::array<uint32_t, 3> GroupCount) {
   auto Sizes = getDispatchHeapSizes(Info, Resources);
@@ -331,7 +331,7 @@ PreparedDispatch::createChecked(const ResourceInfo &Info,
 }
 
 Expected<PreparedDispatch> PreparedDispatch::createBorrowedChecked(
-    const ResourceInfo &Info, const DispatchResources &Resources,
+    ResourceInfoView Info, const DispatchResources &Resources,
     std::array<uint32_t, 3> GroupCount, DispatchStorage Storage) {
   auto Sizes = getDispatchHeapSizes(Info, Resources);
   if (!Sizes)
@@ -411,7 +411,7 @@ void invokeGroup(EntryPointFn EntryFn, const PreparedDispatch &Prepared,
   EntryFn(&Args);
 }
 
-void runDispatch(EntryPointFn EntryFn, const ResourceInfo &Info,
+void runDispatch(EntryPointFn EntryFn, ResourceInfoView Info,
                  const DispatchResources &Resources,
                  std::array<uint32_t, 3> GroupCount) {
   PreparedDispatch Prepared =
@@ -449,7 +449,7 @@ PreparedVertexBatch::PreparedVertexBatch(
 }
 
 PreparedVertexBatch
-PreparedVertexBatch::create(const ResourceInfo &Info,
+PreparedVertexBatch::create(ResourceInfoView Info,
                             const VertexResources &Resources) {
   return PreparedVertexBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -511,7 +511,7 @@ PreparedFragmentBatch::PreparedFragmentBatch(
 }
 
 PreparedFragmentBatch
-PreparedFragmentBatch::create(const ResourceInfo &Info,
+PreparedFragmentBatch::create(ResourceInfoView Info,
                               const FragmentResources &Resources) {
   return PreparedFragmentBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -573,7 +573,7 @@ PreparedPatchBatch::PreparedPatchBatch(
       static_cast<uint32_t>(this->RootConstants.size());
 }
 
-PreparedPatchBatch PreparedPatchBatch::create(const ResourceInfo &Info,
+PreparedPatchBatch PreparedPatchBatch::create(ResourceInfoView Info,
                                               const PatchResources &Resources) {
   return PreparedPatchBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -637,7 +637,7 @@ PreparedPatchConstantBatch::PreparedPatchConstantBatch(
 }
 
 PreparedPatchConstantBatch
-PreparedPatchConstantBatch::create(const ResourceInfo &Info,
+PreparedPatchConstantBatch::create(ResourceInfoView Info,
                                    const PatchConstantResources &Resources) {
   return PreparedPatchConstantBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -702,7 +702,7 @@ PreparedDomainBatch::PreparedDomainBatch(
 }
 
 PreparedDomainBatch
-PreparedDomainBatch::create(const ResourceInfo &Info,
+PreparedDomainBatch::create(ResourceInfoView Info,
                             const DomainResources &Resources) {
   return PreparedDomainBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -767,7 +767,7 @@ PreparedGeometryBatch::PreparedGeometryBatch(
 }
 
 PreparedGeometryBatch
-PreparedGeometryBatch::create(const ResourceInfo &Info,
+PreparedGeometryBatch::create(ResourceInfoView Info,
                               const GeometryResources &Resources) {
   return PreparedGeometryBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -844,7 +844,7 @@ PreparedMeshBatch::PreparedMeshBatch(
       static_cast<uint32_t>(this->RootConstants.size());
 }
 
-PreparedMeshBatch PreparedMeshBatch::create(const ResourceInfo &Info,
+PreparedMeshBatch PreparedMeshBatch::create(ResourceInfoView Info,
                                             const MeshResources &Resources) {
   return PreparedMeshBatch(
       materializeResourceHeap(Info, Resources.BoundResources,
@@ -916,7 +916,7 @@ PreparedTaskBatch::PreparedTaskBatch(
       static_cast<uint32_t>(this->RootConstants.size());
 }
 
-PreparedTaskBatch PreparedTaskBatch::create(const ResourceInfo &Info,
+PreparedTaskBatch PreparedTaskBatch::create(ResourceInfoView Info,
                                             const TaskResources &Resources) {
   return PreparedTaskBatch(
       materializeResourceHeap(Info, Resources.BoundResources,

@@ -247,23 +247,6 @@ std::optional<ResourceInfo> ResourceInfo::fromModule(const Module &M,
   return Info;
 }
 
-StageArtifactInfo
-StageArtifactInfo::fromResourceInfo(const ResourceInfo &Info) {
-  StageArtifactInfo Artifact;
-  Artifact.RootConstantSize = Info.RootConstantSize;
-  Artifact.RootConstantSpace = Info.RootConstantSpace;
-  Artifact.RootConstantRegister = Info.RootConstantRegister;
-  Artifact.RootConstantMinOffset = Info.RootConstantMinOffset;
-  Artifact.Flags =
-      Info.UsesSamplerHeap ? FEME_CPU_ARTIFACT_USES_SAMPLER_HEAP : 0u;
-  Artifact.StaticHeapIndices = Info.StaticHeapIndices;
-  Artifact.ReservedResourceHeapSize = Info.ReservedResourceHeapSize;
-  Artifact.ReservedImageHeapSize = Info.ReservedImageHeapSize;
-  Artifact.ReservedSamplerHeapSize = Info.ReservedSamplerHeapSize;
-  Artifact.BoundRanges = Info.BoundRanges;
-  return Artifact;
-}
-
 std::string feme::cpu::getArtifactSymbolName(StringRef EntryName) {
   return ("feme_cpu_info_" + EntryName).str();
 }

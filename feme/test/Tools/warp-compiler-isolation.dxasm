@@ -19,6 +19,7 @@ ret
 // CHECK: mode=4 result=0x800705b4 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
+// CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Transport rejection mode=10 {{.*}}op=7 calls=0 guards=1: PASS
 // CHECK: mode=10 result=0x8007000d {{.*}}active=0: PASS
@@ -28,5 +29,6 @@ ret
 // CHECK: mode=8 result=0x8007000d {{.*}}active=0: PASS
 // CHECK: mode=9 result=0x80070057 {{.*}}active=0: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
+// CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Bounded compiler process experiment PASS

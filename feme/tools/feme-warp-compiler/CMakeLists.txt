@@ -46,7 +46,7 @@ add_llvm_executable(feme-warp-compiler-isolation-test
 target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
-  psapi)
+  FeMeTargetCPURuntime psapi)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE
