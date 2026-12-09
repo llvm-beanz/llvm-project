@@ -1492,6 +1492,26 @@ late charge removed the device through the current runtime's Evict path.
 Arbitrary-size fallback denial is native-DDI evidence only. General
 compiler/LLVM/ORC construction accounting and other W2 prerequisites remain open.
 
+The profile242 follow-up directly observes the construction gap without host
+pressure. A warmed compiler-only process redirects only its own four imported
+CRT allocation entries, forwards every allocation unchanged, calibrates four
+calls/192 requested bytes, and restores all entries. Before the first admission
+callback, simple DXIL requests585 allocations/152444 bytes and the buffer
+fixture requests940/203380. A callback policy denying the very first request
+still observes those prior allocations, then returns genuine native
+E_OUTOFMEMORY with a null shader and no leaked leases. These are cumulative
+requests through four direct imports, not total/live/peak memory or public OOM
+evidence. The mip fixture also has shader-dependent pre-admission requests.
+Context construction, DXIL import/DXBC translation and LLVM passes precede the
+first compiler lease; the COFF mapper additionally does not cover ORC's ordinary
+bookkeeping allocations. Closing W2 requires a genuinely fallible, lifetime-
+tracked compiler allocation boundary, including retained JIT metadata, or a
+separately designed isolation/transport boundary with equivalent accounting.
+A fixed shader-size multiplier, an earlier token charge, a cap adjustment,
+or additional passing workload matrices does not establish that contract.
+This is a current counterexample, not proof that every architecture is
+impossible and not authorization to exclude compiler memory.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

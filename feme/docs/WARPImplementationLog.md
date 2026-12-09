@@ -794,6 +794,54 @@ pass44.01s; eight CLI negatives preserve pre-device E_INVALIDARG/exit2 for
 unsupported fixture formats/dimensions.
 Logs: `build-rel\w2-v242-{mip-initial,mip-fixed,focused-initial,invalid-*}.log`.
 
+Clean `c19fcf176c90` passes all4531 exact selected public sampler/residency/
+ownership controls in1398.39s (4529 required and two existing placed-residency
+diagnostics), including all256 new mip controls,672 normalized-format controls,
+1664 cube-sampler controls and every384 uncompressed/448 BC seam gate.
+Compiler/DDI and sampler-shader5 pass44.96s. All11 quota phases, both at-limit
+markers, owner/cell denial/recovery, both trace modes and calibrated sizing8/
+submission6/residency74 allocation-free observations pass.
+Main/package compiler SHA256:
+`0b1aef56e497103a5c1917a2c6cbae647fa84872c68509a1af9497086f3462e6`;
+shim `afcf0dcde6e14390d5fe982c57c732ee6799749061eec0519487245cde00d5a4`.
+Actual same-shell FeMe Vulkan preflight and `check-feme` pass4583 expanded/
+1502 unique physical cases in492.52s,15 skipped/10 unsupported. Exact names,
+inventory, source revision, DLL identity and protected history are audited.
+Logs: `build-rel\w2-v242-{committed-public,committed-focused,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`; session runner `validate_w2_v242.ps1`.
+This is not a new complete10976-case public compiler sweep.
+
+The compiler-only construction diagnostic on that exact DLL redirects only
+its process-local `malloc`, `calloc`, `realloc` and `_aligned_malloc` import
+slots, forwards every request unchanged, checks four real calibration calls/
+192 requested bytes and restores all four original pointers. After warmup:
+
+| DXIL fixture | Before first reservation, successful compile | Before first reservation, denied compile |
+|---|---|---|
+| owned-compute |585 calls/152444 requested bytes |585/152444 |
+| owned-buffer-compute |940/203380 |940/203380 |
+| owned-2d-array-mip-sampler-view-compute |1098/225303 |1100/226391 |
+
+The denial policy rejects the first native ABI reservation with genuine
+E_OUTOFMEMORY/null shader, zero release callbacks and zero outstanding leases.
+Successful compiles release every lease after destruction. Observations count
+cumulative requested bytes through four direct CRT imports only: not all
+allocations, live/peak memory, shader-size bounds, host pressure or public OOM
+behavior. They establish that existing context/import/LLVM construction occurs
+before admission; ordinary ORC bookkeeping also bypasses the mapped-memory
+allocator. No production on-disk patches or persistent hooks are used.
+The source audit identifies `FeMeWarpCompileRawDXBC`, `FeMeWarpCompileDXILProgram`,
+`compileStage` and `CompiledStage::create` as the allocation-domain boundary.
+Do not hide this with guessed reserves or a policy exclusion. W2 needs a
+genuinely fallible lifetime-tracked allocation domain, including retained JIT
+metadata, or an explicitly designed equivalent isolation/transport boundary.
+This counterexample is not proof of architectural impossibility.
+Logs: `build-rel\w2-v242-construction-{observation,owned-buffer-compute,
+owned-2d-array-mip-sampler-view-compute}.log`, plus the compiler import/build
+logs. Session diagnostic source `warp_compiler_construction.cpp` SHA256:
+`aa54be57d1bdadd8de2a97824c47fc87ae27d5e653b14d6dc1ed1fa4ccbbf660`.
+
 Profile242/bridge24 has10955 required/10976 compiler/11010 total registrations.
 Other dimension/format/filter/address/comparison/plane and remaining admitted
 binding/resource/synchronization matrices, construction/accounting and
