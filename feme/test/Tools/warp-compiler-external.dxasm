@@ -1,0 +1,46 @@
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: feme-warp-compiler
+// RUN: dxbc-as %s -o %t.dxbc
+// RUN: feme-warp-compiler-isolation-test %t.dxbc --bindings --externals | FileCheck %s --check-prefix=TRANSPORT
+
+cs_5_0
+dcl_uav_raw u0
+dcl_tgsm_raw g0, 120
+dcl_input vThreadID.xyz
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 5, 3, 2
+imad r0.x, vThreadID.z, l(6), vThreadID.y
+imad r0.x, r0.x, l(15), vThreadID.x
+ishl r0.y, vThreadIDInGroupFlattened.x, l(2)
+store_raw g0.x, r0.y, r0.x
+sync_g_t
+iadd r1.x, vThreadIDInGroupFlattened.x, l(1)
+ult r1.y, r1.x, l(30)
+movc r1.x, r1.y, r1.x, l(0)
+ishl r1.x, r1.x, l(2)
+ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) r1.x, r1.x, g0.xxxx
+ishl r0.x, r0.x, l(2)
+ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) r0.y, r0.x, u0.xxxx
+and r2.x, r0.y, l(3)
+utof r2.x, r2.x
+mul r2.x, r2.x, l(1.5707963267948966)
+sincos r2.x, null, r2.x
+mad r2.x, r2.x, l(16.0), l(16.5)
+ftou r2.x, r2.x
+iadd r1.x, r1.x, r2.x
+iadd r1.x, r1.x, r0.y
+iadd r1.x, r1.x, l(23)
+store_raw u0.x, r0.x, r1.x
+ret
+
+// TRANSPORT: Executor symbol name=sinf pinned=1: PASS
+// TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}unwind=1 recovery=1: PASS
+// TRANSPORT: External rejection mode=12 missing=1 op=0 calls=0 guards=1: PASS
+// TRANSPORT: External rejection mode=13 missing=0 op=8 calls=0 guards=1: PASS
+// TRANSPORT: Executor symbol name=sinf pinned=1: PASS
+// TRANSPORT: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}unwind=1 recovery=1: PASS
+// TRANSPORT: Bounded compiler process experiment PASS

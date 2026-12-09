@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 executor-symbol transport (checkpoint247)
+
+An actual grouped DXIL sine shader exposed the next transport blocker:
+ordinary worker compilation succeeded, but remote compilation rejected sinf.
+Explicit COFF linking can now replace process-symbol lookup with executor lookup,
+without falling back to worker addresses. The compiler-free parent resolves and
+holds its own module exports through artifact retirement. Paired DXBC/DXIL
+fixtures check real sine results through the existing180-word groupshared,
+rebinding, access-denial, cancellation, recovery and unwind controls.
+
+Seventeen external-shader controls additionally require genuine missing-parent
+symbol failure, malformed symbol-packet rejection, no invocation and fresh
+recovery. Ordinary empty/buffer experiments retain14/15 controls. This does not
+change ordinary public compilation or establish full import/artifact transport.
+Finish general reflection/signature ownership, other binding classes/stages,
+synthetic/common/multi-object handling, production integration and complete
+worker/parent/shared/startup/image/full-stack/artifact admission. Unknown-layout
+clean refusal and remaining admitted-operation gates remain; W2 is incomplete.
+
 ### W2 parent-bound buffer transport experiment (checkpoint246)
 
 The compiler-free parent can now consume pointer-free actual range, binding and
@@ -2820,8 +2839,9 @@ this is not full LLVM/ORC construction or retained-metadata accounting.
 Checkpoint244 validates the kernel-limited compiler-process candidate;
 checkpoint245 adds actual executable/unwind transport and parent execution for
 an empty compute shader after worker retirement; checkpoint246 additionally
-executes a parent-bound raw-UAV/groupshared shader. Full binding/reflection and
-external-reference transport, production integration and complete startup/
+executes a parent-bound raw-UAV/groupshared shader; checkpoint247 adds actual
+parent-resolved CRT calls without child lookup fallback. Full binding/reflection,
+general external/import transport, production integration and complete startup/
 transport/lifetime admission remain unimplemented; the table's compiler-
 construction and unknown-layout prerequisites remain open.
 

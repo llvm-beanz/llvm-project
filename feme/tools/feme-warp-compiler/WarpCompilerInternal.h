@@ -19,12 +19,14 @@ namespace feme::warp {
 std::int32_t compileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
                             void **Compiled, FeMeWarpCompiledShaderInfo *Info,
                             cpu::COFFMemoryManagerFactory CreateMemoryManager,
-                            cpu::COFFObjectLoadedCallback NotifyLoaded = {});
+                            cpu::COFFObjectLoadedCallback NotifyLoaded = {},
+                            cpu::COFFSymbolLookup LookupSymbol = {});
 std::int32_t
 compileDXILProgram(const std::uint32_t *Program, std::uint32_t Count,
                    void **Compiled, FeMeWarpCompiledShaderInfo *Info,
                    cpu::COFFMemoryManagerFactory CreateMemoryManager,
-                   cpu::COFFObjectLoadedCallback NotifyLoaded = {});
+                   cpu::COFFObjectLoadedCallback NotifyLoaded = {},
+                   cpu::COFFSymbolLookup LookupSymbol = {});
 
 // Borrowed until the non-null compiled shader is destroyed.
 const cpu::CompiledStage &getCompiledStage(void *Compiled);

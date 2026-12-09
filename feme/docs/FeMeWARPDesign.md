@@ -1637,12 +1637,33 @@ Output, shared-workspace and section canaries must remain intact. Invalid
 reflected heap slots are rejected before invocation despite successful native
 compilation. All envelope/retirement checks must pass before any parent call.
 
-Undefined object symbols are rejected explicitly inside this test worker rather
-than allowing child-process addresses into parent execution; general external
-resolution is still unimplemented. This is diagnostic containment, not an
-approved public refusal policy. Other binding classes, arrays, root constants,
-full reflection/signatures, external references, synthetic/common/multiple
-objects and production lifetime/admission integration remain separate work.
+Checkpoint246 rejected undefined object symbols rather than allowing child
+addresses into parent execution. Checkpoint247 replaces that diagnostic boundary
+with an optional executor-symbol lookup hook on explicit COFF linking. It
+replaces ORC's process-symbol generator rather than adding a fallback: an
+unresolved executor name stays unresolved even when the worker exports it.
+Ordinary compilation keeps its default process lookup. As with other explicit
+linker hooks, this hook requires an alternate memory manager and cannot bypass
+native memory callbacks.
+
+The test worker requests external names through bounded pointer-free packets.
+The compiler-free parent searches its own loaded modules, returns its own
+addresses and holds references to the actual resolved modules, including
+forwarded-export targets, until artifact retirement. It does not import worker
+addresses or initialize LLVM/ORC in the parent. Loader failures remain distinct
+from absent exports and malformed packets. Fixed module/symbol capacities remain
+diagnostic limits, not product admission settings.
+
+Matching DXBC/DXIL shaders now exercise a real sinf libcall while exchanging
+groupshared data and accessing all180 parent words. Independent quadrant oracles,
+rebinding, access denial, cancellation, recovery and real unwinding still apply.
+A deliberately missing parent export must fail compilation despite successful
+ordinary compilation in the worker; an oversized symbol packet must reject
+before lookup. Neither case invokes code or fabricates OOM, and fresh transport
+must recover. This establishes that real external references use the parent,
+not general public shader transport or complete import/synthetic/common/
+multiple-object handling. Other bindings, arrays, root constants, complete
+reflection/signatures and production lifetime/admission integration remain open.
 
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development

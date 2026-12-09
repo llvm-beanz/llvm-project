@@ -58,6 +58,11 @@ using COFFObjectLoadedCallback =
     std::function<void(const llvm::object::ObjectFile &,
                        const llvm::RuntimeDyld::LoadedObjectInfo &)>;
 
+/// Resolves external addresses in the executor, without host-process fallback.
+/// A zero address leaves the symbol undefined.
+using COFFSymbolLookup =
+    std::function<llvm::Expected<uint64_t>(llvm::StringRef)>;
+
 class CompiledStage {
 public:
   static llvm::Expected<std::unique_ptr<CompiledStage>>
@@ -69,7 +74,8 @@ public:
   create(Context &Ctx, feme::Module M, const StageCompileOptions &Opts,
          COFFMemoryManagerFactory CreateMemoryManager = {},
          bool EmitUnwindTables = false,
-         COFFObjectLoadedCallback NotifyLoaded = {});
+         COFFObjectLoadedCallback NotifyLoaded = {},
+         COFFSymbolLookup LookupSymbol = {});
 
   ~CompiledStage();
   CompiledStage(CompiledStage &&) noexcept;

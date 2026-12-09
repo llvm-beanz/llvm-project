@@ -42,7 +42,7 @@ constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 3;
+constexpr std::uint32_t ProtocolVersion = 4;
 constexpr std::uint32_t MaxBindings = 64;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr std::uint32_t SharedCapacity = 65536;
@@ -67,13 +67,16 @@ enum class Control : std::uint32_t {
   BadEntry,
   MixedAdmission,
   BadMetadata,
-  BadReflection
+  BadReflection,
+  MissingSymbol,
+  BadSymbolPacket
 };
 
 bool transportsCode(Control Mode) {
   return Mode == Control::Relocate || Mode == Control::BadPacket ||
          Mode == Control::BadEntry || Mode == Control::BadMetadata ||
-         Mode == Control::BadReflection;
+         Mode == Control::BadReflection || Mode == Control::MissingSymbol ||
+         Mode == Control::BadSymbolPacket;
 }
 
 enum class Request : std::uint32_t {
@@ -84,7 +87,8 @@ enum class Request : std::uint32_t {
   Unwind,
   Copy,
   Finalize,
-  Describe
+  Describe,
+  Symbol
 };
 
 struct Packet {
@@ -116,6 +120,7 @@ struct Message {
   std::uint32_t Words = 0;
   std::uint32_t DXIL = 0;
   std::uint32_t Bindings = 0;
+  std::uint32_t Externals = 0;
   Control Mode = Control::Compile;
   SIZE_T Limit = WorkerLimit;
   LONG Started = 0;
@@ -227,6 +232,29 @@ struct RemoteLinkState {
   std::vector<RemoteMemoryManager *> Managers;
 };
 
+llvm::Expected<std::uint64_t>
+lookupParentSymbol(Message &M, HANDLE Go, HANDLE Done, llvm::StringRef Name) {
+  if (Name.empty() || Name.size() >= M.Payload.size() || Name.contains('\0'))
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "invalid executor symbol name");
+  std::memcpy(M.Payload.data(), Name.data(), Name.size());
+  M.Payload[Name.size()] = 0;
+  Packet P;
+  P.Operation = Request::Symbol;
+  P.Size =
+      M.Mode == Control::BadSymbolPacket ? PacketSize + 1 : Name.size() + 1;
+  M.Transfer = P;
+  if (!SetEvent(Done) || WaitForSingleObject(Go, 30000) != WAIT_OBJECT_0)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "executor symbol handshake failed");
+  if (M.Transfer.Result == S_FALSE)
+    return 0;
+  if (M.Transfer.Result != S_OK || !M.Transfer.Address)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "executor symbol resolution failed");
+  return M.Transfer.Address;
+}
+
 class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
   struct Section {
     void *Local;
@@ -307,27 +335,7 @@ public:
   }
 
   void notifyObjectLoaded(llvm::RuntimeDyld &Dyld,
-                          const llvm::object::ObjectFile &Object) override {
-    for (const auto &Symbol : Object.symbols()) {
-      auto Flags = Symbol.getFlags();
-      if (!Flags) {
-        llvm::logAllUnhandledErrors(Flags.takeError(), llvm::errs(),
-                                    "Compiler worker symbol flags: ");
-        Failed = true;
-        return;
-      }
-      if (*Flags & llvm::object::SymbolRef::SF_Undefined) {
-        auto Name = Symbol.getName();
-        if (Name)
-          llvm::errs() << "Compiler worker cannot transport external symbol: "
-                       << *Name << '\n';
-        else
-          llvm::logAllUnhandledErrors(Name.takeError(), llvm::errs(),
-                                      "Compiler worker symbol name: ");
-        Failed = true;
-        return;
-      }
-    }
+                          const llvm::object::ObjectFile &) override {
     for (const auto &S : Sections)
       Dyld.mapSectionAddress(S.Local, S.Remote);
   }
@@ -441,7 +449,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   WorkerMessage = &M;
   WorkerHandlers Handlers;
   if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
-      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 1)
+      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 1 || M.Externals > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
   auto Compile = M.DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
@@ -498,7 +506,11 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
       Callbacks.Release = [](void *, void *) {};
       if (M.Mode == Control::MixedAdmission)
         M.Info.Memory = &Callbacks;
-      M.Result = RemoteCompile(Words, Count, &Shader, &M.Info, Link, Notify);
+      auto Lookup = [&M, Go, Done](llvm::StringRef Name) {
+        return lookupParentSymbol(M, Go, Done, Name);
+      };
+      M.Result =
+          RemoteCompile(Words, Count, &Shader, &M.Info, Link, Notify, Lookup);
       M.Info.Memory = nullptr;
       if (M.Result == S_OK && Shader) {
         const auto &Stage = feme::warp::getCompiledStage(Shader);
@@ -546,6 +558,8 @@ struct ExecutableArtifact {
   void *Base = nullptr;
   SIZE_T Used = 0;
   std::array<Section, MaxSections> Sections{};
+  std::array<HMODULE, MaxBindings> Imports{};
+  unsigned ImportCount = 0, MissingSymbols = 0;
   unsigned Count = 0, Transfers = 0;
   unsigned Invocations = 0;
 
@@ -564,6 +578,11 @@ struct ExecutableArtifact {
       error("Free transported executable");
       ++CleanupFailures;
     }
+    for (unsigned I = 0; I < ImportCount; ++I)
+      if (!FreeLibrary(Imports[I])) {
+        error("Release executor symbol module");
+        ++CleanupFailures;
+      }
   }
 
   bool initialize() {
@@ -574,8 +593,66 @@ struct ExecutableArtifact {
 
   HRESULT transfer(Message &M) {
     auto &P = M.Transfer;
-    if (++Transfers > MaxSections * 4 + ArtifactLimit / PacketSize)
+    if (++Transfers >
+        MaxSections * 4 + ArtifactLimit / PacketSize + MaxBindings)
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (P.Operation == Request::Symbol) {
+      if (P.Size < 2 || P.Size > M.Payload.size() || P.Section || P.Offset ||
+          P.Address || P.Alignment || M.Payload[SIZE_T(P.Size) - 1] ||
+          std::memchr(M.Payload.data(), 0, SIZE_T(P.Size) - 1))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      if (ImportCount == Imports.size())
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+      std::array<HMODULE, 256> Modules{};
+      DWORD Needed = 0;
+      if (!EnumProcessModules(GetCurrentProcess(), Modules.data(),
+                              DWORD(sizeof(Modules)), &Needed))
+        return HRESULT_FROM_WIN32(GetLastError());
+      if (Needed > sizeof(Modules) || Needed % sizeof(HMODULE))
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+      const auto *Name = reinterpret_cast<const char *>(M.Payload.data());
+      const auto *Lookup = M.Mode == Control::MissingSymbol
+                               ? "feme_deliberately_missing_executor_symbol"
+                               : Name;
+      for (unsigned I = 0; I < Needed / sizeof(HMODULE); ++I) {
+        HMODULE Module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                reinterpret_cast<LPCWSTR>(Modules[I]), &Module))
+          return HRESULT_FROM_WIN32(GetLastError());
+        auto Address = GetProcAddress(Module, Lookup);
+        HMODULE Target = nullptr;
+        DWORD Failure = Address ? ERROR_SUCCESS : GetLastError();
+        if (Failure == ERROR_PROC_NOT_FOUND)
+          Failure = ERROR_SUCCESS;
+        if (Address &&
+            !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                reinterpret_cast<LPCWSTR>(Address), &Target))
+          Failure = GetLastError();
+        if (!FreeLibrary(Module)) {
+          auto LastError = GetLastError();
+          error("Release executor lookup module");
+          ++CleanupFailures;
+          if (!Failure)
+            Failure = LastError;
+        }
+        if (Failure) {
+          if (Target && !FreeLibrary(Target)) {
+            error("Release failed executor target");
+            ++CleanupFailures;
+          }
+          return HRESULT_FROM_WIN32(Failure);
+        }
+        if (Address) {
+          Imports[ImportCount++] = Target;
+          P.Address = reinterpret_cast<std::uintptr_t>(Address);
+          std::printf("Executor symbol name=%s pinned=1: PASS\n", Name);
+          return S_OK;
+        }
+      }
+      ++MissingSymbols;
+      std::fprintf(stderr, "Executor symbol unresolved: %s\n", Lookup);
+      return S_FALSE;
+    }
     if (P.Operation == Request::Code || P.Operation == Request::ReadOnly ||
         P.Operation == Request::ReadWrite || P.Operation == Request::Unwind) {
       SYSTEM_INFO System{};
@@ -819,6 +896,10 @@ struct ExecutableArtifact {
           for (unsigned Local = 0; Local < 30; ++Local) {
             auto I = Index(X, Y, Local);
             auto Expected = Seed + 17 * I + Index(X, Y, (Local + 1) % 30) + 23;
+            if (M.Externals) {
+              constexpr unsigned Sine[4]{16, 32, 16, 0};
+              Expected += Sine[(Seed + 17 * I) % 4];
+            }
             if (B[I + 1] != Expected) {
               std::fprintf(stderr,
                            "Transported binding mismatch index=%u "
@@ -955,7 +1036,7 @@ struct ExecutableArtifact {
 };
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
-         Control Mode, bool Bindings) {
+         Control Mode, bool Bindings, bool Externals) {
   Handle Job(CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return error("CreateJobObjectW");
@@ -988,6 +1069,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   M.Words = Count;
   M.DXIL = DXIL;
   M.Bindings = Bindings;
+  M.Externals = Externals;
   M.Mode = Mode;
   auto *Input = reinterpret_cast<std::uint32_t *>(&M + 1);
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
@@ -1198,6 +1280,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
               M.Signature == Magic && M.Version == ProtocolVersion &&
               M.Words == Count && M.Mode == Mode && M.DXIL == unsigned(DXIL) &&
               M.Limit == EnforcedLimit && M.Bindings == unsigned(Bindings) &&
+              M.Externals == unsigned(Externals) &&
               std::memcmp(Input, Words, SIZE_T(Count) * 4) == 0 &&
               std::memcmp(Tail, Guard.data(), Guard.size()) == 0 &&
               Artifact.guardsIntact();
@@ -1233,9 +1316,25 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   else if (Mode == Control::Relocate)
     Good = Good && Result == S_OK && TransportResult == S_OK && M.Entered &&
            M.Returned && M.Destroyed && !M.MemoryFailure &&
-           Artifact.invoke(M) && Artifact.guardsIntact();
-  else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
-           Mode == Control::BadMetadata || Mode == Control::BadReflection) {
+           (!Externals || Artifact.ImportCount) && Artifact.invoke(M) &&
+           Artifact.guardsIntact();
+  else if (Mode == Control::MissingSymbol || Mode == Control::BadSymbolPacket) {
+    Good &= FAILED(M.Result) && M.Result != E_OUTOFMEMORY && !Exit &&
+            M.Entered && M.Returned && M.Destroyed && !M.StageAlive &&
+            !M.MemoryFailure && !Artifact.Invocations;
+    if (Mode == Control::MissingSymbol)
+      Good &= Result == E_FAIL && TransportResult == S_OK &&
+              Artifact.MissingSymbols && !Artifact.ImportCount;
+    else
+      Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) &&
+              RejectedOperation == Request::Symbol && !Artifact.ImportCount;
+    std::printf("External rejection mode=%u missing=%u op=%u calls=%u "
+                "guards=%u: %s\n",
+                unsigned(Mode), Artifact.MissingSymbols,
+                unsigned(RejectedOperation), Artifact.Invocations,
+                unsigned(Artifact.guardsIntact()), Good ? "PASS" : "FAIL");
+  } else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
+             Mode == Control::BadMetadata || Mode == Control::BadReflection) {
     Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && M.Entered &&
             M.Returned && M.Destroyed && !M.MemoryFailure &&
             !Artifact.Invocations && !Artifact.valid(M);
@@ -1336,17 +1435,21 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   return 2;
 #else
-  if (Argc < 2 || Argc > 4)
+  if (Argc < 2 || Argc > 5)
     return 2;
-  bool DXIL = false, Bindings = false;
+  bool DXIL = false, Bindings = false, Externals = false;
   for (int I = 2; I < Argc; ++I) {
     if (!std::wcscmp(Argv[I], L"--dxil") && !DXIL)
       DXIL = true;
     else if (!std::wcscmp(Argv[I], L"--bindings") && !Bindings)
       Bindings = true;
+    else if (!std::wcscmp(Argv[I], L"--externals") && !Externals)
+      Externals = true;
     else
       return 2;
   }
+  if (Externals && !Bindings)
+    return 2;
   bool Good = false;
   {
     Handle File, Mapping;
@@ -1363,9 +1466,15 @@ int wmain(int Argc, wchar_t **Argv) {
           Control::Compile, Control::InvalidProgram, Control::Exit,
           Control::Timeout, Control::Compile, Control::Relocate,
           Control::BadMetadata, Control::BadPacket, Control::BadEntry,
-          Control::MixedAdmission, Control::BadReflection, Control::Relocate}) {
-      if (Mode != Control::BadReflection || Bindings)
-        Good &= run(Words, Count, DXIL, Mode, Bindings);
+          Control::MixedAdmission, Control::BadReflection,
+          Control::MissingSymbol, Control::BadSymbolPacket,
+          Control::Relocate}) {
+      if ((Mode == Control::BadReflection && !Bindings) ||
+          ((Mode == Control::MissingSymbol ||
+            Mode == Control::BadSymbolPacket) &&
+           !Externals))
+        continue;
+      Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
     }
   }
   Good &= !CleanupFailures;

@@ -771,6 +771,40 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint247 parent-resolved external references
+
+A real grouped sine DXIL fixture reproduces the checkpoint246 limitation:
+ordinary worker compilation succeeds while transport reports an unsupported
+undefined sinf symbol. The new optional COFFSymbolLookup replaces ORC's default
+process-symbol generator on explicit linking; it cannot be combined with native
+Memory callbacks or used without an alternate memory manager. Ordinary C exports
+keep default lookup and existing admission. No public ABI/profile change.
+
+Protocol4 carries bounded external names. The parent enumerates its own modules
+and resolves exports, retaining the actual target module through artifact
+retirement, including forwarded targets. Missing exports do not silently become
+other loader errors, and loader failures are propagated rather than mislabeled
+as missing symbols. The worker receives only actual executor addresses. No
+parent LLVM/ORC reconstruction or worker-address fallback occurs.
+
+Paired DXBC/DXIL kernels add quantized sine values for all four quadrants to the
+existing180-word scalar oracle while preserving groupshared exchange, rebinding,
+access denial, cancellation, recovery and Windows unwind checks. External runs
+have17 controls: missing parent resolution must fail even though worker sinf
+exists, malformed oversized symbol packets reject at Symbol8, and neither case
+invokes or reports fabricated OOM. Empty and ordinary buffer runs retain14/15.
+Fixed module/symbol capacities are prototype limits, not new product settings.
+
+Pre-change log: `build-rel\w2-v247-libcall-before.log`. Initial warning-free build
+and focused5 pass8.46s:
+`build-rel\w2-v247-external-{build,tests}.log`.
+After preserving actual loader errors separately from absent exports, the final
+focused5 pass9.33s in `build-rel\w2-v247-loader-errors-{build,tests}.log`.
+These are preliminary, not clean committed/full-suite evidence. Complete
+general reflection/signature/ownership transport, import/synthetic/common/multiple
+objects, public compilation, full startup/worker/parent/artifact admission,
+unknown-layout clean refusal and remaining W2 admitted-operation gates.
+
 #### Checkpoint246 parent-bound buffer transport
 
 The test worker now transports pointer-free CPU bound-range assignments,

@@ -59,6 +59,31 @@ using namespace feme::cpu;
 
 namespace {
 
+class ExecutorSymbolGenerator final : public orc::DefinitionGenerator {
+  COFFSymbolLookup Lookup;
+
+public:
+  explicit ExecutorSymbolGenerator(COFFSymbolLookup Lookup)
+      : Lookup(std::move(Lookup)) {}
+
+  Error tryToGenerate(orc::LookupState &, orc::LookupKind, orc::JITDylib &JD,
+                      orc::JITDylibLookupFlags,
+                      const orc::SymbolLookupSet &Symbols) override {
+    orc::SymbolMap Resolved;
+    for (const auto &Symbol : Symbols) {
+      auto Address = Lookup(*Symbol.first);
+      if (!Address)
+        return Address.takeError();
+      if (*Address)
+        Resolved[Symbol.first] = {orc::ExecutorAddr(*Address),
+                                  JITSymbolFlags::Exported};
+    }
+    if (Resolved.empty())
+      return Error::success();
+    return JD.define(orc::absoluteSymbols(std::move(Resolved)));
+  }
+};
+
 Expected<std::unique_ptr<llvm::Module>> cloneIntoContext(llvm::Module &M,
                                                          LLVMContext &NewCtx) {
   SmallVector<char, 0> Buffer;
@@ -156,8 +181,9 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     unsigned RequestedWaveSize, CodeGenOptLevel OptLevel, bool Reference,
     bool UseRootSignatureForConstants, bool PromoteInferredRootConstants,
     COFFMemoryManagerFactory CreateMemoryManager, bool EmitUnwindTables,
-    COFFObjectLoadedCallback NotifyLoaded) {
-  if ((NotifyLoaded || EmitUnwindTables) && !CreateMemoryManager)
+    COFFObjectLoadedCallback NotifyLoaded, COFFSymbolLookup LookupSymbol) {
+  if ((NotifyLoaded || EmitUnwindTables || LookupSymbol) &&
+      !CreateMemoryManager)
     return createStringError(inconvertibleErrorCode(),
                              "COFF linking hooks require a memory manager");
   static llvm::once_flag InitFlag;
@@ -404,6 +430,16 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
                              "JIT module failed verification");
 
   orc::LLJITBuilder Builder;
+  if (LookupSymbol)
+    Builder.setProcessSymbolsJITDylibSetup(
+        [LookupSymbol = std::move(LookupSymbol)](
+            orc::LLJIT &J) -> Expected<orc::JITDylibSP> {
+          auto &JD =
+              J.getExecutionSession().createBareJITDylib("<Executor Symbols>");
+          JD.addGenerator(
+              std::make_unique<ExecutorSymbolGenerator>(LookupSymbol));
+          return &JD;
+        });
   if (CreateMemoryManager) {
     auto JTMB = orc::JITTargetMachineBuilder::detectHost();
     if (!JTMB)
@@ -512,24 +548,24 @@ CompiledStage::create(Context &Ctx, feme::Module M, const JITOptions &Opts,
                        /*RequestedWaveSize=*/0, Opts.OptLevel,
                        /*Reference=*/true, Opts.UseRootSignatureForConstants,
                        /*PromoteInferredRootConstants=*/true,
-                       std::move(CreateMemoryManager), false, {});
+                       std::move(CreateMemoryManager), false, {}, {});
 
   return createStage(Ctx, std::move(M), ShaderStage::Compute, Opts.EntryPoint,
                      Opts.WaveSize, Opts.OptLevel, /*Reference=*/false,
                      Opts.UseRootSignatureForConstants,
                      /*PromoteInferredRootConstants=*/true,
-                     std::move(CreateMemoryManager), false, {});
+                     std::move(CreateMemoryManager), false, {}, {});
 }
 
 Expected<std::unique_ptr<CompiledStage>> CompiledStage::create(
     Context &Ctx, feme::Module M, const StageCompileOptions &Opts,
     COFFMemoryManagerFactory CreateMemoryManager, bool EmitUnwindTables,
-    COFFObjectLoadedCallback NotifyLoaded) {
+    COFFObjectLoadedCallback NotifyLoaded, COFFSymbolLookup LookupSymbol) {
   return createStage(
       Ctx, std::move(M), Opts.Stage, Opts.EntryPoint, Opts.WaveSize,
       Opts.OptLevel, /*Reference=*/false, Opts.UseRootSignatureForConstants,
       Opts.PromoteInferredRootConstants, std::move(CreateMemoryManager),
-      EmitUnwindTables, std::move(NotifyLoaded));
+      EmitUnwindTables, std::move(NotifyLoaded), std::move(LookupSymbol));
 }
 
 Error CompiledStage::invokeGroup(const PreparedDispatch &Prepared,

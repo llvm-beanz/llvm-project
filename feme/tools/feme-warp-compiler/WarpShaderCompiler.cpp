@@ -1241,9 +1241,10 @@ compileStage(feme::Context &Context, feme::Module Module,
              feme::ShaderStage Stage, void **Compiled,
              FeMeWarpCompiledShaderInfo *Info,
              feme::cpu::COFFMemoryManagerFactory CreateMemoryManager,
-             feme::cpu::COFFObjectLoadedCallback NotifyLoaded) {
-  if ((Info->Memory && (CreateMemoryManager || NotifyLoaded)) ||
-      (NotifyLoaded && !CreateMemoryManager)) {
+             feme::cpu::COFFObjectLoadedCallback NotifyLoaded,
+             feme::cpu::COFFSymbolLookup LookupSymbol) {
+  if ((Info->Memory && (CreateMemoryManager || NotifyLoaded || LookupSymbol)) ||
+      ((NotifyLoaded || LookupSymbol) && !CreateMemoryManager)) {
     llvm::errs()
         << "FeMe WARP compiler: alternate linker cannot bypass admission\n";
     return InvalidArgument;
@@ -1365,7 +1366,7 @@ compileStage(feme::Context &Context, feme::Module Module,
     };
   auto Result = feme::cpu::CompiledStage::create(
       Context, std::move(Module), Options, std::move(CreateMemoryManager),
-      EmitUnwindTables, std::move(NotifyLoaded));
+      EmitUnwindTables, std::move(NotifyLoaded), std::move(LookupSymbol));
   if (!Result) {
     auto Reported = report(Result.takeError());
     auto Failure = Allocations->JITFailure.load();
@@ -1504,7 +1505,8 @@ std::int32_t
 feme::warp::compileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
                            void **Compiled, FeMeWarpCompiledShaderInfo *Info,
                            cpu::COFFMemoryManagerFactory CreateMemoryManager,
-                           cpu::COFFObjectLoadedCallback NotifyLoaded) {
+                           cpu::COFFObjectLoadedCallback NotifyLoaded,
+                           cpu::COFFSymbolLookup LookupSymbol) {
   if (Compiled)
     *Compiled = nullptr;
   if (!Tokens || !Compiled || !Info || Info->Size != sizeof(*Info) ||
@@ -1562,14 +1564,16 @@ feme::warp::compileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,
   if (!Module)
     return report(Module.takeError());
   return compileStage(Context, std::move(*Module), Stage, Compiled, Info,
-                      std::move(CreateMemoryManager), std::move(NotifyLoaded));
+                      std::move(CreateMemoryManager), std::move(NotifyLoaded),
+                      std::move(LookupSymbol));
 }
 
 std::int32_t feme::warp::compileDXILProgram(
     const std::uint32_t *Program, std::uint32_t Count, void **Compiled,
     FeMeWarpCompiledShaderInfo *Info,
     cpu::COFFMemoryManagerFactory CreateMemoryManager,
-    cpu::COFFObjectLoadedCallback NotifyLoaded) {
+    cpu::COFFObjectLoadedCallback NotifyLoaded,
+    cpu::COFFSymbolLookup LookupSymbol) {
   if (Compiled)
     *Compiled = nullptr;
   if (!Program || !Compiled || !Info || Info->Size != sizeof(*Info) ||
@@ -1626,10 +1630,11 @@ std::int32_t feme::warp::compileDXILProgram(
         << "FeMe WARP DXIL compiler: program/metadata stage mismatch\n";
     return InvalidArgument;
   }
-  return compileStage(
-      Context, std::move(*Module),
-      Vertex ? feme::ShaderStage::Vertex : feme::ShaderStage::Compute, Compiled,
-      Info, std::move(CreateMemoryManager), std::move(NotifyLoaded));
+  return compileStage(Context, std::move(*Module),
+                      Vertex ? feme::ShaderStage::Vertex
+                             : feme::ShaderStage::Compute,
+                      Compiled, Info, std::move(CreateMemoryManager),
+                      std::move(NotifyLoaded), std::move(LookupSymbol));
 }
 
 const feme::cpu::CompiledStage &feme::warp::getCompiledStage(void *Compiled) {

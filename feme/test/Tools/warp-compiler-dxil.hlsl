@@ -14,6 +14,8 @@
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -Fo %t.buffer.dxil %s
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: feme-warp-compiler-isolation-test %t.buffer.dxil --dxil --bindings | FileCheck %S/warp-compiler-dispatch.dxasm --check-prefix=TRANSPORT
+// RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -DTRANSPORT_EXTERNALS=1 -Fo %t.external.dxil %s
+// RUN: feme-warp-compiler-isolation-test %t.external.dxil --dxil --bindings --externals | FileCheck %S/warp-compiler-external.dxasm --check-prefix=TRANSPORT
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-groupshared-memory | FileCheck %s --check-prefix=SHARED
 // RUN: %dxil_dxc -T cs_6_6 -E main -DBUFFER=1 -DWAVE_SIZE=4 -Fo %t.wave4.dxil %s
 // RUN: feme-warp-compiler-test %t.wave4.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
@@ -261,7 +263,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
   bias += input.Load(index * 4);
 #endif
 #endif
-  OUTPUT.Store(index * 4, OUTPUT.Load(index * 4) + peer + bias);
+  uint old = OUTPUT.Load(index * 4);
+#ifdef TRANSPORT_EXTERNALS
+  float angle = float(old & 3) * 1.5707963267948966f;
+  bias += uint(sin(angle) * 16.0f + 16.5f);
+#endif
+  OUTPUT.Store(index * 4, old + peer + bias);
 #endif
 }
 #else
