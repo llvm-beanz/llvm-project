@@ -38,7 +38,7 @@ void *__cdecl observeMalloc(std::size_t Bytes) {
 void **findMallocSlot() {
   auto *Base = reinterpret_cast<unsigned char *>(GetModuleHandleW(nullptr));
   auto *DOS = reinterpret_cast<IMAGE_DOS_HEADER *>(Base);
-  auto *NT = reinterpret_cast<IMAGE_NT_HEADERS64 *>(Base + DOS->e_lfanew);
+  auto *NT = reinterpret_cast<IMAGE_NT_HEADERS *>(Base + DOS->e_lfanew);
   auto RVA = NT->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]
                  .VirtualAddress;
   void **Result = nullptr;
@@ -48,10 +48,10 @@ void **findMallocSlot() {
     if (!DLL->OriginalFirstThunk)
       return nullptr;
     auto *Name =
-        reinterpret_cast<IMAGE_THUNK_DATA64 *>(Base + DLL->OriginalFirstThunk);
-    auto *Slot = reinterpret_cast<IMAGE_THUNK_DATA64 *>(Base + DLL->FirstThunk);
+        reinterpret_cast<IMAGE_THUNK_DATA *>(Base + DLL->OriginalFirstThunk);
+    auto *Slot = reinterpret_cast<IMAGE_THUNK_DATA *>(Base + DLL->FirstThunk);
     for (; Name->u1.AddressOfData; ++Name, ++Slot) {
-      if (IMAGE_SNAP_BY_ORDINAL64(Name->u1.Ordinal))
+      if (IMAGE_SNAP_BY_ORDINAL(Name->u1.Ordinal))
         continue;
       auto *Entry = reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(
           Base + Name->u1.AddressOfData);
