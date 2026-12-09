@@ -790,6 +790,27 @@ Load fixtures before device creation, with E_INVALIDARG and exit2. They are
 fixture admission checks, not general public clean-refusal evidence.
 Logs: `build-rel\w2-v241-{samplers-initial,focused-initial,invalid-*}.log`.
 
+Clean `3b20a1535947` passes all5439 exact affected public image/sampler/atomic
+and residency/ownership controls in1620.25s (5437 required and two existing
+placed-residency diagnostics). All672 new required cases,1664 cube-sampler
+controls,384 uncompressed seams and448 BC seams pass. Compiler/DDI4, all11
+quota phases, both at-limit markers, owner/cell denial/recovery, both trace
+modes and sizing8/submission6/residency74 calibrated allocation-free controls
+pass. Main/package compiler SHA256:
+`dc98124359f0a535b8dca327df420408fe4f0a970a05e6228b67185ed8422734`;
+shim `8dfb09f62ec3bbb8fe6289f9590043426f9cfb0ed66f5671986cc487ccefdc87`.
+The initial main run stops without a final result after the linker reports
+termination by signal in `uniform-gate-check-diamond-merge.ll`. Preserve that
+interrupted log, not a pass. The exact case passes separately; a fresh
+same-shell FeMe Vulkan preflight and `check-feme` pass4583 expanded/1502 unique
+physical cases in554.93s,15 skipped/10 unsupported. Exact names, inventory,
+source revision, DLL identity and protected history are audited.
+Logs: `build-rel\w2-v241-{committed-public,committed-focused,
+committed-native-*,committed-*-allocations,check-feme,interrupted-case,
+check-feme-retry,vulkan-preflight-retry,full-source}.log`;
+session runners `validate_w2_v241.ps1` and the bounded main-suite retry.
+This is scoped coverage, not a new complete10720-case public sweep.
+
 All twelve existing typed uncompressed filtering formats and fourteen typed
 BC formats now have standalone sampler fixtures. No production capability,
 runtime, ABI or sampled-only UAV restriction changes. Profile241/bridge24 has

@@ -1388,6 +1388,15 @@ capability/ABI change. Profile241/bridge24 has10699 required/10720 compiler/
 binding/resource/state/query/indirect/removal matrices, construction/accounting
 and unknown-layout clean refusal keep W2 open.
 
+Clean `3b20a1535947` passes all5439 exact affected image/sampler/atomic and
+residency/ownership controls in1620.25s (5437 required), compiler/DDI4,
+all11 quota phases, both at-limit markers, owner/cell recovery, both trace
+modes and all three calibrated allocation probes. An initial main run is
+interrupted during linker execution and has no final result; the exact case
+passes separately. A fresh same-shell-preflight `check-feme` passes4583
+expanded/1502 physical cases in554.93s,15 skipped/10 unsupported.
+This is not a new complete10720-case public sweep.
+
 ### W2 uncompressed cube seams (profile240)
 
 Adds256 required controls for the other eight existing uncompressed sampler
