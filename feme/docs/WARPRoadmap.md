@@ -1387,7 +1387,12 @@ for9059 required/9080 compiler/9114 registrations and984 sharing/650 process
 controls. Initial compiler/DDI4 pass in15.75s; all993 selected required public
 controls, including every288 new gate and984 sharing/650 process routes, pass
 in134.86s. Exact manifest/selected/required names are audited. Clean validation
-is pending, not a full9080 sweep. Foreign BC/plane and unknown-layout refusal,
+then passes on clean `73808973af88`:993 required public controls in143.15s,
+native compiler/DDI4 in6.41s and actual `check-feme`4582 expanded/1502 physical
+in706.92s,15 skipped/10 unsupported. Provenance, all11 quota phases, ownership/
+trace/fence controls and both calibrated allocation-free probes pass. This is
+not a full9080 public sweep; the complete8792 baseline stays pinned to234.
+Foreign BC/plane and unknown-layout refusal,
 compiler/construction accounting and remaining W2 operation matrices stay open.
 
 ### W2 mapped typed sharing layouts (profile234)

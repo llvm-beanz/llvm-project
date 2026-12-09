@@ -804,7 +804,37 @@ Initial compiler/DDI4 pass in15.75s and all993 selected required public controls
 pass in134.86s, including every288 new gate and984 sharing/650 process controls
 (`build-rel\w2-v235-{native,public}-initial.log`). The regenerated manifest
 and exact selected/required names are audited. Clean implementation validation
-remains to be recorded; this is not a full9080-control sweep. Foreign BC/planes, unknown-layout clean
+remains to be recorded; this is not a full9080-control sweep.
+
+Clean `73808973af88742244c0211ea41d63a5410b0e05` then passes all993 selected
+required public controls in143.15s, including every288 new gate and984 sharing/
+650 process controls. Native compiler/DDI4 pass in6.41s. Main/package compiler
+SHA256: `6f673458677d69a99268af6bb48ea42110d3343274347525fca2d38433849734`;
+shim `2069369d34cd48186e5f4d37f1fc640627fdbd82ba5c30452a37c0ecd30b0339`.
+Provenance, commands, fences, all eleven actual quota phases, immutable owner/
+queue-cell denial/recovery, both trace modes and calibrated allocation-free
+sizing8/submission6 controls pass. Actual same-shell-preflight `check-feme`
+passes4582 expanded/1502 physical cases in706.92s,15 skipped/10 unsupported.
+Exact selected/required/generated names, phase markers, restored entries and
+protected notes are audited. Logs: `build-rel\w2-v235-{public-regression,
+committed-focused,committed-native-*,committed-*-allocations,check-feme,
+vulkan-preflight,full-source}.log`. This remains a scoped public run; the full
+8792 public baseline stays pinned to profile234.
+
+Further session-only BC measurements pass168 guarded controls: all21 admitted
+BC storage formats, four mips or a three-layer array, four stock/owned process
+routes. The original fixture has block-valid12x8 top dimensions and simultaneous
+access; every payload/padding/guard, upload, exporter-retirement and replay
+check is unchanged. The native candidate changes only implicit BC slice/mip
+alignment to16; required pitches and existing block rows are preserved.
+Original geometry/selector entries and the DLL file are restored.
+Every21 unmodified inbound array import still removes; unmodified BC1 outbound
+array readback corrupts subresource1 at offset1024 (expected0x4a, actual0x00).
+These measurements justify a follow-up, not implemented BC acceptance.
+Session `warp_foreign_bc_layout.cpp` SHA256:
+`d27a3a702017555e0fc3c1e7468c4b5970df97d3aef86f48a07e32fbd2fc8b7d`.
+Logs: `w2-v235-bc-layout-*.log`, `w2-v235-bc-unmodified-*.log`.
+Foreign BC/planes, unknown-layout clean
 refusal, general compiler/construction accounting and remaining W2 operations
 are not inferred.
 
