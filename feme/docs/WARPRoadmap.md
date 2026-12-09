@@ -1377,8 +1377,15 @@ checked borrowed descriptor preparation instead of duplicating its raw ABI.
 Stage retirement owns executable mappings, unwind registrations and executor
 module references; paired DXBC/DXIL fixtures require actual release.
 
-The initial build, moved-stage execution test and all9 focused native fixtures
-pass (native50.05s); clean committed/full validation is pending.
+Clean `9d3a44afbefe` passes native9 in47.07s, exact943 public controls in322.25s
+(941 required), all11 quota phases and actual allocator/ownership probes.
+All six paired transports retire runtime-owned code, unwind tables and module
+references. The parent's static link includes only the runtime and LLVM
+Support/Demangle, not compiler/IR/MLIR/ORC libraries. Actual same-shell-preflight
+`check-feme` passes4587 expanded/1506 unique physical in535.57s,15 skipped/
+10 unsupported. The first public sweep's quota-window regression is preserved
+and corrected without weakening phase checks; the extra gtest partition is
+audited against the successful run, not mistaken for a test failure.
 This is not public compilation isolation or complete
 admission. Next, convert public/shared graphics stage storage to the runtime
 type; transport complete reflection/signatures and original binding requirements

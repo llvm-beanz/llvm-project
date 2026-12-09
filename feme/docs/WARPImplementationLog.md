@@ -815,6 +815,41 @@ recovery evidence is `build-rel\w2-v248-calibration-{build,memory,public}.log`.
 These are diagnostic test inputs, not production admission constants or a
 scratch-size estimate. Clean full validation still remains pending.
 
+Corrected clean implementation `9d3a44afbefe` subsequently passes native9
+in47.07s, exact943 public controls in322.25s (941 required plus the existing
+two placed-residency diagnostics), all11 native quota phases, both
+metadata-limit markers, owner/cell recovery, trace modes, shared allocator
+denial/order and three calibrated actual-allocation probes. Both direct empty14,
+buffer15 and external17-control DXBC/DXIL runs pass. Each successful transported
+stage actually releases its executable mappings, unwind registrations and
+retained executor-module references. The parent static dependency graph contains
+only FeMeTargetCPURuntime, LLVMSupport and LLVMDemangle plus platform libraries;
+PE imports also exclude the compiler DLL. This proves the runtime separation,
+not complete process-wide memory admission.
+
+Actual same-shell-preflight `check-feme` passes4587 expanded/1506 unique physical
+in535.57s,15 skipped/10 unsupported. The post-run audit initially retained247's
+1505 physical count and rejected the successful log. Comparing exact names
+shows CPU gtest partitions change from12 to13; all non-CPU physical names are
+identical. The corrected audit validates that same successful run without
+relabeling or repeating it. Profile242/bridge24 and10955 required/10976 public/
+11010 total registrations remain unchanged. No CTS execution is claimed.
+The restored compiler observer still sees585 requests/152444 requested bytes
+before the first reservation on success; its denied run sees583/151356 before
+denial. These are cumulative direct-CRT requests, not retained/peak/total bytes.
+The production counterexample remains open.
+
+Logs: `build-rel\w2-v248-{full-source,committed-build,committed-native-*,committed-focused,committed-public,committed-ownership,committed-*-allocations,construction,committed-isolation-dxbc,committed-isolation-dxil,committed-binding-dxbc,committed-binding-dxil,committed-external-dxbc,committed-external-dxil,supervisor-imports,supervisor-static-link,compiler-exports,binary-hashes,vulkan-preflight,check-feme,final-audit}.log`.
+Tested compiler/main/package SHA256:
+`d809d87923c130af754057859b0d4516ce07e265c0c529ce222f948d999a5d2a`;
+shim `186e01f595ddc590c05bdfd141c0b2a3a2260a58f27ac06b39fcf487e1390361`;
+worker `c5a50551480b16ef3056e6f2ac563134035ee9728deaec8ba84b2a0ceff3f4fa`;
+parent `cf8ea13c7848d1c553694942005751c0091f6bdd8a52a82b7903b594fa2760cf`.
+These identify the fully tested implementation, not later provenance relinks.
+Finish public/runtime stage storage, complete original metadata transport,
+normalized root validation and production worker/full lifetime accounting,
+alongside the other explicit W2 prerequisites; W2 remains incomplete.
+
 #### Checkpoint247 parent-resolved external references
 
 A real grouped sine DXIL fixture reproduces the checkpoint246 limitation:
