@@ -23,6 +23,7 @@
 #include "RenderPass.h"
 
 #include "feme/Graphics/Patch.h"
+#include "feme/Target/CPU/CompiledStage.h"
 
 #include "mlir/Dialect/SPIRV/IR/SPIRVDialect.h"
 #include "mlir/Dialect/SPIRV/IR/SPIRVOps.h"

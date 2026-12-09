@@ -802,6 +802,17 @@ binding transport, fallible parent ownership, shared normalized root validation,
 production worker integration and all corresponding lifetime charges, plus the
 other explicit W2 prerequisites. This consumer migration does not close W2.
 
+Clean16da880dfe9a passes native9/46.97s, exact943 public controls/352.53s
+(941 required), all11 quota phases, ownership/trace controls, actual allocator
+probes and all six direct transports with stage retirement. The subsequent
+required full build catches a Vulkan test's former transitive dependency on
+CompiledStage.h: four member calls see only a forward declaration. Add that
+test's explicit compiler include, without restoring compiler headers on runtime
+graphics consumers. Preserve the failed build as
+`build-rel\w2-v249-initial-check-feme.log`; it is not a suite execution.
+Public/native evidence remains pinned to16da's identical functional library
+sources, not relabeled as fresh runs after the test-only correction.
+
 #### Checkpoint248 compiler-free stage ownership and invocation
 
 `ExecutableStage` owns native storage through a type-erased deleter and borrows
