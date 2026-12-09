@@ -153148,3 +153148,117 @@ full-regression result. W2 is not complete and task_complete must not be used.
 This append preserves the preceding9816467 bytes, SHA256
 ad256cc67c7b25cafcc39d3b615477603edbdd76f18d673db0287f239e89fe39,
 including the earlier protected9805461-byte prefix and simplified Roadmap blob.
+
+# W2 checkpoint244: real compiler failure inside a kernel-limited worker
+
+The request remains complete W2, not another passing subset. I chose to address
+the architectural compiler-admission counterexample rather than hide it with an
+earlier callback, guessed shader multiplier, larger cap or more sampler gates.
+Implementation6258ad353a13 introduces a test-only compiler-free supervisor and
+a disposable worker compiling the actual WarpShaderCompiler.cpp and existing
+compiler library set. Evidence96c322823408 records the clean-source results.
+Neither commit integrates a new public compiler path or claims W2 completion.
+
+The supervisor configures a private Windows job before process creation and
+passes it through PROC_THREAD_ATTRIBUTE_JOB_LIST. Both process and job private
+commit are actually limited to256MiB; active-process limit1 and kill-on-close
+are required and independently queried. Inherited mapping/event/standard
+handles have an explicit allowlist. Actual live PID membership must contain
+exactly the intended worker; joined jobs must have cumulative1/active0 members.
+Input bytes and a trailing canary remain intact, and successful native stages
+stay alive until the supervisor permits destruction.
+
+Important rejected approaches remain honest evidence. Assigning a job after
+initialization does not retroactively examine earlier memory operations.
+Completion-port notifications are generally not guaranteed, so their absence
+cannot classify allocation failure. A console worker with CREATE_NO_WINDOW
+still created an actual conhost PID on this host even with process-limit1.
+I changed the worker to Windows subsystem with explicit CRT entry rather than
+relaxing the membership assertion. A dynamically loaded compiler DLL retained
+its own LLVM allocator handler; directly compiling the same production
+implementation into the disposable worker allows genuinely process-local
+LLVM/C++ allocation-failure handlers without changing production compiler code.
+
+The expanded fixture found two more real process/test issues. dxbc-as emits a
+seven-word raw token stream, not the assumed >=32-byte DXBC container. The
+bounded parser now accepts the native raw form with a checked word count while
+retaining checked container/chunk bounds. The GUI worker initially lacked valid
+stderr: native invalid input returned E_INVALIDARG and destroyed its empty stage,
+but LLVM error-stream shutdown changed exit0 to1. Explicit inherited standard
+handles, including a duplicated parent diagnostic handle, preserve both native
+diagnostic text and the ordinary invalid-input result. I did not relabel exit1
+as success or OOM. The initial failed registered logs remain separate.
+
+Both DXBC and DXIL run eight controls: real VirtualAlloc calibration, successful
+compilation, genuine compiler allocation failure under a lowered job limit,
+fresh-worker recovery, native invalid input, unrelated exit37, owned timeout and
+another fresh-worker recovery. The tight probe pauses the initialized worker,
+measures actual private commit and enforces page-rounded current+64KiB before
+entering the actual compiler. Its handlers mark genuine allocation failure and
+terminate only the disposable worker without attempting unsafe LLVM unwind.
+The parent distinguishes tagged OOM, native E_INVALIDARG, unrelated E_FAIL and
+ERROR_TIMEOUT. The64KiB margin is a failure probe and256MiB an enforced test
+ceiling, not product configuration, shader-size accounting or a new exclusion.
+
+Clean6258ad353a13 passes native/compiler/ownership/isolation7 in45.77s and both
+direct eight-control experiments. Each actual tight compiler run observes
+limit/peak1982464, entered1/returned0/allocation-failure1 and exit0xe0460001.
+Maximum normal DXBC/DXIL private-commit peaks are4677632/4546560 bytes. These are
+not total/live resident-memory measurements. Main/package compiler DLL hashes
+match, and the public native provenance control identifies the exact revision.
+Supervisor CMake dependencies and PE imports contain no compiler dependency.
+
+The actual assertion-enabled, sccache/no-PCH check-feme target passes4585
+expanded/1504 unique physical cases in515.84s,15 skipped/10 unsupported, after
+the same-shell joined Vulkan summary confirms FeMe CPU Vulkan Device.
+Logs are build-rel\w2-v244-{full-source,committed-build,committed-provenance,
+committed-focused,committed-isolation-dxbc,committed-isolation-dxil,
+supervisor-imports,binary-hashes,vulkan-preflight,check-feme}.log.
+Compiler SHA256 b686f210bd123fd0f8521e8a5dbfc078f0d644113e417710afb4d858da7b1e12;
+shim4abd3057dac5523743cd7c72e81b6765925183b66dc663cc1d44b340f0d318dd;
+worker067653f74d865409ccbd3842c9aab6e809260dfbe78a29de743e6b69b2e56037;
+supervisorcba1220b47cb0b8e9273095b98f0218e9f63e4aa91bbadaf37f57fb10e1ce9c6.
+Production compiler implementation, profile242/bridge24,10955 required/
+10976 compiler/11010 total public registrations and Vulkan advertisements are
+unchanged. This is not a new complete public sweep or relabeled243 evidence.
+
+What is still missing is the real product boundary: no executable code,
+reflection/binding tables or stage ownership crosses into the supervisor, and
+no transported stage executes there. Job private commit does not admit shared
+transport, mapped images, uncommitted stack reservations or parent/job
+infrastructure. A production worker ceiling must itself be admitted from the
+same process-wide allowance before startup and kept through join; multiple
+workers cannot each invent an independent cap. Parent transport, retained
+artifacts and full cleanup/failure/cancellation lifetimes require their own
+charges. The existing in-process construction counterexample remains valid.
+
+A concrete next compiler probe is bounded executable/reflection/binding
+transport without parent-side LLVM/ORC reconstruction. LLVM already exposes
+RuntimeDyld::MemoryManager::notifyObjectLoaded(RuntimeDyld&, ObjectFile&) and
+RuntimeDyld::mapSectionAddress for a distinct executor address space. Reusing
+that supported mechanism may keep relocation/linker metadata in the bounded
+worker while the parent admits and owns final executable sections. This is a
+candidate to implement and test, not an already selected or verified artifact
+architecture. External symbol addresses, EH registration, protections/cache
+flushes, complete reflection and transfer/rollback lifetimes must be handled.
+The generic AOT CLI is not a drop-in substitute: WARP preserves pre-lowering
+binding requirements and opts into cooperative guards/runtime binding, while
+general artifact reflection alone does not carry all those semantics.
+
+Unknown-layout public refusal still needs verified contracts or an explicit
+policy/architecture decision; the earlier twelve HRESULT substitutions already
+failed and should not be repeated as if new. Existing63 storage-format sharing
+contracts remain intact. Remaining admitted binding/view/counter/state/query/
+indirect/removal gates also remain open. No new refusal exception or replacement
+COM runtime is authorized. Do not mark the entire objective complete.
+
+This append is committed alone and last for checkpoint244. Then relink the
+main/package at that final HEAD, verify exact public native provenance and DLL
+equality, and rerun the focused isolation/DXIL/ownership gate. Functional code
+must remain identical to fully tested6258ad353a13. Do not claim a new full suite
+for documentation-only commits.
+
+This append preserves the preceding9823647 bytes, SHA256
+a200b637c543fe9191eb30c78af5c07847a56a79f1bf3cf660d6d06e5910094c,
+including all earlier protected history and simplified Roadmap blob
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
