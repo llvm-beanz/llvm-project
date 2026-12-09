@@ -793,6 +793,24 @@ remain unchanged. No production/runtime/capability/ABI change.
 All288 controls pass in58.14s afterward, with exact names audited.
 Logs: `build-rel\w2-v240-{seams-initial,seams-fixed,invalid-*}.log`.
 
+Clean `28fedfc7f7a3` passes all1487 exact combined public cube/residency/
+ownership controls in291.69s (1485 required and two existing placed-residency
+diagnostics), including all1472 cube-sampler controls,288 uncompressed seams
+and448 BC seams. Compiler/DDI4 pass in8.18s. All11 actual quota phases, both
+at-limit positive markers, owner/cell denial/recovery, both trace modes and
+calibrated sizing8/submission6/residency74 allocation-free observations pass.
+Native allocating calibrators and original-entry restoration remain required.
+Main/package compiler SHA256:
+`cc06b5dfa3363807b50a80d34d5cbcd7f4c3bd0bc079969b34d91ad0c2355e74`;
+shim `e4027cd66d3b95b99cc0cd56252aaf52fdcb6b5ae9440761196e209d4e20695d`.
+Actual same-shell FeMe Vulkan preflight and `check-feme` pass4583 expanded/
+1502 unique physical cases in672.13s,15 skipped/10 unsupported. Exact names,
+source revision, DLL identity and protected history are audited. This is not
+a new complete10048-case public sweep.
+Logs: `build-rel\w2-v240-{committed-public,committed-focused,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`; session runner `validate_w2_v240.ps1`.
+
 Profile240/bridge24 has10027 required/10048 compiler/10082 total registrations.
 The three sampled-only RG8/R16/RG16 UNORM standalone fixture families,
 remaining admitted matrices, construction/accounting and unknown-layout clean

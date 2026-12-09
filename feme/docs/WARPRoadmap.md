@@ -1384,6 +1384,14 @@ the existing two-ULP corner floor. No point/edge, missing-channel, null,
 floating/SRGB or BC check is relaxed, and no production filtering changes.
 All288 controls then pass in58.14s.
 
+Clean `28fedfc7f7a3` passes all1487 exact selected cube/residency/ownership
+controls in291.69s (1485 required), including all1472 cube-sampler controls.
+Compiler/DDI4 pass in8.18s; all11 quota phases, both at-limit markers,
+ownership/cell recovery, both trace modes and three calibrated allocation
+probes pass. Actual same-shell-preflight `check-feme` passes4583 expanded/
+1502 physical cases in672.13s,15 skipped/10 unsupported. This is scoped
+coverage, not a new complete10048-case public sweep.
+
 Profile240/bridge24 has10027 required/10048 compiler/10082 total registrations.
 Standalone sampled-only RG8/R16/RG16 UNORM fixtures, other admitted binding/
 resource/state/query/indirect/removal matrices, full construction/accounting
