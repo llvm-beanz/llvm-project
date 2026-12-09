@@ -230,7 +230,8 @@ public:
   LLVM_ABI void mapSectionAddress(const void *LocalAddress,
                                   uint64_t TargetAddress);
 
-  /// Returns the section's working memory.
+  /// Returns the section's working memory, including emitted stubs but not
+  /// unused stub capacity. Returns an empty view if the section was not loaded.
   LLVM_ABI StringRef getSectionContent(unsigned SectionID) const;
 
   /// If the section was loaded, return the section's load address,

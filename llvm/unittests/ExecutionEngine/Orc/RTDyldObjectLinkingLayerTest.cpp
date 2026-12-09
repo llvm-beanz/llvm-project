@@ -112,6 +112,89 @@ Symbols:
                         "Unable to allocate memory for common symbols!");
 }
 
+TEST(RTDyldObjectLinkingLayerTest, SectionContentStaysWithinAllocation) {
+  class TrackingMemoryManager : public SectionMemoryManager {
+  public:
+    SmallVector<std::pair<unsigned, uintptr_t>, 2> Allocations;
+
+    uint8_t *allocateCodeSection(uintptr_t Size, unsigned Alignment,
+                                 unsigned SectionID, StringRef Name) override {
+      Allocations.emplace_back(SectionID, Size);
+      return SectionMemoryManager::allocateCodeSection(Size, Alignment,
+                                                       SectionID, Name);
+    }
+
+    uint8_t *allocateDataSection(uintptr_t Size, unsigned Alignment,
+                                 unsigned SectionID, StringRef Name,
+                                 bool ReadOnly) override {
+      Allocations.emplace_back(SectionID, Size);
+      return SectionMemoryManager::allocateDataSection(
+          Size, Alignment, SectionID, Name, ReadOnly);
+    }
+  } MemMgr;
+  SmallVector<char, 0> Storage;
+  auto Obj = yaml::yaml2ObjectFile(
+      Storage, R"(--- !COFF
+header:
+  Machine: IMAGE_FILE_MACHINE_ARM64
+sections:
+  - Name: .text
+    Characteristics: [IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ]
+    SectionData: 'C0035FD6'
+  - Name: .rdata
+    Characteristics: [IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ]
+    SectionData: '0102030405060708'
+symbols:
+  - Name: foo
+    Value: 0
+    SectionNumber: 1
+    SimpleType: IMAGE_SYM_TYPE_NULL
+    ComplexType: IMAGE_SYM_DTYPE_FUNCTION
+    StorageClass: IMAGE_SYM_CLASS_EXTERNAL
+  - Name: bar
+    Value: 0
+    SectionNumber: 2
+    SimpleType: IMAGE_SYM_TYPE_NULL
+    ComplexType: IMAGE_SYM_DTYPE_NULL
+    StorageClass: IMAGE_SYM_CLASS_EXTERNAL
+)",
+      [](const Twine &Error) { ADD_FAILURE() << Error.str(); });
+  ASSERT_TRUE(Obj);
+  RuntimeDyld Dyld(MemMgr, MemMgr);
+  Dyld.loadObject(*Obj);
+  ASSERT_FALSE(Dyld.hasError()) << Dyld.getErrorString().str();
+  ASSERT_EQ(MemMgr.Allocations.size(), 2U);
+  for (auto [ID, Size] : MemMgr.Allocations) {
+    auto Content = Dyld.getSectionContent(ID);
+    EXPECT_FALSE(Content.empty());
+    EXPECT_LE(Content.size(), Size);
+  }
+}
+
+TEST(RTDyldObjectLinkingLayerTest, UnallocatedSectionContentIsEmpty) {
+  SectionMemoryManager MemMgr;
+  SmallVector<char, 0> Storage;
+  auto Obj = createAllocationTestObject(Storage, R"(
+Sections:
+  - Name: .debug_info
+    Type: SHT_PROGBITS
+    Content: '01020304'
+Symbols:
+  - Name: foo
+    Type: STT_OBJECT
+    Binding: STB_GLOBAL
+    Section: .debug_info
+)");
+  ASSERT_TRUE(Obj);
+  RuntimeDyld Dyld(MemMgr, MemMgr);
+  Dyld.loadObject(*Obj);
+  ASSERT_FALSE(Dyld.hasError()) << Dyld.getErrorString().str();
+  auto ID = Dyld.getSymbolSectionID("foo");
+  ASSERT_NE(ID, ~0U);
+  EXPECT_EQ(Dyld.getSectionLoadAddress(ID), 0U);
+  EXPECT_TRUE(Dyld.getSectionContent(ID).empty());
+}
+
 TEST(RTDyldObjectLinkingLayerTest, ReportsMemoryManagerCreationFailure) {
   SmallVector<char, 0> Storage;
   auto Obj = createAllocationTestObject(Storage, R"(

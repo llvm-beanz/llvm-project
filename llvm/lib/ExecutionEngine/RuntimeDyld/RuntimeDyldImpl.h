@@ -491,12 +491,10 @@ public:
   }
 
   StringRef getSectionContent(unsigned SectionID) const {
-    if (SectionID == AbsoluteSymbolSection)
+    if (SectionID == AbsoluteSymbolSection || !Sections[SectionID].getAddress())
       return {};
-    else
-      return StringRef(
-          reinterpret_cast<char *>(Sections[SectionID].getAddress()),
-          Sections[SectionID].getStubOffset() + getMaxStubSize());
+    return StringRef(reinterpret_cast<char *>(Sections[SectionID].getAddress()),
+                     Sections[SectionID].getStubOffset());
   }
 
   uint8_t* getSymbolLocalAddress(StringRef Name) const {
