@@ -1709,6 +1709,15 @@ graphics/JIT and public native controls remain required as well. This enables
 runtime-stage consumers; the public compile entry points still construct their
 stages in-process and full worker/admission integration remains open.
 
+Checkpoint249's clean production-source controls pass all943 public cases,
+including all11 quota phases, and all six paired worker transports. The actual
+full build catches a Vulkan producer test relying on the former transitive
+CompiledStage include; the test now declares that dependency explicitly.
+With production sources unchanged, corrected68a16b69c5dc passes4588 expanded/
+1506 unique physical `check-feme` cases in545.78s after same-shell FeMe Vulkan
+preflight (15 skipped/10 unsupported). These are runtime-consumer regression
+controls, not production isolation/admission or complete W2 acceptance.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

@@ -813,6 +813,15 @@ graphics consumers. Preserve the failed build as
 Public/native evidence remains pinned to16da's identical functional library
 sources, not relabeled as fresh runs after the test-only correction.
 
+Clean68a16b69c5dc builds FeMeVulkanTests successfully, relinks main/package with
+matching compiler hashes and exact source provenance, then runs the actual
+same-shell-preflight check-feme target:4588 expanded/1506 unique physical PASS
+in545.78s,15 skipped/10 unsupported. The exact unique physical names preserve
+all non-graphics tests and the graphics shard set is complete.
+`build-rel\w2-v249-full-corrected-{source,build,provenance,vulkan-preflight}.log`
+and `build-rel\w2-v249-check-feme.log` preserve this distinct corrected run.
+This closes checkpoint249 validation, not W2 or production admission.
+
 #### Checkpoint248 compiler-free stage ownership and invocation
 
 `ExecutableStage` owns native storage through a type-erased deleter and borrows

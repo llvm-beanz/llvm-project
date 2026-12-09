@@ -1378,8 +1378,15 @@ runtime, with compiler dependencies explicit at compilation/test producers.
 A native vertex stage with no JIT is retained through a graphics pipeline,
 consumes its borrowed signature and reflected nonzero descriptor slot, executes
 permuted invocations, and retires its metadata owner exactly once. Initial
-graphics431 pass in12.365s; native9 pass in52.62s. Clean full validation is
-pending. Complete original binding/reflection/signature transport, fallible
+graphics431 pass in12.365s; native9 pass in52.62s. Clean16da880dfe9a additionally
+passes native9/46.97s, exact943 public controls/352.53s (941 required),
+all11 quota phases and all six paired transports with stage retirement.
+The full build exposes one Vulkan test's transitive compiler-header dependency;
+68a16b69c5dc corrects its explicit include without changing production sources.
+Its actual same-shell-preflight `check-feme` passes4588 expanded/1506 unique
+physical in545.78s,15 skipped/10 unsupported; complete graphics partitions
+and unchanged non-graphics physical names are audited. Complete original
+binding/reflection/signature transport, fallible
 parent artifact construction, normalized root validation and production worker/
 full lifetime admission remain, alongside unknown-layout clean refusal and
 other admitted-operation gates. W2 remains incomplete.
