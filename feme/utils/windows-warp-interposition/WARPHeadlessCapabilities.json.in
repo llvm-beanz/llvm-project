@@ -6,6 +6,14 @@
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
   "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "sampled_only_normalized_fixture_scope": [
+    "profile241 adds672 required sampler controls for the already admitted R8G8_UNORM, R16_UNORM and R16G16_UNORM formats; their purpose-specific metadata never enters the typed UAV or buffer fixture table",
+    "each format has112 normal controls across seven shapes,80 mirrored controls across five noncube shapes and32 cube/cube-array seam controls, with typed/typeless, dynamic/static and owned/reference normal/held routes",
+    "the fixture reuses typed component metadata and extends independent normalized integer decoding to255 or65535 without changing original bytes, default channels, geometry, guards, nulls, live replacements or replay",
+    "owned numerical checks remain strict; only reference three-face linear corners retain the format-precision codepoint bound, scaled to the actual component width",
+    "all twelve existing typed uncompressed filtering formats and fourteen typed BC formats now have standalone sampler fixtures, not complete filter/address/comparison/plane or binding acceptance",
+    "twelve CLI negatives preserve pre-device rejection of sampled-only names in UAV and unrelated Load fixtures; production capabilities, sampled-only UAV rejection, runtime and ABIs are unchanged, and W2 admission/refusal prerequisites remain open"
+  ],
   "uncompressed_cube_seam_scope": [
     "profile240 adds256 required seam gates for the other eight existing uncompressed sampler-fixture formats, for288 across float32/float32x2/float32x4, float16/float16x2/float16x4, unorm8/unorm8x4 and srgb",
     "cube/cube-array, typed/typeless, dynamic/static and owned/reference normal/held routes retain the independent literal twelve-edge/eight-corner oracle, point controls, nulls, dimensions, live replacements, source/output guards and replay",

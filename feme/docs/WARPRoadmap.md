@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 sampled-only normalized sampler fixtures (profile241)
+
+Adds672 required controls for the already-admitted RG8/R16/RG16 UNORM formats,
+using separate sampled-only metadata rather than extending typed UAV fixtures.
+Each format has112 normal controls over seven shapes,80 mirrored controls over
+five noncube shapes and32 cube/cube-array seam controls, with typed/typeless,
+dynamic/static and owned/reference normal/held routes. Independent stored
+integer decoding scales by255 or65535; original payloads, defaults, dimensions,
+nulls, replacements, upload/output guards and replay remain required.
+Owned numerical checks stay strict, and the stock-only linear corner bound
+uses the actual format codepoint.
+
+All672 exact new required controls pass initially in229.01s; compiler/DDI4 pass
+in10.14s. Twelve CLI negatives preserve pre-device rejection of these names in
+UAV and unrelated Load fixtures. All twelve existing typed uncompressed
+filtering formats and fourteen typed BC formats now have standalone sampler
+fixtures, not complete sampler-operation coverage. No production/runtime/
+capability/ABI change. Profile241/bridge24 has10699 required/10720 compiler/
+10754 total registrations. Remaining filter/address/comparison/plane and
+binding/resource/state/query/indirect/removal matrices, construction/accounting
+and unknown-layout clean refusal keep W2 open.
+
 ### W2 uncompressed cube seams (profile240)
 
 Adds256 required controls for the other eight existing uncompressed sampler

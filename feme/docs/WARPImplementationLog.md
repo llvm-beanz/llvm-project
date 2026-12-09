@@ -771,6 +771,32 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v241 sampled-only normalized sampler fixtures
+
+Adds672 required controls for the already-admitted R8G8_UNORM, R16_UNORM and
+R16G16_UNORM formats, with purpose-specific metadata excluded from typed
+UAV/buffer fixtures. Each format has224 controls:112 normal over seven shapes,
+80 mirrored over five noncube shapes and32 cube/cube-array seams, with
+typed/typeless, dynamic/static and owned/reference normal/held routes.
+The common texture fixture reuses existing component metadata and independently
+decodes stored integers against255/65535. Exact original payloads, missing
+channels, dimensions, nulls, live replacements, upload/output guards and replay
+remain required. Owned numerics stay strict; the reference-only three-face
+linear corner codepoint bound scales to component width.
+
+All672 exact new required controls pass initially in229.01s; compiler/DDI4 pass
+in10.14s. Twelve CLI negatives reject sampled-only names in UAV and unrelated
+Load fixtures before device creation, with E_INVALIDARG and exit2. They are
+fixture admission checks, not general public clean-refusal evidence.
+Logs: `build-rel\w2-v241-{samplers-initial,focused-initial,invalid-*}.log`.
+
+All twelve existing typed uncompressed filtering formats and fourteen typed
+BC formats now have standalone sampler fixtures. No production capability,
+runtime, ABI or sampled-only UAV restriction changes. Profile241/bridge24 has
+10699 required/10720 compiler/10754 total registrations. Remaining sampler/
+binding/resource/synchronization matrices, construction/accounting and
+unknown-layout clean refusal remain open; this is not W2 completion.
+
 #### Profile v240 uncompressed cube seams
 
 Adds256 required controls for the eight other existing uncompressed sampler

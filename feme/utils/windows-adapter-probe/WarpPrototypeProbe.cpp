@@ -77,6 +77,11 @@ constexpr TypedFormatInfo TypedImageFormats[] = {
     {L"unorm8", DXGI_FORMAT_R8_UNORM, 1, 1, true, true},
     {L"unorm8x4", DXGI_FORMAT_R8G8B8A8_UNORM, 1, 4, true, true}};
 
+constexpr TypedFormatInfo SampledOnlyImageFormats[] = {
+    {L"unorm8x2", DXGI_FORMAT_R8G8_UNORM, 1, 2, true, true},
+    {L"unorm16", DXGI_FORMAT_R16_UNORM, 2, 1, true, true},
+    {L"unorm16x2", DXGI_FORMAT_R16G16_UNORM, 2, 2, true, true}};
+
 struct SharedFormatInfo {
   const wchar_t *Name = nullptr;
   DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
@@ -9284,8 +9289,14 @@ HRESULT exerciseTextureViews(
               Narrow == DXGI_FORMAT_BC2_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC3_UNORM_SRGB ||
               Narrow == DXGI_FORMAT_BC7_UNORM_SRGB;
-  bool Normalized = SRGB || Narrow == DXGI_FORMAT_R8_UNORM ||
-                    Narrow == DXGI_FORMAT_R8G8B8A8_UNORM;
+  const TypedFormatInfo *FormatInfo = nullptr;
+  for (const auto &Format : TypedImageFormats)
+    if (Format.Format == Narrow)
+      FormatInfo = &Format;
+  for (const auto &Format : SampledOnlyImageFormats)
+    if (Format.Format == Narrow)
+      FormatInfo = &Format;
+  bool Normalized = SRGB || (FormatInfo && FormatInfo->Normalized);
   bool Half = Narrow == DXGI_FORMAT_R16_FLOAT ||
               Narrow == DXGI_FORMAT_R16G16_FLOAT ||
               Narrow == DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -9301,36 +9312,11 @@ HRESULT exerciseTextureViews(
       Narrow == DXGI_FORMAT_R16G16B16A16_SINT ||
       Narrow == DXGI_FORMAT_R32_SINT || Narrow == DXGI_FORMAT_R32G32_SINT ||
       Narrow == DXGI_FORMAT_R32G32B32A32_SINT;
-  UINT ComponentBytes = Normalized || Narrow == DXGI_FORMAT_R8_UINT ||
-                                Narrow == DXGI_FORMAT_R8G8_UINT ||
-                                Narrow == DXGI_FORMAT_R8G8_SINT ||
-                                Narrow == DXGI_FORMAT_R8_SINT ||
-                                Narrow == DXGI_FORMAT_R8G8B8A8_UINT ||
-                                Narrow == DXGI_FORMAT_R8G8B8A8_SINT
-                            ? 1
-                        : Half || Narrow == DXGI_FORMAT_R16_UINT ||
-                                Narrow == DXGI_FORMAT_R16_SINT ||
-                                Narrow == DXGI_FORMAT_R16G16_UINT ||
-                                Narrow == DXGI_FORMAT_R16G16_SINT ||
-                                Narrow == DXGI_FORMAT_R16G16B16A16_UINT ||
-                                Narrow == DXGI_FORMAT_R16G16B16A16_SINT
-                            ? 2
-                            : 4;
-  UINT Components =
-      Narrow == DXGI_FORMAT_R8_UINT || Narrow == DXGI_FORMAT_R8_SINT ||
-              Narrow == DXGI_FORMAT_R16_UINT ||
-              Narrow == DXGI_FORMAT_R16_SINT ||
-              Narrow == DXGI_FORMAT_R8_UNORM ||
-              Narrow == DXGI_FORMAT_R16_FLOAT ||
-              Narrow == DXGI_FORMAT_R32_UINT ||
-              Narrow == DXGI_FORMAT_R32_SINT || Narrow == DXGI_FORMAT_R32_FLOAT
-          ? 1
-          : 4;
-  if (Narrow == DXGI_FORMAT_R8G8_UINT || Narrow == DXGI_FORMAT_R8G8_SINT ||
-      Narrow == DXGI_FORMAT_R16G16_UINT || Narrow == DXGI_FORMAT_R16G16_SINT ||
-      Narrow == DXGI_FORMAT_R16G16_FLOAT || Narrow == DXGI_FORMAT_R32G32_UINT ||
-      Narrow == DXGI_FORMAT_R32G32_SINT || Narrow == DXGI_FORMAT_R32G32_FLOAT)
-    Components = 2;
+  UINT ComponentBytes = FormatInfo   ? FormatInfo->ComponentBytes
+                        : Normalized ? 1
+                                     : 4;
+  UINT Components = FormatInfo ? FormatInfo->Components : 4;
+  UINT NormalizedMaximum = ComponentBytes == 2 ? 65535 : 255;
   if (BC4 || BC5)
     Components = BC4 ? 1 : 2;
   if (BC6)
@@ -9353,7 +9339,7 @@ HRESULT exerciseTextureViews(
                                        {0x3900, 0xb900, 0x3f80, 0x3600}};
       for (UINT C = 0; C < 4; ++C)
         if (Normalized) {
-          UINT Numerator = std::clamp(Ticks[C], 0, 8) * 255;
+          UINT Numerator = std::clamp(Ticks[C], 0, 8) * NormalizedMaximum;
           Texel[C] = (Numerator + 4) / 8;
           if (Numerator % 8 == 4 && Texel[C] % 2)
             --Texel[C];
@@ -9385,7 +9371,7 @@ HRESULT exerciseTextureViews(
                     : ComponentBytes == 1 ? (Signed ? 127 : 255)
                                           : 777;
   if (Normalized)
-    ExtraTexel.fill(255);
+    ExtraTexel.fill(NormalizedMaximum);
   else if (Half)
     ExtraTexel.fill(0x6212);
   else if (Floating) {
@@ -9470,16 +9456,19 @@ HRESULT exerciseTextureViews(
       break;
     case DXGI_FORMAT_R8G8_UINT:
     case DXGI_FORMAT_R8G8_SINT:
+    case DXGI_FORMAT_R8G8_UNORM:
       TextureDesc.Format = DXGI_FORMAT_R8G8_TYPELESS;
       break;
     case DXGI_FORMAT_R16_UINT:
     case DXGI_FORMAT_R16_SINT:
     case DXGI_FORMAT_R16_FLOAT:
+    case DXGI_FORMAT_R16_UNORM:
       TextureDesc.Format = DXGI_FORMAT_R16_TYPELESS;
       break;
     case DXGI_FORMAT_R16G16_UINT:
     case DXGI_FORMAT_R16G16_SINT:
     case DXGI_FORMAT_R16G16_FLOAT:
+    case DXGI_FORMAT_R16G16_UNORM:
       TextureDesc.Format = DXGI_FORMAT_R16G16_TYPELESS;
       break;
     case DXGI_FORMAT_R8G8B8A8_UINT:
@@ -10423,7 +10412,8 @@ HRESULT exerciseTextureViews(
               return Channel == 3 ? 1.0 : 0.0;
             if (Normalized) {
               double Encoded =
-                  ((Texel + Row * 10 + Channel * 10000) & 255) / 255.0;
+                  ((Texel + Row * 10 + Channel * 10000) & NormalizedMaximum) /
+                  double(NormalizedMaximum);
               return DecodeColor(Encoded);
             }
             if (Half) {
@@ -10541,7 +10531,7 @@ HRESULT exerciseTextureViews(
           // Keep the owned implementation on the stricter float oracle.
           if (ReferenceRuntime && Corner && Normalized && !SRGB &&
               C < Components)
-            Tolerance = 1.0 / 255.0;
+            Tolerance = 1.0 / NormalizedMaximum;
           // Three-face corner averages can round at intermediate float steps.
           if (BC6 || Corner) {
             float Magnitude = std::abs(Wanted);
@@ -14106,6 +14096,10 @@ int wmain(int Argc, wchar_t **Argv) {
     for (const auto &Format : TypedImageFormats)
       if (!std::wcscmp(Argv[3], Format.Name))
         NarrowFormat = Format.Format;
+    if (NarrowSamplerViews)
+      for (const auto &Format : SampledOnlyImageFormats)
+        if (!std::wcscmp(Argv[3], Format.Name))
+          NarrowFormat = Format.Format;
     if ((NarrowSamplerViews || TextureLoadViews) &&
         !std::wcscmp(Argv[3], L"srgb"))
       NarrowFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -14131,6 +14125,9 @@ int wmain(int Argc, wchar_t **Argv) {
         NarrowFormat != DXGI_FORMAT_R16G16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R16G16B16A16_FLOAT &&
         NarrowFormat != DXGI_FORMAT_R8_UNORM &&
+        NarrowFormat != DXGI_FORMAT_R8G8_UNORM &&
+        NarrowFormat != DXGI_FORMAT_R16_UNORM &&
+        NarrowFormat != DXGI_FORMAT_R16G16_UNORM &&
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM &&
         NarrowFormat != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
         NarrowFormat != DXGI_FORMAT_BC1_UNORM &&

@@ -3288,6 +3288,25 @@ nulls, floating/SRGB and all BC checks remain unchanged. No production decoder
 or filtering change is made. The sampled-only RG8/R16/RG16 UNORM families are
 not yet standalone fixtures, and broader W2 matrices remain open.
 
+Profile241 supplies those three missing sampler-fixture families without
+changing production admission. Separate sampled-only metadata keeps RG8,
+R16 and RG16 UNORM out of typed UAV/buffer fixtures. The common texture fixture
+reuses existing component metadata and independently decodes stored integers
+against255 or65535. Matching typeless families, missing-channel defaults,
+upload/output guards, nulls, dimensions, live replacements and replay are
+preserved. Owned numerics remain strict; the stock-only three-face corner
+codepoint bound scales to the actual component width.
+
+Each format adds224 required controls:112 normal controls over seven shapes,
+80 mirrored controls over five noncube shapes and32 cube/cube-array seam
+controls, with dynamic/static samplers, typed/typeless storage and
+owned/reference normal/held routes. All twelve admitted typed uncompressed
+filtering formats and fourteen typed BC formats now have standalone sampler
+fixtures. This is format-family coverage, not the complete filter/address/
+comparison/plane or binding matrix. Twelve pre-device CLI checks confirm the
+new names cannot enable UAV or unrelated Load fixtures; existing native
+sampled-only UAV restrictions and all production capabilities remain unchanged.
+
 Native BC1-BC7 scalar/array2D Load controls additionally reuse the compressed
 source fixtures and independent first-row float oracles on typed/typeless
 storage. Component mappings select blue/red or forced one/zero. Negative/upper
