@@ -37,6 +37,8 @@ struct ErrorState {
   UINT Deallocations = 0;
   UINT ResidentCalls = 0;
   UINT EvictCalls = 0;
+  UINT ExpectedPagingAllocations = 1;
+  UINT64 ScratchBaseCharge = 0, ExpectedScratchBytes = 0;
   void *Memory = nullptr;
   HANDLE Resource = nullptr;
   D3DKMT_HANDLE AllocationHandle = 42;
@@ -51,6 +53,7 @@ struct ErrorState {
   UINT ExpectedHeight = 1, ExpectedDepth = 1, ExpectedArraySize = 1,
        ExpectedMipLevels = 1;
   UINT32 ResidentFlags = 0;
+  UINT32 EvictFlags = 0;
   feme::probe::WarpKmdAllocationInfo AllocatedInfo{};
 };
 
@@ -158,10 +161,21 @@ HRESULT APIENTRY makeResident(D3D12DDI_HRTDEVICE Device,
   auto *State = static_cast<ErrorState *>(Device.handle);
   ++State->ResidentCalls;
   if (!Args || Queue.handle != State || Args->hPagingQueue ||
-      Args->NumAllocations != 1 || !Args->AllocationList ||
-      Args->AllocationList[0] != State->AllocationHandle) {
+      Args->NumAllocations != State->ExpectedPagingAllocations ||
+      !Args->AllocationList) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
+  }
+  for (UINT I = 0; I < Args->NumAllocations; ++I)
+    if (Args->AllocationList[I] != State->AllocationHandle) {
+      State->ValidCallbacks = false;
+      return E_INVALIDARG;
+    }
+  if (State->ExpectedScratchBytes) {
+    UINT64 Limit = 0, Charged = 0;
+    State->ValidCallbacks &=
+        feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+        Charged == State->ScratchBaseCharge + State->ExpectedScratchBytes;
   }
   State->ResidentFlags = Args->Flags.Value;
   Args->PagingFenceValue = State->ResidentResult == E_PENDING ? 77 : 0;
@@ -171,11 +185,23 @@ HRESULT APIENTRY makeResident(D3D12DDI_HRTDEVICE Device,
 HRESULT APIENTRY evict(D3D12DDI_HRTDEVICE Device, const D3DDDICB_EVICT *Args) {
   auto *State = static_cast<ErrorState *>(Device.handle);
   ++State->EvictCalls;
-  if (!Args || Args->NumAllocations != 1 || !Args->AllocationList ||
-      Args->AllocationList[0] != State->AllocationHandle) {
+  if (!Args || Args->NumAllocations != State->ExpectedPagingAllocations ||
+      !Args->AllocationList) {
     State->ValidCallbacks = false;
     return E_INVALIDARG;
   }
+  for (UINT I = 0; I < Args->NumAllocations; ++I)
+    if (Args->AllocationList[I] != State->AllocationHandle) {
+      State->ValidCallbacks = false;
+      return E_INVALIDARG;
+    }
+  if (State->ExpectedScratchBytes) {
+    UINT64 Limit = 0, Charged = 0;
+    State->ValidCallbacks &=
+        feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+        Charged == State->ScratchBaseCharge + State->ExpectedScratchBytes;
+  }
+  State->EvictFlags = Args->Flags.Value;
   return State->EvictResult;
 }
 
@@ -932,6 +958,102 @@ bool residency() {
           F.Errors.EvictCalls == 2 && F.Errors.ValidCallbacks,
       "destroyed heaps leave no pageable registration or stale KMD operation");
   return Valid;
+}
+
+bool residencyScratch() {
+  Fixture F;
+  if (!check(F.create() == S_OK, "create residency scratch fixture"))
+    return false;
+  std::array<D3D12DDI_HANDLE_AND_TYPE, 1024> Objects{};
+  for (auto &Object : Objects) {
+    Object.Type = D3D12DDI_HT_HEAP;
+    Object.Handle = F.Heap.pDrvPrivate;
+  }
+  D3D12DDI_HRTPAGINGQUEUE Queue{};
+  Queue.handle = &F.Errors;
+  UINT64 Fence = 99;
+  D3D12DDIARG_MAKERESIDENT_0001 Resident{};
+  Resident.NumAdapters = 1;
+  Resident.pRTPagingQueue = &Queue;
+  Resident.pObjects = Objects.data();
+  Resident.pPagingFenceValue = &Fence;
+  Resident.Flags.Value = 3;
+  D3D12DDIARG_EVICT Evict{};
+  Evict.pObjects = Objects.data();
+  Evict.Flags.Value = 1;
+  auto SetCount = [&](UINT Count) {
+    Resident.NumObjects = Evict.NumObjects =
+        F.Errors.ExpectedPagingAllocations = Count;
+  };
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (!check(feme::probe::getWarpMemoryBudget(Limit, Before) == S_OK &&
+                 Limit - Before >= Objects.size() * sizeof(D3DKMT_HANDLE),
+             "read bounded residency scratch headroom"))
+    return false;
+  bool Valid = true;
+  {
+    feme::probe::WarpMemoryReservation Held;
+    if (!check(Held.reserve(Limit - Before) == S_OK,
+               "reserve residency scratch allowance without host pressure"))
+      return false;
+    F.Errors.ResidentResult = E_PENDING;
+    for (UINT Count : {1u, 32u}) {
+      SetCount(Count);
+      Valid &= check(
+          F.Table.pfnMakeResident(F.Device, &Resident) == E_PENDING &&
+              Resident.WaitMask == 1 && Fence == 77 &&
+              F.Errors.ResidentFlags == 3 &&
+              F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
+              F.Errors.EvictFlags == 1,
+          "inline residency preserves duplicate handles, flags and paging "
+          "fences at the software limit");
+    }
+    UINT ResidentCalls = F.Errors.ResidentCalls;
+    UINT EvictCalls = F.Errors.EvictCalls;
+    for (UINT Count : {33u, 1024u}) {
+      SetCount(Count);
+      Fence = 99;
+      Resident.WaitMask = 8;
+      Valid &= check(
+          F.Table.pfnMakeResident(F.Device, &Resident) == E_OUTOFMEMORY &&
+              F.Table.pfnEvict(F.Device, &Evict) == E_OUTOFMEMORY &&
+              F.Errors.ResidentCalls == ResidentCalls &&
+              F.Errors.EvictCalls == EvictCalls && Fence == 99 &&
+              Resident.WaitMask == 8 && F.State.QueueRemovalResult == S_OK &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Limit,
+          "larger native residency scratch denies before callbacks or output "
+          "publication and rolls back its charge");
+    }
+  }
+  F.Errors.ResidentResult = S_OK;
+  F.Errors.ScratchBaseCharge = Before;
+  for (UINT Count : {33u, 1024u}) {
+    SetCount(Count);
+    F.Errors.ExpectedScratchBytes = UINT64(Count) * sizeof(D3DKMT_HANDLE);
+    Valid &= check(
+        F.Table.pfnMakeResident(F.Device, &Resident) == S_OK &&
+            F.Table.pfnEvict(F.Device, &Evict) == S_OK &&
+            F.Errors.ValidCallbacks && Fence == 0 && !Resident.WaitMask &&
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before,
+        "arbitrary-size residency lists recover with exact temporary charges "
+        "retained through the single KMD callback");
+    F.Errors.ResidentResult = F.Errors.EvictResult = E_OUTOFMEMORY;
+    Fence = 99;
+    Resident.WaitMask = 8;
+    Valid &= check(
+        F.Table.pfnMakeResident(F.Device, &Resident) == E_OUTOFMEMORY &&
+            F.Table.pfnEvict(F.Device, &Evict) == E_OUTOFMEMORY &&
+            F.Errors.ValidCallbacks && Fence == 99 && Resident.WaitMask == 8 &&
+            F.State.QueueRemovalResult == S_OK &&
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before,
+        "failed KMD callbacks release larger scratch charges without "
+        "publishing paging outputs");
+    F.Errors.ResidentResult = F.Errors.EvictResult = S_OK;
+  }
+  return Valid && F.Errors.ValidCallbacks;
 }
 
 bool removalCallbacks() {
@@ -2932,7 +3054,7 @@ bool canonicalSharedTextureImports() {
 }
 
 bool testWarpHeapRangeBounds() {
-  return runHeapScenario(L"memory-admission") &&
+  return runHeapScenario(L"memory-admission") && residencyScratch() &&
          runHeapScenario(L"placement") &&
          runHeapScenario(L"shared-buffer-import") &&
          sharedTextureImport(D3D10DDIRESOURCE_TEXTURE1D) &&

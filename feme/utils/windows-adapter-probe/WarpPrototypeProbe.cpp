@@ -12325,6 +12325,65 @@ RWByteAddressBuffer output : register(u0);
                 Device->GetDeviceRemovedReason());
 }
 
+HRESULT exerciseResidencyAtLimit(ID3D12Device *Device, ID3D12Resource *Resource,
+                                 HANDLE Event) {
+  const auto Bytes = static_cast<SIZE_T>(Resource->GetDesc().Width);
+  const auto Address = Resource->GetGPUVirtualAddress();
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  void *Data = nullptr;
+  HRESULT Result = Resource->Map(0, &None, &Data);
+  if (FAILED(Result))
+    return report("Map metadata-limit residency payload", Result);
+  if (Data)
+    std::memset(Data, 0x6b, Bytes);
+  Resource->Unmap(0, &Full);
+  if (!Data)
+    return report("Missing metadata-limit residency payload", E_FAIL);
+  std::array<ID3D12Pageable *, 1024> Objects;
+  Objects.fill(Resource);
+  Result = Device->MakeResident(UINT(Objects.size()), Objects.data());
+  if (SUCCEEDED(Result))
+    Result = Device->Evict(UINT(Objects.size()), Objects.data());
+  if (FAILED(Result))
+    return report("Synchronous metadata-limit residency", Result);
+  ComPtr<ID3D12Device3> Extended;
+  ComPtr<ID3D12Fence> Fence;
+  Result = Device->QueryInterface(IID_PPV_ARGS(&Extended));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create metadata-limit paging fence", Result);
+  if (!ResetEvent(Event))
+    return report("Reset metadata-limit paging event",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  Result = Extended->EnqueueMakeResident(D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET,
+                                         UINT(Objects.size()), Objects.data(),
+                                         Fence.Get(), 1);
+  if (SUCCEEDED(Result))
+    Result = Fence->SetEventOnCompletion(1, Event);
+  if (FAILED(Result))
+    return report("Enqueue metadata-limit residency", Result);
+  if (WaitForSingleObject(Event, 30000) != WAIT_OBJECT_0 ||
+      Fence->GetCompletedValue() != 1)
+    return report("Metadata-limit paging fence did not complete", E_FAIL);
+  Result = Device->Evict(UINT(Objects.size()), Objects.data());
+  if (FAILED(Result))
+    return report("Balance metadata-limit queued residency", Result);
+  Result = Resource->Map(0, &Full, &Data);
+  if (FAILED(Result))
+    return report("Map metadata-limit resident payload", Result);
+  const auto *Payload = static_cast<const unsigned char *>(Data);
+  bool Valid = Payload && Resource->GetGPUVirtualAddress() == Address;
+  for (SIZE_T I = 0; Valid && I < Bytes; ++I)
+    Valid = Payload[I] == 0x6b;
+  Resource->Unmap(0, &None);
+  if (!Valid)
+    return report("Metadata-limit residency changed payload or GPUVA", E_FAIL);
+  return report("Residency operations at metadata limit",
+                Device->GetDeviceRemovedReason());
+}
+
 HRESULT exerciseMemoryAdmission(ID3D12Device *Device, IDXGIAdapter *Adapter) {
   if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", L"1"))
     return report("Change environment after budget initialization",
@@ -12808,6 +12867,8 @@ RWByteAddressBuffer output : register(u0);
     return report("Create metadata-limit fence event",
                   HRESULT_FROM_WIN32(GetLastError()));
   Result = exerciseMultipleFenceEvents(Device, StackWindow.Get(), FenceEvent);
+  if (SUCCEEDED(Result))
+    Result = exerciseResidencyAtLimit(Device, First.Get(), FenceEvent);
   if (!CloseHandle(FenceEvent))
     Result = report("Close metadata-limit fence event",
                     HRESULT_FROM_WIN32(GetLastError()));

@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 bounded residency handle scratch (profile238)
+
+Native MakeResident/Evict use32 inline caller-stack handles, preserving duplicate
+occurrences, input order, flags, one KMD call and original paging outputs.
+Arbitrarily larger lists retain exact-size charged fallible storage, freed before
+the reservation retires.32 is the measured inbox-runtime batch size, not a
+universal DDI maximum. Native controls exercise1/32 inline calls at a completely
+reserved allowance, genuine33/1024-handle denial, exact callback-time charges,
+KMD failure rollback and recovery. The existing public4MiB gate additionally
+requires1024 duplicate synchronous/queued requests at the metadata limit,
+balanced evictions, exact fence completion and full payload/GPUVA preservation.
+
+Initial compiler/DDI4 pass in7.50s and the public memory-admission fixture passes,
+including all11 existing phase-specific denials and the new residency marker.
+The unchanged calibrated observer measures zero native residency CRT allocations
+across74 callbacks, versus72 previously, with3 allocations/1248 bytes in its
+real native allocating calibrator and restored entry bytes.
+Profile238/bridge24 retains9323 required/9344 compiler/9378 registrations.
+Larger fallback denial is native evidence, not clean public late-OOM evidence.
+General construction/accounting, unknown-layout clean refusal and remaining
+admitted-operation matrices still block W2 closure.
+
 ### W2 measured planar interoperability (profile237)
 
 The fifteen original stock captures and eighteen guarded process diagnostics

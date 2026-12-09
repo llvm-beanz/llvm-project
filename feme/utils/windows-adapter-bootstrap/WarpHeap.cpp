@@ -1972,6 +1972,26 @@ HRESULT validateObjects(const PageableAccess &Access, UINT Count,
   return S_OK;
 }
 
+class ResidencyHandles {
+  WarpMemoryReservation Charge;
+  // Stock-runtime batches need no allocation; larger native lists still work.
+  std::array<D3DKMT_HANDLE, 32> Inline;
+  std::unique_ptr<D3DKMT_HANDLE[]> Dynamic;
+
+public:
+  HRESULT allocate(UINT Count) {
+    if (Count <= Inline.size())
+      return S_OK;
+    HRESULT Result = Charge.reserve(UINT64(Count) * sizeof(D3DKMT_HANDLE));
+    if (FAILED(Result))
+      return Result;
+    Dynamic.reset(new (std::nothrow) D3DKMT_HANDLE[Count]);
+    return Dynamic ? S_OK : E_OUTOFMEMORY;
+  }
+
+  D3DKMT_HANDLE *data() { return Dynamic ? Dynamic.get() : Inline.data(); }
+};
+
 HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
                               D3D12DDIARG_MAKERESIDENT_0001 *Args) {
   if (!Args || Args->NumAdapters != 1 || !Args->pRTPagingQueue ||
@@ -2000,18 +2020,18 @@ HRESULT APIENTRY makeResident(D3D12DDI_HDEVICE Device,
     return E_INVALIDARG;
   if (!Owner->UMCallbacks || !Owner->UMCallbacks->pfnMakeResidentCb)
     return E_NOINTERFACE;
-  std::unique_ptr<D3DKMT_HANDLE[]> Handles(new (std::nothrow)
-                                               D3DKMT_HANDLE[HeapCount]);
-  if (!Handles)
-    return E_OUTOFMEMORY;
+  ResidencyHandles Handles;
+  Result = Handles.allocate(HeapCount);
+  if (FAILED(Result))
+    return Result;
   UINT Index = 0;
   for (UINT I = 0; I < Args->NumObjects; ++I)
     if (Args->pObjects[I].Type == D3D12DDI_HT_HEAP)
-      Handles[Index++] =
+      Handles.data()[Index++] =
           static_cast<HeapState *>(Args->pObjects[I].Handle)->Allocation;
   D3DDDI_MAKERESIDENT Resident{};
   Resident.NumAllocations = HeapCount;
-  Resident.AllocationList = Handles.get();
+  Resident.AllocationList = Handles.data();
   Resident.Flags = Args->Flags;
   D3D12DDI_HRTDEVICE RTDevice{};
   RTDevice.handle = Owner->RTDevice;
@@ -2054,18 +2074,18 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
     return S_OK;
   if (!Owner->UMCallbacks || !Owner->UMCallbacks->pfnEvictCb)
     return E_NOINTERFACE;
-  std::unique_ptr<D3DKMT_HANDLE[]> Handles(new (std::nothrow)
-                                               D3DKMT_HANDLE[HeapCount]);
-  if (!Handles)
-    return E_OUTOFMEMORY;
+  ResidencyHandles Handles;
+  Result = Handles.allocate(HeapCount);
+  if (FAILED(Result))
+    return Result;
   UINT Index = 0;
   for (UINT I = 0; I < Args->NumObjects; ++I)
     if (Args->pObjects[I].Type == D3D12DDI_HT_HEAP)
-      Handles[Index++] =
+      Handles.data()[Index++] =
           static_cast<HeapState *>(Args->pObjects[I].Handle)->Allocation;
   D3DDDICB_EVICT Evict{};
   Evict.NumAllocations = HeapCount;
-  Evict.AllocationList = Handles.get();
+  Evict.AllocationList = Handles.data();
   Evict.Flags = Args->Flags;
   D3D12DDI_HRTDEVICE RTDevice{};
   RTDevice.handle = Owner->RTDevice;

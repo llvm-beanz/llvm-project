@@ -6,6 +6,14 @@
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
   "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "native_residency_scratch_scope": [
+    "profile238 uses32 caller-stack handles for actual heap occurrences in MakeResident/Evict;32 covers measured inbox-runtime batches, not a DDI maximum",
+    "arbitrary larger native lists retain exact-size fallible heap storage with a temporary charge held through the original single KMD callback and freed before charge retirement",
+    "duplicates, input order, flags, pending fence values and WaitMask semantics are preserved; no deduplication or UMD callback splitting is introduced",
+    "native tests cover1/32 inline calls with a fully reserved allowance, actual33/1024-handle quota denial, exact callback-time charges, callback failure rollback and recovery",
+    "the public4MiB metadata-limit control reuses an existing upload resource for1024 duplicate synchronous and queued requests, balanced evictions, exact fence completion and full payload/GPUVA preservation",
+    "calibrated actual native observation measures zero temporary CRT allocations across74 callbacks versus72 previously; larger fallback denial is native evidence only, not a universal clean public late-OOM guarantee or complete W2 admission"
+  ],
   "public_submission_admission_scope": [
     "profile232 requires a public owned-runtime submission-admission gate under the explicit4MiB software cap, without global memory pressure",
     "bounded public timestamp-query calibration fills the allowance and independently measures fixed queue cost; it does not read the UMD ledger or guess a worker stack size",

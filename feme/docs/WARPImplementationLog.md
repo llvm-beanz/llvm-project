@@ -771,6 +771,34 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v238 bounded residency handle scratch
+
+MakeResident/Evict share caller-stack storage for32 actual heap occurrences,
+retaining exact-size charged fallible storage for arbitrary larger native lists.
+No deduplication, UMD batching, flags or paging protocol changes are made;32 is
+the measured inbox-runtime batch, not a protocol limit. Heap storage retires
+before its reservation. Native tests cover1/32 inline calls with the allowance
+fully reserved, genuine33/1024-handle denial before callbacks/output publication,
+exact charges during callbacks, callback-failure rollback and recovery.
+The existing public4MiB gate now also requires1024 duplicate synchronous/queued
+requests at the metadata limit, balanced evictions, exact completion fence1,
+full payload/GPUVA preservation and healthy device state.
+
+Initial compiler/DDI4 pass in7.50s; the public memory-admission fixture passes
+all11 existing phase-specific denials and the new at-limit residency marker.
+The unchanged session observer measures zero actual native CRT allocations
+across74 residency callbacks, compared with72 in profile237. Its native
+allocating calibrator still records3 allocations/1248 bytes; entry restoration
+and healthy removal reason pass. Profile238/bridge24 retains9323 required/
+9344 compiler/9378 registrations. Logs:
+`build-rel\w2-v238-{focused,memory-admission,residency-allocations}.log`.
+
+The failed profile237 late-charge experiment remains failed evidence.
+Native larger-list denial/recovery does not establish clean public late-OOM
+behavior on another runtime batch shape. This change removes the measured
+uncharged scratch path; it does not close general LLVM/ORC/construction
+accounting, unknown foreign-layout clean refusal or the remaining W2 matrices.
+
 #### Profile v237 measured planar interoperability
 
 The profile236 measurements establish compact NV12/P010/P016 DWORD rows,

@@ -1471,6 +1471,27 @@ become arbitrary reads or writes in the application's CPU address space.
 
 ### W2 conservative residency admission contract
 
+Profile238 removes temporary handle-array allocations for up to32 actual heap
+occurrences in native MakeResident/Evict callbacks, using bounded caller-stack
+storage. The observed inbox runtime splits1024-object public requests into
+32-object callbacks;32 is an optimization capacity, not a DDI admission limit.
+Larger native lists retain an exact-size fallible allocation charged before
+allocation and through the original single KMD callback. Storage is freed before
+its charge retires. Duplicate occurrences, input order, flags, pending fence
+values and WaitMask semantics are unchanged. Native tests cover inline calls
+with the software allowance fully reserved, actual33/1024-handle quota denial,
+exact charges during callbacks, callback failure rollback and recovery.
+The public4MiB fixture reuses an existing upload resource at its metadata limit:
+1024 duplicate synchronous and queued residency requests preserve every byte,
+GPUVA, exact fence completion and device health, with balanced evictions.
+Calibrated observation of the actual native callbacks measures zero temporary
+CRT allocations instead of the earlier72 across74 callbacks.
+
+This is not a universal clean public late-OOM guarantee: a separately measured
+late charge removed the device through the current runtime's Evict path.
+Arbitrary-size fallback denial is native-DDI evidence only. General
+compiler/LLVM/ORC construction accounting and other W2 prerequisites remain open.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
