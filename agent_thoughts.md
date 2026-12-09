@@ -153262,3 +153262,151 @@ This append preserves the preceding9823647 bytes, SHA256
 a200b637c543fe9191eb30c78af5c07847a56a79f1bf3cf660d6d06e5910094c,
 including all earlier protected history and simplified Roadmap blob
 2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+# W2 checkpoint245: real executable transport and Windows unwinding
+
+The continuing user objective is the whole W2 milestone. Checkpoint244 proved
+that a creation-time Windows job can bound actual compiler private commit and
+contain a real LLVM allocation failure without unwinding through LLVM. It did
+not prove that useful native code survives worker destruction. This checkpoint
+therefore follows the actual executable artifact across that boundary instead
+of adding another public sampler subset or declaring the compiler gap solved.
+
+Implementation fdb0904d6bd9 adds private raw-DXBC/DXIL compiler helpers accepting
+an alternate COFF memory manager and object-loaded notification. Ordinary
+exported entry points retain empty/default hooks, bridge24 and profile242.
+The original callback-based native memory manager does not accidentally enable
+the new unwind path: the alternate-linker choice is captured before ordinary
+Memory callbacks construct their existing manager. Mixing those callbacks with
+alternate linking returns E_INVALIDARG before calling either admission/factory.
+The CPU JITOptions overload retains its original external signature.
+
+The worker receives actual parent section addresses, maintains local relocation
+storage under its hard job limit, and calls RuntimeDyld::mapSectionAddress.
+The supported object-loaded notification then matches original ObjectFile
+sections through LoadedObjectInfo target addresses. Original logical lengths
+and allocated/padding/stub capacity are deliberately distinct. A shared
+worker-owned registry keeps the borrowed manager associations alive across
+factory/notification lifetimes without a shared-ownership cycle; managers remove
+themselves before releasing their local sections.
+
+The compiler-free parent owns a fixed16MiB experimental arena with at most32
+sections, bounded64KiB payloads, per-section canaries and a bounded request
+count. It checks logical-size descriptions, sequential writes and entry ranges,
+sets RX/RO/RW protections, flushes native instructions and registers actual
+Windows unwind tables. Registration remains until artifact destruction and is
+deleted before freeing the arena. Only after compiled-stage destruction, worker
+exit, join and zero active job members does the parent invoke generated code.
+Success requires actual parent guard callbacks, preserved E_ABORT reporting and
+table-driven unwinding through the generated frame back to its parent caller.
+
+Unwind work exposed two real pitfalls rather than permission to skip the gate.
+IR async unwind attributes alone were insufficient while the module retained a
+DXIL triple; explicit remote COFF linking now requests the detected host triple
+before code generation. CaptureStackBackTrace still omitted the generated frame
+on this ARM64 host despite successful RtlLookupFunctionEntry. Capturing CONTEXT
+and using RtlVirtualUnwind validates the real tables and actually reaches the
+parent frame. This is not a fabricated table, a bypass or a weaker lookup-only
+test. The environment/process lessons are codified in feme/.instructions.md.
+
+The initial metadata attempt also exposed an outside-FeMe RuntimeDyld bug:
+getSectionContent appended another maximum-sized stub beyond the used stub
+offset, returning116 bytes for a103-byte allocation in the actual experiment.
+Independent YAML-only LLVM tests reproduce28-byte spans over15- and8-byte
+allocation requests, plus a nonempty null-backed unloaded ELF debug section.
+Both regressions fail before the fix. Outside-only commit02a48522a450 returns
+used section/emitted-stub bytes and an empty view for an unloaded section.
+Its exact linker unit group has6 PASS/4 host-dependent skips; the RuntimeDyld
+relocation/stub suite has9 PASS/38 unsupported, including actual COFF AArch64
+stub/relocation checks. Even after that fix, working-memory lengths are not
+logical ObjectFile sizes; the FeMe transport uses the proper mapped-object API.
+
+The initial code transport and negative controls passed before unwind work.
+Their logs are not relabeled as testing the later changes. Earlier failed
+unwind, metadata-layout and fast-stack-capture attempts remain under
+build-rel/w2-v245-unwind-*.log. The independent final pre-fix reproducer is
+w2-v245-section-span-before-repro3-tests.log; initial fixture compilation/YAML
+errors are also retained separately. The final focused three-file transport
+gate passes in4.79s after adding exact-phase metadata rejection.
+
+Fourteen controls now run for both raw DXBC and DXIL:
+calibration, compile, real tight-quota compiler OOM, recovery, native invalid
+input, unrelated exit37, owned timeout, recovery, actual transported execution,
+oversized logical metadata, oversized write, invalid entry, mixed admission and
+fresh transported recovery. Metadata denial must occur at Describe7, write
+denial at Copy5, and bad-entry rejection only after successful native compile.
+Every negative requires no parent invocation and intact canaries. An unrelated
+later error cannot satisfy the expected rejection phase.
+
+Clean fdb0904d6bd9 is validated end to end using the session artifact
+files/validate_w2_v245.ps1. Native/compiler/ownership/isolation7 pass45.45s.
+The exact943 public controls pass395.69s,941 required plus the same two existing
+placed-residency diagnostics. All11 quota phases, both metadata-limit success
+markers, owner/cell recovery, both trace modes, shared allocator order/failure
+and the three calibrated native layout/submission/residency allocation probes
+pass. Both direct fourteen-control worker experiments pass and retire exactly
+1 total/0 active job members with unchanged input and guards.
+
+Each successful transported artifact reports3 sections,12288 occupied section-
+page bytes,10 requests,3 actual polls,1 recorded E_ABORT and unwind1. The occupied
+page count is inside the separately committed16MiB parent arena, not its total
+allocation or a production resident-memory charge. Actual tight DXBC/DXIL
+private-commit limits/peaks are1982464/1986560 bytes respectively. Neither those
+observations nor the256MiB experimental worker ceiling define product admission.
+
+The actual assertion-enabled, sccache/no-PCH check-feme target passes4585
+expanded/1504 unique physical cases in523.83s,15 skipped/10 unsupported, after
+the same-shell joined Vulkan summary confirms FeMe CPU Vulkan Device.
+system-vulkan-cts remains unavailable; no CTS execution is claimed. Native
+provenance reports exact fdb0904d6bd9 source, main/package compiler hashes match,
+and private integration helpers are not exported. The public inventory remains
+10955 required/10976 compiler/11010 total registrations, profile242/bridge24.
+
+Logs are build-rel/w2-v245-{full-source,committed-build,committed-native-*,
+committed-focused,committed-public,committed-ownership,committed-*-allocations,
+committed-isolation-dxbc,committed-isolation-dxil,construction,supervisor-imports,
+compiler-exports,binary-hashes,vulkan-preflight,check-feme}.log. Evidence commit
+50dce1bd6ad9 updates the closure-critical summary so it no longer says parent
+execution is wholly absent, while retaining the actual unimplemented boundary.
+Fully tested compiler/main/package SHA256 is
+2534bfdc5a5ebb4fd138441a2d4862207a4abd92fdd116dd37d3ff02ea4ad3cc;
+shim cc60876b8b2d21767b41ab6efe9f14cbe7f21d0a8a1beadb4d8d5bdc014eaac0;
+worker ed6beb267b40508fe40b6536f40688b4b96f1076b763e2a0ca1b9167d0d2f746;
+supervisor 8dfdf65d5d1371bc4d3051bc3e0933a9c25248ec50157c3b53015c2251a072c0.
+Later documentation-only provenance relinks are not new full-suite evidence.
+
+W2 IS NOT COMPLETE. The production compiler observer still sees585 direct CRT
+requests/152444 cumulative requested bytes before its first admission callback,
+including first-callback denial. It calibrates/restores all four imports and
+observes genuine native OOM/null shader, not total/live/peak memory. The worker
+experiment has not replaced that production path or excluded compiler memory.
+
+Next, transport actual buffer-binding/reflection metadata and execute a
+nonempty shader with parent-owned inputs/outputs, changed bindings, access
+guards and recovery after worker destruction. Follow ResourceInfo and the
+existing C-compatible requirements API rather than guessing heap/range order
+or retaining child pointers. Establish parent-side external symbol resolution,
+synthetic/common sections and general multiple-object behavior as needed.
+Only then integrate a worker path into public compilation and pre-admit enforced
+worker ceilings plus parent/shared transport, startup/job infrastructure, mapped
+images, complete stack reservations and every retained artifact lifetime from
+the same process-wide cap. Job private commit alone is not that contract.
+Do not silently re-create LLVM/ORC in the parent or use shader-size multipliers.
+
+Unknown-layout public refusal still needs verified contracts or an explicit
+approved architecture/policy decision. All63 measured canonical storage-format
+contracts remain; the twelve historical HRESULT substitutions already failed
+and should not be repeated. The known Device16/GUID-layout APIs do not decode
+legacy0072 UNKNOWN layouts. Remaining admitted binding/view/counter/state/query/
+indirect/removal matrices are also still open. No new refusal exception or
+replacement COM runtime is authorized. Do not mark the entire objective complete.
+
+This append is committed alone and last for checkpoint245. Relink main/package
+at that final HEAD, verify exact source provenance and matching DLLs, then rerun
+the focused isolation/DXIL/ownership gate. Functional code stays identical to
+fully tested fdb0904d6bd9. Continue the actual W2 objective afterward.
+
+This append preserves the preceding9831261 bytes, SHA256
+a88d8036110775474f00d66919934344c23a2cc05aa300343b7891f61f460071,
+including all earlier protected history and simplified Roadmap blob
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
