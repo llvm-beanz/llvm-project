@@ -807,6 +807,28 @@ Logs: `build-rel\w2-v246-binding-transport-{build,tests}.log` and
 `build-rel\w2-v246-guarded-bindings-{build,dxbc,dxil}.log`.
 These preliminary results are not clean-source full-suite evidence.
 
+Clean committed implementation `7ee1fcbfccb4` subsequently passes native8
+in46.01s, both direct fourteen-control empty DXBC/DXIL transports and both
+fifteen-control bound-buffer transports. Each bound execution validates all180
+words, real access denial, cancellation, rebinding, recovery and Windows
+unwinding; malformed reflection never invokes. All controls retire their single
+job member. The committed build has no compiler warnings, main/package DLLs
+match, and native provenance identifies the exact implementation revision.
+Actual same-shell-preflight `check-feme` passes4585 expanded/1504 unique physical
+cases in508.15s,15 skipped/10 unsupported; no actual CTS run is claimed.
+Production/compiler/CPU/DDI sources remain identical to checkpoint245, whose
+943 public controls and all11 quota phases are not relabeled as new execution.
+Profile242/bridge24 and10955 required/10976 public/11010 total registrations
+remain unchanged.
+
+Logs: `build-rel\w2-v246-{full-source,committed-build,committed-provenance,committed-focused,committed-empty-dxbc,committed-empty-dxil,committed-binding-dxbc,committed-binding-dxil,supervisor-imports,binary-hashes,vulkan-preflight,check-feme}.log`.
+Tested compiler SHA256:
+`0a99254f1ac0b698ddcb9e1eb90a56e20c2dc98d6315f50574a8dd9967b5986f`;
+shim `493a8ba2b93b61a61614a2f3c7eec84ad5c6028a02a1fa472f2f5a843a1cff52`;
+worker `a8156890787d112f46d7818f07ae152c7003585a1b9f93b8bf2fe3d9ac700c8a`;
+parent `f479efc37f779bb403ca45319df3852d2dc0a5ce9ddf1e4bde8f681d9857fe62`.
+These identify the tested implementation, not subsequent provenance relinks.
+
 No production compiler/DDI code or public contract changes. Complete reflection/
 signatures, other bindings and stages, external/synthetic/common/multiple-object
 support, production integration, full lifetime/residency admission and public

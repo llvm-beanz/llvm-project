@@ -1377,6 +1377,13 @@ cancellation and fresh recovery. Actual Windows unwinding remains mandatory.
 Invalid heap-slot reflection is rejected before invocation after successful
 native compilation; buffer runs have fifteen controls, empty runs retain14.
 
+Clean `7ee1fcbfccb4` passes native8 in46.01s, both direct fourteen-control
+empty transports and both fifteen-control buffer transports. Actual
+same-shell-preflight `check-feme` passes4585 expanded/1504 unique physical
+cases in508.15s,15 skipped/10 unsupported. Production sources are unchanged
+from checkpoint245; its943 public controls/all11 quota phases remain pinned
+to that earlier run, not relabeled as fresh evidence.
+
 This is a fixed-capacity, single-raw-u0 diagnostic slice. Finish general binding/
 reflection/signature transport, external symbol resolution, synthetic/common
 and multi-object handling, production public compilation and complete admission
