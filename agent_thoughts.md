@@ -152738,3 +152738,121 @@ Do not globally pressure-test this shared Windows host.
 
 This append preserves the preceding9788392 bytes, SHA256
 a0036139fa3c2085a30de6f11d44d92a0c93f72007b09a2b7f929e8b3e47de63.
+
+# W2 profiles232 through238: measured sharing and bounded residency scratch
+
+## Implementation and validation record
+
+Profile232, implementation c0764d1b3934, requires genuine public immutable-owner
+Close and compatible-queue-cell quota denial, healthy null outputs, allocator/
+queue recovery and changed guarded replay. This extends profile231's native
+ownership evidence without adding an execution-time quota request.
+
+Profile233, implementation2c5b598da871, positively admits the measured compact
+R32_TYPELESS/FLOAT/UINT/SINT foreign contracts. The formerly failing FLOAT
+11x7/three-layer/four-mip shape is repaired rather than relabeled as an
+unsupported-layout exception. Profile234 b562262f9f85 extends independently
+measured mapped typed storage, and profile23573808973af88 completes all39
+locally supported uncompressed color formats. The selector remains explicit;
+unused stock allocation UAV permission does not enable unsupported UAV states.
+Charged version1 trailers, original mappings and older metadata stay supported.
+Their implementation/evidence commits and exact scoped/full validation records
+are retained in the design, roadmap and implementation log.
+
+Profile236 implementation11825ffcfc90 and evidenced7bbf64b7f05 add all21 local
+BC storage formats in2D mip chains/arrays, with measured16-byte compact slices
+and mip starts. All9332 public compiler controls pass in1821.81s, including9311
+required gates and252 new BC controls. Native4, all11 quota phases, ownership/
+cell recovery, both trace modes and actual sizing/submission allocation probes
+pass. Actual check-feme passes4582 expanded/1502 physical cases in662.50s,
+15 skipped/10 unsupported. BC1D/3D is not admitted.
+
+Profile237 implementation7e8beaa1c5be and evidence7bec2f3d7072 add compact
+NV12/P010/P016 array-major adjacent planes, DWORD rows and16-byte layer strides.
+Fifteen independent original stock captures match every synthetic payload row
+across four extents and scalar/two/three-layer shapes. Stock private height
+includes both planes; normalize only an exactly validated canonical contract,
+while keeping owned outgoing logical height. New version1 interleaved metadata
+must match validated canonical geometry; older256-row/512-slice plane-major
+metadata remains supported. Actual plane payload spans preserve independent
+state/split checks. Unused allocation UAV permission does not enable UAV states.
+All63 local storage formats now have explicit bounded canonical contracts.
+
+Profile237 adds12 required cross-UMD planar process gates, retaining six
+independent stock source-copy controls. Clean all1372 selected public controls
+pass in168.66s, including1248 sharing/830 process controls, and native4 pass
+in16.92s. All11 quota phases, ownership recovery, both trace modes and the two
+calibrated allocation probes pass. Actual check-feme passes4582 expanded/1502
+physical cases in667.65s,15 skipped/10 unsupported. This is not a complete9344
+public sweep. Independent stock-to-stock planar import still removes and is
+not passing parity, clean refusal or a new exception.
+
+The session residency observer preserves duplicates1/2/17, flags and paging
+fences. Current inbox runtime1024-object public synchronous/asynchronous lists
+arrive as32-object native callbacks. Baseline74 callbacks include72 actual
+handle-array allocations and two CPU-only callbacks; the real native allocating
+calibrator records3 allocations/1248 bytes. A separate actual-budget candidate
+at25 free bytes genuinely denies128-byte scratch, but public Evict returnsS_OK
+and removes0x887a0020. This remains failed evidence, not clean public admission.
+All diagnostic entry bytes and DLL files are restored.
+
+Profile238 implementation4d1babaf39f0 and evidencef7db52fb8e59 share32 inline
+caller-stack handles between native MakeResident/Evict. Larger arbitrary native
+lists retain exact-size charged fallible storage; storage frees before its
+charge retires. There is no deduplication, UMD batching, flags or paging-output
+change. Native tests cover1/32 inline calls with the allowance fully reserved,
+genuine33/1024-handle quota denial, exact charges through callbacks, KMD failure
+rollback and recovery. The existing public4MiB fixture reuses an existing upload
+resource at its metadata limit for1024 duplicate synchronous/queued requests,
+balanced evictions, exact fence1, full payload/GPUVA preservation and health.
+
+Clean4d1babaf39f0 passes native4 in8.12s and exact15 selected public controls
+in5.86s:13 required gates and two existing placed-residency diagnostics.
+All11 actual quota phases, both at-limit positive markers, ownership/cell
+denial/recovery and both atomic trace modes pass. Actual calibrated sizing8,
+submission6 and residency74 observations allocate no heap storage; the residency
+count changes72 to0 while the real allocating calibrator remains3/1248.
+Original entry bytes are restored. Main/package compiler SHA256:
+1b822c4561939519603c4e2f16fc3f6b92a28c2c1fa2811d7c068999dc70a8c6;
+shim4709cf3fea4b1f0c7fed57a6e2181813202202af956e69dfdc54dbb0fd74865b.
+Actual same-shell FeMe-device preflight and check-feme pass4582 expanded/1502
+unique physical cases in664.83s,15 skipped/10 unsupported.
+Logs: build-rel\w2-v238-{committed-focused,committed-public-regression,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log. Session runner validate_w2_v238.ps1 audits exact names,
+phase markers, source/DLL identity, inventory and protected history.
+
+Profile238/bridge24 retains9323 required/9344 compiler/9378 total registrations.
+The complete9332 public baseline is pinned to236;237 covers1372 planar/sharing
+controls and238 covers15 residency/ownership controls. Scoped runs are not
+reclassified as complete newer public sweeps.
+
+## Remaining W2 gates and next checkpoints
+
+The32-handle capacity is measured optimization coverage, not a universal DDI
+maximum. The official D3D12DDIARG_MAKERESIDENT_0001 member documentation describes
+NumObjects without providing a32-object runtime batching guarantee:
+https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3d12umddi/ns-d3d12umddi-d3d12ddiarg_makeresident_0001
+Native larger-list denial/recovery is not clean public late-OOM proof.
+
+W2 remains incomplete. Finish actual LLVM/ORC bookkeeping/construction and other
+execution/cache/worker accounting without guessed allowances or late failure
+behind void callbacks. Unknown foreign layouts/permissions still need a verified
+public clean-refusal integration contract or an explicit policy/architecture
+decision; twelve historical HRESULT substitutions are not an impossibility
+proof, and known R32_FLOAT is now repaired. The admitted binding/view/counter/
+state/query/indirect/removal matrices remain separate closure gates. Only the
+previous static-sampler option2 refusal exception is authorized. No new
+exception, separately implemented COM runtime, host pressure or priority-ordering
+claim is introduced. Preserve all remaining gates rather than striking W2.
+
+After this notes-only checkpoint, relink main/package at final HEAD, verify
+matching compiler hashes and exact native source provenance, rerun native4 and
+the exact15 residency/ownership controls, and recheck all three calibrated
+allocation observations. The full regression stays pinned to unchanged
+functional implementation4d1babaf39f0.
+
+This append preserves the preceding9797906 bytes, SHA256
+31f61e5e8c52100351e0a904ec0250e0369cd38bc583d7622cc413ce78868451.
+The protected simplified feme\docs\Roadmap.md blob remains
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
