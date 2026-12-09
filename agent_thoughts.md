@@ -153410,3 +153410,32 @@ This append preserves the preceding9831261 bytes, SHA256
 a88d8036110775474f00d66919934344c23a2cc05aa300343b7891f61f460071,
 including all earlier protected history and simplified Roadmap blob
 2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+# W2 checkpoint246: parent-bound buffer and groupshared execution
+
+Implementation7ee1fcbfccb4 transports pointer-free actual reflection and runs
+six5x3x2-thread groups against180 guarded parent words after worker retirement.
+Independent scalar checks cover results, descriptor rebinding, unchanged old
+storage, access denial, cancellation and fresh recovery. Real Windows unwinding
+and section/shared canaries pass. Malformed heap-slot metadata never invokes.
+Review fixed compound-assignment evaluation that could otherwise invoke after
+an earlier integrity failure; all earlier checks now short-circuit execution.
+
+Clean native8 passes46.01s; both14-control empty and both15-control bound
+DXBC/DXIL experiments pass. Actual same-shell-preflight check-feme passes4585
+expanded/1504 unique physical in508.15s,15 skipped/10 unsupported. Evidence
+82cecdd39e75 records exact logs/hashes. Production code and profile242/bridge24
+registrations are unchanged; prior245 public943/all11 quota evidence stays pinned
+there. No CTS or whole-W2 completion is claimed.
+
+Next: replace child-process external references with parent-owned resolution,
+finish general reflection/signature/artifact ownership, then integrate actual
+public compilation and complete pre-admission/lifetimes for worker ceilings,
+parent/shared/startup/image/full-stack/artifact infrastructure. A further passing
+fixture is not closure. Unknown-layout clean refusal and remaining admitted
+operations are still open; no new policy exception or memory exclusion.
+
+Commit this append alone/last, relink main/package provenance and verify the
+focused gate against identical tested functional sources before continuing W2.
+The preceding9841124 bytes retain SHA256
+186d99d0cce160c39328a322aed12be9b983908c91669e96eef0f2650690ce8d.
