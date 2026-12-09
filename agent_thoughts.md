@@ -153593,3 +153593,83 @@ Commit this append alone/last, relink main/package and check exact final source
 provenance plus the focused gate against the fully tested functional sources.
 The preceding9849271 bytes retain SHA256
 aa856e11dc95c994f329eb6966f520ec1ffa89425aa9f3c1c9c5f605c42a7371.
+
+# W2 checkpoints250-251: shared root semantics and native scratch
+
+Commitaf422e78057a separates the existing root coverage/compatibility algorithm
+from owned frontend layouts into RootBindingPlanView and the
+BinaryFormat/Support-only FeMeDXILBindingRuntime. Readers project the actual
+owner records; the checker allocates neither containers nor diagnostic errors.
+Structured failures retain uncovered-register cursor and sampler details.
+The compiler wrapper preserves its existing LLVM diagnostics. The original
+frontend coverage, resource class/space/visibility, root-kind, static sampler
+reduction and native-heap-flag matrices now exercise that shared algorithm.
+Two direct flat-layout tests additionally avoid the parser, including mutation
+between checks to prove the view still reads its actual owner. All33 root
+tests pass. ShaderRootBinding is a deliberately narrow validation projection,
+not full original shader requirements or a replacement transport format.
+
+Cleanaf422e78057a passes native9/49.75s, exact943 public controls/335.74s
+(941 required), all11 quota phases, ownership, actual allocator probes and
+all six paired transports. Actual same-shell-preflight check-feme passes4590
+expanded/1507 unique physical in547.57s,15 skipped/10 unsupported. The extra
+physical invocation is a complete DXIL gtest partition; every non-DXIL physical
+name is unchanged. The outer validator's extra exact-name audit was unreachable
+after a nested scriptblock exit, so execute it separately against the successful
+retained log, not by rerunning or relabeling the suite. Both audits pass.
+Runtime object undefined symbols are only the generated visibility-enum switch,
+assertion and stack-cookie support, not allocators/LLVM Error/IR.
+
+Reviewing the next native root consumer finds another real construction
+allocation: validateRoot allocates an unadmitted extent array before retained
+root leases. A bounded actual Debug UMD/PDB function probe with positive CRT
+allocation-hook calibration observes one allocation on all eight nonempty
+controls: CBV, finite/unbounded table, sampler and2033-sampler acceptance,
+table/sampler overlap and last-record sampler overlap rejection. The empty
+ninth control allocates neither before nor after. Both initial seven-control
+and expanded nine-control baseline logs are retained under250. The diagnostic
+source/executable are session files warp_root_allocations.cpp/.exe, using the
+existing native owned-symbol/CRT-hook approach. Its first /W4 /WX build catches
+one size_t-to-UINT warning; fix the cast, not the warning policy.
+
+Commitddcda959e45a removes that extent array. AddBinding replays only the already
+validated original input prefix through constant cursor/extent storage, keeping
+the original first-error order and exact namespace/space/visibility/end rules.
+The comparison algorithm remains quadratic, not a new unbounded heap. Initial
+native9 pass in49.49s. The same actual UMD probe now observes zero requests on
+every control, retaining the positive CRT calibration and exact prior HRESULTs.
+
+Cleanddcda959e45a passes native9/48.66s, exact943 public controls/348.60s
+(941 required), all11 quota phases, ownership/three allocation probes and all
+six paired transports with stage retirement. Its actual same-shell-preflight
+check-feme passes4590 expanded/1507 unique physical in521.04s,15 skipped/
+10 unsupported. Every physical name matches250. The final independent audit
+checks source identity, counts, result classes and all nine committed actual
+root-allocation controls. Evidence commitde0cbfb3631c records these results.
+Both compiler-construction observations still show585 requests/152444
+cumulative requested bytes before first admission, not retained/peak/total.
+No ABI/profile/capability/cap/policy change or new exception is made.
+
+Next project the UMD's existing normalized RootSignature records into the shared
+checker without reparsing serialized bytes. Its existing parameters, ranges and
+static samplers already contain the validation inputs; preserve the distinction
+between root SRV/UAV, CBV/constants and tables. Native diagnostics must not build
+LLVM Error/container state. An additive checked native bridge projection can
+preserve the old serialized-root diagnostic API; decide any ABI/manifest update
+explicitly and keep both producers/consumers consistent. Test actual native
+allocation and retained-wrapper rejection/recovery, not just a portable plan.
+
+Also still required: complete reflection, signature, side-effect and original
+binding transport; fallibly owned parent artifacts; production compiler-free
+bridge/worker integration; all parent/worker/shared/startup/image/full-stack/
+artifact lifetimes charged from the existing global cap; unknown-layout clean
+refusal; and the admitted-operation matrices. The current public bridge still
+calls RootBindingPlan::read at pipeline validation. The generic graphics
+library's Core/signature dependencies are not yet proved compiler-free merely
+by removing its CPU compiler dependency. Do not equate these roots/checks or
+any passing subset with W2 closure.
+
+Commit this append alone/last, relink main/package, then check exact final
+provenance and the focused gate against the fully tested functional sources.
+The preceding9852821 bytes retain SHA256
+96fe94c736b446a7624cc30ac6e3a79394bc5c1363a31eab772c7c61149813c3.
