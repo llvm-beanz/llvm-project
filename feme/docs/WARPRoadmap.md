@@ -1388,6 +1388,16 @@ Larger fallback denial is native evidence, not clean public late-OOM evidence.
 General construction/accounting, unknown-layout clean refusal and remaining
 admitted-operation matrices still block W2 closure.
 
+Clean `4d1babaf39f0` passes all15 selected public controls in5.86s
+(13 required and two existing placed-residency diagnostics), compiler/DDI4
+in8.12s, all11 actual quota phases, owner/cell denial/recovery, both trace modes
+and calibrated sizing8/submission6/residency74 allocation-free observations.
+Actual same-shell-preflight `check-feme` passes4582 expanded/1502 physical
+cases in664.83s,15 skipped/10 unsupported. Exact names, inventory, source/DLL
+identity, original entry restoration and protected notes are audited.
+This is not a new complete9344 public sweep; the complete9332 baseline stays
+pinned to236, with scoped1372 planar coverage at237 and these15 at238.
+
 ### W2 measured planar interoperability (profile237)
 
 The fifteen original stock captures and eighteen guarded process diagnostics

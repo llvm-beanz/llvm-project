@@ -793,6 +793,25 @@ and healthy removal reason pass. Profile238/bridge24 retains9323 required/
 9344 compiler/9378 registrations. Logs:
 `build-rel\w2-v238-{focused,memory-admission,residency-allocations}.log`.
 
+Clean committed-source validation at `4d1babaf39f0` passes compiler/DDI4
+in8.12s and all15 selected public residency/ownership/removal/fence controls
+in5.86s:13 required gates and the two existing placed-residency diagnostics.
+All11 actual quota phases, both at-metadata-limit positive markers, immutable
+owner/cell denial/recovery, both atomic trace modes and native provenance pass.
+Calibrated sizing8/submission6/residency74 observations are allocation-free;
+the actual allocating calibrators remain positive and every patched entry is
+restored. Main/package compiler SHA256:
+`1b822c4561939519603c4e2f16fc3f6b92a28c2c1fa2811d7c068999dc70a8c6`;
+shim `4709cf3fea4b1f0c7fed57a6e2181813202202af956e69dfdc54dbb0fd74865b`.
+Actual same-shell-preflight `check-feme` passes4582 expanded/1502 unique
+physical cases in664.83s,15 skipped/10 unsupported. Exact generated/required/
+PASS names and protected source/history are audited. This is scoped public
+coverage, not a new complete9344 public sweep: the complete9332 baseline
+stays pinned to236 and all changed planar paths to237's1372 controls.
+Logs: `build-rel\w2-v238-{committed-focused,committed-public-regression,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`; session runner `validate_w2_v238.ps1`.
+
 The failed profile237 late-charge experiment remains failed evidence.
 Native larger-list denial/recovery does not establish clean public late-OOM
 behavior on another runtime batch shape. This change removes the measured
