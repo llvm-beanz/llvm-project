@@ -801,7 +801,44 @@ sharing/830 process controls. Initial compiler/DDI4 pass in8.27s and all1372
 selected public controls pass in124.55s, including every new gate and existing
 plane/state/sharing controls
 (`build-rel\w2-v237-{native,public}-initial.log`).
-Clean full validation is pending. Unknown-layout clean refusal, compiler/
+Clean `7e8beaa1c5be` validation is recorded by the exact source revision in
+`build-rel\w2-v237-full-source.log`: all1372 selected required public controls
+pass in168.66s, including every12 new gate and1248 sharing/830 process controls.
+Compiler/DDI4 pass in16.92s. Main/package compiler SHA256:
+`862946a24b35be415acfd3768cae177bbeb2e1df5827c5bd498d90ab1cf7608c`;
+shim `76276759b940fa028075c94134e63dda4334020d456686c91a397206bca7a54f`.
+Source/device/resource provenance, commands, fences, all11 actual quota phases,
+owner/cell denial/recovery, both atomic trace modes and calibrated sizing8/
+submission6 allocation-free probes pass. Actual same-shell-preflight
+`check-feme` passes4582 expanded/1502 unique physical cases in667.65s,15 skipped/
+10 unsupported. Exact generated/required/PASS names, source/DLL identity,
+phase markers, restored entries and protected notes are audited. This is not
+a full9344 public sweep; the complete9332 baseline stays pinned to236, with
+all changed planar paths covered by this scoped run.
+Logs: `build-rel\w2-v237-{public-regression,committed-focused,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`.
+
+Further session-only public residency measurements confirm duplicate object
+lists are not deduplicated: counts1/2/17 reach native callbacks unchanged.
+The current inbox runtime batches1024-object synchronous/asynchronous requests
+and eviction into32-object callbacks. All flags, queued fence completion,
+duplicates and health are preserved by the observational diagnostic. Actual
+native CRT calibration sees3 allocations/1248 bytes; the74 residency callbacks
+include72 real temporary handle-array allocations and two CPU-only callbacks.
+
+A separate bounded4MiB public query-holder calibration reaches25 free bytes
+using real retained query storage. A candidate charging the actual128-byte
+temporary handle list before forwarding fails honestly, but public Evict
+returns S_OK and removes the device with0x887a0020. This failed candidate is
+not production or clean admission evidence; merely adding late charges is
+unsafe. Original entry bytes and DLL files are restored. An inline caller-stack
+fast path with charged arbitrary-size fallback is a prospective follow-up,
+not an assumed universal32-object DDI limit. Session source SHA256:
+`e7e6fe13c0f65e854ee19490f9395522ad10ecf1d9c205412f285c87abb256e1`.
+Logs: `w2-v237-residency-{lists,list-enqueue,allocation-baseline,
+scratch-protocol}.log`.
+Unknown-layout clean refusal, compiler/
 construction accounting and remaining W2 operations are not inferred.
 
 #### Profile v236 measured BC shared layouts
