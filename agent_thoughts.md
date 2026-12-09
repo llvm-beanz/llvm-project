@@ -153476,3 +153476,64 @@ Commit this append alone/last, relink main/package, verify exact final provenanc
 and the focused gate against identical fully tested functional sources.
 The preceding9842909 bytes retain SHA256
 5835197363c32c4de936094c3b581d1e19e9e94243dd6aa54ce3c2ffd4d17542.
+
+# W2 checkpoint248: compiler-free native stage runtime
+
+Implemented5544e8c7a26b and dependent public-probe calibration9d3a44afbefe;
+exact validation evidence is committed in08c5f00aa0e1. W2 is not complete.
+
+The next integration blocker was concrete ownership coupling: CompiledStage
+combined LLVM/ORC with all invocation methods, while the parent experiment
+duplicated raw ABI preparation. ExecutableStage now owns native storage through
+a type-erased deleter and borrows typed ResourceInfoView/signature spans.
+CompiledStage derives from it, retaining its original owned metadata and JIT.
+Its custom moves rebind borrowed views after moving short strings and vectors;
+the focused test destroys the source and executes the real moved shader.
+
+FeMeTargetCPURuntime contains stage invocation and heap preparation, with only
+LLVM Support/Demangle and platform dependencies. The parent links this runtime,
+not compiler/IR/MLIR/ORC or the compiler DLL. It copies transport ranges into
+typed storage, uses checked caller-owned descriptor preparation, refreshes that
+storage on rebinding and invokes the real runtime stage. Stage retirement frees
+code, unregisters unwind tables and releases actual executor-module references.
+All six empty/buffer/CRT DXBC/DXIL experiments verify actual retirement twice.
+The existing scalar180-word, denial, cancellation, recovery, canary, malformed
+packet/reflection, missing-symbol and real Windows unwind checks remain.
+
+The initial committed sweep deliberately was not accepted:942/943 public cases
+passed, but the memory case missed control-block denial. Real retained stages
+grew by240 startup bytes plus120 attempted-stage bytes; reducing each16-byte
+timestamp test window by23 entries restores distinct late phases. The mandatory
+diagnostic caught the wrong phase despite clean OOM and harness success.
+Preserve w2-v248-initial-committed-public.log and initial native logs alongside
+the passing calibration logs. No production cap or admission exclusion changes.
+
+Clean9d3a44afbefe passes native9/47.07s, exact943 public/322.25s (941 required),
+all11 quota phases, both metadata-limit markers, ownership/trace controls,
+shared allocator tests and three actual-allocation probes. Both14-control
+empty,15-control buffer and17-control CRT transports pass. Actual same-shell
+FeMe-preflight check-feme passes4587 expanded/1506 unique physical in535.57s,
+15 skipped/10 unsupported. The stale1505 physical-count audit rejected that
+successful log; exact-name comparison proves CPU gtest partitions grow12->13
+with all other physical names unchanged. The corrected audit validates the
+same run; no suite failure or second full run is invented.
+
+Profile242/bridge24 and10955 required/10976 public/11010 total registrations
+remain. The actual restored compiler observer still sees585/152444 cumulative
+pre-reservation requests/bytes on success and583/151356 on its denied run.
+Those are not retained/peak/total bytes; the production counterexample is open.
+Logs and tested binary hashes are in the checkpoint248 implementation log;
+the tested compiler/main/package hash is
+d809d87923c130af754057859b0d4516ce07e265c0c529ce222f948d999a5d2a.
+
+Next, replace public/shared graphics stage storage with runtime-stage storage;
+transport complete reflection/signatures and original binding requirements
+into fallibly owned parent artifacts; share normalized root validation without
+LLVM reconstruction; then integrate actual public workers and charge all
+parent/worker/shared/startup/image/full-stack/artifact lifetimes from the same
+cap. Unknown-layout clean refusal and remaining admitted-operation gates stay
+open. Do not equate this runtime split or any passing subset with W2 closure.
+Commit this append alone/last, relink main/package, and verify exact final
+provenance plus the focused gate against identical fully tested functional code.
+The preceding9845299 bytes retain SHA256
+6316dd64c08efc79a68e3d6adb91589ea463d9ed83bd7f4f42f753950400d906.
