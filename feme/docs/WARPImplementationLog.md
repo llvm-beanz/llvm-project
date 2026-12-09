@@ -794,7 +794,39 @@ sharing/818 process controls. Initial compiler/DDI4 pass in8.02s and all1245
 selected required public controls pass in126.72s, including every252 new gate
 and1236 sharing/818 process controls
 (`build-rel\w2-v236-{native,public}-initial.log`).
-Clean full validation remains pending.
+Clean `11825ffcfc90b9e9495d0357b4771a8c1f130587` passes all9332 public compiler
+controls in1821.81s, including every9311 required and all252 new BC gates,
+1236 sharing/818 process controls. Native compiler/DDI4 pass in5.69s and
+portable subresource layouts21 pass. Main/package compiler SHA256:
+`46f3781c70f700763a8c417c27877bbf6855956a02e697c21fe1f34f7331e9af`;
+shim `61eeeeb850c59a9615a808b9954d6386e38701d11425b6e7e5a9dafdd52ceafc`.
+Provenance, commands, fences, all11 actual quota phases, immutable owner/cell
+denial/recovery, both atomic trace modes and calibrated sizing8/submission6
+allocation-free probes pass. Actual same-shell-preflight `check-feme` passes
+4582 expanded/1502 unique physical cases in662.50s,15 skipped/10 unsupported.
+Exact generated/required/PASS names, phase markers, restored entries, clean
+source and protected notes are audited. Logs:
+`build-rel\w2-v236-{public-regression,committed-focused,tested-unit,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`.
+
+While the clean suite runs,15 bounded session-only original stock planar
+backing captures establish DWORD-aligned rows and array-major adjacent luma/
+chroma planes with16-byte full-layer strides. All synthetic row bytes match
+independently for NV12/P010/P016 at8x6 scalar/two-layer,6x4 scalar,10x8 scalar
+and14x6 three-layer shapes. Stock private height includes both planes (3/2 of
+logical height); owned outgoing logical height is intentionally unchanged.
+A native candidate geometry/description diagnostic then passes18 guarded
+controls: all three formats, scalar/array and owned-to-owned/both cross-UMD
+directions. Stock-to-stock NV12 imported readback still removes independently.
+Original entry bytes and DLL files are restored. These are measurements,
+not production acceptance: the candidate bypasses versioned metadata and
+normalizes only the small measured stock allocations. Production needs exact
+canonical bounds, preserved legacy metadata, UAV restrictions and independent
+plane-state validation. Capture source SHA256:
+`41d7dcbdc9ac566994af18048d4355e2a2785ec3991dc287ef9a07ee5a01a559`;
+candidate `ea520b0fbcf294f5435c402182eb02bb05ec0f65d503aa09154bdd1c1803660d`.
+Logs: `w2-v236-planar-{capture,compact}-*.log`.
 Foreign planes, unknown-layout clean refusal, compiler/construction accounting
 and remaining W2 operation matrices are not inferred.
 
