@@ -1366,6 +1366,42 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared-control-block pre-admission (checkpoint243)
+
+Implementation `ac682e3848c9` replaces the late shared-JIT-control-block charge
+with exact admission before allocation. The rebound standard-library request
+and its aligned callback/lease header are charged together. Quota denial
+preserves the native error without allocating that control block; a real null
+malloc result becomes E_OUTOFMEMORY, destroys the incoming stage and rolls back
+the lease. Weak references retain the charge until storage is freed. A narrowly
+scoped exception-enabled helper contains these failures; compiler/LLVM flags
+remain exception-disabled, cached and assertion-enabled.
+
+The new persistent regression calibrates its own executable's actual malloc
+import, measures zero allocations before reservation, zero control-block calls
+on quota denial and one failed call after admission. It verifies exact requested
+bytes, destruction/rollback, malformed callbacks and weak-tail accounting, then
+restores the import. `afff915dbc66` subsequently replaces hard-coded PE64 types
+in that test with native Windows aliases; the exact test passes again in0.40s.
+This is not a new capability/profile: profile242/bridge24 and10955 required/
+10976 compiler/11010 total public-package registrations remain unchanged.
+
+Clean `ac682e3848c9` passes943 exact public controls in377.49s (941 required),
+native/compiler/ownership6 in40.43s, all11 quota phases, both at-limit markers,
+owner/cell recovery, both trace modes and three calibrated allocation probes.
+Actual same-shell-preflight `check-feme` passes4584 expanded/1503 unique physical
+cases in493.55s,15 skipped/10 unsupported. The updated persistent allocator
+regression is included in that full run; the later native-PE alias adjustment
+has its separate focused result above.
+
+The broader compiler counterexample remains: warmed simple DXIL still requests
+585 direct CRT allocations/152444 cumulative bytes before its first admission
+callback, even when that callback denies all allowance. Exact control-block
+admission does not cover parser/import/LLVM/ORC construction, exception-runtime
+infrastructure or all retained JIT metadata. Unknown-layout public clean refusal
+and other admitted-operation prerequisites also remain open. No accounting
+exclusion or isolation architecture is selected; W2 is not complete.
+
 ### W2 explicit sampler mip LOD (profile242)
 
 Adds256 required RGBA32 FLOAT2D/2D-array controls: all eight basic min/mag/mip
@@ -2689,6 +2725,12 @@ or repeated error-substitution experiment is made.
 | Native submission ownership | Profile231 pre-admits immutable original-chain owners and compatible-queue cells at Close/queue creation. Execute retains them without cloning or new quota requests. Focused native denial/rollback/duplicate/reset controls and independent public owned/reference atomic trace controls cover this slice. Profile232 additionally requires actual public owner-Close/cell-creation quota denial, health/null-output checks, allocator/queue recovery and changed guarded replay on both compatible queues. Remaining execution/compiler infrastructure is not inferred. |
 | Residency and priority | The 2026-12-07 decision selects the [conservative W2 admission contract](FeMeWARPDesign.md#w2-conservative-residency-admission-contract): one process-wide cap, automatic `min(1 GiB, physical RAM / 16)`, an explicit byte override, and preserved stock-runtime/KMD residency semantics. Profile228 pre-admits physical CPU dispatch heaps and optional runtime range tables, using checked borrowed preparation instead of native execution-time vectors. Profile227 eliminates unused UMD fence private storage while preserving runtime/KMD synchronization and paired liveness validation. Profile226 pre-admits compiler-side dispatch arrays through bridge24 with pipeline-pinned synchronized reuse. Profile225 pre-admits shared native frontend workspaces and preserves live descriptor refresh. Profile224 pre-admits pipeline-owned groupshared workspace; profile223 removes full native decoded BC images/block caches. Root/binding/extent/sampler/clear payload and timestamp/barrier recording admission retain clean public Close OOM and allocator/new-list recovery. Full queue-stack and prior backing/resource/descriptor/query/root/fixed-command/epoch/compiler-wrapper/binding/stage/reflection/control-block/JIT-mapping accounting and allocation-free retains remain. Profile231 removes native submission snapshots as described above. Finish LLVM/ORC bookkeeping, construction scratch and other execution/cache/worker infrastructure. The required gate demands eleven actual quota phases: queue stack, mapped JIT, reflection, control block, query recording, barrier recording, root snapshots, pipeline groupshared, frontend workspace, compiler arrays and CPU heaps, plus successful runtime-owned fence operations at the metadata limit. Other shader/stage/payload boundaries are not inferred. The earlier device-callback recording failure does not invalidate the verified list-local path; historical fence creation/sizing OOM removals are not clean admission evidence. No global pressure/priority-ordering claim or shared-host pressure tests. |
 | Remaining admitted operations | Finish the W2(a), W2(b) and W2(d) binding/view/counter/state/query/indirect/removal matrices below. Their passing bounded slices do not establish complete admission coverage. |
+
+Checkpoint243 subsequently fixes the separate late shared-control-block charge:
+its exact storage and allocation header are admitted before malloc, failed
+allocations recover locally, and weak references keep the lease through free.
+The first-admission construction counterexample in the table is unchanged;
+this is not full LLVM/ORC construction or retained-metadata accounting.
 
 Further passing profile controls cannot substitute for these prerequisites.
 W2 remains in progress; the static-sampler option2 decision remains the only

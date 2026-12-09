@@ -771,6 +771,68 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint243 fallible shared-JIT ownership
+
+Implementation `ac682e3848c9` removes allocation-then-charge from shared stage
+ownership. A dedicated EH-enabled static helper instantiates the standard shared
+pointer with exact pre-admission of its rebound control-block bytes plus aligned
+callback/lease header. Malloc null and callback quota failures are translated
+before returning to exception-disabled compiler code. Failure destroys the
+incoming stage, leaves the destination unchanged and retires any token; release
+follows free, including the weak-reference tail. Invalid callback success maps
+to E_UNEXPECTED; negative native errors are preserved.
+
+`warp-stage-ownership.test` is a persistent `check-feme` dependency. The test
+calibrates its own malloc import with one real call, then observes success,
+quota denial and a single injected null allocation after successful admission.
+The cases respectively observe1/0/1 allocation attempts, all with0 before the
+reserve callback, exact requested-byte charges and balanced rollback. The
+original import is restored. Additional controls cover weak-tail retirement,
+overflow, invalid callbacks, error-with-token rollback and unbudgeted callers.
+No production import is redirected and no host pressure is generated.
+
+The initial observer fixture incorrectly expected no release after returning a
+token with a denial; the allocator correctly retired it. The fixture now
+returns a null token for its ordinary denial and retains a separate explicit
+error-with-token rollback control. The original failed fixture log remains
+`build-rel\w2-v243-ownership.log`; it is not a production failure/baseline.
+Successful direct counters are in
+`build-rel\w2-v243-committed-ownership.log`.
+
+Clean `ac682e3848c9` passes943 exact public mip/normalized-sampler/residency/
+ownership controls in377.49s,941 required plus two existing placed-residency
+diagnostics. Native/compiler/ownership6 pass40.43s. All11 quota phases, both
+metadata-limit success markers, owner/cell recovery, both trace modes and the
+three calibrated allocation probes pass. Actual same-shell FeMe Vulkan
+preflight and `check-feme` pass4584 expanded/1503 unique physical cases in493.55s,
+15 skipped/10 unsupported. This is scoped public coverage, not a complete10976
+compiler-gate sweep. Profile242/bridge24 inventory remains10955 required/
+10976 compiler/11010 total registrations.
+Logs: `build-rel\w2-v243-{committed-public,committed-focused,committed-native-*,
+committed-ownership,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`.
+Main/package compiler SHA256:
+`61108e8866c474a7592452e52f1c710fc2983f21d1bb4d6a61c25caa18dc303c`;
+shim `9aa4e6f595da5fbd1f2806431a56546b00d115933c0117a16b7301c0d1a7ccbb`.
+
+Test-only `afff915dbc66` replaces hard-coded PE64 import types with native
+Windows aliases; its allocation regression passes again in0.40s
+(`build-rel\w2-v243-test-portability.log`). This does not claim a new32-bit run.
+Generated build rules verify /EHsc,/GR only for the helper/test and retain
+/EHs-c-,/GR-,_HAS_EXCEPTIONS=0 for WarpShaderCompiler.cpp; both retain sccache and
+assertions. No broad compiler exception or allocation policy change is inferred.
+
+The compiler-wide observer still calibrates4 actual calls/192 requested bytes,
+restores all four imports and observes585 requests/152444 cumulative bytes
+before the first reservation in both successful and first-denied simple DXIL.
+The latter returns native E_OUTOFMEMORY/null shader with0 outstanding leases
+(`build-rel\w2-v243-construction.log`). These are direct-import request counts,
+not total/live/peak memory or public pressure evidence. This repair accounts
+for one actual control-block allocation, not CRT/exception-runtime overhead,
+parser/import/LLVM construction or general retained ORC/JIT bookkeeping.
+Unknown-layout clean refusal and remaining admitted-operation gates are also
+unchanged. W2 remains incomplete; no new exception or architecture is approved.
+
 #### Profile v242 explicit sampler mip LOD
 
 Adds256 required RGBA32 FLOAT2D/2D-array controls covering all eight basic
