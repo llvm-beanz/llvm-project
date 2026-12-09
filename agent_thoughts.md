@@ -152856,3 +152856,179 @@ This append preserves the preceding9797906 bytes, SHA256
 31f61e5e8c52100351e0a904ec0250e0369cd38bc583d7622cc413ce78868451.
 The protected simplified feme\docs\Roadmap.md blob remains
 2d9ba0c1122a11ba2eb6449c342cfbd854592485.
+
+# W2 profiles239 through242: sampler coverage and measured compiler admission blocker
+
+## Objective and limits
+
+Continue the user's Windows software-rasterizer W2 objective autonomously,
+retaining the selected app-local UMD plus stock D3D12/DXGI/WARP KMD boundary.
+Success means the whole W2 acceptance contract, not another passing subset.
+This checkpoint does not complete W2. The selected conservative software
+allowance does not permit unaccounted compiler construction or fabricated
+unsupported-layout OOM, and the shared host must not be pressured.
+Use bounded native/public controls and actual same-shell-preflight check-feme.
+No subagents, pushes, amendments, global memory pressure or new exceptions.
+
+## Profile239: BC seams and an actual HDR cancellation repair
+
+Implementationa4a5fa499ee6/evidenced2f8bbaf9bda adds448 required seam controls
+for all14 BC formats on cube/cube-array, typed/typeless, static/dynamic and
+owned/reference normal/held routes. The existing80-lane shader checks12 edges,
+eight corners, point controls, nulls, dimensions, replacements, all physical
+source/output guards and replay using independent literal taps and scalar
+decoding. BC1-BC5 keep spatially varying blocks; BC6/BC7 use independently
+known uniform endpoint blocks without replacing old multi-mode decode tests.
+
+The initial480 seam controls expose eight owned signed-BC6H cube-array
+failures, while stock passes. A small residual disappears during opposite-sign
+HDR cancellation at the ambiguous three-face corner. A new uncompressed
+all-eight-corners regression independently fails before the runtime repair.
+Weighted corner filtering now distributes the missing tap's weight over the
+three actual taps, accumulates in FP64, and converts once to FP32. Noncorner,
+nearest, comparison and MIN/MAX paths, tolerances, capabilities and ABI stay
+unchanged. This is internal CPU arithmetic, not public shader Float64 support.
+All26 cube runtime unit tests pass afterward.
+
+Clean a4 passes1231 exact public cube/residency/ownership controls in236.56s
+(1229 required), native4 in6.78s, all11 quota phases, both at-limit markers,
+owner/cell recovery, both trace modes and three actual calibrated allocation
+probes. Main check-feme passes4583 expanded/1502 physical in665.77s,
+15 skipped/10 unsupported. This is scoped coverage, not all9792 compiler gates.
+
+## Profile240: the other existing uncompressed seam fixtures
+
+Implementation28fedfc7f7a3/evidenceb0a64c9aa39d adds256 required seam cases,
+for288 over the nine existing uncompressed sampler formats. Reuse shared
+filterability validation rather than another seam whitelist; six owned/
+reference integer/noncube CLI negatives still reject before device creation.
+Initial288 pass256, with32 stock-only R8/RGBA8 UNORM corner differences of
+at most0.000010252. D3D11.3 section7.18.16.2 permits format-precision fixed-
+point filtering. Only those stock-reference stored channels at three-face
+linear corners allow one UNORM8 codepoint. Owned1e-6/two-ULP checks and every
+point/edge, missing-channel, null, floating/SRGB and BC check stay unchanged.
+All288 pass58.14s; no runtime behavior change is made.
+
+Clean28fed passes1487 exact selected public controls in291.69s
+(1485 required), native4 in8.18s, all11 quota phases and three calibrated
+allocation probes. Actual main4583/1502 passes672.13s,15 skipped/
+10 unsupported. Inventory10027 required/10048 compiler/10082 total.
+
+## Profile241: sampled-only normalized format coverage
+
+Implementation3b20a1535947/evidence9d7b456faf82 adds672 required sampler
+controls for already-admitted R8G8_UNORM, R16_UNORM and R16G16_UNORM.
+Purpose-specific metadata never enters typed UAV/buffer fixture tables.
+Reuse existing component metadata and independent255/65535 scalar decoding;
+preserve original payloads, defaults, dimensions, nulls, live replacements,
+guards and replay. Each format has112 normal controls across seven shapes,
+80 mirrored across five noncube shapes and32 cube/cube-array seams, with
+typed/typeless, static/dynamic and owned/reference normal/held routes.
+Twelve CLI negatives preserve pre-device rejection in UAV/unrelated Load
+fixtures. These are fixture controls, not general public clean-refusal proof.
+All twelve typed uncompressed filtering formats and fourteen typed BC formats
+now have standalone sampler fixtures, not complete sampler-operation coverage.
+
+Clean3b20 passes5439 exact affected image/sampler/atomic/residency/ownership
+controls in1620.25s (5437 required), native4, all11 phases and three calibrated
+allocation probes. Initial main is interrupted during linker execution with
+no final result; preserve it rather than relabeling it a pass. The exact
+uniform-gate-check-diamond-merge case passes separately, and a fresh FeMe
+preflight/main retry passes4583 expanded/1502 physical in554.93s,
+15 skipped/10 unsupported. Inventory10699/10720/10754.
+
+## Profile242: explicit mip LOD, bias, clamps and all eight basic filters
+
+Implementationc19fcf176c90/evidence283f28b9190a adds256 required RGBA32 FLOAT
+2D/2D-array controls. Four paired patterns cover every basic min/mag/mip filter,
+with full0..1 or fractional0.25..0.75 sampler clamps, typed/typeless storage,
+static/dynamic samplers and four owned/reference normal/held routes.
+Twelve lanes use explicit source LODs[-1,-0.25,0,0.5,0.75,2] and sampler
+bias+0.25, avoiding nearest-mip ties. Both physical mips remain visible.
+D3D11.3 sections7.18.11/22.4.18 explicitly honor sampler bias for sample_l;
+do not assume explicit LOD ignores bias. Independent stock execution agrees.
+
+Literal scalar centered values18.5/24 and106.5/112 distinguish spatial
+linear/point and mip blending, with independent resource/layer/component
+offsets. Logical dimensions/mip counts, replacements, nulls, every physical
+mip/layer byte, transfer padding, upload/output guards, fresh replay and held
+teardown are exact. Initial numeric/storage/lifetime checks pass on both routes
+but128 owned cases fail the old copy-count audit. Including actual physical
+readbacks fixes the fixture audit:normal20/52 and held10/26 copies for scalar/
+array. All256 then pass141.27s; eight CLI negatives retain pre-device rejection.
+No runtime, numerical tolerance, capability or ABI changes.
+
+Clean c19 passes4531 exact public sampler/residency/ownership controls
+in1398.39s (4529 required and two existing placed-residency diagnostics),
+including all256 mip cases,672 new normalized-format cases,1664 cube-sampler
+cases and384 uncompressed/448 BC seams. Native/compiler and sampler-shader5
+pass44.96s. All11 quota phases, both at-limit markers, owner/cell recovery,
+both trace modes and actual sizing8/submission6/residency74 allocation-free
+observations pass, including positive calibrators and original-entry restoration.
+Actual same-shell FeMe Vulkan preflight/main passes4583 expanded/
+1502 unique physical cases in492.52s,15 skipped/10 unsupported.
+Compiler SHA2560b1aef56e497103a5c1917a2c6cbae647fa84872c68509a1af9497086f3462e6;
+shimafcf0dcde6e14390d5fe982c57c732ee6799749061eec0519487245cde00d5a4.
+Inventory10955 required/10976 compiler/11010 total, bridge24.
+This is not a new complete10976-case public compiler sweep.
+
+## A concrete current compiler-admission blocker, not another matrix claim
+
+Inspecting FeMeWarpCompileRawDXBC/FeMeWarpCompileDXILProgram, compileStage and
+CompiledStage::create confirms context/import/LLVM passes occur before the first
+compiler lease, and ordinary ORC bookkeeping bypasses the COFF mapped-memory
+manager. A bounded compiler-only observer measures this directly at c19.
+It redirects only four import slots in its own loaded compiler DLL, forwards
+malloc/calloc/realloc/_aligned_malloc unchanged, calibrates4 real requests/
+192 bytes, and restores every original pointer. No file patch, persistent hook,
+host pressure, allocation failure injection or public device is involved.
+The native Memory callback deliberately selects zero allowance for the denied
+control, as distinct from the successful baseline; this is genuine policy OOM.
+
+After warmup, simple DXIL makes585 allocation requests/152444 requested bytes
+before its first admission callback, on both successful and first-denied
+compiles. The buffer shader makes940/203380 in both paths. The mip shader makes
+1098/225303 before admission on success and1100/226391 on first-denial.
+The denied call then returns genuine native E_OUTOFMEMORY, null shader, zero
+release callbacks and zero outstanding leases; successful destruction releases
+every lease. Counts are cumulative requests through four direct imports only,
+not total allocations, retained/peak memory or public OOM/pressure evidence.
+Do not treat total requested bytes as a shader-size reserve.
+
+Session diagnostic source warp_compiler_construction.cpp:
+SHA256aa54be57d1bdadd8de2a97824c47fc87ae27d5e653b14d6dc1ed1fa4ccbbf660.
+Logs build-rel\w2-v242-construction-{observation,owned-buffer-compute,
+owned-2d-array-mip-sampler-view-compute}.log, plus import/build logs.
+Required architectural work is a genuinely fallible, lifetime-tracked compiler
+allocation boundary, including retained JIT metadata, or explicitly designed
+equivalent isolation/transport/accounting. A guessed scratch multiplier, early
+token charge or memory/thread-scaled cap does not solve it. This is a concrete
+counterexample to the current boundary, not a proof of universal impossibility.
+No new architecture or accounting exclusion is silently selected.
+
+## Remaining work and final checkpoint verification
+
+Stop treating expanded sampler matrices as W2 closure while the measured
+compiler-admission prerequisite remains unsatisfied. Unknown foreign layouts/
+permissions also retain their unresolved public clean-refusal requirement;
+all63 known local storage contracts are implemented and R32_FLOAT is repaired.
+The historical twelve error substitutions are not architectural impossibility
+proof. Finish remaining binding/view/counter/state/query/indirect/removal
+acceptance separately. Native arbitrary-list residency denial remains native
+evidence, not a universal clean public late-OOM guarantee. Only the earlier
+static-sampler option2 refusal exception is authorized.
+
+This notes-only commit is last. Relink main/package at its final HEAD; verify
+matching compiler hashes, exact native source provenance and functional-source
+equality to fully tested c19. Rerun native5, the exact new256+672 format/mip
+controls plus15 ownership/residency controls, all three calibrated allocation
+probes, and the simple compiler-construction counterexample with all import
+pointers restored. These final focused runs do not replace or relabel the
+full-regression evidence pinned to c19. Do not mark the entire W2 objective
+complete; it remains blocked on the actual allocation boundary and other
+documented closure gates.
+
+This append preserves the preceding9805461 bytes, SHA256
+1a1c791a46e177b97bb66387b7070602adb12704afef6ffe56e0d311abc18dd6.
+The protected simplified feme\docs\Roadmap.md blob remains
+2d9ba0c1122a11ba2eb6449c342cfbd854592485.
