@@ -693,8 +693,12 @@ bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
       Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
   UINT Depth =
       Is3D ? std::max(1u, UINT(Resource.Desc.DepthOrArraySize) >> Mip) : 1;
-  return Offset < Layout.Offset + MipLayout.SlicePitch * Depth &&
-         Layout.Offset < Offset + Size;
+  // Adjacent planes share an array stride, not their payload.
+  UINT64 Extent =
+      planeStorageFormat(Resource.Desc.Format, Plane) != DXGI_FORMAT_UNKNOWN
+          ? MipLayout.RowPitch * (Resource.Desc.Height >> Plane)
+          : MipLayout.SlicePitch * Depth;
+  return Offset < Layout.Offset + Extent && Layout.Offset < Offset + Size;
 #else
   (void)I;
   (void)Offset;
@@ -831,23 +835,23 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
     // ROW_MAJOR without a required pitch still uses implicit stock storage.
-    bool Compact = !Planar && !Args->pRowMajorLayout;
-    UINT RowAlignment = Planar || Args->pRowMajorLayout ? 256
-                        : Block == 1                    ? 4
-                                                        : 1;
-    Result.MipCount = Args->MipLevels;
-    Result.ByteSize = feme::image::computeSubresourceLayouts(
-        Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width), Args->Height,
-        Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
-        Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
-        RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
     if (Planar) {
-      auto &Chroma = Result.Mips[Result.MipCount++];
-      UINT64 ChromaSize = feme::image::computeSubresourceLayouts(
-          &Chroma, false, static_cast<UINT>(Args->Width) / 2, Args->Height / 2,
-          1, 1, Args->DepthOrArraySize, 1, 1, 1, 2 * ElementSize, 256, 512);
-      Chroma.Offset += Result.ByteSize;
-      Result.ByteSize += ChromaSize;
+      UINT64 Row = (Args->Width * ElementSize + 3) & ~UINT64(3);
+      UINT64 Slice =
+          (Row * (Args->Height + Args->Height / 2) + 15) & ~UINT64(15);
+      Result.MipCount = 2;
+      Result.Mips[0] = {0, Row, Slice, ElementSize};
+      Result.Mips[1] = {Row * Args->Height, Row, Slice, 2 * ElementSize};
+      Result.ByteSize = Slice * Args->DepthOrArraySize;
+    } else {
+      bool Compact = !Args->pRowMajorLayout;
+      UINT RowAlignment = Args->pRowMajorLayout ? 256 : Block == 1 ? 4 : 1;
+      Result.MipCount = Args->MipLevels;
+      Result.ByteSize = feme::image::computeSubresourceLayouts(
+          Result.Mips.data(), Is3D, static_cast<UINT>(Args->Width),
+          Args->Height, Is3D ? Args->DepthOrArraySize : 1, Args->MipLevels,
+          Is3D ? 1 : Args->DepthOrArraySize, 1, Block, Block, ElementSize,
+          RowAlignment, Compact ? (Is3D ? 1 : 16) : 512, Compact ? 16 : 1);
     }
     if (Args->pRowMajorLayout) {
       if (Args->Layout != D3D12DDI_TL_ROW_MAJOR || Args->MipLevels != 1 ||
@@ -1350,6 +1354,12 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   // FeMe complex textures always carry an extra allocation-granularity trailer.
   // Only independently verified stock formats may omit that trailer.
   switch (Desc.Format) {
+  case DXGI_FORMAT_NV12:
+  case DXGI_FORMAT_P010:
+  case DXGI_FORMAT_P016:
+    if (Info.Height != Desc.Height + Desc.Height / 2)
+      return false;
+    break;
   case DXGI_FORMAT_BC1_TYPELESS:
   case DXGI_FORMAT_BC1_UNORM:
   case DXGI_FORMAT_BC1_UNORM_SRGB:
@@ -1472,6 +1482,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   // Keep the imported resource's format restrictions, not that extra
   // permission.
   if (warpTextureBlockExtent(Desc.Format) > 1 ||
+      planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
       isSampledOnlyFormat(Desc.Format))
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
@@ -1490,6 +1501,19 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
 #else
     return E_NOTIMPL;
 #endif
+  }
+  if (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN &&
+      Info.Height % 3 == 0) {
+    // Stock exports include both planes in the private allocation height.
+    // FeMe version1 exports retain their logical height and explicit metadata.
+    auto CanonicalDesc = Desc;
+    CanonicalDesc.Height = Info.Height / 3 * 2;
+    ResourceGeometry CanonicalGeometry;
+    UINT64 CanonicalSize = 0;
+    if (SUCCEEDED(validateResource(&CanonicalDesc, CanonicalSize,
+                                   &CanonicalGeometry)) &&
+        isCanonicalSharedTexture(CanonicalDesc, Info, CanonicalGeometry))
+      Desc = CanonicalDesc;
   }
   UINT64 Size = 0;
   HRESULT Result = validateResource(&Desc, Size, &Geometry);
@@ -1557,6 +1581,21 @@ HRESULT readSharedTextureLayout(HeapState &State,
     return E_INVALIDARG;
   bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
   bool Planar = planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN;
+  if (Planar && Layout.DataSize == Geometry.ByteSize) {
+    bool Canonical = true;
+    for (UINT I = 0; I < Layout.LayoutCount; ++I) {
+      const auto &Mip = Layout.Mips[I];
+      const auto &Target = Geometry.Mips[I];
+      Canonical &= Mip.Offset == Target.Offset &&
+                   Mip.RowPitch == Target.RowPitch &&
+                   Mip.SlicePitch == Target.SlicePitch &&
+                   Mip.SampleStride == Target.SampleStride;
+    }
+    if (Canonical) {
+      State.ByteSize = Layout.PayloadSize;
+      return S_OK;
+    }
+  }
   UINT64 End = 0;
   for (UINT I = 0; I < Layout.LayoutCount; ++I) {
     const auto &Mip = Layout.Mips[I];

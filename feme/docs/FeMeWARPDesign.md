@@ -2449,6 +2449,36 @@ the longest prefix, distinguishing BC1 from BC1 SRGB/TYPELESS; its storage-only
 name/enum metadata does not add ordinary typed shader operations. Foreign
 planes and unknown-layout clean refusal remain separate W2 requirements.
 
+Profile237 implements the independently measured NV12/P010/P016 contract.
+Fifteen original stock allocation captures establish DWORD-aligned rows and
+array-major adjacent luma/chroma planes with16-byte full-layer strides.
+Every synthetic payload row matches at8x6 scalar/two-layer,6x4 scalar,10x8
+scalar and14x6 three-layer shapes. Stock private allocation height includes
+both planes, unlike FeMe's outgoing logical height. Normalize a stock height
+only when validated logical dimensions, exact pitch and exact64KiB-rounded
+compact data extent establish the canonical contract. Do not infer this from
+base pitch alone or normalize older owned metadata by divisibility alone.
+
+FeMe exports retain their separately charged version1 trailers and logical
+private height. New interleaved plane tables must exactly match validated
+canonical geometry, including the complete data extent and every plane's
+offset/row/slice/sample stride. Older256-byte-row/512-byte-slice plane-major
+metadata retains its explicit bounds/nonoverlap checks. Larger allocations
+still require valid metadata; malformed trailers never fall back to canonical
+storage. The unused stock UAV allocation permission is restricted for planar
+resources without enabling UAV states or views.
+
+Plane data-access validation uses the actual row/height span, not the shared
+array stride, so adjacent planes retain independent states and pending split
+transitions. Native scalar/array canonical/new-version1/legacy imports cover
+all three formats at8x6,6x4,10x8 and14x6, retaining malformed metadata, mapping
+rollback and UAV-state rejection. Twelve required public process controls add
+both cross-UMD directions with unchanged payload/padding/guard, upload,
+exporter-retirement and fresh replay oracles. The six independent stock
+source-copy controls remain: stock-to-stock planar imported readback still
+removes independently, and is not claimed as passing parity or a new exception.
+Unknown foreign layouts and remaining W2 operations/accounting stay open.
+
 Profile230 separately measured the refusal boundary for the then-unrecognized
 stock R32_FLOAT mip/array import. Stock import succeeded, but the owned
 rejection removes the device. Providing valid private sizes while retaining

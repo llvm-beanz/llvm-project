@@ -771,6 +771,39 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v237 measured planar interoperability
+
+The profile236 measurements establish compact NV12/P010/P016 DWORD rows,
+array-major adjacent luma/chroma planes and16-byte full-layer strides. Stock
+private height includes both planes. Production normalizes only an independently
+validated logical description with exact base pitch and64KiB-rounded compact
+extent; owned outgoing logical private height is unchanged. All63 locally
+supported storage formats now have explicit bounded canonical contracts.
+This is not admission of unknown foreign layouts.
+
+FeMe keeps charged version1 trailers. New interleaved tables must match exact
+validated canonical geometry; older256-byte-row/512-byte-slice plane-major
+metadata retains explicit bounds/nonoverlap checks. Malformed larger imports
+never fall back. Native canonical/new-version1/legacy scalar/array imports
+cover three formats at8x6,6x4,10x8 and14x6 with all thirteen malformed-header
+checks, mapping rollback and rejection of actual UAV initial states/transitions
+despite permissive stock allocation bindings. Actual plane payload spans,
+rather than their shared array stride, preserve independent plane state and
+split-transition validation.
+
+Twelve required process gates add both cross-UMD directions for all three
+scalar/two-layer shapes with full payload/padding/guards, unchanged upload,
+exporter/list/allocator/handle retirement and fresh replay. Six independent
+stock source-copy controls remain; stock-to-stock planar imported readback
+still removes and is not passing parity or a new refusal exception.
+Profile237/bridge24 has9323 required/9344 compiler/9378 registrations and1248
+sharing/830 process controls. Initial compiler/DDI4 pass in8.27s and all1372
+selected public controls pass in124.55s, including every new gate and existing
+plane/state/sharing controls
+(`build-rel\w2-v237-{native,public}-initial.log`).
+Clean full validation is pending. Unknown-layout clean refusal, compiler/
+construction accounting and remaining W2 operations are not inferred.
+
 #### Profile v236 measured BC shared layouts
 
 The profile235 diagnostic independently passes168 guarded controls across all21

@@ -514,7 +514,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(FEME_WARP_PROFILE_VERSION 236)
+  set(FEME_WARP_PROFILE_VERSION 237)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -831,7 +831,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       set(process_flag "--reference-shared-texture-to-owned")
     endif()
     foreach(shape IN ITEMS uint rgba8 bc1 uint-1d rgba8-1d
-        mips array 1d-array volume ${WARP_TYPED_SHARED_SHAPES})
+        mips array 1d-array volume nv12 nv12-array p010 p010-array p016 p016-array
+        ${WARP_TYPED_SHARED_SHAPES})
       set(gate "os-routed-warp-compiler-${route}-shared-texture-process-${shape}")
       feme_add_probe_test(NAME "${gate}"
         COMMAND warp-compiler-harness "${process_flag}" "${shape}")

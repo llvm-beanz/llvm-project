@@ -1366,6 +1366,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 measured planar interoperability (profile237)
+
+The fifteen original stock captures and eighteen guarded process diagnostics
+establish compact NV12/P010/P016 array-major adjacent planes: DWORD rows and
+16-byte full-layer strides. Stock private height includes both planes; normalize
+only an exactly validated canonical allocation. Owned outgoing height stays
+logical. Charged version1 trailers remain; new interleaved tables must exactly
+match canonical geometry, while older256-byte-row/512-byte-slice plane-major
+metadata remains readable. Malformed larger imports never fall back.
+
+Planar imports restrict unused allocation UAV permission without enabling UAV
+states/views. Plane access checks use actual plane spans, preserving independent
+states and splits. Native canonical/new-version1/legacy scalar/array controls
+cover all three formats at8x6,6x4,10x8 and14x6 with malformed metadata/mapping
+rollback and UAV-state rejection.
+
+Profile237/bridge24 adds12 required cross-UMD process gates, for9323 required/
+9344 compiler/9378 registrations and1248 sharing/830 process controls.
+Initial compiler/DDI4 pass in8.27s; all1372 selected public controls pass in
+124.55s, including every new gate and existing plane/state/sharing controls.
+Full clean validation is pending. Six stock source-copy controls remain;
+stock-to-stock planar import still fails independently and is not claimed as
+passing parity or a new refusal exception. Unknown-layout refusal, full
+construction/accounting and remaining W2 operation matrices stay open.
+
 ### W2 measured BC shared layouts (profile236)
 
 The168 independent guarded process measurements justify explicit admission of
