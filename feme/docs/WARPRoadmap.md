@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 uncompressed cube seams (profile240)
+
+Adds256 required controls for the other eight existing uncompressed sampler
+fixture formats. All nine formats now have288 cube/cube-array typed/typeless,
+dynamic/static, owned/reference normal/held seam controls using independent
+literal edge/corner taps and scalar values. Point samples, nulls, dimensions,
+live replacements, source/output guards and replay remain mandatory. Shared
+filterability validation removes a duplicate whitelist, retaining integer and
+noncube rejection before device work; six negative CLI checks pass.
+
+Initial288 controls pass256 and fail32 stock-only R8/RGBA8 UNORM corner cases,
+with maximum absolute error0.000010252. D3D11.3 section7.18.16.2 permits
+format-precision fixed-point filtering. Only these reference stored-channel
+linear corners use a one-UNORM8-codepoint bound; owned checks retain1e-6 and
+the existing two-ULP corner floor. No point/edge, missing-channel, null,
+floating/SRGB or BC check is relaxed, and no production filtering changes.
+All288 controls then pass in58.14s.
+
+Profile240/bridge24 has10027 required/10048 compiler/10082 total registrations.
+Standalone sampled-only RG8/R16/RG16 UNORM fixtures, other admitted binding/
+resource/state/query/indirect/removal matrices, full construction/accounting
+and unknown-layout clean refusal remain open. W2 is not complete.
+
 ### W2 compressed cube seams and HDR cancellation (profile239)
 
 The existing80-lane seam workload now covers all14 BC formats on cube/cube-array

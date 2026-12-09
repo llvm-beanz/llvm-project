@@ -9245,7 +9245,8 @@ HRESULT exerciseTextureViews(
     bool MirrorSampling = false, bool LargeStaticSampling = false,
     bool BatchSplit = false,
     D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT,
-    bool AnisotropicSampling = false, bool CubeSeams = false) {
+    bool AnisotropicSampling = false, bool CubeSeams = false,
+    bool ReferenceRuntime = false) {
   bool Volume = Dimension == TextureViewDimension::Texture3D;
   bool CubeArray = Dimension == TextureViewDimension::TextureCubeArray;
   bool Cube = CubeArray || Dimension == TextureViewDimension::TextureCube;
@@ -10535,8 +10536,14 @@ HRESULT exerciseTextureViews(
             // Two affine samples, with slopes1/10 and 8-bit subtexel precision.
             Tolerance = 2.0 * (1.0 + 10.0) / 256.0;
           }
+          bool Corner = CubeSeams && (Thread & 1) && Thread / 4 >= 12;
+          // D3D11.3 7.18.16.2 permits format-precision fixed-point filtering.
+          // Keep the owned implementation on the stricter float oracle.
+          if (ReferenceRuntime && Corner && Normalized && !SRGB &&
+              C < Components)
+            Tolerance = 1.0 / 255.0;
           // Three-face corner averages can round at intermediate float steps.
-          if (BC6 || (CubeSeams && (Thread & 1) && Thread / 4 >= 12)) {
+          if (BC6 || Corner) {
             float Magnitude = std::abs(Wanted);
             float ULP = std::nextafter(Magnitude,
                                        std::numeric_limits<float>::infinity()) -
@@ -14223,23 +14230,8 @@ int wmain(int Argc, wchar_t **Argv) {
         }
   }
   if (CubeSeamSamplerViews &&
-      ((NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT &&
-        NarrowFormat != DXGI_FORMAT_BC1_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC1_UNORM_SRGB &&
-        NarrowFormat != DXGI_FORMAT_BC2_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC2_UNORM_SRGB &&
-        NarrowFormat != DXGI_FORMAT_BC3_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC3_UNORM_SRGB &&
-        NarrowFormat != DXGI_FORMAT_BC4_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC4_SNORM &&
-        NarrowFormat != DXGI_FORMAT_BC5_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC5_SNORM &&
-        NarrowFormat != DXGI_FORMAT_BC6H_UF16 &&
-        NarrowFormat != DXGI_FORMAT_BC6H_SF16 &&
-        NarrowFormat != DXGI_FORMAT_BC7_UNORM &&
-        NarrowFormat != DXGI_FORMAT_BC7_UNORM_SRGB) ||
-       (TextureDimension != TextureViewDimension::TextureCube &&
-        TextureDimension != TextureViewDimension::TextureCubeArray))) {
+      TextureDimension != TextureViewDimension::TextureCube &&
+      TextureDimension != TextureViewDimension::TextureCubeArray) {
     report("Unsupported cube seam sampler fixture", E_INVALIDARG);
     return 2;
   }
@@ -15354,7 +15346,7 @@ int wmain(int Argc, wchar_t **Argv) {
         BatchSplitTextureViews,
         BatchSplitTextureViews && Argc == 4 ? D3D12_COMMAND_LIST_TYPE_COMPUTE
                                             : D3D12_COMMAND_LIST_TYPE_DIRECT,
-        AnisotropicSamplerViews, CubeSeamSamplerViews);
+        AnisotropicSamplerViews, CubeSeamSamplerViews, Reference);
   if (SUCCEEDED(Result) && Commands)
     Result = exerciseCommands(Device.Get(),
                               DXILCommands || Coexist ? &DXIL : nullptr);

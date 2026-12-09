@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v240 uncompressed cube seams
+
+Adds256 required controls for the eight other existing uncompressed sampler
+fixture formats. All nine now have288 required cube/cube-array, typed/typeless,
+dynamic/static, owned/reference normal/held seam controls, retaining literal
+edge/corner coordinates, independent scalar decoding, point controls, nulls,
+dimensions, live replacements, source/output guards and replay. The shared
+narrow-sampler filterability validation replaces a duplicate seam whitelist.
+Six owned/reference CLI negatives still reject UINT sampling and2D/3D seam
+dimensions with pre-device E_INVALIDARG and exit2; these are fixture checks,
+not evidence of general public clean refusal.
+
+Initial288 controls pass256 and fail32 stock-only R8/RGBA8 UNORM three-face
+corner controls; maximum absolute error0.000010252. Owned results already pass.
+D3D11.3 section7.18.16.2 requires fixed-point format precision, not FP32
+arithmetic. Only stock-reference stored UNORM8 channels at linear three-face
+corners now permit one normalized8-bit codepoint. Owned1e-6/two-ULP corner
+checks and all point/edge, missing-channel, null, floating/SRGB and BC checks
+remain unchanged. No production/runtime/capability/ABI change.
+All288 controls pass in58.14s afterward, with exact names audited.
+Logs: `build-rel\w2-v240-{seams-initial,seams-fixed,invalid-*}.log`.
+
+Profile240/bridge24 has10027 required/10048 compiler/10082 total registrations.
+The three sampled-only RG8/R16/RG16 UNORM standalone fixture families,
+remaining admitted matrices, construction/accounting and unknown-layout clean
+refusal remain open; this is not W2 completion.
+
 #### Profile v239 compressed cube seams and HDR cancellation
 
 Adds448 required controls for all14 BC formats on cube/cube-array typed/

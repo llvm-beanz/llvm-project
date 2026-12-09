@@ -514,7 +514,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(FEME_WARP_PROFILE_VERSION 239)
+  set(FEME_WARP_PROFILE_VERSION 240)
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")
@@ -2200,7 +2200,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
             "${WARP_DXIL_DIMENSION_${shape}_FIXTURE}")
         string(APPEND FEME_WARP_DIMENSION_IMAGE_GATES "    \"${gate}\",\n")
         foreach(sampling IN ITEMS "" "static-")
-          foreach(format IN ITEMS float32x4 bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb
+          foreach(format IN ITEMS float32x4 float32 float32x2
+              float16 float16x2 float16x4 unorm8 unorm8x4 srgb
+              bc1 bc1-srgb bc2 bc2-srgb bc3 bc3-srgb
               bc4 bc4-snorm bc5 bc5-snorm bc6 bc6-sfloat bc7 bc7-srgb)
             foreach(storage IN ITEMS typed typeless)
               set(storage_args "")

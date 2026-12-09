@@ -3267,6 +3267,27 @@ no shader Float64 capability or ABI/storage change. A focused uncompressed
 regression isolates the same cancellation at all eight corners, independently
 of BC decoding. Existing tolerances are not relaxed.
 
+Profile240 extends the same seam workload to the other eight existing
+uncompressed sampler-fixture formats: R32/RG32 FLOAT, R16/RG16/RGBA16 FLOAT,
+R8/RGBA8 UNORM and RGBA8 SRGB. Together with RGBA32 FLOAT,288 required controls
+cover cube/cube-array, typed/typeless storage, dynamic/static samplers and
+owned/reference normal/held routes. Independent literal edge/corner taps,
+scalar decoding, point controls, nulls, dimensions, replacements, source/output
+guards and replay remain required. Shared narrow-sampler filterability validation
+replaces the duplicate seam-only whitelist; integers and noncube shapes retain
+pre-device rejection. This does not admit new production formats.
+
+The initial stock-only R8/RGBA8 UNORM corner differences reach0.000010252;
+owned controls pass the existing strict oracle. The
+[D3D11.3 filtering arithmetic requirement](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#TextureFilteringArithmeticPrecision)
+requires fixed-point filtering to retain at least format precision, not FP32
+precision. Only stock-reference linear three-face corners in stored UNORM8
+channels therefore allow one normalized8-bit codepoint. Owned results retain
+the existing1e-6/two-ULP checks. Reference point/edge samples, missing channels,
+nulls, floating/SRGB and all BC checks remain unchanged. No production decoder
+or filtering change is made. The sampled-only RG8/R16/RG16 UNORM families are
+not yet standalone fixtures, and broader W2 matrices remain open.
+
 Native BC1-BC7 scalar/array2D Load controls additionally reuse the compressed
 source fixtures and independent first-row float oracles on typed/typeless
 storage. Component mappings select blue/red or forced one/zero. Negative/upper
