@@ -1376,6 +1376,12 @@ A calibrated real allocation denial precedes successful compilation, genuine
 tight-quota compiler OOM, recovery, native invalid-input failure, unrelated exit,
 timeout and a final fresh-worker recovery. No host-wide pressure is generated.
 
+Clean `6258ad353a13` passes native/compiler/isolation7 in45.77s and both direct
+eight-control worker experiments. Actual `check-feme`, after the same-shell
+FeMe Vulkan identity preflight, passes4585 expanded/1504 unique physical cases
+in515.84s,15 skipped/10 unsupported. Main/package compiler hashes match and the
+public native provenance control identifies that exact source revision.
+
 This is an experimental prerequisite, not the public compilation path or a
 complete memory boundary. Finish checked executable/reflection/binding transport
 and parent loading/execution without unaccounted LLVM/ORC construction; pre-admit
@@ -2752,6 +2758,11 @@ its exact storage and allocation header are admitted before malloc, failed
 allocations recover locally, and weak references keep the lease through free.
 The first-admission construction counterexample in the table is unchanged;
 this is not full LLVM/ORC construction or retained-metadata accounting.
+
+Checkpoint244 additionally validates the kernel-limited compiler-process
+candidate described above. Executable/binding transport, parent-side execution
+and complete startup/transport/lifetime admission are not yet implemented; the
+table's compiler-construction and unknown-layout prerequisites remain open.
 
 Further passing profile controls cannot substitute for these prerequisites.
 W2 remains in progress; the static-sampler option2 decision remains the only

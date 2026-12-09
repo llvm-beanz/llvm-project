@@ -821,6 +821,31 @@ reserve worker/transport storage from the existing process-wide cap and avoid
 unaccounted LLVM/ORC reconstruction in the parent. Profile242/bridge24 and all
 public registrations remain unchanged. W2 remains incomplete.
 
+Clean implementation `6258ad353a13df8430fd2f2f636e3b7580bf4d64` passes the
+seven native/compiler/ownership/isolation files in45.77s. Both direct8-control
+experiments pass, each observing a real tight compiler limit/peak of1982464
+bytes and the tagged allocation failure. Maximum normal DXBC/DXIL compilation
+peaks in these controls are4677632/4546560 bytes of private commit, not total
+resident memory. The supervisor's inspected PE imports are only Windows/CRT
+dependencies; its CMake
+link list contains no compiler libraries. A rebuilt/refreshed package reports
+the exact committed compiler source and matches the main compiler DLL hash.
+
+The actual assertion-enabled, sccache/no-PCH `check-feme` target passes4585
+expanded/1504 unique physical cases in515.84s,15 skipped/10 unsupported, after
+the same-shell joined Vulkan summary confirms `FeMe CPU Vulkan Device`.
+Logs: `build-rel\w2-v244-{full-source,committed-build,committed-provenance,
+committed-focused,committed-isolation-dxbc,committed-isolation-dxil,
+supervisor-imports,binary-hashes,vulkan-preflight,check-feme}.log`.
+Compiler/main/package SHA256:
+`b686f210bd123fd0f8521e8a5dbfc078f0d644113e417710afb4d858da7b1e12`;
+shim `4abd3057dac5523743cd7c72e81b6765925183b66dc663cc1d44b340f0d318dd`;
+worker `067653f74d865409ccbd3842c9aab6e809260dfbe78a29de743e6b69b2e56037`;
+supervisor `cba1220b47cb0b8e9273095b98f0218e9f63e4aa91bbadaf37f57fb10e1ce9c6`.
+The checkpoint changes no production compiler implementation or Vulkan
+advertisement. This is not a new complete public10976-gate sweep; checkpoint243
+retains its separately pinned public quota/ownership/regression evidence.
+
 #### Checkpoint243 fallible shared-JIT ownership
 
 Implementation `ac682e3848c9` removes allocation-then-charge from shared stage
