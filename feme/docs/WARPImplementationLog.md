@@ -771,6 +771,39 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Profile v239 compressed cube seams and HDR cancellation
+
+Adds448 required controls for all14 BC formats on cube/cube-array typed/
+typeless resources with dynamic/static samplers and owned/reference normal/held
+routes. The existing80-lane workload covers all12 edges/eight corners, point
+controls, independent literal face/tap coordinates and scalar decoded values,
+linear-space face mixing, nulls, live replacements, dimensions, complete
+physical/source/output guards, fresh replay and held lifetimes. BC1-BC5 retain
+their varying blocks; BC6 mode11 and BC7 mode6 use zero-index uniform endpoint
+blocks with independent literal half/UNORM values and eight-entry palettes
+distinguishing cube-array elements. Existing spatial multi-mode decoder tests
+are retained.
+
+The initial480 seam controls pass472 and expose eight owned signed-BC6H
+cube-array failures. Word441..443 loses a small residual:
+actual-0.001953125 versus scalar-0.00231806445; all stock routes pass.
+The new uncompressed runtime regression independently reproduces HDR corner
+cancellation at all eight corners before any runtime change. Weighted corner
+filtering now distributes the ambiguous tap's weight to the three actual taps
+and accumulates in FP64 before final FP32 conversion. Noncorner, nearest,
+comparison and MIN/MAX behavior is unchanged; no tolerance, public Float64
+capability, ABI or retained-storage change. All26 cube runtime tests pass
+afterward in9.47s.
+Fail-before logs: `build-rel\w2-v239-{seams-initial,corner-before}.log`;
+pass-after unit log: `build-rel\w2-v239-cube-unit-fixed.log`.
+All1216 exact required public cube-sampler controls pass after the fix in239.04s,
+including all448 new BC seam gates, the repaired eight signed-HDR failures and
+all32 prior float seam gates. Compiler/DDI4 pass in7.64s. Exact registered/
+required/PASS names and matching main/package compiler DLLs are audited.
+Logs: `build-rel\w2-v239-{cube-public-fixed,focused-initial}.log`.
+Profile239/bridge24 has9771 required/9792 compiler/9826 total registrations.
+Remaining W2 admission/refusal and operation-matrix gates are not inferred.
+
 #### Profile v238 bounded residency handle scratch
 
 MakeResident/Evict share caller-stack storage for32 actual heap occurrences,

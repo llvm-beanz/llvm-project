@@ -6,6 +6,14 @@
   "resource_heap_descriptor_limit": 1000000,
   "shader_visible_sampler_limit": 2048,
   "historical_scope_note": "Versioned scope entries describe evidence at their original bridge/profile revision. Current public admission is given by the top-level capability fields and public_runtime_binding_scope.",
+  "compressed_cube_seam_scope": [
+    "profile239 adds448 required BC1-BC7 cube/cube-array typed/typeless seam gates across all14 formats, dynamic/static samplers and owned/reference normal/held routes",
+    "the existing80-lane shader covers all12 edges and eight corners with literal face/tap coordinates, point controls and independent scalar decoded linear-space blending",
+    "BC1-BC5 retain varying blocks; BC6 mode11 and BC7 mode6 use zero-index uniform endpoint blocks with literal half/UNORM values and eight-entry palettes distinguishing cube-array elements; existing spatial multi-mode decode tests remain",
+    "nulls, logical dimensions, live descriptor/sampler replacements, complete physical/source/output guards, fresh replay and held recording teardown remain mandatory",
+    "shared weighted corner filtering distributes the ambiguous corner weight over real taps and accumulates in FP64 before final FP32 conversion, preserving HDR cancellation without relaxing tolerances; noncorner, nearest, comparison and MIN/MAX paths are unchanged",
+    "this is internal CPU arithmetic, not shader Float64 admission, an ABI change, complete sampler/binding acceptance, full construction/accounting or unknown-layout clean refusal"
+  ],
   "native_residency_scratch_scope": [
     "profile238 uses32 caller-stack handles for actual heap occurrences in MakeResident/Evict;32 covers measured inbox-runtime batches, not a DDI maximum",
     "arbitrary larger native lists retain exact-size fallible heap storage with a temporary charge held through the original single KMD callback and freed before charge retirement",

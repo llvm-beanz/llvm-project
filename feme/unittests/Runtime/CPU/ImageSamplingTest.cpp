@@ -7368,6 +7368,40 @@ TEST_F(ImageSamplingTest, SampleCubeSeamlessCornerAveragesThreeFaces) {
   EXPECT_NEAR(Out[0], 88.3f, 3.0f);
 }
 
+TEST_F(ImageSamplingTest, SampleCubeCornerPreservesHDRCancellation) {
+  float Storage[6][2][2][4];
+  FemeImageSubresourceLayout Layout;
+  FemeImageDescriptor Img =
+      makeImage2DArray(Storage, sizeof(Storage), 2, 2, 6,
+                       ResourceFormat::R32G32B32A32_FLOAT, Layout);
+  FemeImageDescriptor ImageHeap[] = {Img};
+  FemeSamplerDescriptor SamplerHeap[] = {
+      makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge)};
+  SampleCubeFn Fn = resolve<SampleCubeFn>(
+      addWrapper("sample_cube_hdr_corner", "feme.cpu.image.sample.cube.v4f32"));
+  constexpr float Residual = 1.0f / 1024;
+  for (unsigned Corner = 0; Corner < 8; ++Corner) {
+    unsigned FaceX = Corner & 1 ? 1 : 0;
+    unsigned FaceY = Corner & 2 ? 3 : 2;
+    unsigned FaceZ = Corner & 4 ? 5 : 4;
+    for (unsigned Face = 0; Face < 6; ++Face)
+      for (unsigned Y = 0; Y < 2; ++Y)
+        for (unsigned X = 0; X < 2; ++X)
+          for (unsigned C = 0; C < 4; ++C)
+            Storage[Face][Y][X][C] = Face == FaceX   ? 65504.0f
+                                     : Face == FaceY ? -65504.0f
+                                     : Face == FaceZ ? Residual
+                                                     : 1000.0f;
+    float Out[4];
+    Fn(ImageHeap, 1, SamplerHeap, 1, 0, 0, Corner & 1 ? -1.0f : 1.0f,
+       Corner & 2 ? -1.0f : 1.0f, Corner & 4 ? -1.0f : 1.0f, 0.0f, 0.0f, 0.0f,
+       0.0f, 0.0f, 0.0f, 0.0f, true, 0.0f,
+       -std::numeric_limits<float>::infinity(), true, Out);
+    for (float Component : Out)
+      EXPECT_NEAR(Component, Residual / 3, 0.00000001f) << "corner " << Corner;
+  }
+}
+
 // Roadmap H19a: `feme.cpu.image.store.2d.v4f32`/`.v4i32`, the write-side
 // counterpart of `feme.cpu.image.load.2d.*` for a plain, non-arrayed,
 // non-multisampled storage image.

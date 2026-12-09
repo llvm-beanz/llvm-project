@@ -9151,7 +9151,45 @@ constexpr BCSamplerFixture BC7SamplerFixtures[4] = {
       {163, 191, 199, 183},
       {203, 214, 222, 206}}}};
 
-double cubeSeamValue(UINT Thread, UINT Channel, bool CubeArray) {
+BCSamplerFixture uniformBCSeamFixture(bool BC6, bool Signed, UINT Case) {
+  // BC6 mode11 endpoints and literal decoded half bits; all indices are zero.
+  constexpr UINT16 UnsignedEndpoints[] = {0, 1, 128, 256, 384, 512, 768, 1023};
+  constexpr UINT16 UnsignedHalves[] = {0,      0x002e, 0x0f8f, 0x1f0f,
+                                       0x2e8f, 0x3e0f, 0x5d0f, 0x7bff};
+  constexpr UINT16 SignedEndpoints[] = {513, 768, 896, 0, 1, 128, 256, 511};
+  constexpr UINT16 SignedHalves[] = {0xfbff, 0xbe1f, 0x9f1f, 0,
+                                     0x005d, 0x1f1f, 0x3e1f, 0x7bff};
+  constexpr UINT16 BC7Endpoints[] = {0, 18, 36, 54, 72, 90, 108, 127};
+  Case %= 8;
+  BCSamplerFixture Fixture{};
+  UINT Position = 0;
+  auto Write = [&](UINT Value, UINT Bits) {
+    for (UINT I = 0; I < Bits; ++I, ++Position)
+      Fixture.Block[Position / 8] |=
+          static_cast<unsigned char>(((Value >> I) & 1) << (Position % 8));
+  };
+  UINT16 Value;
+  if (BC6) {
+    Write(3, 5);
+    for (UINT I = 0; I < 6; ++I)
+      Write((Signed ? SignedEndpoints : UnsignedEndpoints)[Case], 10);
+    Value = (Signed ? SignedHalves : UnsignedHalves)[Case];
+  } else {
+    // BC7 mode6, identical RGBA endpoints, zero p-bits and zero indices.
+    Write(1 << 6, 7);
+    for (UINT I = 0; I < 8; ++I)
+      Write(BC7Endpoints[Case], 7);
+    Value = 2 * BC7Endpoints[Case];
+  }
+  for (UINT X = 0; X < 4; ++X)
+    for (UINT C = 0; C < 4; ++C)
+      Fixture.FirstRow[X][C] = Fixture.SecondRow[X][C] =
+          BC6 && C == 3 ? 0x3c00 : Value;
+  return Fixture;
+}
+
+template <typename DecodeTexel>
+double cubeSeamValue(UINT Thread, bool CubeArray, DecodeTexel Decode) {
   struct Tap {
     UINT Face;
     double X, Y;
@@ -9171,8 +9209,13 @@ double cubeSeamValue(UINT Thread, UINT Channel, bool CubeArray) {
   UINT Case = Thread / 4, Index = Thread & 1;
   UINT FirstFace = CubeArray ? 6 + 6 * ((Thread / 2) & 1) : 0;
   auto Value = [&](Tap T) {
-    return Index * 1000 + 100 + (FirstFace + T.Face) * 40 + T.X + 10 * T.Y +
-           Channel * 10000;
+    UINT X = static_cast<UINT>(T.X), Y = static_cast<UINT>(T.Y);
+    double FX = T.X - X, FY = T.Y - Y;
+    UINT X1 = std::min(X + 1, 3u), Y1 = std::min(Y + 1, 3u);
+    UINT Face = FirstFace + T.Face;
+    return (1 - FY) *
+               ((1 - FX) * Decode(Face, X, Y) + FX * Decode(Face, X1, Y)) +
+           FY * ((1 - FX) * Decode(Face, X, Y1) + FX * Decode(Face, X1, Y1));
   };
   if (!Index) {
     Tap Point = Taps[Case][0];
@@ -9225,7 +9268,9 @@ HRESULT exerciseTextureViews(
   bool BC45Signed =
       Narrow == DXGI_FORMAT_BC4_SNORM || Narrow == DXGI_FORMAT_BC5_SNORM;
   bool Compressed = BC1 || BC2 || BC3 || BC4 || BC5 || BC6 || BC7;
-  auto BC67Fixture = [BC6, BC6Signed](UINT Case) -> const BCSamplerFixture & {
+  auto BC67Fixture = [BC6, BC6Signed, CubeSeams](UINT Case) {
+    if (CubeSeams)
+      return uniformBCSeamFixture(BC6, BC6Signed, Case);
     return BC6 ? BC6SamplerFixtures[BC6Signed ? 1 : 0][Case % 3]
                : BC7SamplerFixtures[Case % 4];
   };
@@ -10291,12 +10336,6 @@ HRESULT exerciseTextureViews(
           MirrorRow = !Index && Thread == 2 ? 0 : 1;
         }
         for (UINT C = 0; C < 4; ++C) {
-          if (CubeSeams) {
-            float Value = static_cast<float>(
-                Null && !Index ? 0 : cubeSeamValue(Thread, C, CubeArray));
-            std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
-            continue;
-          }
           UINT Channel = !Sampling && !Index ? (C == 0 ? 2u : 0u) : C;
           auto DecodeColor = [SRGB, Channel](double Encoded) {
             if (!SRGB || Channel == 3)
@@ -10334,7 +10373,7 @@ HRESULT exerciseTextureViews(
                   return -1.0;
                 bool Seven = (Case & 1) == 0;
                 const UINT Codes[] = {2, 3, 6, 7};
-                UINT Code = Codes[(X + Row) & 3];
+                UINT Code = Codes[(X + (MirrorSampling ? Row : 0)) & 3];
                 if (!Seven && Code >= 6)
                   return Code == 7 ? 1.0 : (BC45Signed ? -1.0 : 0.0);
                 double Low = BC45Signed ? -100 : 50;
@@ -10396,6 +10435,15 @@ HRESULT exerciseTextureViews(
             }
             return double(Texel + Row * 10 + Channel * 10000);
           };
+          if (CubeSeams) {
+            double Sample = cubeSeamValue(
+                Thread, CubeArray, [&](UINT Face, UINT X, UINT Y) {
+                  return Decode(Index * 1000 + 100 + Face * 40 + X, Y);
+                });
+            float Value = static_cast<float>(Null && !Index ? 0 : Sample);
+            std::memcpy(&Expected[1 + Thread * 8 + C], &Value, sizeof(Value));
+            continue;
+          }
           double LinearBorder =
               StaticSampling ? (C == 3 ? 1.0 : 0.0) : Border[C] / 8;
           if (C >= Components)
@@ -14175,7 +14223,21 @@ int wmain(int Argc, wchar_t **Argv) {
         }
   }
   if (CubeSeamSamplerViews &&
-      (NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT ||
+      ((NarrowFormat != DXGI_FORMAT_R32G32B32A32_FLOAT &&
+        NarrowFormat != DXGI_FORMAT_BC1_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC1_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC2_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC2_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC3_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC3_UNORM_SRGB &&
+        NarrowFormat != DXGI_FORMAT_BC4_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC4_SNORM &&
+        NarrowFormat != DXGI_FORMAT_BC5_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC5_SNORM &&
+        NarrowFormat != DXGI_FORMAT_BC6H_UF16 &&
+        NarrowFormat != DXGI_FORMAT_BC6H_SF16 &&
+        NarrowFormat != DXGI_FORMAT_BC7_UNORM &&
+        NarrowFormat != DXGI_FORMAT_BC7_UNORM_SRGB) ||
        (TextureDimension != TextureViewDimension::TextureCube &&
         TextureDimension != TextureViewDimension::TextureCubeArray))) {
     report("Unsupported cube seam sampler fixture", E_INVALIDARG);

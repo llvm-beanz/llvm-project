@@ -1366,6 +1366,35 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compressed cube seams and HDR cancellation (profile239)
+
+The existing80-lane seam workload now covers all14 BC formats on cube/cube-array
+typed/typeless storage, dynamic/static samplers and owned/reference normal/held
+routes, adding448 required gates. Literal face/tap coordinates and independent
+scalar/block oracles check all12 edges/eight corners, point controls, linear
+face blending, nulls, dimensions, live replacements, replay and every source/
+physical/output guard. BC6/BC7 use uniform independently known endpoint blocks;
+existing multi-mode spatial decode controls remain unchanged.
+
+Initial480 seam controls expose eight owned signed-BC6H cube-array failures;
+stock passes. The old weighted corner blend loses a small residual after
+cancelling opposite-sign HDR values. Shared CPU filtering now distributes the
+ambiguous tap's weight over the three real taps and accumulates in FP64 before
+FP32 conversion, only for weighted corners. No tolerance, noncorner/nearest/
+comparison/MIN/MAX path, capability or ABI change. A focused uncompressed
+all-eight-corners regression fails before the fix and passes afterward;
+all26 cube runtime unit tests pass.
+
+After the fix, all1216 exact required cube-sampler controls pass in239.04s,
+including every448 new BC seam gate and all32 prior float seam gates.
+Compiler/DDI4 pass in7.64s. Existing scalar tolerances and byte guards remain
+unchanged; the eight failed controls are repaired, not skipped or relabeled.
+
+Profile239/bridge24 has9771 required/9792 compiler/9826 total registrations.
+This closes a bounded BC seam gap, not all retained-shader/binding/filter
+matrices, construction/accounting or unknown-layout clean refusal; W2 remains
+in progress.
+
 ### W2 bounded residency handle scratch (profile238)
 
 Native MakeResident/Evict use32 inline caller-stack handles, preserving duplicate

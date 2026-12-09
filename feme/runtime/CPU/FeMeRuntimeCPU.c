@@ -11480,6 +11480,26 @@ femeRTSampleCubeLinearAtLevel(const FemeRTImageDescriptor *Img, uint32_t Level,
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(Img, Level, LayerBase,
                                                 BaseFace, S.X1, S.Y1, Size,
                                                 &Amb11, /*ApplySwizzle=*/1);
+  if ((Amb00 || Amb10 || Amb01 || Amb11) && ReductionMode != 1 &&
+      ReductionMode != 2) {
+    // Distribute the corner weight before blending to preserve HDR
+    // cancellation.
+    double Wx = S.Wx, Wy = S.Wy;
+    double Weights[4] = {(1.0 - Wx) * (1.0 - Wy), Wx * (1.0 - Wy),
+                         (1.0 - Wx) * Wy, Wx * Wy};
+    uint32_t Corner = Amb00 ? 0 : Amb10 ? 1 : Amb01 ? 2 : 3;
+    double SharedWeight = Weights[Corner] / 3.0;
+    for (uint32_t I = 0; I < 4; ++I)
+      Weights[I] = I == Corner ? 0.0 : Weights[I] + SharedWeight;
+    FemeRTv4f32 Taps[4] = {T00, T10, T01, T11}, Result;
+    for (uint32_t C = 0; C < 4; ++C) {
+      double Value = 0.0;
+      for (uint32_t I = 0; I < 4; ++I)
+        Value += (double)Taps[I][C] * Weights[I];
+      Result[C] = (float)Value;
+    }
+    return Result;
+  }
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner (a bilinear footprint spans at most a 2x2 texel square, which
   // can straddle at most one cube corner at a time).

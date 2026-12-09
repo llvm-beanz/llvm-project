@@ -3244,6 +3244,29 @@ no decoder, Vulkan behavior or bridge/artifact/KMD ABI change is introduced.
 Seams/edges and the broader sampling/resource/binding/synchronization matrix
 remain open.
 
+Profile239 adds448 required compressed cube/cube-array seam controls: all14
+BC1-BC7 formats, typed/matching typeless storage, dynamic/static samplers and
+owned/reference normal/held routes. The existing80-lane seam shader covers all12
+edges and eight corners with independent literal face/tap coordinates, point
+controls, bilinear within-face interpolation and linear-space face averaging.
+BC1-BC5 retain their spatially varying blocks and scalar decode oracles;
+BC6 mode11 uses uniform zero-index blocks with literal endpoint/half pairs,
+including signed extrema and subnormals, and BC7 mode6 uses literal zero-p-bit
+UNORM endpoints. These isolate seam interpolation without calling the owned
+decoder or replacing the existing multi-mode first/two-row tests. Eight palette
+entries distinguish cube-array elements. Source/physical/output guards, nulls,
+live replacements, dimensions, replay and held lifetimes remain required.
+
+The new signed BC6H cube-array controls expose cancellation at a three-face HDR
+corner: stock WARP preserves a small residual while the old owned blend rounds
+it away. The shared CPU runtime now distributes the ambiguous corner's weight
+to the three real taps and accumulates their weighted values in FP64 before
+the final FP32 conversion. This applies only to weighted corner filtering;
+noncorner, nearest, comparison and MIN/MAX paths are unchanged. It introduces
+no shader Float64 capability or ABI/storage change. A focused uncompressed
+regression isolates the same cancellation at all eight corners, independently
+of BC decoding. Existing tolerances are not relaxed.
+
 Native BC1-BC7 scalar/array2D Load controls additionally reuse the compressed
 source fixtures and independent first-row float oracles on typed/typeless
 storage. Component mappings select blue/red or forced one/zero. Negative/upper
