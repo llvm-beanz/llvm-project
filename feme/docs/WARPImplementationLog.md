@@ -801,6 +801,23 @@ including all448 new BC seam gates, the repaired eight signed-HDR failures and
 all32 prior float seam gates. Compiler/DDI4 pass in7.64s. Exact registered/
 required/PASS names and matching main/package compiler DLLs are audited.
 Logs: `build-rel\w2-v239-{cube-public-fixed,focused-initial}.log`.
+Clean `a4a5fa499ee6` passes exact1231 combined public cube/residency/ownership
+controls in236.56s (1229 required and two existing placed-residency diagnostics),
+including all1216 cube-sampler controls and every448 new required BC seam gate.
+Compiler/DDI4 pass in6.78s. All11 actual quota phases, both at-limit positive
+markers, owner/cell denial/recovery, both trace modes and calibrated sizing8/
+submission6/residency74 allocation-free observations pass; positive native
+allocating calibrators and original-entry restoration remain mandatory.
+Main/package compiler SHA256:
+`f5b7b65b66ae0c7954793b2444ac1c7b7f9104c78ea37f5cdd4fb66a5d031222`;
+shim `8a11db0f93a442596c891148d82818ace3a373a8112017c56315722da6aa16a2`.
+Actual same-shell FeMe Vulkan preflight and `check-feme` pass4583 expanded/
+1502 unique physical cases in665.77s,15 skipped/10 unsupported. Exact registered/
+required/PASS names, source revision, DLL identity and protected history are
+audited. This is not a new complete9792 public sweep.
+Logs: `build-rel\w2-v239-{committed-public,committed-focused,
+committed-native-*,committed-*-allocations,check-feme,vulkan-preflight,
+full-source}.log`; session runner `validate_w2_v239.ps1`.
 Profile239/bridge24 has9771 required/9792 compiler/9826 total registrations.
 Remaining W2 admission/refusal and operation-matrix gates are not inferred.
 

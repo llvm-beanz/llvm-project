@@ -1390,6 +1390,13 @@ including every448 new BC seam gate and all32 prior float seam gates.
 Compiler/DDI4 pass in7.64s. Existing scalar tolerances and byte guards remain
 unchanged; the eight failed controls are repaired, not skipped or relabeled.
 
+Clean `a4a5fa499ee6` passes exact1231 combined cube/residency/ownership controls
+in236.56s (1229 required), compiler/DDI4 in6.78s, all11 actual quota phases,
+both at-limit positive markers, ownership/cell recovery, both trace modes and
+three calibrated allocation-free probes. Actual same-shell-preflight
+`check-feme` passes4583 expanded/1502 physical cases in665.77s,15 skipped/
+10 unsupported. This is scoped coverage, not all9792 public compiler controls.
+
 Profile239/bridge24 has9771 required/9792 compiler/9826 total registrations.
 This closes a bounded BC seam gap, not all retained-shader/binding/filter
 matrices, construction/accounting or unknown-layout clean refusal; W2 remains
