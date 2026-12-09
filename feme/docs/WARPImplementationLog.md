@@ -801,6 +801,20 @@ admission remain open. No bridge/profile/registration or policy changes.
 The production pre-admission compiler counterexample is not closed; neither
 prototype resource capacities nor this runtime split complete W2.
 
+The first committed public sweep catches a coupled test calibration regression:
+942/943 pass, but the memory probe reaches reflection rather than the required
+control-block denial. The larger real stage adds240 bytes across the two
+startup stages and120 bytes for the attempted stage. Its16-byte timestamp
+payload windows are recalibrated by23 entries (368 bytes), preserving distinct
+reflection/control-block failures. The mandatory phase diagnostic, not merely
+clean OOM or the harness exit code, detects and verifies the correction.
+The full native quota probe and exact public memory case pass (public4.80s).
+Original failing evidence is retained in
+`build-rel\w2-v248-initial-committed-public.log` and initial committed native logs;
+recovery evidence is `build-rel\w2-v248-calibration-{build,memory,public}.log`.
+These are diagnostic test inputs, not production admission constants or a
+scratch-size estimate. Clean full validation still remains pending.
+
 #### Checkpoint247 parent-resolved external references
 
 A real grouped sine DXIL fixture reproduces the checkpoint246 limitation:

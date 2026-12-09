@@ -13008,7 +13008,9 @@ RWByteAddressBuffer output : register(u0);
     return report("JIT mapping denial was not clean out-of-memory", E_FAIL);
   CodeWindow.Reset();
   QueryHeap.Reset();
-  Queries.Count = 8471;
+  // Calibrated timestamp payloads isolate reflection and control-block denial;
+  // the public test also requires each phase's compiler diagnostic.
+  Queries.Count = 8448;
   Result = report("Align retained compiler quota storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
@@ -13021,7 +13023,7 @@ RWByteAddressBuffer output : register(u0);
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Compiler denial was not clean out-of-memory", E_FAIL);
   QueryHeap.Reset();
-  Queries.Count = 8445;
+  Queries.Count = 8422;
   Result = report("Rebalance compiler quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
