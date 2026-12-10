@@ -807,7 +807,23 @@ and direct empty transport also pass. Actual owner65536, transport131072,
 retained-fault552730624 and precreation946536448 replace269's larger inline
 storage accounting; image/startup and object-plan bounds are unchanged.
 
-Clean-source full validation follows. Range/requirement/index rows and fixture
+Cleanc49464329618 passes main/package provenance, matching compiler DLL hashes
+and no compiler warnings, native13/126.06s and both standalone windows. All
+object-buffer, inspection, arena, module and new metadata controls pass.
+Eight exact17/19/21-control transports verify80 unchanged object plans and
+image/startup allowances, new owner/transport/precreation arithmetic, actual
+zero-member job retirement, metadata/code/import retirement and compiler-free
+static/PE linkage. Their active timeout controls process10436-10821 symbol
+requests before terminating at1000ms, exercising real module-row growth.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in709.89s,15 skipped/10 unsupported, with exactly269's names.
+Logs use build-rel\w2-v270-*; session validate_w2_v270.ps1/audit_w2_v270.py
+retain clean-source, exact-name, accounting/linkage and protected-history checks.
+No large-metadata shader, new-DLL mapping, public broker quota or CTS
+qualification is inferred.
+
+Range/requirement/index rows and fixture
 invocation/root tables still have64-row capacities. Complete those counted
 layouts, general signature/shader coverage, loader/stack/address accounting,
 production/public integration and the other W2 gates before claiming closure.

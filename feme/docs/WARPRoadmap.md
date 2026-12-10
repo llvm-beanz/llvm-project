@@ -1388,7 +1388,14 @@ Startup/empty/mixed passes3/30.45s after native handshake-error preservation
 (earlier3/31.43s). Measured owner/transport storage falls to
 65536/131072; the retained-fault baseline is552730624 and precreation946536448.
 Image/startup allowances and object-derived code arenas are unchanged.
-Clean-source full validation follows. Fixed64-row range/requirement/index and
+Cleanc49464329618 passes rebuilt main/package provenance and matching DLL
+hashes without compiler warnings, native13/126.06s, standalone windows and all
+inspection/arena/module/metadata controls. Eight exact17/19/21-control transports
+verify80 plans, compiler-free linkage and the new baseline; active timeout
+controls process10436-10821 symbol requests before termination at1000ms.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in709.89s,15 skipped/10 unsupported, preserving269's exact names
+(build-rel\w2-v270-*). Fixed64-row range/requirement/index and
 fixture invocation storage, general signature/shader coverage, complete loader/
 stack/address lifetimes, production broker integration/public quotas, unknown
 foreign-layout clean refusal and remaining admitted-operation matrices still
