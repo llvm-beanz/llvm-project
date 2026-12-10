@@ -154044,3 +154044,55 @@ W2 remains incomplete; no new accounting or clean-refusal exclusion is chosen.
 
 The preceding9878678 bytes retain SHA256
 a842acf88768ba69e37cc6ddff59641329bbe4fff43f5204b338a88a2249be8e.
+
+# W2 checkpoint261: shared compiler-free normalized root validation
+
+Implementation2282735e6b4c extracts the existing normalized root projection/
+checker into a static compiler-free helper. Production's opaque-shader entry
+and the supervisor project original requirements through the same borrowed
+reader mechanism. The supervisor uses its own retained records after shared
+metadata overwrite, checks compatible roots, wrong-space rejection, exact
+E_ABORT reader propagation and successful reuse before generated execution.
+No duplicate binding containers or compatibility algorithm are introduced.
+
+A guard-order review reproduces the initial extraction's access violation:
+an unreadable opaque shader with a null root was accessed before root-header
+validation. The added native regression fails0xc0000005 before the fix.
+Commit3210af44782d shares the input predicate and restores the original
+reject-before-shader-access order for null/malformed roots. Seven focused
+compiler/root/transport fixtures then pass17.00s. Superseded broad validation
+was stopped; pre-guard and explicit repro/fix logs are preserved separately.
+
+Clean guarded3210af44782d builds main/package with matching DLL hashes/native
+provenance. Native10 passes57.60s; exact943 public controls (941 required)
+pass330.84s; all eleven quota phases, three calibrated allocation probes and
+278 additional public root controls/198.53s pass. Both native and normalized
+root allocation observers pass, with normalized match/rejection/error/recovery
+making zero observed CRT allocations. All six15/17/19-control transports
+verify shared root checking after metadata overwrite, actual reader failures,
+fresh recovery and per-job482476032-byte retained-fault baseline restoration.
+Static linkage now includes the borrowed binding runtime and LLVM BinaryFormat/
+TargetParser/Support, but no IR, MLIR, ORC or compiler DLL. Private helpers
+remain unexported. The79785984-byte worker image fits its unchanged79822848-
+byte admission; stack10027008/startup89849856 are unchanged.
+
+Actual same-shell FeMe preflight and check-feme pass4590 expanded/1507 unique
+physical cases/522.84s,15 skipped/10 unsupported, preserving checkpoint260's
+exact names. Evidence is committed asdd4a39dd5fe5; final logs use
+build-rel\w2-v261-*. The construction counterexample persists: warmed success
+583 requests/151356 cumulative bytes before first admission; first-callback
+denial585/152444 with genuine E_OUTOFMEMORY, null shader and restored imports.
+Those are direct-import cumulative requests, not total/live/peak memory.
+Bridge24/profile242, protocol5 and the residency policy are unchanged.
+
+Next: extend transported compute metadata/execution beyond the single raw-UAV
+fixture, reusing the existing mixed image/sampler/CBV root-compatibility shader
+and the shared root helper. Validate actual range/requirement identities and
+parent-owned image/buffer/sampler preparation after worker retirement, including
+negative metadata and lifetime controls. General signature/resource semantics,
+additional loader images/stacks/address/startup lifetimes, production worker/
+callback integration, unknown foreign-layout clean refusal and remaining W2
+operation matrices remain required. W2 remains incomplete; no exclusion is added.
+
+The preceding9881529 bytes retain SHA256
+b0d6d6137836c68c2e681893e85d60b181b7b8d51b9314515af6ccd969415c47.
