@@ -155123,3 +155123,74 @@ W2 remains incomplete; no task-complete or milestone closure claim is made.
 
 The preceding9946558 bytes retain SHA256
 db920d1adfa25ab562c3534780f8e6cd14816e7e5e8bf287d50e59278b5dbf0a.
+
+# W2 checkpoint278: reusable canonical compute reflection
+
+Implementation03014ee23dfc extracts the pointer-free reflection schema, checked
+layout and retained views into FeMeWarpCompilerReflection, independent of
+compiler/IR/Object/ORC code. Protocol13 requires canonical (space, register,
+namespace) order, dense finite physical prefixes and correct variable-range row
+indices. Sort original requirements in the admitted worker domain without
+discarding duplicate declarations or their original function-name spans.
+
+The shared parent validator allocates nothing and uses a linear merge rather
+than quadratic scans of unbounded metadata. Exact declared-count/view-size
+equality prevents counted runtime consumers from reading an unvalidated tail.
+Validate metadata/signature spans, booleans/enums, root-constant span, shared
+alignment, original resource classification, register endpoints, source/heap
+overlap, finite heap bounds and original-to-execution range coverage. Keep the
+existing finite fixture identity oracles separate from this reusable contract.
+
+Add a real DXIL shader with two noinline helpers sharing one12-byte structured
+SRV, plus typed SINT SRV, CBV and raw UAV bindings in unrelated spaces/registers
+and2x2x1 threads. Its five original requirements cover four normalized bindings.
+The test root reader deduplicates identities; retained production binding/root
+queries still enumerate every original declaration. All six owned adoption
+denial/error/recovery cases execute existing production pipeline/workspace APIs
+with independent data, guard, old-target immutability, rebinding, resource-denial,
+cancellation, generated-unwind and recovery oracles after outer-owner transfer.
+
+The65-row metadata controls reject shorter declared counts, shuffled rows,
+overlapping physical storage, invalid classes, wrong variable-range indices and
+overflowing register spans; legal variable ranges and the register endpoint
+remain accepted. These checks allocate no additional storage. Initial focused
+five-file execution passes100.78s; canonical linear-validator execution passes
+five/84.13s, and final metadata ordering controls pass1/0.79s. A staged whitespace
+check catches clang-format-preserved CRLF in the new HLSL directive block.
+Normalize that fixture to LF before committing; no native test failed.
+
+Clean03014ee23dfc passes rebuilt main/package provenance and matching DLL hashes,
+unchanged exports and exact runtime-only supervisor dependencies, now including
+FeMeWarpCompilerReflection. Native16 passes207.18s. Nine original transports
+retain90 exact plans; twelve owned transports verify72 cases/plans with complete
+retirement and zero final ledgers. The helper object packs9252/656/0 bytes in16
+sections with a262144-byte arena. Startup/precreation/transport/owner/fault
+allowances remain unchanged. Actual mapped worker image grows8192 bytes but
+stays within its existing measured rounded allowance. Both private windows and
+object-buffer/inspection/arena/module/metadata controls pass.
+
+Actual same-shell verified FeMe Vulkan-preflight check-feme passes4595 expanded/
+1512 physical cases in583.36s,15 skipped/10 unsupported: exactly277's physical
+names plus Tools/warp-compiler-general.hlsl. Evidencef390b835e67f records these
+outcomes; retain build-rel\w2-v278-* and session prepare_w2_v278.py,
+validate_w2_v278.ps1 and audit_w2_v278.py. The strengthened audit pins the general
+object plan and all five original requirement queries. Generic
+feme\docs\Roadmap.md is unchanged.
+
+Next move supervisor storage/process ownership behind caller-provided retained
+memory callbacks and integrate the shared reflection/owning-adoption path into
+the production compiler boundary. A read-only trace confirms AdmittedArray,
+artifact and worker reservations still use probe::WarpMemoryReservation directly.
+CompilerMemoryLease already copies callback identities; reserveMemory additionally
+charges reservation-token storage. An adapter must preserve that real cost,
+native HRESULTs, charged-through-free behavior and failed-cleanup retention.
+The callback ABI supplies Reserve/Release, not partial reservation transfer;
+do not emulate transfer by briefly releasing live allowance or inventing a
+compiler-memory exclusion. No such adapter or production integration is added
+in278. General code/object/common/symbol and loader/stack/address lifetimes,
+all actual public quota phases, unknown foreign-layout clean refusal and
+remaining admitted-operation matrices still gate W2. No new refusal exception,
+policy change or milestone/task-complete claim is authorized.
+
+The preceding9949969 bytes retain SHA256
+9dacc6befdba9c2dff397ce67f04aab41b88285ba96560e7c470ff039bb00b06.
