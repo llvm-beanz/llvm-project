@@ -42,6 +42,7 @@
 #include <iterator>
 #include <limits>
 #include <new>
+#include <type_traits>
 
 #include <Windows.h>
 #include <psapi.h>
@@ -53,9 +54,8 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 9;
+constexpr std::uint32_t ProtocolVersion = 10;
 constexpr std::uint32_t MaxBindings = 64;
-constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr std::uint32_t FixtureSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
@@ -111,7 +111,9 @@ enum class Request : std::uint32_t {
   Finalize,
   Describe,
   Symbol,
-  Reserve
+  Reserve,
+  MetadataReserve,
+  MetadataCopy
 };
 
 struct ArenaPlan {
@@ -136,7 +138,7 @@ struct RemoteRange {
 };
 
 struct MetadataSpan {
-  std::uint32_t Offset = 0, Size = 0;
+  std::uint64_t Offset = 0, Size = 0;
 };
 
 struct RemoteRequirement {
@@ -154,13 +156,12 @@ struct RemoteReflection {
   std::uint32_t RootConstantSpace = 0, RootConstantRegister = 0;
   std::uint32_t RootConstantMinOffset = 0, UsesSamplerHeap = 0;
   std::uint32_t SideEffectFlags = 0, StaticHeapIndexCount = 0;
-  std::uint32_t MetadataSize = 0;
+  std::uint64_t MetadataSize = 0;
   MetadataSpan EntryName, Signature;
   std::uint64_t SharedSize = 0, SharedAlignment = 1;
   std::array<RemoteRange, MaxBindings> Ranges{};
   std::array<RemoteRequirement, MaxBindings> Requirements{};
   std::array<std::uint32_t, MaxBindings> StaticHeapIndices{};
-  std::array<std::uint8_t, MetadataCapacity> Metadata{};
 };
 
 struct Message {
@@ -1495,7 +1496,7 @@ public:
   }
 };
 
-HRESULT reflect(void *Shader, Message &M) {
+HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
   const auto &Stage = feme::warp::getExecutableStage(Shader);
   const auto &Info = Stage.getResourceInfo();
   auto &R = M.Reflection;
@@ -1516,21 +1517,22 @@ HRESULT reflect(void *Shader, Message &M) {
   R.RootConstantMinOffset = Info.RootConstantMinOffset;
   R.UsesSamplerHeap = Info.UsesSamplerHeap;
   R.SideEffectFlags = Stage.SideEffectFlags;
+  std::vector<std::uint8_t> Metadata;
   auto Append = [&](const void *Data, size_t Size, MetadataSpan &Span) {
-    if (Size > R.Metadata.size() - R.MetadataSize)
+    if (Size > Metadata.max_size() - Metadata.size())
       return false;
-    Span = {R.MetadataSize, static_cast<std::uint32_t>(Size)};
+    Span = {Metadata.size(), Size};
     if (Size)
-      std::memcpy(R.Metadata.data() + R.MetadataSize, Data, Size);
-    R.MetadataSize += Span.Size;
+      Metadata.insert(Metadata.end(), static_cast<const std::uint8_t *>(Data),
+                      static_cast<const std::uint8_t *>(Data) + Size);
     return true;
   };
   const auto Signature = Stage.getSignature();
   if (!Append(Info.EntryName.data(), Info.EntryName.size(), R.EntryName) ||
       !Append(Signature.data(), Signature.size(), R.Signature)) {
-    std::fputs("Compiler worker metadata exceeds test transport capacity\n",
+    std::fputs("Compiler worker metadata extent is not representable\n",
                stderr);
-    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    return E_OUTOFMEMORY;
   }
   for (auto Index : Info.StaticHeapIndices)
     R.StaticHeapIndices[R.StaticHeapIndexCount++] = Index;
@@ -1547,9 +1549,10 @@ HRESULT reflect(void *Shader, Message &M) {
     auto &Output = R.Requirements[R.RequirementCount++];
     if (!Append(Requirement.Function.data(), Requirement.Function.size(),
                 Output.Function)) {
-      std::fputs("Compiler worker requirement names exceed test capacity\n",
-                 stderr);
-      return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+      std::fputs(
+          "Compiler worker requirement name extent is not representable\n",
+          stderr);
+      return E_OUTOFMEMORY;
     }
     Output.Class = std::uint32_t(Requirement.Class);
     Output.Space = Requirement.Space;
@@ -1563,6 +1566,75 @@ HRESULT reflect(void *Shader, Message &M) {
     Output.BufferKind = Requirement.BufferKind;
     Output.ImageKind = Requirement.ImageKind;
     Output.ComponentType = Requirement.ComponentType;
+  }
+  R.MetadataSize = Metadata.size();
+  if (M.Mode == Control::BadReflection) {
+    if (M.Bindings == 2) {
+      RemoteRange *First = nullptr;
+      for (auto &Range :
+           llvm::MutableArrayRef<RemoteRange>(R.Ranges.data(), R.RangeCount)) {
+        if (Range.Class)
+          continue;
+        if (!First) {
+          First = &Range;
+          continue;
+        }
+        auto HeapBase = Range.HeapBase;
+        Range = *First;
+        Range.HeapBase = HeapBase;
+        break;
+      }
+    } else
+      R.Ranges[0].HeapBase = UINT32_MAX;
+  }
+  if (M.Mode == Control::BadOriginalRequirement) {
+    if (M.Bindings == 2) {
+      for (auto &Requirement : llvm::MutableArrayRef<RemoteRequirement>(
+               R.Requirements.data(), R.RequirementCount))
+        if (Requirement.HeapClass == 1)
+          Requirement.ImageKind = 0;
+    } else
+      R.Requirements[0].IsRawBuffer = 2;
+  }
+  if (M.Mode == Control::BadMetadataSpan)
+    R.EntryName.Offset = UINT64_MAX;
+  if (M.Mode == Control::BadSignatureVersion)
+    Metadata[R.Signature.Offset] ^= 1;
+  if (M.Mode == Control::BadSignatureCount)
+    Metadata[R.Signature.Offset + 4] = 1;
+  auto Transfer = [&](Request Operation, SIZE_T Offset, SIZE_T Size) {
+    M.Transfer = {};
+    M.Transfer.Operation = Operation;
+    M.Transfer.Offset = Offset;
+    M.Transfer.Size = Size;
+    if (!SetEvent(Done)) {
+      auto LastError = GetLastError();
+      error("Signal compiler metadata");
+      return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+    }
+    auto Wait = WaitForSingleObject(Go, 30000);
+    if (Wait != WAIT_OBJECT_0) {
+      if (Wait == WAIT_FAILED) {
+        auto LastError = GetLastError();
+        error("Wait for compiler metadata");
+        return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+      }
+      std::fprintf(stderr, "Compiler metadata wait status=0x%08lx\n", Wait);
+      return Wait == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+                                  : E_UNEXPECTED;
+    }
+    return M.Transfer.Result;
+  };
+  auto Result = Transfer(Request::MetadataReserve, 0, Metadata.size());
+  if (FAILED(Result))
+    return Result;
+  for (SIZE_T Offset = 0; Offset < Metadata.size();) {
+    auto Bytes = std::min(SIZE_T(PacketSize), Metadata.size() - Offset);
+    std::memcpy(M.Payload.data(), Metadata.data() + Offset, Bytes);
+    Result = Transfer(Request::MetadataCopy, Offset, Bytes);
+    if (FAILED(Result))
+      return Result;
+    Offset += Bytes;
   }
   return S_OK;
 }
@@ -1667,44 +1739,9 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
         M.Entry = reinterpret_cast<std::uintptr_t>(Stage.EntryFn);
         M.ExecutionFlags = unsigned(Stage.SupportsExecutionGuard) |
                            (unsigned(Stage.SupportsRuntimeBindings) << 1);
-        M.Result = reflect(Shader, M);
+        M.Result = reflect(Shader, M, Go, Done);
         if (M.Mode == Control::BadEntry)
           M.Entry = UINT64_MAX;
-        if (M.Mode == Control::BadReflection) {
-          if (M.Bindings == 2) {
-            RemoteRange *First = nullptr;
-            for (auto &Range : llvm::MutableArrayRef<RemoteRange>(
-                     M.Reflection.Ranges.data(), M.Reflection.RangeCount)) {
-              if (Range.Class)
-                continue;
-              if (!First) {
-                First = &Range;
-                continue;
-              }
-              auto HeapBase = Range.HeapBase;
-              Range = *First;
-              Range.HeapBase = HeapBase;
-              break;
-            }
-          } else
-            M.Reflection.Ranges[0].HeapBase = UINT32_MAX;
-        }
-        if (M.Mode == Control::BadOriginalRequirement) {
-          if (M.Bindings == 2) {
-            for (auto &Requirement : llvm::MutableArrayRef<RemoteRequirement>(
-                     M.Reflection.Requirements.data(),
-                     M.Reflection.RequirementCount))
-              if (Requirement.HeapClass == 1)
-                Requirement.ImageKind = 0;
-          } else
-            M.Reflection.Requirements[0].IsRawBuffer = 2;
-        }
-        if (M.Mode == Control::BadMetadataSpan)
-          M.Reflection.EntryName.Offset = UINT32_MAX;
-        if (M.Mode == Control::BadSignatureVersion)
-          M.Reflection.Metadata[M.Reflection.Signature.Offset] ^= 1;
-        if (M.Mode == Control::BadSignatureCount)
-          M.Reflection.Metadata[M.Reflection.Signature.Offset + 4] = 1;
       }
     } else {
       M.Result = Compile(Words, Count, &Shader, &M.Info);
@@ -1730,14 +1767,16 @@ bool setLimits(HANDLE Job, SIZE_T Bytes) {
          error("SetInformationJobObject limits");
 }
 
-struct ModuleArray {
+template <typename T> struct AdmittedArray {
+  static_assert(std::is_trivially_copyable_v<T> &&
+                std::is_trivially_destructible_v<T>);
   feme::probe::WarpMemoryReservation Charge;
-  HMODULE *Data = nullptr;
+  T *Data = nullptr;
   SIZE_T Bytes = 0;
 
-  ModuleArray() = default;
-  ModuleArray(const ModuleArray &) = delete;
-  ~ModuleArray() { release(); }
+  AdmittedArray() = default;
+  AdmittedArray(const AdmittedArray &) = delete;
+  ~AdmittedArray() { release(); }
 
   void retain() {
     Charge.retainLeakedBacking();
@@ -1748,7 +1787,7 @@ struct ModuleArray {
   HRESULT release() {
     if (Data && !VirtualFree(Data, 0, MEM_RELEASE)) {
       auto LastError = GetLastError();
-      error("Free executor module rows");
+      error("Free executor native storage");
       ++CleanupFailures;
       retain();
       return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
@@ -1764,27 +1803,26 @@ struct ModuleArray {
     SYSTEM_INFO System{};
     GetSystemInfo(&System);
     auto Maximum = std::numeric_limits<SIZE_T>::max();
-    if (Used > Bytes / sizeof(HMODULE))
+    if (Used > Bytes / sizeof(T))
       return E_INVALIDARG;
-    if (Count >
-        (Maximum - System.dwAllocationGranularity + 1) / sizeof(HMODULE))
+    if (Count > (Maximum - System.dwAllocationGranularity + 1) / sizeof(T))
       return E_OUTOFMEMORY;
-    auto Needed = allocationBytes(Count * sizeof(HMODULE));
+    auto Needed = allocationBytes(Count * sizeof(T));
     if (Needed <= Bytes)
       return S_OK;
-    ModuleArray Next;
+    AdmittedArray Next;
     auto Result = Next.Charge.reserve(Needed);
     if (FAILED(Result))
       return Result;
-    Next.Data = static_cast<HMODULE *>(VirtualAlloc(
+    Next.Data = static_cast<T *>(VirtualAlloc(
         nullptr, Needed, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
     if (!Next.Data) {
       auto LastError = GetLastError();
-      error("Allocate executor module rows");
+      error("Allocate executor native storage");
       return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
     }
     Next.Bytes = Needed;
-    std::uninitialized_value_construct_n(Next.Data, Needed / sizeof(HMODULE));
+    std::uninitialized_value_construct_n(Next.Data, Needed / sizeof(T));
     if (Used)
       std::copy_n(Data, Used, Next.Data);
     Result = release();
@@ -1793,6 +1831,11 @@ struct ModuleArray {
     Charge.swap(Next.Charge);
     return Result;
   }
+};
+using ModuleArray = AdmittedArray<HMODULE>;
+
+struct RetainedReflection : RemoteReflection {
+  llvm::ArrayRef<std::uint8_t> Metadata;
 };
 
 struct ExecutableArtifact {
@@ -1814,7 +1857,9 @@ struct ExecutableArtifact {
   unsigned Count = 0;
   std::uint64_t Transfers = 0, SectionTransfers = 0;
   unsigned Invocations = 0;
-  RemoteReflection Reflection;
+  RetainedReflection Reflection;
+  AdmittedArray<std::uint8_t> Metadata;
+  SIZE_T MetadataReceived = 0;
   std::array<feme::cpu::BoundResourceRange, MaxBindings> Ranges{};
   std::optional<feme::cpu::ExecutableStage> Stage;
 
@@ -1824,6 +1869,8 @@ struct ExecutableArtifact {
   }
 
   void release() {
+    Reflection = {};
+    MetadataReceived = 0;
     bool UnwindFailed = false;
 #ifdef _WIN64
     for (auto &S : Sections) {
@@ -1843,6 +1890,7 @@ struct ExecutableArtifact {
       // Live unwind tables can still reference this mapping and its imports.
       MappingCharge.retainLeakedBacking();
       Imports.retain();
+      Metadata.retain();
       Base = nullptr;
       ImportCount = 0;
       return;
@@ -1868,14 +1916,14 @@ struct ExecutableArtifact {
       Imports.retain();
     else
       Imports.release();
+    Metadata.release();
   }
 
   bool importStage(const Message &M) {
     if (Stage || !valid(M))
       return false;
-    Reflection = M.Reflection;
-    for (unsigned I = 0; I < M.Reflection.RangeCount; ++I) {
-      const auto &R = M.Reflection.Ranges[I];
+    for (unsigned I = 0; I < Reflection.RangeCount; ++I) {
+      const auto &R = Reflection.Ranges[I];
       Ranges[I] = {R.Space,
                    R.Register,
                    R.Count,
@@ -1895,10 +1943,10 @@ struct ExecutableArtifact {
     Info.UsesSamplerHeap = Reflection.UsesSamplerHeap;
     Info.StaticHeapIndices = {Reflection.StaticHeapIndices.data(),
                               Reflection.StaticHeapIndexCount};
-    Info.ReservedResourceHeapSize = M.Reflection.HeapSize[0];
-    Info.ReservedImageHeapSize = M.Reflection.HeapSize[1];
-    Info.ReservedSamplerHeapSize = M.Reflection.HeapSize[2];
-    Info.BoundRanges = {Ranges.data(), M.Reflection.RangeCount};
+    Info.ReservedResourceHeapSize = Reflection.HeapSize[0];
+    Info.ReservedImageHeapSize = Reflection.HeapSize[1];
+    Info.ReservedSamplerHeapSize = Reflection.HeapSize[2];
+    Info.BoundRanges = {Ranges.data(), Reflection.RangeCount};
     Stage.emplace(
         feme::cpu::ExecutableStage::StorageOwner(
             this,
@@ -1909,8 +1957,8 @@ struct ExecutableArtifact {
         feme::ShaderStage::Compute, Info, M.Info.WaveSize,
         std::array<std::uint32_t, 3>{M.Info.GroupSize[0], M.Info.GroupSize[1],
                                      M.Info.GroupSize[2]},
-        feme::cpu::GroupSharedRequirements{M.Reflection.SharedSize,
-                                           M.Reflection.SharedAlignment},
+        feme::cpu::GroupSharedRequirements{Reflection.SharedSize,
+                                           Reflection.SharedAlignment},
         Reflection.SideEffectFlags,
         llvm::ArrayRef<std::uint8_t>(Reflection.Metadata.data() +
                                          Reflection.Signature.Offset,
@@ -1923,7 +1971,8 @@ struct ExecutableArtifact {
     if (!Stage)
       return false;
     Stage.reset();
-    bool Good = !Base && !ImportCount &&
+    bool Good = !Base && !ImportCount && !Metadata.Data &&
+                Reflection.Metadata.empty() && !MetadataReceived &&
                 std::all_of(Sections.begin(), Sections.end(),
                             [](const auto &S) { return !S.Registered; });
     MEMORY_BASIC_INFORMATION Memory{};
@@ -2007,6 +2056,34 @@ struct ExecutableArtifact {
   HRESULT transfer(Message &M) {
     auto &P = M.Transfer;
     ++Transfers;
+    if (P.Operation == Request::MetadataReserve) {
+      const auto Header = M.Reflection;
+      const auto Packet = P;
+      if (Metadata.Data || Stage || Packet.Section || Packet.Offset ||
+          Packet.Address || Packet.Alignment || !Packet.Size ||
+          Packet.Size != Header.MetadataSize)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      if (Packet.Size > SIZE_MAX)
+        return E_OUTOFMEMORY;
+      auto Result = Metadata.reserve(SIZE_T(Packet.Size));
+      if (FAILED(Result))
+        return Result;
+      static_cast<RemoteReflection &>(Reflection) = Header;
+      Reflection.Metadata = {Metadata.Data, SIZE_T(Packet.Size)};
+      return S_OK;
+    }
+    if (P.Operation == Request::MetadataCopy) {
+      const auto Packet = P;
+      if (!Metadata.Data || Stage || Packet.Section || Packet.Address ||
+          Packet.Alignment || !Packet.Size || Packet.Size > M.Payload.size() ||
+          Packet.Offset != MetadataReceived ||
+          Packet.Size > Reflection.MetadataSize - MetadataReceived)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      std::memcpy(Metadata.Data + MetadataReceived, M.Payload.data(),
+                  SIZE_T(Packet.Size));
+      MetadataReceived += SIZE_T(Packet.Size);
+      return S_OK;
+    }
     if (P.Operation != Request::Symbol &&
         ++SectionTransfers >
             Sections.size() * 4 + Capacity / PacketSize + MaxBindings)
@@ -2371,12 +2448,13 @@ struct ExecutableArtifact {
   }
 
   bool validReflection(const Message &M) const {
-    const auto &R = M.Reflection;
+    const auto &R = Reflection;
     auto ValidSpan = [&](MetadataSpan Span) {
       return Span.Offset <= R.MetadataSize &&
              Span.Size <= R.MetadataSize - Span.Offset;
     };
-    if (R.RangeCount > R.Ranges.size() ||
+    if (!Metadata.Data || MetadataReceived != R.MetadataSize ||
+        R.RangeCount > R.Ranges.size() ||
         R.RequirementCount > R.Requirements.size() ||
         R.StaticHeapIndexCount > R.StaticHeapIndices.size() ||
         R.MetadataSize > R.Metadata.size() || !ValidSpan(R.EntryName) ||
@@ -2550,16 +2628,16 @@ struct ExecutableArtifact {
       return false;
     std::array<std::uint32_t, 3> GroupID{};
     auto Invoke = [&] {
-      std::memset(Shared, 0, SIZE_T(M.Reflection.SharedSize));
-      std::memcpy(Shared + M.Reflection.SharedSize, Guard.data(), Guard.size());
+      std::memset(Shared, 0, SIZE_T(Reflection.SharedSize));
+      std::memcpy(Shared + Reflection.SharedSize, Guard.data(), Guard.size());
       if (auto E = Stage->invokeGroup(
-              *Prepared, GroupID, {Shared, SIZE_T(M.Reflection.SharedSize)})) {
+              *Prepared, GroupID, {Shared, SIZE_T(Reflection.SharedSize)})) {
         llvm::logAllUnhandledErrors(std::move(E), llvm::errs(),
                                     "Invoke transported bindings: ");
         return false;
       }
       ++Invocations;
-      return !std::memcmp(Shared + M.Reflection.SharedSize, Guard.data(),
+      return !std::memcmp(Shared + Reflection.SharedSize, Guard.data(),
                           Guard.size());
     };
     auto Dispatch = [&] {
@@ -2601,7 +2679,7 @@ struct ExecutableArtifact {
 #endif
     std::printf("Transported bound execution words=%u ranges=%u "
                 "requirements=%u accesses=%u unwind=%u recovery=%u: %s\n",
-                Words, M.Reflection.RangeCount, M.Reflection.RequirementCount,
+                Words, Reflection.RangeCount, Reflection.RequirementCount,
                 State.Accesses, unsigned(State.Unwound),
                 unsigned(State.Recorded == S_OK), Good ? "PASS" : "FAIL");
     return Good;
@@ -2858,9 +2936,8 @@ struct ExecutableArtifact {
     if (!importStage(M))
       return false;
     // The stage must not borrow the worker's shared transport storage.
-    M.Reflection.Metadata.fill(0xac);
-    M.Reflection.StaticHeapIndices.fill(UINT32_MAX);
-    M.Reflection.Requirements.fill({});
+    M.Reflection = {};
+    M.Payload.fill(0xac);
     const auto Info = Stage->getResourceInfo();
     const auto *Bytes = Reflection.Metadata.data();
     bool MetadataGood =
@@ -2895,8 +2972,8 @@ struct ExecutableArtifact {
                                           Bytes + R.Function.Offset),
                                       R.Function.Size) == Info.EntryName;
     }
-    std::printf("Transported metadata flags=%u signature=%u indices=%u "
-                "bytes=%u retained-after-overwrite=1: %s\n",
+    std::printf("Transported metadata flags=%u signature=%llu indices=%u "
+                "bytes=%llu retained-after-overwrite=1: %s\n",
                 Reflection.SideEffectFlags, Reflection.Signature.Size,
                 Reflection.StaticHeapIndexCount, Reflection.MetadataSize,
                 MetadataGood ? "PASS" : "FAIL");
@@ -3633,6 +3710,145 @@ bool testModuleStorage() {
   return Good && Restored;
 }
 
+bool testMetadataStorage() {
+  auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
+  auto **Free = feme::warp::test::findImportSlot("VirtualFree");
+  if (!Allocate || !Free) {
+    std::fputs("Executor metadata storage imports not found uniquely\n",
+               stderr);
+    return false;
+  }
+  auto *SavedAllocate = *Allocate, *SavedFree = *Free;
+  OriginalVirtualAlloc =
+      reinterpret_cast<decltype(OriginalVirtualAlloc)>(SavedAllocate);
+  OriginalVirtualFree =
+      reinterpret_cast<decltype(OriginalVirtualFree)>(SavedFree);
+  bool Installed = feme::warp::test::setImportSlot(
+      Allocate, reinterpret_cast<void *>(&observeVirtualAlloc));
+  Installed &= feme::warp::test::setImportSlot(
+      Free, reinterpret_cast<void *>(&observeVirtualFree));
+  bool Good = Installed && [&] {
+    UINT64 Limit = 0, Before = 0, After = 0;
+    constexpr SIZE_T Extent = PacketSize + 25;
+    auto Bytes = allocationBytes(Extent);
+    bool Passed = true;
+    for (unsigned Case = 0; Case != 5; ++Case) {
+      if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
+          Limit - Before <= Bytes)
+        return false;
+      bool CaseGood = true;
+      {
+        ExecutableArtifact Artifact;
+        Message M;
+        M.Reflection.MetadataSize = Case == 2 ? UINT64_MAX : Extent;
+        M.Reflection.EntryName = {0, Extent - 8};
+        M.Reflection.Signature = {Extent - 8, 8};
+        M.Transfer.Operation = Request::MetadataReserve;
+        M.Transfer.Size = M.Reflection.MetadataSize;
+        auto Header = M.Reflection;
+        feme::probe::WarpMemoryReservation Fill;
+        if (Fill.reserve(Limit - Before - Bytes + (Case == 0 ? 1 : 0)) != S_OK)
+          return false;
+        Allocation = {};
+        Allocation.Active = true;
+        Allocation.FailAllocate = Case == 1;
+        auto Result = Artifact.transfer(M);
+        auto Failures = CleanupFailures;
+        void *Identity = Artifact.Metadata.Data;
+        if (Case < 3) {
+          CaseGood &=
+              Result == (Case == 1 ? HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY)
+                                   : E_OUTOFMEMORY) &&
+              !Artifact.Metadata.Data && Artifact.Reflection.Metadata.empty() &&
+              !Artifact.MetadataReceived &&
+              Allocation.Calls == unsigned(Case == 1) && !Allocation.Frees &&
+              !Allocation.FailAllocate;
+        } else {
+          CaseGood &=
+              Result == S_OK && Artifact.Metadata.Bytes == Bytes &&
+              Allocation.Calls == 1 && Allocation.AtAllocate == Limit &&
+              !Artifact.validReflection(M) &&
+              Artifact.transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+          M.Reflection = {};
+          M.Payload.fill('a');
+          for (SIZE_T Offset = 0; Offset < Extent;) {
+            auto Size = std::min(SIZE_T(PacketSize), Extent - Offset);
+            M.Transfer = {};
+            M.Transfer.Operation = Request::MetadataCopy;
+            M.Transfer.Offset = Offset + 1;
+            M.Transfer.Size = Size;
+            CaseGood &=
+                Artifact.transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+            M.Transfer.Offset = Offset;
+            M.Transfer.Size = PacketSize + 1;
+            CaseGood &=
+                Artifact.transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+            M.Transfer.Size = Size;
+            if (Offset + Size == Extent) {
+              auto At = SIZE_T(Header.Signature.Offset) - Offset;
+              llvm::support::endian::write32le(M.Payload.data() + At,
+                                               feme::SignatureAbiVersion);
+              llvm::support::endian::write32le(M.Payload.data() + At + 4, 0);
+            }
+            CaseGood &= Artifact.transfer(M) == S_OK;
+            Offset += Size;
+            CaseGood &= Artifact.validReflection(M) == (Offset == Extent);
+          }
+          M.Transfer.Offset = Extent;
+          M.Transfer.Size = 1;
+          CaseGood &=
+              Artifact.transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+          M.Payload.fill(0xac);
+          CaseGood &= Artifact.Reflection.MetadataSize == Extent &&
+                      Artifact.MetadataReceived == Extent &&
+                      Artifact.Reflection.Metadata.front() == 'a' &&
+                      Artifact.Reflection.Metadata[Extent - 9] == 'a' &&
+                      Artifact.validReflection(M);
+          Artifact.Reflection.EntryName.Offset = UINT64_MAX;
+          CaseGood &= !Artifact.validReflection(M);
+          Artifact.Reflection.EntryName = Header.EntryName;
+          Artifact.Metadata.Data[Header.Signature.Offset] ^= 1;
+          CaseGood &= !Artifact.validReflection(M);
+          Artifact.Metadata.Data[Header.Signature.Offset] ^= 1;
+          CaseGood &= Artifact.validReflection(M);
+          Allocation.FailFree = Case == 4;
+          Artifact.release();
+          CaseGood &= !Artifact.Metadata.Data &&
+                      Artifact.Reflection.Metadata.empty() &&
+                      !Artifact.MetadataReceived && Allocation.Frees == 1 &&
+                      Allocation.AtFree[0] == Limit &&
+                      CleanupFailures == Failures + unsigned(Case == 4);
+          Artifact.release();
+          CaseGood &= Allocation.Frees == 1;
+          if (Case == 4) {
+            CaseGood &= OriginalVirtualFree(Identity, 0, MEM_RELEASE) != FALSE;
+            if (CleanupFailures == Failures + 1)
+              --CleanupFailures;
+          }
+        }
+        Allocation.Active = false;
+        CaseGood &= Allocation.Good && !Allocation.FailFree;
+      }
+      CaseGood &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                  After == Before + (Case == 4 ? Bytes : 0);
+      std::printf("Executor metadata bytes case=%u calls=%u frees=%u "
+                  "retained=%llu: %s\n",
+                  Case, Allocation.Calls, Allocation.Frees,
+                  After >= Before ? After - Before : UINT64_MAX,
+                  CaseGood ? "PASS" : "FAIL");
+      Passed &= CaseGood;
+    }
+    return Passed;
+  }();
+  Allocation.Active = false;
+  bool Restored = feme::warp::test::setImportSlot(Allocate, SavedAllocate);
+  Restored &= feme::warp::test::setImportSlot(Free, SavedFree);
+  Restored &= *Allocate == SavedAllocate && *Free == SavedFree;
+  std::printf("Executor metadata storage imports restored=%u: %s\n",
+              unsigned(Restored), Good && Restored ? "PASS" : "FAIL");
+  return Good && Restored;
+}
+
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode, std::uint32_t Bindings, bool Externals) {
   ArtifactOwner Owner;
@@ -4349,6 +4565,8 @@ int wmain(int Argc, wchar_t **Argv) {
     return testArenaPlanAdmission() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--module-storage"))
     return testModuleStorage() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--metadata-storage"))
+    return testMetadataStorage() && !CleanupFailures ? 0 : 1;
   if (Argc < 2 || Argc > 5)
     return 2;
   bool DXIL = false, Externals = false;

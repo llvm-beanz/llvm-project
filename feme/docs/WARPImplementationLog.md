@@ -771,6 +771,47 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint270 count-sized compiler metadata bytes
+
+The candidate no longer embeds64KiB of name/signature bytes in both transport
+and executable owner. Protocol10 carries64-bit spans and the actual byte extent;
+the worker stages variable bytes within its enforced window. The compiler-free
+parent snapshots the header before allocation, precharges allocation-rounded
+native bytes and accepts only consecutive nonempty bounded packet copies.
+Incomplete metadata cannot import a stage. Reflection/signature/original-name
+validation reads the private header and completed native bytes, never a later
+shared-header revision. Malformed controls mutate before transmission.
+
+Stage resource/signature views borrow the private storage through retirement.
+Overwrite the shared header and packet after import and check retained fields,
+then verify byte backing and views retire with code/imports. Clear views before
+free or retained cleanup, including repeated stage/artifact release. Generalize
+269's existing admitted native rows only for trivially copyable/destructible
+elements and reuse its overlap/native-error/failed-free behavior for bytes.
+
+Five standalone cases verify one-byte-short quota without allocation, native
+error8 rollback, unrepresentable extent rejection, actual65561-byte/two-packet
+copy at an exactly full software ledger and failed-free retention of131072.
+They reject duplicate reserve/copy, out-of-order/oversized chunks, incomplete
+bytes, overflowed spans and invalid signatures. Shared overwrite does not change
+the private copy; repeated release cannot access or free retired byte storage.
+Test-only native cleanup prevents physical leaks without reclaiming retained
+software charge. This is storage/protocol evidence, not large-shader execution.
+
+Startup/empty/mixed passes3/31.43s (build-rel\w2-v270-final-focused-*) and
+3/30.45s after preserving actual handshake API errors and wait status
+(w2-v270-native-errors-*). The initial run selected only two tests
+because a guessed mixed test path did not exist; its warning is preserved in
+w2-v270-initial-lit.log, not counted as three-test evidence. Standalone metadata
+and direct empty transport also pass. Actual owner65536, transport131072,
+retained-fault552730624 and precreation946536448 replace269's larger inline
+storage accounting; image/startup and object-plan bounds are unchanged.
+
+Clean-source full validation follows. Range/requirement/index rows and fixture
+invocation/root tables still have64-row capacities. Complete those counted
+layouts, general signature/shader coverage, loader/stack/address accounting,
+production/public integration and the other W2 gates before claiming closure.
+
 #### Checkpoint269 count-sized executor module storage
 
 The compiler-free parent's64-slot import table and256-module enumeration array

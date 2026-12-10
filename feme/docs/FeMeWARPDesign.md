@@ -1807,6 +1807,31 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint270 replaces the candidate's inline64KiB metadata byte arrays with
+actual-sized worker staging and admitted native parent storage. Protocol10
+carries64-bit entry/signature/function-name spans. Snapshot the reflection
+header before admitting the declared allocation-rounded extent, then accept
+only consecutive nonempty packet-sized byte copies. Do not validate or import
+incomplete metadata; validate completed spans/signatures and original records
+against the private header and bytes, not a mutable shared-header revision.
+Apply malformed-metadata fixture mutations before transmission.
+
+Keep the native bytes alive through the stage's borrowed resource/signature
+views. Shared-header/payload overwrite must not alter retained names, fields or
+signature. Reset views before free/retained cleanup, preserve charge on failed
+free and make repeated release safe. Reuse the native row allocator for trivial
+byte elements rather than introducing a second admission/cleanup mechanism.
+The worker's variable staging remains covered by its existing private window.
+Actual byte demand, not packet size, determines parent storage.
+
+Standalone coverage includes an actual two-packet extent beyond64KiB, short
+quota without allocation, native-error rollback, overflow, incomplete/bad
+packets, private-header/span/signature validation and failed-free retention at
+an exactly full software ledger. This is not large-shader execution. The
+candidate still has64-row range/requirement/index and fixture invocation/root
+tables; counted rows, general signature coverage, complete lifetime accounting
+and production/public integration remain required.
+
 Checkpoint269 removes the candidate executor's fixed64 import slots and256
 module-enumeration entries. Query the actual required enumeration extent,
 pre-admit allocation-rounded native rows and grow before querying again if the

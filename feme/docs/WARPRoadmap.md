@@ -1366,6 +1366,34 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 count-sized compiler metadata bytes (checkpoint270)
+
+Remove the candidate's inline64KiB name/signature storage. Private protocol10
+uses64-bit byte spans, a reserve request and ordered packet-sized byte copies.
+The worker's variable staging storage remains inside its enforced private
+window. The compiler-free parent snapshots the reflection header, admits the
+actual allocation-rounded byte extent before mapping, rejects incomplete,
+duplicate, oversized or nonsequential transfers and validates its private copy.
+Stage views survive shared-header/payload overwrite and retire before backing
+allowance. Failed cleanup clears views and retains charge.
+
+Reuse269's tested native allocation/growth mechanics for pointer rows and bytes.
+Five metadata controls cover short quota, native error8, overflow, exact-full
+two-packet65561-byte transport, private-header/span/signature validation and
+failed-free retention with repeated-release safety. These storage controls do
+not execute a large-metadata shader. Existing empty/bound/mixed executable and
+malformed-reflection controls continue to run through the new transport.
+
+Startup/empty/mixed passes3/30.45s after native handshake-error preservation
+(earlier3/31.43s). Measured owner/transport storage falls to
+65536/131072; the retained-fault baseline is552730624 and precreation946536448.
+Image/startup allowances and object-derived code arenas are unchanged.
+Clean-source full validation follows. Fixed64-row range/requirement/index and
+fixture invocation storage, general signature/shader coverage, complete loader/
+stack/address lifetimes, production broker integration/public quotas, unknown
+foreign-layout clean refusal and remaining admitted-operation matrices still
+keep W2 open. No policy/profile/bridge change or new refusal exception.
+
 ### W2 count-sized executor module storage (checkpoint269)
 
 Replace the candidate parent's64 import slots and256-module enumeration array
