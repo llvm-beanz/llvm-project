@@ -1384,6 +1384,16 @@ Seventy real symbol lookups retain pinned imports through retirement. Focused
 three-file tests pass4.54s, and actual owned external-DXIL transport passes all
 six adoption cases with zero final ledgers.
 
+Clean aee0e775917a passes native16/205.01s, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor links. Nine
+original transports retain90 plans; twelve owned transports pass72 cases/plans
+with complete retirement. Both private windows and standalone regression/
+admission controls pass. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4595 expanded/1512 physical cases in738.26s,15 skipped/10 unsupported,
+exactly279's physical names. The retained-log audit was corrected from70 to71
+symbol markers because the new recovery control adds one lookup; native commands
+had passed, so they were not rerun. Logs: build-rel\w2-v280-*.
+
 This removes import/inventory backing's raw-ledger dependency, not loader-image
 or general supervisor/process/worker admission. Compiler construction, public
 quota phases and remaining W2 operation/refusal gates remain open. No bridge,

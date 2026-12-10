@@ -791,6 +791,18 @@ Actual owned external-DXIL transport passes all six adoption cases, scalar/
 workspace/unwind/recovery execution and zero final ledgers. This is not general
 loader admission, production compiler integration or W2 completion.
 
+Clean aee0e775917a passes native16/205.01s, main/package provenance, identical
+compiler DLLs, unchanged exports and exact compiler/IR/Object/ORC-free supervisor
+links. Nine original transports verify90 plans; twelve owned transports verify72
+cases/plans with complete retirement. Both private-window controls and standalone
+object-buffer/inspection/arena/module/metadata checks pass. The initial auditor
+still expected70 symbol markers; preserve w2-v280-initial-audit-failure.log and
+correct it to71 for the new callback recovery lookup. All native commands passed;
+audit retained logs instead of rerunning them. The resumed actual same-shell
+FeMe Vulkan-preflight check-feme passes4595 expanded/1512 physical cases in
+738.26s,15 skipped/10 unsupported, exactly279's physical names. Keep session280
+validator/resume/auditor and build-rel\w2-v280-* logs. W2 remains incomplete.
+
 #### Checkpoint279 caller-admitted transport metadata backing
 
 Extract TransportStorage with allocation-rounded, caller-admitted mapped backing
