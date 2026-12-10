@@ -154869,3 +154869,80 @@ unchanged.
 
 The preceding9930073 bytes retain SHA256
 b29127cc6c591f64f4f50457b6eb76ec68a98add55df331238c0d5a96ab24d24.
+
+# W2 checkpoint274: compiler-free production compute runtime
+
+Implementationec8a7476fe7c separates actual production compute runtime code
+from WarpShaderCompiler.cpp. FeMeWarpShaderRuntime provides shader-wrapper
+publication, retained compute pipelines, normalized root/binding queries,
+prepared workspace ownership and dispatch. A private shared header preserves
+shader/lease/wrapper layouts. The compiler frontend retains DXBC/DXIL import,
+LLVM/JIT construction, serialized-root parsing, vertex pipelines and clear
+packing. The compiler DLL links the same runtime and preserves bridge24 and
+its public exports. An explicit static-consumer declaration annotation avoids
+compiler-DLL imports in the supervisor.
+
+The compiler-free supervisor now executes actual retired-worker empty DXBC
+and DXIL entries through production pipeline/workspace APIs. Drop the shader
+and caller pipeline references before dispatch, leaving the workspace as the
+remaining runtime wrapper owner. Verify generated-frame unwind, cancellation,
+recovery and exact restoration of wrapper/workspace allowance. The fixture
+explicitly keeps its outer artifact alive throughout; the stage alias borrows
+that live owner without allocating a control block. This proves runtime wrapper
+retention, not general artifact adoption or independence from that outer owner.
+Other transported shapes retain their existing direct runtime execution.
+
+The initial extraction build misses declarations for two format helpers moved
+with their neighboring function. Correct their shared/private placement and
+preserve build-rel\w2-v274-initial-build.log as a failed build, not native test
+evidence. Corrected build has no compiler warnings; the existing CMake benchmark
+exceptions warning is unchanged. Focused root-compatibility/DXIL/isolation/
+vertex passes4/48.74s. A direct DXBC run also verifies both production runtime
+dispatch/allowance markers. Token comparison verifies all12 moved production
+API/dispatch function bodies are unchanged.
+
+Cleanec8a7476fe7c rebuilds main/package provenance with matching compiler DLL
+hashes, unchanged public exports and no compiler warnings. Native14 passes
+124.36s, both standalone windows and all object-buffer/inspection/arena/module/
+metadata controls pass. Nine exact17/19/21-control transports verify90 object
+plans. Timeout controls handle3542-10694 actual requests and terminate at1000ms.
+Owner65536, transport131072, startup125108224, precreation946536448 and
+retained-fault552730624 remain measured unchanged.
+
+Static/PE audits require exactly LLVM BinaryFormat, TargetParser, Support and
+Demangle, plus FeMeTargetCPURuntime, WarpRootValidation, DXILBindingRuntime,
+WarpShaderRuntime, Image and Direct3D. No compiler DLL, LLVM IR, Object or ORC
+dependency enters the supervisor. The DLL's public export set is unchanged.
+
+The new standalone post-native auditor initially expects zero calls for the
+module-storage native-allocation-failure case; the actual one failed call is
+correct and matches the older auditor. Correct the expected count against
+preserved successful logs and resume only the full suite at the same clean
+source revision. Do not repeat or relabel native validation. Actual same-shell
+FeMe Vulkan-preflight check-feme passes4594 expanded/1511 physical cases in
+567.13s,15 skipped/10 unsupported, preserving273's exact physical names.
+Evidence818d08a896ff records these outcomes; logs use build-rel\w2-v274-*.
+Session validate_w2_v274.ps1, validate_w2_v274_full.ps1 and audit_w2_v274.py
+retain source/provenance/accounting/linkage/history/export/exact-name checks.
+Generic feme\docs\Roadmap.md is unchanged.
+
+Next establish owned transported-stage adoption rather than another borrowed
+alias: decouple runtime requirement ownership from the compiler-owned vector,
+retain private counted original records through actual runtime shader/pipeline/
+workspace retirement, and test artifact/code/metadata release after the outer
+fixture owner is gone. The current shareStage helper still depends on
+CompiledStage; a runtime-only executable-stage ownership boundary must not
+reintroduce compiler/IR/ORC dependencies. Follow with bound/mixed/wide production
+dispatch and public worker/callback integration, including genuine quota denial
+and recovery. Preserve admission-before-allocation and failure-retention rules.
+
+The actual UMD compiler frontend still runs in-process, so its construction
+counterexample is not closed. Complete loader/additional-stack/address
+accounting, general shader/signature and multiple-object/common/synthetic
+support, unknown foreign-layout clean refusal and remaining W2 public operation
+matrices also remain. No compiler-memory exclusion, additional refusal exception,
+new acceptance claim or W2 closure is authorized. The conservative residency
+contract is unchanged.
+
+The preceding9933500 bytes retain SHA256
+915c9ac4fdda0a1f3d1a6cee0e6034671da8d4953ef30af467f8feef6d1f75f7.
