@@ -1387,6 +1387,10 @@ Initial native9 pass54.53s; the additional registered-unwind control also
 passes. These are experimental owner/mapping lifetimes, not production
 compiler integration or admission of worker, startup, images, full stacks,
 shared transport and remaining runtime infrastructure. W2 remains incomplete.
+Clean344acfb1a854 additionally passes native9 and all six15/17/19-control
+DXBC/DXIL transports, including allocation order, retained failures and every
+job's restored ledger. Actual check-feme passes4590 expanded/1507 physical
+cases/541.66s,15 skipped/10 unsupported; exact checkpoint255 names are preserved.
 
 ### W2 reusable process-wide admission ledger (checkpoint255)
 

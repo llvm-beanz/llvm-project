@@ -798,8 +798,18 @@ The first launch stopped before building because git-clang-format returned1
 after successfully formatting files; the corrected build/native9 pass54.53s.
 After adding actual registered-unwind failure coverage, the focused DXBC
 experiment also passes (`build-rel\w2-v256-{initial,unwind}-*`). Clean committed
-transport/full regressions remain pending. Protocol5/bridge24/profile242 and
-the public compiler path are unchanged. W2 remains incomplete.
+344acfb1a854 then builds main/package successfully, matches compiler DLL hashes
+and native provenance, and passes native9 plus all six DXBC/DXIL15/17/19-control
+transports. All native allocation, failed-cleanup and per-job ledger assertions
+pass; the parent retains CPU-runtime/Support/Demangle-only static linkage.
+Actual same-shell-preflight check-feme passes4590 expanded/1507 unique physical
+cases/541.66s,15 skipped/10 unsupported, preserving checkpoint255's exact names.
+Logs use `build-rel\w2-v256-*`. The public compiler implementation is unchanged
+from checkpoint255, so its943 public controls/eleven quota phases are not
+relabelled as rerun here. The isolation lit fixture additionally requires the
+new admission/cleanup/import-restoration markers explicitly.
+Protocol5/bridge24/profile242 and the public compiler path remain unchanged.
+W2 remains incomplete.
 
 #### Checkpoint255 reusable process-wide admission ledger
 
