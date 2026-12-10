@@ -1382,6 +1382,11 @@ check one-byte-short quota denial without process creation, an actual
 write/delete sharing violation, native creation rollback, charge-through-close,
 retained close/join failures, restored imports and recovery. Four focused
 fixtures/all six paired transports pass8.84s.
+Clean caa227bb8560 additionally passes native9/56.01s, all six15/17/19-control
+transports and actual check-feme4590 expanded/1507 physical cases/518.59s,
+15 skipped/10 unsupported, preserving checkpoint259's exact names. Each
+startup allowance is89849856 bytes; every job restores the482476032-byte
+explicit retained-fault baseline.
 
 This covers the main executable and initial thread, not the loader's DLL
 graph, additional threads/stacks or other address/startup infrastructure.

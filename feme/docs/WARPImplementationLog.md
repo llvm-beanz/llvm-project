@@ -799,7 +799,13 @@ One injected close failure retains its allowance and file handle; a fresh
 owner recovers and imports are restored. Every ordinary process's creation
 charge includes its own startup allowance. Initial four fixtures/all six
 paired DXBC/DXIL transports pass8.84s (`build-rel\w2-v260-cleanup-*`).
-Clean committed/full validation is pending.
+Clean committed caa227bb8560 builds main/package with matching compiler DLL
+hashes/native provenance, passes native9/56.01s and all six15/17/19-control
+transports. Every process's own89849856-byte startup allowance precedes
+creation and every job restores the482476032-byte explicit retained-fault
+baseline. Actual same-shell-preflight check-feme passes4590 expanded/
+1507 unique physical cases/518.59s,15 skipped/10 unsupported, preserving
+checkpoint259's exact names. Logs use `build-rel\w2-v260-*`.
 
 Additional loader DLLs, additional thread stacks and other address/startup
 infrastructure remain unaccounted; this does not establish a general worker
