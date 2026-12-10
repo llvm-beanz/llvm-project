@@ -1807,6 +1807,20 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint272 additionally executes a finite DXIL compute fixture with65
+distinct live SRVs and one UAV, preserving66 ranges, original requirements and
+static indices through worker retirement and shared overwrite. Use count-sized
+admitted native storage for buffer records, logical binding rows and the
+physical invocation heap. Verify the complete live charge and post-invocation
+restoration rather than treating metadata admission as invocation admission.
+
+Distinct input values and weights provide an independent scalar oracle that
+detects binding permutations. Guarded original/replacement banks check rebinding,
+read-only inputs, denied access, cancellation and recovery; retain generated-code
+unwind and malformed-metadata controls. This is real beyond64-row execution for
+one finite compute shape. It does not establish general signatures/shaders,
+public broker quotas or production isolation.
+
 Checkpoint271 removes the candidate's inline64-row range/requirement/index
 arrays. Protocol11 uses a checked canonical aligned row prefix and the existing
 name/signature byte tail. Derive wire bytes from the scalar counts, append

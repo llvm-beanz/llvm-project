@@ -1366,6 +1366,33 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 wide compiler-reflection execution (checkpoint272)
+
+Execute an actual finite DXIL compute shader with65 distinct live raw SRVs in
+separate register spaces and one UAV after worker retirement. All66 ranges,
+original requirements and static indices survive private transport and shared
+overwrite. Weighted scalar output distinguishes binding permutations; guarded
+buffers verify rebinding, denied access, cancellation, recovery and original-bank
+preservation. Native invocation records, logical bindings and physical heap
+rows are count-sized and precharged196608 bytes, restored after execution.
+
+The wide shape retains19 existing controls, including malformed reflection,
+original records, spans and signatures, real quota/exit/timeout behavior and
+fresh final execution. This is actual66-row execution, unlike271's synthetic
+storage/root control, but only one finite compute fixture, not general shader
+or production broker acceptance.
+
+Initial unweighted execution passes1/11.63s; weighted direct execution also
+passes. Formatting exposed a dangerous lit-directive reflow: the4/29.49s run
+did not execute its wide RUN and is not wide evidence. Protected directives
+restore actual weighted native/FileCheck execution; startup/empty/mixed/wide
+passes4/35.24s with shown commands. Codify the formatter hazard in instructions.
+Actual wide object packed50936/256/0, section bound7 and arena262144 are measured;
+owner/transport/startup/precreation and retained-fault accounting are unchanged.
+Clean-source full validation follows. General signatures/shaders, multiple
+objects/common/synthetic execution, complete loader/stack/address accounting,
+production/public integration and other W2 acceptance gates remain open.
+
 ### W2 count-sized compiler reflection rows (checkpoint271)
 
 Private protocol11 replaces the64 inline range/requirement/index rows with a

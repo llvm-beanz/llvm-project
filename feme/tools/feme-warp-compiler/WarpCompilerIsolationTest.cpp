@@ -1690,7 +1690,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   WorkerMessage = &M;
   WorkerHandlers Handlers;
   if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
-      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 2 || M.Externals > 1)
+      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 3 || M.Externals > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
   auto Compile = M.DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
@@ -2531,6 +2531,42 @@ struct ExecutableArtifact {
     return true;
   }
 
+  bool validWideReflection() const {
+    const auto &R = Reflection;
+    if (R.RangeCount != 66 || R.RequirementCount != 66 || R.HeapSize[0] != 66 ||
+        R.HeapSize[1] || R.HeapSize[2] || R.RootConstantSize || R.SharedSize)
+      return false;
+    unsigned Inputs = 0, Outputs = 0;
+    for (unsigned I = 0; I < R.RangeCount; ++I) {
+      const auto &Range = R.Ranges[I];
+      bool Output = Range.Namespace == 2;
+      if (Range.Class || Range.Register || Range.Count != 1 ||
+          Range.HeapBase >= R.HeapSize[0] ||
+          (Output ? Range.Space != 0
+                  : (Range.Namespace != 1 || Range.Space >= 65)))
+        return false;
+      Inputs += !Output;
+      Outputs += Output;
+      for (unsigned J = 0; J < I; ++J)
+        if (Range.HeapBase == R.Ranges[J].HeapBase ||
+            (Range.Space == R.Ranges[J].Space &&
+             Range.Namespace == R.Ranges[J].Namespace))
+          return false;
+      if (std::count_if(R.Requirements.begin(), R.Requirements.end(),
+                        [&](const RemoteRequirement &Q) {
+                          return Q.Class == unsigned(Output) &&
+                                 Q.Space == Range.Space && !Q.Register &&
+                                 Q.Count == 1 && !Q.HeapClass &&
+                                 !Q.BufferKind && Q.IsRawBuffer == 1 &&
+                                 Q.RootBufferAlignment == 4 &&
+                                 !Q.RequiredRootFlags && !Q.ComponentType &&
+                                 !Q.ImageKind && Q.SamplerMode == UINT32_MAX;
+                        }) != 1)
+        return false;
+    }
+    return Inputs == 65 && Outputs == 1;
+  }
+
   bool validReflection(const Message &M) const {
     const auto &R = Reflection;
     auto ValidSpan = [&](MetadataSpan Span) {
@@ -2574,6 +2610,8 @@ struct ExecutableArtifact {
     }
     if (M.Bindings == 2)
       return validMixedReflection(R);
+    if (M.Bindings == 3)
+      return validWideReflection();
     if (R.RootConstantSize || R.HeapSize[1] || R.HeapSize[2])
       return false;
     if (!M.Bindings)
@@ -2767,6 +2805,144 @@ struct ExecutableArtifact {
                 State.Accesses, unsigned(State.Unwound),
                 unsigned(State.Recorded == S_OK), Good ? "PASS" : "FAIL");
     return Good;
+  }
+
+  bool invokeWide() {
+    using namespace feme::cpu;
+    constexpr std::uint32_t Canary = 0xfeedc0de;
+    struct Buffer {
+      FemeDescriptor Descriptor;
+      std::array<std::uint32_t, 3> First{}, Second{};
+    };
+    UINT64 Limit = 0, Before = 0, After = 0;
+    if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
+      return false;
+    auto Bytes =
+        allocationBytes(Ranges.size() * sizeof(Buffer)) +
+        allocationBytes(Ranges.size() * sizeof(BoundResourceBinding)) +
+        allocationBytes(Reflection.HeapSize[0] * sizeof(FemeDescriptor));
+    bool Good = [&] {
+      AdmittedArray<Buffer> Buffers;
+      AdmittedArray<BoundResourceBinding> Bindings;
+      AdmittedArray<FemeDescriptor> Heap;
+      if (FAILED(Buffers.reserve(Ranges.size())) ||
+          FAILED(Bindings.reserve(Ranges.size())) ||
+          FAILED(Heap.reserve(Reflection.HeapSize[0])))
+        return false;
+      bool Passed = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    After == Before + Bytes;
+      Invocation State;
+      State.Code = this;
+      auto Execution = executionGuard(State);
+      FemeResourceAccessGuard Access{
+          [](void *Context, std::uint64_t Offset, std::uint64_t Size,
+             std::uint32_t Flags) -> std::int32_t {
+            auto &S = *static_cast<Invocation *>(Context);
+            ++S.Accesses;
+            if (Offset || Size != 4 || Flags) {
+              S.AccessGeometry = false;
+              return E_UNEXPECTED;
+            }
+            return S.AccessResult;
+          },
+          recordFailure, &State};
+      auto Fill = [&](bool Second, unsigned Seed) {
+        for (unsigned I = 0; I < Ranges.size(); ++I) {
+          auto &B = Buffers.Data[I];
+          auto &Data = Second ? B.Second : B.First;
+          Data = {Canary,
+                  Ranges[I].Namespace == BoundResourceNamespace::UAV
+                      ? Canary
+                      : Seed + Ranges[I].Space,
+                  Canary};
+          B.Descriptor.Data = Data.data() + 1;
+          B.Descriptor.SizeInBytes = 4;
+          B.Descriptor.Kind = unsigned(ResourceKind::Raw);
+          B.Descriptor.Flags =
+              Ranges[I].Namespace == BoundResourceNamespace::UAV
+                  ? FEME_DESCRIPTOR_UAV
+                  : 0;
+          B.Descriptor.AccessGuard = &Access;
+          Bindings.Data[I] = {Ranges[I].Space,
+                              Ranges[I].BaseRegister,
+                              {&B.Descriptor, 1},
+                              Ranges[I].Namespace};
+        }
+      };
+      auto Verify = [&](bool Second, unsigned Seed, bool Written) {
+        std::uint32_t Sum = 0;
+        for (unsigned I = 0; I < 65; ++I)
+          Sum += (Seed + I) * (I + 1);
+        for (unsigned I = 0; I < Ranges.size(); ++I) {
+          const auto &B = Buffers.Data[I];
+          const auto &Data = Second ? B.Second : B.First;
+          auto Expected = Ranges[I].Namespace == BoundResourceNamespace::UAV
+                              ? (Written ? Sum : Canary)
+                              : Seed + Ranges[I].Space;
+          if (Data[0] != Canary || Data[1] != Expected || Data[2] != Canary)
+            return false;
+        }
+        return true;
+      };
+      DispatchResources Resources;
+      Resources.BoundResources = {Bindings.Data, Ranges.size()};
+      Resources.ExecutionGuard = &Execution;
+      DispatchStorage Storage;
+      Storage.ResourceHeap = {Heap.Data, Reflection.HeapSize[0]};
+      auto Invoke = [&] {
+        auto Prepared = PreparedDispatch::createBorrowedChecked(
+            Stage->getResourceInfo(), Resources, {1, 1, 1}, Storage);
+        if (!Prepared) {
+          llvm::logAllUnhandledErrors(Prepared.takeError(), llvm::errs(),
+                                      "Prepare transported wide bindings: ");
+          return false;
+        }
+        if (auto E = Stage->invokeGroup(*Prepared, {0, 0, 0}, {})) {
+          llvm::logAllUnhandledErrors(std::move(E), llvm::errs(),
+                                      "Invoke transported wide bindings: ");
+          return false;
+        }
+        ++Invocations;
+        return true;
+      };
+      Fill(false, 1000);
+      Passed &= Invoke() && Verify(false, 1000, true);
+      Fill(true, 2000);
+      Passed &=
+          Invoke() && Verify(true, 2000, true) && Verify(false, 1000, true);
+      Fill(true, 2000);
+      State.AccessResult = E_ACCESSDENIED;
+      auto Accesses = State.Accesses;
+      Passed &= Invoke() && State.Accesses > Accesses &&
+                State.Recorded == E_ACCESSDENIED && Verify(true, 2000, false) &&
+                Verify(false, 1000, true);
+      State.Result = E_ABORT;
+      State.Recorded = State.AccessResult = S_OK;
+      Accesses = State.Accesses;
+      Passed &= Invoke() && State.Accesses == Accesses &&
+                State.Recorded == E_ABORT && Verify(true, 2000, false);
+      State.Result = State.Recorded = S_OK;
+      Fill(true, 3000);
+      Passed &= Invoke() && Verify(true, 3000, true) &&
+                Verify(false, 1000, true) && State.AccessGeometry &&
+                State.Polls && State.Accesses && State.Recorded == S_OK;
+#ifdef _WIN64
+      Passed &= State.Unwound;
+#endif
+      std::printf("Transported wide execution ranges=%u requirements=%u "
+                  "heap=%u inputs=65 rebinding=1 denied=1 cancelled=1 "
+                  "unwind=%u recovery=1: %s\n",
+                  Reflection.RangeCount, Reflection.RequirementCount,
+                  Reflection.HeapSize[0], unsigned(State.Unwound),
+                  Passed ? "PASS" : "FAIL");
+      return Passed;
+    }();
+    bool Restored = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    After == Before;
+    std::printf("Transported wide storage rows=%zu bytes=%zu restored=%u: %s\n",
+                Ranges.size(), Bytes, unsigned(Restored),
+                Good && Restored ? "PASS" : "FAIL");
+    return Good && Restored;
   }
 
   bool invokeMixed() {
@@ -3065,6 +3241,8 @@ struct ExecutableArtifact {
       return false;
     if (M.Bindings == 2)
       return invokeMixed();
+    if (M.Bindings == 3)
+      return invokeWide();
     if (M.Bindings)
       return invokeBindings(M);
     Invocation State;
@@ -4734,6 +4912,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Bindings = 1;
     else if (!std::wcscmp(Argv[I], L"--mixed") && !Bindings)
       Bindings = 2;
+    else if (!std::wcscmp(Argv[I], L"--wide") && !Bindings)
+      Bindings = 3;
     else if (!std::wcscmp(Argv[I], L"--externals") && !Externals)
       Externals = true;
     else

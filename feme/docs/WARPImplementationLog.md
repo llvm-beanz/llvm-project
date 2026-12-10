@@ -771,6 +771,39 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint272 wide compiler-reflection execution
+
+Add a finite DXIL shader with65 distinct live raw SRVs in separate register
+spaces and one UAV. The parent verifies66 ranges, original requirements,
+physical heap rows and static indices after worker retirement and shared
+transport overwrite. Each input has a distinct scalar value and weight; the
+independent scalar sum detects binding permutations. Guarded first/replacement
+banks verify rebinding, input immutability, denied access, cancellation, recovery
+and preservation of retired-bank output. Actual generated-code unwind succeeds.
+
+Count-sized admitted native buffer records, logical binding rows and physical
+heap rows replace fixed fixture execution storage for this path. All three
+rounded mappings total196608 bytes; verify their complete live charge and
+restoration. Keep19 existing transaction controls, including real private-window
+OOM, invalid input, exit, active timeout, malformed transport/reflection/
+original requirements/spans/signatures and successful final re-execution.
+This proves actual66-row compute execution, not arbitrary shader acceptance.
+
+Initial unweighted execution passes1/11.63s. Weighted direct execution passes
+in w2-v272-initial-wide.log. The first formatted four-test run passes4/29.49s,
+but inspection finds clang-format wrapped the wide RUN after env and merged
+CHECK lines. That run does not establish wide lit execution. Preserve its log,
+protect directives/macros against reflow and codify the hazard in instructions.
+Actual protected startup/empty/mixed/wide passes4/35.24s with shown native
+commands and complete FileCheck markers (w2-v272-protected-focused-lit.log).
+
+Measured wide object packed50936/256/0, align4/4/1, section bound7, row metadata
+65536 and arena262144 pass. Owner65536, transport131072, startup125108224,
+precreation946536448 and retained-fault552730624 remain unchanged. Clean-source
+full validation follows. Other fixture capacities, general signatures/shaders,
+multiple objects/common/synthetic execution, complete lifetime accounting,
+production/public integration and the other W2 gates remain required.
+
 #### Checkpoint271 count-sized compiler reflection rows
 
 Protocol11 removes64 inline range/requirement/index records. A shared checked
