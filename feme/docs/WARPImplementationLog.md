@@ -806,6 +806,14 @@ common/synthetic execution, complete loader/stack/address accounting,
 production worker/callback integration, public quotas, unknown-layout clean
 refusal and remaining admitted-operation matrices still keep W2 open.
 
+The first clean7066b1b671d4 build passes native13/113.95s, both standalone
+window paths, seven-case arena admission and all eight exact-control transports.
+Its build reports a format warning: the widened transfer counter still uses
+%u. Correct that diagnostic to %llu and interrupt the just-started full suite
+rather than accepting a mismatched varargs type. Preserve the interrupted
+source/build/full logs under build-rel\w2-v268-before-format-fix-*; these are
+not completed or failed full-suite evidence.
+
 #### Checkpoint267 declared-size executable arenas
 
 The worker's explicit RuntimeDyld memory manager requests a storage plan before

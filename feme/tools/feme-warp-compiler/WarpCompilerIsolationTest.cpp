@@ -2820,7 +2820,7 @@ struct ExecutableArtifact {
     Good &= State.Unwound;
 #endif
     std::printf("Transported parent execution sections=%u bytes=%zu "
-                "requests=%u polls=%u failures=%u unwind=%u "
+                "requests=%llu polls=%u failures=%u unwind=%u "
                 "recorded=0x%08x: %s\n",
                 Count, Used, Transfers, State.Polls, State.Failures,
                 unsigned(State.Unwound), unsigned(State.Recorded),
