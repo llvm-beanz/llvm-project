@@ -771,6 +771,36 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint276 owned bound/mixed/wide production dispatch
+
+Extend --owned transport to raw-UAV/groupshared, resolved-CRT,
+image/sampler/CBV and wide65-SRV compute. Reuse existing independent data,
+padding, input-immutability, live rebinding, point/linear/null, resource-denial,
+cancellation, generated-unwind and recovery oracles. Direct controls keep their
+original execution path; owned controls use actual production pipeline/workspace
+dispatch with reflection-derived capacities. Production return HRESULTs supply
+their actual failure observations rather than pretending to call direct guards.
+The workspace is the remaining wrapper owner before any of these dispatches.
+
+Imported nonempty requirement queries/root addresses and normalized-root
+match/mismatch/reader-error/recovery now use production APIs backed by the
+retained private owner. Each of the nine transports runs the original six
+adoption cases, preserving quota rollback, non-OOM errors, malformed callbacks,
+complete code/metadata/owner retirement, import release and zero final ledger.
+The wide native fixture replaces direct heap/binding arrays with two actual
+counted input mappings,131072 bytes total, while separately retained production
+workspace heaps use their own existing admission.
+
+Initial seven-file lit execution encounters a FileCheck prefix collision:
+OWNED-EMPTY is interpreted as the built-in EMPTY directive under OWNED.
+Rename only that shape prefix to OWNED-ZERO; preserve the failed log.
+Corrected seven-file validation passes117.20s with all native owned controls.
+Strengthen the mixed denial oracle to require an executed access; both mixed
+DXBC/DXIL fixture files then pass2/91.52s.
+No compiler warnings or production ABI/policy changes. Production UMD worker
+integration, general shader/signature and complete lifetime accounting, unknown
+foreign-layout refusal and remaining W2 operation gates stay open.
+
 #### Checkpoint275 owned transported compute-stage adoption
 
 Add private admitted compute-artifact adoption to the shared production runtime.

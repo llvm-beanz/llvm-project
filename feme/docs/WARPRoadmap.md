@@ -1366,6 +1366,30 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 owned bound/mixed/wide production dispatch (checkpoint276)
+
+Extend owned adoption through actual production pipeline/workspace APIs to the
+raw-UAV/groupshared, resolved-CRT, mixed image/sampler/CBV and65-SRV-wide shapes.
+Reuse independent existing data/guard/rebinding/null/failure/unwind/recovery
+oracles instead of replacing them with dispatch-success checks. Private
+nonempty original requirements now exercise production binding/root-address
+queries and normalized-root match/mismatch/reader-error recovery after outer
+ownership transfer. Workspace capacities come from retained reflection.
+
+All nine empty/bound/external/mixed DXBC/DXIL and wide DXIL transports run six
+owned adoption cases each, including independent quota denial, preserved E_ABORT,
+malformed callbacks and successful recovery. The wide production fixture admits
+two counted input mappings totaling131072 bytes and restores them exactly;
+production workspace heaps remain separately admitted. Focused seven files pass
+117.20s. Preserve the initial FileCheck failure: OWNED-EMPTY collides with its
+built-in EMPTY directive; rename that shape prefix OWNED-ZERO. Native execution
+was not repaired or relabeled by this harness correction.
+
+This establishes owned production-runtime execution for those transported
+shapes, not production UMD worker integration, general shader/signature support,
+complete compiler/loader/stack/address admission or the remaining W2 public
+acceptance matrices. W2 remains incomplete; no policy/ABI change.
+
 ### W2 owned transported compute-stage adoption (checkpoint275)
 
 Add a private compiler-free runtime adoption boundary for a validated admitted

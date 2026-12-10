@@ -5,7 +5,7 @@
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
-// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --owned | FileCheck %s --check-prefix=OWNED
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --owned | FileCheck %s --check-prefixes=OWNED,OWNED-ZERO
 
 cs_5_0
 dcl_thread_group 1, 1, 1
@@ -21,7 +21,20 @@ ret
 // OWNED: Owned runtime job case=4 ledger-before=0 after=0: PASS
 // OWNED: Owned runtime adoption case=5 result=0x80070057 source-owner=0 retired=1 {{.*}}: PASS
 // OWNED: Owned runtime job case=5 ledger-before=0 after=0: PASS
-// OWNED: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
+// OWNED-ZERO: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
+// OWNED-BOUND: Transported binding queries requirements=1 fields=1 root-addresses=1 end-unchanged=1: PASS
+// OWNED-BOUND: Transported root validation requirements=1 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// OWNED-BOUND: Transported bound execution words=180 ranges=1 requirements=1 {{.*}}unwind=1 recovery=1: PASS
+// OWNED-BOUND: Production runtime transported bindings=1 workspace-owner=1 metadata-retained=1: PASS
+// OWNED-MIXED: Transported binding queries requirements=5 fields=1 root-addresses=1 end-unchanged=1: PASS
+// OWNED-MIXED: Transported root validation requirements=5 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// OWNED-MIXED: Transported mixed execution ranges=5 requirements=5 {{.*}}unwind=1 recovery=1: PASS
+// OWNED-MIXED: Production runtime transported bindings=2 workspace-owner=1 metadata-retained=1: PASS
+// OWNED-WIDE: Transported binding queries requirements=66 fields=1 root-addresses=1 end-unchanged=1: PASS
+// OWNED-WIDE: Transported root validation requirements=66 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// OWNED-WIDE: Transported wide execution ranges=66 requirements=66 heap=66 inputs=65 {{.*}}unwind=1 recovery=1: PASS
+// OWNED-WIDE: Transported wide storage rows=66 bytes=131072 restored=1: PASS
+// OWNED-WIDE: Production runtime transported bindings=3 workspace-owner=1 metadata-retained=1: PASS
 // OWNED: Owned runtime adoption case=0 result=0x00000000 source-owner=0 retired=1 {{.*}}: PASS
 // OWNED: Owned runtime job case=0 ledger-before=0 after=0: PASS
 // OWNED: Owned compiler transport experiment PASS

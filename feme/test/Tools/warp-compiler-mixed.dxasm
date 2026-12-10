@@ -5,6 +5,7 @@
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --mixed | FileCheck %s --check-prefix=MIXED
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --mixed --owned | FileCheck %S/warp-compiler-isolation.dxasm --check-prefixes=OWNED,OWNED-MIXED
 
 cs_5_1
 dcl_globalFlags refactoringAllowed

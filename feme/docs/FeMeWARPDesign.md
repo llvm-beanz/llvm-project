@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint276 extends that owned runtime path to the existing bound/groupshared,
+resolved-CRT, mixed image/sampler/CBV and65-SRV-wide compute fixtures. Construct
+production input bindings from their live private test descriptors and use the
+same independent content/guard/rebinding/null/denial/cancellation/unwind/recovery
+oracles as direct execution. Record actual production HRESULTs, not synthesized
+direct-guard callbacks. Derive immutable workspace capacities from retained heap
+reflection; refresh borrowed descriptor values on each dispatch.
+
+After transferring the outer owner and dropping shader/caller pipeline refs,
+enumerate all imported requirements and validate root addresses through public
+runtime APIs. Normalized root checks cover matching roots, mismatches, reader
+failures and recovery using those same retained counted records. The workspace
+keeps every view and executable/import owner alive until final release. Wide
+native fixture input storage is two admitted counted mappings, distinct from
+production prepared heaps. These proofs cover nine finite transported shapes,
+not the public UMD compiler-worker boundary or arbitrary shaders/signatures.
+
 Checkpoint275 adds private owned compute-artifact adoption to the compiler-free
 production runtime. The transport must first validate the native entry,
 reflection, signature and counted original requirements. An owning descriptor
