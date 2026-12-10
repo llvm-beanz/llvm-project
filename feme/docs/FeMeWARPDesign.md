@@ -1807,6 +1807,22 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint279 moves retained metadata backing into caller-admitted
+TransportStorage. Reserve actual allocation-rounded mapped bytes before the OS
+allocation; retain copied callback identities until backing retirement. A native
+allocation failure rolls its reservation back with its real HRESULT. A failed
+free abandons neither backing liability nor the callback's reservation-token
+liability: both remain charged. Clear borrowed reflection views before releasing
+the mapping, as before. Artifact factories copy injectable metadata callbacks.
+
+Native callback adapters separately charge their actual reservation-token
+storage; do not mistake mapped bytes alone for complete callback cost. Calibrate
+denials and retirement against both, and preserve non-OOM failures. Tests mutate
+the caller's callback struct after successful reservation to verify that final
+release uses the captured original identity. This is the metadata owner, not a
+claim that artifact/import/process/worker reservations already use caller
+callbacks or that the production frontend has moved out of process.
+
 Checkpoint278 extracts reusable private compute reflection from fixture
 declaration checks. Protocol13 uses canonical (space, register, namespace)
 ordering for execution ranges and original requirements; duplicates retain their

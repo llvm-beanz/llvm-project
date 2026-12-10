@@ -771,6 +771,24 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint279 caller-admitted transport metadata backing
+
+Extract TransportStorage with allocation-rounded, caller-admitted mapped backing
+and copied lease callbacks. Native failed deallocation retains both backing and
+its reservation token; release succeeds through the captured identity even if
+the caller later changes its callback struct. Preserve actual allocation/free
+HRESULTs and non-OOM admission failures. Metadata artifacts accept injectable
+callback identities; other artifact/import/worker storage remains on its current
+ledger path.
+
+Native callbacks also admit their8-byte token owner. Adjust metadata quota
+calibration and final owned-retirement accounting rather than dropping that
+real cost: failed cleanup now retains131080 bytes for131072 mapped bytes.
+Callback denial/recovery/identity/rounding checks and existing failure injection
+controls pass. Focused four files pass15.85s; final metadata and general owned
+execution pass2/2.04s. Full W2 production worker/admission integration remains
+outstanding; public/private protocol and residency/refusal policies do not change.
+
 #### Checkpoint278 reusable canonical compute reflection
 
 Move pointer-free reflection records, checked wire layout and retained views into

@@ -42,6 +42,12 @@ public:
   const FeMeWarpMemoryCallbacks *callbacks() const {
     return Callbacks.Reserve ? &Callbacks : nullptr;
   }
+  void swap(CompilerMemoryLease &Other) {
+    std::swap(Callbacks, Other.Callbacks);
+    std::swap(Token, Other.Token);
+  }
+  /// Failed native deallocation must not make live backing available again.
+  void retainLeakedBacking() { Token = nullptr; }
   std::int32_t reserve(const FeMeWarpMemoryCallbacks *Memory,
                        std::uint64_t Bytes);
 };

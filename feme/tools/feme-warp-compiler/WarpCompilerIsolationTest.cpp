@@ -26,6 +26,7 @@
 #include "WarpShaderRuntime.h"
 #include "WarpTestImports.h"
 #include "WarpTestJobs.h"
+#include "WarpTransportStorage.h"
 #include "feme/Core/Signature.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "llvm/Support/Endian.h"
@@ -1841,10 +1842,15 @@ struct ExecutableArtifact {
   std::uint64_t Transfers = 0, SectionTransfers = 0;
   unsigned Invocations = 0;
   RetainedReflection Reflection;
-  AdmittedArray<std::uint8_t> Metadata;
+  FeMeWarpMemoryCallbacks Memory;
+  TransportStorage Metadata{&CleanupFailures};
   SIZE_T MetadataReceived = 0, MetadataExtent = 0;
   llvm::MutableArrayRef<feme::cpu::BoundResourceRange> Ranges;
   std::optional<feme::cpu::ExecutableStage> Stage;
+
+  explicit ExecutableArtifact(const FeMeWarpMemoryCallbacks &Memory =
+                                  feme::probe::getWarpMemoryCallbacks())
+      : Memory(Memory) {}
 
   ~ExecutableArtifact() {
     Stage.reset();
@@ -2077,8 +2083,8 @@ struct ExecutableArtifact {
                        ~(SIZE_T(alignof(NativeRange)) - 1);
       if (Header.RangeCount > (SIZE_MAX - Converted) / sizeof(NativeRange))
         return E_OUTOFMEMORY;
-      Result = Metadata.reserve(Converted + SIZE_T(Header.RangeCount) *
-                                                sizeof(NativeRange));
+      Result = Metadata.reserve(&Memory, Converted + SIZE_T(Header.RangeCount) *
+                                                         sizeof(NativeRange));
       if (FAILED(Result))
         return Result;
       static_cast<RemoteReflection &>(Reflection) = Header;
@@ -3676,9 +3682,10 @@ bool invokeOwnedRuntime(ArtifactOwner &Owner, Message &M, unsigned Case) {
     return false;
   auto *Code = Owner.get();
   std::array<void *, 3> Backing{Code, Code->Base, Code->Metadata.Data};
-  auto BackingBytes = allocationBytes(sizeof(ExecutableArtifact)) +
-                      Code->Capacity + Code->Metadata.Bytes +
-                      Code->Imports.Bytes;
+  auto BackingBytes =
+      allocationBytes(sizeof(ExecutableArtifact)) + Code->Capacity +
+      Code->Metadata.Bytes + Code->Imports.Bytes +
+      (Code->Metadata.Data ? sizeof(feme::probe::WarpMemoryReservation) : 0);
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
       Before < BackingBytes)
@@ -3772,7 +3779,9 @@ SIZE_T artifactOwnerBytes() {
   return allocationBytes(sizeof(ExecutableArtifact));
 }
 
-HRESULT createArtifact(ArtifactOwner &Output) {
+HRESULT createArtifact(ArtifactOwner &Output,
+                       const FeMeWarpMemoryCallbacks &Memory =
+                           feme::probe::getWarpMemoryCallbacks()) {
   auto Bytes = artifactOwnerBytes();
   feme::probe::WarpMemoryReservation Charge;
   auto Result = Charge.reserve(Bytes);
@@ -3785,7 +3794,7 @@ HRESULT createArtifact(ArtifactOwner &Output) {
     error("Allocate executable artifact owner");
     return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
   }
-  auto *Artifact = new (Storage) ExecutableArtifact;
+  auto *Artifact = new (Storage) ExecutableArtifact(Memory);
   Artifact->OwnerCharge.swap(Charge);
   Output.reset(Artifact);
   return S_OK;
@@ -4439,6 +4448,56 @@ bool testModuleStorage() {
 }
 
 bool testMetadataStorage() {
+  struct Admission {
+    unsigned Calls = 0, Releases = 0;
+    std::uint64_t Bytes = 0;
+    std::int32_t Result = E_ABORT;
+  } State;
+  FeMeWarpMemoryCallbacks Memory;
+  Memory.Context = &State;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                      void **Token) -> std::int32_t {
+    auto &S = *static_cast<Admission *>(Context);
+    ++S.Calls;
+    S.Bytes = Bytes;
+    if (S.Result) {
+      *Token = nullptr;
+      return S.Result;
+    }
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    return Native.Reserve(Native.Context, Bytes, Token);
+  };
+  Memory.Release = [](void *Context, void *Token) {
+    ++static_cast<Admission *>(Context)->Releases;
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    Native.Release(Native.Context, Token);
+  };
+  UINT64 CallbackLimit = 0, CallbackBefore = 0, CallbackAfter = 0;
+  if (feme::probe::getWarpMemoryBudget(CallbackLimit, CallbackBefore) != S_OK)
+    return false;
+  bool CallbackGood;
+  {
+    TransportStorage Storage;
+    CallbackGood = Storage.reserve(&Memory, 1) == E_ABORT && State.Calls == 1 &&
+                   !State.Releases && !Storage.Data && !Storage.Bytes;
+    State.Result = S_OK;
+    CallbackGood &= Storage.reserve(&Memory, 1) == S_OK && Storage.Data &&
+                    Storage.Bytes == allocationBytes(1) &&
+                    State.Bytes == Storage.Bytes && State.Calls == 2 &&
+                    !State.Releases;
+    // The backing must retain the successful callback identity.
+    Memory.Context = nullptr;
+    Memory.Release = nullptr;
+    CallbackGood &= Storage.release() == S_OK && State.Releases == 1;
+  }
+  CallbackGood &=
+      feme::probe::getWarpMemoryBudget(CallbackLimit, CallbackAfter) == S_OK &&
+      CallbackAfter == CallbackBefore;
+  std::printf("Transport storage caller-callbacks=1 non-oom=1 identity=1 "
+              "rounded=1 retired=1: %s\n",
+              CallbackGood ? "PASS" : "FAIL");
+  if (!CallbackGood)
+    return false;
   auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
   auto **Free = feme::warp::test::findImportSlot("VirtualFree");
   if (!Allocate || !Free) {
@@ -4491,7 +4550,9 @@ bool testMetadataStorage() {
         M.Transfer.Size = Case == 2 ? UINT64_MAX : std::uint64_t(Layout.Bytes);
         auto Header = M.Reflection;
         feme::probe::WarpMemoryReservation Fill;
-        if (Fill.reserve(Limit - Before - Bytes + (Case == 0 ? 1 : 0)) != S_OK)
+        if (Fill.reserve(Limit - Before - Bytes -
+                         sizeof(feme::probe::WarpMemoryReservation) +
+                         (Case == 0 ? 1 : 0)) != S_OK)
           return false;
         Allocation = {};
         Allocation.Active = true;
@@ -4731,8 +4792,12 @@ bool testMetadataStorage() {
         Allocation.Active = false;
         CaseGood &= Allocation.Good && !Allocation.FailFree;
       }
-      CaseGood &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                  After == Before + (Case == 4 ? Bytes : 0);
+      CaseGood &=
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After ==
+              Before + (Case == 4
+                            ? Bytes + sizeof(feme::probe::WarpMemoryReservation)
+                            : 0);
       std::printf("Executor metadata bytes case=%u calls=%u frees=%u "
                   "retained=%llu: %s\n",
                   Case, Allocation.Calls, Allocation.Frees,

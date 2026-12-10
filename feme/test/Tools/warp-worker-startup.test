@@ -35,6 +35,7 @@
 # MODULE: Executor module lookup imports=70 retired=1 charged-through-free=1: PASS
 # MODULE: Executor module storage imports restored=1: PASS
 
+# METADATA: Transport storage caller-callbacks=1 non-oom=1 identity=1 rounded=1 retired=1: PASS
 # METADATA: Executor metadata bytes case=0 calls=0 frees=0 retained=0: PASS
 # METADATA: Executor metadata bytes case=1 calls=1 frees=0 retained=0: PASS
 # METADATA: Executor metadata bytes case=2 calls=0 frees=0 retained=0: PASS

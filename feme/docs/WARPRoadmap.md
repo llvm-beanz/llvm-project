@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted transport metadata backing (checkpoint279)
+
+Replace retained metadata's test-ledger-specific array with reusable mapped
+TransportStorage. It pre-admits the allocation-rounded backing through retained
+caller callbacks, preserves native allocation/deallocation HRESULTs, and keeps
+both backing and callback-token charges after failed cleanup. Artifact creation
+copies an injectable metadata callback identity. Descriptor/code owners and
+worker reservations are not migrated by this step.
+
+Controls verify non-OOM E_ABORT denial, rounding, successful recovery and release
+through the original callback identity even after the caller's callback struct
+changes. Existing native allocation-denial, map failure, incomplete/corrupt
+metadata, failed-free retention and owned-runtime retirement controls remain.
+Account explicitly for the native callback's8-byte reservation token: retained
+metadata failure now holds131080 bytes, not131072. The physical mapping remains
+131072. Focused four-file tests pass15.85s; final metadata/general tests pass2.04s.
+
+This removes a concrete metadata-storage dependency on the probe ledger, not the
+complete supervisor/process/worker callback integration. Compiler construction,
+remaining storage/loader/stack/address lifetimes, public quota phases and W2
+operation/refusal gates remain open. No policy, protocol13 or bridge24 change.
+
 ### W2 reusable canonical compute reflection (checkpoint278)
 
 Extract the private reflection schema, checked layout and allocation-free
