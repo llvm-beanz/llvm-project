@@ -771,6 +771,27 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint259 admitted process-attribute storage
+
+Replace uncharged HeapAlloc attributes with a complete pre-admitted,
+granularity-rounded committed VirtualAlloc owner. Keep the native size query
+and staged initialization; failure publishes no partial owner and rolls back.
+Hold the charge through native attribute-list deletion and VirtualFree;
+failed free retains it. Reuse the actual allocation-granularity mechanism for
+owner/shared/attribute mappings, and reuse the existing executable-local
+VirtualAlloc/VirtualFree observer for focused attribute controls.
+
+Controls check no allocation at quota, native null-return rollback, exact
+pre-allocation charge, charge-through-free, retained failed-free storage and
+fresh recovery. Every process-creation observation includes its actual
+attribute charge. Explicit lit markers require the new controls. Four focused
+fixtures/all six paired transports initially pass8.27s
+(`build-rel\w2-v259-initial-*`); clean committed/full validation is pending.
+This covers caller-owned attribute storage, not unknown OS/kernel bookkeeping,
+image/full-stack/address/startup/other infrastructure, general metadata or
+production integration. Public compiler behavior and protocol5/bridge24/
+profile242 remain unchanged. W2 remains incomplete.
+
 #### Checkpoint258 admitted shared transport backing
 
 Replace the experiment's uncharged pagefile section/view with an owning

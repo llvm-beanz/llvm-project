@@ -1807,6 +1807,22 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint259 additionally replaces uncharged HeapAlloc process-attribute
+storage with a pre-admitted, granularity-rounded committed VirtualAlloc buffer.
+The native size query remains authoritative. Initialization is staged so native
+allocation/init failure publishes no partial owner and rolls back only after
+cleanup. The charge survives DeleteProcThreadAttributeList and VirtualFree;
+failed free retains it. The existing executable-local allocation observer checks
+actual prior charges, no allocation at quota, native null-return rollback,
+charge-through-free and fresh recovery, including a bounded failed-free control.
+Every observed CreateProcessW charge includes the actual attribute buffer.
+
+The owner/shared/attribute mappings reuse one native allocation-granularity
+rounder. This accounts for caller-owned attribute storage, not unknown OS/
+kernel bookkeeping or other image/full-stack/address/startup infrastructure.
+General metadata and production integration remain required; no new product
+capacity or accounting exclusion is selected.
+
 Checkpoint258 additionally admits the complete shared transport section,
 including message, metadata arena, packet storage, bytecode, guard and rounded
 capacity, before CreateFileMappingW. A single physical backing charge survives

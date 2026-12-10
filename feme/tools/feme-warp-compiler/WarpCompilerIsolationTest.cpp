@@ -214,6 +214,13 @@ bool testMemoryCallbacks() {
   return Good;
 }
 
+SIZE_T allocationBytes(SIZE_T Bytes) {
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  auto Alignment = SIZE_T(System.dwAllocationGranularity);
+  return (Bytes + Alignment - 1) / Alignment * Alignment;
+}
+
 struct Handle {
   HANDLE Value = nullptr;
   explicit Handle(HANDLE Value = nullptr) : Value(Value) {}
@@ -239,24 +246,62 @@ struct View {
 
 #ifndef FEME_WARP_ISOLATION_WORKER
 struct Attributes {
+  feme::probe::WarpMemoryReservation Charge;
   LPPROC_THREAD_ATTRIBUTE_LIST Data = nullptr;
   bool Initialized = false;
+  Attributes() = default;
+  Attributes(const Attributes &) = delete;
   ~Attributes() {
     if (Initialized)
       DeleteProcThreadAttributeList(Data);
-    if (Data && !HeapFree(GetProcessHeap(), 0, Data)) {
-      error("HeapFree attributes");
+    if (Data && !VirtualFree(Data, 0, MEM_RELEASE)) {
+      error("Free admitted process attributes");
       ++CleanupFailures;
+      Charge.retainLeakedBacking();
     }
+  }
+
+  static bool size(SIZE_T &Bytes) {
+    if (InitializeProcThreadAttributeList(nullptr, 2, 0, &Bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || !Bytes)
+      return error("Size process attributes");
+    return true;
+  }
+
+  bool initialize() {
+    if (Data) {
+      std::fputs("Process attributes already initialized\n", stderr);
+      return false;
+    }
+    SIZE_T Bytes = 0;
+    if (!size(Bytes))
+      return false;
+    Attributes Next;
+    auto Rounded = allocationBytes(Bytes);
+    if (FAILED(Next.Charge.reserve(Rounded)))
+      return false;
+    Next.Data = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(VirtualAlloc(
+        nullptr, Rounded, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    if (!Next.Data)
+      return error("Allocate admitted process attributes");
+    if (!InitializeProcThreadAttributeList(Next.Data, 2, 0, &Bytes))
+      return error("Initialize process attributes");
+    Next.Initialized = true;
+    Charge.swap(Next.Charge);
+    std::swap(Data, Next.Data);
+    std::swap(Initialized, Next.Initialized);
+    return true;
   }
 };
 
+SIZE_T attributeBytes() {
+  SIZE_T Bytes = 0;
+  return Attributes::size(Bytes) ? allocationBytes(Bytes) : 0;
+}
+
 SIZE_T transportBytes(std::uint32_t Count) {
-  SYSTEM_INFO System{};
-  GetSystemInfo(&System);
   SIZE_T Bytes = sizeof(Message) + SIZE_T(Count) * 4 + Guard.size();
-  auto Alignment = SIZE_T(System.dwAllocationGranularity);
-  return (Bytes + Alignment - 1) / Alignment * Alignment;
+  return allocationBytes(Bytes);
 }
 
 struct Transport {
@@ -1603,10 +1648,7 @@ struct ArtifactDeleter {
 using ArtifactOwner = std::unique_ptr<ExecutableArtifact, ArtifactDeleter>;
 
 SIZE_T artifactOwnerBytes() {
-  SYSTEM_INFO System{};
-  GetSystemInfo(&System);
-  auto Alignment = SIZE_T(System.dwAllocationGranularity);
-  return (sizeof(ExecutableArtifact) + Alignment - 1) / Alignment * Alignment;
+  return allocationBytes(sizeof(ExecutableArtifact));
 }
 
 HRESULT createArtifact(ArtifactOwner &Output) {
@@ -1680,6 +1722,86 @@ BOOL WINAPI observeVirtualFree(void *Address, SIZE_T Bytes, DWORD Type) {
     }
   }
   return OriginalVirtualFree(Address, Bytes, Type);
+}
+
+bool testAttributeAdmission() {
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  auto Bytes = attributeBytes();
+  if (!Bytes)
+    return false;
+  bool Good = true;
+  {
+    feme::probe::WarpMemoryReservation Fill;
+    if (Fill.reserve(Limit - Before) != S_OK)
+      return false;
+    Allocation = {};
+    Allocation.Active = true;
+    Attributes Attr;
+    bool Created = Attr.initialize();
+    Allocation.Active = false;
+    Good &= !Created && !Attr.Data && !Allocation.Calls &&
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Limit;
+  }
+  Allocation = {};
+  Allocation.Active = Allocation.FailAllocate = true;
+  {
+    Attributes Attr;
+    bool Created = Attr.initialize();
+    Good &= !Created && !Attr.Data;
+  }
+  Allocation.Active = false;
+  Good &= Allocation.Good && Allocation.Calls == 1 && !Allocation.Frees &&
+          !Allocation.FailAllocate && Allocation.Bytes == Bytes &&
+          Allocation.AtAllocate == Before + Bytes &&
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before;
+  Allocation = {};
+  Allocation.Active = true;
+  {
+    Attributes Attr;
+    Good &= Attr.initialize() && Attr.Initialized && Attr.Data;
+  }
+  Allocation.Active = false;
+  Good &=
+      Allocation.Good && Allocation.Calls == 1 && Allocation.Frees == 1 &&
+      Allocation.Bytes == Bytes && Allocation.AtAllocate == Before + Bytes &&
+      Allocation.AtFree[0] == Before + Bytes &&
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  std::printf("Attribute admission bytes=%zu precharged=1 denied-calls=0 "
+              "rollback=1 charged-through-free=1: %s\n",
+              Bytes, Good ? "PASS" : "FAIL");
+  auto Failures = CleanupFailures;
+  Allocation = {};
+  Allocation.Active = true;
+  {
+    Attributes Attr;
+    if (!Attr.initialize()) {
+      Allocation.Active = false;
+      return false;
+    }
+    Allocation.FailFree = true;
+  }
+  Allocation.Active = false;
+  bool ExpectedFailure = CleanupFailures == Failures + 1;
+  Good &= ExpectedFailure && Allocation.Good && !Allocation.FailFree &&
+          Allocation.Frees == 1 && Allocation.AtFree[0] == Before + Bytes &&
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before + Bytes;
+  if (ExpectedFailure)
+    --CleanupFailures;
+  bool Recovered = false;
+  {
+    Attributes Attr;
+    Recovered = Attr.initialize();
+  }
+  Good &= Recovered && feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before + Bytes;
+  std::printf("Attribute failed-free retained=%zu recovery=%u: %s\n", Bytes,
+              unsigned(Recovered), Good ? "PASS" : "FAIL");
+  return Good;
 }
 
 bool testArtifactAdmission() {
@@ -1852,6 +1974,7 @@ bool testArtifactAdmission() {
         "Artifact failed-unwind mapping-live=1 retained=%llu recovery=%u: %s\n",
         Retained, unsigned(Recovered), Good ? "PASS" : "FAIL");
 #endif
+    Good &= testAttributeAdmission();
     return Good;
   }();
   Allocation.Active = false;
@@ -1916,17 +2039,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     return false;
 
   Attributes Attr;
-  SIZE_T AttrBytes = 0;
-  if (InitializeProcThreadAttributeList(nullptr, 2, 0, &AttrBytes) ||
-      GetLastError() != ERROR_INSUFFICIENT_BUFFER || !AttrBytes)
-    return error("Size process attributes");
-  Attr.Data = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
-      HeapAlloc(GetProcessHeap(), 0, AttrBytes));
-  if (!Attr.Data)
-    return error("Allocate process attributes");
-  if (!InitializeProcThreadAttributeList(Attr.Data, 2, 0, &AttrBytes))
-    return error("Initialize process attributes");
-  Attr.Initialized = true;
+  if (!Attr.initialize())
+    return false;
   HANDLE Handles[]{Shared.Mapping, Ready.Value, Go.Value,
                    Done.Value,     Null.Value,  Diagnostics.Value};
   if (!UpdateProcThreadAttribute(Attr.Data, 0,
@@ -2330,7 +2444,7 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   Good &= !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
           !Creation.Fail &&
           Creation.Charged == Before + artifactOwnerBytes() + WorkerLimit +
-                                  transportBytes(Count) &&
+                                  transportBytes(Count) + attributeBytes() &&
           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
           After == Before;
   std::printf("Worker native creation failure rollback=1: %s\n",
@@ -2472,7 +2586,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
         Creation.Active = false;
         auto Expected = Before + WorkerLimit + artifactOwnerBytes() +
-                        transportBytes(Count) +
+                        transportBytes(Count) + attributeBytes() +
                         (transportsCode(Mode) ? ArtifactLimit : 0);
         bool Precharged = Creation.Good && Creation.Calls == 1 &&
                           Creation.Created == 1 && Creation.Charged == Expected;

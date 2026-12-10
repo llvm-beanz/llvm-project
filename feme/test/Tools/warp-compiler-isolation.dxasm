@@ -14,6 +14,8 @@ ret
 // CHECK: Artifact admission owner={{[0-9]+}} arena=16777216 precharged=1 denied-calls=0 rollback=1 charged-through-free=1: PASS
 // CHECK: Artifact failed-free kind=owner retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact failed-free kind=arena retained={{[0-9]+}} recovery=1: PASS
+// CHECK: Attribute admission bytes={{[0-9]+}} precharged=1 denied-calls=0 rollback=1 charged-through-free=1: PASS
+// CHECK: Attribute failed-free retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact native allocation imports restored=1: PASS
 // CHECK: Transport admission bytes={{[0-9]+}} precharged=1 denied-calls=0 rollback=1 charged-through-close=1: PASS
 // CHECK: Transport failed-unmap retained={{[0-9]+}} recovery=1: PASS

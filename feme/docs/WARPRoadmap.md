@@ -1366,6 +1366,21 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted process-attribute storage (checkpoint259)
+
+The experiment now reserves a complete granularity-rounded committed
+process-attribute allocation before VirtualAlloc, instead of uncharged
+HeapAlloc storage. It keeps that charge through native list deletion/free;
+failed allocation rolls back without publishing partial state and failed
+free retains the charge. The existing actual allocation observer additionally
+checks attribute quota denial, native null-return rollback, charge-through-free
+and recovery. Every observed process creation includes this storage's charge.
+Four focused fixtures/all six paired transports initially pass8.27s.
+
+This admits the caller-owned attribute buffer, not additional OS/kernel
+bookkeeping, image/full-stack/address/startup infrastructure, general metadata
+or production integration. W2 remains incomplete.
+
 ### W2 admitted shared transport backing (checkpoint258)
 
 The experiment now reserves its complete granularity-rounded shared
