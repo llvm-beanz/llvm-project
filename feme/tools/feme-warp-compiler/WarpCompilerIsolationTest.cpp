@@ -55,7 +55,7 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 11;
+constexpr std::uint32_t ProtocolVersion = 12;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t FixtureSections = 32;
@@ -156,6 +156,7 @@ struct RemoteReflection {
   std::uint32_t HeapSize[3]{}, RootConstantSize = 0;
   std::uint32_t RootConstantSpace = 0, RootConstantRegister = 0;
   std::uint32_t RootConstantMinOffset = 0, UsesSamplerHeap = 0;
+  std::uint32_t UsesNativeImageOrSamplerHeap = 0;
   std::uint32_t SideEffectFlags = 0, StaticHeapIndexCount = 0;
   std::uint64_t MetadataSize = 0;
   MetadataSpan EntryName, Signature;
@@ -1556,6 +1557,8 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
   R.RootConstantRegister = Info.RootConstantRegister;
   R.RootConstantMinOffset = Info.RootConstantMinOffset;
   R.UsesSamplerHeap = Info.UsesSamplerHeap;
+  R.UsesNativeImageOrSamplerHeap =
+      feme::warp::usesNativeImageOrSamplerHeap(Shader);
   R.SideEffectFlags = Stage.SideEffectFlags;
   std::vector<std::uint8_t> Metadata(Layout.Bytes);
   auto Append = [&](const void *Data, size_t Size, MetadataSpan &Span) {
@@ -1691,7 +1694,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   WorkerMessage = &M;
   WorkerHandlers Handlers;
   if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
-      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 3 || M.Externals > 1)
+      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 4 || M.Externals > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
   auto Compile = M.DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
@@ -2011,6 +2014,7 @@ struct ExecutableArtifact {
     Desc.SupportsExecutionGuard = M.ExecutionFlags & 1;
     Desc.SupportsRuntimeBindings = M.ExecutionFlags & 2;
     Desc.Requirements = getBindings();
+    Desc.UsesNativeImageOrSamplerHeap = Reflection.UsesNativeImageOrSamplerHeap;
     return Desc;
   }
 
@@ -2591,7 +2595,7 @@ struct ExecutableArtifact {
         R.StaticHeapIndexCount > R.StaticHeapIndices.size() ||
         R.MetadataSize > R.Metadata.size() || !ValidSpan(R.EntryName) ||
         !R.EntryName.Size || !ValidSpan(R.Signature) || R.UsesSamplerHeap > 1 ||
-        (R.SideEffectFlags & ~0x3fu))
+        R.UsesNativeImageOrSamplerHeap > 1 || (R.SideEffectFlags & ~0x3fu))
       return false;
     // Compute system values live in the frame ABI, not user I/O elements.
     if (R.Signature.Size != 2 * sizeof(std::uint32_t) ||
@@ -2620,6 +2624,10 @@ struct ExecutableArtifact {
           Requirement.ComponentType > 3)
         return false;
     }
+    if (M.Bindings == 4)
+      return R.UsesNativeImageOrSamplerHeap == 1;
+    if (R.UsesNativeImageOrSamplerHeap)
+      return false;
     if (M.Bindings == 2)
       return validMixedReflection(R);
     if (M.Bindings == 3)
@@ -3384,6 +3392,19 @@ struct ExecutableArtifact {
       return false;
     RuntimeOwner RetainedOwner(Retained, FeMeWarpDestroyComputePipeline);
     PipelineOwner.reset();
+    if (M && M->Bindings == 4) {
+      auto &Storage =
+          *static_cast<feme::warp::CompiledShader *>(Retained)->Storage;
+      if (!Storage.UsesNativeImageOrSamplerHeap)
+        return false;
+      FeMeWarpDispatchDesc Dispatch;
+      bool Passed =
+          FeMeWarpDispatchCompute(Retained, &Dispatch) == E_INVALIDARG;
+      std::printf("Production runtime transported native-image-sampler-heap=1 "
+                  "retained-owner=1 rejected-before-execution=1: %s\n",
+                  Passed ? "PASS" : "FAIL");
+      return Passed;
+    }
     FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
     if (M) {
       WorkspaceDesc.BufferCount = Code->Reflection.HeapSize[0];
@@ -4576,6 +4597,17 @@ bool testMetadataStorage() {
                             sizeof(feme::cpu::BoundResourceRange),
                         CaseGood ? "PASS" : "FAIL");
           } else {
+            Artifact.Reflection.UsesNativeImageOrSamplerHeap = 2;
+            CaseGood &= !Artifact.validReflection(M);
+            Artifact.Reflection.UsesNativeImageOrSamplerHeap = 1;
+            M.Bindings = 4;
+            CaseGood &= Artifact.validReflection(M);
+            auto Desc = Artifact.describeStage(
+                M, feme::cpu::ExecutableStage::StorageOwner(nullptr, nullptr));
+            CaseGood &= Desc.UsesNativeImageOrSamplerHeap;
+            M.Bindings = 0;
+            CaseGood &= !Artifact.validReflection(M);
+            Artifact.Reflection.UsesNativeImageOrSamplerHeap = 0;
             Artifact.Reflection.EntryName.Offset = UINT64_MAX;
             CaseGood &= !Artifact.validReflection(M);
             Artifact.Reflection.EntryName = Header.EntryName;
@@ -4821,7 +4853,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
             M.Info.BridgeVersion != FeMeWarpCompilerBridgeVersion ||
             !M.Info.ArtifactVersion || M.Info.Stage != 5 ||
             M.Info.WaveSize != 4 || !M.Info.HasNativeEntry ||
-            M.Info.GroupSize[0] != (Bindings == 1 ? 5u : 1u) ||
+            M.Info.GroupSize[0] != (Bindings == 1   ? 5u
+                                    : Bindings == 4 ? 4u
+                                                    : 1u) ||
             M.Info.GroupSize[1] != (Bindings == 1 ? 3u : 1u) ||
             M.Info.GroupSize[2] != (Bindings == 1 ? 2u : 1u) || M.Info.Memory)))
         return false;
@@ -5359,6 +5393,8 @@ int wmain(int Argc, wchar_t **Argv) {
       Bindings = 2;
     else if (!std::wcscmp(Argv[I], L"--wide") && !Bindings)
       Bindings = 3;
+    else if (!std::wcscmp(Argv[I], L"--native-heaps") && !Bindings)
+      Bindings = 4;
     else if (!std::wcscmp(Argv[I], L"--externals") && !Externals)
       Externals = true;
     else if (!std::wcscmp(Argv[I], L"--owned") && !Owned)
@@ -5366,7 +5402,7 @@ int wmain(int Argc, wchar_t **Argv) {
     else
       return 2;
   }
-  if (Externals && Bindings != 1)
+  if ((Externals && Bindings != 1) || (Bindings == 4 && (!DXIL || !Owned)))
     return 2;
   if (!testMemoryCallbacks() ||
       (!Owned && (!testArtifactAdmission() || !testTransportAdmission())))

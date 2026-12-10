@@ -771,6 +771,21 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint277 transported native-heap capability metadata
+
+Preserve the compiler's independent UsesNativeImageOrSamplerHeap classification
+in private protocol12, checked retained reflection and the owning adoption
+descriptor. Bound image/sampler heap counts are not a substitute for this flag.
+Reject wire values above1 and native flags in ordinary executable fixtures.
+
+Real ResourceDescriptorHeap texture and SamplerDescriptorHeap sampler DXIL
+fixtures each run six owned adoption cases. The final retained production
+pipeline must still have the native-heap flag and refuse dispatch with the
+existing E_INVALIDARG before code execution. Negative metadata controls exercise
+non-boolean flags, shape mismatch and true descriptor projection. Focused sampler,
+isolation and worker-startup files pass3/58.82s. This does not claim support for
+executing direct native heaps or general production transport. W2 stays open.
+
 #### Checkpoint276 owned bound/mixed/wide production dispatch
 
 Extend --owned transport to raw-UAV/groupshared, resolved-CRT,

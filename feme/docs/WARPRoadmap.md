@@ -1366,6 +1366,27 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 transported native-heap capability metadata (checkpoint277)
+
+Private protocol12 carries the compiler's exact native image/sampler-heap flag
+through admitted reflection storage into owned runtime adoption. Do not infer it
+from reserved bound image/sampler heap sizes: those describe different bindings.
+Reject non-boolean wire values and unexpected native-heap flags in the existing
+finite executable fixtures.
+
+Both real SM6.6 direct-image and direct-sampler DXIL fixtures now use owned
+transport. After dropping shader/caller pipeline references, verify that retained
+runtime storage preserves the flag and that production dispatch retains its
+existing E_INVALIDARG refusal before execution. Each fixture exercises all six
+adoption denial/error/recovery cases and complete retirement. Synthetic metadata
+controls cover invalid flags and descriptor projection. Focused three-file
+validation passes58.82s.
+
+This preserves an existing runtime capability restriction; it does not add
+native direct-heap execution, general reflection validation, production UMD
+worker integration or a new authorized public refusal. Public bridge24/profile242
+and residency policy remain unchanged. W2 remains incomplete.
+
 ### W2 owned bound/mixed/wide production dispatch (checkpoint276)
 
 Extend owned adoption through actual production pipeline/workspace APIs to the

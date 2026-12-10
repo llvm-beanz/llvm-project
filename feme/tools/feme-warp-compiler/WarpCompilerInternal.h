@@ -33,6 +33,7 @@ compileDXILProgram(const std::uint32_t *Program, std::uint32_t Count,
 const cpu::ExecutableStage &getExecutableStage(void *Compiled);
 llvm::ArrayRef<dxil::ShaderBindingRequirement>
 getOriginalBindingRequirements(void *Compiled);
+bool usesNativeImageOrSamplerHeap(void *Compiled);
 
 } // namespace feme::warp
 

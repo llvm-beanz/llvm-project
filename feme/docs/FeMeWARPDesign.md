@@ -1807,6 +1807,19 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint277 carries the compiler's separate native image/sampler-heap
+classification in private protocol12. Reserved bound image/sampler heap counts
+do not imply direct ResourceDescriptorHeap/SamplerDescriptorHeap use. Validate
+the wire boolean and project it into the owning runtime descriptor; retain the
+actual compiler classification rather than a default or heap-size inference.
+Real direct-image/direct-sampler DXIL fixtures verify preservation through owned
+adoption and pipeline retention, including all six denial/error/recovery cases.
+The retained runtime must preserve its existing pre-execution refusal, not
+silently execute an unsupported binding mode. Synthetic metadata tests reject
+non-boolean/mismatched flags and check descriptor projection. This is capability
+metadata preservation, not native direct-heap support or a new public refusal
+policy; general transport and production UMD integration remain outstanding.
+
 Checkpoint276 extends that owned runtime path to the existing bound/groupshared,
 resolved-CRT, mixed image/sampler/CBV and65-SRV-wide compute fixtures. Construct
 production input bindings from their live private test descriptors and use the
