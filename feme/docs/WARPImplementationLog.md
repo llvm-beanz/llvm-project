@@ -786,6 +786,16 @@ non-boolean flags, shape mismatch and true descriptor projection. Focused sample
 isolation and worker-startup files pass3/58.82s. This does not claim support for
 executing direct native heaps or general production transport. W2 stays open.
 
+Clean-source10c605b93d59 validation passes native15/195.30s, matching rebuilt
+main/package DLL provenance, unchanged exports and exact runtime-only supervisor
+dependencies. Nine original transports retain90 plans, nine prior owned
+transports retain54 cases/plans, and two native-heap transports add12 with zero
+final ledgers. Both private windows and object-buffer/inspection/arena/module/
+metadata controls pass; existing admission measurements remain unchanged.
+Same-shell verified FeMe Vulkan-preflight actual check-feme passes4594 expanded/
+1511 physical cases in699.83s,15 skipped/10 unsupported, with276's exact names.
+Retain build-rel\w2-v277-* and the session277 validator/auditor.
+
 #### Checkpoint276 owned bound/mixed/wide production dispatch
 
 Extend --owned transport to raw-UAV/groupshared, resolved-CRT,

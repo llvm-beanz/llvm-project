@@ -1382,6 +1382,16 @@ adoption denial/error/recovery cases and complete retirement. Synthetic metadata
 controls cover invalid flags and descriptor projection. Focused three-file
 validation passes58.82s.
 
+Clean10c605b93d59 passes rebuilt main/package provenance with matching compiler
+DLLs, unchanged public exports and exact compiler/IR/Object/ORC-free supervisor
+dependencies. Native15 passes195.30s. Nine original transports still verify90
+plans; eleven owned transports verify66 adoption cases/plans and zero final
+ledgers. Both private windows, object-buffer and inspection/arena/module/metadata
+controls pass with unchanged admission allowances. Actual same-shell FeMe
+Vulkan-preflight check-feme passes4594 expanded/1511 physical cases in699.83s,
+15 skipped/10 unsupported, preserving276's exact physical name set. Logs:
+build-rel\w2-v277-*.
+
 This preserves an existing runtime capability restriction; it does not add
 native direct-heap execution, general reflection validation, production UMD
 worker integration or a new authorized public refusal. Public bridge24/profile242
