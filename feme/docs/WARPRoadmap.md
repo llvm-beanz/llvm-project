@@ -1388,6 +1388,9 @@ This admits an enforced private-commit window, not total worker memory.
 Shared transport, mapped images, full stack/address reservations, startup
 and other infrastructure, general metadata and production integration remain
 required. The public in-process counterexample and other W2 gates remain open.
+Clean36cadfc75fd7 passes native9/51.34s, every six-transport pre-creation/
+retirement assertion and actual check-feme4590 expanded/1507 physical cases/
+564.27s,15 skipped/10 unsupported, preserving checkpoint256's exact names.
 
 ### W2 admitted parent artifact storage (checkpoint256)
 

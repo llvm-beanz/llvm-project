@@ -794,8 +794,15 @@ automatic min(1GiB, physical RAM/16) or its explicit byte setting, never threads
 
 Initial three fixtures pass4.80s. With join-failure controls and explicit
 fixture configuration, four fixtures/all six DXBC/DXIL transports pass8.80s
-(`build-rel\w2-v257-{initial,join}-*`). Clean committed/full validation remains
-pending. Job private commit still does not admit shared mappings, mapped
+(`build-rel\w2-v257-{initial,join}-*`). Clean committed36cadfc75fd7 builds
+main/package with matching compiler DLL hashes/native provenance and passes
+native9/51.34s plus all six15/17/19-control transports. Every actual creation
+has its exact expected prior charge; all jobs restore the explicit retained
+baseline. Quota/native-creation failures, uncertain-join retention, confirmed
+post-close child exit and restored imports pass. Actual same-shell-preflight
+check-feme passes4590 expanded/1507 unique physical cases/564.27s,15 skipped/
+10 unsupported; exact checkpoint256 physical names are preserved. Logs use
+`build-rel\w2-v257-*`. Job private commit still does not admit shared mappings, mapped
 images, complete stack/address reservations or startup/other infrastructure.
 General metadata and production integration, the in-process construction
 counterexample, unknown-layout clean refusal and other W2 gates remain open.
