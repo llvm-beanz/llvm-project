@@ -1396,6 +1396,17 @@ integration, public quotas, unknown-layout clean refusal and remaining W2
 operation gates are still open. Public bridge24/profile242/private protocol9
 and the conservative residency contract are unchanged. W2 remains incomplete.
 
+Cleanaf987af20550 passes rebuilt main/package provenance and matching compiler
+DLL hashes, native13/123.10s, both standalone windows, object-buffer/inspection/
+arena regressions and all seven module-storage cases plus70-reference quota/
+retirement controls. Eight exact17/19/21-control transports restore the unchanged
+552992768-byte baseline; their timeout controls process10090-10758 real symbol
+requests before terminating at1000ms, exercising pin-table growth as well.
+Image/startup/precreation,80 object plans and compiler-free linkage are audited.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in732.56s,15 skipped/10 unsupported, preserving268's exact names
+(build-rel\w2-v269-*). This is not W2 completion.
+
 ### W2 object-derived section storage (checkpoint268)
 
 Forward the prospective object buffer through the optional COFF allocator

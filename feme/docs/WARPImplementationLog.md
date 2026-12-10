@@ -812,6 +812,25 @@ and common/synthetic execution, complete loader/stack/address lifetimes,
 production worker/callback integration, public quotas, unknown-layout clean
 refusal and remaining admitted-operation matrices still keep W2 open.
 
+Cleanaf987af20550 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler warnings. Native13 passes123.10s, including active-RPC
+timeouts. Both standalone window paths, the object-buffer regression,
+inspection/arena tests and seven module-storage cases pass. The latter retain
+65536 then131072 software bytes on the two expected cleanup failures, perform
+no allocation on short symbol quota, and retire70 real symbol references.
+Eight exact17/19/21-control transports verify80 unchanged calculated object
+plans and pinned image/startup/precreation accounting, restore552992768 after
+actual job retirement and preserve compiler-free static/PE linkage. Their
+timeout controls process10090-10758 symbol requests and terminate at1000ms;
+that actual path also grows beyond the first pin-table allocation.
+
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in732.56s,15 skipped/10 unsupported, with exactly checkpoint268's physical
+names. Logs use build-rel\w2-v269-*; session validate_w2_v269.ps1/
+audit_w2_v269.py retain exact clean-source/accounting/linkage/protected-history
+checks. No new-DLL mapping proof, production broker quota or W2 closure is
+claimed.
+
 #### Checkpoint268 object-derived section storage
 
 The optional COFF memory-manager factory now borrows the prospective object
