@@ -155415,3 +155415,56 @@ policy change or W2/task-complete claim is made. GenericRoadmap is unchanged.
 
 The preceding9966204 bytes retain SHA256
 8352cb2ed051156dbd4469dd027b3bf9eecfbaa0a82241cc7e4ec5db0058a6ee.
+
+# W2 checkpoint283: caller-admitted worker launch storage
+
+Migrate the actual compiler supervisor's worker allowance and shared transport
+to CompilerMemoryLease. Process attributes reuse TransportStorage, preserving
+DeleteProcThreadAttributeList before backing retirement. All three receive the
+artifact factory's captured caller identity, not the caller's mutable original
+callback struct. Each native reservation token adds8 actual bytes without
+shrinking enforced worker capacity or mapping extents. Failed native free/
+unmap/close or unverified worker retirement keeps backing and token charges.
+Worker allowance retires only after verified job retirement.
+
+Controls inject E_ABORT separately at worker-window, transport and attribute
+admission, require no process creation and complete prior-lease rollback, then
+recover with an actual worker. Poison the original callback struct during the
+first successful owner reservation. The captured process must already be
+signaled when its window-release callback executes. Update dependent native
+allocation, failed-free/unmap/close/join and worker-precreation checks together.
+Focused3 passes3.49s; actual external-DXIL transport passes every control,
+retained workspace dispatch, unwind and recovery. Measured retained-fault
+baseline552730688 and precreation946536544 include the actual new tokens.
+Implementation4730f6564d3e records this change.
+
+Clean-source validator w2-v283-validation exits0. Native16 passes204.33s;
+rebuilt main/package provenance, matching DLLs, unchanged exports and exact
+runtime-only supervisor/window links pass. Nine original transports verify90
+plans; twelve owned transports pass72 cases/plans with complete retirement.
+Private windows and standalone ownership/object-buffer/inspection/arena/module/
+metadata controls pass. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4595 expanded/1512 unique physical cases in763.42s,15 skipped/
+10 unsupported, exactly282's physical names. Preserve build-rel\w2-v283-* and
+session283 prepare/validator/auditor artifacts. Evidence593d775a0ff2 records
+the tested revision separately.
+
+Next migrate startup/image-inspection ownership through caller callbacks,
+including temporary mapping growth and failure retention, before extracting a
+generic production supervisor. StartupImage still uses raw native reservations
+for its retained image/stack charge and inspection mappings. Inspection growth
+currently reserves an extension and transfers its payload to the mapping
+reservation. A callback version needs the matching private transfer adapter;
+move only extension payload, leaving its token cost charged until that token
+is actually destroyed. Do not retain fictitious padding or apply a native
+opaque-token adapter to arbitrary unrelated callback tokens.
+
+Production WarpTables::createShader still calls the in-process frontend.
+The generic production boundary, compiler/LLVM/ORC construction, general
+loader/image/additional-stack/address lifetimes, actual public quota phases,
+unknown foreign-layout clean refusal and remaining W2 operation matrices stay
+open. No compiler exclusion, new refusal exception, public ABI/protocol/policy
+change or W2/task-complete claim is made. GenericRoadmap remains unchanged.
+
+The preceding9969207 bytes retain SHA256
+b1cb7ef497e619771444b0676962ce870317394c4a8d001ebd7aba7969b12ee5.
