@@ -21,6 +21,7 @@ ret
 // OWNED: Owned runtime job case=4 ledger-before=0 after=0: PASS
 // OWNED: Owned runtime adoption case=5 result=0x80070057 source-owner=0 retired=1 {{.*}}: PASS
 // OWNED: Owned runtime job case=5 ledger-before=0 after=0: PASS
+// OWNED: Owned transport admission fixture-independent=1 native-entry=1 restored=1: PASS
 // OWNED-ZERO: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
 // OWNED-BOUND: Transported binding queries requirements=1 fields=1 root-addresses=1 end-unchanged=1: PASS
 // OWNED-BOUND: Transported root validation requirements=1 match=1 mismatch=1 reader-error=1 recovery=1: PASS

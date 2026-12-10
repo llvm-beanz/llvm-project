@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable protocol and fixture-independent admission (checkpoint285)
+
+Extract the existing native compiler protocol into a reusable private header.
+Both peers consume the same unchanged protocol13 declarations, control values,
+arena/packet records and message layout. This does not select a production
+compiler entry or add a new public ABI.
+
+Artifact transport admission now validates complete canonical reflection without
+imposing a fixture's binding shape. Keep those shapes as explicit execution
+oracles for legacy and owned tests. Actual retained native entries, including
+native-heap capability transports, remain valid when only the fixture selector
+changes; fixture execution still rejects the mismatched shape. Counted metadata
+also verifies general admission, rejection of incomplete transfer and recovery.
+Final focused four files pass48.89s.
+
+Generic worker transaction/HRESULT behavior, production frontend integration,
+general loader/stack/address lifetimes, public quota phases and W2 operation/
+refusal gates remain open. No policy, protocol version, profile or milestone
+status change; W2 is incomplete.
+
 ### W2 caller-admitted startup and inspection storage (checkpoint284)
 
 The actual compiler supervisor's retained image/initial-stack allowance and

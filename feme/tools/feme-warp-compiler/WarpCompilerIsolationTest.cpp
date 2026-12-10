@@ -7,8 +7,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
-#include "WarpCompilerReflection.h"
 #include "feme/Target/CPU/RuntimeABI.h"
 
 #ifdef FEME_WARP_ISOLATION_WORKER
@@ -50,16 +48,11 @@
 #include <Windows.h>
 #include <psapi.h>
 
+#include "WarpCompilerProtocol.h"
+
 namespace {
 using namespace feme::warp::transport;
 
-constexpr SIZE_T WorkerLimit = 256 * 1024 * 1024;
-constexpr DWORD WorkerOOM = 0xe0460001;
-constexpr DWORD WorkerFailure = 37;
-constexpr std::uint32_t Magic = 0x464a4f42;
-constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
-constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 13;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t FixtureSections = 32;
@@ -76,27 +69,6 @@ constexpr std::array<unsigned char, 16> Guard{
 #endif
 unsigned CleanupFailures = 0;
 
-enum class Control : std::uint32_t {
-  Calibrate,
-  Compile,
-  TightCompile,
-  Exit,
-  Timeout,
-  InvalidProgram,
-  Relocate,
-  BadPacket,
-  BadEntry,
-  MixedAdmission,
-  BadMetadata,
-  BadReflection,
-  MissingSymbol,
-  BadSymbolPacket,
-  BadOriginalRequirement,
-  BadMetadataSpan,
-  BadSignatureVersion,
-  BadSignatureCount
-};
-
 bool transportsCode(Control Mode) {
   return Mode == Control::Relocate || Mode == Control::BadPacket ||
          Mode == Control::BadEntry || Mode == Control::BadMetadata ||
@@ -107,65 +79,6 @@ bool transportsCode(Control Mode) {
          Mode == Control::BadSignatureVersion ||
          Mode == Control::BadSignatureCount;
 }
-
-enum class Request : std::uint32_t {
-  None,
-  Code,
-  ReadOnly,
-  ReadWrite,
-  Unwind,
-  Copy,
-  Finalize,
-  Describe,
-  Symbol,
-  Reserve,
-  MetadataReserve,
-  MetadataCopy
-};
-
-struct ArenaPlan {
-  std::uint64_t Bytes[3]{};
-  std::uint64_t Alignment[3]{};
-  std::uint64_t SectionCount = 0;
-};
-
-struct Packet {
-  Request Operation = Request::None;
-  std::uint32_t Section = 0;
-  std::uint64_t Size = 0;
-  std::uint64_t Alignment = 0;
-  std::uint64_t Address = 0;
-  std::uint64_t Offset = 0;
-  HRESULT Result = E_PENDING;
-};
-
-struct Message {
-  std::uint32_t Signature = Magic;
-  std::uint32_t Version = ProtocolVersion;
-  std::uint32_t Words = 0;
-  std::uint32_t DXIL = 0;
-  std::uint32_t Bindings = 0;
-  std::uint32_t Externals = 0;
-  Control Mode = Control::Compile;
-  SIZE_T Limit = WorkerLimit;
-  LONG Started = 0;
-  LONG Initialized = 0;
-  LONG Entered = 0;
-  LONG MemoryFailure = 0;
-  LONG Returned = 0;
-  LONG StageAlive = 0;
-  LONG Destroyed = 0;
-  LONG Calibration = 0;
-  HRESULT Result = E_UNEXPECTED;
-  DWORD Error = 0;
-  FeMeWarpCompiledShaderInfo Info;
-  std::uint64_t Entry = 0;
-  std::uint32_t ExecutionFlags = 0;
-  LONG AdmissionCalls = 0;
-  RemoteReflection Reflection;
-  Packet Transfer;
-  std::array<unsigned char, PacketSize> Payload{};
-};
 
 bool error(const char *Operation) {
   std::fprintf(stderr, "%s failed: %lu\n", Operation, GetLastError());
@@ -2065,7 +1978,7 @@ struct ExecutableArtifact {
   }
 
   bool importStage(const Message &M) {
-    if (Stage || !valid(M))
+    if (Stage || !valid(M) || !matchesFixtureReflection(M))
       return false;
     auto Desc = describeStage(
         M, feme::cpu::ExecutableStage::StorageOwner(this, [](void *Context) {
@@ -2463,7 +2376,7 @@ struct ExecutableArtifact {
       Finalized &= Sections[I].Finalized;
     if (!containsCode(M.Entry) || !Finalized || M.Entry > UINTPTR_MAX ||
         !(M.ExecutionFlags & 1) || (M.ExecutionFlags & ~3u) ||
-        !validReflection(M))
+        !validReflection())
       return false;
     MEMORY_BASIC_INFORMATION Memory{};
     if (VirtualQuery(
@@ -2621,11 +2534,15 @@ struct ExecutableArtifact {
     return Inputs == 65 && Outputs == 1;
   }
 
-  bool validReflection(const Message &M) const {
-    const auto &R = Reflection;
-    if (!Metadata.Data || MetadataReceived != MetadataExtent ||
-        !validComputeReflection(R))
+  bool validReflection() const {
+    return Metadata.Data && MetadataReceived == MetadataExtent &&
+           validComputeReflection(Reflection);
+  }
+
+  bool matchesFixtureReflection(const Message &M) const {
+    if (!validReflection())
       return false;
+    const auto &R = Reflection;
     if (M.Bindings == 4)
       return R.UsesNativeImageOrSamplerHeap == 1;
     if (R.UsesNativeImageOrSamplerHeap)
@@ -3771,9 +3688,19 @@ struct ArtifactDeleter {
 using ArtifactOwner = std::unique_ptr<ExecutableArtifact, ArtifactDeleter>;
 
 bool invokeOwnedRuntime(ArtifactOwner &Owner, Message &M, unsigned Case) {
-  if (!Owner || Owner->Stage || !Owner->valid(M))
+  if (!Owner || Owner->Stage || !Owner->valid(M) ||
+      !Owner->matchesFixtureReflection(M))
     return false;
   auto *Code = Owner.get();
+  auto Bindings = M.Bindings;
+  M.Bindings = Bindings ? 0 : 1;
+  bool Generic = Code->valid(M) && !Code->matchesFixtureReflection(M);
+  M.Bindings = Bindings;
+  if (!Generic)
+    return false;
+  if (!Case)
+    std::puts("Owned transport admission fixture-independent=1 "
+              "native-entry=1 restored=1: PASS");
   std::array<void *, 3> Backing{Code, Code->Base, Code->Metadata.Data};
   auto BackingBytes = allocationBytes(sizeof(ExecutableArtifact)) +
                       Code->Capacity + Code->Metadata.Bytes +
@@ -4850,7 +4777,7 @@ bool testMetadataStorage() {
           CaseGood &=
               Result == S_OK && Artifact.Metadata.Bytes == Bytes &&
               Allocation.Calls == 1 && Allocation.AtAllocate == Limit &&
-              !Artifact.validReflection(M) &&
+              !Artifact.validReflection() &&
               Artifact.transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
           M.Reflection = {};
           M.Payload.fill('a');
@@ -4900,7 +4827,7 @@ bool testMetadataStorage() {
             }
             CaseGood &= Artifact.transfer(M) == S_OK;
             Offset += Size;
-            CaseGood &= Artifact.validReflection(M) ==
+            CaseGood &= Artifact.validReflection() ==
                         (Case != 5 && Offset == Layout.Bytes);
           }
           M.Transfer.Offset = Layout.Bytes;
@@ -4912,7 +4839,7 @@ bool testMetadataStorage() {
                       Artifact.MetadataReceived == Layout.Bytes &&
                       Artifact.Reflection.Metadata.front() == 'a' &&
                       Artifact.Reflection.Metadata[NameBytes - 9] == 'a' &&
-                      Artifact.validReflection(M) == (Case != 5);
+                      Artifact.validReflection() == (Case != 5);
           if (Case == 5) {
             auto &R = Artifact.Reflection;
             R.HeapSize[0] = 65;
@@ -4957,7 +4884,16 @@ bool testMetadataStorage() {
             R.Ranges.back().Register = R.Requirements.back().Register = 65;
             R.Ranges.back().Count = R.Requirements.back().Count = 1;
             R.HeapSize[0] = 65;
-            CaseGood &= validComputeReflection(R) && Allocation.Calls == 1;
+            CaseGood &= validComputeReflection(R) && Allocation.Calls == 1 &&
+                        Artifact.validReflection() &&
+                        !Artifact.matchesFixtureReflection(M);
+            --Artifact.MetadataReceived;
+            CaseGood &= !Artifact.validReflection();
+            ++Artifact.MetadataReceived;
+            CaseGood &= Artifact.validReflection();
+            std::printf("Executor reflection admission generic=1 "
+                        "fixture-independent=1 incomplete=1: %s\n",
+                        CaseGood ? "PASS" : "FAIL");
             std::printf("Executor generic compute reflection rows=65 "
                         "counted=1 heap=1 variable=1 malformed=1: %s\n",
                         CaseGood ? "PASS" : "FAIL");
@@ -5031,23 +4967,25 @@ bool testMetadataStorage() {
                         CaseGood ? "PASS" : "FAIL");
           } else {
             Artifact.Reflection.UsesNativeImageOrSamplerHeap = 2;
-            CaseGood &= !Artifact.validReflection(M);
+            CaseGood &= !Artifact.validReflection();
             Artifact.Reflection.UsesNativeImageOrSamplerHeap = 1;
             M.Bindings = 4;
-            CaseGood &= Artifact.validReflection(M);
+            CaseGood &= Artifact.validReflection() &&
+                        Artifact.matchesFixtureReflection(M);
             auto Desc = Artifact.describeStage(
                 M, feme::cpu::ExecutableStage::StorageOwner(nullptr, nullptr));
             CaseGood &= Desc.UsesNativeImageOrSamplerHeap;
             M.Bindings = 0;
-            CaseGood &= !Artifact.validReflection(M);
+            CaseGood &= Artifact.validReflection() &&
+                        !Artifact.matchesFixtureReflection(M);
             Artifact.Reflection.UsesNativeImageOrSamplerHeap = 0;
             Artifact.Reflection.EntryName.Offset = UINT64_MAX;
-            CaseGood &= !Artifact.validReflection(M);
+            CaseGood &= !Artifact.validReflection();
             Artifact.Reflection.EntryName = Header.EntryName;
             Artifact.Metadata.Data[Header.Signature.Offset] ^= 1;
-            CaseGood &= !Artifact.validReflection(M);
+            CaseGood &= !Artifact.validReflection();
             Artifact.Metadata.Data[Header.Signature.Offset] ^= 1;
-            CaseGood &= Artifact.validReflection(M);
+            CaseGood &= Artifact.validReflection();
           }
           Allocation.FailFree = Case == 4;
           Artifact.release();

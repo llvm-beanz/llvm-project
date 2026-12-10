@@ -1,0 +1,113 @@
+//===- WarpCompilerProtocol.h - Native compiler transport --------*- C++
+//-*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef FEME_TOOLS_WARPCOMPILERPROTOCOL_H
+#define FEME_TOOLS_WARPCOMPILERPROTOCOL_H
+
+#include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
+#include "WarpCompilerReflection.h"
+
+#include <array>
+#include <cstdint>
+
+#include <Windows.h>
+
+namespace feme::warp::transport {
+
+constexpr SIZE_T WorkerLimit = 256 * 1024 * 1024;
+constexpr DWORD WorkerOOM = 0xe0460001;
+constexpr DWORD WorkerFailure = 37;
+constexpr std::uint32_t Magic = 0x464a4f42;
+constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
+constexpr std::uint32_t PacketSize = 65536;
+constexpr std::uint32_t ProtocolVersion = 13;
+
+enum class Control : std::uint32_t {
+  Calibrate,
+  Compile,
+  TightCompile,
+  Exit,
+  Timeout,
+  InvalidProgram,
+  Relocate,
+  BadPacket,
+  BadEntry,
+  MixedAdmission,
+  BadMetadata,
+  BadReflection,
+  MissingSymbol,
+  BadSymbolPacket,
+  BadOriginalRequirement,
+  BadMetadataSpan,
+  BadSignatureVersion,
+  BadSignatureCount
+};
+
+enum class Request : std::uint32_t {
+  None,
+  Code,
+  ReadOnly,
+  ReadWrite,
+  Unwind,
+  Copy,
+  Finalize,
+  Describe,
+  Symbol,
+  Reserve,
+  MetadataReserve,
+  MetadataCopy
+};
+
+struct ArenaPlan {
+  std::uint64_t Bytes[3]{};
+  std::uint64_t Alignment[3]{};
+  std::uint64_t SectionCount = 0;
+};
+
+struct Packet {
+  Request Operation = Request::None;
+  std::uint32_t Section = 0;
+  std::uint64_t Size = 0;
+  std::uint64_t Alignment = 0;
+  std::uint64_t Address = 0;
+  std::uint64_t Offset = 0;
+  HRESULT Result = E_PENDING;
+};
+
+struct Message {
+  std::uint32_t Signature = Magic;
+  std::uint32_t Version = ProtocolVersion;
+  std::uint32_t Words = 0;
+  std::uint32_t DXIL = 0;
+  std::uint32_t Bindings = 0;
+  std::uint32_t Externals = 0;
+  Control Mode = Control::Compile;
+  SIZE_T Limit = WorkerLimit;
+  LONG Started = 0;
+  LONG Initialized = 0;
+  LONG Entered = 0;
+  LONG MemoryFailure = 0;
+  LONG Returned = 0;
+  LONG StageAlive = 0;
+  LONG Destroyed = 0;
+  LONG Calibration = 0;
+  HRESULT Result = E_UNEXPECTED;
+  DWORD Error = 0;
+  FeMeWarpCompiledShaderInfo Info;
+  std::uint64_t Entry = 0;
+  std::uint32_t ExecutionFlags = 0;
+  LONG AdmissionCalls = 0;
+  RemoteReflection Reflection;
+  Packet Transfer;
+  std::array<unsigned char, PacketSize> Payload{};
+};
+
+} // namespace feme::warp::transport
+
+#endif

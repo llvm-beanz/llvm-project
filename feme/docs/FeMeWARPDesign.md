@@ -1807,6 +1807,24 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint285 separates reusable protocol declarations and general artifact
+admission from test-fixture interpretation. WarpCompilerProtocol.h contains
+the unchanged native protocol13 enums, arena/packet records and shared message.
+It is a private Windows transport contract, not a new public compiler ABI or
+production frontend.
+
+Generic artifact admission requires complete received metadata and canonical
+compute reflection, executable entry containment/protection and unwind metadata.
+Binding identities are validated by the canonical reflection contract, not
+hardcoded fixture shapes. Legacy import/owned execution tests retain their
+separate fixture-shape oracle. Actual retained entries remain transport-valid
+after a fixture-selector-only change while that execution oracle rejects; the
+selector is restored before adoption. Native-heap capability metadata and its
+existing runtime pre-execution refusal remain unchanged. Counted metadata also
+rejects incomplete framing and recovers without allocating. Final focused four
+files pass48.89s. Generic worker transaction/HRESULT behavior, production
+frontend integration and the other W2 gates remain open.
+
 Checkpoint284 extends captured caller admission to the actual supervisor's
 retained image/initial-stack allowance and temporary bounded inspection maps.
 For mapping growth, reserve an extension before increasing its enforced address

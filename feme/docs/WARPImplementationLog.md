@@ -771,6 +771,35 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint285 reusable protocol and fixture-independent admission
+
+Move the existing Windows compiler protocol into WarpCompilerProtocol.h so
+future supervisor/worker consumers do not depend on test translation-unit
+declarations. Both peers use this header. A mechanical comparison verifies
+unchanged control/request enums and all three wire records; protocol13,
+native field types/defaults and the public ABI remain unchanged.
+
+Separate complete canonical artifact reflection validation from
+matchesFixtureReflection. Generic transport admission must not reject a valid
+shader merely because its bindings differ from a test fixture. Keep fixture
+shape checks at both legacy import and owned execution oracles. Before owned
+adoption, change only the fixture selector: the actual retained native entry
+must remain valid while the fixture oracle rejects, then restore it. This
+includes the real native image/sampler-heap transports and their unchanged
+pre-execution refusal. Counted metadata checks fixture-independent admission,
+incomplete-transfer rejection and recovery without new storage.
+
+The initial build exposed three remaining metadata-test calls to the old
+predicate signature; preserve w2-v285-initial-build-failure.log and update those
+dependent call sites without changing their expected framing results.
+Final focused four files pass48.89s, including actual general/native-heap
+retained execution/adoption and standalone metadata controls.
+
+The worker transaction still returns a bool test oracle and hardcodes fixture
+reply expectations. Generic HRESULT propagation, production frontend routing
+and other W2 admission/operation/refusal gates remain outstanding. No public
+ABI, protocol version, profile, policy or milestone-status change.
+
 #### Checkpoint284 caller-admitted startup and inspection storage
 
 Migrate StartupImage's retained image/initial-stack charge and temporary bounded
