@@ -1366,6 +1366,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 owned transported compute-stage adoption (checkpoint275)
+
+Add a private compiler-free runtime adoption boundary for a validated admitted
+compute artifact. A separately allocated executable stage takes the entire
+transport owner, including code, unwind tables, imports and borrowed metadata.
+Runtime requirements use the counted reader backed by that same owner; existing
+compiler-owned requirements remain unchanged. Preserve bridge24/public exports.
+Reserve exact shader/stage headers, wrapper and shared control block before
+their allocations; consume and retire the incoming owner on failure.
+
+Actual retired-worker empty DXBC/DXIL stages now execute with the outer fixture
+owner relinquished. After shader/caller pipeline release, the workspace keeps
+code and reflection alive. Check private entry name/signature after shared
+overwrite, generated unwind, cancellation/recovery, final code/metadata/owner
+unmapping, unwind deregistration and exact allowance restoration. Independently
+deny all three adoption reservations, preserve a control-block E_ABORT rather
+than reporting OOM, and reject malformed callbacks before admission. Fresh
+workers then demonstrate successful adoption. Focused root-compatibility/DXIL/
+isolation/vertex passes4/45.87s; direct DXBC verifies all six adoption cases.
+Measured adoption payloads are704/64/96 bytes on this ARM64 build.
+
+This removes the live-outer-owner dependency for these empty stages, not general
+production worker integration. Bound/mixed/wide production-runtime dispatch,
+complete compiler/address/loader lifetimes and all other W2 gates remain open.
+
 ### W2 compiler-free production compute runtime (checkpoint274)
 
 Separate actual production compute pipeline/workspace/dispatch and wrapper

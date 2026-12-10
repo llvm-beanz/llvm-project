@@ -771,6 +771,35 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint275 owned transported compute-stage adoption
+
+Add private admitted compute-artifact adoption to the shared production runtime.
+A separately allocated ExecutableStage owns the whole mapped transport artifact,
+not an alias to its embedded optional stage. Its storage deleter retires code,
+unwind registration, imported module references, private metadata and the
+artifact owner. Imported original requirements remain a counted borrowed view
+into that same owner; runtime queries and both root-check paths consume it.
+Existing compiler-owned bindings and bridge24 exports remain compatible.
+An EH-contained runtime-only helper reuses the admitted shared allocator without
+linking FeMeTargetCPU or compiler libraries into the supervisor.
+
+The --owned empty DXBC/DXIL controls transfer the fixture owner before creating
+production pipelines/workspaces. Release the shader and caller pipeline refs,
+then verify retained entry name/signature after shared overwrite, execution,
+generated-frame unwind, cancellation and recovery with only workspace ownership.
+On final release verify all three mappings are free, unwind lookup is gone and
+all runtime/backing charges retire. Deny header, wrapper and control-block
+admission independently; preserve E_ABORT from control-block admission and
+reject malformed callback size without calling Reserve. Failure consumes the
+incoming artifact and preserves null output/unchanged info; fresh workers
+recover. Actual adoption payloads are704 header/stage,64 wrapper and96 shared
+control-block bytes on this build. No host memory pressure is induced.
+
+Focused root-compatibility/DXIL/isolation/vertex passes4/45.87s; direct DXBC
+verifies all six adoption cases. The native builds have no compiler warnings.
+Bound/mixed/wide production dispatch, general worker/callback integration,
+complete lifetime admission and the other W2 acceptance gates remain open.
+
 #### Checkpoint274 compiler-free production compute runtime
 
 Mechanically extract production compute runtime code from WarpShaderCompiler.cpp

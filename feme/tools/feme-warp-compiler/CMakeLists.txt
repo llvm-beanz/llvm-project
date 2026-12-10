@@ -6,6 +6,12 @@
 function(add_warp_stage_ownership)
   set(LLVM_REQUIRES_EH ON)
   set(LLVM_REQUIRES_RTTI ON)
+  add_feme_library(FeMeWarpRuntimeStageOwnership STATIC PARTIAL_SOURCES_INTENDED
+    WarpRuntimeStageOwnership.cpp
+    DISABLE_INSTALL
+    LINK_LIBS PRIVATE FeMeTargetCPURuntime)
+  target_compile_definitions(FeMeWarpRuntimeStageOwnership PRIVATE
+    NOMINMAX WIN32_LEAN_AND_MEAN)
   add_feme_library(FeMeWarpStageOwnership STATIC PARTIAL_SOURCES_INTENDED
     WarpStageOwnership.cpp
     DISABLE_INSTALL
@@ -29,7 +35,7 @@ add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
   WarpShaderRuntime.cpp
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
-    FeMeDirect3D
+    FeMeDirect3D FeMeWarpRuntimeStageOwnership
   LINK_COMPONENTS Support)
 target_compile_definitions(FeMeWarpShaderRuntime PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)

@@ -678,6 +678,20 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
                                 "FeMe WARP root signature: ");
     return InvalidArgument;
   }
+  if (Object->ImportedBindings) {
+    auto Requirements = Object->getBindings();
+    auto View = Plan->getView();
+    for (size_t I = 0; I < Requirements.Count; ++I)
+      if (auto Failure = View.checkShaderBinding(
+              Requirements.Get(Requirements.Context, I).Root,
+              llvm::dxbc::ShaderVisibility::All)) {
+        llvm::errs() << "FeMe WARP root signature: imported binding failure="
+                     << static_cast<unsigned>(Failure.Kind)
+                     << " requirement=" << I << "\n";
+        return InvalidArgument;
+      }
+    return 0;
+  }
   if (auto Error = Plan->checkShaderBindings(
           Object->Bindings, llvm::dxbc::ShaderVisibility::All)) {
     llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),

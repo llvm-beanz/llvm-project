@@ -16,8 +16,10 @@
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/Support/Error.h"
 
+#include <array>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace feme::warp {
@@ -49,6 +51,7 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease ReflectionCharge;
   std::shared_ptr<feme::cpu::ExecutableStage> Stage;
   feme::dxil::ShaderBindingRequirements Bindings;
+  std::optional<ComputeBindingRequirementsView> ImportedBindings;
   bool HasBindings;
   bool UsesNativeImageOrSamplerHeap = false;
   SharedShader(CompilerMemoryLease &&Charge,
@@ -57,8 +60,15 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
       : Charge(std::move(Charge)), Bindings(std::move(Bindings)),
         HasBindings(HasBindings),
         UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
+  SharedShader(CompilerMemoryLease &&Charge,
+               ComputeBindingRequirementsView Requirements,
+               bool NativeImageHeap)
+      : Charge(std::move(Charge)), ImportedBindings(Requirements),
+        HasBindings(true), UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
 
   feme::warp::ComputeBindingRequirementsView getBindings() const {
+    if (ImportedBindings)
+      return *ImportedBindings;
     return {Bindings.size(), this, [](const void *Context, size_t Index) {
               const auto &R =
                   static_cast<const SharedShader *>(Context)->Bindings[Index];
@@ -73,6 +83,30 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
             }};
   }
 };
+
+/// All borrowed reflection/requirement storage must belong to Storage.
+/// The transport validates code, reflection and signature before adoption.
+struct RuntimeComputeShaderDesc {
+  cpu::ExecutableStage::StorageOwner Storage;
+  void *EntryFn = nullptr;
+  cpu::ResourceInfoView Resources;
+  unsigned WaveSize = 0;
+  std::array<std::uint32_t, 3> GroupSize{};
+  cpu::GroupSharedRequirements Shared;
+  std::uint32_t SideEffectFlags = 0;
+  llvm::ArrayRef<std::uint8_t> Signature;
+  bool SupportsExecutionGuard = false, SupportsRuntimeBindings = false;
+  ComputeBindingRequirementsView Requirements;
+  bool UsesNativeImageOrSamplerHeap = false;
+
+  explicit RuntimeComputeShaderDesc(cpu::ExecutableStage::StorageOwner Storage)
+      : Storage(std::move(Storage)) {}
+};
+
+/// Consumes the admitted transport owner, including on failure. Requires
+/// retained memory callbacks; failure leaves a null shader and unchanged Info.
+std::int32_t adoptComputeShader(RuntimeComputeShaderDesc Desc, void **Compiled,
+                                FeMeWarpCompiledShaderInfo *Info);
 
 struct PipelineGroupShared {
   CompilerMemoryLease Charge;

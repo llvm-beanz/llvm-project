@@ -1978,11 +1978,12 @@ struct ExecutableArtifact {
     }
   }
 
-  bool importStage(const Message &M) {
-    if (Stage || !valid(M))
-      return false;
+  feme::warp::RuntimeComputeShaderDesc
+  describeStage(const Message &M,
+                feme::cpu::ExecutableStage::StorageOwner Storage) {
     convertRanges();
-    feme::cpu::ResourceInfoView Info;
+    feme::warp::RuntimeComputeShaderDesc Desc(std::move(Storage));
+    auto &Info = Desc.Resources;
     Info.EntryName = llvm::StringRef(
         reinterpret_cast<const char *>(Reflection.Metadata.data() +
                                        Reflection.EntryName.Offset),
@@ -1998,23 +1999,33 @@ struct ExecutableArtifact {
     Info.ReservedImageHeapSize = Reflection.HeapSize[1];
     Info.ReservedSamplerHeapSize = Reflection.HeapSize[2];
     Info.BoundRanges = {Ranges.data(), Reflection.RangeCount};
-    Stage.emplace(
-        feme::cpu::ExecutableStage::StorageOwner(
-            this,
-            [](void *Context) {
-              static_cast<ExecutableArtifact *>(Context)->release();
-            }),
-        reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry)),
-        feme::ShaderStage::Compute, Info, M.Info.WaveSize,
-        std::array<std::uint32_t, 3>{M.Info.GroupSize[0], M.Info.GroupSize[1],
-                                     M.Info.GroupSize[2]},
-        feme::cpu::GroupSharedRequirements{Reflection.SharedSize,
-                                           Reflection.SharedAlignment},
-        Reflection.SideEffectFlags,
-        llvm::ArrayRef<std::uint8_t>(Reflection.Metadata.data() +
-                                         Reflection.Signature.Offset,
-                                     Reflection.Signature.Size),
-        M.ExecutionFlags & 1, M.ExecutionFlags & 2);
+    Desc.EntryFn =
+        reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry));
+    Desc.WaveSize = M.Info.WaveSize;
+    Desc.GroupSize = {M.Info.GroupSize[0], M.Info.GroupSize[1],
+                      M.Info.GroupSize[2]};
+    Desc.Shared = {Reflection.SharedSize, Reflection.SharedAlignment};
+    Desc.SideEffectFlags = Reflection.SideEffectFlags;
+    Desc.Signature = {Reflection.Metadata.data() + Reflection.Signature.Offset,
+                      Reflection.Signature.Size};
+    Desc.SupportsExecutionGuard = M.ExecutionFlags & 1;
+    Desc.SupportsRuntimeBindings = M.ExecutionFlags & 2;
+    Desc.Requirements = getBindings();
+    return Desc;
+  }
+
+  bool importStage(const Message &M) {
+    if (Stage || !valid(M))
+      return false;
+    auto Desc = describeStage(
+        M, feme::cpu::ExecutableStage::StorageOwner(this, [](void *Context) {
+          static_cast<ExecutableArtifact *>(Context)->release();
+        }));
+    Stage.emplace(std::move(Desc.Storage), Desc.EntryFn,
+                  feme::ShaderStage::Compute, Desc.Resources, Desc.WaveSize,
+                  Desc.GroupSize, Desc.Shared, Desc.SideEffectFlags,
+                  Desc.Signature, Desc.SupportsExecutionGuard,
+                  Desc.SupportsRuntimeBindings);
     return true;
   }
 
@@ -3231,6 +3242,71 @@ struct ExecutableArtifact {
     return Good;
   }
 
+  static bool invokeEmptyRuntimeShader(void *Shader,
+                                       const ExecutableArtifact *Code) {
+    using RuntimeOwner = std::unique_ptr<void, void (*)(void *)>;
+    RuntimeOwner ShaderOwner(Shader, FeMeWarpDestroyCompiledShader);
+    void *Pipeline = nullptr;
+    if (FeMeWarpCreateComputePipeline(Shader, &Pipeline))
+      return false;
+    RuntimeOwner PipelineOwner(Pipeline, FeMeWarpDestroyComputePipeline);
+    ShaderOwner.reset();
+    void *Retained = nullptr;
+    if (FeMeWarpRetainComputePipeline(Pipeline, &Retained))
+      return false;
+    RuntimeOwner RetainedOwner(Retained, FeMeWarpDestroyComputePipeline);
+    PipelineOwner.reset();
+    FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
+    void *Workspace = nullptr;
+    if (FeMeWarpCreateComputeDispatchWorkspace(Retained, &WorkspaceDesc,
+                                               &Workspace))
+      return false;
+    RuntimeOwner WorkspaceOwner(Workspace,
+                                FeMeWarpDestroyComputeDispatchWorkspace);
+    RetainedOwner.reset();
+    FeMeWarpBindingRequirement Requirement;
+    Requirement.Space = 0x12345678;
+    FeMeWarpRootSignatureView Root;
+    bool Passed =
+        FeMeWarpGetComputeBindingRequirement(Retained, 0, &Requirement) == 1 &&
+        Requirement.Space == 0x12345678 &&
+        FeMeWarpValidateNormalizedComputeRoot(Retained, &Root) == S_OK;
+    auto *Stage = static_cast<feme::warp::CompiledShader *>(Retained)
+                      ->Storage->Stage.get();
+    const auto &R = Code->Reflection;
+    Passed &= Stage->getResourceInfo().EntryName ==
+                  llvm::StringRef(reinterpret_cast<const char *>(
+                                      R.Metadata.data() + R.EntryName.Offset),
+                                  R.EntryName.Size) &&
+              Stage->getSignature() ==
+                  llvm::ArrayRef<std::uint8_t>(
+                      R.Metadata.data() + R.Signature.Offset, R.Signature.Size);
+    Invocation State;
+    State.Code = Code;
+    auto Guard = executionGuard(State);
+    FeMeWarpDispatchDesc Dispatch;
+    Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+    Dispatch.ValidateExecutionState = Guard.Validate;
+    Dispatch.ExecutionStateContext = Guard.Context;
+    auto Invoke = [&] {
+      return FeMeWarpDispatchComputeWithWorkspace(Retained, Workspace,
+                                                  &Dispatch);
+    };
+    Passed &= Invoke() == S_OK && State.Polls;
+    auto Polls = State.Polls;
+    State.Result = E_ABORT;
+    Passed &= Invoke() == E_ABORT && State.Polls > Polls;
+    State.Result = S_OK;
+    Passed &= Invoke() == S_OK;
+#ifdef _WIN64
+    Passed &= State.Unwound;
+#endif
+    std::printf("Production runtime transported entry retained=1 "
+                "workspace-owner=1 cancelled=1 recovery=1 unwind=%u: %s\n",
+                unsigned(State.Unwound), Passed ? "PASS" : "FAIL");
+    return Passed;
+  }
+
   bool invokeProductionRuntime() {
     using namespace feme::warp;
     UINT64 Limit = 0, Before = 0, After = 0;
@@ -3256,59 +3332,8 @@ struct ExecutableArtifact {
       FeMeWarpCompiledShaderInfo Info;
       if (wrapShader(Storage.get(), std::move(WrapperCharge), &Shader, &Info))
         return false;
-      using RuntimeOwner = std::unique_ptr<void, void (*)(void *)>;
-      RuntimeOwner ShaderOwner(Shader, FeMeWarpDestroyCompiledShader);
-      void *Pipeline = nullptr;
-      if (FeMeWarpCreateComputePipeline(Shader, &Pipeline))
-        return false;
-      RuntimeOwner PipelineOwner(Pipeline, FeMeWarpDestroyComputePipeline);
-      ShaderOwner.reset();
       Storage.reset();
-      void *Retained = nullptr;
-      if (FeMeWarpRetainComputePipeline(Pipeline, &Retained))
-        return false;
-      RuntimeOwner RetainedOwner(Retained, FeMeWarpDestroyComputePipeline);
-      PipelineOwner.reset();
-      FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
-      void *Workspace = nullptr;
-      if (FeMeWarpCreateComputeDispatchWorkspace(Retained, &WorkspaceDesc,
-                                                 &Workspace))
-        return false;
-      RuntimeOwner WorkspaceOwner(Workspace,
-                                  FeMeWarpDestroyComputeDispatchWorkspace);
-      RetainedOwner.reset();
-      FeMeWarpBindingRequirement Requirement;
-      Requirement.Space = 0x12345678;
-      FeMeWarpRootSignatureView Root;
-      bool Passed =
-          FeMeWarpGetComputeBindingRequirement(Retained, 0, &Requirement) ==
-              1 &&
-          Requirement.Space == 0x12345678 &&
-          FeMeWarpValidateNormalizedComputeRoot(Retained, &Root) == S_OK;
-      Invocation State;
-      State.Code = this;
-      auto Guard = executionGuard(State);
-      FeMeWarpDispatchDesc Dispatch;
-      Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
-      Dispatch.ValidateExecutionState = Guard.Validate;
-      Dispatch.ExecutionStateContext = Guard.Context;
-      auto Invoke = [&] {
-        return FeMeWarpDispatchComputeWithWorkspace(Retained, Workspace,
-                                                    &Dispatch);
-      };
-      Passed &= Invoke() == S_OK && State.Polls;
-      auto Polls = State.Polls;
-      State.Result = E_ABORT;
-      Passed &= Invoke() == E_ABORT && State.Polls > Polls;
-      State.Result = S_OK;
-      Passed &= Invoke() == S_OK;
-#ifdef _WIN64
-      Passed &= State.Unwound;
-#endif
-      std::printf("Production runtime transported entry retained=1 "
-                  "workspace-owner=1 cancelled=1 recovery=1 unwind=%u: %s\n",
-                  unsigned(State.Unwound), Passed ? "PASS" : "FAIL");
-      return Passed;
+      return invokeEmptyRuntimeShader(Shader, this);
     }();
     bool Restored = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
                     After == Before;
@@ -3426,6 +3451,103 @@ struct ArtifactDeleter {
   }
 };
 using ArtifactOwner = std::unique_ptr<ExecutableArtifact, ArtifactDeleter>;
+
+bool invokeOwnedRuntime(ArtifactOwner &Owner, Message &M, unsigned Case) {
+  if (!Owner || Owner->Stage || !Owner->valid(M) || M.Bindings)
+    return false;
+  auto *Code = Owner.get();
+  std::array<void *, 3> Backing{Code, Code->Base, Code->Metadata.Data};
+  auto BackingBytes = allocationBytes(sizeof(ExecutableArtifact)) +
+                      Code->Capacity + Code->Metadata.Bytes +
+                      Code->Imports.Bytes;
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
+      Before < BackingBytes)
+    return false;
+  struct Admission {
+    const FeMeWarpMemoryCallbacks &Native =
+        feme::probe::getWarpMemoryCallbacks();
+    unsigned Deny = 0, Calls = 0, Live = 0;
+    std::int32_t Failure = E_OUTOFMEMORY;
+    std::array<std::uint64_t, 3> Bytes{};
+    FeMeWarpMemoryCallbacks callbacks() {
+      FeMeWarpMemoryCallbacks Result;
+      Result.Context = this;
+      Result.Reserve = [](void *Context, std::uint64_t Bytes,
+                          void **Token) -> std::int32_t {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Calls;
+        if (S.Calls <= S.Bytes.size())
+          S.Bytes[S.Calls - 1] = Bytes;
+        if (S.Calls == S.Deny) {
+          *Token = nullptr;
+          return S.Failure;
+        }
+        auto Result = S.Native.Reserve(S.Native.Context, Bytes, Token);
+        if (!Result && *Token)
+          ++S.Live;
+        return Result;
+      };
+      Result.Release = [](void *Context, void *Token) {
+        auto &S = *static_cast<Admission *>(Context);
+        --S.Live;
+        S.Native.Release(S.Native.Context, Token);
+      };
+      return Result;
+    }
+  } State;
+  State.Deny = Case == 4 ? 3 : Case;
+  if (Case == 4)
+    State.Failure = E_ABORT;
+  auto Memory = State.callbacks();
+  if (Case == 5)
+    Memory.Size = 0;
+  auto Desc = Code->describeStage(
+      M, feme::cpu::ExecutableStage::StorageOwner(
+             Owner.release(), [](void *Storage) {
+               ArtifactDeleter{}(static_cast<ExecutableArtifact *>(Storage));
+             }));
+  M.Reflection = {};
+  M.Payload.fill(0xac);
+  FeMeWarpCompiledShaderInfo Info;
+  Info.Memory = &Memory;
+  Info.Stage = UINT32_MAX;
+  void *Shader = reinterpret_cast<void *>(1);
+  auto Result = feme::warp::adoptComputeShader(std::move(Desc), &Shader, &Info);
+  bool Good = !Owner;
+  if (Case) {
+    auto Expected = Case == 5 ? E_INVALIDARG : State.Failure;
+    Good &= Result == Expected && !Shader && Info.Stage == UINT32_MAX &&
+            Info.Memory == &Memory &&
+            State.Calls == (Case == 5 ? 0 : State.Deny);
+    if (Shader)
+      FeMeWarpDestroyCompiledShader(Shader);
+  } else {
+    Good &= Result == S_OK && Shader && Info.Stage == M.Info.Stage &&
+            Info.WaveSize == M.Info.WaveSize && State.Calls == 3;
+    if (Shader)
+      Good &= ExecutableArtifact::invokeEmptyRuntimeShader(Shader, Code);
+  }
+  bool Retired = !State.Live;
+  for (auto *Address : Backing) {
+    MEMORY_BASIC_INFORMATION Memory{};
+    Retired &=
+        VirtualQuery(Address, &Memory, sizeof(Memory)) == sizeof(Memory) &&
+        Memory.State == MEM_FREE;
+  }
+#ifdef _WIN64
+  DWORD64 ImageBase = 0;
+  Retired &= !RtlLookupFunctionEntry(M.Entry, &ImageBase, nullptr);
+#endif
+  Retired &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+             After == Before - BackingBytes;
+  std::printf(
+      "Owned runtime adoption case=%u result=0x%08x source-owner=0 retired=%u "
+      "header=%llu wrapper=%llu control=%llu: %s\n",
+      Case, unsigned(Result), unsigned(Retired), State.Bytes[0], State.Bytes[1],
+      State.Bytes[2], Good && Retired ? "PASS" : "FAIL");
+  return Good && Retired;
+}
 
 SIZE_T artifactOwnerBytes() {
   return allocationBytes(sizeof(ExecutableArtifact));
@@ -4352,7 +4474,8 @@ bool testMetadataStorage() {
 }
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
-         Control Mode, std::uint32_t Bindings, bool Externals) {
+         Control Mode, std::uint32_t Bindings, bool Externals,
+         std::optional<unsigned> OwnedCase = std::nullopt) {
   ArtifactOwner Owner;
   if (FAILED(createArtifact(Owner)))
     return false;
@@ -4631,12 +4754,16 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   else if (Mode == Control::InvalidProgram)
     Good &= Result == E_INVALIDARG && M.Entered && M.Returned && M.Destroyed &&
             !M.StageAlive && !M.MemoryFailure;
-  else if (Mode == Control::Relocate)
+  else if (Mode == Control::Relocate) {
     Good = Good && Result == S_OK && TransportResult == S_OK && M.Entered &&
            M.Returned && M.Destroyed && !M.MemoryFailure &&
-           (!Externals || Artifact.ImportCount) && Artifact.invoke(M) &&
-           Artifact.guardsIntact() && Artifact.retireStage(M);
-  else if (Mode == Control::MissingSymbol || Mode == Control::BadSymbolPacket) {
+           (!Externals || Artifact.ImportCount);
+    if (Good)
+      Good = OwnedCase ? invokeOwnedRuntime(Owner, M, *OwnedCase)
+                       : Artifact.invoke(M) && Artifact.guardsIntact() &&
+                             Artifact.retireStage(M);
+  } else if (Mode == Control::MissingSymbol ||
+             Mode == Control::BadSymbolPacket) {
     Good &= FAILED(M.Result) && M.Result != E_OUTOFMEMORY && !Exit &&
             M.Entered && M.Returned && M.Destroyed && !M.StageAlive &&
             !M.MemoryFailure && !Artifact.Invocations;
@@ -5071,7 +5198,7 @@ int wmain(int Argc, wchar_t **Argv) {
     return testMetadataStorage() && !CleanupFailures ? 0 : 1;
   if (Argc < 2 || Argc > 5)
     return 2;
-  bool DXIL = false, Externals = false;
+  bool DXIL = false, Externals = false, Owned = false;
   std::uint32_t Bindings = 0;
   for (int I = 2; I < Argc; ++I) {
     if (!std::wcscmp(Argv[I], L"--dxil") && !DXIL)
@@ -5084,13 +5211,15 @@ int wmain(int Argc, wchar_t **Argv) {
       Bindings = 3;
     else if (!std::wcscmp(Argv[I], L"--externals") && !Externals)
       Externals = true;
+    else if (!std::wcscmp(Argv[I], L"--owned") && !Owned)
+      Owned = true;
     else
       return 2;
   }
-  if (Externals && Bindings != 1)
+  if ((Externals && Bindings != 1) || (Owned && (Bindings || Externals)))
     return 2;
-  if (!testMemoryCallbacks() || !testArtifactAdmission() ||
-      !testTransportAdmission())
+  if (!testMemoryCallbacks() ||
+      (!Owned && (!testArtifactAdmission() || !testTransportAdmission())))
     return 1;
   bool Good = false;
   {
@@ -5101,6 +5230,26 @@ int wmain(int Argc, wchar_t **Argv) {
     if (!readInput(Argv[1], DXIL, File, Mapping, Mapped, Words, Count)) {
       std::fputs("Invalid compiler isolation fixture\n", stderr);
       return 2;
+    }
+    if (Owned) {
+      Good = true;
+      for (unsigned Case : {1, 2, 3, 4, 5, 0}) {
+        UINT64 Limit = 0, Before = 0, After = 0;
+        if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+          return 1;
+        Good &= run(Words, Count, DXIL, Control::Relocate, 0, false, Case);
+        bool Restored =
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before;
+        std::printf(
+            "Owned runtime job case=%u ledger-before=%llu after=%llu: %s\n",
+            Case, Before, After, Restored ? "PASS" : "FAIL");
+        Good &= Restored;
+      }
+      Good &= !CleanupFailures;
+      std::puts(Good ? "Owned compiler transport experiment PASS"
+                     : "Owned compiler transport experiment FAIL");
+      return Good ? 0 : 1;
     }
     auto **Slot = feme::warp::test::findImportSlot("CreateProcessW");
     if (!Slot) {

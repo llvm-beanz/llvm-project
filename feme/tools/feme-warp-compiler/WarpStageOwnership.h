@@ -16,9 +16,15 @@
 struct FeMeWarpMemoryCallbacks;
 namespace feme::cpu {
 class CompiledStage;
+class ExecutableStage;
 } // namespace feme::cpu
 
 namespace feme::warp {
+std::int32_t
+shareExecutableStage(std::unique_ptr<cpu::ExecutableStage> Stage,
+                     const FeMeWarpMemoryCallbacks *Memory,
+                     std::shared_ptr<cpu::ExecutableStage> &Output) noexcept;
+
 std::int32_t shareStage(std::unique_ptr<cpu::CompiledStage> Stage,
                         const FeMeWarpMemoryCallbacks *Memory,
                         std::shared_ptr<cpu::CompiledStage> &Output) noexcept;

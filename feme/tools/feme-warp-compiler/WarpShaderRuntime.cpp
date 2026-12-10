@@ -9,6 +9,7 @@
 
 #include "WarpShaderRuntime.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
+#include "WarpStageOwnership.h"
 #include "feme/Direct3D/ComputePlan.h"
 #include "feme/Image/BCSamplingBridge.h"
 #include "feme/Image/BlockGeometry.h"
@@ -1005,6 +1006,51 @@ std::int32_t feme::warp::report(llvm::Error Error) {
   llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                               "FeMe WARP shader compiler: ");
   return CompileFailure;
+}
+
+std::int32_t feme::warp::adoptComputeShader(RuntimeComputeShaderDesc Desc,
+                                            void **Compiled,
+                                            FeMeWarpCompiledShaderInfo *Info) {
+  if (Compiled)
+    *Compiled = nullptr;
+  if (!Compiled || !Info || Info->Size != sizeof(*Info) ||
+      Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
+      !Desc.Storage || !Desc.Storage.get_deleter() || !Desc.EntryFn ||
+      !Desc.WaveSize || !Desc.GroupSize[0] || !Desc.GroupSize[1] ||
+      !Desc.GroupSize[2] ||
+      (Desc.Requirements.Count && !Desc.Requirements.Get)) {
+    llvm::errs() << "FeMe WARP runtime: invalid compute adoption input\n";
+    return InvalidArgument;
+  }
+  const auto *Memory = Info->Memory;
+  CompilerMemoryLease Charge, WrapperCharge;
+  auto Result = Charge.reserve(Memory, sizeof(SharedShader) +
+                                           sizeof(cpu::ExecutableStage));
+  if (!Result)
+    Result = WrapperCharge.reserve(Memory, sizeof(CompiledShader));
+  if (Result)
+    return Result;
+  llvm::IntrusiveRefCntPtr<SharedShader> Storage(
+      new (std::nothrow) SharedShader(std::move(Charge), Desc.Requirements,
+                                      Desc.UsesNativeImageOrSamplerHeap));
+  if (!Storage) {
+    llvm::errs() << "FeMe WARP runtime: shader owner allocation failed\n";
+    return OutOfMemory;
+  }
+  auto Stage = std::unique_ptr<cpu::ExecutableStage>(
+      new (std::nothrow) cpu::ExecutableStage(
+          std::move(Desc.Storage), Desc.EntryFn, ShaderStage::Compute,
+          Desc.Resources, Desc.WaveSize, Desc.GroupSize, Desc.Shared,
+          Desc.SideEffectFlags, Desc.Signature, Desc.SupportsExecutionGuard,
+          Desc.SupportsRuntimeBindings));
+  if (!Stage) {
+    llvm::errs() << "FeMe WARP runtime: stage allocation failed\n";
+    return OutOfMemory;
+  }
+  Result = shareExecutableStage(std::move(Stage), Memory, Storage->Stage);
+  if (Result)
+    return Result;
+  return wrapShader(Storage.get(), std::move(WrapperCharge), Compiled, Info);
 }
 
 std::int32_t feme::warp::wrapShader(SharedShader *Storage,

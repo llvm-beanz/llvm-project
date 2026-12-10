@@ -1807,6 +1807,34 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint275 adds private owned compute-artifact adoption to the compiler-free
+production runtime. The transport must first validate the native entry,
+reflection, signature and counted original requirements. An owning descriptor
+then transfers its already admitted backing into a separately allocated
+ExecutableStage. All borrowed reflection/signature/requirement views must refer
+to that owner. Never give ownership of the outer fixture to its own embedded
+optional stage: destruction would recurse through the enclosing object.
+
+Admit the exact shared-shader/executable-stage headers, compiled wrapper and
+allocator-measured shared control block before allocating them. The runtime
+requires memory callbacks and consumes the descriptor on success or failure.
+Preserve actual callback HRESULTs and leave failed output handles null and
+shader info unchanged. Confine control-block exception translation to a small
+runtime-only ownership library; do not add compiler/JIT dependencies or enable
+EH throughout runtime code. Compiler-owned original binding containers remain
+supported; imported wrappers instead project the retained counted reader,
+including serialized-root checks in the compiler frontend.
+
+The empty DXBC/DXIL controls relinquish their outer artifact owner before any
+pipeline/workspace use. The workspace becomes the remaining wrapper owner;
+private entry name/signature, generated unwind, cancellation and recovery stay
+valid after shared-memory overwrite. Final release unmaps code, metadata and
+the transport owner, removes unwind lookup and restores the entire allowance.
+Three independent admission-denial controls, a non-OOM callback failure and
+malformed callbacks check rollback before fresh successful adoption. These are
+owned empty-stage controls, not bound/mixed/wide production dispatch, a general
+transport security contract or complete production worker integration.
+
 Checkpoint274 separates the actual production compute runtime from compiler
 construction. A shared private ownership/layout header and compiler-free static
 runtime library provide shader-wrapper publication, retained compute pipelines,
