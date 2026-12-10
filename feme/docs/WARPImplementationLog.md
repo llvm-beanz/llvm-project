@@ -794,6 +794,18 @@ no additional allocation. Focused canonical five-file tests pass84.13s; final
 metadata ordering controls pass1/0.79s. W2 stays open on production integration
 and its unchanged admission/public acceptance prerequisites.
 
+Clean03014ee23dfc passes native16/207.18s, main/package provenance with matching
+compiler DLLs, unchanged exports and exact compiler/IR/Object/ORC-free supervisor
+links including the shared reflection component. Nine original transports retain
+90 plans; twelve owned transports verify72 cases/plans and zero final ledgers.
+The helper object has packed9252/656/0 bytes,16 sections and a262144-byte admitted
+arena. Native startup/precreation/transport/owner/fault allowances stay unchanged.
+Both private windows and object-buffer/inspection/arena/module/metadata controls
+pass. Actual verified FeMe Vulkan-preflight check-feme passes4595 expanded/
+1512 physical cases in583.36s,15 skipped/10 unsupported, preserving277's exact
+names plus Tools/warp-compiler-general.hlsl. Retain build-rel\w2-v278-* and the
+session278 validator/auditor. W2 remains incomplete.
+
 #### Checkpoint277 transported native-heap capability metadata
 
 Preserve the compiler's independent UsesNativeImageOrSamplerHeap classification

@@ -1389,6 +1389,17 @@ overlapping heaps, invalid classes and overflowing register spans, and validate
 variable-range indices and the legal register endpoint without new allocations.
 Canonical focused five-file validation passes84.13s; final metadata tests pass.
 
+Clean03014ee23dfc passes rebuilt main/package provenance, matching DLLs,
+unchanged exports and exact runtime-only supervisor dependencies, now including
+FeMeWarpCompilerReflection. Native16 passes207.18s. Nine original transports
+retain90 plans; twelve owned transports verify72 adoption cases/plans with
+complete retirement and zero final ledgers. The new general object packs
+9252/656/0 bytes in16 sections and a262144-byte arena. Both private windows and
+object-buffer/inspection/arena/module/metadata controls pass with unchanged
+admission allowances. Actual same-shell FeMe Vulkan-preflight check-feme passes
+4595 expanded/1512 physical cases in583.36s,15 skipped/10 unsupported: exactly
+277's physical names plus the new general fixture. Logs: build-rel\w2-v278-*.
+
 This removes fixed-declaration assumptions from reusable reflection validation,
 not the complete public compiler-worker boundary. General native code/object/
 symbol lifetimes, production integration, full quota phases, foreign-layout
