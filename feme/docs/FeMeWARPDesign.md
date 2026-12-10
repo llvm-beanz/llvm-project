@@ -1826,6 +1826,14 @@ Focused three-file controls pass3.49s; actual external-DXIL transport verifies
 inspection ownership still uses the native ledger; this does not establish a
 generic production supervisor, frontend integration or W2 closure.
 
+Clean4730f6564d3e passes native16/204.33s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor/window links.
+Actual same-shell FeMe-preflight check-feme passes4595 expanded/1512 physical
+cases in763.42s,15 skipped/10 unsupported, exactly282's physical names.
+These regression results do not close production compiler admission or W2;
+retain build-rel\w2-v283-*.
+
 Checkpoint282 supplies a private supervisor transfer operation alongside, not
 inside, the unchanged public Reserve/Release callback ABI. CompilerMemoryLease
 lives in a small LLVM/compiler/IR/ORC-independent component with unchanged

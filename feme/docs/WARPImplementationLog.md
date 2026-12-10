@@ -793,6 +793,16 @@ Startup/image-inspection callbacks and generic production supervisor/frontend
 integration remain outstanding, as do the other W2 admission/operation/refusal
 gates. No public ABI, protocol, policy or milestone-status change.
 
+Clean-source validator w2-v283-validation exits0 for4730f6564d3e. Native16
+passes204.33s; rebuilt main/package provenance, matching DLLs, unchanged exports
+and exact runtime-only supervisor/window links pass. Nine original transports
+verify90 plans; twelve owned transports pass72 cases/plans with complete
+retirement. Private windows and standalone ownership/object-buffer/inspection/
+arena/module/metadata controls pass. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 unique physical cases in763.42s,
+15 skipped/10 unsupported, exactly282's physical names. Retain build-rel\
+w2-v283-* and session283 prepare/validator/auditor artifacts. W2 remains open.
+
 #### Checkpoint282 caller-budget stopped-worker partitioning
 
 Extract CompilerMemoryLease into FeMeWarpCompilerMemory without LLVM/compiler/
