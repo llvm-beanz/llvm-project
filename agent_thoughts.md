@@ -155528,3 +155528,60 @@ claim is made. GenericRoadmap remains unchanged.
 
 The preceding9972558 bytes retain SHA256
 19b1dec52715ac4daee5a961f0335bb64107f906fc859ee9bf4eddcf2e015316.
+
+# W2 checkpoint285: reusable protocol and fixture-independent admission
+
+Extract the existing native compiler protocol into WarpCompilerProtocol.h.
+Both peers now consume the same private header rather than relying on
+declarations embedded in the test translation unit. Mechanical comparison
+verifies unchanged control/request enums and all three wire records; native
+types, field defaults, message layout and protocol13 remain unchanged.
+
+Separate generic complete/canonical reflection admission from
+matchesFixtureReflection. The artifact's transport validity must not depend
+on a fixture's binding shape. Keep the existing shapes explicitly at legacy
+import and owned execution oracles. Before owned adoption, change only the
+fixture selector; the actual retained native entry must remain valid while
+the fixture oracle rejects, then restore the selector. The twelve owned
+transports cover resource-free, bound, external, mixed, wide, general and
+native image/sampler-heap entries. Existing native-heap runtime refusal is
+unchanged. Counted metadata now checks generic admission, incomplete framing
+rejection and recovery without new storage.
+
+The initial build exposed three remaining metadata-test calls to the old
+predicate signature. Preserve w2-v285-initial-build-failure.log and update
+those dependent call sites, retaining their original incomplete/malformed
+framing expectations. Final focused4 passes48.89s, including actual general
+and native-heap retained execution/adoption and standalone metadata controls.
+Implementation defecf21a588 records this change.
+
+Clean-source validator w2-v285-validation exits0. Native16 passes202.56s.
+Rebuilt main/package provenance, matching DLLs, unchanged exports and exact
+runtime-only supervisor/window links pass. Nine original transports verify90
+plans; twelve owned transports pass72 cases/plans and all12 fixture-independent
+native-entry controls with complete retirement. Private windows and standalone
+ownership/object-buffer/inspection/arena/module/metadata controls pass. Actual
+same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/1512 unique
+physical cases in569.50s,15 skipped/10 unsupported, exactly284's physical names.
+Keep build-rel\w2-v285-* and session285 prepare/validator/auditor artifacts.
+Evidence e3065742b779 records the tested source separately.
+
+Next extract actual worker-result classification and generic reply validation
+from run(), retaining native HRESULTs instead of exporting its bool oracle.
+The current result block distinguishes tagged actual worker allocation failure,
+returned native errors, parent transfer errors, timeout and unrelated exit.
+Reusable status handling must keep those distinctions and must not accept a
+positive nonzero compile status as success. Fixture group-size expectations
+belong outside general transport validity. The new private protocol header
+provides a shared location for those records; a small compiler/IR/ORC-independent
+component can hold implementation rather than linking the test driver.
+
+Production WarpTables::createShader still calls the in-process frontend.
+Generic supervisor/frontend integration, compiler construction, general loader/
+additional-stack/address lifetimes, actual public quota phases, unknown
+foreign-layout clean refusal and remaining W2 operation matrices stay open.
+No compiler exclusion, new refusal exception, public ABI/protocol/profile/
+policy change or W2/task-complete claim is made. GenericRoadmap is unchanged.
+
+The preceding9976346 bytes retain SHA256
+90967a11675bca6305bd612739168f59bc5ea48258915504d60a2edc6481726f.
