@@ -155301,3 +155301,70 @@ refusal exception, policy/ABI change or W2/task-complete claim is made.
 
 The preceding9958044 bytes retain SHA256
 2e9b0c09bf0fe49a187b3ad5e0d5b43199d16922fd0e64c6fa6bc13aecff3190.
+
+# W2 checkpoint281: caller-admitted artifact owner and executable backing
+
+The artifact's self mapping and code arena now use TransportStorage through
+the same copied callbacks as metadata/import backing. Snapshot the callback
+struct before the first reservation, not after a potentially reentrant callback.
+Hold self backing in a temporary owner until placement construction succeeds;
+move that backing out before artifact destruction and release it only after
+the destructor finishes. This avoids freeing the storage containing the active
+destructor's own members. Code release still follows unwind-table retirement;
+failed unwind cleanup retains code/import/metadata backing and token charges.
+All genuine native errors and non-OOM callback failures remain distinct.
+
+The new callback control denies owner and arena admission with E_ABORT before
+their OS allocations. During the first successful reservation it clears the
+caller's original callback struct, proving both the factory's early snapshot
+and subsequent captured allocation/release identities. Exact IAT observations
+verify both allocations and both charged-through-free releases; all charges
+retire. Owned runtime accounting now includes self/code/metadata/import tokens.
+
+Every native mapping needs its8-byte token. Exact owner/arena fills, allocation
+failure observations and failed-free/unwind retention include these costs.
+The first focused run exposed dependent worker-precreation expectations that
+still omitted the self token; retain w2-v281-initial-focused-failure.log.
+Correct worker denial, native creation, startup denial and normal precreation
+calibration together. Final focused4 passes6.51s, and actual owned external-DXIL
+transport passes six adoption cases, production workspace/scalar/unwind/
+recovery execution and zero final ledgers. Implementationfb735c2f6adb records
+the corrected code. Retained owner65544, owner/arena16842768 and failed-unwind
+33619992 charges yield measured fault baseline552730648 and precreation946536480.
+These are real additional tokens, not changed mapping or worker allowances.
+
+Clean-source validator w2-v281-validation exits0. Main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor dependencies
+pass. Native16 passes200.60s. Nine original transports verify90 plans; twelve
+owned transports pass72 cases/plans with complete retirement. Both private
+windows and standalone object-buffer/inspection/arena/module/metadata controls
+pass. Actual same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/
+1512 unique physical cases in812.50s,15 skipped/10 unsupported, exactly280's
+physical names. Keep build-rel\w2-v281-* and session281 prepare/validator/auditor;
+evidencebba675e3df11 records the tested revision separately.
+
+Next address caller-budget worker-window partitioning without inventing an
+uncharged interval or retaining a fictitious whole worker allowance forever.
+Public MemoryCallbacks still supply only Reserve/Release. A possible private
+supervisor transfer callback could move opaque lease ownership without changing
+that public ABI, but it is not implemented or established here. It must include
+the actual new reservation-token cost, reduce an enforced stopped-worker
+ceiling first, preserve the source on failure, and merge rollback ownership
+without dropping the global charge. CompilerMemoryLease is currently declared
+in WarpShaderRuntime.h and implemented in WarpShaderRuntime.cpp; extracting
+it into a small compiler/IR/ORC/LLVM-independent component would let the
+standalone window experiment use the same caller callbacks.
+
+Do not mistake these artifact storage migrations for production compiler
+integration. WarpTables::createShader still calls the in-process frontend.
+A runtime-only production DLL plus the existing compiler-bearing worker is a
+possible architecture for keeping LLVM out of the parent while preserving the
+diagnostic compiler DLL; no such target, packaging choice, export bridge or
+general supervisor is implemented or validated here. General native code/
+object/common/symbol and loader/image/additional-stack/address lifetimes, actual
+public quota phases, unknown foreign-layout clean refusal and remaining W2
+operation matrices remain. No new refusal exception, compiler exclusion, ABI/
+policy change or W2/task-complete claim is made. GenericRoadmap remains unchanged.
+
+The preceding9961721 bytes retain SHA256
+90ff855608292f12fead449d704590baa2bf251aafe15aeb35ff1a6848b81313.
