@@ -1366,6 +1366,18 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 transported compute-signature validation (checkpoint263)
+
+The compiler-free parent now checks the serialized signature ABI version
+against the shared Core constant and requires the canonical empty compute
+I/O signature before importing code. Compute system values use frame fields,
+not conventional user I/O signature elements. Valid-span packets with a wrong
+ABI version or a nonzero element count reject without invoking generated code;
+fresh normal execution still succeeds. Six focused fixtures pass65.03s.
+Private protocol7 adds these two negative controls to every existing transport.
+Clean/full regression validation follows. This does not generalize resource
+metadata or implement production worker integration; W2 remains incomplete.
+
 ### W2 mixed-resource compiler-free execution (checkpoint262)
 
 The isolated compiler-free parent now executes paired SM5.1/DXIL shaders

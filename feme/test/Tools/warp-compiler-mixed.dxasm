@@ -34,6 +34,8 @@ ret
 // MIXED: Transport rejection mode=11 {{.*}}calls=0 guards=1: PASS
 // MIXED: Transport rejection mode=14 {{.*}}calls=0 guards=1: PASS
 // MIXED: Transport rejection mode=15 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=16 native=0x00000000 op=0 calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=17 native=0x00000000 op=0 calls=0 guards=1: PASS
 // MIXED: Transported metadata {{.*}}retained-after-overwrite=1: PASS
 // MIXED: Transported root validation requirements=5 match=1 mismatch=1 reader-error=1 recovery=1: PASS
 // MIXED: Transported mixed execution ranges=5 requirements=5 buffer-heap=2 image-heap=3 sampler-heap=1 point=1 linear=1 null=1 rebinding=1 denied=1 cancelled=1 unwind=1 recovery=1: PASS

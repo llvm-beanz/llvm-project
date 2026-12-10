@@ -771,6 +771,23 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint263 transported compute-signature validation
+
+Validate the retained compute signature before stage import rather than merely
+checking its span and comparing copied bytes. Require exactly the canonical
+two-word serialized header, the shared Core SignatureAbiVersion and zero
+conventional I/O elements; compute system values use the frame ABI. Reading the
+shared constant adds no Core/compiler library or allocating deserializer.
+
+Private protocol7 adds two controls to every empty, raw/groupshared, external
+and mixed transport. The worker changes either the signature ABI version or
+its element count without damaging spans. Both must reject with zero invocation,
+retire correctly and leave the final normal execution successful. Six focused
+fixtures pass65.03s (`build-rel\w2-v263-initial-lit.log`); clean/full regression
+validation follows. No production behavior, bridge24/profile242, resource
+classification or residency policy changes. General resource transport,
+startup lifetimes and production worker integration still keep W2 open.
+
 #### Checkpoint262 mixed-resource compiler-free execution
 
 Extend the private experiment from empty/raw-only reflection to paired SM5.1

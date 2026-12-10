@@ -1807,6 +1807,16 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint263 additionally validates compute signatures before stage import:
+the transported bytes must contain the shared Core SignatureAbiVersion and
+zero elements, with exactly the canonical two-word header. Compute system
+values belong to the frame ABI, not conventional user input/output elements.
+The parent uses the shared version constant without linking the compiler or
+allocating a signature model. Protocol7 adds wrong-version and nonzero-count
+packets with otherwise valid spans; neither may invoke code, and fresh normal
+execution must recover. This is compute-only validation, not graphics signature
+support or general resource-metadata/production-worker completion.
+
 Checkpoint262 extends the private experiment to protocol6 and paired SM5.1/
 DXIL mixed-resource fixtures. Five original declarations describe a two-element
 nonuniform texture SRV array, texture UAV, sampler, raw UAV and CBV in distinct

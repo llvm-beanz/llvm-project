@@ -23,7 +23,9 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpRootValidation.h"
 #include "WarpTestImports.h"
+#include "feme/Core/Signature.h"
 #include "feme/Target/CPU/ExecutableStage.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 #include <memory>
 #include <optional>
@@ -51,7 +53,7 @@ constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 6;
+constexpr std::uint32_t ProtocolVersion = 7;
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
@@ -81,7 +83,9 @@ enum class Control : std::uint32_t {
   MissingSymbol,
   BadSymbolPacket,
   BadOriginalRequirement,
-  BadMetadataSpan
+  BadMetadataSpan,
+  BadSignatureVersion,
+  BadSignatureCount
 };
 
 bool transportsCode(Control Mode) {
@@ -90,7 +94,9 @@ bool transportsCode(Control Mode) {
          Mode == Control::BadReflection || Mode == Control::MissingSymbol ||
          Mode == Control::BadSymbolPacket ||
          Mode == Control::BadOriginalRequirement ||
-         Mode == Control::BadMetadataSpan;
+         Mode == Control::BadMetadataSpan ||
+         Mode == Control::BadSignatureVersion ||
+         Mode == Control::BadSignatureCount;
 }
 
 enum class Request : std::uint32_t {
@@ -1142,6 +1148,10 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
         }
         if (M.Mode == Control::BadMetadataSpan)
           M.Reflection.EntryName.Offset = UINT32_MAX;
+        if (M.Mode == Control::BadSignatureVersion)
+          M.Reflection.Metadata[M.Reflection.Signature.Offset] ^= 1;
+        if (M.Mode == Control::BadSignatureCount)
+          M.Reflection.Metadata[M.Reflection.Signature.Offset + 4] = 1;
       }
     } else {
       M.Result = Compile(Words, Count, &Shader, &M.Info);
@@ -1628,6 +1638,14 @@ struct ExecutableArtifact {
         R.MetadataSize > R.Metadata.size() || !ValidSpan(R.EntryName) ||
         !R.EntryName.Size || !ValidSpan(R.Signature) || R.UsesSamplerHeap > 1 ||
         (R.SideEffectFlags & ~0x3fu))
+      return false;
+    // Compute system values live in the frame ABI, not user I/O elements.
+    if (R.Signature.Size != 2 * sizeof(std::uint32_t) ||
+        llvm::support::endian::read32le(R.Metadata.data() +
+                                        R.Signature.Offset) !=
+            feme::SignatureAbiVersion ||
+        llvm::support::endian::read32le(R.Metadata.data() + R.Signature.Offset +
+                                        sizeof(std::uint32_t)) != 0)
       return false;
     auto Indices = llvm::ArrayRef<std::uint32_t>(R.StaticHeapIndices.data(),
                                                  R.StaticHeapIndexCount);
@@ -2835,13 +2853,17 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   } else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
              Mode == Control::BadMetadata || Mode == Control::BadReflection ||
              Mode == Control::BadOriginalRequirement ||
-             Mode == Control::BadMetadataSpan) {
+             Mode == Control::BadMetadataSpan ||
+             Mode == Control::BadSignatureVersion ||
+             Mode == Control::BadSignatureCount) {
     Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && M.Entered &&
             M.Returned && M.Destroyed && !M.MemoryFailure &&
             !Artifact.Invocations && !Artifact.valid(M);
     if (Mode == Control::BadEntry || Mode == Control::BadReflection ||
         Mode == Control::BadOriginalRequirement ||
-        Mode == Control::BadMetadataSpan)
+        Mode == Control::BadMetadataSpan ||
+        Mode == Control::BadSignatureVersion ||
+        Mode == Control::BadSignatureCount)
       Good &= M.Result == S_OK && M.StageAlive &&
               RejectedOperation == Request::None;
     else
@@ -3266,15 +3288,27 @@ int wmain(int Argc, wchar_t **Argv) {
       Good &= testStartupAdmission(Words, Count, DXIL, Bindings, Externals);
       Good &= testStartupCleanup();
       Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
-      for (auto Mode :
-           {Control::Calibrate, Control::Compile, Control::TightCompile,
-            Control::Compile, Control::InvalidProgram, Control::Exit,
-            Control::Timeout, Control::Compile, Control::Relocate,
-            Control::BadMetadata, Control::BadPacket, Control::BadEntry,
-            Control::MixedAdmission, Control::BadReflection,
-            Control::BadOriginalRequirement, Control::BadMetadataSpan,
-            Control::MissingSymbol, Control::BadSymbolPacket,
-            Control::Relocate}) {
+      for (auto Mode : {Control::Calibrate,
+                        Control::Compile,
+                        Control::TightCompile,
+                        Control::Compile,
+                        Control::InvalidProgram,
+                        Control::Exit,
+                        Control::Timeout,
+                        Control::Compile,
+                        Control::Relocate,
+                        Control::BadMetadata,
+                        Control::BadPacket,
+                        Control::BadEntry,
+                        Control::MixedAdmission,
+                        Control::BadReflection,
+                        Control::BadOriginalRequirement,
+                        Control::BadMetadataSpan,
+                        Control::MissingSymbol,
+                        Control::BadSymbolPacket,
+                        Control::BadSignatureVersion,
+                        Control::BadSignatureCount,
+                        Control::Relocate}) {
         if (((Mode == Control::BadReflection ||
               Mode == Control::BadOriginalRequirement) &&
              !Bindings) ||

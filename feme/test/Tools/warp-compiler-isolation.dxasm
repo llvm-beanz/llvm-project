@@ -48,6 +48,10 @@ ret
 // CHECK: Transport rejection mode=8 native=0x00000000 op=0 calls=0 guards=1: PASS
 // CHECK: mode=8 result=0x8007000d {{.*}}active=0: PASS
 // CHECK: mode=9 result=0x80070057 {{.*}}active=0: PASS
+// CHECK: Transport rejection mode=16 native=0x00000000 op=0 calls=0 guards=1: PASS
+// CHECK: mode=16 result=0x8007000d {{.*}}active=0: PASS
+// CHECK: Transport rejection mode=17 native=0x00000000 op=0 calls=0 guards=1: PASS
+// CHECK: mode=17 result=0x8007000d {{.*}}active=0: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
