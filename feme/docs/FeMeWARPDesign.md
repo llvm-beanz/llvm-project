@@ -1826,6 +1826,14 @@ token storage. Focused three files pass4.12s; actual external-DXIL transport
 verifies552730704 retained-fault and946536568 precreation charges. Generic
 production supervisor/frontend integration and the other W2 gates remain open.
 
+Clean9d4c7dd0646d passes native16/201.66s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor/window links.
+Actual same-shell FeMe-preflight check-feme passes4595 expanded/1512 physical
+cases in569.99s,15 skipped/10 unsupported, exactly283's physical names.
+These regression results do not close production compiler admission or W2;
+retain build-rel\w2-v284-*.
+
 Checkpoint283 applies captured caller admission to the actual compiler
 supervisor's enforced worker window, shared transport and process-attribute
 backing. The artifact factory snapshots callbacks before the first potentially

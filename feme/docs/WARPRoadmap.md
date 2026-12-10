@@ -1384,6 +1384,15 @@ Native inspection exact-fill/growth/failed-unmap and startup close/join controls
 include token costs. Focused three files pass4.12s; actual external-DXIL
 transport passes with552730704 retained-fault/946536568 precreation charges.
 
+Clean9d4c7dd0646d passes native16/201.66s, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor/window links.
+Nine original transports verify90 plans; twelve owned transports pass72 cases/
+plans with complete retirement. Private windows and standalone ownership/
+object-buffer/inspection/arena/module/metadata controls pass. Actual same-shell
+FeMe Vulkan-preflight check-feme passes4595 expanded/1512 physical cases in
+569.99s,15 skipped/10 unsupported, exactly283's physical names.
+Logs: build-rel\w2-v284-*.
+
 This completes these prototype ownership migrations, not a generic production
 supervisor or in-process frontend replacement. General loader/additional-stack/
 address lifetimes, public quota phases and W2 operation/refusal gates remain

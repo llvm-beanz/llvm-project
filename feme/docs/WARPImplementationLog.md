@@ -797,6 +797,16 @@ outstanding, along with general loader/additional-stack/address lifetimes,
 public quota phases and remaining W2 operation/refusal gates. No public ABI,
 protocol, profile, policy or milestone-status change.
 
+Clean-source validator w2-v284-validation exits0 for9d4c7dd0646d. Native16
+passes201.66s; rebuilt main/package provenance, matching DLLs, unchanged exports
+and exact runtime-only supervisor/window links pass. Nine original transports
+verify90 plans; twelve owned transports pass72 cases/plans with complete
+retirement. Private windows and standalone ownership/object-buffer/inspection/
+arena/module/metadata controls pass. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 unique physical cases in569.99s,
+15 skipped/10 unsupported, exactly283's physical names. Retain build-rel\
+w2-v284-* and session284 prepare/validator/auditor artifacts. W2 remains open.
+
 #### Checkpoint283 caller-admitted worker launch storage
 
 Migrate the actual supervisor's worker allowance and shared transport to
