@@ -1383,6 +1383,15 @@ Measured retained-fault baseline is552730648; precreation is946536480.
 Focused four-file tests pass6.51s; actual owned external-DXIL transport passes
 all six adoption cases and zero final ledgers.
 
+Clean fb735c2f6adb passes native16/200.60s, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact compiler/IR/Object/ORC-free supervisor
+links. Nine original transports verify90 plans and the measured token-inclusive
+baselines; twelve owned transports pass72 cases/plans with complete retirement.
+Both private windows and standalone object-buffer/inspection/arena/module/
+metadata controls pass. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4595 expanded/1512 physical cases in812.50s,15 skipped/10 unsupported,
+exactly280's physical names. Logs: build-rel\w2-v281-*.
+
 This completes caller-callback backing for these artifact storage classes, not
 process/worker/transport/startup admission or production frontend integration.
 Compiler construction, loader/stack/address lifetimes, public quota phases and

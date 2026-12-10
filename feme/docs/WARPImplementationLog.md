@@ -792,6 +792,16 @@ Observed retained-fault baseline552730648 and precreation946536480 include the
 new retained/live tokens. Process/worker/transport/startup and production frontend
 integration remain outstanding; W2 is not complete.
 
+Clean fb735c2f6adb passes native16/200.60s, main/package provenance, identical
+compiler DLLs, unchanged exports and exact compiler/IR/Object/ORC-free supervisor
+links. Nine original transports verify90 plans, including retained owner65544,
+owner/arena16842768 and failed-unwind33619992 charges. Twelve owned transports
+verify72 cases/plans with zero final ledgers. Both private-window controls and
+standalone object-buffer/inspection/arena/module/metadata checks pass. Actual
+same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/1512 physical
+cases in812.50s,15 skipped/10 unsupported, exactly280's physical names. Keep
+build-rel\w2-v281-* and session281 validator/auditor. W2 remains incomplete.
+
 #### Checkpoint280 caller-admitted import and module-inventory backing
 
 Use the artifact's copied caller callbacks for retained import-reference backing
