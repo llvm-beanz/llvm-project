@@ -799,10 +799,34 @@ commands and complete FileCheck markers (w2-v272-protected-focused-lit.log).
 
 Measured wide object packed50936/256/0, align4/4/1, section bound7, row metadata
 65536 and arena262144 pass. Owner65536, transport131072, startup125108224,
-precreation946536448 and retained-fault552730624 remain unchanged. Clean-source
-full validation follows. Other fixture capacities, general signatures/shaders,
-multiple objects/common/synthetic execution, complete lifetime accounting,
-production/public integration and the other W2 gates remain required.
+precreation946536448 and retained-fault552730624 remain unchanged.
+
+Clean2f6554fb2912 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler warnings. Native14 passes126.66s, both standalone
+windows and all object-buffer/inspection/arena/module/metadata controls pass.
+Nine exact17/19/21-control transports verify90 object plans, compiler-free
+static/PE linkage, zero-member job retirement, metadata/code/import retirement
+and unchanged accounting. Timeout controls handle9301-10720 actual requests
+and terminate at1000ms. Wide execution verifies all66 rows and restoration
+of its196608-byte invocation allowance.
+
+The post-native auditor initially fails on nested Python template quoting.
+Correct the harness and audit the preserved successful native logs; do not
+repeat or relabel those native runs. Resume only check-feme after verifying
+the same clean source revision and same-shell FeMe Vulkan preflight. Actual
+check-feme passes4594 expanded/1511 physical cases in854.87s,15 skipped/10
+unsupported. Its exact physical set is271's plus
+Tools/warp-compiler-wide.hlsl. Logs use build-rel\w2-v272-*; session
+validate_w2_v272.ps1, validate_w2_v272_full.ps1 and audit_w2_v272.py retain
+source/provenance/accounting/linkage/history/exact-name checks. Normalize
+43 preserved CRLF lines in the protected fixture before staging; staged
+whitespace validation passes.
+
+Other fixture capacities, general signatures/shaders, multiple objects/common/
+synthetic execution, complete lifetime accounting, production/public
+integration, honest public broker quotas, unknown foreign-layout clean refusal
+and the other W2 gates remain required. This finite compute-only DXIL result
+does not establish general shader acceptance or close W2.
 
 #### Checkpoint271 count-sized compiler reflection rows
 

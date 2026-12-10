@@ -1389,9 +1389,20 @@ restore actual weighted native/FileCheck execution; startup/empty/mixed/wide
 passes4/35.24s with shown commands. Codify the formatter hazard in instructions.
 Actual wide object packed50936/256/0, section bound7 and arena262144 are measured;
 owner/transport/startup/precreation and retained-fault accounting are unchanged.
-Clean-source full validation follows. General signatures/shaders, multiple
-objects/common/synthetic execution, complete loader/stack/address accounting,
-production/public integration and other W2 acceptance gates remain open.
+Clean2f6554fb2912 passes rebuilt main/package provenance with matching DLL
+hashes and no compiler warnings, native14/126.66s, both standalone windows
+and all inspection/arena/module/metadata controls. Nine exact17/19/21-control
+transports verify90 object plans; active timeout controls handle9301-10720
+requests and terminate at1000ms. A nested audit-template quoting error is a
+harness failure, not a native failure; correct the audit against preserved
+logs, then resume only the full suite at the same clean source revision.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/1511
+physical cases in854.87s,15 skipped/10 unsupported, preserving271's exact
+names plus Tools/warp-compiler-wide.hlsl (build-rel\w2-v272-*).
+General signatures/shaders, multiple objects/common/synthetic execution,
+complete loader/stack/address accounting, production/public integration and
+other W2 acceptance gates remain open. No product acceptance or refusal
+policy changes; W2 is not complete.
 
 ### W2 count-sized compiler reflection rows (checkpoint271)
 
