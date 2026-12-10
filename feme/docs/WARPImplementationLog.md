@@ -771,6 +771,32 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint284 caller-admitted startup and inspection storage
+
+Migrate StartupImage's retained image/initial-stack charge and temporary bounded
+inspection mappings to CompilerMemoryLease. Capture callbacks and the matching
+private transfer adapter. Growth reserves a separate extension, transfers only
+its payload to the mapping reservation and keeps its token charged through
+destruction; no discarded token padding remains in the retained mapping.
+Failed native unmap/close and unverified worker retirement preserve full
+backing/token liabilities. Existing file/module pins remain unchanged.
+
+The supervisor automatically selects the native transfer adapter only for an
+exact native callback identity. A custom caller must provide its matching
+private adapter explicitly; reject a missing adapter before any reservation.
+Expand existing callback controls to deny the first inspection and final
+startup admission with E_ABORT before process creation, preserve reentrant
+callback snapshots, recover and verify window retirement after process exit.
+Update exact-fill/growth/failed-unmap and startup close/join/precreation math
+for actual token storage. Focused three files pass4.12s; actual external-DXIL
+transport passes all controls, retained workspace dispatch, unwind and recovery,
+with552730704 fault/946536568 precreation baselines.
+
+Generic production supervisor extraction and frontend integration remain
+outstanding, along with general loader/additional-stack/address lifetimes,
+public quota phases and remaining W2 operation/refusal gates. No public ABI,
+protocol, profile, policy or milestone-status change.
+
 #### Checkpoint283 caller-admitted worker launch storage
 
 Migrate the actual supervisor's worker allowance and shared transport to

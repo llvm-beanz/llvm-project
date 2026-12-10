@@ -1807,6 +1807,25 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint284 extends captured caller admission to the actual supervisor's
+retained image/initial-stack allowance and temporary bounded inspection maps.
+For mapping growth, reserve an extension before increasing its enforced address
+extent. Transfer only extension payload into the existing mapping lease; its
+own token remains charged until destruction, not invented retained padding.
+Keep backing/token charges on failed unmap/close or unverified worker retirement,
+alongside the existing native file/module pins.
+
+The private transfer operation must match the caller's opaque token format.
+Select the native adapter automatically only when the complete Reserve/Release
+callback identity matches the native adapter. Otherwise require an explicitly
+paired private transfer callback before any admission. This adds no field to
+the public memory-callback ABI. First-inspection and final-startup E_ABORT
+controls create no process, unwind prior leases and recover with a real worker.
+Existing exact-fill/growth/failed-unmap and close/join checks include actual
+token storage. Focused three files pass4.12s; actual external-DXIL transport
+verifies552730704 retained-fault and946536568 precreation charges. Generic
+production supervisor/frontend integration and the other W2 gates remain open.
+
 Checkpoint283 applies captured caller admission to the actual compiler
 supervisor's enforced worker window, shared transport and process-attribute
 backing. The artifact factory snapshots callbacks before the first potentially

@@ -54,7 +54,7 @@ ret
 // CHECK: Transport allocation imports restored=1: PASS
 // CHECK: Worker private-commit admission cap=268435456 denied-created=0 rollback=1: PASS
 // CHECK: Worker native creation failure rollback=1: PASS
-// CHECK: Worker caller-callbacks=1 non-oom=1 snapshot=1 window=1 transport=1 attributes=1 joined=1 retired=1: PASS
+// CHECK: Worker caller-callbacks=1 non-oom=1 snapshot=1 window=1 transport=1 attributes=1 startup=1 inspection=1 adapter=1 joined=1 retired=1: PASS
 // CHECK: Worker startup admission bytes={{[0-9]+}} denied-created=0 immutable-file=1 rollback=1: PASS
 // CHECK: Worker failed-join retained=268435464 joined-after-close=1 import-restored=1: PASS
 // CHECK: Worker failed-join transport-retained={{[0-9]+}}: PASS

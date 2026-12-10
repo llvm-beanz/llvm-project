@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted startup and inspection storage (checkpoint284)
+
+The actual compiler supervisor's retained image/initial-stack allowance and
+temporary bounded image-inspection mappings now use captured caller leases.
+Inspection growth transfers only extension payload to the mapping lease;
+the extension's actual token stays charged until its own destruction. Failed
+unmap/close or unverified worker retirement retains backing and token charges.
+Use the native opaque-token transfer adapter by default only for the exact
+native callback identity; other callers must explicitly supply a matching
+private adapter. The public Reserve/Release ABI is unchanged.
+
+Controls reject an unpaired adapter before admission, inject E_ABORT at the
+first inspection and final startup reservations without creating a process,
+recover with an actual worker and preserve copied callbacks through retirement.
+Native inspection exact-fill/growth/failed-unmap and startup close/join controls
+include token costs. Focused three files pass4.12s; actual external-DXIL
+transport passes with552730704 retained-fault/946536568 precreation charges.
+
+This completes these prototype ownership migrations, not a generic production
+supervisor or in-process frontend replacement. General loader/additional-stack/
+address lifetimes, public quota phases and W2 operation/refusal gates remain
+open. W2 is incomplete; no public ABI, protocol or policy change.
+
 ### W2 caller-admitted worker launch storage (checkpoint283)
 
 The actual compiler supervisor now reserves its enforced worker window and
