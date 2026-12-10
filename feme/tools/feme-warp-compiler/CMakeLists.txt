@@ -37,11 +37,17 @@ add_feme_library(FeMeWarpRootValidation STATIC PARTIAL_SOURCES_INTENDED
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeDXILBindingRuntime)
 
+add_feme_library(FeMeWarpCompilerMemory STATIC PARTIAL_SOURCES_INTENDED
+  WarpCompilerMemory.cpp
+  DISABLE_INSTALL)
+target_compile_definitions(FeMeWarpCompilerMemory PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
+
 add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
   WarpShaderRuntime.cpp
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
-    FeMeDirect3D FeMeWarpRuntimeStageOwnership
+    FeMeDirect3D FeMeWarpRuntimeStageOwnership FeMeWarpCompilerMemory
   LINK_COMPONENTS Support)
 target_compile_definitions(FeMeWarpShaderRuntime PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -49,7 +55,7 @@ target_compile_definitions(FeMeWarpShaderRuntime PRIVATE
 add_feme_library(FeMeWarpTransportStorage STATIC PARTIAL_SOURCES_INTENDED
   WarpTransportStorage.cpp
   DISABLE_INSTALL
-  LINK_LIBS PRIVATE FeMeWarpShaderRuntime)
+  LINK_LIBS PRIVATE FeMeWarpCompilerMemory)
 target_compile_definitions(FeMeWarpTransportStorage PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
 
@@ -104,7 +110,7 @@ add_llvm_executable(feme-warp-window-test PARTIAL_SOURCES_INTENDED
   WarpWorkerWindowTest.cpp
   ../../utils/windows-adapter-bootstrap/WarpMemoryBudget.cpp)
 target_compile_definitions(feme-warp-window-test PRIVATE
-  NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(feme-warp-window-test PRIVATE psapi)
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
+target_link_libraries(feme-warp-window-test PRIVATE FeMeWarpCompilerMemory psapi)
 set_target_properties(feme-warp-window-test PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(feme-warp-window-test PRIVATE /ENTRY:wmainCRTStartup)

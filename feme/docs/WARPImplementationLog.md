@@ -771,6 +771,29 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint282 caller-budget stopped-worker partitioning
+
+Extract CompilerMemoryLease into FeMeWarpCompilerMemory without LLVM/compiler/
+IR/ORC dependencies. TransportStorage uses this small component directly.
+Add a private transfer callback, leaving the public Reserve/Release ABI and
+lease layout unchanged. The native adapter splits/moves opaque reservations
+without changing the global charge, includes destination-token storage, merges
+whole-source tokens without leaking their owners, and leaves ownership unchanged
+on failure. Full-budget controls cover E_ABORT, invalid extents, identity mismatch,
+split, rollback merge and whole-token moves with complete retirement.
+
+Move the actual stopped-worker window to caller leases. Lower its OS ceiling
+before transferring arena bytes plus the native8-byte token. Preserve the global
+full-budget charge through allocation/rollback and retained guarded execution;
+normal/cancel/delayed retirement restore the ledger after the65544-byte arena/
+token owner retires. The first window run revealed Windows page-floor rounding:
+requested16711672 is queried as16707584. Preserve the initial failure and
+diagnostic logs, floor before checking current private usage, reject zero and
+retain the4088-byte residue in the worker window until join. Do not invent
+destination padding. Codify the measured process rule in .instructions.md.
+Final focused five files pass8.10s. General production worker and public W2
+admission/operation/refusal gates remain outstanding.
+
 #### Checkpoint281 caller-admitted artifact owner and executable backing
 
 Replace artifact self-owner and code-arena raw reservations/allocations with

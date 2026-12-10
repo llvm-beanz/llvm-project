@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-budget stopped-worker partitioning (checkpoint282)
+
+Extract CompilerMemoryLease into an LLVM/compiler/IR/ORC-independent component
+and add a private opaque-token transfer operation without changing the public
+Reserve/Release ABI or lease layout. Native split/merge/whole-move operations
+retain the global charge, include actual token storage and preserve source/
+destination ownership on failure. Cross-identity and invalid transfers reject.
+
+The actual stopped-worker experiment now uses those same caller leases. Reduce
+the enforced worker ceiling before transferring parent-arena/token allowance.
+Windows rounds ceilings down to system pages: retain the rounding residue in
+the worker window until join rather than charging invented destination padding.
+Native allocation failure merges the complete destination token back before
+restoring the worker ceiling. Normal, cancellation and delayed-retirement
+controls verify full-budget backing, guards, exact65544-byte retained arena/token
+ownership and charged-through-free retirement. Final focused five files pass8.10s.
+
+This closes the private callback partition primitive, not production worker
+integration or general process/image/stack/address accounting. Public quota
+phases and remaining W2 operation/refusal gates remain open. No policy, protocol,
+bridge or public callback ABI change.
+
 ### W2 caller-admitted artifact owner and executable backing (checkpoint281)
 
 The artifact self-owner and executable arena now use TransportStorage through

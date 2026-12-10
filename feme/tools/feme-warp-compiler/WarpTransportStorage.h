@@ -10,7 +10,7 @@
 #ifndef FEME_TOOLS_WARPTRANSPORTSTORAGE_H
 #define FEME_TOOLS_WARPTRANSPORTSTORAGE_H
 
-#include "WarpShaderRuntime.h"
+#include "WarpCompilerMemory.h"
 
 #include <cstddef>
 #include <cstdint>

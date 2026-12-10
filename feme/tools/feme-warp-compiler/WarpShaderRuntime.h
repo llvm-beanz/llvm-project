@@ -10,6 +10,7 @@
 #ifndef FEME_TOOLS_WARPSHADERRUNTIME_H
 #define FEME_TOOLS_WARPSHADERRUNTIME_H
 
+#include "WarpCompilerMemory.h"
 #include "WarpRootValidation.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
@@ -23,34 +24,6 @@
 #include <utility>
 
 namespace feme::warp {
-
-class CompilerMemoryLease {
-  FeMeWarpMemoryCallbacks Callbacks;
-  void *Token = nullptr;
-
-public:
-  CompilerMemoryLease() = default;
-  CompilerMemoryLease(const CompilerMemoryLease &) = delete;
-  CompilerMemoryLease &operator=(const CompilerMemoryLease &) = delete;
-  CompilerMemoryLease(CompilerMemoryLease &&Other)
-      : Callbacks(Other.Callbacks), Token(std::exchange(Other.Token, nullptr)) {
-  }
-  ~CompilerMemoryLease() {
-    if (Token)
-      Callbacks.Release(Callbacks.Context, Token);
-  }
-  const FeMeWarpMemoryCallbacks *callbacks() const {
-    return Callbacks.Reserve ? &Callbacks : nullptr;
-  }
-  void swap(CompilerMemoryLease &Other) {
-    std::swap(Callbacks, Other.Callbacks);
-    std::swap(Token, Other.Token);
-  }
-  /// Failed native deallocation must not make live backing available again.
-  void retainLeakedBacking() { Token = nullptr; }
-  std::int32_t reserve(const FeMeWarpMemoryCallbacks *Memory,
-                       std::uint64_t Bytes);
-};
 
 struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
   CompilerMemoryLease Charge;

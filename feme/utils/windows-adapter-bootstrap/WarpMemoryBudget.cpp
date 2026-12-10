@@ -105,6 +105,47 @@ constexpr FeMeWarpMemoryCallbacks MemoryCallbacks{
     sizeof(FeMeWarpMemoryCallbacks), nullptr, reserveMemory, releaseMemory};
 } // namespace
 
+std::int32_t transferWarpMemory(void *, void **Source, void **Destination,
+                                std::uint64_t Bytes) {
+  if (!Source || !Destination || Source == Destination || !*Source ||
+      *Source == *Destination || !Bytes) {
+    std::fputs("FeMe WARP invalid callback reservation transfer.\n", stderr);
+    return E_INVALIDARG;
+  }
+  auto *From = static_cast<WarpMemoryReservation *>(*Source);
+  auto *To = static_cast<WarpMemoryReservation *>(*Destination);
+  constexpr auto TokenBytes = sizeof(WarpMemoryReservation);
+  if (Bytes > From->size() ||
+      (Bytes != From->size() && From->size() - Bytes < TokenBytes) ||
+      (!To && Bytes != From->size() && Bytes <= TokenBytes)) {
+    std::fputs("FeMe WARP invalid callback transfer extent.\n", stderr);
+    return E_INVALIDARG;
+  }
+  if (!To && Bytes == From->size()) {
+    *Destination = std::exchange(*Source, nullptr);
+    return S_OK;
+  }
+  bool Created = !To;
+  if (Created) {
+    // The reduced source capacity already leaves these token bytes unused.
+    To = new (std::nothrow) WarpMemoryReservation;
+    if (!To)
+      return E_OUTOFMEMORY;
+  }
+  auto Result = From->transferTo(*To, Bytes);
+  if (FAILED(Result)) {
+    if (Created)
+      delete To;
+    return Result;
+  }
+  *Destination = To;
+  if (!From->size()) {
+    delete From;
+    *Source = nullptr;
+  }
+  return S_OK;
+}
+
 HRESULT selectWarpMemoryBudget(const wchar_t *Setting, UINT64 PhysicalBytes,
                                UINT64 &Limit) {
   UINT64 Parsed = 0;

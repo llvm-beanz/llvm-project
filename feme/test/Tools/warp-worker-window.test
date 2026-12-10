@@ -8,14 +8,17 @@
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-window-test --retirement-delay | FileCheck %s --check-prefix=DELAY
 
 # CHECK: Private-window transfer stopped=1 full-budget=1 below-current-denied=1 native-failure=1 allocation-rollback=1 parent-precharged=1: PASS
+# CHECK: Private-window caller-callbacks=1 token-cost={{[0-9]+}} split=1 merged-rollback=1 full-budget=1: PASS
 # CHECK: Private-window child exit=0 active=0 retired=1: PASS
 # CHECK: Private-window arena charged-through-free=1 restored=1: PASS
 
 # CANCEL: Private-window transfer stopped=1 full-budget=1 below-current-denied=1 native-failure=1 allocation-rollback=1 parent-precharged=1: PASS
+# CANCEL: Private-window caller-callbacks=1 token-cost={{[0-9]+}} split=1 merged-rollback=1 full-budget=1: PASS
 # CANCEL: Private-window child exit=99 active=0 retired=1: PASS
 # CANCEL: Private-window arena charged-through-free=1 restored=1: PASS
 
 # DELAY: Private-window transfer stopped=1 full-budget=1 below-current-denied=1 native-failure=1 allocation-rollback=1 parent-precharged=1: PASS
+# DELAY: Private-window caller-callbacks=1 token-cost={{[0-9]+}} split=1 merged-rollback=1 full-budget=1: PASS
 # DELAY: Private-window child exit=0 active=0 retired=1: PASS
 # DELAY: Private-window delayed accounting queries={{[0-9]+}} retired=1: PASS
 # DELAY: Private-window arena charged-through-free=1 restored=1: PASS

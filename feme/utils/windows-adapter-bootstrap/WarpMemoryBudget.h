@@ -12,6 +12,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <utility>
 
 struct FeMeWarpMemoryCallbacks;
@@ -28,6 +29,11 @@ HRESULT initializeWarpMemoryBudget();
 HRESULT getWarpMemoryBudget(UINT64 &Limit, UINT64 &Charged);
 /// Borrow the same ledger through the private retained-memory callback ABI.
 const FeMeWarpMemoryCallbacks &getWarpMemoryCallbacks();
+/// Private opaque-token transfer for the native callback adapter. Bytes
+/// includes destination-token storage. Reduce enforced source capacity before
+/// calling. Failure changes neither ownership nor the process-wide charge.
+std::int32_t transferWarpMemory(void *Context, void **Source,
+                                void **Destination, std::uint64_t Bytes);
 
 /// Retain a charge until its storage is retired or creation rolls back.
 class WarpMemoryReservation {
@@ -46,6 +52,7 @@ public:
   /// allowance. Both reservations require exclusive ownership.
   HRESULT transferTo(WarpMemoryReservation &Other, UINT64 Size);
   void swap(WarpMemoryReservation &Other) { std::swap(Bytes, Other.Bytes); }
+  UINT64 size() const { return Bytes; }
   /// Failed deallocation must not make unreleased backing available again.
   void retainLeakedBacking();
 };

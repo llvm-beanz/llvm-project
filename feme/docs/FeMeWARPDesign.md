@@ -1807,6 +1807,30 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint282 supplies a private supervisor transfer operation alongside, not
+inside, the unchanged public Reserve/Release callback ABI. CompilerMemoryLease
+lives in a small LLVM/compiler/IR/ORC-independent component with unchanged
+layout. Both leases must use the same captured callback identity; failure leaves
+both opaque tokens and liabilities unchanged. A whole move may consume the source
+token. Native splitting creates a destination token from allowance already made
+unused at the source, not a new unadmitted allocation. Transferred bytes include
+the destination's actual token storage.
+
+Reduce an enforced stopped-worker ceiling before splitting its reservation into
+worker and parent backing. Floor the resulting ceiling to the actual system
+page size before checking current private usage; reject zero. Windows applies
+this rounding itself. Keep the rounding residue in the worker reservation until
+join instead of assigning nonexistent padding to the destination. On parent
+allocation failure, merge the complete destination reservation/token into the
+source, retire that token, then restore the previous worker ceiling. Never drop
+the global charge or briefly expose live allowance to another consumer.
+
+The normal/cancellation/delayed-retirement stopped-worker controls now execute
+this path through the same caller leases at a full process budget, preserving
+real arena guards and charged-through-free retirement. This establishes that
+private partition mechanism, not the integration of the production compiler
+frontend or general process/image/additional-stack/address lifetimes.
+
 Checkpoint281 extends the same callbacks to the artifact self-owner and code
 arena. Snapshot callback identity before the first potentially reentrant
 reservation. A temporary TransportStorage owns the self mapping until placement

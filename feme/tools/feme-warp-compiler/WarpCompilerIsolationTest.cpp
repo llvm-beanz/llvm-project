@@ -202,6 +202,54 @@ bool testMemoryCallbacks() {
           Charged == Before;
   std::printf("Runtime memory callbacks reserve/deny/recovery: %s\n",
               Good ? "PASS" : "FAIL");
+  {
+    feme::warp::CompilerMemoryLease Source, Destination, Different;
+    constexpr auto PayloadBytes = 256;
+    constexpr auto TotalBytes =
+        PayloadBytes + sizeof(feme::probe::WarpMemoryReservation);
+    if (Source.reserve(&Memory, PayloadBytes) != S_OK)
+      return false;
+    auto DifferentMemory = Memory;
+    DifferentMemory.Context = &DifferentMemory;
+    if (Different.reserve(&DifferentMemory, 1) != S_OK)
+      return false;
+    feme::probe::WarpMemoryReservation Fill;
+    if (Fill.reserve(Limit - Before - TotalBytes - 1 -
+                     sizeof(feme::probe::WarpMemoryReservation)) != S_OK)
+      return false;
+    auto Full = [&] {
+      return feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+             Charged == Limit;
+    };
+    auto Deny = [](void *, void **, void **, std::uint64_t) -> std::int32_t {
+      return E_ABORT;
+    };
+    auto Transfer = feme::probe::transferWarpMemory;
+    auto SplitBytes = 64 + sizeof(feme::probe::WarpMemoryReservation);
+    Good &=
+        Full() &&
+        Source.transferTo(Source, SplitBytes, Transfer) == E_INVALIDARG &&
+        Source.transferTo(Different, SplitBytes, Transfer) == E_INVALIDARG &&
+        Source.transferTo(Destination, SplitBytes, nullptr) == E_INVALIDARG &&
+        Full() && Source.transferTo(Destination, SplitBytes, Deny) == E_ABORT &&
+        Full() && Source.transferTo(Destination, 1, Transfer) == E_INVALIDARG &&
+        Full() &&
+        Source.transferTo(Destination, TotalBytes + 1, Transfer) ==
+            E_INVALIDARG &&
+        Full() &&
+        Source.transferTo(Destination, SplitBytes, Transfer) == S_OK &&
+        Full() &&
+        Destination.transferTo(Source, SplitBytes, Transfer) == S_OK &&
+        Full() &&
+        Source.transferTo(Destination, TotalBytes, Transfer) == S_OK &&
+        Full() && Source.transferTo(Destination, 1, Transfer) == E_INVALIDARG &&
+        Destination.transferTo(Source, TotalBytes, Transfer) == S_OK && Full();
+  }
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  std::printf("Runtime memory callbacks transfer split=1 merge=1 full-move=1 "
+              "non-oom=1 full-budget=1 retired=1: %s\n",
+              Good ? "PASS" : "FAIL");
   return Good;
 }
 

@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
+#include "WarpCompilerMemory.h"
 #include "WarpTestImports.h"
 #include "WarpTestJobs.h"
 
@@ -23,8 +24,10 @@
 namespace {
 using feme::probe::getWarpMemoryBudget;
 using feme::probe::WarpMemoryReservation;
+using feme::warp::CompilerMemoryLease;
 constexpr SIZE_T WindowBytes = 16 * 1024 * 1024;
 constexpr SIZE_T ArenaBytes = 65536;
+constexpr SIZE_T TokenBytes = sizeof(WarpMemoryReservation);
 constexpr char Ready[] = "FeMe private-window ready";
 volatile LONG Counter = 0, Running = 1;
 
@@ -43,6 +46,12 @@ bool setLimit(HANDLE Job, SIZE_T Bytes) {
   Limits.ProcessMemoryLimit = Limits.JobMemoryLimit = Bytes;
   return SetInformationJobObject(Job, JobObjectExtendedLimitInformation,
                                  &Limits, sizeof(Limits)) != FALSE;
+}
+
+SIZE_T privateLimitFloor(SIZE_T Bytes) {
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  return Bytes / System.dwPageSize * System.dwPageSize;
 }
 
 DWORD WINAPI count(void *) {
@@ -145,8 +154,11 @@ LPVOID WINAPI allocate(LPVOID Address, SIZE_T Bytes, DWORD Type,
   Observe.Good &=
       QueryInformationJobObject(Observe.Job, JobObjectExtendedLimitInformation,
                                 &Limits, sizeof(Limits), nullptr) != FALSE;
-  Observe.Good &= Limits.ProcessMemoryLimit == WindowBytes - ArenaBytes &&
-                  Limits.JobMemoryLimit == WindowBytes - ArenaBytes;
+  Observe.Good &=
+      Limits.ProcessMemoryLimit ==
+          privateLimitFloor(WindowBytes - ArenaBytes - TokenBytes) &&
+      Limits.JobMemoryLimit ==
+          privateLimitFloor(WindowBytes - ArenaBytes - TokenBytes);
   if (Observe.Deny) {
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return nullptr;
@@ -167,7 +179,7 @@ BOOL WINAPI release(LPVOID Address, SIZE_T Bytes, DWORD Type) {
 }
 
 struct Arena {
-  WarpMemoryReservation Charge;
+  CompilerMemoryLease Charge;
   void *Data = nullptr;
   bool Retired = false;
   ~Arena() {
@@ -181,7 +193,7 @@ struct Arena {
 
 struct Partition {
   HANDLE Process;
-  WarpMemoryReservation &Window;
+  CompilerMemoryLease &Window;
   Arena &Output;
   SIZE_T Limit = WindowBytes;
   unsigned LimitCalls = 0;
@@ -192,13 +204,18 @@ struct Partition {
             Process, reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&Memory),
             sizeof(Memory)))
       return failure("Read stopped worker private usage");
-    if (Bytes > Limit || Limit - Bytes < Memory.PrivateUsage)
+    if (Bytes > Limit || TokenBytes > Limit - Bytes)
+      return E_OUTOFMEMORY;
+    auto Cost = Bytes + TokenBytes;
+    auto Reduced = privateLimitFloor(Limit - Cost);
+    if (!Reduced || Reduced < Memory.PrivateUsage)
       return E_OUTOFMEMORY;
     auto Previous = Limit;
     ++LimitCalls;
-    if (!setLimit(Job, Limit - Bytes))
+    if (!setLimit(Job, Reduced))
       return failure("Reduce stopped worker private ceiling");
-    auto Result = Window.transferTo(Output.Charge, Bytes);
+    auto Result =
+        Window.transferTo(Output.Charge, Cost, feme::probe::transferWarpMemory);
     if (FAILED(Result)) {
       if (!setLimit(Job, Previous))
         failure("Restore worker private ceiling after transfer error");
@@ -210,20 +227,22 @@ struct Partition {
     Observe.Active = false;
     if (!Output.Data) {
       Result = failure("Allocate transferred private-window arena");
-      if (FAILED(Output.Charge.transferTo(Window, Bytes)))
-        return E_UNEXPECTED;
+      auto Rollback = Output.Charge.transferTo(Window, Cost,
+                                               feme::probe::transferWarpMemory);
+      if (FAILED(Rollback))
+        return Rollback;
       if (!setLimit(Job, Previous))
         return failure("Restore worker private ceiling after allocation error");
       return Result;
     }
-    Limit -= Bytes;
+    Limit = Reduced;
     std::memset(Output.Data, 0x71, Bytes);
     return S_OK;
   }
 };
 
 bool exercise(HANDLE Job, HANDLE Process, ULONG_PTR ChildBase,
-              WarpMemoryReservation &Window, Arena &Output, UINT64 Full) {
+              CompilerMemoryLease &Window, Arena &Output, UINT64 Full) {
   auto Offset = reinterpret_cast<ULONG_PTR>(&Counter) -
                 reinterpret_cast<ULONG_PTR>(GetModuleHandleW(nullptr));
   auto *RemoteCounter = reinterpret_cast<void *>(ChildBase + Offset);
@@ -271,19 +290,26 @@ bool exercise(HANDLE Job, HANDLE Process, ULONG_PTR ChildBase,
               Observe.Allocations == 2 && Output.Data && charged(Full);
   Good &= QueryInformationJobObject(Job, JobObjectExtendedLimitInformation,
                                     &Limits, sizeof(Limits), nullptr) != FALSE;
-  Good &= Limits.JobMemoryLimit == WindowBytes - ArenaBytes &&
-          Limits.ProcessMemoryLimit == WindowBytes - ArenaBytes;
+  Good &= Limits.JobMemoryLimit ==
+              privateLimitFloor(WindowBytes - ArenaBytes - TokenBytes) &&
+          Limits.ProcessMemoryLimit ==
+              privateLimitFloor(WindowBytes - ArenaBytes - TokenBytes);
   std::printf("Private-window transfer stopped=%u full-budget=1 "
               "below-current-denied=1 native-failure=1 allocation-rollback=1 "
               "parent-precharged=1: %s\n",
               unsigned(Before == After), Good ? "PASS" : "FAIL");
+  std::printf("Private-window caller-callbacks=1 token-cost=%zu "
+              "split=1 merged-rollback=1 full-budget=1: %s\n",
+              TokenBytes, Good ? "PASS" : "FAIL");
   return Good;
 }
 
 bool run(Arena &Output, bool Cancel) {
-  WarpMemoryReservation Window, Fill;
+  CompilerMemoryLease Window;
+  WarpMemoryReservation Fill;
   UINT64 Limit = 0, Bytes = 0;
-  if (Window.reserve(WindowBytes) != S_OK ||
+  if (Window.reserve(&feme::probe::getWarpMemoryCallbacks(), WindowBytes) !=
+          S_OK ||
       getWarpMemoryBudget(Limit, Bytes) != S_OK ||
       (Limit != Bytes && Fill.reserve(Limit - Bytes) != S_OK))
     return false;
@@ -488,13 +514,13 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Good && getWarpMemoryBudget(Limit, Before) == S_OK) {
     Arena Output;
     Good &= run(Output, Cancel);
-    Good &= charged(Before + ArenaBytes);
+    Good &= charged(Before + ArenaBytes + TokenBytes);
     if (Output.Data) {
       auto *Data = static_cast<unsigned char *>(Output.Data);
       for (SIZE_T I = 0; I < ArenaBytes; ++I)
         Good &= Data[I] == 0x71;
     }
-    Observe.Expected = Before + ArenaBytes;
+    Observe.Expected = Before + ArenaBytes + TokenBytes;
     Observe.Retiring = true;
   } else
     Good = false;

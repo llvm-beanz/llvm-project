@@ -883,26 +883,6 @@ createCompilerDispatchWorkspace(CompiledShader *Pipeline,
 
 } // namespace
 
-std::int32_t
-feme::warp::CompilerMemoryLease::reserve(const FeMeWarpMemoryCallbacks *Memory,
-                                         std::uint64_t Bytes) {
-  if (!Memory)
-    return 0;
-  if (Memory->Size != sizeof(*Memory) || !Memory->Reserve || !Memory->Release) {
-    llvm::errs() << "FeMe WARP compiler: invalid memory callbacks\n";
-    return InvalidArgument;
-  }
-  Callbacks = *Memory;
-  auto Result = Callbacks.Reserve(Callbacks.Context, Bytes, &Token);
-  if (Result || !Token) {
-    llvm::errs() << "FeMe WARP compiler: memory admission failed\n";
-    if (Token)
-      Callbacks.Release(Callbacks.Context, std::exchange(Token, nullptr));
-    return Result < 0 ? Result : Unexpected;
-  }
-  return 0;
-}
-
 feme::cpu::ResourceFormat feme::warp::typedBufferFormat(std::uint32_t Format) {
   switch (Format) {
   case DXGI_FORMAT_R32_FLOAT:
