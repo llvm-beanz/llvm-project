@@ -1807,6 +1807,25 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint273 shares the production compute binding-query and root-buffer
+address checks through a compiler-free counted requirement reader. The same
+view supplies normalized root validation. Compiler-owned original declarations
+and validated private transported records project into this reader without
+copying or allocating another table. Keep the owner and reader alive and
+unchanged through each call; never import a function pointer from wire data.
+
+The public bridge retains its stage/handle/input checks and existing HRESULT,
+end-of-enumeration and output-preservation behavior. Query fields retain
+resource namespace, register/space/count, physical heap, buffer kind/stride,
+image kind, sampler mode and typed component classification. Root addresses
+retain CBV alignment, structured strides (including non-power-of-two12),
+64-bit register-end arithmetic and null-address semantics. The counted storage
+fixture checks65 rows and register-edge/CBV/invalid-reader cases; actual
+empty/buffer/mixed/wide transported stages use this same consumer after
+worker retirement and shared overwrite. This removes a production metadata
+consumer dependency on compiler-owned containers, not their current ownership
+or the remaining production worker/adoption and lifetime-admission boundary.
+
 Checkpoint272 additionally executes a finite DXIL compute fixture with65
 distinct live SRVs and one UAV, preserving66 ranges, original requirements and
 static indices through worker retirement and shared overwrite. Use count-sized

@@ -31,6 +31,7 @@ void main() {
 
 // CHECK: Transported metadata flags=0 signature=8 indices=66 bytes=276 retained-after-overwrite=1: PASS
 // CHECK: Transported root validation requirements=66 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// CHECK: Transported binding queries requirements=66 fields=1 root-addresses=1 end-unchanged=1: PASS
 // CHECK: Transported wide execution ranges=66 requirements=66 heap=66 inputs=65 rebinding=1 denied=1 cancelled=1 unwind=1 recovery=1: PASS
 // CHECK: Transported wide storage rows=66 bytes={{[0-9]+}} restored=1: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
@@ -41,6 +42,7 @@ void main() {
 // CHECK: Transport rejection mode=17 native=0x00000000 op=0 calls=0 guards=1: PASS
 // CHECK: Transported metadata flags=0 signature=8 indices=66 bytes=276 retained-after-overwrite=1: PASS
 // CHECK: Transported root validation requirements=66 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// CHECK: Transported binding queries requirements=66 fields=1 root-addresses=1 end-unchanged=1: PASS
 // CHECK: Transported wide execution ranges=66 requirements=66 heap=66 inputs=65 rebinding=1 denied=1 cancelled=1 unwind=1 recovery=1: PASS
 // CHECK: Transported wide storage rows=66 bytes={{[0-9]+}} restored=1: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS

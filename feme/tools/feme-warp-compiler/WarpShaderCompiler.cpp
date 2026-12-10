@@ -899,6 +899,21 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
       : Charge(std::move(Charge)), Bindings(std::move(Bindings)),
         HasBindings(HasBindings),
         UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
+
+  feme::warp::ComputeBindingRequirementsView getBindings() const {
+    return {Bindings.size(), this, [](const void *Context, size_t Index) {
+              const auto &R =
+                  static_cast<const SharedShader *>(Context)->Bindings[Index];
+              return feme::warp::ComputeBindingRequirement{
+                  {R.Class, R.Space, R.Register, R.Count, R.RequiredRootFlags,
+                   R.IsRawBuffer, R.SamplerMode},
+                  R.RootBufferAlignment,
+                  R.HeapClass,
+                  R.BufferKind,
+                  R.ImageKind,
+                  R.ComponentType};
+            }};
+  }
 };
 
 std::int32_t
@@ -1786,17 +1801,7 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
     llvm::errs() << "FeMe WARP root signature: missing compute requirements\n";
     return InvalidArgument;
   }
-  return feme::warp::validateNormalizedComputeRoot(
-      Root, Object->Bindings.size(), [Object](size_t Index) {
-        const auto &Requirement = Object->Bindings[Index];
-        return feme::dxil::ShaderRootBinding{Requirement.Class,
-                                             Requirement.Space,
-                                             Requirement.Register,
-                                             Requirement.Count,
-                                             Requirement.RequiredRootFlags,
-                                             Requirement.IsRawBuffer,
-                                             Requirement.SamplerMode};
-      });
+  return Object->getBindings().validateRoot(Root);
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {
@@ -1826,21 +1831,7 @@ FeMeWarpGetComputeBindingRequirement(void *Shader, std::uint32_t Index,
     llvm::errs() << "FeMe WARP bindings: missing compute requirements\n";
     return InvalidArgument;
   }
-  if (Index >= Object->Bindings.size())
-    return 1;
-  const auto &Binding = Object->Bindings[Index];
-  *Requirement = {sizeof(*Requirement),
-                  static_cast<std::uint32_t>(Binding.Class) + 1,
-                  Binding.Space,
-                  Binding.Register,
-                  Binding.Count,
-                  Binding.HeapClass,
-                  Binding.BufferKind,
-                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0,
-                  Binding.ImageKind,
-                  Binding.SamplerMode.value_or(UINT32_MAX),
-                  Binding.ComponentType};
-  return 0;
+  return Object->getBindings().getRequirement(Index, Requirement);
 }
 
 std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
@@ -1858,21 +1849,8 @@ std::int32_t FeMeWarpValidateComputeRootBufferAddress(void *Shader,
     llvm::errs() << "FeMe WARP root buffer: invalid stage or base alignment\n";
     return InvalidArgument;
   }
-  for (const auto &Binding : Object->Bindings) {
-    if (static_cast<std::uint32_t>(Binding.Class) + 1 != Namespace ||
-        Binding.Space != Space || Register < Binding.Register ||
-        std::uint64_t{Register} >=
-            std::uint64_t{Binding.Register} + Binding.Count)
-      continue;
-    std::uint32_t Alignment = Binding.RootBufferAlignment;
-    if (!Alignment || (Namespace != 3 && (Alignment % 4 || Alignment > 2048)) ||
-        Address % Alignment) {
-      llvm::errs() << "FeMe WARP root buffer: incompatible element stride or "
-                      "GPUVA alignment\n";
-      return InvalidArgument;
-    }
-  }
-  return 0;
+  return Object->getBindings().validateRootBufferAddress(Namespace, Space,
+                                                         Register, Address);
 }
 
 void FeMeWarpDestroyComputePipeline(void *Pipeline) {

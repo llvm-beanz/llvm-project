@@ -771,6 +771,31 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint273 shared production compute-binding consumer
+
+Move production binding-query and root-buffer address semantics into the
+compiler-free root-validation library. A counted borrowed reader projects the
+original declaration's root fields and complete public binding classification
+from either compiler-owned records or private transported records. Normalized
+root validation reads that same projection. Keep the public bridge's existing
+stage/handle/input checks, return codes, enumeration sentinel and unchanged
+output on failure/end. No product ABI, profile or admission policy change.
+
+Every successful empty/buffer/mixed/wide import checks public binding fields
+and applicable root addresses after worker retirement and shared overwrite.
+The synthetic65-row control checks all fields, structured stride12, a range
+ending at2^32, CBV alignment, invalid namespace/reader/size, empty enumeration
+and output preservation. These consumers borrow counted records without an
+additional table allocation. Existing native compiler tests cover the actual
+production exports, including retained pipelines and root-stride rejection.
+
+Focused startup/wide/root-compatibility/DXIL passes4/106.77s. An unused
+MaxBindings fixture constant in the worker build is confined to the parent
+branch where it is used; final focused rebuild has no compiler warnings.
+Clean-source full validation follows. Compiler-owned requirement ownership,
+production worker/adoption and complete lifetime accounting remain open;
+this shared consumer is not public compiler isolation or W2 completion.
+
 #### Checkpoint272 wide compiler-reflection execution
 
 Add a finite DXIL shader with65 distinct live raw SRVs in separate register

@@ -55,8 +55,8 @@ constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
 constexpr std::uint32_t ProtocolVersion = 11;
-constexpr std::uint32_t MaxBindings = 64;
 #ifndef FEME_WARP_ISOLATION_WORKER
+constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t FixtureSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t SharedCapacity = 65536;
@@ -3131,6 +3131,60 @@ struct ExecutableArtifact {
     return Good;
   }
 
+  feme::warp::ComputeBindingRequirementsView getBindings() const {
+    return {Reflection.Requirements.size(), &Reflection,
+            [](const void *Context, size_t Index) {
+              const auto &R = static_cast<const RetainedReflection *>(Context)
+                                  ->Requirements[Index];
+              std::optional<std::uint32_t> SamplerMode;
+              if (R.SamplerMode != UINT32_MAX)
+                SamplerMode = R.SamplerMode;
+              return feme::warp::ComputeBindingRequirement{
+                  {llvm::dxil::ResourceClass(R.Class), R.Space, R.Register,
+                   R.Count, R.RequiredRootFlags, bool(R.IsRawBuffer),
+                   SamplerMode},
+                  R.RootBufferAlignment,
+                  R.HeapClass,
+                  R.BufferKind,
+                  R.ImageKind,
+                  R.ComponentType};
+            }};
+  }
+
+  bool validateBindingMetadata() const {
+    auto Bindings = getBindings();
+    bool Good = true;
+    for (unsigned I = 0; I < Reflection.RequirementCount; ++I) {
+      const auto &R = Reflection.Requirements[I];
+      FeMeWarpBindingRequirement Output;
+      Good &= Bindings.getRequirement(I, &Output) == S_OK &&
+              Output.Namespace == R.Class + 1 && Output.Space == R.Space &&
+              Output.Register == R.Register && Output.Count == R.Count &&
+              Output.Class == R.HeapClass && Output.Kind == R.BufferKind &&
+              Output.StructuredStride ==
+                  (R.BufferKind == 1 ? R.RootBufferAlignment : 0) &&
+              Output.ImageKind == R.ImageKind &&
+              Output.SamplerMode == R.SamplerMode &&
+              Output.ComponentType == R.ComponentType;
+      if (R.Class < 3 && R.RootBufferAlignment) {
+        Good &= Bindings.validateRootBufferAddress(R.Class + 1, R.Space,
+                                                   R.Register, 0) == S_OK;
+        if (R.RootBufferAlignment > 4)
+          Good &= Bindings.validateRootBufferAddress(
+                      R.Class + 1, R.Space, R.Register, 4) == E_INVALIDARG;
+      }
+    }
+    FeMeWarpBindingRequirement Output;
+    Output.Space = 0x12345678;
+    Good &=
+        Bindings.getRequirement(Reflection.RequirementCount, &Output) == 1 &&
+        Output.Space == 0x12345678;
+    std::printf("Transported binding queries requirements=%u fields=1 "
+                "root-addresses=1 end-unchanged=1: %s\n",
+                Reflection.RequirementCount, Good ? "PASS" : "FAIL");
+    return Good;
+  }
+
   bool validateRootMetadata() const {
     struct RootState {
       const RetainedReflection &Reflection;
@@ -3156,23 +3210,7 @@ struct ExecutableArtifact {
       Output->Count = R.Count;
       return std::int32_t(S_OK);
     };
-    auto Check = [&]() {
-      return feme::warp::validateNormalizedComputeRoot(
-          &Root, Reflection.RequirementCount, [&](size_t Index) {
-            const auto &R = Reflection.Requirements[Index];
-            std::optional<std::uint32_t> SamplerMode;
-            if (R.SamplerMode != UINT32_MAX)
-              SamplerMode = R.SamplerMode;
-            return feme::dxil::ShaderRootBinding{
-                llvm::dxil::ResourceClass(R.Class),
-                R.Space,
-                R.Register,
-                R.Count,
-                R.RequiredRootFlags,
-                bool(R.IsRawBuffer),
-                SamplerMode};
-          });
-    };
+    auto Check = [&]() { return getBindings().validateRoot(&Root); };
     bool Good = Check() == S_OK;
     if (Count) {
       State.Mismatch = true;
@@ -3237,7 +3275,7 @@ struct ExecutableArtifact {
                 Reflection.SideEffectFlags, Reflection.Signature.Size,
                 Reflection.StaticHeapIndexCount, Reflection.MetadataSize,
                 MetadataGood ? "PASS" : "FAIL");
-    if (!MetadataGood || !validateRootMetadata())
+    if (!MetadataGood || !validateRootMetadata() || !validateBindingMetadata())
       return false;
     if (M.Bindings == 2)
       return invokeMixed();
@@ -4127,8 +4165,51 @@ bool testMetadataStorage() {
                           N.Class == feme::cpu::BoundResourceClass::Buffer &&
                           N.Namespace == feme::cpu::BoundResourceNamespace::UAV;
             }
+            CaseGood &= Artifact.validateRootMetadata() &&
+                        Artifact.validateBindingMetadata() &&
+                        Artifact.Invocations == 0;
+            auto &Last = Artifact.Reflection.Requirements.back();
+            Last.Register = UINT32_MAX - 1;
+            Last.Count = 2;
+            Last.RootBufferAlignment = 12;
+            Last.BufferKind = 1;
+            auto Bindings = Artifact.getBindings();
+            FeMeWarpBindingRequirement Output;
             CaseGood &=
-                Artifact.validateRootMetadata() && Artifact.Invocations == 0;
+                Bindings.getRequirement(64, &Output) == S_OK &&
+                Output.StructuredStride == 12 &&
+                Output.Register == UINT32_MAX - 1 && Output.Count == 2 &&
+                Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 12) ==
+                    S_OK &&
+                Bindings.validateRootBufferAddress(2, 64, UINT32_MAX, 16) ==
+                    E_INVALIDARG &&
+                Bindings.validateRootBufferAddress(2, 64, UINT32_MAX - 2, 16) ==
+                    S_OK;
+            Last.Class = 2;
+            Last.RootBufferAlignment = 256;
+            CaseGood &=
+                Bindings.validateRootBufferAddress(3, 64, UINT32_MAX, 256) ==
+                    S_OK &&
+                Bindings.validateRootBufferAddress(3, 64, UINT32_MAX, 128) ==
+                    E_INVALIDARG &&
+                Bindings.validateRootBufferAddress(4, 64, UINT32_MAX, 256) ==
+                    E_INVALIDARG;
+            Output.Space = 0x12345678;
+            --Output.Size;
+            CaseGood &= Bindings.getRequirement(64, &Output) == E_INVALIDARG &&
+                        Output.Space == 0x12345678;
+            Output.Size = sizeof(Output);
+            feme::warp::ComputeBindingRequirementsView Missing{1};
+            CaseGood &=
+                Missing.getRequirement(0, &Output) == E_INVALIDARG &&
+                Missing.validateRoot(nullptr) == E_INVALIDARG &&
+                Missing.validateRootBufferAddress(1, 0, 0, 4) == E_INVALIDARG;
+            feme::warp::ComputeBindingRequirementsView Empty;
+            CaseGood &= Empty.getRequirement(0, &Output) == 1 &&
+                        Output.Space == 0x12345678;
+            std::printf("Executor counted binding consumer rows=65 "
+                        "stride12=1 register-edge=1 cbv=1 invalid=1: %s\n",
+                        CaseGood ? "PASS" : "FAIL");
             std::printf("Executor counted reflection rows=65 wire=%zu "
                         "native=%zu calls=0: %s\n",
                         Layout.Bytes,

@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared production compute-binding consumer (checkpoint273)
+
+Production binding queries, normalized root checks and root-buffer address
+validation now share a compiler-free counted original-requirement reader.
+Compiler-owned records and validated private transported metadata project into
+the same consumer without allocating or copying another table. Preserve native
+ABI fields, end-of-enumeration/output behavior, structured strides, CBV alignment,
+64-bit register-end arithmetic and null-address behavior.
+
+Actual empty/buffer/mixed/wide transported execution validates binding fields
+and root addresses after worker retirement and shared overwrite. The65-row
+storage control additionally checks stride12, the UINT32_MAX register edge,
+CBV alignment, invalid/empty readers and unchanged error/end outputs.
+Focused startup/wide/root-compatibility/DXIL passes4/106.77s. A worker-only
+unused fixture constant warning is fixed by keeping it in the parent branch;
+the final rebuild is warning-free. Clean-source validation follows.
+This is a shared production consumer, not production isolation/adoption,
+complete compiler/lifetime admission or W2 closure; other acceptance gates
+remain unchanged.
+
 ### W2 wide compiler-reflection execution (checkpoint272)
 
 Execute an actual finite DXIL compute shader with65 distinct live raw SRVs in

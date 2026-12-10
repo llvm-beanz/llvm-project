@@ -15,6 +15,30 @@
 
 namespace feme::warp {
 
+/// Original declaration fields consumed by native compute binding callbacks.
+struct ComputeBindingRequirement {
+  dxil::ShaderRootBinding Root;
+  std::uint32_t RootBufferAlignment = 0;
+  std::uint32_t HeapClass = 0, BufferKind = UINT32_MAX;
+  std::uint32_t ImageKind = 0, ComponentType = 0;
+};
+
+/// Borrows original declarations from compiler-owned or transported storage.
+/// The owner and reader must remain alive and unchanged through each call.
+struct ComputeBindingRequirementsView {
+  size_t Count = 0;
+  const void *Context = nullptr;
+  ComputeBindingRequirement (*Get)(const void *, size_t) = nullptr;
+
+  std::int32_t getRequirement(std::uint32_t Index,
+                              FeMeWarpBindingRequirement *Requirement) const;
+  std::int32_t validateRootBufferAddress(std::uint32_t Namespace,
+                                         std::uint32_t Space,
+                                         std::uint32_t Register,
+                                         std::uint64_t Address) const;
+  std::int32_t validateRoot(const FeMeWarpRootSignatureView *Root) const;
+};
+
 bool isValidNormalizedRootInput(const FeMeWarpRootSignatureView *Root);
 
 /// Borrows unchanged normalized root records and original shader requirements.

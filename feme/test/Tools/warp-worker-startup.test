@@ -41,6 +41,8 @@
 # METADATA: Executor metadata bytes case=3 calls=1 frees=1 retained=0: PASS
 # METADATA: Executor metadata bytes case=4 calls=1 frees=1 retained={{[0-9]+}}: PASS
 # METADATA: Transported root validation requirements=65 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+# METADATA: Transported binding queries requirements=65 fields=1 root-addresses=1 end-unchanged=1: PASS
+# METADATA: Executor counted binding consumer rows=65 stride12=1 register-edge=1 cbv=1 invalid=1: PASS
 # METADATA: Executor counted reflection rows=65 wire=65536 native={{[0-9]+}} calls=0: PASS
 # METADATA: Executor metadata bytes case=5 calls=1 frees=1 retained=0: PASS
 # METADATA: Executor metadata storage imports restored=1: PASS

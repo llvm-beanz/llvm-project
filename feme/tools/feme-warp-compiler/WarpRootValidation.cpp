@@ -9,6 +9,74 @@
 #include "WarpRootValidation.h"
 #include "llvm/Support/raw_ostream.h"
 
+namespace {
+constexpr std::int32_t InvalidArgument = static_cast<std::int32_t>(0x80070057u);
+}
+
+std::int32_t feme::warp::ComputeBindingRequirementsView::getRequirement(
+    std::uint32_t Index, FeMeWarpBindingRequirement *Requirement) const {
+  if ((Count && !Get) || !Requirement ||
+      Requirement->Size != sizeof(*Requirement)) {
+    llvm::errs() << "FeMe WARP bindings: invalid input\n";
+    return InvalidArgument;
+  }
+  if (Index >= Count)
+    return 1;
+  const auto Binding = Get(Context, Index);
+  *Requirement = {sizeof(*Requirement),
+                  static_cast<std::uint32_t>(Binding.Root.Class) + 1,
+                  Binding.Root.Space,
+                  Binding.Root.Register,
+                  Binding.Root.Count,
+                  Binding.HeapClass,
+                  Binding.BufferKind,
+                  Binding.BufferKind == 1 ? Binding.RootBufferAlignment : 0,
+                  Binding.ImageKind,
+                  Binding.Root.SamplerMode.value_or(UINT32_MAX),
+                  Binding.ComponentType};
+  return 0;
+}
+
+std::int32_t
+feme::warp::ComputeBindingRequirementsView::validateRootBufferAddress(
+    std::uint32_t Namespace, std::uint32_t Space, std::uint32_t Register,
+    std::uint64_t Address) const {
+  if ((Count && !Get) || Namespace < 1 || Namespace > 3) {
+    llvm::errs() << "FeMe WARP root buffer: invalid input\n";
+    return InvalidArgument;
+  }
+  if (Address % (Namespace == 3 ? 256 : 4)) {
+    llvm::errs() << "FeMe WARP root buffer: invalid base alignment\n";
+    return InvalidArgument;
+  }
+  for (size_t Index = 0; Index < Count; ++Index) {
+    const auto Binding = Get(Context, Index);
+    if (static_cast<std::uint32_t>(Binding.Root.Class) + 1 != Namespace ||
+        Binding.Root.Space != Space || Register < Binding.Root.Register ||
+        std::uint64_t{Register} >=
+            std::uint64_t{Binding.Root.Register} + Binding.Root.Count)
+      continue;
+    std::uint32_t Alignment = Binding.RootBufferAlignment;
+    if (!Alignment || (Namespace != 3 && (Alignment % 4 || Alignment > 2048)) ||
+        Address % Alignment) {
+      llvm::errs() << "FeMe WARP root buffer: incompatible element stride or "
+                      "GPUVA alignment\n";
+      return InvalidArgument;
+    }
+  }
+  return 0;
+}
+
+std::int32_t feme::warp::ComputeBindingRequirementsView::validateRoot(
+    const FeMeWarpRootSignatureView *Root) const {
+  if (Count && !Get) {
+    llvm::errs() << "FeMe WARP root signature: invalid requirement reader\n";
+    return InvalidArgument;
+  }
+  return validateNormalizedComputeRoot(
+      Root, Count, [this](size_t Index) { return Get(Context, Index).Root; });
+}
+
 bool feme::warp::isValidNormalizedRootInput(
     const FeMeWarpRootSignatureView *Root) {
   std::uint32_t KnownFlags = 0;
