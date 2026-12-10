@@ -28,7 +28,9 @@ constexpr bool FeMeWarpValidComponentMapping(std::uint32_t Mapping) {
   return true;
 }
 
-#ifdef FEME_WARP_COMPILER_EXPORTS
+#if defined(FEME_WARP_COMPILER_STATIC)
+#define FEME_WARP_COMPILER_API
+#elif defined(FEME_WARP_COMPILER_EXPORTS)
 #define FEME_WARP_COMPILER_API __declspec(dllexport)
 #else
 #define FEME_WARP_COMPILER_API __declspec(dllimport)

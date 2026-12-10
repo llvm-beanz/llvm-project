@@ -771,6 +771,44 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint274 compiler-free production compute runtime
+
+Mechanically extract production compute runtime code from WarpShaderCompiler.cpp
+into a compiler-free static library, with shared private shader/lease/wrapper
+layouts. Keep DXBC/DXIL import, LLVM/JIT construction, serialized-root parsing,
+vertex pipelines and clear packing in the compiler frontend. Wrapper publication
+uses the same pre-admitted allocation and info fields through a shared helper.
+The DLL still exports the same bridge24 API. An explicit static-consumer
+annotation avoids compiler-DLL imports in the supervisor.
+
+Execute actual retired-worker empty DXBC/DXIL entries through production retained
+pipeline and prepared workspace APIs. Release the shader and caller pipeline
+references before dispatch, leaving the workspace as runtime wrapper owner.
+Check generated-frame unwind, cancellation, recovery and exact restoration
+of admitted wrapper/workspace storage. The test deliberately borrows the stage
+from an outer artifact that remains live throughout; no control block is created
+for that alias. Do not infer general artifact adoption or lifetime independence.
+Other transported shapes retain their existing direct runtime execution.
+
+The initial extraction build misses declarations for two format helpers moved
+with their neighboring function. Correct their shared/private placement;
+preserve w2-v274-initial-build.log as a failed build, not native test evidence.
+Corrected build has no compiler warnings; the existing CMake benchmark
+exceptions warning is unrelated and unchanged. Focused root-compatibility/
+DXIL/isolation/vertex passes4/48.74s and a direct DXBC run verifies both
+production-runtime dispatch/allowance markers. Measured owner/transport/
+startup/precreation/retained-fault allowances remain unchanged.
+Token comparison verifies all12 moved production API/dispatch function bodies
+are unchanged. Static-link inspection retains only LLVM BinaryFormat,
+TargetParser, Support and Demangle; the added FeMe runtime/image/compute-plan
+libraries introduce no IR, compiler, Object or ORC dependency.
+
+Clean-source validation follows. Full bound/mixed/wide production-runtime
+dispatch, counted original-record adoption, complete artifact/worker ownership,
+public broker quotas and remaining W2 acceptance gates stay open. The actual
+UMD compiler frontend still runs in-process; this extraction is not full
+compiler construction admission.
+
 #### Checkpoint273 shared production compute-binding consumer
 
 Move production binding-query and root-buffer address semantics into the

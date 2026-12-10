@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler-free production compute runtime (checkpoint274)
+
+Separate actual production compute pipeline/workspace/dispatch and wrapper
+ownership code from compiler construction. Both the compiler DLL and compiler-
+free supervisor use the static runtime library; preserve bridge24 and public
+exports. Actual retired-worker empty DXBC/DXIL stages now execute through
+production APIs with the workspace as the remaining wrapper owner after shader/
+caller pipeline release. Verify generated-frame unwind, cancellation, recovery
+and complete restoration of wrapper/workspace allowance. The fixture's outer
+artifact owner stays alive; this is not general artifact adoption.
+
+Focused root-compatibility/DXIL/isolation/vertex passes4/48.74s; direct DXBC
+also verifies the production runtime markers. Initial extraction misses two
+format-helper declarations; move/shared-declare them correctly and preserve
+the failed build log. Corrected build has no compiler warnings. Native
+admission measurements remain unchanged. Clean-source validation follows.
+Bound/mixed/wide production-runtime dispatch, complete metadata/artifact
+ownership, production worker integration and all other W2 gates remain open.
+
 ### W2 shared production compute-binding consumer (checkpoint273)
 
 Production binding queries, normalized root checks and root-buffer address

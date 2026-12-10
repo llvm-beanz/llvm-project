@@ -25,10 +25,19 @@ add_feme_library(FeMeWarpRootValidation STATIC PARTIAL_SOURCES_INTENDED
   DISABLE_INSTALL
   LINK_LIBS PRIVATE FeMeDXILBindingRuntime)
 
+add_feme_library(FeMeWarpShaderRuntime STATIC PARTIAL_SOURCES_INTENDED
+  WarpShaderRuntime.cpp
+  DISABLE_INSTALL
+  LINK_LIBS PRIVATE FeMeTargetCPURuntime FeMeWarpRootValidation FeMeImage
+    FeMeDirect3D
+  LINK_COMPONENTS Support)
+target_compile_definitions(FeMeWarpShaderRuntime PRIVATE
+  FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
+
 set(FEME_WARP_COMPILER_LIBS
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership
-  FeMeWarpRootValidation)
+  FeMeWarpRootValidation FeMeWarpShaderRuntime)
 add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
   WarpShaderCompiler.cpp
   LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS})
@@ -52,9 +61,9 @@ add_llvm_executable(feme-warp-compiler-isolation-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp
   ../../utils/windows-adapter-bootstrap/WarpMemoryBudget.cpp)
 target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
-  NOMINMAX WIN32_LEAN_AND_MEAN)
+  FEME_WARP_COMPILER_STATIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
-  FeMeTargetCPURuntime FeMeWarpRootValidation psapi onecore)
+  FeMeWarpShaderRuntime psapi onecore)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE

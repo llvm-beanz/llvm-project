@@ -22,6 +22,7 @@
 #else
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpRootValidation.h"
+#include "WarpShaderRuntime.h"
 #include "WarpTestImports.h"
 #include "WarpTestJobs.h"
 #include "feme/Core/Signature.h"
@@ -3230,6 +3231,92 @@ struct ExecutableArtifact {
     return Good;
   }
 
+  bool invokeProductionRuntime() {
+    using namespace feme::warp;
+    UINT64 Limit = 0, Before = 0, After = 0;
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    bool Good = [&] {
+      const auto &Memory = feme::probe::getWarpMemoryCallbacks();
+      CompilerMemoryLease StorageCharge, WrapperCharge;
+      if (StorageCharge.reserve(&Memory, sizeof(SharedShader)) ||
+          WrapperCharge.reserve(&Memory, sizeof(CompiledShader)))
+        return false;
+      llvm::IntrusiveRefCntPtr<SharedShader> Storage(
+          new (std::nothrow)
+              SharedShader(std::move(StorageCharge), {}, true, false));
+      if (!Storage) {
+        std::fputs("Allocate runtime shader fixture failed\n", stderr);
+        return false;
+      }
+      // The fixture owns the stage until every runtime wrapper is retired.
+      Storage->Stage = std::shared_ptr<feme::cpu::ExecutableStage>(
+          std::shared_ptr<feme::cpu::ExecutableStage>{}, &*Stage);
+      void *Shader = nullptr;
+      FeMeWarpCompiledShaderInfo Info;
+      if (wrapShader(Storage.get(), std::move(WrapperCharge), &Shader, &Info))
+        return false;
+      using RuntimeOwner = std::unique_ptr<void, void (*)(void *)>;
+      RuntimeOwner ShaderOwner(Shader, FeMeWarpDestroyCompiledShader);
+      void *Pipeline = nullptr;
+      if (FeMeWarpCreateComputePipeline(Shader, &Pipeline))
+        return false;
+      RuntimeOwner PipelineOwner(Pipeline, FeMeWarpDestroyComputePipeline);
+      ShaderOwner.reset();
+      Storage.reset();
+      void *Retained = nullptr;
+      if (FeMeWarpRetainComputePipeline(Pipeline, &Retained))
+        return false;
+      RuntimeOwner RetainedOwner(Retained, FeMeWarpDestroyComputePipeline);
+      PipelineOwner.reset();
+      FeMeWarpDispatchWorkspaceDesc WorkspaceDesc;
+      void *Workspace = nullptr;
+      if (FeMeWarpCreateComputeDispatchWorkspace(Retained, &WorkspaceDesc,
+                                                 &Workspace))
+        return false;
+      RuntimeOwner WorkspaceOwner(Workspace,
+                                  FeMeWarpDestroyComputeDispatchWorkspace);
+      RetainedOwner.reset();
+      FeMeWarpBindingRequirement Requirement;
+      Requirement.Space = 0x12345678;
+      FeMeWarpRootSignatureView Root;
+      bool Passed =
+          FeMeWarpGetComputeBindingRequirement(Retained, 0, &Requirement) ==
+              1 &&
+          Requirement.Space == 0x12345678 &&
+          FeMeWarpValidateNormalizedComputeRoot(Retained, &Root) == S_OK;
+      Invocation State;
+      State.Code = this;
+      auto Guard = executionGuard(State);
+      FeMeWarpDispatchDesc Dispatch;
+      Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+      Dispatch.ValidateExecutionState = Guard.Validate;
+      Dispatch.ExecutionStateContext = Guard.Context;
+      auto Invoke = [&] {
+        return FeMeWarpDispatchComputeWithWorkspace(Retained, Workspace,
+                                                    &Dispatch);
+      };
+      Passed &= Invoke() == S_OK && State.Polls;
+      auto Polls = State.Polls;
+      State.Result = E_ABORT;
+      Passed &= Invoke() == E_ABORT && State.Polls > Polls;
+      State.Result = S_OK;
+      Passed &= Invoke() == S_OK;
+#ifdef _WIN64
+      Passed &= State.Unwound;
+#endif
+      std::printf("Production runtime transported entry retained=1 "
+                  "workspace-owner=1 cancelled=1 recovery=1 unwind=%u: %s\n",
+                  unsigned(State.Unwound), Passed ? "PASS" : "FAIL");
+      return Passed;
+    }();
+    bool Restored = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    After == Before;
+    std::printf("Production runtime wrapper allowance restored=%u: %s\n",
+                unsigned(Restored), Good && Restored ? "PASS" : "FAIL");
+    return Good && Restored;
+  }
+
   bool invoke(Message &M) {
     if (!importStage(M))
       return false;
@@ -3322,7 +3409,7 @@ struct ExecutableArtifact {
                 Count, Used, Transfers, State.Polls, State.Failures,
                 unsigned(State.Unwound), unsigned(State.Recorded),
                 Good ? "PASS" : "FAIL");
-    return Good;
+    return Good && invokeProductionRuntime();
   }
 };
 

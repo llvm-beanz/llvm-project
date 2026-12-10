@@ -1807,6 +1807,29 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint274 separates the actual production compute runtime from compiler
+construction. A shared private ownership/layout header and compiler-free static
+runtime library provide shader-wrapper publication, retained compute pipelines,
+normalized root/binding queries, prepared workspace ownership and dispatch.
+The compiler frontend retains DXBC/DXIL import, code generation, serialized-root
+parsing, vertex pipelines and clear packing. It calls the same runtime wrapper
+publication helper; no public export, bridge version or admission policy changes.
+Static consumers use an explicit declaration annotation rather than importing
+the compiler DLL.
+
+The compiler-free supervisor links this production runtime, image helpers and
+Direct3D compute planning, without LLVM IR, Object or ORC libraries. Actual empty
+DXBC/DXIL entries transported from a retired worker execute through production
+pipeline/workspace APIs. Drop the shader and caller pipeline references before
+dispatch so the workspace is the remaining runtime wrapper owner. Check real
+generated-frame unwind, cancellation, recovery and restoration of wrapper/
+workspace charges. The fixture explicitly retains its outer artifact throughout;
+its stage alias borrows that live owner without allocating a control block.
+This tests runtime wrapper retention, not general production adoption or
+artifact ownership after the fixture's outer owner retires. Bound/mixed/wide
+production-runtime dispatch, general metadata/adoption and worker/callback
+integration remain required.
+
 Checkpoint273 shares the production compute binding-query and root-buffer
 address checks through a compiler-free counted requirement reader. The same
 view supplies normalized root validation. Compiler-owned original declarations

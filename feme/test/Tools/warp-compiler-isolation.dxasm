@@ -43,6 +43,8 @@ ret
 // CHECK: Artifact declared arena packed={{[0-9]+/[0-9]+/[0-9]+}} alignment={{[0-9]+/[0-9]+/[0-9]+}} sections={{[0-9]+}} metadata={{[0-9]+}} capacity={{[0-9]+}} precharged=1: PASS
 // CHECK: Transported root validation requirements=0 match=1 mismatch=0 reader-error=1 recovery=1: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
+// CHECK: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
+// CHECK: Production runtime wrapper allowance restored=1: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Transport rejection mode=10 {{.*}}op=7 calls=0 guards=1: PASS
@@ -57,6 +59,8 @@ ret
 // CHECK: Transport rejection mode=17 native=0x00000000 op=0 calls=0 guards=1: PASS
 // CHECK: mode=17 result=0x8007000d {{.*}}active=0: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
+// CHECK: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
+// CHECK: Production runtime wrapper allowance restored=1: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Worker creation import restored=1: PASS
