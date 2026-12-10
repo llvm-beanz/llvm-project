@@ -154468,3 +154468,67 @@ No new policy exception, CTS qualification or full W2 closure is claimed.
 
 The preceding9903664 bytes retain SHA256
 497ea12d35f8aa0891b2e3e1880f298b14b1957789c14351a1cc027d32e31be4.
+
+# W2 checkpoint268: object-derived compiler section storage
+
+The optional COFF allocator factory now receives the borrowed prospective
+object MemoryBuffer already available to RTDyldObjectLinkingLayer. All three
+consumers are updated; the existing recovery unit test verifies a parseable,
+nonempty COFF object before deliberately returning null. The worker inspects
+that actual object and sends source-section count plus one possible common
+section through private protocol9. RuntimeDyld's per-object map emits a source
+section at most once, common storage adds at most one allocation, and these
+COFF backends keep stubs/import slots within sections without a separate GOT
+or IFunc allocation. This is a per-object capacity bound, not general
+common/synthetic execution or multiple-object acceptance.
+
+Actual parent section rows now occupy a count-sized RW tail in the precharged
+native arena. Checked row bytes and object-derived layout padding precede
+allocation; allocation-granularity rounding preserves shared-slab alignment.
+Code/protection and shared-work bounds exclude the metadata. Release resets
+the row view/count before freeing or retaining failed backing, including when
+stage destruction and artifact destruction both call it. Only cleanup-fault
+fixtures retain32 inline rows. Transfer counting is widened consistently.
+
+Standalone plan tests add zero/unrepresentable count rejection without native
+allocation. At an exact full ledger, the computed34013184-byte mapping holds65
+section allocations/descriptions/copies/finalizations with intact guards and
+RW metadata; duplicate plans preserve live storage and native free observes
+the full charge. All seven cases preserve short-quota/native-error rollback
+and restore imports. This is storage/protocol evidence, not execution of a
+65-section or32MiB shader. Initial startup/empty/mixed passes3/34.49s; expanded
+startup passes0.78s.
+
+Implementation7066b1b671d4 passes the first clean native13/113.95s, both
+standalone window paths and eight exact-control transports. Its build reports
+the widened counter still printed with %u. Stop the just-started full suite,
+preserve source/build/partial-full logs as w2-v268-before-format-fix-* and fix
+the varargs diagnostic to %llu in30a673ac6232. The interrupted run is neither
+completed nor failed full-suite evidence.
+
+Clean30a673ac6232 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler format warnings. Native13 passes112.75s; the focused
+object-buffer test, standalone normal/cancel windows, four inspection cases
+and seven plan cases pass. Eight exact17/19/21-control transports verify80
+plans: section bounds7 for empty,10/11 for buffer/CRT and25 for mixed. Each
+metadata tail is65536 bytes. Actual arenas are196608 bytes for empty/buffer/
+CRT and458752 for mixed. Byte/alignment/count/metadata arithmetic, image
+allowance115081216, precreation946929664, baseline552992768, zero active
+children, stage retirement and compiler-free static/PE linkage are audited.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in726.31s,15 skipped/10 unsupported, preserving checkpoint267's
+exact physical names. Logs use build-rel\w2-v268-*; session
+validate_w2_v268.ps1 and audit_w2_v268.py retain clean-source, exact-name,
+accounting/linkage and protected-history checks. Evidence commitd0be7de23830
+records these outcomes. The generic Roadmap.md remains unchanged.
+
+Next work is count-sized imports/reflection/signature/binding transport,
+multiple objects and general common/synthetic execution, complete loader/
+additional-stack/address lifetimes, production worker/callback integration,
+honest public broker quotas, unknown foreign-layout clean refusal and the
+remaining admitted-operation matrices. No new refusal exception, compiler
+memory exclusion, CTS qualification or W2 closure is claimed.
+
+The preceding9908701 bytes retain SHA256
+81059381ecfc47dfbf6e7281ba1818c93b707205a8e408f5a018e1e39448265d.
