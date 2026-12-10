@@ -154096,3 +154096,52 @@ operation matrices remain required. W2 remains incomplete; no exclusion is added
 
 The preceding9881529 bytes retain SHA256
 b0d6d6137836c68c2e681893e85d60b181b7b8d51b9314515af6ccd969415c47.
+
+# W2 checkpoint262: mixed-resource compiler-free execution
+
+Implementation f72d78adbd42 extends private test protocol6 to paired SM5.1/DXIL
+mixed-resource execution. The existing root-compatibility shader and matching
+SDK-generated/dxbc-as-checked assembly contain five original declarations:
+a nonuniform two-texture SRV array, texture UAV, sampler table, raw UAV and CBV
+in independent spaces. The parent checks one-to-one declaration/range identity,
+disjoint bounded physical slots,2/3/1 buffer/image/sampler prefixes and complete
+original resource classifications. Duplicate logical ranges with disjoint
+physical slots and incorrect image dimensions reject with zero invocation.
+
+After worker retirement and shared metadata overwrite, five normalized bindings
+reuse the shared production root checker. Borrowed dispatch preparation runs
+independent point/linear/null sampling and exact CBV/raw-output oracles. Live
+destination/CBV/sampler rebinding, real access denial, cancellation without
+resource access, unwind and recovery preserve every input word, retired output,
+unused texel and guard. An initial diagnostic exposes the fixture's incorrect
+ResourceKind::CBuffer descriptor: non-promoted CBVs use the existing raw-load
+ABI. Correcting the fixture requires no production lowering/runtime change.
+
+Strengthened paired fixtures pass52.48s. Clean f72d78adbd42 main/package builds
+have matching compiler DLL hashes and native provenance. Native11 passes104.32s.
+All eight15/17/19-control transports pass exact control order, zero active
+children, restored imports, retained metadata and per-job482476032-byte baseline
+restoration; each mixed transport has17 controls. Parent-pinned __chkstk/powf/
+sqrtf resolve runtime helper externals. Static and PE linkage remains free of
+compiler DLL, IR, MLIR and ORC. Main image79785984, admitted image79822848,
+initial stack10027008 and startup allowance89849856 are unchanged.
+
+Actual same-shell-preflight check-feme passes4591 expanded/1508 unique physical
+cases/806.91s,15 skipped/10 unsupported. Exact-name comparison preserves every
+checkpoint261 case plus Tools/warp-compiler-mixed.dxasm. Evidence commit
+e6f883e785d4 and build-rel\w2-v262-* record the result. Production behavior,
+bridge24/profile242 and residency policy are unchanged. Earlier943 public/
+278 root results are not relabeled as newly rerun evidence.
+
+Next: generalize transported compute signature/resource validation and integrate
+the production worker/callback path; account actual additional loader images,
+thread stacks and startup/address lifetimes. An exploratory documented-API
+probe confirms GetModuleHandleExW resolves each of the worker's ten CRT API-set
+aliases to already-loaded System32\ucrtbase.dll without LoadLibrary, and each
+temporary reference closes successfully. That PowerShell-host observation is
+not worker dependency-closure admission or production evidence. Unknown foreign
+layout clean refusal and remaining W2 operation matrices remain required.
+W2 remains incomplete; no product exclusion or new product limit is added.
+
+The preceding9884904 bytes retain SHA256
+eec2481833432a629b51f68680afbd2749cbb6264cb2a87588ed792a33075f05.
