@@ -24,11 +24,11 @@ ret
 // CHECK: Worker private-commit admission cap=268435456 denied-created=0 rollback=1: PASS
 // CHECK: Worker native creation failure rollback=1: PASS
 // CHECK: Worker startup admission bytes={{[0-9]+}} denied-created=0 immutable-file=1 rollback=1: PASS
-// CHECK: Worker startup cleanup charged-through-close=1 retained={{[0-9]+}} import-restored=1 recovery=1: PASS
 // CHECK: Worker failed-join retained=268435456 joined-after-close=1 import-restored=1: PASS
 // CHECK: Worker failed-join transport-retained={{[0-9]+}}: PASS
 // CHECK: Worker failed-join startup-retained={{[0-9]+}}: PASS
 // CHECK: Worker failed-join startup-pin-retained=1: PASS
+// CHECK: Worker startup cleanup charged-through-close=1 retained={{[0-9]+}} import-restored=1 recovery=1: PASS
 // CHECK: Worker startup image={{[0-9]+}} stack={{[0-9]+}} mapped-image={{[0-9]+}} reserved-stack={{[0-9]+}} pinned=1: PASS
 // CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
