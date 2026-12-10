@@ -794,6 +794,23 @@ and allocation imports. The initial focused failure exposed an incorrect
 E_OUTOFMEMORY expectation for native error8 and missing debugger-event cleanup;
 the initial failure log is retained, not relabeled as passing evidence.
 
+At clean109343a5ae3f, main/package builds pass with matching compiler DLL
+hashes and owned native provenance. Native12 passes109.10s. Explicit waited
+window launches with stdout/stderr handles pass both normal/cancellation
+paths. All eight existing17/19/21-control transports retain their exact order,
+semantic rejection controls, zero-active-child retirement, restored imports
+and482476032-byte per-job baseline. Parent compiler-free static/PE linkage and
+worker79785984-byte main image/10027008-byte initial stack remain unchanged.
+
+Actual same-shell-preflight check-feme passes4592 expanded/1509 physical
+cases/723.64s,15 skipped/10 unsupported, with exactly checkpoint263's names
+plus Tools/warp-worker-window.test. Retained logs are build-rel\w2-v264-*.
+The first standalone audit correctly rejected empty GUI-launch output; it
+was a launch/capture failure, not a failed lit/native fixture. Explicit
+Start-Process -Wait with redirected stdout/stderr supplies real handles and
+checks the actual process exit. The corrected audit reuses the already-passing
+clean main/package/native12 and eight-transport evidence before full validation.
+
 This is a private-window primitive, not full startup accounting, production
 compiler integration or a product limit. Public bridge24/profile242 and the
 selected process-wide residency policy are unchanged. W2 remains incomplete.

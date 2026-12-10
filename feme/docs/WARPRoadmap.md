@@ -1381,6 +1381,13 @@ Normal retirement and cancellation of the stopped child drain debug events,
 verify zero active children, retain the parent arena through child exit and
 keep its charge through actual free.
 
+Clean109343a5ae3f passes native12/109.10s, refreshed package/native provenance
+and matching compiler DLL hashes, both window paths and all eight unchanged
+17/19/21-control transports. Static/PE linkage remains compiler-free. Actual
+same-shell-preflight check-feme passes4592 expanded/1509 physical cases/723.64s,
+15 skipped/10 unsupported: exactly checkpoint263's names plus the window test
+(`build-rel\w2-v264-*`).
+
 The bounded16MiB/64KiB fixture is a private-window primitive, not a new product
 cap, complete startup accounting or production broker integration. Remaining
 work includes loader/additional-stack/address lifetimes, general fallible
