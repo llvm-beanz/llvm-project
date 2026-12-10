@@ -1383,6 +1383,15 @@ Account explicitly for the native callback's8-byte reservation token: retained
 metadata failure now holds131080 bytes, not131072. The physical mapping remains
 131072. Focused four-file tests pass15.85s; final metadata/general tests pass2.04s.
 
+Clean0c9d19df54f4 passes native16/293.34s, rebuilt main/package provenance,
+matching compiler DLLs, unchanged exports and exact runtime-only supervisor
+links including FeMeWarpTransportStorage. Nine original transports retain90
+plans; twelve owned transports pass72 cases/plans with complete retirement.
+Both private windows and object-buffer/inspection/arena/module/metadata controls
+pass. Actual same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/
+1512 physical cases in719.11s,15 skipped/10 unsupported, preserving278's exact
+physical names. Logs: build-rel\w2-v279-*.
+
 This removes a concrete metadata-storage dependency on the probe ledger, not the
 complete supervisor/process/worker callback integration. Compiler construction,
 remaining storage/loader/stack/address lifetimes, public quota phases and W2

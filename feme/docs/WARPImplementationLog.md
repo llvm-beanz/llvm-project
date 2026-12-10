@@ -789,6 +789,17 @@ controls pass. Focused four files pass15.85s; final metadata and general owned
 execution pass2/2.04s. Full W2 production worker/admission integration remains
 outstanding; public/private protocol and residency/refusal policies do not change.
 
+Clean0c9d19df54f4 passes rebuilt main/package provenance, identical compiler
+DLLs, unchanged exports and exact compiler/IR/Object/ORC-free supervisor links
+including FeMeWarpTransportStorage. Native16 passes293.34s. Nine original
+transports retain90 plans; twelve owned transports pass72 cases/plans with zero
+final ledgers. Both private windows, object-buffer regression and standalone
+inspection/arena/module/metadata controls pass. Actual same-shell verified FeMe
+Vulkan-preflight check-feme passes4595 expanded/1512 physical cases in719.11s,
+15 skipped/10 unsupported and exactly278's physical names. Retain the clean-source
+revision, logs build-rel\w2-v279-* and session279 validator/auditor. This is
+caller-admitted metadata storage, not W2 completion.
+
 #### Checkpoint278 reusable canonical compute reflection
 
 Move pointer-free reflection records, checked wire layout and retained views into
