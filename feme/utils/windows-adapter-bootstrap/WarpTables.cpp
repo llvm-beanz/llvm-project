@@ -971,40 +971,6 @@ void APIENTRY destroyRoot(D3D12DDI_HDEVICE Device,
   ReleaseSRWLockExclusive(&Owner->RootSignatureLock);
 }
 
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER
-std::int32_t reserveCompilerMemory(void *, std::uint64_t Bytes, void **Lease) {
-  if (!Lease || !Bytes)
-    return E_INVALIDARG;
-  *Lease = nullptr;
-  if (Bytes > std::numeric_limits<UINT64>::max() -
-                  sizeof(feme::probe::WarpMemoryReservation))
-    return E_OUTOFMEMORY;
-  feme::probe::WarpMemoryReservation Charge;
-  HRESULT Result =
-      Charge.reserve(Bytes + sizeof(feme::probe::WarpMemoryReservation));
-  if (FAILED(Result))
-    return Result;
-  auto *Storage =
-      new (std::nothrow) feme::probe::WarpMemoryReservation(std::move(Charge));
-  if (!Storage)
-    return E_OUTOFMEMORY;
-  *Lease = Storage;
-  return S_OK;
-}
-
-void releaseCompilerMemory(void *, void *Lease) {
-  auto *Storage = static_cast<feme::probe::WarpMemoryReservation *>(Lease);
-  feme::probe::WarpMemoryReservation Charge;
-  if (Storage)
-    Charge.swap(*Storage);
-  delete Storage;
-}
-
-constexpr FeMeWarpMemoryCallbacks CompilerMemory{
-    sizeof(FeMeWarpMemoryCallbacks), nullptr, reserveCompilerMemory,
-    releaseCompilerMemory};
-#endif
-
 struct ShaderObject {
   feme::probe::WarpDeviceState *Owner;
   ShaderObject *Next = nullptr;
@@ -5885,7 +5851,7 @@ HRESULT publish(void *Destination, SIZE_T Size, const Table &Source,
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 const FeMeWarpMemoryCallbacks &feme::probe::getWarpCompilerMemoryCallbacks() {
-  return CompilerMemory;
+  return getWarpMemoryCallbacks();
 }
 #endif
 

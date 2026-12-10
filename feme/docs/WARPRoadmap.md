@@ -1366,6 +1366,22 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable process-wide admission ledger (checkpoint255)
+
+The existing budget policy/reservations and retained-memory callbacks now live
+in a standalone Windows source, without heap/DDI/compiler dependencies.
+Every native heap consumer links that same implementation once; the compiler's
+existing callback getter delegates to its common provider. The compiler-free
+supervisor can reuse the policy without linking a second implementation or the
+UMD. Automatic/explicit caps, headroom checks, token accounting and release
+order remain unchanged.
+
+A supervisor control checks real callback charging, over-cap denial with null
+output, full release and fresh recovery against the same ledger snapshot.
+Main/package builds and native9 initially pass53.84s. This is prerequisite
+reuse, not parent artifact/worker admission: actual owner/mapping charging and
+full worker/startup/image/stack/shared lifetime integration remain required.
+
 ### W2 complete-field compute metadata transport (checkpoint254)
 
 The compiler-free-parent experiment now preserves every original binding

@@ -14,6 +14,8 @@
 
 #include <utility>
 
+struct FeMeWarpMemoryCallbacks;
+
 namespace feme {
 namespace probe {
 
@@ -24,6 +26,8 @@ HRESULT selectWarpMemoryBudget(const wchar_t *Setting, UINT64 PhysicalBytes,
 HRESULT initializeWarpMemoryBudget();
 /// Snapshot the limit and all live or pending reservations.
 HRESULT getWarpMemoryBudget(UINT64 &Limit, UINT64 &Charged);
+/// Borrow the same ledger through the private retained-memory callback ABI.
+const FeMeWarpMemoryCallbacks &getWarpMemoryCallbacks();
 
 /// Retain a charge until its storage is retired or creation rolls back.
 class WarpMemoryReservation {

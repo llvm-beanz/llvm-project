@@ -771,6 +771,24 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint255 reusable process-wide admission ledger
+
+Move the existing policy, reservation and retained-memory callback code into
+WarpMemoryBudget.cpp, preserving cap selection, locking, diagnostics, headroom
+checks, token allocation/release order and retained-leak behavior. Update every
+heap consumer source list so each module has one implementation. The compiler
+callback getter delegates to the common provider. The compiler-free supervisor
+also compiles that Windows-only source, without heap/DDI/compiler linkage.
+Its focused control verifies real ledger charging including token storage,
+logical over-cap denial/null output, full release and fresh recovery; no host
+pressure or alternate cap is introduced.
+
+Initial main/package builds succeed, including package /W4 /WX. Native9 pass
+53.84s (`build-rel\w2-v255-initial-{build,native}.log`). Clean public/full
+regressions remain pending. Actual parent owner/mapping and worker/shared/
+startup/image/stack lifetime charges and production callback integration remain
+open; this extraction itself admits none of those omitted lifetimes.
+
 #### Checkpoint254 complete-field compute metadata transport
 
 The worker's public binding enumeration loses original function, root flags,

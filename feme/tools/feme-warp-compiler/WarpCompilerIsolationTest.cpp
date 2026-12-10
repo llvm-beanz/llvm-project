@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 #else
+#include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "llvm/Support/raw_ostream.h"
 #include <optional>
@@ -177,6 +178,40 @@ bool error(const char *Operation) {
 }
 
 #ifndef FEME_WARP_ISOLATION_WORKER
+bool testMemoryCallbacks() {
+  UINT64 Limit = 0, Before = 0, Charged = 0;
+  if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
+    return false;
+  const auto &Memory = feme::probe::getWarpMemoryCallbacks();
+  void *Token = nullptr;
+  auto Result = Memory.Reserve(Memory.Context, 73, &Token);
+  if (Result || !Token)
+    return false;
+  bool Good =
+      feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+      Charged == Before + 73 + sizeof(feme::probe::WarpMemoryReservation);
+  Memory.Release(Memory.Context, Token);
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  Token = nullptr;
+  Result = Memory.Reserve(Memory.Context, Limit == Before ? 1 : Limit - Before,
+                          &Token);
+  Good &= Result == E_OUTOFMEMORY && !Token &&
+          feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  if (Token)
+    Memory.Release(Memory.Context, Token);
+  Result = Memory.Reserve(Memory.Context, 73, &Token);
+  Good &= Result == S_OK && Token;
+  if (Token)
+    Memory.Release(Memory.Context, Token);
+  Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+          Charged == Before;
+  std::printf("Runtime memory callbacks reserve/deny/recovery: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 struct Handle {
   HANDLE Value = nullptr;
   explicit Handle(HANDLE Value = nullptr) : Value(Value) {}
@@ -1702,6 +1737,8 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   if (Externals && !Bindings)
     return 2;
+  if (!testMemoryCallbacks())
+    return 1;
   bool Good = false;
   {
     Handle File, Mapping;

@@ -412,7 +412,8 @@ set(WARP_DEVICE_CONTEXT_OUTPUT_DIR
 file(MAKE_DIRECTORY "${WARP_DEVICE_CONTEXT_OUTPUT_DIR}")
 add_library(${WARP_DEVICE_CONTEXT_VARIANT}-shim SHARED
   ../windows-adapter-bootstrap/BootstrapStub.cpp
-  ../windows-adapter-bootstrap/WarpHeap.cpp)
+  ../windows-adapter-bootstrap/WarpHeap.cpp
+  ../windows-adapter-bootstrap/WarpMemoryBudget.cpp)
 target_compile_definitions(${WARP_DEVICE_CONTEXT_VARIANT}-shim PRIVATE
   FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0072
   FEME_BOOTSTRAP_PROBE_WARP_PRIVATE_INFO=1
@@ -444,6 +445,7 @@ set(WARP_PROTOTYPE_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/warp-prototype")
 add_library(warp-prototype-shim SHARED
   ../windows-adapter-bootstrap/BootstrapStub.cpp
   ../windows-adapter-bootstrap/WarpHeap.cpp
+  ../windows-adapter-bootstrap/WarpMemoryBudget.cpp
   ../windows-adapter-bootstrap/WarpTables.cpp)
 target_compile_definitions(warp-prototype-shim PRIVATE
   FEME_BOOTSTRAP_PINNED_VERSION=D3D12DDI_SUPPORTED_0072
@@ -488,6 +490,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   add_library(warp-compiler-shim SHARED
     ../windows-adapter-bootstrap/BootstrapStub.cpp
     ../windows-adapter-bootstrap/WarpHeap.cpp
+    ../windows-adapter-bootstrap/WarpMemoryBudget.cpp
     ../windows-adapter-bootstrap/WarpTables.cpp
     ../../lib/Image/CopyWalk.cpp
     ../../lib/Image/SubresourceLayout.cpp)

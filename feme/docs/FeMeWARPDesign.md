@@ -1807,6 +1807,21 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint255 extracts the existing process-wide budget/reservation and
+retained-memory callback implementation from heap/table code into
+`WarpMemoryBudget.cpp`. Native heap consumers compile it exactly once.
+The compiler callback getter delegates to the same provider; callback-token
+storage is still admitted before allocation and charged through deletion.
+The standalone supervisor can compile this same Windows-only source without
+heap/DDI/LLVM compiler dependencies. Its callback control checks the actual
+ledger's charge, denial, release and recovery, not a second test cap.
+
+This extraction changes no policy or accounting scope. Production runtime
+helpers must receive the owning UMD's callbacks rather than instantiate another
+ledger across DLL boundaries. Linking the existing policy into the standalone
+supervisor does not admit its artifacts, child job, images, complete stacks or
+shared transport; those actual lifetime charges remain separate required work.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct
