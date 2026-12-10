@@ -21,8 +21,10 @@
 #include <vector>
 #else
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
+#include "WarpTestImports.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "llvm/Support/raw_ostream.h"
+#include <memory>
 #include <optional>
 #endif
 
@@ -655,6 +657,7 @@ struct ExecutableArtifact {
     bool Registered = false;
     bool Described = false;
   };
+  feme::probe::WarpMemoryReservation OwnerCharge, MappingCharge;
   void *Base = nullptr;
   SIZE_T Used = 0;
   std::array<Section, MaxSections> Sections{};
@@ -672,6 +675,7 @@ struct ExecutableArtifact {
   }
 
   void release() {
+    bool UnwindFailed = false;
 #ifdef _WIN64
     for (auto &S : Sections) {
       if (S.Registered &&
@@ -679,15 +683,26 @@ struct ExecutableArtifact {
               static_cast<unsigned char *>(Base) + S.Offset))) {
         std::fputs("Delete transported unwind table failed\n", stderr);
         ++CleanupFailures;
+        UnwindFailed = true;
       }
       S.Registered = false;
     }
 #endif
+    if (UnwindFailed) {
+      // Live unwind tables can still reference this mapping and its imports.
+      MappingCharge.retainLeakedBacking();
+      Base = nullptr;
+      ImportCount = 0;
+      return;
+    }
     if (Base && !VirtualFree(Base, 0, MEM_RELEASE)) {
       error("Free transported executable");
       ++CleanupFailures;
+      MappingCharge.retainLeakedBacking();
     }
     Base = nullptr;
+    feme::probe::WarpMemoryReservation Released;
+    MappingCharge.swap(Released);
     for (unsigned I = 0; I < ImportCount; ++I)
       if (!FreeLibrary(Imports[I])) {
         error("Release executor symbol module");
@@ -767,9 +782,19 @@ struct ExecutableArtifact {
   }
 
   bool initialize() {
+    if (Base) {
+      std::fputs("Executable arena already initialized\n", stderr);
+      return false;
+    }
+    feme::probe::WarpMemoryReservation Charge;
+    if (FAILED(Charge.reserve(ArtifactLimit)))
+      return false;
     Base = VirtualAlloc(nullptr, ArtifactLimit, MEM_RESERVE | MEM_COMMIT,
                         PAGE_READWRITE);
-    return Base || error("Allocate bounded executable arena");
+    if (!Base)
+      return error("Allocate bounded executable arena");
+    MappingCharge.swap(Charge);
+    return true;
   }
 
   HRESULT transfer(Message &M) {
@@ -1318,8 +1343,293 @@ struct ExecutableArtifact {
   }
 };
 
+struct ArtifactDeleter {
+  void operator()(ExecutableArtifact *Artifact) const {
+    feme::probe::WarpMemoryReservation Charge;
+    Charge.swap(Artifact->OwnerCharge);
+    Artifact->~ExecutableArtifact();
+    if (!VirtualFree(Artifact, 0, MEM_RELEASE)) {
+      error("Free executable artifact owner");
+      ++CleanupFailures;
+      Charge.retainLeakedBacking();
+    }
+  }
+};
+using ArtifactOwner = std::unique_ptr<ExecutableArtifact, ArtifactDeleter>;
+
+SIZE_T artifactOwnerBytes() {
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  auto Alignment = SIZE_T(System.dwAllocationGranularity);
+  return (sizeof(ExecutableArtifact) + Alignment - 1) / Alignment * Alignment;
+}
+
+HRESULT createArtifact(ArtifactOwner &Output) {
+  auto Bytes = artifactOwnerBytes();
+  feme::probe::WarpMemoryReservation Charge;
+  auto Result = Charge.reserve(Bytes);
+  if (FAILED(Result))
+    return Result;
+  auto *Storage =
+      VirtualAlloc(nullptr, Bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!Storage) {
+    auto LastError = GetLastError();
+    error("Allocate executable artifact owner");
+    return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+  }
+  auto *Artifact = new (Storage) ExecutableArtifact;
+  Artifact->OwnerCharge.swap(Charge);
+  Output.reset(Artifact);
+  return S_OK;
+}
+
+decltype(&VirtualAlloc) OriginalVirtualAlloc = nullptr;
+decltype(&VirtualFree) OriginalVirtualFree = nullptr;
+#ifdef _WIN64
+decltype(&RtlDeleteFunctionTable) OriginalDeleteFunctionTable = nullptr;
+bool FailDeleteFunctionTable = false;
+unsigned DeleteFunctionTableCalls = 0;
+BOOLEAN WINAPI observeDeleteFunctionTable(PRUNTIME_FUNCTION Table) {
+  ++DeleteFunctionTableCalls;
+  if (std::exchange(FailDeleteFunctionTable, false))
+    return FALSE;
+  return OriginalDeleteFunctionTable(Table);
+}
+#endif
+struct AllocationObservation {
+  bool Active = false, FailAllocate = false, FailFree = false, Good = true;
+  unsigned Calls = 0, Frees = 0;
+  SIZE_T Bytes = 0;
+  UINT64 AtAllocate = 0;
+  std::array<UINT64, 4> AtFree{};
+} Allocation;
+
+void *WINAPI observeVirtualAlloc(void *Address, SIZE_T Bytes, DWORD Type,
+                                 DWORD Protection) {
+  if (Allocation.Active) {
+    ++Allocation.Calls;
+    Allocation.Bytes = Bytes;
+    UINT64 Limit = 0;
+    Allocation.Good &=
+        feme::probe::getWarpMemoryBudget(Limit, Allocation.AtAllocate) == S_OK;
+    if (std::exchange(Allocation.FailAllocate, false)) {
+      SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+      return nullptr;
+    }
+  }
+  return OriginalVirtualAlloc(Address, Bytes, Type, Protection);
+}
+
+BOOL WINAPI observeVirtualFree(void *Address, SIZE_T Bytes, DWORD Type) {
+  if (Allocation.Active) {
+    UINT64 Limit = 0, Charged = 0;
+    Allocation.Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK;
+    if (Allocation.Frees < Allocation.AtFree.size())
+      Allocation.AtFree[Allocation.Frees] = Charged;
+    else
+      Allocation.Good = false;
+    ++Allocation.Frees;
+    if (std::exchange(Allocation.FailFree, false)) {
+      SetLastError(ERROR_ACCESS_DENIED);
+      return FALSE;
+    }
+  }
+  return OriginalVirtualFree(Address, Bytes, Type);
+}
+
+bool testArtifactAdmission() {
+  auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
+  auto **Free = feme::warp::test::findImportSlot("VirtualFree");
+  if (!Allocate || !Free) {
+    std::fputs("Artifact allocation imports not found uniquely\n", stderr);
+    return false;
+  }
+  auto *SavedAllocate = *Allocate, *SavedFree = *Free;
+  OriginalVirtualAlloc =
+      reinterpret_cast<decltype(OriginalVirtualAlloc)>(SavedAllocate);
+  OriginalVirtualFree =
+      reinterpret_cast<decltype(OriginalVirtualFree)>(SavedFree);
+  bool Installed = feme::warp::test::setImportSlot(
+      Allocate, reinterpret_cast<void *>(&observeVirtualAlloc));
+  Installed &= feme::warp::test::setImportSlot(
+      Free, reinterpret_cast<void *>(&observeVirtualFree));
+#ifdef _WIN64
+  auto **Delete = feme::warp::test::findImportSlot("RtlDeleteFunctionTable");
+  if (!Delete) {
+    std::fputs("Artifact unwind import not found uniquely\n", stderr);
+    Installed = false;
+  }
+  auto *SavedDelete = Delete ? *Delete : nullptr;
+  OriginalDeleteFunctionTable =
+      reinterpret_cast<decltype(OriginalDeleteFunctionTable)>(SavedDelete);
+  if (Delete)
+    Installed &= feme::warp::test::setImportSlot(
+        Delete, reinterpret_cast<void *>(&observeDeleteFunctionTable));
+#endif
+  bool Passed = Installed && [&] {
+    UINT64 Limit = 0, Before = 0, Charged = 0;
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    auto Bytes = artifactOwnerBytes();
+    ArtifactOwner Owner;
+    Allocation = {};
+    Allocation.Active = true;
+    auto Result = createArtifact(Owner);
+    Allocation.Active = false;
+    bool Good = Result == S_OK && Owner && Allocation.Good &&
+                Allocation.Calls == 1 && Allocation.Bytes == Bytes &&
+                Allocation.AtAllocate == Before + Bytes;
+    if (!Good)
+      return false;
+    auto *Identity = Owner.get();
+    {
+      feme::probe::WarpMemoryReservation Fill;
+      if (Limit <= Before + Bytes ||
+          Fill.reserve(Limit - Before - Bytes) != S_OK)
+        return false;
+      Allocation = {};
+      Allocation.Active = true;
+      Result = createArtifact(Owner);
+      bool Mapped = Owner->initialize();
+      Allocation.Active = false;
+      Good &= Result == E_OUTOFMEMORY && Owner.get() == Identity && !Mapped &&
+              !Owner->Base && !Allocation.Calls && Allocation.Good &&
+              feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged == Limit;
+    }
+    Allocation = {};
+    Allocation.Active = Allocation.FailAllocate = true;
+    Result = createArtifact(Owner);
+    Allocation.Active = false;
+    Good &= Result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY) &&
+            Owner.get() == Identity && Allocation.Calls == 1 &&
+            Allocation.Bytes == Bytes && !Allocation.FailAllocate &&
+            Allocation.AtAllocate == Before + 2 * Bytes && Allocation.Good &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Before + Bytes;
+    Allocation = {};
+    Allocation.Active = Allocation.FailAllocate = true;
+    bool Mapped = Owner->initialize();
+    Allocation.Active = false;
+    Good &= !Mapped && !Owner->Base && Allocation.Calls == 1 &&
+            Allocation.Bytes == ArtifactLimit && !Allocation.FailAllocate &&
+            Allocation.AtAllocate == Before + Bytes + ArtifactLimit &&
+            Allocation.Good &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Before + Bytes;
+    Allocation = {};
+    Allocation.Active = true;
+    Mapped = Owner->initialize();
+    Owner->release();
+    Owner.reset();
+    Allocation.Active = false;
+    Good &= Mapped && Allocation.Good && Allocation.Calls == 1 &&
+            Allocation.Bytes == ArtifactLimit &&
+            Allocation.AtAllocate == Before + Bytes + ArtifactLimit &&
+            Allocation.Frees == 2 &&
+            Allocation.AtFree[0] == Before + Bytes + ArtifactLimit &&
+            Allocation.AtFree[1] == Before + Bytes &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Before;
+    std::printf("Artifact admission owner=%zu arena=%u precharged=1 "
+                "denied-calls=0 rollback=1 charged-through-free=1: %s\n",
+                Bytes, ArtifactLimit, Good ? "PASS" : "FAIL");
+
+    UINT64 Retained = 0;
+    for (bool Arena : {false, true}) {
+      if (createArtifact(Owner) != S_OK || (Arena && !Owner->initialize()))
+        return false;
+      auto Failures = CleanupFailures;
+      Allocation = {};
+      Allocation.Active = Allocation.FailFree = true;
+      Owner.reset();
+      Allocation.Active = false;
+      bool ExpectedFailure = CleanupFailures == Failures + 1;
+      Good &= ExpectedFailure && Allocation.Good &&
+              Allocation.Frees == (Arena ? 2u : 1u) && !Allocation.FailFree &&
+              Allocation.AtFree[0] ==
+                  Before + Retained + Bytes + (Arena ? ArtifactLimit : 0);
+      Retained += Arena ? ArtifactLimit : Bytes;
+      Good &= feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged == Before + Retained;
+      if (ExpectedFailure)
+        --CleanupFailures;
+      bool Recovered = createArtifact(Owner) == S_OK && Owner->initialize();
+      Owner.reset();
+      Good &= Recovered &&
+              feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+              Charged == Before + Retained;
+      std::printf(
+          "Artifact failed-free kind=%s retained=%llu recovery=%u: %s\n",
+          Arena ? "arena" : "owner", Retained, unsigned(Recovered),
+          Good ? "PASS" : "FAIL");
+    }
+#ifdef _WIN64
+    if (createArtifact(Owner) != S_OK || !Owner->initialize())
+      return false;
+    auto *Base = static_cast<unsigned char *>(Owner->Base);
+    auto *Table = reinterpret_cast<PRUNTIME_FUNCTION>(Base);
+    *Table = {};
+    Table->BeginAddress = 4096;
+#ifdef _M_ARM64
+    // Packed ARM64 metadata for one four-byte instruction, no saved registers.
+    Table->UnwindData = 1 | (1 << 2);
+#else
+    Table->EndAddress = 4097;
+    Table->UnwindData = 8192;
+    Base[8192] = 1;
+#endif
+    if (!RtlAddFunctionTable(Table, 1, reinterpret_cast<DWORD64>(Base)))
+      return false;
+    Owner->Sections[0].Registered = true;
+    auto Failures = CleanupFailures;
+    DeleteFunctionTableCalls = 0;
+    FailDeleteFunctionTable = true;
+    Owner.reset();
+    bool ExpectedFailure = CleanupFailures == Failures + 1;
+    DWORD64 ImageBase = 0;
+    Retained += ArtifactLimit;
+    Good &= ExpectedFailure && !FailDeleteFunctionTable &&
+            DeleteFunctionTableCalls == 1 &&
+            RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(Base) + 4096,
+                                   &ImageBase, nullptr) == Table &&
+            ImageBase == reinterpret_cast<DWORD64>(Base) &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Before + Retained;
+    if (ExpectedFailure)
+      --CleanupFailures;
+    bool Recovered = createArtifact(Owner) == S_OK && Owner->initialize();
+    Owner.reset();
+    Good &= Recovered &&
+            feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK &&
+            Charged == Before + Retained;
+    std::printf(
+        "Artifact failed-unwind mapping-live=1 retained=%llu recovery=%u: %s\n",
+        Retained, unsigned(Recovered), Good ? "PASS" : "FAIL");
+#endif
+    return Good;
+  }();
+  Allocation.Active = false;
+  bool Restored = feme::warp::test::setImportSlot(Allocate, SavedAllocate);
+  Restored &= feme::warp::test::setImportSlot(Free, SavedFree);
+  Restored &= *Allocate == SavedAllocate && *Free == SavedFree;
+#ifdef _WIN64
+  if (Delete) {
+    Restored &= feme::warp::test::setImportSlot(Delete, SavedDelete);
+    Restored &= *Delete == SavedDelete;
+  }
+#endif
+  std::printf("Artifact native allocation imports restored=%u: %s\n",
+              unsigned(Restored), Passed && Restored ? "PASS" : "FAIL");
+  return Passed && Restored;
+}
+
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode, bool Bindings, bool Externals) {
+  ArtifactOwner Owner;
+  if (FAILED(createArtifact(Owner)))
+    return false;
+  auto &Artifact = *Owner;
   Handle Job(CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return error("CreateJobObjectW");
@@ -1358,7 +1668,6 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
   auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
   std::memcpy(Tail, Guard.data(), Guard.size());
-  ExecutableArtifact Artifact;
   if (transportsCode(Mode) && !Artifact.initialize())
     return false;
 
@@ -1737,7 +2046,7 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   if (Externals && !Bindings)
     return 2;
-  if (!testMemoryCallbacks())
+  if (!testMemoryCallbacks() || !testArtifactAdmission())
     return 1;
   bool Good = false;
   {
@@ -1766,7 +2075,15 @@ int wmain(int Argc, wchar_t **Argv) {
             Mode == Control::BadSymbolPacket) &&
            !Externals))
         continue;
+      UINT64 Limit = 0, Before = 0, After = 0;
+      if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
+        return 1;
       Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
+      bool Retired = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                     After == Before;
+      std::printf("Artifact job mode=%u ledger-before=%llu after=%llu: %s\n",
+                  unsigned(Mode), Before, After, Retired ? "PASS" : "FAIL");
+      Good &= Retired;
     }
   }
   Good &= !CleanupFailures;

@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "WarpSharedAllocation.h"
+#include "WarpTestImports.h"
 
 #include <cstdio>
 #include <cstring>
@@ -33,43 +34,6 @@ void *__cdecl observeMalloc(std::size_t Bytes) {
       return nullptr;
   }
   return OriginalMalloc(Bytes);
-}
-
-void **findMallocSlot() {
-  auto *Base = reinterpret_cast<unsigned char *>(GetModuleHandleW(nullptr));
-  auto *DOS = reinterpret_cast<IMAGE_DOS_HEADER *>(Base);
-  auto *NT = reinterpret_cast<IMAGE_NT_HEADERS *>(Base + DOS->e_lfanew);
-  auto RVA = NT->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]
-                 .VirtualAddress;
-  void **Result = nullptr;
-  unsigned Matches = 0;
-  for (auto *DLL = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(Base + RVA);
-       DLL->Name; ++DLL) {
-    if (!DLL->OriginalFirstThunk)
-      return nullptr;
-    auto *Name =
-        reinterpret_cast<IMAGE_THUNK_DATA *>(Base + DLL->OriginalFirstThunk);
-    auto *Slot = reinterpret_cast<IMAGE_THUNK_DATA *>(Base + DLL->FirstThunk);
-    for (; Name->u1.AddressOfData; ++Name, ++Slot) {
-      if (IMAGE_SNAP_BY_ORDINAL(Name->u1.Ordinal))
-        continue;
-      auto *Entry = reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(
-          Base + Name->u1.AddressOfData);
-      if (std::strcmp(reinterpret_cast<const char *>(Entry->Name), "malloc"))
-        continue;
-      ++Matches;
-      Result = reinterpret_cast<void **>(&Slot->u1.Function);
-    }
-  }
-  return Matches == 1 ? Result : nullptr;
-}
-
-bool setMallocSlot(void **Slot, void *Function) {
-  DWORD Old = 0, Ignored = 0;
-  if (!VirtualProtect(Slot, sizeof(*Slot), PAGE_READWRITE, &Old))
-    return false;
-  InterlockedExchangePointer(Slot, Function);
-  return VirtualProtect(Slot, sizeof(*Slot), Old, &Ignored) != 0;
 }
 
 struct Object {
@@ -193,12 +157,13 @@ bool testWithoutPolicy() {
 }
 
 bool testActualAllocations() {
-  auto **Slot = findMallocSlot();
+  auto **Slot = feme::warp::test::findImportSlot("malloc");
   if (!Slot)
     return false;
   auto *Original = *Slot;
   OriginalMalloc = reinterpret_cast<Malloc>(Original);
-  bool Good = setMallocSlot(Slot, reinterpret_cast<void *>(&observeMalloc));
+  bool Good = feme::warp::test::setImportSlot(
+      Slot, reinterpret_cast<void *>(&observeMalloc));
   if (Good) {
     AllocationCalls = 0;
     ObserveAllocations = true;
@@ -242,7 +207,8 @@ bool testActualAllocations() {
       }
     }
   }
-  bool Restored = setMallocSlot(Slot, Original) && *Slot == Original;
+  bool Restored =
+      feme::warp::test::setImportSlot(Slot, Original) && *Slot == Original;
   std::printf(
       "Actual shared allocator calibration/order/failure: %s restored=%u\n",
       Good ? "PASS" : "FAIL", unsigned(Restored));

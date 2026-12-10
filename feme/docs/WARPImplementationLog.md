@@ -771,6 +771,36 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint256 admitted parent artifact storage
+
+Replace the experiment's uncharged stack artifact with a fallible, stable,
+granularity-rounded committed owner, including inline metadata/ranges and the
+optional executable stage. Reserve its complete mapping before allocation and
+hold its lease outside destruction until actual VirtualFree. Separately reserve
+the entire16MiB executable/groupshared arena before allocation. Native failure
+rolls back pending leases without modifying an existing owner. Failed frees
+retain charges; failed unwind removal retains the referenced mapping/imports.
+This closes those experimental storage lifetimes, not production compilation
+or worker/startup/image/full-stack/shared-transport accounting.
+
+Share the existing executable import-slot test helper rather than duplicate its
+PE traversal. Actual VirtualAlloc/VirtualFree observation checks exact charges
+before allocation and through deallocation, no allocator call on quota denial,
+unchanged output, bounded native null-return rollback and fresh recovery.
+Owner/arena failed-free and registered-unwind failure controls intentionally
+leave their backing charged until supervisor exit. On this ARM64 host the
+owner is131072 committed bytes and the retained negative-control baseline is
+33685504 bytes; each actual compiler job must restore that baseline. The
+registered-table control verifies preservation, not synthetic-code execution.
+Ordinary transports retain their real generated-code/unwind oracles.
+
+The first launch stopped before building because git-clang-format returned1
+after successfully formatting files; the corrected build/native9 pass54.53s.
+After adding actual registered-unwind failure coverage, the focused DXBC
+experiment also passes (`build-rel\w2-v256-{initial,unwind}-*`). Clean committed
+transport/full regressions remain pending. Protocol5/bridge24/profile242 and
+the public compiler path are unchanged. W2 remains incomplete.
+
 #### Checkpoint255 reusable process-wide admission ledger
 
 Move the existing policy, reservation and retained-memory callback code into

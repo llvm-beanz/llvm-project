@@ -1807,6 +1807,34 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint256 admits the experiment's actual parent artifact storage through
+that existing ledger. A fallible VirtualAlloc owner contains the complete
+inline metadata/ranges and optional executable stage at a stable address.
+Its full committed allocation is rounded to Windows allocation granularity
+and reserved before allocation. A deleter moves the owner's lease out before
+destruction, retaining it through VirtualFree. The full16MiB arena, including
+all committed code/data/padding and groupshared capacity, is separately reserved
+before allocation and remains charged through free. Failed native allocation
+rolls back the pending lease and preserves the previous output.
+
+Failed owner/arena frees retain their charges. Failed unwind-table deletion
+additionally leaves the referenced mapping and imported modules alive rather
+than creating dangling registered metadata. Executable-local import observation
+checks actual allocation/deallocation order, quota denial without allocation,
+native null-return rollback and fresh recovery; no worker or production imports
+are modified. Negative cleanup controls deliberately retain one owner and two
+arenas until the supervisor exits, including an actual registered table whose
+removal was failed. Those charges remain unavailable, and each subsequent job
+must restore that same explicit baseline. The registered-table negative control
+does not execute synthetic code; ordinary transports still execute and unwind
+through real generated code.
+
+This remains a test-only boundary with fixed experimental capacities, not a
+product shader limit. Worker allowances, images, full stacks, shared transport,
+startup infrastructure, general metadata validation and production callback
+integration remain required. The in-process construction counterexample is
+unchanged; no compiler-memory exclusion is selected.
+
 Checkpoint255 extracts the existing process-wide budget/reservation and
 retained-memory callback implementation from heap/table code into
 `WarpMemoryBudget.cpp`. Native heap consumers compile it exactly once.

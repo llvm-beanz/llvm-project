@@ -125,7 +125,7 @@ Mixed 16-byte uint/uint2/float append/consume records also pass exact unordered
 payload oracles, selected-view offsets, counter and byte guards, pipeline
 switches, replay and held code lifetime. Other payload/atomic combinations remain.
 Finite compute pipelines now validate captured reachable shader declarations
-against root-owned serialized signatures before acquiring a pipeline. Complete
+against root-owned normalized declarations before acquiring a pipeline. Complete
 visible array coverage, spaces/classes, raw/structured root descriptors, static
 sampler modes and native heap flags reuse the shared validator. Original-DXIL
 accept/reject fixtures also check retained wrappers and unchanged native output
@@ -1365,6 +1365,28 @@ MIN/MAX acceptance matrix. Other dimensions, addressing/comparison/
 anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
+
+### W2 admitted parent artifact storage (checkpoint256)
+
+The compiler-free experiment now reserves its actual granularity-rounded
+metadata/stage owner before a fallible committed VirtualAlloc and its complete
+16MiB executable/groupshared arena before allocation, using the existing
+process-wide ledger. Metadata views remain pinned to the stable owner.
+Charges survive destruction through actual VirtualFree; failed frees retain
+their charges, and failed unwind-table removal retains the referenced mapping
+and imports rather than freeing registered backing.
+
+Actual executable-local import observation checks pre-allocation charges,
+zero allocation calls on quota denial, unchanged output, native allocation
+failure rollback, charge-through-free and recovery. Bounded failure controls
+deliberately retain one owner and two arenas until supervisor exit, including
+a genuinely registered unwind table; their charges cannot be reused.
+Every compiler job must return to that explicit retained baseline. The shared
+ownership allocator test reuses the same private import-slot helper.
+Initial native9 pass54.53s; the additional registered-unwind control also
+passes. These are experimental owner/mapping lifetimes, not production
+compiler integration or admission of worker, startup, images, full stacks,
+shared transport and remaining runtime infrastructure. W2 remains incomplete.
 
 ### W2 reusable process-wide admission ledger (checkpoint255)
 
