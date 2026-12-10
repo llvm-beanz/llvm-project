@@ -154747,3 +154747,68 @@ compiler-memory exclusion, CTS qualification or W2 closure is claimed.
 
 The preceding9921772 bytes retain SHA256
 917767efdb01a6bd39f0cd8cfa9dd21dc2979ca66aba8cc1e4f99d4195ca19c7.
+
+# W2 checkpoint272: actual wide compiler-reflection execution
+
+Implementation2f6554fb2912 adds a finite DXIL compute fixture with65 distinct
+live raw SRVs in separate register spaces and one UAV. All66 reflected ranges,
+original requirements and static indices survive worker retirement and shared
+transport overwrite. Distinct inputs and weights have an independent scalar
+sum oracle that detects binding permutations. Guarded buffers verify input
+immutability, rebinding, denied access, cancellation, recovery and original-bank
+preservation; generated-code unwind is checked.
+
+The wide invocation uses count-sized native buffer records, logical binding
+rows and physical descriptor rows. Their three allocation-rounded admitted
+mappings total196608 bytes; execution verifies the live charge and exact
+restoration. Retain19 transaction controls, including malformed metadata,
+quota failure, native exit, active timeout and fresh final execution. This
+is actual66-row compute execution, not arbitrary shader acceptance.
+
+Initial unweighted execution passes1/11.63s and weighted direct execution
+passes separately. The first formatted four-test run passes4/29.49s but
+does not execute the wide RUN: clang-format wrapped the directive after env
+and merged CHECK lines. Preserve that log without claiming wide lit evidence.
+Protect RUN/CHECK/macro blocks and document the formatting hazard in
+feme\.instructions.md. Actual protected startup/empty/mixed/wide passes
+4/35.24s with shown native commands and complete output markers. Normalize
+43 preserved CRLF lines before staging; staged whitespace validation passes.
+
+Clean2f6554fb2912 passes rebuilt main/package provenance with matching compiler
+DLL hashes and no compiler warnings, native14/126.66s, both standalone windows
+and all object-buffer/inspection/arena/module/metadata controls. Nine exact
+17/19/21-control transports verify90 object plans, compiler-free linkage,
+actual zero-member job retirement and code/import/metadata retirement.
+Active timeout controls handle9301-10720 real requests and terminate at1000ms.
+Wide object packed50936/256/0, align4/4/1, section bound7, row metadata65536
+and arena262144 are measured. Owner65536, transport131072, startup125108224,
+precreation946536448 and retained-fault552730624 remain unchanged.
+
+A nested Python audit-template quoting error occurs after successful native
+runs. Correct the harness against preserved logs rather than rerunning or
+relabeling those results. Resume only the actual full suite after verifying
+the same clean source revision and same-shell FeMe Vulkan identity. Actual
+check-feme passes4594 expanded/1511 physical cases in854.87s,15 skipped/10
+unsupported. The exact physical set is271's plus Tools/warp-compiler-wide.hlsl.
+Evidence02dac87cb5c6 records the outcomes; logs use build-rel\w2-v272-*.
+Session validate_w2_v272.ps1, validate_w2_v272_full.ps1 and audit_w2_v272.py
+retain source/provenance/accounting/linkage/protected-history/exact-name checks.
+Generic feme\docs\Roadmap.md is unchanged.
+
+Next work must address the remaining production boundary, not infer public
+coverage from this fixture: integrate compiler isolation with actual UMD
+callbacks and lifetime admission, support general signatures/shaders and
+multiple-object/common/synthetic execution, account for complete loader/
+additional-stack/address lifetimes, and validate honest public broker quota
+denial and recovery. Remaining binding/resource/state/query/indirect/removal
+acceptance matrices also remain open.
+
+Unknown foreign texture layouts still require a verified storage/refusal
+contract or an explicit policy/architecture decision. Returning OOM for an
+unsupported layout is dishonest, and earlier HRESULT substitutions removed
+the device. No additional refusal exception, compiler-memory exclusion,
+public acceptance claim or W2 closure is authorized or recorded here.
+The conservative process-wide residency contract is unchanged.
+
+The preceding9926023 bytes retain SHA256
+c74ffb63e818b6792a9b5fab1ab810af0bea831b87e05c697415ebc1588291ae.
