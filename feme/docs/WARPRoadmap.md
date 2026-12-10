@@ -1378,6 +1378,13 @@ ERROR_SHARING_VIOLATION. This prevents a different intentionally leaked pin or
 live process from masking the missing lifetime. The new check fails before
 the fix and passes afterward, with unchanged startup/ledger extents.
 
+Clean6fe9d922cda6 passes native12/112.15s, refreshed owned package provenance
+and matching compiler DLL hashes. All eight17/19/21-control transports verify
+the new pin check, unchanged89849856-byte startup allowance and482476032-byte
+baseline. Actual same-shell-preflight check-feme passes4592 expanded/
+1509 physical cases/737.61s,15 skipped/10 unsupported, with exactly
+checkpoint264's names (`build-rel\w2-v265-*`).
+
 This fixes a test candidate's startup lifetime, not production worker
 integration, general loader accounting or W2 completion.
 

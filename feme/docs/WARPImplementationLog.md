@@ -790,6 +790,22 @@ The new regression reports startup-pin-retained=0 and exits1 before the fix
 eventual482476032-byte retained-fault baseline remain unchanged. This is not
 production broker integration or complete startup accounting; W2 remains open.
 
+The first clean focused run atd986f0bc4344 passes the executable's new pin
+check but fails two FileCheck consumers because their old cleanup-before-join
+ordering had not followed the deliberately changed fixture order. Keep that
+failure in build-rel\w2-v265-order-failure.log and its source log; do not
+reclassify it. Correct only the dependent check order in6fe9d922cda6.
+At that clean revision, main/package builds, owned provenance and matching
+compiler DLL hashes pass. Native12 passes112.15s. Both private-window paths
+and all eight17/19/21-control transports pass; each transport explicitly checks
+the surviving image pin, unchanged startup charge, exact mode order, per-job
+baseline restoration, zero active children and compiler-free static/PE linkage.
+
+Actual same-shell-preflight check-feme passes4592 expanded/1509 physical
+cases/737.61s,15 skipped/10 unsupported, preserving checkpoint264's exact names.
+Logs are build-rel\w2-v265-*; session validate_w2_v265.ps1/audit_w2_v265.py
+retain the audit. Public bridge24/profile242 and residency policy are unchanged.
+
 #### Checkpoint264 stopped-worker private-window transfer
 
 Add a nonallocating transfer between exclusively owned admission reservations:
