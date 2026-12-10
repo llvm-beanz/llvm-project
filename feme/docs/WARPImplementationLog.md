@@ -783,8 +783,19 @@ Private protocol7 adds two controls to every empty, raw/groupshared, external
 and mixed transport. The worker changes either the signature ABI version or
 its element count without damaging spans. Both must reject with zero invocation,
 retire correctly and leave the final normal execution successful. Six focused
-fixtures pass65.03s (`build-rel\w2-v263-initial-lit.log`); clean/full regression
-validation follows. No production behavior, bridge24/profile242, resource
+fixtures pass65.03s (`build-rel\w2-v263-initial-lit.log`). Clean30403bffe634
+builds main/package with matching DLL hashes and native provenance. Native11
+passes154.73s. All eight17/19/21-control transports check both signature
+rejections, zero generated-code invocation, exact control order, normal
+recovery, zero active children, restored imports and per-job482476032-byte
+retained-fault baseline restoration. Static/PE linkage remains compiler-free;
+including the shared Core version constant introduces no Core/compiler library.
+The79785984-byte main image,10027008-byte initial stack and89849856-byte
+startup allowance remain unchanged.
+
+Actual same-shell-preflight check-feme passes4591 expanded/1508 unique physical
+cases/860.89s,15 skipped/10 unsupported, preserving checkpoint262's exact names
+(`build-rel\w2-v263-*`). No production behavior, bridge24/profile242, resource
 classification or residency policy changes. General resource transport,
 startup lifetimes and production worker integration still keep W2 open.
 

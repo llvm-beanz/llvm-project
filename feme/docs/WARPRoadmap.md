@@ -1375,7 +1375,11 @@ not conventional user I/O signature elements. Valid-span packets with a wrong
 ABI version or a nonzero element count reject without invoking generated code;
 fresh normal execution still succeeds. Six focused fixtures pass65.03s.
 Private protocol7 adds these two negative controls to every existing transport.
-Clean/full regression validation follows. This does not generalize resource
+Clean30403bffe634 passes native11/154.73s and all eight17/19/21-control
+transports. Actual same-shell-preflight check-feme passes4591 expanded/
+1508 physical cases/860.89s,15 skipped/10 unsupported, preserving checkpoint262's
+exact names. Static/PE linkage remains compiler-free and startup extents/
+retained-fault charges remain unchanged. This does not generalize resource
 metadata or implement production worker integration; W2 remains incomplete.
 
 ### W2 mixed-resource compiler-free execution (checkpoint262)
