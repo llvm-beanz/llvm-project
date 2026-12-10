@@ -790,7 +790,20 @@ transports pass three lit controls/4.49s; expanded ownership checks pass3.46s.
 An actual DXIL buffer run retains flags16, signature8 bytes and one static index
 after overwrite; original function name and4-byte raw-root alignment survive.
 Evidence: `build-rel\w2-v254-{initial-*,retained-*}.log`.
-Clean public/full validation remains pending. Fixed64-record/64KiB metadata
+Clean1dd4c1da5f07 passes native9/50.51s, exact943 public controls/331.13s
+(941 required), all11 quota phases, existing actual native/bridge allocator
+probes and278 additional public root controls/130.72s. Both15-control empty,
+both17-control buffer and both19-control CRT transports pass. Independent
+auditing checks two retained-metadata successes/retirements per transport,
+malformed modes14/15 as applicable, no invocation on rejection and exact
+compiler-free static linkage. Actual same-shell FeMe-preflight check-feme
+passes4590 expanded/1507 unique physical in535.54s,15 skipped/10 unsupported,
+with every physical name equal253. Original getter is not DLL-exported.
+Both actual warmed construction observations remain585/152444 requests/
+cumulative requested bytes before admission, not retained/live/peak memory.
+Full evidence: `build-rel\w2-v254-{committed-*,check-feme,construction,
+supervisor-static-link,full-source}.log`; exact session audits retain source
+and selection identities. Fixed64-record/64KiB metadata
 capacities remain test-only and unadmitted, not a production policy. General
 signature validation/fixtures, fallible charged parent ownership and complete
 worker/startup/image/stack/shared lifetime integration still gate W2.

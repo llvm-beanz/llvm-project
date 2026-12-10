@@ -1380,6 +1380,13 @@ Existing paired empty/raw-UAV/CRT transports initially pass; the actual DXIL
 buffer control retains memory-write flags16, an8-byte compute signature and
 one static heap index. New malformed original-requirement and byte-span controls
 reject before invocation with intact guards and fresh successful recovery.
+Clean1dd4c1da5f07 passes native9/50.51s, exact943 public controls/331.13s
+(941 required), all11 quota phases and278 additional public root controls/
+130.72s. All six15/17/19-control transports pass metadata overwrite, malformed
+record/span, invocation and retirement checks. Actual same-shell FeMe-preflight
+`check-feme` passes4590 expanded/1507 unique physical in535.54s,15 skipped/
+10 unsupported; every physical name equals253. The supervisor still links only
+CPU runtime/LLVM Support/Demangle, with no compiler or original-getter export.
 Capacity limits remain checked test-prototype limits, not production admission
 or general shader/graphics acceptance. Complete general metadata validation and
 fixtures, fallible charged parent ownership, worker production integration,
