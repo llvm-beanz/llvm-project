@@ -771,6 +771,30 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint254 complete-field compute metadata transport
+
+The worker's public binding enumeration loses original function, root flags,
+raw-root eligibility/alignment and distinctions needed by later parent
+consumers. Add a private borrowed original-requirement getter; no new DLL export
+or bridge/profile change. Pointer-free protocol5 retains every original field.
+Also retain entry name, root-constant coordinates/minimum offset, sampler-heap
+use, static indices, signature bytes and side-effect flags. Bound counts/spans,
+reject capacity overflow explicitly and back stage views with parent-owned
+metadata, not the shared message. Test ownership by overwriting transport
+metadata/indices/requirements after the worker retires, before invocation.
+
+New modes14/15 corrupt original raw-root eligibility and an entry-name offset.
+Both reject with ERROR_INVALID_DATA, zero invocations, intact guards and fresh
+recovery; empty transports also cover the span failure. Initial paired six
+transports pass three lit controls/4.49s; expanded ownership checks pass3.46s.
+An actual DXIL buffer run retains flags16, signature8 bytes and one static index
+after overwrite; original function name and4-byte raw-root alignment survive.
+Evidence: `build-rel\w2-v254-{initial-*,retained-*}.log`.
+Clean public/full validation remains pending. Fixed64-record/64KiB metadata
+capacities remain test-only and unadmitted, not a production policy. General
+signature validation/fixtures, fallible charged parent ownership and complete
+worker/startup/image/stack/shared lifetime integration still gate W2.
+
 #### Checkpoint253 native normalized-root consumer
 
 Replace native pipeline serialized-root parsing with checked readers over the

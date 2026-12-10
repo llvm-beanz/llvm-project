@@ -1785,6 +1785,28 @@ generic earlier out-of-memory would not prove that phase. All11 distinct
 denial diagnostics and recovery remain required. These root-path changes do not
 admit general compiler/JIT construction or exclude any lifetime from the cap.
 
+Checkpoint254 replaces lossy public requirement enumeration in the worker
+experiment with a private borrowed view of the complete original declarations.
+Its pointer-free protocol5 carries function-name spans, original resource class,
+register/space/count, root flags/eligibility/alignment, sampler mode and complete
+heap/view/component classification. Execution reflection also retains entry
+name, all root-constant coordinates/minimum offset, sampler-heap use, static
+indices, serialized signature and side-effect flags rather than synthesizing
+empty/default values in the parent. Existing stage/shape/groupshared and range
+fields remain.
+
+Checked counted tails fit a fixed test metadata arena; capacity failure is
+explicit, never truncation. The parent bounds all spans/counts and validates
+the current fixture's original declarations before importing the stage.
+It copies metadata into its own stable owner before lending views. Overwriting
+the dead worker's shared metadata, indices and requirement records must not
+change the stage's signature/reflection or retained original names/alignment.
+Malformed original-record and overflowed-span packets must not invoke code.
+This preserves complete fields for the experimental compute fixtures; it does
+not validate arbitrary signature semantics, establish general shader coverage,
+make fixed test capacities production limits or admit the arena/worker lifetime.
+Fallible admitted ownership and production integration remain required.
+
 The 2026-12-07 decision selects bounded memory admission instead of requiring
 isolated-host pressure/priority-ordering evidence for the W2 development
 profile. The selected acceptance claim is **bounded admission plus correct

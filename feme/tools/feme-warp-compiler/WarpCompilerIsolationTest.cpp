@@ -46,8 +46,9 @@ constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 4;
+constexpr std::uint32_t ProtocolVersion = 5;
 constexpr std::uint32_t MaxBindings = 64;
+constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
 constexpr std::uint32_t SharedCapacity = 65536;
 constexpr DWORD WorkerLimitFlags =
@@ -73,14 +74,18 @@ enum class Control : std::uint32_t {
   BadMetadata,
   BadReflection,
   MissingSymbol,
-  BadSymbolPacket
+  BadSymbolPacket,
+  BadOriginalRequirement,
+  BadMetadataSpan
 };
 
 bool transportsCode(Control Mode) {
   return Mode == Control::Relocate || Mode == Control::BadPacket ||
          Mode == Control::BadEntry || Mode == Control::BadMetadata ||
          Mode == Control::BadReflection || Mode == Control::MissingSymbol ||
-         Mode == Control::BadSymbolPacket;
+         Mode == Control::BadSymbolPacket ||
+         Mode == Control::BadOriginalRequirement ||
+         Mode == Control::BadMetadataSpan;
 }
 
 enum class Request : std::uint32_t {
@@ -110,12 +115,32 @@ struct RemoteRange {
   std::uint32_t Class = 0, Namespace = 0;
 };
 
+struct MetadataSpan {
+  std::uint32_t Offset = 0, Size = 0;
+};
+
+struct RemoteRequirement {
+  MetadataSpan Function;
+  std::uint32_t Class = 0, Space = 0, Register = 0, Count = 0;
+  std::uint32_t RequiredRootFlags = 0, IsRawBuffer = 0;
+  std::uint32_t RootBufferAlignment = 0, SamplerMode = UINT32_MAX;
+  std::uint32_t HeapClass = 0, BufferKind = UINT32_MAX;
+  std::uint32_t ImageKind = 0, ComponentType = 0;
+};
+
 struct RemoteReflection {
   std::uint32_t RangeCount = 0, RequirementCount = 0;
   std::uint32_t HeapSize[3]{}, RootConstantSize = 0;
+  std::uint32_t RootConstantSpace = 0, RootConstantRegister = 0;
+  std::uint32_t RootConstantMinOffset = 0, UsesSamplerHeap = 0;
+  std::uint32_t SideEffectFlags = 0, StaticHeapIndexCount = 0;
+  std::uint32_t MetadataSize = 0;
+  MetadataSpan EntryName, Signature;
   std::uint64_t SharedSize = 0, SharedAlignment = 1;
   std::array<RemoteRange, MaxBindings> Ranges{};
-  std::array<FeMeWarpBindingRequirement, MaxBindings> Requirements{};
+  std::array<RemoteRequirement, MaxBindings> Requirements{};
+  std::array<std::uint32_t, MaxBindings> StaticHeapIndices{};
+  std::array<std::uint8_t, MetadataCapacity> Metadata{};
 };
 
 struct Message {
@@ -408,7 +433,10 @@ HRESULT reflect(void *Shader, Message &M) {
   const auto &Stage = feme::warp::getExecutableStage(Shader);
   const auto &Info = Stage.getResourceInfo();
   auto &R = M.Reflection;
-  if (Info.BoundRanges.size() > R.Ranges.size()) {
+  const auto Requirements = feme::warp::getOriginalBindingRequirements(Shader);
+  if (Info.BoundRanges.size() > R.Ranges.size() ||
+      Requirements.size() > R.Requirements.size() ||
+      Info.StaticHeapIndices.size() > R.StaticHeapIndices.size()) {
     std::fputs("Compiler worker reflection exceeds test transport capacity\n",
                stderr);
     return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
@@ -417,6 +445,29 @@ HRESULT reflect(void *Shader, Message &M) {
   R.HeapSize[1] = Info.ReservedImageHeapSize;
   R.HeapSize[2] = Info.ReservedSamplerHeapSize;
   R.RootConstantSize = Info.RootConstantSize;
+  R.RootConstantSpace = Info.RootConstantSpace;
+  R.RootConstantRegister = Info.RootConstantRegister;
+  R.RootConstantMinOffset = Info.RootConstantMinOffset;
+  R.UsesSamplerHeap = Info.UsesSamplerHeap;
+  R.SideEffectFlags = Stage.SideEffectFlags;
+  auto Append = [&](const void *Data, size_t Size, MetadataSpan &Span) {
+    if (Size > R.Metadata.size() - R.MetadataSize)
+      return false;
+    Span = {R.MetadataSize, static_cast<std::uint32_t>(Size)};
+    if (Size)
+      std::memcpy(R.Metadata.data() + R.MetadataSize, Data, Size);
+    R.MetadataSize += Span.Size;
+    return true;
+  };
+  const auto Signature = Stage.getSignature();
+  if (!Append(Info.EntryName.data(), Info.EntryName.size(), R.EntryName) ||
+      !Append(Signature.data(), Signature.size(), R.Signature)) {
+    std::fputs("Compiler worker metadata exceeds test transport capacity\n",
+               stderr);
+    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
+  for (auto Index : Info.StaticHeapIndices)
+    R.StaticHeapIndices[R.StaticHeapIndexCount++] = Index;
   R.SharedSize = Stage.GroupSharedReqs.Size;
   R.SharedAlignment = Stage.GroupSharedReqs.Alignment;
   for (const auto &Range : Info.BoundRanges)
@@ -426,22 +477,28 @@ HRESULT reflect(void *Shader, Message &M) {
                                 Range.HeapBase,
                                 std::uint32_t(Range.Class),
                                 std::uint32_t(Range.Namespace)};
-  for (unsigned I = 0; I <= R.Requirements.size(); ++I) {
-    FeMeWarpBindingRequirement Requirement;
-    auto Result = FeMeWarpGetComputeBindingRequirement(Shader, I, &Requirement);
-    if (Result == 1)
-      return S_OK;
-    if (Result)
-      return Result;
-    if (I == R.Requirements.size()) {
-      std::fputs(
-          "Compiler worker requirements exceed test transport capacity\n",
-          stderr);
+  for (const auto &Requirement : Requirements) {
+    auto &Output = R.Requirements[R.RequirementCount++];
+    if (!Append(Requirement.Function.data(), Requirement.Function.size(),
+                Output.Function)) {
+      std::fputs("Compiler worker requirement names exceed test capacity\n",
+                 stderr);
       return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
     }
-    R.Requirements[R.RequirementCount++] = Requirement;
+    Output.Class = std::uint32_t(Requirement.Class);
+    Output.Space = Requirement.Space;
+    Output.Register = Requirement.Register;
+    Output.Count = Requirement.Count;
+    Output.RequiredRootFlags = Requirement.RequiredRootFlags;
+    Output.IsRawBuffer = Requirement.IsRawBuffer;
+    Output.RootBufferAlignment = Requirement.RootBufferAlignment;
+    Output.SamplerMode = Requirement.SamplerMode.value_or(UINT32_MAX);
+    Output.HeapClass = Requirement.HeapClass;
+    Output.BufferKind = Requirement.BufferKind;
+    Output.ImageKind = Requirement.ImageKind;
+    Output.ComponentType = Requirement.ComponentType;
   }
-  return E_UNEXPECTED;
+  return S_OK;
 }
 
 int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
@@ -526,6 +583,10 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
           M.Entry = UINT64_MAX;
         if (M.Mode == Control::BadReflection)
           M.Reflection.Ranges[0].HeapBase = UINT32_MAX;
+        if (M.Mode == Control::BadOriginalRequirement)
+          M.Reflection.Requirements[0].IsRawBuffer = 2;
+        if (M.Mode == Control::BadMetadataSpan)
+          M.Reflection.EntryName.Offset = UINT32_MAX;
       }
     } else {
       M.Result = Compile(Words, Count, &Shader, &M.Info);
@@ -566,6 +627,7 @@ struct ExecutableArtifact {
   unsigned ImportCount = 0, MissingSymbols = 0;
   unsigned Count = 0, Transfers = 0;
   unsigned Invocations = 0;
+  RemoteReflection Reflection;
   std::array<feme::cpu::BoundResourceRange, MaxBindings> Ranges{};
   std::optional<feme::cpu::ExecutableStage> Stage;
 
@@ -602,6 +664,7 @@ struct ExecutableArtifact {
   bool importStage(const Message &M) {
     if (Stage || !valid(M))
       return false;
+    Reflection = M.Reflection;
     for (unsigned I = 0; I < M.Reflection.RangeCount; ++I) {
       const auto &R = M.Reflection.Ranges[I];
       Ranges[I] = {R.Space,
@@ -612,7 +675,17 @@ struct ExecutableArtifact {
                    feme::cpu::BoundResourceNamespace(R.Namespace)};
     }
     feme::cpu::ResourceInfoView Info;
-    Info.RootConstantSize = M.Reflection.RootConstantSize;
+    Info.EntryName = llvm::StringRef(
+        reinterpret_cast<const char *>(Reflection.Metadata.data() +
+                                       Reflection.EntryName.Offset),
+        Reflection.EntryName.Size);
+    Info.RootConstantSize = Reflection.RootConstantSize;
+    Info.RootConstantSpace = Reflection.RootConstantSpace;
+    Info.RootConstantRegister = Reflection.RootConstantRegister;
+    Info.RootConstantMinOffset = Reflection.RootConstantMinOffset;
+    Info.UsesSamplerHeap = Reflection.UsesSamplerHeap;
+    Info.StaticHeapIndices = {Reflection.StaticHeapIndices.data(),
+                              Reflection.StaticHeapIndexCount};
     Info.ReservedResourceHeapSize = M.Reflection.HeapSize[0];
     Info.ReservedImageHeapSize = M.Reflection.HeapSize[1];
     Info.ReservedSamplerHeapSize = M.Reflection.HeapSize[2];
@@ -629,8 +702,11 @@ struct ExecutableArtifact {
                                      M.Info.GroupSize[2]},
         feme::cpu::GroupSharedRequirements{M.Reflection.SharedSize,
                                            M.Reflection.SharedAlignment},
-        0, llvm::ArrayRef<std::uint8_t>{}, M.ExecutionFlags & 1,
-        M.ExecutionFlags & 2);
+        Reflection.SideEffectFlags,
+        llvm::ArrayRef<std::uint8_t>(Reflection.Metadata.data() +
+                                         Reflection.Signature.Offset,
+                                     Reflection.Signature.Size),
+        M.ExecutionFlags & 1, M.ExecutionFlags & 2);
     return true;
   }
 
@@ -893,6 +969,36 @@ struct ExecutableArtifact {
 
   bool validReflection(const Message &M) const {
     const auto &R = M.Reflection;
+    auto ValidSpan = [&](MetadataSpan Span) {
+      return Span.Offset <= R.MetadataSize &&
+             Span.Size <= R.MetadataSize - Span.Offset;
+    };
+    if (R.RangeCount > R.Ranges.size() ||
+        R.RequirementCount > R.Requirements.size() ||
+        R.StaticHeapIndexCount > R.StaticHeapIndices.size() ||
+        R.MetadataSize > R.Metadata.size() || !ValidSpan(R.EntryName) ||
+        !R.EntryName.Size || !ValidSpan(R.Signature) || R.UsesSamplerHeap > 1 ||
+        (R.SideEffectFlags & ~0x3fu))
+      return false;
+    auto Indices = llvm::ArrayRef<std::uint32_t>(R.StaticHeapIndices.data(),
+                                                 R.StaticHeapIndexCount);
+    if (!std::is_sorted(Indices.begin(), Indices.end()) ||
+        std::adjacent_find(Indices.begin(), Indices.end()) != Indices.end())
+      return false;
+    for (unsigned I = 0; I < R.RequirementCount; ++I) {
+      const auto &Requirement = R.Requirements[I];
+      if (!ValidSpan(Requirement.Function) || !Requirement.Function.Size ||
+          Requirement.Class > 3 || !Requirement.Count ||
+          Requirement.IsRawBuffer > 1 ||
+          (Requirement.RequiredRootFlags & ~0xfffu) ||
+          (Requirement.SamplerMode != UINT32_MAX &&
+           Requirement.SamplerMode > 1) ||
+          Requirement.HeapClass > 2 ||
+          (Requirement.BufferKind != UINT32_MAX &&
+           Requirement.BufferKind > 2) ||
+          Requirement.ComponentType > 3)
+        return false;
+    }
     if (R.RootConstantSize || R.HeapSize[1] || R.HeapSize[2])
       return false;
     if (!M.Bindings)
@@ -911,11 +1017,12 @@ struct ExecutableArtifact {
     const auto &Requirement = R.Requirements[0];
     return !Range.Space && !Range.Register && Range.Count == 1 &&
            !Range.Class && Range.Namespace == 2 &&
-           Range.HeapBase < R.HeapSize[0] &&
-           Requirement.Size == sizeof(Requirement) && !Requirement.Space &&
+           Range.HeapBase < R.HeapSize[0] && !Requirement.Space &&
            !Requirement.Register && Requirement.Count == 1 &&
-           !Requirement.Class && Requirement.Namespace == 2 &&
-           !Requirement.Kind && !Requirement.StructuredStride &&
+           Requirement.Class == 1 && !Requirement.HeapClass &&
+           !Requirement.BufferKind && Requirement.IsRawBuffer == 1 &&
+           Requirement.RootBufferAlignment == 4 &&
+           !Requirement.RequiredRootFlags && !Requirement.ComponentType &&
            !Requirement.ImageKind && Requirement.SamplerMode == UINT32_MAX;
   }
 
@@ -1089,8 +1196,47 @@ struct ExecutableArtifact {
     return Good;
   }
 
-  bool invoke(const Message &M) {
+  bool invoke(Message &M) {
     if (!importStage(M))
+      return false;
+    // The stage must not borrow the worker's shared transport storage.
+    M.Reflection.Metadata.fill(0xac);
+    M.Reflection.StaticHeapIndices.fill(UINT32_MAX);
+    M.Reflection.Requirements.fill({});
+    const auto Info = Stage->getResourceInfo();
+    const auto *Bytes = Reflection.Metadata.data();
+    bool MetadataGood =
+        Info.EntryName ==
+            llvm::StringRef(reinterpret_cast<const char *>(
+                                Bytes + Reflection.EntryName.Offset),
+                            Reflection.EntryName.Size) &&
+        Info.RootConstantSize == Reflection.RootConstantSize &&
+        Info.RootConstantSpace == Reflection.RootConstantSpace &&
+        Info.RootConstantRegister == Reflection.RootConstantRegister &&
+        Info.RootConstantMinOffset == Reflection.RootConstantMinOffset &&
+        Info.UsesSamplerHeap == bool(Reflection.UsesSamplerHeap) &&
+        Info.StaticHeapIndices ==
+            llvm::ArrayRef<std::uint32_t>(Reflection.StaticHeapIndices.data(),
+                                          Reflection.StaticHeapIndexCount) &&
+        Stage->SideEffectFlags == Reflection.SideEffectFlags &&
+        Stage->getSignature() ==
+            llvm::ArrayRef<std::uint8_t>(Bytes + Reflection.Signature.Offset,
+                                         Reflection.Signature.Size);
+    if (M.Bindings) {
+      const auto &Requirement = Reflection.Requirements[0];
+      MetadataGood &=
+          Requirement.IsRawBuffer == 1 &&
+          Requirement.RootBufferAlignment == 4 &&
+          llvm::StringRef(reinterpret_cast<const char *>(
+                              Bytes + Requirement.Function.Offset),
+                          Requirement.Function.Size) == Info.EntryName;
+    }
+    std::printf("Transported metadata flags=%u signature=%u indices=%u "
+                "bytes=%u retained-after-overwrite=1: %s\n",
+                Reflection.SideEffectFlags, Reflection.Signature.Size,
+                Reflection.StaticHeapIndexCount, Reflection.MetadataSize,
+                MetadataGood ? "PASS" : "FAIL");
+    if (!MetadataGood)
       return false;
     if (M.Bindings)
       return invokeBindings(M);
@@ -1436,11 +1582,15 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                 unsigned(RejectedOperation), Artifact.Invocations,
                 unsigned(Artifact.guardsIntact()), Good ? "PASS" : "FAIL");
   } else if (Mode == Control::BadPacket || Mode == Control::BadEntry ||
-             Mode == Control::BadMetadata || Mode == Control::BadReflection) {
+             Mode == Control::BadMetadata || Mode == Control::BadReflection ||
+             Mode == Control::BadOriginalRequirement ||
+             Mode == Control::BadMetadataSpan) {
     Good &= Result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && M.Entered &&
             M.Returned && M.Destroyed && !M.MemoryFailure &&
             !Artifact.Invocations && !Artifact.valid(M);
-    if (Mode == Control::BadEntry || Mode == Control::BadReflection)
+    if (Mode == Control::BadEntry || Mode == Control::BadReflection ||
+        Mode == Control::BadOriginalRequirement ||
+        Mode == Control::BadMetadataSpan)
       Good &= M.Result == S_OK && M.StageAlive &&
               RejectedOperation == Request::None;
     else
@@ -1569,9 +1719,12 @@ int wmain(int Argc, wchar_t **Argv) {
           Control::Timeout, Control::Compile, Control::Relocate,
           Control::BadMetadata, Control::BadPacket, Control::BadEntry,
           Control::MixedAdmission, Control::BadReflection,
+          Control::BadOriginalRequirement, Control::BadMetadataSpan,
           Control::MissingSymbol, Control::BadSymbolPacket,
           Control::Relocate}) {
-      if ((Mode == Control::BadReflection && !Bindings) ||
+      if (((Mode == Control::BadReflection ||
+            Mode == Control::BadOriginalRequirement) &&
+           !Bindings) ||
           ((Mode == Control::MissingSymbol ||
             Mode == Control::BadSymbolPacket) &&
            !Externals))

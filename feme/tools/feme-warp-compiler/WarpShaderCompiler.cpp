@@ -1642,6 +1642,11 @@ feme::warp::getExecutableStage(void *Compiled) {
   return *static_cast<CompiledShader *>(Compiled)->Storage->Stage;
 }
 
+llvm::ArrayRef<feme::dxil::ShaderBindingRequirement>
+feme::warp::getOriginalBindingRequirements(void *Compiled) {
+  return static_cast<CompiledShader *>(Compiled)->Storage->Bindings;
+}
+
 std::int32_t FeMeWarpCompileRawDXBC(const std::uint32_t *Tokens,
                                     std::uint32_t Count, void **Compiled,
                                     FeMeWarpCompiledShaderInfo *Info) {

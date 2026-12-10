@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 complete-field compute metadata transport (checkpoint254)
+
+The compiler-free-parent experiment now preserves every original binding
+requirement field rather than enumerating the lossy public binding ABI. Its
+private protocol5 also retains entry names, complete root-constant coordinates/
+minimum offset, sampler-heap usage, static heap indices, signature bytes and
+stage side effects. Parent-owned fixed metadata storage backs borrowed stage
+views; overwriting the retired worker's transport names/signature/indices/
+requirements leaves invocation metadata intact.
+
+Existing paired empty/raw-UAV/CRT transports initially pass; the actual DXIL
+buffer control retains memory-write flags16, an8-byte compute signature and
+one static heap index. New malformed original-requirement and byte-span controls
+reject before invocation with intact guards and fresh successful recovery.
+Capacity limits remain checked test-prototype limits, not production admission
+or general shader/graphics acceptance. Complete general metadata validation and
+fixtures, fallible charged parent ownership, worker production integration,
+startup/image/stack/shared lifetime accounting and other W2 gates remain.
+
 ### W2 native normalized-root consumer (checkpoint253)
 
 Native compute pipeline validation now projects the retained root's actual

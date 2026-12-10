@@ -12,6 +12,7 @@
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "feme/Target/CPU/CompiledStage.h"
+#include "feme/Transforms/DXIL/RootBindingPlan.h"
 
 namespace feme::warp {
 
@@ -30,6 +31,8 @@ compileDXILProgram(const std::uint32_t *Program, std::uint32_t Count,
 
 // Borrowed until the non-null compiled shader is destroyed.
 const cpu::ExecutableStage &getExecutableStage(void *Compiled);
+llvm::ArrayRef<dxil::ShaderBindingRequirement>
+getOriginalBindingRequirements(void *Compiled);
 
 } // namespace feme::warp
 
