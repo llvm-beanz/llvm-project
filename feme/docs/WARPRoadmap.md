@@ -1366,6 +1366,33 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 bounded native DLL-image admission (checkpoint266)
+
+The compiler-worker candidate now pins and measures its static DLL closure
+before child creation. Temporary native image inspections have enforced
+MapViewOfFile3 address bounds and precharged capacity; growth requires another
+actual allocation unit from the shared ledger. Charges survive unmap/close
+failure, and all file pins survive unverified child retirement. Ready children
+must match admitted file identities, unique mappings and measured extents.
+
+Actual ARM64 KERNEL32 mappings exceeded rounded PE header sizes, so header-only
+admission was rejected rather than blessed. A later focused run also found
+Windows-inserted apphelp.dll outside the static closure; conservatively admit
+that measured image and its static dependencies even when unused. Neither case
+is a memory exclusion or another clean-refusal exception.
+
+New isolated tests exercise denial before mapping, actual bounded native
+mapping failure with denied extension, exact-full-cap success charged through
+unmap, and failed-unmap retention. The current allowance is125108224 bytes,
+including35258368 bytes for14 admitted DLLs; actual loaded image inventories
+are checked independently on every child, not inferred from that allowance.
+
+This advances a test candidate, not production residency admission. General
+dynamic loader/additional-stack/address lifetimes, general fallible transport,
+production worker/callback integration, real public broker quota fixtures and
+remaining binding/resource/state/query/indirect/removal matrices still prevent
+W2 closure.
+
 ### W2 image pin through unverified retirement (checkpoint265)
 
 The worker's startup allowance already survived failed retirement, but its

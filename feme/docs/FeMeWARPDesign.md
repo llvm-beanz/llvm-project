@@ -1807,6 +1807,36 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint266 extends the experimental precreation allowance to pinned static
+DLL dependencies. Resolve already-loaded names and API-set hosts by balanced
+module references; inspect other ordinary imports from pinned System32 files
+without running their initialization. Windows can additionally load apphelp.dll
+without a PE import, so the candidate conservatively admits that image and its
+static closure whether or not a particular child loads it. Unknown or repeated
+image identities reject before compilation. The fixed inventory is a fixture
+capacity, not a product DLL limit.
+
+Header SizeOfImage alone is insufficient on native ARM64 hybrid images:
+KERNEL32's actual mapping exceeded its allocation-rounded header size. Inspect
+native SEC_IMAGE mappings under documented MapViewOfFile3 address requirements,
+with an actual free high-address range bounded by already-held allowance.
+An insufficient native mapping can grow only after reserving and transferring
+one additional allocation unit; denied growth never maps outside the old bound.
+Keep this temporary charge through actual unmap and mapping-handle close, and
+retain it on cleanup failure. No mapped code or DLL initialization is invoked.
+The eventual full startup reservation precedes child creation and pins every
+admitted file through verified retirement. After readiness, compare each actual
+loaded image's file identity and entire mapping extent against that inventory.
+
+An isolated native regression fills only the software admission ledger, not
+system memory: one-byte-short denial makes no mapping call, constrained native
+mapping denies growth at a full ledger, an exact-cap success stays charged
+through unmap, and failed unmap retains the charge even after test-only native
+cleanup. These checks cover measured static/compatibility images, not arbitrary
+dynamic loading, additional stacks, complete address lifetimes or production
+compiler integration. Those W2 requirements remain open; the selected residency
+contract and the experimental private window are unchanged.
+
 Checkpoint265 keeps the executable file pin, not merely its admission charge,
 when worker retirement remains unverified. Losing the file identity while a
 child may still use the image violates the same lifetime being reserved.

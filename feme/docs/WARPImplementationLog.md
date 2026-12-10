@@ -771,6 +771,45 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint266 bounded native DLL-image admission
+
+Extend the compiler-worker test candidate's startup inventory to pinned static
+DLL files and balanced references for already-loaded names/API-set hosts.
+Inspect native SEC_IMAGE mappings without invoking mapped code or DllMain.
+Every temporary view is precharged and constrained to an actual free high
+address range through documented MapViewOfFile3 address requirements. A failed
+bounded native mapping can retry only after another allocation unit is admitted
+and transferred into that reservation. Verify actual mapping extents; retain
+the charge when actual unmap or mapping-handle close fails.
+
+The original header-only dependency attempt correctly rejected KERNEL32:
+1495040 header bytes rounded to1507328 did not cover its actual1519616-byte
+native hybrid mapping. A bounded1572864-byte native inspection does. Preserve
+build-rel\w2-v266-initial-loader.log and the session range probes. The first
+new focused run passes the inspection-memory regression but refuses unexpected
+apphelp.dll in the child (build-rel\w2-v266-initial-lit.log). Windows may insert
+that compatibility image outside the PE import graph. Admit its measured static
+closure before creation even when unused; do not disable compatibility handling
+or silently bless an unknown image. The corrected two-test run passes in3.44s
+(build-rel\w2-v266-apphelp-lit.log).
+
+Before any compilation, ready-child enumeration must match pinned identities,
+unique images and actual extents within the inventory. All dependency pins and
+the full allowance survive unverified retirement. This host's14 admitted DLLs
+require35258368 bytes; root image79822848 plus10027008 initial stack gives
+125108224 startup bytes. The two retained startup-fault fixtures increase the
+eventual baseline to552992768 bytes. These are observed fixture accounting,
+not new product limits or a complete dynamic-loader proof.
+
+The new standalone inspection-memory mode uses admission tokens, never host
+pressure. It checks one-byte-short denial with zero native maps, actual native
+failure under an enforced insufficient range with extension denied by the full
+ledger, exact-full-cap success charged through real unmap, and failed-unmap
+retention with test-only backing retirement and restored imports.
+Public bridge24/profile242/private protocol7 and residency policy are unchanged.
+General loader/stack/address accounting, fallible artifact transport, production
+broker integration and the other existing W2 operation gates remain open.
+
 #### Checkpoint265 executable pin through unverified retirement
 
 The isolation candidate retained its startup charge on unverified child

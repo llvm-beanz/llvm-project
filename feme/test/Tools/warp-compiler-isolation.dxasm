@@ -30,6 +30,7 @@ ret
 // CHECK: Worker failed-join startup-pin-retained=1: PASS
 // CHECK: Worker startup cleanup charged-through-close=1 retained={{[0-9]+}} import-restored=1 recovery=1: PASS
 // CHECK: Worker startup image={{[0-9]+}} stack={{[0-9]+}} mapped-image={{[0-9]+}} reserved-stack={{[0-9]+}} pinned=1: PASS
+// CHECK: Worker loaded images count={{[0-9]+}} admitted-dlls={{[0-9]+}} mapped-image-bytes={{[0-9]+}} allowance={{[0-9]+}} pinned=1: PASS
 // CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
 // CHECK: mode=2 result=0x8007000e {{.*}}entered=1 {{.*}}active=0: PASS
