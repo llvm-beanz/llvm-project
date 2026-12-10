@@ -797,8 +797,26 @@ The new focused regression fails0xc0000005 before the fix; all seven
 compiler/root/transport fixtures then pass17.00s. Superseded broad validation
 was stopped; `w2-v261-pre-guard-*` and `w2-v261-guard-{repro,fix}*` retain that
 history, not final-code acceptance.
-Clean main/package, public root/admission,
-allocation-free observer and full validation are pending. The supervisor adds
+Clean guarded3210af44782d builds main/package with matching compiler DLL
+hashes/native provenance. Native10 passes57.60s; exact943 public controls
+(941 required) pass330.84s; all11 quota phases, three calibrated allocator
+probes and278 additional public root controls/198.53s pass. Both native and
+normalized root allocation observers pass, with normalized match/rejection/
+error/recovery still making zero observed CRT allocations. All six15/17/19-
+control transports check retained root metadata, exact reader-error propagation,
+recovery and per-job482476032-byte retained-fault baseline restoration.
+The worker's79785984-byte main image still fits79822848 admitted bytes;
+the10027008-byte stack and89849856-byte startup allowance are unchanged.
+
+The calibrated construction observer still demonstrates unadmitted compiler
+work: warmed success583 requests/151356 cumulative bytes before first admission;
+first-callback denial585/152444, with genuine E_OUTOFMEMORY, null shader and
+restored imports. These are direct-import cumulative requests, not total/live/
+peak memory. Actual same-shell-preflight check-feme passes4590 expanded/
+1507 unique physical cases/522.84s,15 skipped/10 unsupported, preserving
+checkpoint260's exact names. Final logs use `build-rel\w2-v261-*`.
+
+The supervisor adds
 FeMeWarpRootValidation/FeMeDXILBindingRuntime and LLVM BinaryFormat/TargetParser
 to its existing CPU runtime/Support linkage; it remains free of compiler DLL,
 IR, MLIR and ORC dependencies. General metadata/signature fixtures, remaining

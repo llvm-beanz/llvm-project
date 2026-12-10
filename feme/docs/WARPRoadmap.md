@@ -1375,6 +1375,13 @@ root compatibility logic. The parent projects retained original requirements
 after shared metadata has been overwritten and checks compatible roots,
 wrong-space rejection, exact reader-error propagation and fresh recovery.
 Six initial compiler/transport fixtures pass13.09s.
+Clean guarded3210af44782d passes native10/57.60s, exact943 public controls/
+330.84s, all11 quota phases,278 additional root controls/198.53s and both
+calibrated allocation-free root observers. All six15/17/19-control transports
+pass shared root checking after metadata overwrite. Actual check-feme passes
+4590 expanded/1507 physical cases/522.84s,15 skipped/10 unsupported, preserving
+checkpoint260's exact names. The guard-order regression and verified fix are
+retained separately in the implementation log.
 
 The parent adds only the borrowed DXIL binding runtime and its BinaryFormat/
 TargetParser/Support dependencies, not IR, MLIR, ORC or the compiler DLL.
