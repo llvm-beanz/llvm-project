@@ -771,6 +771,38 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint262 mixed-resource compiler-free execution
+
+Extend the private experiment from empty/raw-only reflection to paired SM5.1
+and DXIL execution of the existing mixed root-compatibility shader. Its five
+declarations cover a nonuniform two-texture SRV array, texture UAV, sampler,
+raw UAV and CBV across independent spaces. The DXBC assembly is generated from
+that HLSL using the installed SDK compiler and checked through dxbc-as; tests
+do not acquire a new SDK compiler dependency.
+
+Private protocol6 adds the mixed selector while preserving existing empty,
+raw/groupshared and external-symbol controls. The parent validates unique
+declaration/range coverage, independent2/3/1 buffer/image/sampler prefixes and
+complete original resource classifications before importing owned reflection.
+Five normalized root bindings reuse the production checker after worker death
+and shared metadata overwrite. A duplicate buffer identity with valid disjoint
+physical slots and a wrong image dimension reject with zero invocation.
+
+Borrowed preparation executes two groups against independent point/linear/null
+oracles, live output/CBV/sampler rebinding, actual access denial, cancellation
+without resource access, unwind and recovery. Every source word, unused output
+texel, retired output and guard is checked. An initial diagnostic correctly
+fails because the fixture supplied ResourceKind::CBuffer to the non-promoted
+CBV raw-load ABI; using the existing raw descriptor ABI repairs the fixture
+without changing production lowering/runtime semantics.
+
+The strengthened paired fixtures pass52.48s, including native root
+compatibility (`build-rel\w2-v262-strengthened-lit.log`). Clean main/package,
+eight transport and full regression validation follow. Production bridge24/
+profile242, feature advertisements and residency policy are unchanged.
+General signature/resource validation, additional startup lifetimes, production
+worker integration and remaining admitted-operation matrices still keep W2 open.
+
 #### Checkpoint261 shared compiler-free normalized root validation
 
 Extract the existing normalized root projection/checker from

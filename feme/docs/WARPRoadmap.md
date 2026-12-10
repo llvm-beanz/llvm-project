@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 mixed-resource compiler-free execution (checkpoint262)
+
+The isolated compiler-free parent now executes paired SM5.1/DXIL shaders
+containing a divergent two-texture SRV array, texture UAV, sampler table,
+raw UAV and CBV in independent register spaces. All five original declarations
+and physical ranges survive worker retirement and shared metadata overwrite.
+The parent checks unique declaration/range coverage, independent heap prefixes
+and complete resource classifications before using the shared normalized-root
+validator and borrowed dispatch preparation.
+
+Independent point/linear/null sampling and CBV/raw-output oracles cover live
+destination/CBV/sampler rebinding, real access denial, cancellation without
+resource access, unwind, guarded storage and recovery. Duplicate logical ranges
+with disjoint physical slots and incorrect image dimensions reject without
+invocation. The strengthened paired fixtures pass52.48s; clean regression
+validation follows. Private test protocol6 adds only the mixed fixture selector;
+bridge24/profile242 and production compilation remain unchanged.
+
+This closes the empty/raw-only experimental metadata-fixture restriction,
+not arbitrary metadata semantics, startup accounting, production worker
+integration or the remaining W2 operation matrices. W2 remains incomplete.
+
 ### W2 compiler-free normalized root validation (checkpoint261)
 
 The public compiler's existing normalized root projection/checker now lives

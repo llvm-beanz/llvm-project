@@ -5,6 +5,7 @@
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme-warp-compiler-test %t.dxil --dxil-root-compatibility | FileCheck %s
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil --mixed | FileCheck %S/warp-compiler-mixed.dxasm --check-prefix=MIXED
 
 Texture2D<float4> input[2] : register(t3, space7);
 RWTexture2D<float4> storage : register(u2, space9);

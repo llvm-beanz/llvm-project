@@ -1,0 +1,43 @@
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: feme-warp-compiler
+// RUN: dxbc-as %s -o %t.dxbc
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --mixed | FileCheck %s --check-prefix=MIXED
+
+cs_5_1
+dcl_globalFlags refactoringAllowed
+dcl_constantbuffer CB0[4:4][1], immediateIndexed, space=6
+dcl_sampler S0[5:5], mode_default, space=8
+dcl_resource_texture2d (float,float,float,float) T0[3:4], space=7
+dcl_uav_raw U0[0:0], space=0
+dcl_uav_typed_texture2d (float,float,float,float) U1[2:2], space=9
+dcl_input vThreadID.xy
+dcl_temps 1
+dcl_thread_group 1, 1, 1
+and r0.x, vThreadID.x, l(1)
+sample_l r0.xyzw, l(0.500000, 0.500000, 0.000000, 0.000000), T0[r0.x + 3].xyzw { nonuniform }, S0[5], l(0.000000)
+store_uav_typed U1[2].xyzw, vThreadID.xyyy, r0.xyzw
+ishl r0.x, vThreadID.x, l(2)
+store_raw U0[0].x, r0.x, CB0[4][0].x
+ret
+
+// MIXED: Transported metadata {{.*}}retained-after-overwrite=1: PASS
+// MIXED: Transported root validation requirements=5 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// MIXED: Transported mixed execution ranges=5 requirements=5 buffer-heap=2 image-heap=3 sampler-heap=1 point=1 linear=1 null=1 rebinding=1 denied=1 cancelled=1 unwind=1 recovery=1: PASS
+// MIXED: Runtime stage retirement code=0 imports=0 unwind=0: PASS
+// MIXED: mode=6 result=0x00000000 {{.*}}active=0: PASS
+// MIXED: Transport rejection mode=10 {{.*}}op=7 calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=7 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=8 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=11 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=14 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transport rejection mode=15 {{.*}}calls=0 guards=1: PASS
+// MIXED: Transported metadata {{.*}}retained-after-overwrite=1: PASS
+// MIXED: Transported root validation requirements=5 match=1 mismatch=1 reader-error=1 recovery=1: PASS
+// MIXED: Transported mixed execution ranges=5 requirements=5 buffer-heap=2 image-heap=3 sampler-heap=1 point=1 linear=1 null=1 rebinding=1 denied=1 cancelled=1 unwind=1 recovery=1: PASS
+// MIXED: Runtime stage retirement code=0 imports=0 unwind=0: PASS
+// MIXED: mode=6 result=0x00000000 {{.*}}active=0: PASS
+// MIXED: Worker creation import restored=1: PASS
+// MIXED: Bounded compiler process experiment PASS

@@ -51,7 +51,7 @@ constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 5;
+constexpr std::uint32_t ProtocolVersion = 6;
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
@@ -1040,7 +1040,7 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   WorkerMessage = &M;
   WorkerHandlers Handlers;
   if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
-      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 1 || M.Externals > 1)
+      M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 2 || M.Externals > 1)
     return 2;
   InterlockedExchange(&M.Started, 1);
   auto Compile = M.DXIL ? FeMeWarpCompileDXILProgram : FeMeWarpCompileRawDXBC;
@@ -1111,10 +1111,35 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
         M.Result = reflect(Shader, M);
         if (M.Mode == Control::BadEntry)
           M.Entry = UINT64_MAX;
-        if (M.Mode == Control::BadReflection)
-          M.Reflection.Ranges[0].HeapBase = UINT32_MAX;
-        if (M.Mode == Control::BadOriginalRequirement)
-          M.Reflection.Requirements[0].IsRawBuffer = 2;
+        if (M.Mode == Control::BadReflection) {
+          if (M.Bindings == 2) {
+            RemoteRange *First = nullptr;
+            for (auto &Range : llvm::MutableArrayRef<RemoteRange>(
+                     M.Reflection.Ranges.data(), M.Reflection.RangeCount)) {
+              if (Range.Class)
+                continue;
+              if (!First) {
+                First = &Range;
+                continue;
+              }
+              auto HeapBase = Range.HeapBase;
+              Range = *First;
+              Range.HeapBase = HeapBase;
+              break;
+            }
+          } else
+            M.Reflection.Ranges[0].HeapBase = UINT32_MAX;
+        }
+        if (M.Mode == Control::BadOriginalRequirement) {
+          if (M.Bindings == 2) {
+            for (auto &Requirement : llvm::MutableArrayRef<RemoteRequirement>(
+                     M.Reflection.Requirements.data(),
+                     M.Reflection.RequirementCount))
+              if (Requirement.HeapClass == 1)
+                Requirement.ImageKind = 0;
+          } else
+            M.Reflection.Requirements[0].IsRawBuffer = 2;
+        }
         if (M.Mode == Control::BadMetadataSpan)
           M.Reflection.EntryName.Offset = UINT32_MAX;
       }
@@ -1520,6 +1545,77 @@ struct ExecutableArtifact {
   }
 #endif
 
+  bool validMixedReflection(const RemoteReflection &R) const {
+    if (R.RangeCount != 5 || R.RequirementCount != 5 || R.RootConstantSize ||
+        R.HeapSize[0] != 2 || R.HeapSize[1] != 3 || R.HeapSize[2] != 1 ||
+        R.SharedSize)
+      return false;
+    // Namespace class, space, register, count, physical heap.
+    constexpr std::array<std::array<std::uint32_t, 5>, 5> Declarations{{
+        {0, 7, 3, 2, 1},
+        {1, 9, 2, 1, 1},
+        {3, 8, 5, 1, 2},
+        {1, 0, 0, 1, 0},
+        {2, 6, 4, 1, 0},
+    }};
+    for (const auto &Expected : Declarations) {
+      auto Matches = [&](const RemoteRequirement &Q) {
+        return std::array<std::uint32_t, 5>{Q.Class, Q.Space, Q.Register,
+                                            Q.Count, Q.HeapClass} == Expected;
+      };
+      auto Begin = R.Requirements.begin();
+      auto End = Begin + R.RequirementCount;
+      if (std::count_if(Begin, End, Matches) != 1)
+        return false;
+      const auto &Q = *std::find_if(Begin, End, Matches);
+      if (std::count_if(R.Ranges.begin(), R.Ranges.begin() + R.RangeCount,
+                        [&](const RemoteRange &Range) {
+                          return Q.HeapClass == Range.Class &&
+                                 Q.Space == Range.Space &&
+                                 Q.Register == Range.Register &&
+                                 Q.Count == Range.Count &&
+                                 Range.Namespace ==
+                                     (Q.Class == 3 ? 0 : Q.Class + 1);
+                        }) != 1)
+        return false;
+      bool Buffer = Q.HeapClass == 0, Image = Q.HeapClass == 1;
+      bool Sampler = Q.HeapClass == 2, Raw = Buffer && Q.Class == 1;
+      if (Q.RequiredRootFlags || Q.BufferKind != (Buffer ? 0u : UINT32_MAX) ||
+          Q.ImageKind != (Image ? 2u : 0u) ||
+          Q.ComponentType != unsigned(Image) ||
+          Q.IsRawBuffer != unsigned(Raw) ||
+          Q.RootBufferAlignment != (Raw      ? 4u
+                                    : Buffer ? 256u
+                                             : 0u) ||
+          Q.SamplerMode != (Sampler ? 0u : UINT32_MAX))
+        return false;
+    }
+    for (unsigned I = 0; I < R.RangeCount; ++I) {
+      const auto &Range = R.Ranges[I];
+      if (Range.Class > 2 || !Range.Count ||
+          Range.HeapBase >= R.HeapSize[Range.Class] ||
+          Range.Count > R.HeapSize[Range.Class] - Range.HeapBase)
+        return false;
+      auto Matches = [&](const RemoteRequirement &Q) {
+        return Q.HeapClass == Range.Class && Q.Space == Range.Space &&
+               Q.Register == Range.Register && Q.Count == Range.Count &&
+               Range.Namespace == (Q.Class == 3 ? 0 : Q.Class + 1);
+      };
+      if (std::count_if(R.Requirements.begin(),
+                        R.Requirements.begin() + R.RequirementCount,
+                        Matches) != 1)
+        return false;
+      for (unsigned J = 0; J < I; ++J) {
+        const auto &Other = R.Ranges[J];
+        if (Range.Class == Other.Class &&
+            Range.HeapBase < Other.HeapBase + Other.Count &&
+            Other.HeapBase < Range.HeapBase + Range.Count)
+          return false;
+      }
+    }
+    return true;
+  }
+
   bool validReflection(const Message &M) const {
     const auto &R = M.Reflection;
     auto ValidSpan = [&](MetadataSpan Span) {
@@ -1552,6 +1648,8 @@ struct ExecutableArtifact {
           Requirement.ComponentType > 3)
         return false;
     }
+    if (M.Bindings == 2)
+      return validMixedReflection(R);
     if (R.RootConstantSize || R.HeapSize[1] || R.HeapSize[2])
       return false;
     if (!M.Bindings)
@@ -1749,22 +1847,215 @@ struct ExecutableArtifact {
     return Good;
   }
 
-  bool validateRootMetadata(bool Bindings) const {
+  bool invokeMixed() {
+    using namespace feme::cpu;
+    constexpr float Canary = -999;
+    using ImageStorage = std::array<float, 18>;
+    ImageStorage First{}, Second{}, Output{}, Retired{};
+    auto Fill = [&](ImageStorage &Image, unsigned Seed) {
+      Image.fill(Canary);
+      for (unsigned I = 0; I < 16; ++I)
+        Image[I + 1] = float(Seed + I);
+    };
+    Fill(First, 8);
+    Fill(Second, 80);
+    auto OriginalFirst = First, OriginalSecond = Second;
+    Output.fill(Canary);
+    Retired.fill(Canary);
+    constexpr std::uint32_t WordGuard = 0xfeedc0de;
+    std::array<std::uint32_t, 4> Words{WordGuard, 0, 0, WordGuard};
+    std::array<std::uint32_t, 4> Bias{123, 124, 125, 126};
+    std::array<std::uint32_t, 4> ReplacementBias{456, 457, 458, 459};
+    std::uint32_t ExpectedBias = 123;
+    Invocation State;
+    State.Code = this;
+    auto Execution = executionGuard(State);
+    FemeResourceAccessGuard Access{
+        [](void *Context, std::uint64_t Offset, std::uint64_t Size,
+           std::uint32_t Flags) -> std::int32_t {
+          auto &S = *static_cast<Invocation *>(Context);
+          ++S.Accesses;
+          if (!Size || Size > 16 || Size % 4 || Offset % 4 || Flags ||
+              Offset > 64 || Size > 64 - Offset) {
+            S.AccessGeometry = false;
+            return E_UNEXPECTED;
+          }
+          return S.AccessResult;
+        },
+        recordFailure, &State};
+    FemeImageSubresourceLayout Layout{0, 32, 64, 0};
+    auto Image = [&](ImageStorage &Data, std::uint32_t Flags) {
+      FemeImageDescriptor D{};
+      D.Data = Data.data() + 1;
+      D.SizeInBytes = 64;
+      D.Dimension = unsigned(ImageDimension::Texture2D);
+      D.Format = unsigned(ResourceFormat::R32G32B32A32_FLOAT);
+      D.Width = D.Height = 2;
+      D.Depth = D.MipLevels = D.ArrayLayers = D.PlaneCount = D.SampleCount = 1;
+      D.Flags = Flags;
+      D.MipLayouts = &Layout;
+      D.MipLayoutCount = 1;
+      D.AccessGuard = &Access;
+      return D;
+    };
+    std::array<FemeImageDescriptor, 2> Inputs{
+        Image(First, FEME_IMAGE_SAMPLED), Image(Second, FEME_IMAGE_SAMPLED)};
+    auto Target = Image(Output, FEME_IMAGE_STORAGE);
+    FemeSamplerDescriptor Sampler{};
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW =
+        unsigned(SamplerAddressMode::ClampToEdge);
+    FemeDescriptor Raw{}, CBV{};
+    Raw.Data = Words.data() + 1;
+    Raw.SizeInBytes = 8;
+    Raw.Kind = unsigned(ResourceKind::Raw);
+    Raw.Flags = FEME_DESCRIPTOR_UAV;
+    Raw.AccessGuard = &Access;
+    CBV.Data = Bias.data();
+    CBV.SizeInBytes = sizeof(Bias);
+    // Non-promoted CBVs use the runtime raw-load ABI.
+    CBV.Kind = unsigned(ResourceKind::Raw);
+    CBV.AccessGuard = &Access;
+    std::array<BoundResourceBinding, 2> Buffers{{
+        {0, 0, {&Raw, 1}, BoundResourceNamespace::UAV},
+        {6, 4, {&CBV, 1}, BoundResourceNamespace::CBV},
+    }};
+    std::array<BoundImageBinding, 2> Images{{
+        {7, 3, Inputs, BoundResourceNamespace::SRV},
+        {9, 2, {&Target, 1}, BoundResourceNamespace::UAV},
+    }};
+    BoundSamplerBinding Sampling{8, 5, {&Sampler, 1}};
+    DispatchResources Resources;
+    Resources.BoundResources = Buffers;
+    Resources.BoundImages = Images;
+    Resources.BoundSamplers = {&Sampling, 1};
+    Resources.ExecutionGuard = &Execution;
+    std::array<FemeDescriptor, MaxBindings> BufferHeap{};
+    std::array<FemeImageDescriptor, MaxBindings> ImageHeap{};
+    std::array<FemeSamplerDescriptor, MaxBindings> SamplerHeap{};
+    DispatchStorage Storage{BufferHeap, ImageHeap, SamplerHeap, {}};
+    auto Invoke = [&]() {
+      auto Prepared = PreparedDispatch::createBorrowedChecked(
+          Stage->getResourceInfo(), Resources, {2, 1, 1}, Storage);
+      if (!Prepared) {
+        llvm::logAllUnhandledErrors(Prepared.takeError(), llvm::errs(),
+                                    "Prepare transported mixed resources: ");
+        return false;
+      }
+      for (unsigned X = 0; X < 2; ++X) {
+        ++Invocations;
+        if (auto E = Stage->invokeGroup(*Prepared, {X, 0, 0}, {})) {
+          llvm::logAllUnhandledErrors(std::move(E), llvm::errs(),
+                                      "Invoke transported mixed resources: ");
+          return false;
+        }
+      }
+      return true;
+    };
+    auto Verify = [&](const ImageStorage &Data, bool Linear, bool Null) {
+      if (Data.front() != Canary || Data.back() != Canary ||
+          Words.front() != WordGuard || Words.back() != WordGuard ||
+          Words[1] != ExpectedBias || Words[2] != ExpectedBias)
+        return false;
+      for (unsigned X = 0; X < 2; ++X)
+        for (unsigned C = 0; C < 4; ++C) {
+          const auto &Source = X ? Second : First;
+          float Expected = Linear ? (Source[1 + C] + Source[5 + C] +
+                                     Source[9 + C] + Source[13 + C]) /
+                                        4
+                                  : Source[13 + C];
+          if (Data[1 + 4 * X + C] != (Null ? 0 : Expected))
+            return false;
+        }
+      return std::all_of(Data.begin() + 9, Data.end() - 1,
+                         [&](float Value) { return Value == Canary; });
+    };
+    auto Check = [&](const char *Phase, bool Good) {
+      if (!Good)
+        std::fprintf(stderr,
+                     "Mixed phase=%s raw=%u,%u image=%g,%g retired=%g,%g "
+                     "result=0x%08x recorded=0x%08x accesses=%u geometry=%u\n",
+                     Phase, Words[1], Words[2], Output[1], Output[5],
+                     Retired[1], Retired[5], unsigned(State.Result),
+                     unsigned(State.Recorded), State.Accesses,
+                     unsigned(State.AccessGeometry));
+      return Good;
+    };
+    bool Good = Check("point", Invoke() && Verify(Output, false, false));
+    auto Original = Output;
+    Target = Image(Retired, FEME_IMAGE_STORAGE);
+    CBV.Data = ReplacementBias.data();
+    ExpectedBias = 456;
+    Sampler.MinFilter = Sampler.MagFilter = unsigned(SamplerFilter::Linear);
+    Good &= Check("linear", Invoke() && Verify(Retired, true, false) &&
+                                Output == Original);
+    auto Before = Retired;
+    State.AccessResult = E_ACCESSDENIED;
+    Words[1] = Words[2] = WordGuard;
+    Good &= Check("denied", Invoke() && State.Recorded == E_ACCESSDENIED &&
+                                Retired == Before && Words[1] == WordGuard &&
+                                Words[2] == WordGuard);
+    State.Result = State.Recorded = State.AccessResult = S_OK;
+    auto Accesses = State.Accesses;
+    Good &= Check("access-recovery", Invoke() && Verify(Retired, true, false) &&
+                                         State.Accesses > Accesses);
+    State.Result = E_ABORT;
+    Accesses = State.Accesses;
+    Before = Retired;
+    Words[1] = Words[2] = WordGuard;
+    Good &= Check("cancelled", Invoke() && State.Recorded == E_ABORT &&
+                                   Retired == Before && Words[1] == WordGuard &&
+                                   Words[2] == WordGuard &&
+                                   State.Accesses == Accesses);
+    State.Result = State.Recorded = S_OK;
+    Inputs[0].Data = Inputs[1].Data = nullptr;
+    Good &= Check("null", Invoke() && Verify(Retired, true, true));
+    Inputs = {Image(First, FEME_IMAGE_SAMPLED),
+              Image(Second, FEME_IMAGE_SAMPLED)};
+    Good &=
+        Check("binding-recovery",
+              Invoke() && Verify(Retired, true, false) && Output == Original &&
+                  State.AccessGeometry && State.Polls && State.Accesses &&
+                  First == OriginalFirst && Second == OriginalSecond &&
+                  Bias == std::array<std::uint32_t, 4>{123, 124, 125, 126} &&
+                  ReplacementBias ==
+                      std::array<std::uint32_t, 4>{456, 457, 458, 459});
+#ifdef _WIN64
+    Good &= State.Unwound;
+#endif
+    std::printf("Transported mixed execution ranges=%u requirements=%u "
+                "buffer-heap=%u image-heap=%u sampler-heap=%u "
+                "point=1 linear=1 null=1 rebinding=1 denied=1 cancelled=1 "
+                "unwind=%u recovery=1: %s\n",
+                Reflection.RangeCount, Reflection.RequirementCount,
+                Reflection.HeapSize[0], Reflection.HeapSize[1],
+                Reflection.HeapSize[2], unsigned(State.Unwound),
+                Good ? "PASS" : "FAIL");
+    return Good;
+  }
+
+  bool validateRootMetadata() const {
     struct RootState {
-      FeMeWarpRootBinding Binding;
+      std::array<FeMeWarpRootBinding, MaxBindings> Bindings;
       std::int32_t Result = S_OK;
     } State;
-    State.Binding.Namespace = 2;
-    State.Binding.Count = 1;
+    auto Count = Reflection.RequirementCount;
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto &R = Reflection.Requirements[I];
+      auto &Binding = State.Bindings[I];
+      Binding.Namespace = R.Class + 1;
+      Binding.Space = R.Space;
+      Binding.Register = R.Register;
+      Binding.Count = R.Count;
+    }
     FeMeWarpRootSignatureView Root;
-    Root.BindingCount = Bindings ? 1 : 0;
+    Root.BindingCount = Count;
     Root.Context = &State;
-    Root.GetBinding = [](const void *Context, std::uint32_t,
+    Root.GetBinding = [](const void *Context, std::uint32_t Index,
                          FeMeWarpRootBinding *Output) {
       const auto &State = *static_cast<const RootState *>(Context);
       if (State.Result)
         return State.Result;
-      *Output = State.Binding;
+      *Output = State.Bindings[Index];
       return std::int32_t(S_OK);
     };
     auto Check = [&]() {
@@ -1785,20 +2076,20 @@ struct ExecutableArtifact {
           });
     };
     bool Good = Check() == S_OK;
-    if (Bindings) {
-      State.Binding.Space = 1;
+    if (Count) {
+      ++State.Bindings[0].Space;
       Good &= Check() == E_INVALIDARG;
-      State.Binding.Space = 0;
+      --State.Bindings[0].Space;
     }
     Root.BindingCount = 1;
     State.Result = E_ABORT;
     Good &= Check() == E_ABORT;
-    Root.BindingCount = Bindings ? 1 : 0;
+    Root.BindingCount = Count;
     State.Result = S_OK;
     Good &= Check() == S_OK;
     std::printf("Transported root validation requirements=%u match=1 "
                 "mismatch=%u reader-error=1 recovery=1: %s\n",
-                Reflection.RequirementCount, unsigned(Bindings),
+                Reflection.RequirementCount, unsigned(Count != 0),
                 Good ? "PASS" : "FAIL");
     return Good;
   }
@@ -1829,7 +2120,7 @@ struct ExecutableArtifact {
         Stage->getSignature() ==
             llvm::ArrayRef<std::uint8_t>(Bytes + Reflection.Signature.Offset,
                                          Reflection.Signature.Size);
-    if (M.Bindings) {
+    if (M.Bindings == 1) {
       const auto &Requirement = Reflection.Requirements[0];
       MetadataGood &=
           Requirement.IsRawBuffer == 1 &&
@@ -1838,13 +2129,21 @@ struct ExecutableArtifact {
                               Bytes + Requirement.Function.Offset),
                           Requirement.Function.Size) == Info.EntryName;
     }
+    for (unsigned I = 0; I < Reflection.RequirementCount; ++I) {
+      const auto &R = Reflection.Requirements[I];
+      MetadataGood &= llvm::StringRef(reinterpret_cast<const char *>(
+                                          Bytes + R.Function.Offset),
+                                      R.Function.Size) == Info.EntryName;
+    }
     std::printf("Transported metadata flags=%u signature=%u indices=%u "
                 "bytes=%u retained-after-overwrite=1: %s\n",
                 Reflection.SideEffectFlags, Reflection.Signature.Size,
                 Reflection.StaticHeapIndexCount, Reflection.MetadataSize,
                 MetadataGood ? "PASS" : "FAIL");
-    if (!MetadataGood || !validateRootMetadata(M.Bindings))
+    if (!MetadataGood || !validateRootMetadata())
       return false;
+    if (M.Bindings == 2)
+      return invokeMixed();
     if (M.Bindings)
       return invokeBindings(M);
     Invocation State;
@@ -2250,7 +2549,7 @@ bool testArtifactAdmission() {
 }
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
-         Control Mode, bool Bindings, bool Externals) {
+         Control Mode, std::uint32_t Bindings, bool Externals) {
   ArtifactOwner Owner;
   if (FAILED(createArtifact(Owner)))
     return false;
@@ -2441,9 +2740,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
             M.Info.BridgeVersion != FeMeWarpCompilerBridgeVersion ||
             !M.Info.ArtifactVersion || M.Info.Stage != 5 ||
             M.Info.WaveSize != 4 || !M.Info.HasNativeEntry ||
-            M.Info.GroupSize[0] != (Bindings ? 5u : 1u) ||
-            M.Info.GroupSize[1] != (Bindings ? 3u : 1u) ||
-            M.Info.GroupSize[2] != (Bindings ? 2u : 1u) || M.Info.Memory)))
+            M.Info.GroupSize[0] != (Bindings == 1 ? 5u : 1u) ||
+            M.Info.GroupSize[1] != (Bindings == 1 ? 3u : 1u) ||
+            M.Info.GroupSize[2] != (Bindings == 1 ? 2u : 1u) || M.Info.Memory)))
         return false;
       if (transportsCode(Mode) && M.Result == S_OK && !Artifact.valid(M))
         TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
@@ -2624,7 +2923,7 @@ DWORD WINAPI failWorkerJoin(HANDLE Object, DWORD Timeout) {
 }
 
 bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
-                           bool DXIL, bool Bindings, bool Externals) {
+                           bool DXIL, std::uint32_t Bindings, bool Externals) {
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
@@ -2670,7 +2969,7 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
 }
 
 bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
-                         bool DXIL, bool Bindings, bool Externals) {
+                         bool DXIL, std::uint32_t Bindings, bool Externals) {
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
@@ -2714,7 +3013,7 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
 }
 
 bool testStartupAdmission(const std::uint32_t *Words, std::uint32_t Count,
-                          bool DXIL, bool Bindings, bool Externals) {
+                          bool DXIL, std::uint32_t Bindings, bool Externals) {
   UINT64 Limit = 0, Before = 0, After = 0;
   auto Bytes = startupBytes();
   if (!Bytes || feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
@@ -2923,18 +3222,21 @@ int wmain(int Argc, wchar_t **Argv) {
 #else
   if (Argc < 2 || Argc > 5)
     return 2;
-  bool DXIL = false, Bindings = false, Externals = false;
+  bool DXIL = false, Externals = false;
+  std::uint32_t Bindings = 0;
   for (int I = 2; I < Argc; ++I) {
     if (!std::wcscmp(Argv[I], L"--dxil") && !DXIL)
       DXIL = true;
     else if (!std::wcscmp(Argv[I], L"--bindings") && !Bindings)
-      Bindings = true;
+      Bindings = 1;
+    else if (!std::wcscmp(Argv[I], L"--mixed") && !Bindings)
+      Bindings = 2;
     else if (!std::wcscmp(Argv[I], L"--externals") && !Externals)
       Externals = true;
     else
       return 2;
   }
-  if (Externals && !Bindings)
+  if (Externals && Bindings != 1)
     return 2;
   if (!testMemoryCallbacks() || !testArtifactAdmission() ||
       !testTransportAdmission())

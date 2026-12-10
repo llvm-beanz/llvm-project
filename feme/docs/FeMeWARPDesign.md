@@ -1807,6 +1807,28 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint262 extends the private experiment to protocol6 and paired SM5.1/
+DXIL mixed-resource fixtures. Five original declarations describe a two-element
+nonuniform texture SRV array, texture UAV, sampler, raw UAV and CBV in distinct
+spaces. The compiler-free parent verifies one-to-one declaration/range identity,
+disjoint bounded physical heap slots and the exact heap/view/component,
+alignment and sampler classifications. Duplicate logical ranges must reject
+even when their physical slots do not overlap.
+
+Retained original records build a compatible normalized root through the
+shared checker after the worker and shared metadata are gone. Borrowed dispatch
+preparation fills independent buffer/image/sampler prefixes. Generated runtime
+image helpers travel with relocated code; external CRT symbols still resolve
+and pin in the parent, never through worker addresses. Non-promoted CBVs use the
+existing raw-load descriptor ABI, not ResourceKind::CBuffer.
+
+Scalar point/linear/null oracles check both array elements, exact raw CBV values,
+live destination/CBV/sampler rebinding, access denial, cancellation before
+resource access, unwind and recovery. Input storage, retired outputs and guards
+must remain intact. Wrong image classifications and duplicate range identities
+must not invoke code. These are experimental fixtures, not a general metadata
+validator, a new product limit or production-worker integration.
+
 Checkpoint261 moves the existing normalized compute-root projection/checker
 into a compiler-free shared helper. The public opaque-shader entry still
 requires a compute shader with retained original requirements, then projects
