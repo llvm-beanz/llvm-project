@@ -154812,3 +154812,60 @@ The conservative process-wide residency contract is unchanged.
 
 The preceding9926023 bytes retain SHA256
 c74ffb63e818b6792a9b5fab1ab810af0bea831b87e05c697415ebc1588291ae.
+
+# W2 checkpoint273: shared production compute-binding consumer
+
+Implementationb4330c43d56e moves production binding-query and root-buffer
+address semantics into the compiler-free root-validation library. A counted
+borrowed reader projects original root fields and complete public binding
+classification from compiler-owned or private transported records. Normalized
+root validation reads the same projection. Keep the existing public bridge
+stage/handle/input checks, return codes, enumeration sentinel and unchanged
+output on failure/end. No product ABI, profile or admission policy change.
+
+Actual empty/buffer/mixed/wide imports check binding fields and applicable root
+addresses after worker retirement and shared overwrite. The65-row storage case
+also checks non-power-of-two stride12, a range ending at2^32, CBV alignment,
+invalid namespace/reader/size, empty enumeration and unchanged outputs. These
+consumers borrow counted records without another allocated table. Existing
+native compiler tests exercise production exports, retained pipelines and
+root-stride rejection. The view imports no function pointers from wire data.
+
+Focused startup/wide/root-compatibility/DXIL passes4/106.77s. A worker-only
+unused MaxBindings fixture warning is fixed by confining the constant to its
+parent branch; the final focused rebuild has no compiler warnings.
+
+Cleanb4330c43d56e rebuilds main/package provenance with matching compiler DLL
+hashes and a warning-free build. Native14 passes126.85s, both standalone
+windows and all object-buffer/inspection/arena/module/metadata controls pass.
+Nine exact17/19/21-control transports verify90 object plans, compiler-free
+linkage and the shared binding consumer on0/1/5/65/66 private requirements.
+Active timeout controls handle10233-10568 actual requests and terminate at1000ms.
+Owner65536, transport131072, startup125108224, precreation946536448 and
+retained-fault552730624 remain measured unchanged.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/1511
+physical cases in581.39s,15 skipped/10 unsupported, preserving272's exact
+physical names. Evidence7f0f1446e3d3 records the outcomes; logs use
+build-rel\w2-v273-*. Session validate_w2_v273.ps1 and audit_w2_v273.py retain
+source/provenance/accounting/linkage/protected-history/exact-name and shared
+consumer checks. Generic feme\docs\Roadmap.md is unchanged.
+
+Next separate the production compute runtime and shader-wrapper ownership
+from WarpShaderCompiler.cpp so compiler-free transported stages can use
+actual production pipeline/workspace/dispatch functions. Preserve bridge24
+and existing generated-code behavior; verify compiler-free static/PE linkage
+and real retained-stage execution rather than only adding another fixture.
+The current compiler still owns its requirement containers and runs in-process;
+this consumer extraction does not establish worker integration or complete
+compiler admission.
+
+Complete loader/additional-stack/address lifetime accounting, general shader/
+signature and multiple-object/common/synthetic support, public broker quota
+denial/recovery, unknown foreign-layout clean refusal and remaining W2 public
+operation matrices remain. No additional refusal exception, compiler-memory
+exclusion or W2 closure is claimed. The conservative residency contract is
+unchanged.
+
+The preceding9930073 bytes retain SHA256
+b29127cc6c591f64f4f50457b6eb76ec68a98add55df331238c0d5a96ab24d24.
