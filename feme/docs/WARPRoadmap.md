@@ -1382,6 +1382,9 @@ now includes its actual shared section. Four focused fixtures/all six
 DXBC/DXIL transports initially pass8.86s. This is shared backing admission,
 not per-view address-space/kernel bookkeeping, process attributes, images,
 full stack/startup or production integration. W2 remains incomplete.
+Clean2a42b166ac6e additionally passes native9/49.12s, all six15/17/19-control
+transports and actual check-feme4590 expanded/1507 physical cases/523.72s,
+15 skipped/10 unsupported, preserving checkpoint257's exact names.
 
 ### W2 admitted enforced worker window (checkpoint257)
 

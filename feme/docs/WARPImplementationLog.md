@@ -791,7 +791,14 @@ includes its own section, and failed-join accounting includes both the worker
 window and shared backing. Explicit lit markers require these controls.
 
 Initial four fixtures/all six DXBC/DXIL transports pass8.86s
-(`build-rel\w2-v258-initial-*`). Clean committed/full validation remains pending.
+(`build-rel\w2-v258-initial-*`). Clean committed2a42b166ac6e builds
+main/package with matching compiler DLL hashes/native provenance, passes
+native9/49.12s and all six15/17/19-control transports. Mapping/import/
+retention assertions pass with196608-byte sections and a302710784-byte
+explicit retained baseline restored by every job. Actual same-shell-preflight
+check-feme passes4590 expanded/1507 unique physical cases/523.72s,15 skipped/
+10 unsupported; exact checkpoint257 names are preserved. Logs use
+`build-rel\w2-v258-*`.
 This covers shared physical backing once, not per-view address reservations,
 kernel mapping bookkeeping, process attributes, image/full-stack/startup/
 other infrastructure, general metadata or production integration. The public
