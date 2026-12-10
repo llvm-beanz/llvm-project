@@ -154195,3 +154195,60 @@ unknown foreign-layout clean refusal and W2 operation matrices remain open.
 
 The preceding9888082 bytes retain SHA256
 803ded2a41c3243b3bb7632191226502ed58b7ca77895fd34d410ef6a8132019.
+
+# W2 checkpoint264: stopped-worker private-window ownership
+
+Implementation109343a5ae3f adds an exclusively owned reservation transfer
+without changing or releasing the process-wide ledger charge. The caller must
+first reduce enforced source capacity. The native compiler-free window fixture
+uses an actual creation-time16MiB job, guarded4MiB child allocation and background
+thread. Documented debug events stop all child threads; the counter remains
+unchanged across25ms before measuring actual private usage. Requests that would
+lower the residual ceiling below that usage reject before native mutation.
+This explicitly avoids treating successful below-current native configuration
+as evidence of safe repartition.
+
+An invalid native job handle leaves allocation/ownership unchanged. Injected
+VirtualAlloc error8 preserves HRESULT80070008, transfers ownership back and
+restores both native ceilings. Positive64KiB parent allocation observes the
+reduced process/job limits and full preexisting ledger charge at its real
+allocation boundary. Normal child execution verifies native over-ceiling
+denial, recovery and guarded contents. Cancellation terminates the child while
+stopped, drains pending debug events and verifies exit99/zero active children.
+Parent storage survives both child paths and remains charged through its
+actual VirtualFree before baseline/import restoration.
+
+The initial focused failure in build-rel\w2-v264-initial-lit.log exposed the
+incorrect E_OUTOFMEMORY expectation for native error8 and missing debugger-event
+cleanup. The corrected focused test, including explicit stopped cancellation,
+passes1.77s. At clean109343a5ae3f, main/package builds, matching DLL hashes and
+owned native provenance pass. Native12 passes109.10s. The first standalone audit
+rejects empty output from direct PowerShell GUI launches; explicit waited
+Start-Process launches with real stdout/stderr handles then pass both paths.
+That capture failure is not relabeled as failed or passing native execution.
+
+All eight existing17/19/21-control transports preserve exact mode order,
+semantic signature rejection without invocation, two normal executions,
+zero-active-child retirement, restored imports and482476032-byte per-job
+baseline. Static/PE linkage remains compiler-free. The79785984-byte main image,
+10027008-byte initial stack and89849856-byte startup allowance are unchanged.
+Actual same-shell-preflight check-feme passes4592 expanded/1509 physical
+cases/723.64s,15 skipped/10 unsupported: exactly checkpoint263's names plus
+Tools/warp-worker-window.test. Evidence6c275d40dfe2 and build-rel\w2-v264-*
+retain these results; session validate_w2_v264.ps1/audit_w2_v264.py and the
+resume script retain the exact checks. GUI launch guidance is codified in the
+FeMe instructions.
+
+Bridge24/profile242, production compiler behavior, Vulkan advertisements and
+the selected residency policy remain unchanged. No CTS checkout or new CTS
+qualification is claimed. This16MiB/64KiB fixture proves a private-window
+ownership primitive, not complete startup accounting or production broker
+integration. Next: use measured/enforced transfer for general fallible artifact
+ownership, finish loader/additional-stack/address lifetimes, integrate actual
+production worker/callbacks, then exercise honest public quota fixtures and
+the remaining admitted binding/resource/state/query/indirect/removal matrices.
+Unknown foreign-layout refusal still requires its selected clean behavior.
+W2 remains incomplete.
+
+The preceding9891252 bytes retain SHA256
+c690b61fcdefc6d02dab70353667fe27d5ed0bb98b98da22fe66ac202e2f4500.
