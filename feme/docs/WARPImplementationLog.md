@@ -771,6 +771,28 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint283 caller-admitted worker launch storage
+
+Migrate the actual supervisor's worker allowance and shared transport to
+CompilerMemoryLease. Reuse TransportStorage for process-attribute backing,
+keeping DeleteProcThreadAttributeList before native free and callback release.
+All three use the artifact's initially captured caller identity, including
+reentrant mutation of the original callback struct. Preserve the enforced
+worker limit and mapping extents; account separately for each actual8-byte
+native token. Failed native release or worker retirement retains full backing/
+token liabilities. Exact native denial, rollback, cleanup and precreation
+controls include the new costs.
+
+New controls deny window/transport/attribute admission with E_ABORT before
+CreateProcessW, check copied identities and complete rollback, then successfully
+launch and retire a real worker. Its captured process must be signaled before
+the caller's window-release callback executes. Focused three files pass3.49s;
+actual external-DXIL transport passes all controls, retained workspace dispatch,
+unwind, recovery and exact552730688 fault/946536544 precreation baselines.
+Startup/image-inspection callbacks and generic production supervisor/frontend
+integration remain outstanding, as do the other W2 admission/operation/refusal
+gates. No public ABI, protocol, policy or milestone-status change.
+
 #### Checkpoint282 caller-budget stopped-worker partitioning
 
 Extract CompilerMemoryLease into FeMeWarpCompilerMemory without LLVM/compiler/

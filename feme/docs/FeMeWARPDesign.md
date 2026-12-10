@@ -1807,6 +1807,25 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint283 applies captured caller admission to the actual compiler
+supervisor's enforced worker window, shared transport and process-attribute
+backing. The artifact factory snapshots callbacks before the first potentially
+reentrant admission. Reuse that captured identity for every subsequent launch
+allocation; mutating the caller's original callback struct must not redirect
+allocation or retirement. Process attributes reuse TransportStorage, deleting
+the initialized attribute list before its backing retires.
+
+The native adapter's token cost is real additional storage, not a reduction in
+the enforced worker ceiling or mapping extent. Failed free/unmap/handle close
+or unverified job retirement keeps the corresponding backing/token charge.
+Release worker allowance only after verified retirement, including the native
+process's signaled state. Non-OOM callback denials at all three launch-storage
+phases create no process, unwind prior leases and permit a fresh real worker.
+Focused three-file controls pass3.49s; actual external-DXIL transport verifies
+552730688 retained-fault and946536544 precreation charges. Startup/image-
+inspection ownership still uses the native ledger; this does not establish a
+generic production supervisor, frontend integration or W2 closure.
+
 Checkpoint282 supplies a private supervisor transfer operation alongside, not
 inside, the unchanged public Reserve/Release callback ABI. CompilerMemoryLease
 lives in a small LLVM/compiler/IR/ORC-independent component with unchanged

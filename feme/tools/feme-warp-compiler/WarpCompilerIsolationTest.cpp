@@ -65,6 +65,8 @@ constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t FixtureSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t SharedCapacity = 65536;
+constexpr SIZE_T WorkerChargeBytes =
+    WorkerLimit + sizeof(feme::probe::WarpMemoryReservation);
 constexpr DWORD WorkerLimitFlags =
     JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY |
     JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -1001,7 +1003,7 @@ struct View {
 
 #ifndef FEME_WARP_ISOLATION_WORKER
 struct Attributes {
-  feme::probe::WarpMemoryReservation Charge;
+  TransportStorage Backing{&CleanupFailures};
   LPPROC_THREAD_ATTRIBUTE_LIST Data = nullptr;
   bool Initialized = false;
   Attributes() = default;
@@ -1009,11 +1011,6 @@ struct Attributes {
   ~Attributes() {
     if (Initialized)
       DeleteProcThreadAttributeList(Data);
-    if (Data && !VirtualFree(Data, 0, MEM_RELEASE)) {
-      error("Free admitted process attributes");
-      ++CleanupFailures;
-      Charge.retainLeakedBacking();
-    }
   }
 
   static bool size(SIZE_T &Bytes) {
@@ -1023,7 +1020,8 @@ struct Attributes {
     return true;
   }
 
-  bool initialize() {
+  bool initialize(const FeMeWarpMemoryCallbacks &Memory =
+                      feme::probe::getWarpMemoryCallbacks()) {
     if (Data) {
       std::fputs("Process attributes already initialized\n", stderr);
       return false;
@@ -1032,17 +1030,14 @@ struct Attributes {
     if (!size(Bytes))
       return false;
     Attributes Next;
-    auto Rounded = allocationBytes(Bytes);
-    if (FAILED(Next.Charge.reserve(Rounded)))
+    if (FAILED(Next.Backing.reserve(&Memory, Bytes)))
       return false;
-    Next.Data = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(VirtualAlloc(
-        nullptr, Rounded, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    if (!Next.Data)
-      return error("Allocate admitted process attributes");
+    Next.Data =
+        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Next.Backing.Data);
     if (!InitializeProcThreadAttributeList(Next.Data, 2, 0, &Bytes))
       return error("Initialize process attributes");
     Next.Initialized = true;
-    Charge.swap(Next.Charge);
+    Backing.swap(Next.Backing);
     std::swap(Data, Next.Data);
     std::swap(Initialized, Next.Initialized);
     return true;
@@ -1054,13 +1049,21 @@ SIZE_T attributeBytes() {
   return Attributes::size(Bytes) ? allocationBytes(Bytes) : 0;
 }
 
+SIZE_T attributeChargeBytes() {
+  return attributeBytes() + sizeof(feme::probe::WarpMemoryReservation);
+}
+
 SIZE_T transportBytes(std::uint32_t Count) {
   SIZE_T Bytes = sizeof(Message) + SIZE_T(Count) * 4 + Guard.size();
   return allocationBytes(Bytes);
 }
 
+SIZE_T transportChargeBytes(std::uint32_t Count) {
+  return transportBytes(Count) + sizeof(feme::probe::WarpMemoryReservation);
+}
+
 struct Transport {
-  feme::probe::WarpMemoryReservation Charge;
+  feme::warp::CompilerMemoryLease Charge;
   HANDLE Mapping = nullptr;
   void *Data = nullptr;
   Transport() = default;
@@ -1081,14 +1084,16 @@ struct Transport {
       Charge.retainLeakedBacking();
   }
 
-  bool initialize(std::uint32_t Count, SECURITY_ATTRIBUTES &Security) {
+  bool initialize(std::uint32_t Count, SECURITY_ATTRIBUTES &Security,
+                  const FeMeWarpMemoryCallbacks &Memory =
+                      feme::probe::getWarpMemoryCallbacks()) {
     if (Mapping || Data || Count > MaxWords) {
       std::fputs("Invalid shared transport initialization\n", stderr);
       return false;
     }
     Transport Next;
     auto Bytes = transportBytes(Count);
-    if (FAILED(Next.Charge.reserve(Bytes)))
+    if (FAILED(Next.Charge.reserve(&Memory, Bytes)))
       return false;
     Next.Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &Security,
                                       PAGE_READWRITE, 0, DWORD(Bytes), nullptr);
@@ -1185,6 +1190,7 @@ bool testTransportAdmission() {
       return false;
     constexpr unsigned Count = 2;
     auto Bytes = transportBytes(Count);
+    auto ChargedBytes = transportChargeBytes(Count);
     SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
     bool Good = true;
     for (unsigned Kind = 0; Kind != 4; ++Kind) {
@@ -1201,7 +1207,8 @@ bool testTransportAdmission() {
           Good &= Created == (Kind == 0) && bool(Shared.Mapping) == Created &&
                   bool(Shared.Data) == Created &&
                   feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                  After == (Kind == 3 ? Limit : Before + (Created ? Bytes : 0));
+                  After == (Kind == 3 ? Limit
+                                      : Before + (Created ? ChargedBytes : 0));
         }
         MappingObservation.Active = false;
         std::array<unsigned, 4> Expected =
@@ -1214,7 +1221,7 @@ bool testTransportAdmission() {
                 MappingObservation.Calls == Expected;
         for (unsigned I = 0; I < Expected.size(); ++I)
           if (Expected[I])
-            Good &= MappingObservation.Charged[I] == Before + Bytes;
+            Good &= MappingObservation.Charged[I] == Before + ChargedBytes;
         if (Kind != 3)
           Good &= MappingObservation.Bytes == Bytes;
       }
@@ -1237,7 +1244,7 @@ bool testTransportAdmission() {
       }
       MappingObservation.Active = false;
       bool ExpectedFailure = CleanupFailures == Failures + 1;
-      Retained += Bytes;
+      Retained += ChargedBytes;
       Good &= ExpectedFailure && MappingObservation.Good &&
               MappingObservation.FailOperation == -1 &&
               feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
@@ -1270,14 +1277,14 @@ bool testTransportAdmission() {
 }
 
 struct Child {
-  feme::probe::WarpMemoryReservation Charge;
+  feme::warp::CompilerMemoryLease Charge;
   Transport &Shared;
   StartupImage &Image;
   HANDLE Job = nullptr;
   Handle Process, Thread;
   bool Joined = false;
   explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
-                 feme::probe::WarpMemoryReservation &&Charge, Transport &Shared,
+                 feme::warp::CompilerMemoryLease &&Charge, Transport &Shared,
                  StartupImage &Image)
       : Charge(std::move(Charge)), Shared(Shared), Image(Image), Job(Job),
         Process(Info.hProcess), Thread(Info.hThread) {}
@@ -3933,6 +3940,7 @@ bool testAttributeAdmission() {
   auto Bytes = attributeBytes();
   if (!Bytes)
     return false;
+  auto ChargedBytes = attributeChargeBytes();
   bool Good = true;
   {
     feme::probe::WarpMemoryReservation Fill;
@@ -3957,7 +3965,7 @@ bool testAttributeAdmission() {
   Allocation.Active = false;
   Good &= Allocation.Good && Allocation.Calls == 1 && !Allocation.Frees &&
           !Allocation.FailAllocate && Allocation.Bytes == Bytes &&
-          Allocation.AtAllocate == Before + Bytes &&
+          Allocation.AtAllocate == Before + ChargedBytes &&
           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
           After == Before;
   Allocation = {};
@@ -3967,11 +3975,12 @@ bool testAttributeAdmission() {
     Good &= Attr.initialize() && Attr.Initialized && Attr.Data;
   }
   Allocation.Active = false;
-  Good &=
-      Allocation.Good && Allocation.Calls == 1 && Allocation.Frees == 1 &&
-      Allocation.Bytes == Bytes && Allocation.AtAllocate == Before + Bytes &&
-      Allocation.AtFree[0] == Before + Bytes &&
-      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  Good &= Allocation.Good && Allocation.Calls == 1 && Allocation.Frees == 1 &&
+          Allocation.Bytes == Bytes &&
+          Allocation.AtAllocate == Before + ChargedBytes &&
+          Allocation.AtFree[0] == Before + ChargedBytes &&
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before;
   std::printf("Attribute admission bytes=%zu precharged=1 denied-calls=0 "
               "rollback=1 charged-through-free=1: %s\n",
               Bytes, Good ? "PASS" : "FAIL");
@@ -3989,9 +3998,10 @@ bool testAttributeAdmission() {
   Allocation.Active = false;
   bool ExpectedFailure = CleanupFailures == Failures + 1;
   Good &= ExpectedFailure && Allocation.Good && !Allocation.FailFree &&
-          Allocation.Frees == 1 && Allocation.AtFree[0] == Before + Bytes &&
+          Allocation.Frees == 1 &&
+          Allocation.AtFree[0] == Before + ChargedBytes &&
           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-          After == Before + Bytes;
+          After == Before + ChargedBytes;
   if (ExpectedFailure)
     --CleanupFailures;
   bool Recovered = false;
@@ -4000,9 +4010,9 @@ bool testAttributeAdmission() {
     Recovered = Attr.initialize();
   }
   Good &= Recovered && feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-          After == Before + Bytes;
-  std::printf("Attribute failed-free retained=%zu recovery=%u: %s\n", Bytes,
-              unsigned(Recovered), Good ? "PASS" : "FAIL");
+          After == Before + ChargedBytes;
+  std::printf("Attribute failed-free retained=%zu recovery=%u: %s\n",
+              ChargedBytes, unsigned(Recovered), Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -5068,13 +5078,15 @@ bool testMetadataStorage() {
 
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode, std::uint32_t Bindings, bool Externals,
-         std::optional<unsigned> OwnedCase = std::nullopt) {
+         std::optional<unsigned> OwnedCase = std::nullopt,
+         const FeMeWarpMemoryCallbacks &Memory =
+             feme::probe::getWarpMemoryCallbacks()) {
   ArtifactOwner Owner;
-  if (FAILED(createArtifact(Owner)))
+  if (FAILED(createArtifact(Owner, Memory)))
     return false;
   auto &Artifact = *Owner;
-  feme::probe::WarpMemoryReservation WorkerCharge;
-  if (FAILED(WorkerCharge.reserve(WorkerLimit)))
+  feme::warp::CompilerMemoryLease WorkerCharge;
+  if (FAILED(WorkerCharge.reserve(&Artifact.Memory, WorkerLimit)))
     return false;
   Handle Job(CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
@@ -5084,7 +5096,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   SIZE_T EnforcedLimit = WorkerLimit;
   SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
   Transport Shared;
-  if (!Shared.initialize(Count, Security))
+  if (!Shared.initialize(Count, Security, Artifact.Memory))
     return false;
   Handle Ready(CreateEventW(&Security, FALSE, FALSE, nullptr));
   Handle Go(CreateEventW(&Security, FALSE, FALSE, nullptr));
@@ -5111,7 +5123,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
   std::memcpy(Tail, Guard.data(), Guard.size());
   Attributes Attr;
-  if (!Attr.initialize())
+  if (!Attr.initialize(Artifact.Memory))
     return false;
   HANDLE Handles[]{Shared.Mapping, Ready.Value, Go.Value,
                    Done.Value,     Null.Value,  Diagnostics.Value};
@@ -5514,19 +5526,19 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
              GetLastError() == ERROR_SHARING_VIOLATION;
   }
   bool ExpectedFailures = CleanupFailures == Failures + 2;
-  bool Good =
-      Installed && !Ran && Restored && Joined && Pinned && !FailJoins &&
-      ExpectedFailures && Creation.Good && Creation.Created == 1 &&
-      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-      After == Before + WorkerLimit + transportBytes(Count) + startupBytes();
+  bool Good = Installed && !Ran && Restored && Joined && Pinned && !FailJoins &&
+              ExpectedFailures && Creation.Good && Creation.Created == 1 &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + WorkerChargeBytes +
+                           transportChargeBytes(Count) + startupBytes();
   if (ExpectedFailures)
     CleanupFailures -= 2;
   std::printf("Worker failed-join retained=%zu joined-after-close=%u "
               "import-restored=%u: %s\n",
-              WorkerLimit, unsigned(Joined), unsigned(Restored),
+              WorkerChargeBytes, unsigned(Joined), unsigned(Restored),
               Good ? "PASS" : "FAIL");
   std::printf("Worker failed-join transport-retained=%zu: %s\n",
-              transportBytes(Count), Good ? "PASS" : "FAIL");
+              transportChargeBytes(Count), Good ? "PASS" : "FAIL");
   std::printf("Worker failed-join startup-retained=%zu: %s\n", startupBytes(),
               Good ? "PASS" : "FAIL");
   std::printf("Worker failed-join startup-pin-retained=%u: %s\n",
@@ -5539,7 +5551,7 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  auto Remaining = artifactOwnerChargeBytes() + WorkerLimit - 1;
+  auto Remaining = artifactOwnerChargeBytes() + WorkerChargeBytes - 1;
   if (Limit <= Before || Remaining >= Limit - Before) {
     std::fputs("Insufficient allowance for worker admission control\n", stderr);
     return false;
@@ -5566,14 +5578,100 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   Creation.Active = Creation.Fail = true;
   bool Ran = run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals);
   Creation.Active = false;
-  Good &= !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
-          !Creation.Fail &&
-          Creation.Charged == Before + artifactOwnerChargeBytes() +
-                                  WorkerLimit + transportBytes(Count) +
-                                  attributeBytes() + startupBytes() &&
-          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-          After == Before;
+  Good &=
+      !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
+      !Creation.Fail &&
+      Creation.Charged == Before + artifactOwnerChargeBytes() +
+                              WorkerChargeBytes + transportChargeBytes(Count) +
+                              attributeChargeBytes() + startupBytes() &&
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
   std::printf("Worker native creation failure rollback=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
+bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
+                         bool DXIL, std::uint32_t Bindings, bool Externals) {
+  struct Admission {
+    unsigned Calls = 0, Releases = 0, Deny = 0;
+    bool Good = true;
+    FeMeWarpMemoryCallbacks *Source = nullptr;
+    void *Window = nullptr;
+    std::array<std::uint64_t, 4> Bytes{};
+    FeMeWarpMemoryCallbacks callbacks() {
+      FeMeWarpMemoryCallbacks Memory;
+      Memory.Context = this;
+      Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                          void **Token) -> std::int32_t {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Calls;
+        if (S.Calls <= S.Bytes.size())
+          S.Bytes[S.Calls - 1] = Bytes;
+        if (S.Calls == S.Deny) {
+          *Token = nullptr;
+          return E_ABORT;
+        }
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        auto Result = Native.Reserve(Native.Context, Bytes, Token);
+        if (!Result && Bytes == WorkerLimit)
+          S.Window = *Token;
+        if (S.Calls == 1) {
+          S.Source->Context = nullptr;
+          S.Source->Reserve = nullptr;
+          S.Source->Release = nullptr;
+        }
+        return Result;
+      };
+      Memory.Release = [](void *Context, void *Token) {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Releases;
+        if (Token == S.Window && !S.Deny)
+          S.Good &= Creation.Captured &&
+                    WaitForSingleObject(Creation.Captured, 0) == WAIT_OBJECT_0;
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        Native.Release(Native.Context, Token);
+      };
+      return Memory;
+    }
+  };
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  bool Good = true;
+  for (unsigned Deny : {2, 3, 4, 0}) {
+    Admission State;
+    State.Deny = Deny;
+    auto Memory = State.callbacks();
+    State.Source = &Memory;
+    Creation = {};
+    Creation.Active = true;
+    Creation.Capture = !Deny;
+    bool Ran = run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals,
+                   std::nullopt, Memory);
+    Creation.Active = false;
+    Handle Captured(Creation.Captured);
+    Creation.Captured = nullptr;
+    auto Calls = Deny ? Deny : 4;
+    Good &= Ran == !Deny && State.Good && State.Calls == Calls &&
+            State.Releases == Calls - unsigned(Deny != 0) && !Memory.Context &&
+            !Memory.Reserve && !Memory.Release && Creation.Good &&
+            Creation.Calls == unsigned(!Deny) &&
+            Creation.Created == unsigned(!Deny) &&
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before;
+    std::array<std::uint64_t, 4> Expected{artifactOwnerBytes(), WorkerLimit,
+                                          transportBytes(Count),
+                                          attributeBytes()};
+    for (unsigned I = 0; I < Calls && I < Expected.size(); ++I)
+      Good &= State.Bytes[I] == Expected[I];
+    if (!Deny)
+      Good &= Creation.Charged == Before + artifactOwnerChargeBytes() +
+                                      WorkerChargeBytes +
+                                      transportChargeBytes(Count) +
+                                      attributeChargeBytes() + startupBytes();
+  }
+  std::printf("Worker caller-callbacks=1 non-oom=1 snapshot=1 window=1 "
+              "transport=1 attributes=1 joined=1 retired=1: %s\n",
               Good ? "PASS" : "FAIL");
   return Good;
 }
@@ -5584,8 +5682,9 @@ bool testStartupAdmission(const std::uint32_t *Words, std::uint32_t Count,
   auto Bytes = startupBytes();
   if (!Bytes || feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  auto Remaining = artifactOwnerChargeBytes() + WorkerLimit +
-                   transportBytes(Count) + attributeBytes() + Bytes - 1;
+  auto Remaining = artifactOwnerChargeBytes() + WorkerChargeBytes +
+                   transportChargeBytes(Count) + attributeChargeBytes() +
+                   Bytes - 1;
   if (Limit <= Before || Remaining >= Limit - Before) {
     std::fputs("Insufficient allowance for startup admission control\n",
                stderr);
@@ -5866,6 +5965,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Slot, reinterpret_cast<void *>(&observeCreateProcess));
     if (Good) {
       Good &= testWorkerAdmission(Words, Count, DXIL, Bindings, Externals);
+      Good &= testWorkerCallbacks(Words, Count, DXIL, Bindings, Externals);
       Good &= testStartupAdmission(Words, Count, DXIL, Bindings, Externals);
       Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
       Good &= testStartupCleanup();
@@ -5906,8 +6006,9 @@ int wmain(int Argc, wchar_t **Argv) {
         Creation.Active = true;
         Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
         Creation.Active = false;
-        auto Expected = Before + WorkerLimit + artifactOwnerChargeBytes() +
-                        transportBytes(Count) + attributeBytes() +
+        auto Expected = Before + WorkerChargeBytes +
+                        artifactOwnerChargeBytes() +
+                        transportChargeBytes(Count) + attributeChargeBytes() +
                         startupBytes();
         bool Precharged = Creation.Good && Creation.Calls == 1 &&
                           Creation.Created == 1 && Creation.Charged == Expected;

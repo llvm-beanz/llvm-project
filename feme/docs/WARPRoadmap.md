@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted worker launch storage (checkpoint283)
+
+The actual compiler supervisor now reserves its enforced worker window and
+shared transport through the same captured caller callbacks as the artifact.
+Process-attribute backing reuses TransportStorage. Snapshot callback identity
+before the first reservation; subsequent worker/transport/attribute allocations
+must not revisit the caller's mutable callback struct. Each native token adds
+its actual8-byte cost. Failed free/unmap/close/join keeps backing and token
+charges; release worker allowance only after verified job retirement.
+
+Controls inject E_ABORT at each of the three launch-storage admissions, require
+zero process creation and complete rollback, poison the original callback struct
+on its first successful reservation, then recover with a real worker. The
+captured process is already signaled when its window callback retires. Focused
+three files pass3.49s; actual external-DXIL transport passes all controls.
+Measured retained-fault baseline is552730688; precreation is946536544.
+
+Startup/image-inspection ownership still uses the native ledger. Reusable
+production supervisor extraction, frontend integration, general loader/stack/
+address lifetimes, public quota phases and W2 operation/refusal gates remain
+open. This is not production compiler admission or W2 closure; no policy or ABI
+change.
+
 ### W2 caller-budget stopped-worker partitioning (checkpoint282)
 
 Extract CompilerMemoryLease into an LLVM/compiler/IR/ORC-independent component
