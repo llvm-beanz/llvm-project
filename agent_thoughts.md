@@ -153833,3 +153833,50 @@ clean refusal and the remaining admitted-operation matrices remain open.
 
 The preceding9866011 bytes retain SHA256
 00e84d5cf785874d66e49cae4f253b3f9a22b1fc31800fb29cb4f37374818621.
+
+# W2 checkpoint256: admitted parent artifact storage
+
+Implementation344acfb1a854 moves the experimental parent artifact from
+uncharged stack storage into a stable, fallible, granularity-rounded committed
+VirtualAlloc owner. Its metadata/ranges/stage are admitted before allocation;
+the deleter retains the owner lease through destruction and actual VirtualFree.
+The complete16MiB code/data/padding/groupshared arena has a separate prior
+reservation. Native allocation failure restores the ledger and preserves the
+previous output. Failed frees retain charges. Failed unwind removal retains
+the referenced mapping and imports instead of freeing registered backing.
+
+The shared-ownership and parent tests reuse one private executable-import
+helper. Actual executable-local VirtualAlloc/VirtualFree observation verifies
+pre-allocation charges, no allocation on quota denial, native null-return
+rollback and charge-through-free. Bounded owner/arena failed-free and actual
+registered-table removal failures intentionally retain one131072-byte owner
+and two16MiB arenas until supervisor exit. The33685504-byte charge remains
+unavailable; every actual compiler job must restore that explicit baseline.
+The synthetic registered-table control tests preservation, not execution.
+Ordinary transports retain actual generated-code execution/unwind oracles.
+All modified executable imports are restored.
+
+The first launch stopped before build on git-clang-format's successful
+changed-files exit1. The corrected initial main/package build and native9
+pass54.53s; the added registered-unwind control then passes. Clean344acfb1a854
+builds main/package with matching compiler DLL hashes/native provenance,
+passes native9/49.13s and all six DXBC/DXIL15/17/19-control transports.
+Actual same-shell-preflight check-feme passes4590 expanded/1507 unique physical
+cases/541.66s,15 skipped/10 unsupported, preserving checkpoint255's exact names.
+Static supervisor linkage remains CPU runtime/LLVM Support/Demangle, not the
+compiler/IR. Additional explicit lit admission/cleanup/import-restoration
+expectations pass1/0.98s. Evidence/expectations commit a64b65901752 records
+results in build-rel\w2-v256-*. The public compiler implementation is unchanged
+from255; its943 public controls/eleven quota phases are not relabelled as rerun.
+
+Next: admit actual shared transport/process-attribute and enforced worker
+private-commit lifetimes before allocation/creation, including early exit,
+join failure retention and recovery. Worker image/full-stack/startup scope,
+general metadata/signature fixtures and production callback/worker integration
+remain open. The in-process construction counterexample is unchanged. The
+fixed experiment capacities are not product limits or exclusions. Unknown
+foreign-layout clean refusal and remaining admitted-operation matrices still
+require completion; W2 remains incomplete.
+
+The preceding9868337 bytes retain SHA256
+76127b780aca934d014becba411cdc7004c07217b28d759994253add8661c8bf.
