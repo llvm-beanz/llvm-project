@@ -155194,3 +155194,54 @@ policy change or milestone/task-complete claim is authorized.
 
 The preceding9949969 bytes retain SHA256
 9dacc6befdba9c2dff397ce67f04aab41b88285ba96560e7c470ff039bb00b06.
+
+# W2 checkpoint279: caller-admitted transport metadata backing
+
+The next compiler-admission dependency was retained supervisor metadata.
+Extract TransportStorage rather than letting reusable reflection ownership
+depend on the probe's raw process ledger. Its CompilerMemoryLease copies the
+successful caller callback identity, admits actual allocation-rounded mapped
+bytes before VirtualAlloc and releases only after successful native retirement.
+Preserve the actual OS allocation/free HRESULT and non-OOM callback failures.
+Failed native cleanup deliberately retains both backing liability and the
+callback reservation token. The added lease swap/retain helpers change no
+lease layout. Artifact creation now accepts and copies injectable metadata
+callbacks; owner/code/import/process/worker reservations are not migrated here.
+
+The native callback separately admits sizeof(WarpMemoryReservation), eight
+bytes on this host. Initial metadata quota calibration and owned backing
+retirement needed that real token cost: failed cleanup now holds131080 bytes,
+not131072, for the same131072-byte mapping. Do not waive this cost or infer
+that callback-request bytes include the adapter's own token. The new control
+denies with E_ABORT before allocation, recovers with a rounded reservation,
+mutates the caller's callback struct, then verifies release through the captured
+identity and full ledger restoration. Existing native map-failure, quota,
+failed-free, malformed/incomplete metadata and retained execution controls stay.
+
+Implementation0c9d19df54f4 follows focused four-file4/15.85s and final
+metadata/general2/2.04s passes. Its clean-source comprehensive validator
+w2-v279-validation exits0. Main/package builds and owned-device provenance pass
+with matching DLLs; unchanged exports and exact runtime-only supervisor links
+include FeMeWarpTransportStorage without compiler/IR/Object/ORC dependencies.
+Native16 passes293.34s. Nine original transports verify90 plans; twelve owned
+transports verify72 adoption cases/plans, retained reflection/workspace execution
+and complete retirement. Both private-window controls and standalone object
+buffer, inspection, arena, module and metadata checks pass. Same-shell FeMe
+Vulkan-preflight actual check-feme passes4595 expanded/1512 unique physical
+cases in719.11s,15 skipped/10 unsupported, exactly278's physical names.
+Keep build-rel\w2-v279-* and session279 validator/auditor artifacts; evidence
+commitbacdd3346488 records the tested source separately. No native test failed.
+
+Next migrate import backing and temporary module inventory through caller
+callbacks while retaining typed growth's overlap charge and failed-free
+behavior. Account for each native callback token in exact fills, growth,
+retention and owned retirement. Other fixture input arrays can remain on their
+current path; do not broaden the slice gratuitously. Production frontend
+integration, general object/code/import/image/stack/address lifetimes, actual
+public quota phases, unknown foreign-layout clean refusal and remaining W2
+operation matrices remain outstanding. Reserve/Release callbacks do not supply
+partial worker-window transfer; do not invent an uncharged interval or compiler
+memory exclusion. No new refusal exception or W2/task-complete claim is made.
+
+The preceding9954655 bytes retain SHA256
+7ea817014f04fc6978f03ba9c3f0124f30d91b46b8f1744468cb8c1c96d9b4ec.
