@@ -800,7 +800,22 @@ Startup/empty/mixed passes3/29.25s and3/29.29s after strengthening the native-ta
 rounding boundary (build-rel\w2-v271-focused-* and -boundary-*). Direct empty
 transport also passes. Measured owner/transport65536/131072, retained-fault
 552730624, precreation946536448 and image/startup/object-plan allowances are
-unchanged. Clean-source full validation follows. Fixture descriptor heaps,
+unchanged. Cleanf7b441bbb713 passes rebuilt main/package provenance with
+matching compiler DLL hashes and no compiler warnings, native13/122.59s,
+both standalone windows and all object-buffer/inspection/arena/module controls.
+All six metadata cases pass, including the65-row/65536-wire/1560-native
+boundary and counted-root validation. Eight exact17/19/21-control transports
+verify80 object plans, unchanged image/startup/precreation and retained-fault
+accounting, actual job and metadata/code/import retirement, and compiler-free
+static/PE linkage. Their timeout controls handle9711-10740 real requests and
+terminate at1000ms, exercising pin-table growth.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in682.08s,15 skipped/10 unsupported, preserving270's exact
+names. Logs use build-rel\w2-v271-*; session validate_w2_v271.ps1 and
+audit_w2_v271.py retain clean-source/exact-name/accounting/linkage/history
+checks. No65-row shader execution, new-DLL mapping or public broker quota is
+inferred. Fixture descriptor heaps,
 general shader/signature and multiple-object/common/synthetic execution,
 complete loader/stack/address accounting and production/public integration
 remain; neither synthetic counted storage nor another passing subset closes W2.

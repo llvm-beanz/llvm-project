@@ -1387,7 +1387,14 @@ overwrite and failed-free retention remain.
 Startup/empty/mixed passes3/29.25s and3/29.29s after adding the native-tail
 rounding boundary. Owner/transport65536/131072, retained-fault552730624,
 precreation946536448 and image/startup/object-plan allowances are measured
-unchanged. Clean-source full validation follows. Fixture descriptor heaps,
+unchanged. Cleanf7b441bbb713 passes rebuilt main/package provenance, matching
+DLL hashes and no compiler warnings, native13/122.59s, standalone windows and
+all inspection/arena/module/metadata controls. Eight exact17/19/21-control
+transports verify80 plans, compiler-free linkage and unchanged baselines;
+active timeout controls handle9711-10740 requests and terminate at1000ms.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in682.08s,15 skipped/10 unsupported, preserving270's exact names
+(build-rel\w2-v271-*). Fixture descriptor heaps,
 general signature/shader and multiple-object/common/synthetic execution,
 complete loader/stack/address accounting, production/public integration and
 the other W2 acceptance gates remain open.
