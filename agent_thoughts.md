@@ -153796,3 +153796,40 @@ architecture/policy decision; do not infer a new exception.
 
 The preceding9862921 bytes retain SHA256
 8c3a0bd54d1afeeeecbbad3dbe2ce1e5656b1bd5b60eabbf63840f3709a29fc4.
+
+# W2 checkpoint255: reusable process-wide admission ledger
+
+Implementation c3f4e0377fa9 extracts the existing budget policy, reservations
+and retained-memory callback adapter into WarpMemoryBudget.cpp. Existing
+native heap consumers compile one implementation per module; the compiler's
+callback getter forwards to the common provider. The compiler-free supervisor
+also compiles that Windows-only source without heap/DDI/compiler dependencies.
+It verifies actual callback charging including token storage, logical over-cap
+denial with null output, full release and fresh recovery against the real
+ledger. No cap, thread scaling, second production provider, accounting
+exclusion or public compiler path changes.
+
+Initial main/package builds and native9 pass53.84s. Clean c3f4e0377fa9 builds
+with package /W4 /WX, passes native9/50.07s, exact943 public controls/332.86s
+(941 required), all eleven actual quota phases,278 extra root controls/130.22s,
+all calibrated allocator controls and all six paired transports. Each
+supervisor reports reserve/deny/recovery PASS and its static link remains the
+CPU runtime, LLVM Support/Demangle and direct budget object, not compiler/IR.
+Main/package compiler hashes match. Actual same-shell-preflight check-feme
+passes4590 expanded/1507 unique physical cases/544.27s,15 skipped and10
+unsupported. Exact physical names match checkpoint254. Logs use
+build-rel\w2-v255-*. Evidence commit bd2eb98eb016 records these results.
+The construction observer still reports585 requests/152444 cumulative requested
+bytes before admission for warmed success and first-callback denial; these are
+not retained/live/peak bytes. W2 remains incomplete.
+
+Next: admit actual parent artifact/metadata owner and executable arena storage
+before allocation, retain leases through actual deallocation, verify denial
+before native allocation, allocation-failure rollback and fresh recovery. Reuse
+the owning UMD's callbacks in future production cross-module integration rather
+than creating independent caps. Worker/startup/image/full-stack/shared lifetimes,
+general metadata/signature fixtures, production integration, unknown-layout
+clean refusal and the remaining admitted-operation matrices remain open.
+
+The preceding9866011 bytes retain SHA256
+00e84d5cf785874d66e49cae4f253b3f9a22b1fc31800fb29cb4f37374818621.
