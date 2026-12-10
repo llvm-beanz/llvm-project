@@ -153999,3 +153999,48 @@ still need completion. W2 remains incomplete; no new exclusion is authorized.
 
 The preceding9876511 bytes retain SHA256
 60b976c18bfc0af0ff3b0f1ff59618060f3456c0c7ceb5b6a379f0c3c81004ff.
+
+# W2 checkpoint260: admitted worker executable and initial stack
+
+Implementation caa227bb8560 pins the actual worker executable against
+write/delete, reads bounded PE64 headers without a mapping, and reserves
+complete granularity-rounded SizeOfImage plus SizeOfStackReserve before
+CreateProcessW. Image/stack charges survive process/thread retirement and
+file closure. Failed file close and uncertain child retirement retain the
+allowance. This is conservative admission alongside the separate enforced
+private-commit window, not a resident-memory sum or an estimated overlap.
+
+Before ResumeThread, each actual child's suspended context identifies its
+initial stack; VirtualQueryEx measures its complete reservation. Independent
+mapped-filename lookup locates the main MEM_IMAGE allocation and measures
+that reservation. The actual79781888-byte image fits79822848 admitted bytes;
+the complete10027008-byte stack matches its rounded PE10000000-byte reserve.
+The resulting89849856-byte allowance is verified before every creation.
+One-byte-short quota causes no CreateProcessW call. Actual write/delete access
+fails with a sharing violation without modifying the executable. Native
+creation failure rolls back; observed file close retains its prior charge.
+One bounded failed close retains its owner allowance and file handle, and an
+actual failed child join additionally retains its startup allowance. Imports
+are restored and fresh owners/jobs recover.
+
+Initial four fixtures/all six paired transports pass8.84s. Clean committed
+main/package builds preserve matching compiler DLL hashes/native provenance.
+Native9 passes56.01s and all six15/17/19-control transports restore the
+482476032-byte deliberately retained fault baseline after every job. Actual
+same-shell FeMe preflight and check-feme pass4590 expanded/1507 unique
+physical cases/518.59s,15 skipped/10 unsupported, preserving checkpoint259's
+exact names. Evidence is committed as28f765538904; logs use build-rel\w2-v260-*.
+The standalone suspended-stack diagnostic's named build products were cleaned
+after its reservation measurement was integrated into the actual test.
+
+Next: move the existing normalized root-validation mechanism into a genuinely
+compiler-free shared helper and consume retained transported requirements in
+the parent, preserving public validation and allocation-free behavior instead
+of duplicating projection logic. Additional loader images/thread stacks,
+other address/startup lifetimes, general metadata/signature fixtures and
+production callback integration remain required. Unknown foreign-layout clean
+refusal and remaining admitted-operation matrices still need completion.
+W2 remains incomplete; no new accounting or clean-refusal exclusion is chosen.
+
+The preceding9878678 bytes retain SHA256
+a842acf88768ba69e37cc6ddff59641329bbe4fff43f5204b338a88a2249be8e.
