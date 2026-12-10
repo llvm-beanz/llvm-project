@@ -1366,6 +1366,21 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 image pin through unverified retirement (checkpoint265)
+
+The worker's startup allowance already survived failed retirement, but its
+image-file pin did not. Retain both when native join/job retirement cannot be
+verified; otherwise a still-live worker could outlast the file identity used
+for precreation admission. The regression first runs this failure before the
+independent close-failure fixture, completes the real child join, closes its
+last captured process handle and verifies a write/delete open still fails with
+ERROR_SHARING_VIOLATION. This prevents a different intentionally leaked pin or
+live process from masking the missing lifetime. The new check fails before
+the fix and passes afterward, with unchanged startup/ledger extents.
+
+This fixes a test candidate's startup lifetime, not production worker
+integration, general loader accounting or W2 completion.
+
 ### W2 stopped-worker private-window transfer (checkpoint264)
 
 The shared admission reservation can transfer already-held allowance without

@@ -260,6 +260,11 @@ struct StartupImage {
   SIZE_T ImageBytes = 0, StackBytes = 0;
   StartupImage() = default;
   StartupImage(const StartupImage &) = delete;
+  void retainUnretired() {
+    Charge.retainLeakedBacking();
+    // Keep the file pin alive while worker retirement remains unverified.
+    File = INVALID_HANDLE_VALUE;
+  }
   ~StartupImage() {
     if (File != INVALID_HANDLE_VALUE && !CloseHandle(File)) {
       error("Close pinned worker image");
@@ -765,7 +770,7 @@ struct Child {
       ++CleanupFailures;
       Charge.retainLeakedBacking();
       Shared.Charge.retainLeakedBacking();
-      Image.Charge.retainLeakedBacking();
+      Image.retainUnretired();
     }
   }
 };
@@ -2971,9 +2976,25 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
   Restored &= *Slot == Saved;
   bool Joined =
       Captured.Value && OriginalWait(Captured.Value, 30000) == WAIT_OBJECT_0;
+  if (Captured.Value) {
+    Joined &= CloseHandle(Captured.Value) != FALSE;
+    Captured.Value = nullptr;
+  }
+  wchar_t Path[32768];
+  if (!workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  bool Pinned = false;
+  {
+    Handle Writer(
+        CreateFileW(Path, GENERIC_WRITE | DELETE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    Pinned = Writer.Value == INVALID_HANDLE_VALUE &&
+             GetLastError() == ERROR_SHARING_VIOLATION;
+  }
   bool ExpectedFailures = CleanupFailures == Failures + 2;
   bool Good =
-      Installed && !Ran && Restored && Joined && !FailJoins &&
+      Installed && !Ran && Restored && Joined && Pinned && !FailJoins &&
       ExpectedFailures && Creation.Good && Creation.Created == 1 &&
       feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
       After == Before + WorkerLimit + transportBytes(Count) + startupBytes();
@@ -2987,6 +3008,8 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
               transportBytes(Count), Good ? "PASS" : "FAIL");
   std::printf("Worker failed-join startup-retained=%zu: %s\n", startupBytes(),
               Good ? "PASS" : "FAIL");
+  std::printf("Worker failed-join startup-pin-retained=%u: %s\n",
+              unsigned(Pinned), Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -3286,8 +3309,8 @@ int wmain(int Argc, wchar_t **Argv) {
     if (Good) {
       Good &= testWorkerAdmission(Words, Count, DXIL, Bindings, Externals);
       Good &= testStartupAdmission(Words, Count, DXIL, Bindings, Externals);
-      Good &= testStartupCleanup();
       Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
+      Good &= testStartupCleanup();
       for (auto Mode : {Control::Calibrate,
                         Control::Compile,
                         Control::TightCompile,

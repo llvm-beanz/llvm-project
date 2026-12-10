@@ -771,6 +771,25 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint265 executable pin through unverified retirement
+
+The isolation candidate retained its startup charge on unverified child
+retirement but still closed the executable pin. Keep that pin alive together
+with its conservative retained allowance. Strengthen the existing failed-join
+fixture: run it before the independent failed-close pin leak, use the original
+wait API to finish the real child, close its last captured process handle,
+then require a write/delete open to fail with ERROR_SHARING_VIOLATION.
+Any unexpectedly successful probe handle closes before subsequent size queries.
+This isolates the missing file lifetime rather than observing another leaked
+pin or a live child. Normal retirement and the existing charged-through-close
+and failed-close controls remain.
+
+The new regression reports startup-pin-retained=0 and exits1 before the fix
+(`build-rel\w2-v265-before-pin-fix.log`), then reports1 and exits0 after it
+(`build-rel\w2-v265-fixed-pin.log`). Worker startup allowance89849856 and the
+eventual482476032-byte retained-fault baseline remain unchanged. This is not
+production broker integration or complete startup accounting; W2 remains open.
+
 #### Checkpoint264 stopped-worker private-window transfer
 
 Add a nonallocating transfer between exclusively owned admission reservations:

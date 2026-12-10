@@ -28,6 +28,7 @@ ret
 // CHECK: Worker failed-join retained=268435456 joined-after-close=1 import-restored=1: PASS
 // CHECK: Worker failed-join transport-retained={{[0-9]+}}: PASS
 // CHECK: Worker failed-join startup-retained={{[0-9]+}}: PASS
+// CHECK: Worker failed-join startup-pin-retained=1: PASS
 // CHECK: Worker startup image={{[0-9]+}} stack={{[0-9]+}} mapped-image={{[0-9]+}} reserved-stack={{[0-9]+}} pinned=1: PASS
 // CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS

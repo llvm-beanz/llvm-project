@@ -1807,6 +1807,15 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint265 keeps the executable file pin, not merely its admission charge,
+when worker retirement remains unverified. Losing the file identity while a
+child may still use the image violates the same lifetime being reserved.
+The failed-join regression precedes the separate intentionally leaked close
+fixture, joins the actual child through the unmodified API, drops its last
+captured process handle and verifies the surviving file pin still denies a
+write/delete open. Normal verified retirement continues closing the pin.
+This is executable identity lifetime, not complete DLL/startup accounting.
+
 Checkpoint264 adds an internal transfer of already-reserved allowance between
 exclusively owned reservation objects. The global ledger does not change and
 no capacity becomes temporarily available to other admissions. Enforced source
