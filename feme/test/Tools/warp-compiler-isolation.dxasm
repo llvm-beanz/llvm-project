@@ -15,9 +15,14 @@ ret
 // CHECK: Artifact failed-free kind=owner retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact failed-free kind=arena retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact native allocation imports restored=1: PASS
+// CHECK: Transport admission bytes={{[0-9]+}} precharged=1 denied-calls=0 rollback=1 charged-through-close=1: PASS
+// CHECK: Transport failed-unmap retained={{[0-9]+}} recovery=1: PASS
+// CHECK: Transport failed-close retained={{[0-9]+}} recovery=1: PASS
+// CHECK: Transport allocation imports restored=1: PASS
 // CHECK: Worker private-commit admission cap=268435456 denied-created=0 rollback=1: PASS
 // CHECK: Worker native creation failure rollback=1: PASS
 // CHECK: Worker failed-join retained=268435456 joined-after-close=1 import-restored=1: PASS
+// CHECK: Worker failed-join transport-retained={{[0-9]+}}: PASS
 // CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
 // CHECK: mode=2 result=0x8007000e {{.*}}entered=1 {{.*}}active=0: PASS

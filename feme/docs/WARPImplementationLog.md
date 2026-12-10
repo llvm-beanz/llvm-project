@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint258 admitted shared transport backing
+
+Replace the experiment's uncharged pagefile section/view with an owning
+Transport. Reserve its complete granularity-rounded message/input/payload/
+guard capacity before CreateFileMappingW. Stage native creation/map work in a
+temporary owner so failure publishes no partial output and refunds only after
+successful cleanup. Keep the charge through parent UnmapViewOfFile and
+CloseHandle; failed cleanup retains it. Child's uncertain-retirement path
+additionally retains the shared section charge, since inherited mappings may
+survive the parent's view/handle.
+
+Actual executable-local observation of CreateFileMappingW, MapViewOfFile,
+UnmapViewOfFile and CloseHandle verifies pre-allocation charges, no allocation
+at quota, native null-return rollback and charge-through-cleanup. Bounded
+unmap/close failures retain their real backing and permit fresh recovery;
+all imports are restored. Every actual process's pre-creation expected charge
+includes its own section, and failed-join accounting includes both the worker
+window and shared backing. Explicit lit markers require these controls.
+
+Initial four fixtures/all six DXBC/DXIL transports pass8.86s
+(`build-rel\w2-v258-initial-*`). Clean committed/full validation remains pending.
+This covers shared physical backing once, not per-view address reservations,
+kernel mapping bookkeeping, process attributes, image/full-stack/startup/
+other infrastructure, general metadata or production integration. The public
+compiler implementation, protocol5/bridge24/profile242 and the remaining W2
+gates are unchanged. W2 remains incomplete.
+
 #### Checkpoint257 admitted enforced worker window
 
 Reserve the enforced256MiB private-commit allowance from the existing global

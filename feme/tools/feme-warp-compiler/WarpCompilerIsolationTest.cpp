@@ -251,6 +251,224 @@ struct Attributes {
   }
 };
 
+SIZE_T transportBytes(std::uint32_t Count) {
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  SIZE_T Bytes = sizeof(Message) + SIZE_T(Count) * 4 + Guard.size();
+  auto Alignment = SIZE_T(System.dwAllocationGranularity);
+  return (Bytes + Alignment - 1) / Alignment * Alignment;
+}
+
+struct Transport {
+  feme::probe::WarpMemoryReservation Charge;
+  HANDLE Mapping = nullptr;
+  void *Data = nullptr;
+  Transport() = default;
+  Transport(const Transport &) = delete;
+  ~Transport() {
+    bool Failed = false;
+    if (Data && !UnmapViewOfFile(Data)) {
+      error("Unmap admitted transport");
+      ++CleanupFailures;
+      Failed = true;
+    }
+    if (Mapping && !CloseHandle(Mapping)) {
+      error("Close admitted transport");
+      ++CleanupFailures;
+      Failed = true;
+    }
+    if (Failed)
+      Charge.retainLeakedBacking();
+  }
+
+  bool initialize(std::uint32_t Count, SECURITY_ATTRIBUTES &Security) {
+    if (Mapping || Data || Count > MaxWords) {
+      std::fputs("Invalid shared transport initialization\n", stderr);
+      return false;
+    }
+    Transport Next;
+    auto Bytes = transportBytes(Count);
+    if (FAILED(Next.Charge.reserve(Bytes)))
+      return false;
+    Next.Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &Security,
+                                      PAGE_READWRITE, 0, DWORD(Bytes), nullptr);
+    if (!Next.Mapping)
+      return error("Create admitted transport");
+    Next.Data = MapViewOfFile(Next.Mapping, FILE_MAP_ALL_ACCESS, 0, 0, Bytes);
+    if (!Next.Data)
+      return error("Map admitted transport");
+    Charge.swap(Next.Charge);
+    std::swap(Mapping, Next.Mapping);
+    std::swap(Data, Next.Data);
+    return true;
+  }
+};
+
+decltype(&CreateFileMappingW) OriginalCreateMapping = nullptr;
+decltype(&MapViewOfFile) OriginalMapView = nullptr;
+decltype(&UnmapViewOfFile) OriginalUnmapView = nullptr;
+decltype(&CloseHandle) OriginalClose = nullptr;
+struct TransportObservation {
+  bool Active = false, Good = true;
+  int FailOperation = -1;
+  SIZE_T Bytes = 0;
+  std::array<unsigned, 4> Calls{};
+  std::array<UINT64, 4> Charged{};
+} MappingObservation;
+
+bool observeTransportCall(unsigned Operation) {
+  if (!MappingObservation.Active)
+    return false;
+  ++MappingObservation.Calls[Operation];
+  UINT64 Limit = 0;
+  MappingObservation.Good &=
+      feme::probe::getWarpMemoryBudget(
+          Limit, MappingObservation.Charged[Operation]) == S_OK;
+  if (MappingObservation.FailOperation != int(Operation))
+    return false;
+  MappingObservation.FailOperation = -1;
+  SetLastError(Operation < 2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_ACCESS_DENIED);
+  return true;
+}
+
+HANDLE WINAPI observeCreateMapping(HANDLE File, LPSECURITY_ATTRIBUTES Security,
+                                   DWORD Protection, DWORD High, DWORD Low,
+                                   LPCWSTR Name) {
+  if (MappingObservation.Active)
+    MappingObservation.Bytes = SIZE_T((UINT64(High) << 32) | Low);
+  if (observeTransportCall(0))
+    return nullptr;
+  return OriginalCreateMapping(File, Security, Protection, High, Low, Name);
+}
+void *WINAPI observeMapView(HANDLE Mapping, DWORD Access, DWORD High, DWORD Low,
+                            SIZE_T Bytes) {
+  if (observeTransportCall(1))
+    return nullptr;
+  return OriginalMapView(Mapping, Access, High, Low, Bytes);
+}
+BOOL WINAPI observeUnmapView(const void *Data) {
+  return observeTransportCall(2) ? FALSE : OriginalUnmapView(Data);
+}
+BOOL WINAPI observeClose(HANDLE Object) {
+  return observeTransportCall(3) ? FALSE : OriginalClose(Object);
+}
+
+bool testTransportAdmission() {
+  const char *Names[]{"CreateFileMappingW", "MapViewOfFile", "UnmapViewOfFile",
+                      "CloseHandle"};
+  void *Observers[]{reinterpret_cast<void *>(&observeCreateMapping),
+                    reinterpret_cast<void *>(&observeMapView),
+                    reinterpret_cast<void *>(&observeUnmapView),
+                    reinterpret_cast<void *>(&observeClose)};
+  std::array<void **, 4> Slots{};
+  std::array<void *, 4> Saved{};
+  for (unsigned I = 0; I < Slots.size(); ++I) {
+    Slots[I] = feme::warp::test::findImportSlot(Names[I]);
+    if (!Slots[I]) {
+      std::fprintf(stderr, "Transport import not found uniquely: %s\n",
+                   Names[I]);
+      return false;
+    }
+    Saved[I] = *Slots[I];
+  }
+  OriginalCreateMapping =
+      reinterpret_cast<decltype(OriginalCreateMapping)>(Saved[0]);
+  OriginalMapView = reinterpret_cast<decltype(OriginalMapView)>(Saved[1]);
+  OriginalUnmapView = reinterpret_cast<decltype(OriginalUnmapView)>(Saved[2]);
+  OriginalClose = reinterpret_cast<decltype(OriginalClose)>(Saved[3]);
+  bool Installed = true;
+  for (unsigned I = 0; I < Slots.size(); ++I)
+    Installed &= feme::warp::test::setImportSlot(Slots[I], Observers[I]);
+  bool Passed = Installed && [&] {
+    UINT64 Limit = 0, Before = 0, After = 0;
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    constexpr unsigned Count = 2;
+    auto Bytes = transportBytes(Count);
+    SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
+    bool Good = true;
+    for (unsigned Kind = 0; Kind != 4; ++Kind) {
+      {
+        feme::probe::WarpMemoryReservation Fill;
+        if (Kind == 3 && Fill.reserve(Limit - Before) != S_OK)
+          return false;
+        MappingObservation = {};
+        MappingObservation.Active = true;
+        MappingObservation.FailOperation = Kind == 1 ? 0 : Kind == 2 ? 1 : -1;
+        {
+          Transport Shared;
+          bool Created = Shared.initialize(Count, Security);
+          Good &= Created == (Kind == 0) && bool(Shared.Mapping) == Created &&
+                  bool(Shared.Data) == Created &&
+                  feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                  After == (Kind == 3 ? Limit : Before + (Created ? Bytes : 0));
+        }
+        MappingObservation.Active = false;
+        std::array<unsigned, 4> Expected =
+            Kind == 0   ? std::array<unsigned, 4>{1, 1, 1, 1}
+            : Kind == 1 ? std::array<unsigned, 4>{1, 0, 0, 0}
+            : Kind == 2 ? std::array<unsigned, 4>{1, 1, 0, 1}
+                        : std::array<unsigned, 4>{};
+        Good &= MappingObservation.Good &&
+                MappingObservation.FailOperation == -1 &&
+                MappingObservation.Calls == Expected;
+        for (unsigned I = 0; I < Expected.size(); ++I)
+          if (Expected[I])
+            Good &= MappingObservation.Charged[I] == Before + Bytes;
+        if (Kind != 3)
+          Good &= MappingObservation.Bytes == Bytes;
+      }
+      Good &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+    }
+    std::printf("Transport admission bytes=%zu precharged=1 denied-calls=0 "
+                "rollback=1 charged-through-close=1: %s\n",
+                Bytes, Good ? "PASS" : "FAIL");
+    UINT64 Retained = 0;
+    for (int Operation : {2, 3}) {
+      MappingObservation = {};
+      MappingObservation.Active = true;
+      auto Failures = CleanupFailures;
+      {
+        Transport Shared;
+        if (!Shared.initialize(Count, Security))
+          return false;
+        MappingObservation.FailOperation = Operation;
+      }
+      MappingObservation.Active = false;
+      bool ExpectedFailure = CleanupFailures == Failures + 1;
+      Retained += Bytes;
+      Good &= ExpectedFailure && MappingObservation.Good &&
+              MappingObservation.FailOperation == -1 &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + Retained;
+      if (ExpectedFailure)
+        --CleanupFailures;
+      bool Recovered = false;
+      {
+        Transport Next;
+        Recovered = Next.initialize(Count, Security);
+      }
+      Good &= Recovered &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + Retained;
+      std::printf("Transport failed-%s retained=%llu recovery=%u: %s\n",
+                  Operation == 2 ? "unmap" : "close", Retained,
+                  unsigned(Recovered), Good ? "PASS" : "FAIL");
+    }
+    return Good;
+  }();
+  MappingObservation.Active = false;
+  bool Restored = true;
+  for (unsigned I = 0; I < Slots.size(); ++I) {
+    Restored &= feme::warp::test::setImportSlot(Slots[I], Saved[I]);
+    Restored &= *Slots[I] == Saved[I];
+  }
+  std::printf("Transport allocation imports restored=%u: %s\n",
+              unsigned(Restored), Passed && Restored ? "PASS" : "FAIL");
+  return Passed && Restored;
+}
+
 bool waitForJobRetirement(HANDLE Job,
                           JOBOBJECT_BASIC_ACCOUNTING_INFORMATION &Accounting) {
   for (unsigned I = 0; I != 200; ++I) {
@@ -267,13 +485,14 @@ bool waitForJobRetirement(HANDLE Job,
 
 struct Child {
   feme::probe::WarpMemoryReservation Charge;
+  Transport &Shared;
   HANDLE Job = nullptr;
   Handle Process, Thread;
   bool Joined = false;
   explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
-                 feme::probe::WarpMemoryReservation &&Charge)
-      : Charge(std::move(Charge)), Job(Job), Process(Info.hProcess),
-        Thread(Info.hThread) {}
+                 feme::probe::WarpMemoryReservation &&Charge, Transport &Shared)
+      : Charge(std::move(Charge)), Shared(Shared), Job(Job),
+        Process(Info.hProcess), Thread(Info.hThread) {}
   ~Child() {
     if (!Joined) {
       if (!TerminateJobObject(Job, WorkerFailure)) {
@@ -292,6 +511,7 @@ struct Child {
                  stderr);
       ++CleanupFailures;
       Charge.retainLeakedBacking();
+      Shared.Charge.retainLeakedBacking();
     }
   }
 };
@@ -1665,16 +1885,16 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     return false;
   SIZE_T EnforcedLimit = WorkerLimit;
   SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
-  SIZE_T Bytes = sizeof(Message) + SIZE_T(Count) * 4 + Guard.size();
-  Handle Mapping(CreateFileMappingW(INVALID_HANDLE_VALUE, &Security,
-                                    PAGE_READWRITE, 0, DWORD(Bytes), nullptr));
+  Transport Shared;
+  if (!Shared.initialize(Count, Security))
+    return false;
   Handle Ready(CreateEventW(&Security, FALSE, FALSE, nullptr));
   Handle Go(CreateEventW(&Security, FALSE, FALSE, nullptr));
   Handle Done(CreateEventW(&Security, FALSE, FALSE, nullptr));
   Handle Null(CreateFileW(L"NUL", GENERIC_READ,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, &Security,
                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!Mapping.Value || !Ready.Value || !Go.Value || !Done.Value ||
+  if (!Ready.Value || !Go.Value || !Done.Value ||
       Null.Value == INVALID_HANDLE_VALUE)
     return error("Create transport handles");
   Handle Diagnostics;
@@ -1682,10 +1902,6 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                        GetCurrentProcess(), &Diagnostics.Value, 0, TRUE,
                        DUPLICATE_SAME_ACCESS))
     return error("Duplicate worker diagnostic handle");
-  View Shared;
-  Shared.Data = MapViewOfFile(Mapping.Value, FILE_MAP_ALL_ACCESS, 0, 0, Bytes);
-  if (!Shared.Data)
-    return error("MapViewOfFile parent");
   auto &M = *new (Shared.Data) Message;
   M.Words = Count;
   M.DXIL = DXIL;
@@ -1711,8 +1927,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   if (!InitializeProcThreadAttributeList(Attr.Data, 2, 0, &AttrBytes))
     return error("Initialize process attributes");
   Attr.Initialized = true;
-  HANDLE Handles[]{Mapping.Value, Ready.Value, Go.Value,
-                   Done.Value,    Null.Value,  Diagnostics.Value};
+  HANDLE Handles[]{Shared.Mapping, Ready.Value, Go.Value,
+                   Done.Value,     Null.Value,  Diagnostics.Value};
   if (!UpdateProcThreadAttribute(Attr.Data, 0,
                                  PROC_THREAD_ATTRIBUTE_HANDLE_LIST, Handles,
                                  sizeof(Handles), nullptr, nullptr) ||
@@ -1731,7 +1947,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                L"feme-warp-compiler-worker-test.exe") ||
       swprintf_s(Command, L"\"%s\" --worker %llu %llu %llu %llu", Path,
                  static_cast<unsigned long long>(
-                     reinterpret_cast<ULONG_PTR>(Mapping.Value)),
+                     reinterpret_cast<ULONG_PTR>(Shared.Mapping)),
                  static_cast<unsigned long long>(
                      reinterpret_cast<ULONG_PTR>(Ready.Value)),
                  static_cast<unsigned long long>(
@@ -1752,7 +1968,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                           CREATE_NO_WINDOW,
                       nullptr, nullptr, &Startup.StartupInfo, &Info))
     return error("CreateProcessW compiler worker");
-  Child Process(Job.Value, Info, std::move(WorkerCharge));
+  Child Process(Job.Value, Info, std::move(WorkerCharge), Shared);
   BOOL InJob = FALSE;
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION Observed{};
   if (!IsProcessInJob(Process.Process.Value, Job.Value, &InJob) || !InJob ||
@@ -2067,13 +2283,15 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
   bool Good = Installed && !Ran && Restored && Joined && !FailJoins &&
               ExpectedFailures && Creation.Good && Creation.Created == 1 &&
               feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-              After == Before + WorkerLimit;
+              After == Before + WorkerLimit + transportBytes(Count);
   if (ExpectedFailures)
     CleanupFailures -= 2;
   std::printf("Worker failed-join retained=%zu joined-after-close=%u "
               "import-restored=%u: %s\n",
               WorkerLimit, unsigned(Joined), unsigned(Restored),
               Good ? "PASS" : "FAIL");
+  std::printf("Worker failed-join transport-retained=%zu: %s\n",
+              transportBytes(Count), Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -2111,7 +2329,8 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   Creation.Active = false;
   Good &= !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
           !Creation.Fail &&
-          Creation.Charged == Before + artifactOwnerBytes() + WorkerLimit &&
+          Creation.Charged == Before + artifactOwnerBytes() + WorkerLimit +
+                                  transportBytes(Count) &&
           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
           After == Before;
   std::printf("Worker native creation failure rollback=1: %s\n",
@@ -2201,7 +2420,8 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   if (Externals && !Bindings)
     return 2;
-  if (!testMemoryCallbacks() || !testArtifactAdmission())
+  if (!testMemoryCallbacks() || !testArtifactAdmission() ||
+      !testTransportAdmission())
     return 1;
   bool Good = false;
   {
@@ -2252,6 +2472,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
         Creation.Active = false;
         auto Expected = Before + WorkerLimit + artifactOwnerBytes() +
+                        transportBytes(Count) +
                         (transportsCode(Mode) ? ArtifactLimit : 0);
         bool Precharged = Creation.Good && Creation.Calls == 1 &&
                           Creation.Created == 1 && Creation.Charged == Expected;

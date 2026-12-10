@@ -1366,6 +1366,23 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted shared transport backing (checkpoint258)
+
+The experiment now reserves its complete granularity-rounded shared
+message/input/payload section before CreateFileMappingW and keeps that charge
+through both parent unmap and section-handle closure. Native creation/map
+failure rolls back without publishing partial output. Failed unmap/close or
+uncertain child retirement retains the shared backing's charge; inherited
+worker views cannot outlive a refunded allowance.
+
+Actual executable-local observation verifies creation/map/unmap/close charges,
+quota denial without native allocation, failure rollback, retained cleanup
+failures, restored imports and fresh recovery. Each job's pre-creation charge
+now includes its actual shared section. Four focused fixtures/all six
+DXBC/DXIL transports initially pass8.86s. This is shared backing admission,
+not per-view address-space/kernel bookkeeping, process attributes, images,
+full stack/startup or production integration. W2 remains incomplete.
+
 ### W2 admitted enforced worker window (checkpoint257)
 
 The experiment reserves the real enforced256MiB worker private-commit ceiling

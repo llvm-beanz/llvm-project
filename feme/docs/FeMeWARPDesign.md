@@ -1807,6 +1807,29 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint258 additionally admits the complete shared transport section,
+including message, metadata arena, packet storage, bytecode, guard and rounded
+capacity, before CreateFileMappingW. A single physical backing charge survives
+both parent unmap and section-handle closure. Staged creation publishes no
+partial owner and rolls back after native creation/map failure. Failed unmap
+or close retains the charge. If the child cannot be joined/verified retired,
+its owner also retains the section charge before the parent's view/handle
+retires, because inherited mappings may remain alive.
+
+Executable-local observation of the four actual mapping/cleanup imports checks
+pre-allocation and charge-through-cleanup order, zero native allocation on
+quota denial, bounded native failures, unchanged output and fresh recovery.
+Negative unmap/close controls deliberately retain their backing charges until
+supervisor exit. Every job's observed pre-creation charge now includes its
+actual section size, and the failed-join control verifies both private-window
+and shared-backing retention. All imports are restored.
+
+This accounts for the shared physical backing once, not per-view address-space
+reservations or kernel mapping bookkeeping. Process-attribute allocations,
+image/full-stack/startup/other infrastructure, general metadata validation and
+production integration remain required. No product transport capacity or
+additional accounting exclusion is selected.
+
 Checkpoint257 reserves the worker's enforced256MiB private-commit ceiling
 from the same process-wide ledger before job/process creation. The lease
 transfers into the child owner only after successful creation and remains
