@@ -41,6 +41,10 @@ public:
       : Bytes(std::exchange(Other.Bytes, 0)) {}
   ~WarpMemoryReservation();
   HRESULT reserve(UINT64 Size);
+  /// Transfer existing allowance without temporarily releasing it to the
+  /// ledger. Any enforced source capacity must be reduced before transferring
+  /// allowance. Both reservations require exclusive ownership.
+  HRESULT transferTo(WarpMemoryReservation &Other, UINT64 Size);
   void swap(WarpMemoryReservation &Other) { std::swap(Bytes, Other.Bytes); }
   /// Failed deallocation must not make unreleased backing available again.
   void retainLeakedBacking();

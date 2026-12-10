@@ -49,7 +49,8 @@ if(FEME_HAVE_VULKAN_HEADERS)
 endif()
 if(WIN32)
   list(APPEND FEME_TEST_DEPENDS feme-warp-compiler-test
-    feme-warp-stage-ownership-test feme-warp-compiler-isolation-test)
+    feme-warp-stage-ownership-test feme-warp-compiler-isolation-test
+    feme-warp-window-test)
 endif()
 if(FEME_HAVE_VULKAN_LOADER)
   # The loader-smoke and two-ICD-coexistence tests load `feme_vulkan`

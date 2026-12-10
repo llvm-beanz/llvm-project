@@ -70,3 +70,12 @@ target_link_options(feme-warp-compiler-worker-test PRIVATE
 add_dependencies(feme-warp-compiler-worker-test llvm_vcsrevision_h)
 add_dependencies(feme-warp-compiler-isolation-test
   feme-warp-compiler-worker-test)
+
+add_llvm_executable(feme-warp-window-test PARTIAL_SOURCES_INTENDED
+  WarpWorkerWindowTest.cpp
+  ../../utils/windows-adapter-bootstrap/WarpMemoryBudget.cpp)
+target_compile_definitions(feme-warp-window-test PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(feme-warp-window-test PRIVATE psapi)
+set_target_properties(feme-warp-window-test PROPERTIES WIN32_EXECUTABLE TRUE)
+target_link_options(feme-warp-window-test PRIVATE /ENTRY:wmainCRTStartup)

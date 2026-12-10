@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint264 stopped-worker private-window transfer
+
+Add a nonallocating transfer between exclusively owned admission reservations:
+the global charge is unchanged, so another admission cannot steal the
+transferred capacity. Its caller must first reduce any native source ceiling.
+The compiler-free native window target and declared lit dependency exercise
+an actual creation-time16MiB job, guarded4MiB child allocation and background
+thread. Documented debug events hold all threads stopped; two counter reads
+25ms apart verify the stop before measured private usage controls repartition.
+An insufficient residual ceiling rejects before native mutation/allocation.
+Native failure leaves ownership unchanged. Injected VirtualAlloc error8
+preserves HRESULT80070008, transfers ownership back and restores both limits.
+Positive64KiB parent allocation observes both reduced native limits and the
+already-full ledger at the real allocation boundary.
+
+Normal completion checks native child denial/recovery and guards. Cancellation
+terminates the stopped child and drains outstanding debug events before
+verified exit99/zero-active-child retirement. Parent contents survive both
+paths, remain charged through actual VirtualFree, then restore the baseline
+and allocation imports. The initial focused failure exposed an incorrect
+E_OUTOFMEMORY expectation for native error8 and missing debugger-event cleanup;
+the initial failure log is retained, not relabeled as passing evidence.
+
+This is a private-window primitive, not full startup accounting, production
+compiler integration or a product limit. Public bridge24/profile242 and the
+selected process-wide residency policy are unchanged. W2 remains incomplete.
+
 #### Checkpoint263 transported compute-signature validation
 
 Validate the retained compute signature before stage import rather than merely

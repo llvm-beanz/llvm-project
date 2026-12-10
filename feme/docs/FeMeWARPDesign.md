@@ -1807,6 +1807,26 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint264 adds an internal transfer of already-reserved allowance between
+exclusively owned reservation objects. The global ledger does not change and
+no capacity becomes temporarily available to other admissions. Enforced source
+capacity must be reduced before transferring ownership. The native window
+fixture stops all child threads using documented debug events, measures actual
+private usage, rejects an insufficient residual ceiling, lowers both process
+and job private limits, transfers allowance, then allocates parent storage.
+Windows permits lowering those ceilings below current usage; successful limit
+configuration alone is not proof of safe repartition.
+
+An actual allocation failure transfers the charge back before restoring the
+old native ceilings. The fixture checks actual kernel limits and the full ledger
+inside its own allocation import, native failure without allocation, exact
+rollback, child native denial/recovery, cancellation while stopped, debug-event
+draining and verified zero-active-child retirement. Parent storage survives
+child exit and remains charged through its actual free. These16MiB/64KiB test
+capacities are not product limits. This proves private-window ownership only,
+not complete loader/startup/address/stack accounting or a production compiler
+broker; those remain prerequisites under the selected process-wide contract.
+
 Checkpoint263 additionally validates compute signatures before stage import:
 the transported bytes must contain the shared Core SignatureAbiVersion and
 zero elements, with exactly the canonical two-word header. Compute system

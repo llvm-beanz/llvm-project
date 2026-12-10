@@ -187,6 +187,18 @@ HRESULT WarpMemoryReservation::reserve(UINT64 Size) {
   return Result;
 }
 
+HRESULT WarpMemoryReservation::transferTo(WarpMemoryReservation &Other,
+                                          UINT64 Size) {
+  if (&Other == this || !Size || Size > Bytes ||
+      Size > std::numeric_limits<UINT64>::max() - Other.Bytes) {
+    std::fprintf(stderr, "FeMe WARP invalid memory reservation transfer.\n");
+    return E_INVALIDARG;
+  }
+  Bytes -= Size;
+  Other.Bytes += Size;
+  return S_OK;
+}
+
 WarpMemoryReservation::~WarpMemoryReservation() {
   if (!Bytes)
     return;

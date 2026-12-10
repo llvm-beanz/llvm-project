@@ -1,0 +1,15 @@
+# Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+# See https://llvm.org/LICENSE.txt for license information.
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+# REQUIRES: feme-warp-compiler
+# RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-window-test | FileCheck %s
+# RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-window-test --cancel | FileCheck %s --check-prefix=CANCEL
+
+# CHECK: Private-window transfer stopped=1 full-budget=1 below-current-denied=1 native-failure=1 allocation-rollback=1 parent-precharged=1: PASS
+# CHECK: Private-window child exit=0 active=0 retired=1: PASS
+# CHECK: Private-window arena charged-through-free=1 restored=1: PASS
+
+# CANCEL: Private-window transfer stopped=1 full-budget=1 below-current-denied=1 native-failure=1 allocation-rollback=1 parent-precharged=1: PASS
+# CANCEL: Private-window child exit=99 active=0 retired=1: PASS
+# CANCEL: Private-window arena charged-through-free=1 restored=1: PASS

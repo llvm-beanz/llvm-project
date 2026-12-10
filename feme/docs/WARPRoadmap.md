@@ -1366,6 +1366,27 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 stopped-worker private-window transfer (checkpoint264)
+
+The shared admission reservation can transfer already-held allowance without
+releasing it to competing admissions. A new compiler-free native fixture
+repartitions a creation-time enforced job window while documented debug events
+stop every child thread. It measures actual private usage before lowering the
+ceiling: Windows can accept a ceiling below current usage, so successful native
+configuration alone is insufficient. Parent allocation observes the reduced
+kernel ceilings and the unchanged full ledger at its actual allocation boundary.
+Below-current requests, invalid native handles and injected allocation failure
+leave capacity/charges intact; allocation rollback restores both ceilings.
+Normal retirement and cancellation of the stopped child drain debug events,
+verify zero active children, retain the parent arena through child exit and
+keep its charge through actual free.
+
+The bounded16MiB/64KiB fixture is a private-window primitive, not a new product
+cap, complete startup accounting or production broker integration. Remaining
+work includes loader/additional-stack/address lifetimes, general fallible
+artifact transport, production callbacks and the public quota and admitted
+resource/binding/state/query/indirect/removal matrices. W2 remains incomplete.
+
 ### W2 transported compute-signature validation (checkpoint263)
 
 The compiler-free parent now checks the serialized signature ABI version
