@@ -154390,3 +154390,81 @@ policy exception. No CTS qualification or full W2 completion is claimed.
 
 The preceding9898644 bytes retain SHA256
 8b7a40f90184fc0028e6a08eb137c75f00cc5d750ddebf3ebf385cee2b6dc20a.
+
+# W2 checkpoint267: declared-size executable arenas and actual job retirement
+
+Implementation609e18e2a796 replaces the actual transport's fixed16MiB code
+allocation with a RuntimeDyld storage plan. Private protocol8 carries declared
+code/read-only/read-write byte counts and maximum alignments before section
+allocation. The parent checks alignment/overflow, adds the enforced32-section
+bound's maximum alignment gaps, canaries and protection-page rounding plus the
+existing64KiB shared-work slab, rounds to actual allocation granularity and
+reserves that complete capacity before native allocation. This is a layout
+bound, not an estimated compiler scratch multiplier. The16MiB constant remains
+only in isolated cleanup-fault fixtures.
+
+Actual executable arenas are admitted when requested after creation. Before
+creation, the candidate still reserves the full enforced worker private window,
+measured root/DLL/initial-stack inventory, shared transport and parent owner.
+On this host precreation is946929664 for every mode; startup125108224 and the
+retained-fault baseline552992768 are unchanged. Copies, logical section spans,
+page protections, unwind registration and actual retirement remain checked.
+Public bridge24/profile242 and the residency contract are unchanged.
+
+Standalone --arena-plan checks malformed alignment and overflow before native
+allocation, one-byte-short quota denial without a native call, actual injected
+native error8 with rollback, then33816576-byte computed capacity at an exact
+full ledger through real native free. A duplicate plan preserves the live
+arena. The declared32MiB payload is allocation-only evidence, not execution
+of a shader that size. The first empty/mixed pair passes27.76s; startup/empty/
+mixed passes29.14s; final precommit startup/empty passes1.75s.
+
+The first clean609e18e2a796 validation passes native13/110.84s but the standalone
+normal window launch observes a signaled exit0 with active=1. It correctly
+retains allowance and fails before audit/full check-feme. Preserve
+build-rel\w2-v267-window-normal-initial-failure.log, its .err.log companion and
+w2-v267-window-initial-failure-source.log. This is not a failed full-suite run.
+The deterministic --retirement-delay regression also fails before the fix:
+one pending accounting query, no proven job retirement and conservative
+retention. Its output/error logs are w2-v267-window-delay-before-fix.*.
+
+Root fix8ef815a6bcd0 extracts the compiler candidate's bounded actual-job check
+into shared WarpTestJobs.h. Both probes require actual zero active members;
+a signaled process alone is insufficient. The window fixture keeps the full
+allowance through repeated accounting reads, retains it on failure/timeout
+and uses an explicit two-second elapsed deadline. The delayed-accounting
+test forces the first read to remain pending, verifies the full ledger before
+and after the native query, then requires another read and actual zero.
+All three process-local imported entries are restored. Focused window/startup/
+empty3 passes3.83s, including normal, cancellation and delayed retirement.
+This fixes a synchronization race rather than accepting a failed run by retry.
+
+At clean8ef815a6bcd0, rebuilt main/package owned source/device provenance and
+matching compiler DLL hashes pass. Native13 passes111.62s. Both standalone
+window paths, four-case inspection and five-case arena-plan tests pass.
+All eight original17/19/21-control DXBC/DXIL transports pass80 plans:
+empty/buffer/CRT fixtures allocate262144 bytes, mixed fixtures458752. Audits
+independently check every plan's declared byte/alignment arithmetic, exact
+mode sequences, complete startup admission, precreation946929664, per-job
+552992768 baseline restoration, actual zero job members, pinned image identities,
+runtime retirement and compiler-free static/PE linkage.
+
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in713.51s,15 skipped/10 unsupported, preserving checkpoint266's exact names.
+Evidence docs commit9eda2d86cc66; logs are build-rel\w2-v267-*; session
+validate_w2_v267.ps1/audit_w2_v267.py retain clean-source, exact-name,
+plan/accounting/linkage and protected-file audits.
+
+W2 remains open. Next: derive section/import/metadata storage from actual
+object/declaration counts instead of adopting fixed test capacities. The
+existing RTDyldObjectLinkingLayer memory-manager factory already receives
+the prospective object MemoryBuffer, but the FeMe override currently drops
+that argument; forwarding it can support object-specific planning without
+parent-side compiler construction. Complete multiple-object/common/synthetic
+transport, dynamic loader/additional-stack/address lifetimes, production
+compiler worker/callback integration, honest public broker quotas, unknown
+foreign-layout clean refusal and remaining W2 operation gates are still open.
+No new policy exception, CTS qualification or full W2 closure is claimed.
+
+The preceding9903664 bytes retain SHA256
+497ea12d35f8aa0891b2e3e1880f298b14b1957789c14351a1cc027d32e31be4.
