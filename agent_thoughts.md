@@ -155368,3 +155368,50 @@ policy change or W2/task-complete claim is made. GenericRoadmap remains unchange
 
 The preceding9961721 bytes retain SHA256
 90ff855608292f12fead449d704590baa2bf251aafe15aeb35ff1a6848b81313.
+
+# W2 checkpoint282: caller-budget stopped-worker partitioning
+
+Extract CompilerMemoryLease into the small FeMeWarpCompilerMemory component.
+Keep the public Reserve/Release ABI and lease layout unchanged; a separate
+private transfer callback operates on captured opaque tokens. Split, merge and
+whole moves preserve the global charge, include actual destination-token
+storage and leave both liabilities unchanged on failure. Full-budget controls
+cover non-OOM denial, invalid extents, callback identity mismatch and retirement.
+
+The actual stopped-worker experiment now uses those caller leases rather than
+raw reservations. Reduce enforced source capacity before transferring parent
+arena/token allowance. An initial failure measured Windows rounding requested
+16711672 down to16707584. Preserve the initial failure and diagnostic logs.
+Floor to the actual system page size before checking current private usage;
+reject zero. Keep the4088-byte residue in the worker reservation until join,
+not fictitious destination padding. On parent allocation failure, merge the
+complete destination token back before restoring the worker ceiling. Codify
+this rule in feme\.instructions.md. Normal/cancel/delayed-retirement controls
+pass with a full process budget, guarded arena and65544-byte retained backing/
+token charge. Final focused5 passes8.10s. Implementation92c9eca38da1 records
+the corrected code.
+
+Clean-source validator w2-v282-validation exits0. Native16 passes205.75s.
+Main/package provenance, matching DLLs, unchanged exports and exact runtime-only
+supervisor links pass. The standalone window has precisely one FeMe dependency,
+FeMeWarpCompilerMemory, and no LLVM/compiler/IR/ORC dependencies. Nine original
+transports verify90 plans; twelve owned transports pass72 cases/plans and
+complete retirement. Private windows and standalone ownership/object-buffer/
+inspection/arena/module/metadata controls pass. Actual same-shell FeMe Vulkan-
+preflight check-feme passes4595 expanded/1512 unique physical cases in885.02s,
+15 skipped/10 unsupported, exactly281's physical names. Preserve build-rel\
+w2-v282-* and session282 prepare/validator/auditor artifacts. Evidence
+f13029bcc4f2 records the tested source separately.
+
+Next migrate actual supervisor worker/process/transport/startup ownership
+through caller callbacks, preserving non-OOM HRESULTs and native retirement
+failures, before extracting a reusable production supervisor. The stopped-
+worker mechanism is not proof of safe concurrent running-worker transfer.
+Production WarpTables::createShader still calls the in-process frontend.
+General loader/image/additional-stack/address lifetimes, actual public quota
+phases, unknown foreign-layout clean refusal and remaining W2 operation
+matrices remain. No compiler exclusion, new refusal exception, public ABI/
+policy change or W2/task-complete claim is made. GenericRoadmap is unchanged.
+
+The preceding9966204 bytes retain SHA256
+8352cb2ed051156dbd4469dd027b3bf9eecfbaa0a82241cc7e4ec5db0058a6ee.
