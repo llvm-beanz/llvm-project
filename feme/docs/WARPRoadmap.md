@@ -1381,7 +1381,16 @@ Focused root-compatibility/DXIL/isolation/vertex passes4/48.74s; direct DXBC
 also verifies the production runtime markers. Initial extraction misses two
 format-helper declarations; move/shared-declare them correctly and preserve
 the failed build log. Corrected build has no compiler warnings. Native
-admission measurements remain unchanged. Clean-source validation follows.
+admission measurements remain unchanged. Cleanec8a7476fe7c passes rebuilt
+main/package provenance, matching DLL hashes and unchanged public exports,
+native14/124.36s, both standalone windows and all inspection/arena/module/
+metadata controls. Nine exact transports verify90 object plans; timeout
+controls handle3542-10694 requests and terminate at1000ms. A new audit's
+mistyped expected allocation-call count is corrected against preserved
+successful native logs; resume only the full suite at the same clean source.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/1511
+physical cases in567.13s,15 skipped/10 unsupported, preserving273's exact
+names (build-rel\w2-v274-*). Static/PE audits verify compiler-free linkage.
 Bound/mixed/wide production-runtime dispatch, complete metadata/artifact
 ownership, production worker integration and all other W2 gates remain open.
 

@@ -803,7 +803,28 @@ are unchanged. Static-link inspection retains only LLVM BinaryFormat,
 TargetParser, Support and Demangle; the added FeMe runtime/image/compute-plan
 libraries introduce no IR, compiler, Object or ORC dependency.
 
-Clean-source validation follows. Full bound/mixed/wide production-runtime
+Cleanec8a7476fe7c passes rebuilt main/package provenance with matching compiler
+DLL hashes, unchanged public exports and no compiler warnings, native14/124.36s,
+both standalone windows and all object-buffer/inspection/arena/module/metadata
+controls. Nine exact17/19/21-control transports verify90 object plans and
+unchanged admission arithmetic. Timeout controls handle3542-10694 real
+requests and terminate at1000ms. Static/PE audits require the six FeMe runtime
+libraries and exactly the four LLVM support libraries above, with no compiler
+DLL import. Both empty shapes verify production pipeline/workspace ownership,
+generated-code unwind, cancellation/recovery and restored allowances twice.
+
+The new standalone post-native auditor initially expects zero allocation
+calls for the module-storage native-allocation-failure case. Its actual one
+failed call is correct and matches the older audit. Correct that expected
+count against preserved successful logs, then resume only the full suite at
+the same clean source revision. Do not repeat or relabel native results.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/1511
+physical cases in567.13s,15 skipped/10 unsupported, preserving273's exact
+physical names. Logs use build-rel\w2-v274-*; session validate_w2_v274.ps1,
+validate_w2_v274_full.ps1 and audit_w2_v274.py retain source/provenance/
+accounting/linkage/history/export/exact-name checks.
+
+Full bound/mixed/wide production-runtime
 dispatch, counted original-record adoption, complete artifact/worker ownership,
 public broker quotas and remaining W2 acceptance gates stay open. The actual
 UMD compiler frontend still runs in-process; this extraction is not full
