@@ -155468,3 +155468,63 @@ change or W2/task-complete claim is made. GenericRoadmap remains unchanged.
 
 The preceding9969207 bytes retain SHA256
 b1cb7ef497e619771444b0676962ce870317394c4a8d001ebd7aba7969b12ee5.
+
+# W2 checkpoint284: caller-admitted startup and inspection storage
+
+Migrate StartupImage's retained image/initial-stack charge and temporary bounded
+inspection maps to captured CompilerMemoryLease callbacks. Keep the matching
+private transfer adapter alongside the copied callback identity. Inspection
+growth reserves an extension before increasing its enforced address extent;
+transfer only its payload to the existing mapping lease. The extension's own
+token remains charged until destruction, rather than becoming fictitious
+padding retained in the mapping. Failed unmap/close or unverified worker
+retirement keeps backing/token charges and existing file/module pins.
+
+The supervisor automatically chooses the native opaque-token adapter only
+when the complete callback identity matches the native callbacks. Other
+callers must explicitly provide their matching private adapter. The test
+callbacks forward native tokens and therefore explicitly pair with that
+adapter; this is not permission to cast unrelated callers' opaque tokens.
+Reject missing pairing before any admission. Extend callback controls to
+deny the first inspection and final startup reservations with E_ABORT before
+process creation, preserve reentrant snapshots and recover with a real worker.
+Update exact-fill/growth/failed-unmap and startup close/join/precreation math
+for actual token storage. Focused3 passes4.12s; actual external-DXIL transport
+passes retained workspace dispatch, unwind, recovery and all admission
+controls. Measured retained-fault baseline552730704 and precreation946536568
+include the additional startup tokens. Implementation9d4c7dd0646d records
+the change.
+
+Clean-source validator w2-v284-validation exits0. Native16 passes201.66s.
+Rebuilt main/package provenance, matching DLLs, unchanged exports and exact
+runtime-only supervisor/window links pass. Nine original transports verify90
+plans; twelve owned transports pass72 cases/plans with complete retirement.
+Private windows and standalone ownership/object-buffer/inspection/arena/module/
+metadata controls pass. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4595 expanded/1512 unique physical cases in569.99s,15 skipped/
+10 unsupported, exactly283's physical names. Preserve build-rel\w2-v284-* and
+session284 prepare/validator/auditor artifacts. Evidence47a2d90856dd records
+the tested revision separately.
+
+The prototype's principal retained backing classes now use caller callbacks,
+but run() is still a bool-returning test oracle with fixture-specific success
+conditions. Next separate reusable artifact validation/transport and worker
+transaction behavior from fixture expectations, retaining proper HRESULT
+propagation rather than exposing the bool oracle as a production compiler.
+ExecutableArtifact::valid currently calls validReflection(Message), whose
+initial validComputeReflection check is generic but whose later branches
+enforce specific Bindings fixture shapes. Keep those shapes as test oracles,
+not product admission limits. The worker reply checks likewise hardcode fixture
+group sizes. RuntimeComputeShaderDesc/adoptComputeShader already provide the
+compiler-free retained production consumer.
+
+Production WarpTables::createShader still calls the in-process frontend.
+A runtime-only production DLL/worker routing choice is not yet implemented.
+Compiler/LLVM/ORC construction, general loader/additional-stack/address
+lifetimes, actual public quota phases, unknown foreign-layout clean refusal
+and remaining W2 operation matrices stay open. No compiler exclusion, new
+refusal exception, public ABI/protocol/profile/policy change or W2/task-complete
+claim is made. GenericRoadmap remains unchanged.
+
+The preceding9972558 bytes retain SHA256
+19b1dec52715ac4daee5a961f0335bb64107f906fc859ee9bf4eddcf2e015316.
