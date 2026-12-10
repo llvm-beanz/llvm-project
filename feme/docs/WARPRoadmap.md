@@ -1381,7 +1381,15 @@ storage control additionally checks stride12, the UINT32_MAX register edge,
 CBV alignment, invalid/empty readers and unchanged error/end outputs.
 Focused startup/wide/root-compatibility/DXIL passes4/106.77s. A worker-only
 unused fixture constant warning is fixed by keeping it in the parent branch;
-the final rebuild is warning-free. Clean-source validation follows.
+the final rebuild is warning-free.
+Cleanb4330c43d56e passes rebuilt main/package provenance with matching DLL
+hashes, native14/126.85s, both standalone windows and all inspection/arena/
+module/metadata controls. Nine exact transports verify90 object plans and
+the shared consumer on0/1/5/65/66 private requirements; active timeout controls
+handle10233-10568 requests and terminate at1000ms. Accounting and compiler-free
+linkage remain unchanged. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4594 expanded/1511 physical cases in581.39s,15 skipped/10 unsupported,
+preserving272's exact names (build-rel\w2-v273-*).
 This is a shared production consumer, not production isolation/adoption,
 complete compiler/lifetime admission or W2 closure; other acceptance gates
 remain unchanged.

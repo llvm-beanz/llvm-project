@@ -792,7 +792,20 @@ production exports, including retained pipelines and root-stride rejection.
 Focused startup/wide/root-compatibility/DXIL passes4/106.77s. An unused
 MaxBindings fixture constant in the worker build is confined to the parent
 branch where it is used; final focused rebuild has no compiler warnings.
-Clean-source full validation follows. Compiler-owned requirement ownership,
+Cleanb4330c43d56e passes rebuilt main/package provenance, matching compiler
+DLL hashes and a warning-free build, native14/126.85s, both standalone windows
+and all object-buffer/inspection/arena/module/metadata controls. Nine exact
+17/19/21-control transports verify90 object plans, compiler-free linkage,
+unchanged admission arithmetic and the shared binding consumer on0/1/5/65/66
+private requirements. Timeout controls handle10233-10568 actual requests and
+terminate at1000ms. Owner65536, transport131072, startup125108224,
+precreation946536448 and retained-fault552730624 remain measured unchanged.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/1511
+physical cases in581.39s,15 skipped/10 unsupported, preserving272's exact
+physical names. Logs use build-rel\w2-v273-*; session validate_w2_v273.ps1
+and audit_w2_v273.py retain source/provenance/accounting/linkage/history/
+exact-name and new binding-consumer checks. Compiler-owned requirement ownership,
 production worker/adoption and complete lifetime accounting remain open;
 this shared consumer is not public compiler isolation or W2 completion.
 
