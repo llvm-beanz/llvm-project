@@ -154600,3 +154600,81 @@ compiler-memory exclusion, CTS qualification or full W2 closure is claimed.
 
 The preceding9912685 bytes retain SHA256
 6dfa184f132fc5e14aa63d9b5476035e8899e99407c2319c2f753958b37495f6.
+
+# W2 checkpoint270: count-sized compiler metadata bytes
+
+The candidate removes its inline64KiB name/signature arrays. Protocol10 carries
+64-bit entry/signature/function-name spans, an actual-extent reserve request and
+ordered packet-sized byte copies. The worker's variable staging stays inside
+its enforced private window. The compiler-free parent snapshots the reflection
+header before admitting allocation-rounded native backing and copies bytes
+only within that private extent.
+
+Incomplete, duplicate, nonsequential and oversized transfers cannot import a
+stage. Completed reflection/signature/original-name validation reads the private
+header and native bytes, not a later shared-header revision. Malformed fixture
+mutations now occur before transmission. Native signal/wait failures preserve
+their actual errors and report wait status rather than inventing allocation
+failure.
+
+Stage resource/signature views borrow the private backing through retirement.
+Shared-header/payload overwrite after import preserves retained fields. Views
+reset before free or retained cleanup, failed free preserves charge and repeated
+stage/artifact release cannot revisit retired byte storage. The existing native
+module rows are generalized to trivial element storage, reusing proven
+allocation/growth/overlap/failed-cleanup mechanics for bytes.
+
+Five metadata cases cover one-byte-short quota without allocation, native
+error8 rollback, unrepresentable extent rejection, actual65561-byte two-packet
+copy at an exactly full software ledger and failed-free retention of131072.
+They check private-header retention, incomplete data, duplicate reserve/copy,
+nonsequential/oversized chunks, overflowed spans, invalid signature and repeated
+release. Test-only native recovery prevents a physical leak while preserving
+the deliberately retained software charge. This is storage/protocol evidence,
+not execution of a large-metadata shader.
+
+An initial focused command selected only two tests because its guessed mixed
+path did not exist. Preserve w2-v270-initial-lit.log's discovery warning; do
+not count it as three-test evidence. Correct startup/empty/mixed paths pass
+3/31.43s and3/30.45s after native handshake-error preservation. The latter is
+the final implementation-focused result. Direct empty transport and standalone
+metadata controls also pass before implementation commitc49464329618.
+
+Actual owner/transport storage is65536/131072. The retained-fault baseline is
+552730624 and precreation946536448; the old inline arrays are not still charged.
+Root image79822848, initial stack10027008, DLL allowance35258368, total image
+115081216, startup125108224 and section-derived code/row arena arithmetic are
+unchanged. No product byte/row/worker limits are selected.
+
+Cleanc49464329618 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler warnings. Native13 passes126.06s, both standalone
+window paths and all object-buffer/inspection/arena/module/metadata controls
+pass. Eight exact17/19/21-control transports verify80 unchanged object plans,
+new native accounting, actual zero-member job retirement, metadata/code/import
+retirement and compiler-free static/PE linkage. Active timeout controls handle
+10436-10821 real symbol requests and terminate at1000ms, also growing the real
+pin table. Every transport restores552730624.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in709.89s,15 skipped/10 unsupported, preserving checkpoint269's
+exact names. Logs use build-rel\w2-v270-*; session validate_w2_v270.ps1 and
+audit_w2_v270.py retain exact clean-source/accounting/linkage/history checks.
+Evidence35620e78ef7f records these outcomes. Generic Roadmap.md is unchanged.
+
+Next work is count-sized range/requirement/index wire rows and native converted
+range rows. Those and invocation/root fixture tables still have64-row storage.
+The new byte transport can carry a checked canonical counted-row prefix and
+name/signature tail, with native converted rows charged in the same private
+allocation. Preserve original fields and malformed-before-transmission controls,
+start trivial typed-row lifetimes before byte copies, reset all views before
+cleanup, and distinguish synthetic large-row storage from shader execution.
+
+General signature/shader and multiple-object/common/synthetic execution,
+complete loader/additional-stack/address lifetimes, production worker/callback
+integration, honest public broker quota fixtures, unknown foreign-layout clean
+refusal and remaining admitted-operation matrices still keep W2 open. No new
+refusal exception, compiler-memory exclusion, CTS qualification or W2 closure
+is claimed.
+
+The preceding9916987 bytes retain SHA256
+558963bde589bae453375cf446130900563f2aa2582dc4406222ed5688322da0.
