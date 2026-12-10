@@ -1376,6 +1376,11 @@ free retains the charge. The existing actual allocation observer additionally
 checks attribute quota denial, native null-return rollback, charge-through-free
 and recovery. Every observed process creation includes this storage's charge.
 Four focused fixtures/all six paired transports initially pass8.27s.
+Clean c4326f8c60d4 additionally passes native9/50.54s, all six15/17/19-control
+transports and actual check-feme4590 expanded/1507 physical cases/533.28s,
+15 skipped/10 unsupported, preserving checkpoint258's exact names. Actual
+attribute capacity is65536 bytes; every job restores the302776320-byte
+explicit retained-fault baseline.
 
 This admits the caller-owned attribute buffer, not additional OS/kernel
 bookkeeping, image/full-stack/address/startup infrastructure, general metadata

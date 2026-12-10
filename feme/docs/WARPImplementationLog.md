@@ -786,7 +786,14 @@ pre-allocation charge, charge-through-free, retained failed-free storage and
 fresh recovery. Every process-creation observation includes its actual
 attribute charge. Explicit lit markers require the new controls. Four focused
 fixtures/all six paired transports initially pass8.27s
-(`build-rel\w2-v259-initial-*`); clean committed/full validation is pending.
+(`build-rel\w2-v259-initial-*`). Clean committed c4326f8c60d4 builds
+main/package with matching compiler DLL hashes/native provenance, passes
+native9/50.54s and all six15/17/19-control transports. Actual attribute
+capacity is65536 bytes; per-job pre-creation charges include it and every
+job restores the302776320-byte explicit retained-fault baseline. Actual
+same-shell-preflight check-feme passes4590 expanded/1507 unique physical
+cases/533.28s,15 skipped/10 unsupported, preserving checkpoint258's exact
+names. Logs use `build-rel\w2-v259-*`.
 This covers caller-owned attribute storage, not unknown OS/kernel bookkeeping,
 image/full-stack/address/startup/other infrastructure, general metadata or
 production integration. Public compiler behavior and protocol5/bridge24/
