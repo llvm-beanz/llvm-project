@@ -153964,3 +153964,38 @@ completion. W2 remains incomplete; no additional exclusion is authorized.
 
 The preceding9874045 bytes retain SHA256
 b7c37804bb898de8ccd37992c2eb4b1a515e207032462e9700b438d1bd89988a.
+
+# W2 checkpoint259: admitted native process attributes
+
+Implementation c4326f8c60d4 replaces uncharged HeapAlloc process attributes
+with a staged, granularity-rounded committed VirtualAlloc owner. Native
+required-size querying remains authoritative. Its charge precedes allocation
+and survives list deletion/free; native allocation failure publishes nothing
+and rolls back, while failed free retains the actual backing charge.
+Existing executable-local allocation observation checks quota denial without
+allocation, null-return rollback, exact prior charge, charge-through-free,
+retained failed-free storage and fresh recovery. Every actual process-creation
+observation includes its own attribute capacity.
+
+The initial four fixtures/all six paired transports pass8.27s. Clean committed
+main/package builds preserve matching DLL hashes and native provenance.
+Native9 passes50.54s; all six15/17/19-control DXBC/DXIL transports verify
+65536-byte attribute capacity and restore the302776320-byte deliberately
+retained fault baseline after every job. Actual same-shell FeMe Vulkan
+preflight and check-feme pass4590 expanded/1507 unique physical cases/533.28s,
+15 skipped/10 unsupported, preserving checkpoint258's exact names. Evidence
+is committed as ae3420d7a088; retained logs use build-rel\w2-v259-*.
+The prior943 public controls/all eleven quota phases are not relabeled as
+rerun; this change does not alter the public compiler implementation,
+protocol5, bridge24, profile242 or the selected process-wide residency cap.
+
+Next: admit verified worker executable-image and initial-stack extents before
+creation, preserve file identity and charges through retirement, and verify
+actual suspended-child reservations rather than guess a scratch multiplier.
+Additional loader images, complete stack/address/startup lifetimes, general
+metadata validation and production callback integration remain required.
+Unknown foreign-layout clean refusal and remaining admitted-operation matrices
+still need completion. W2 remains incomplete; no new exclusion is authorized.
+
+The preceding9876511 bytes retain SHA256
+60b976c18bfc0af0ff3b0f1ff59618060f3456c0c7ceb5b6a379f0c3c81004ff.
