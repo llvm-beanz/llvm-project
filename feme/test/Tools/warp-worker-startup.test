@@ -4,9 +4,17 @@
 
 # REQUIRES: feme-warp-compiler
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --inspection-memory | FileCheck %s
+# RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --arena-plan | FileCheck %s --check-prefix=ARENA
 
 # CHECK: Worker inspection memory case=0 maps=0 unmaps=0 retained=0: PASS
 # CHECK: Worker inspection memory case=1 maps=1 unmaps=0 retained=0: PASS
 # CHECK: Worker inspection memory case=2 maps=1 unmaps=1 retained=0: PASS
 # CHECK: Worker inspection memory case=3 maps=1 unmaps=1 retained={{[0-9]+}}: PASS
 # CHECK: Worker inspection mapping imports restored=1: PASS
+
+# ARENA: Artifact arena plan case=0 calls=0 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=1 calls=0 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=2 calls=0 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=3 calls=1 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=4 calls=1 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan imports restored=1: PASS

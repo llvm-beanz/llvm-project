@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 declared-size executable arenas (checkpoint267)
+
+Actual transports now request arenas from RuntimeDyld's declared code/RO/RW
+sizes and alignments, rather than always allocating16MiB. Checked capacity
+includes the enforced section-count bound's canaries, alignment gaps and native
+protection-page rounding, plus the existing shared-work slab. Reserve it before
+native allocation; retain normal charged-through-free/failure behavior.
+Precreation accounting no longer includes a code arena that has not been
+requested. Worker private/startup, shared transport and parent-owner admission
+are unchanged. Private protocol8 adds the plan; public bridge24/profile242 stay.
+
+Focused plan tests cover malformed alignment, arithmetic overflow,
+one-byte-short denial before native allocation, injected native error8 with
+rollback, and a33816576-byte computed arena admitted at the exact full ledger
+through native free. Duplicate plans cannot replace live storage. The large
+plan is allocation-only evidence, not a32MiB shader-execution claim.
+
+The fixture still has32 sections,64 binding/import entries, bounded reflection/
+signature metadata, one object plan and an experimental worker private window.
+General fallible transport, loader/stack/address lifetimes, production broker/
+callbacks, public quotas, unknown-layout clean refusal and the other W2
+operation gates remain open.
+
 ### W2 bounded native DLL-image admission (checkpoint266)
 
 The compiler-worker candidate now pins and measures its static DLL closure

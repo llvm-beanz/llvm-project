@@ -771,6 +771,39 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint267 declared-size executable arenas
+
+The worker's explicit RuntimeDyld memory manager requests a storage plan before
+section allocation. Private protocol8 carries declared code/RO/RW byte counts
+and alignments. The compiler-free parent validates the plan and overflow,
+computes an allocation-rounded capacity including bounded per-section canaries,
+alignment gaps and page rounding plus its existing shared-work slab, and
+reserves every byte before VirtualAlloc. Actual code requests no longer have
+the old16MiB ceiling. Per-section copies, protections, logical unwind extents
+and ownership remain checked within the admitted actual arena.
+
+The added overhead is a proven layout bound for the enforced32-section fixture
+capacity, not an estimated compiler scratch multiplier. The16MiB constant now
+belongs only to cleanup-fault fixtures. Actual code arenas are admitted when
+requested after creation; precreation accounting still includes the full worker
+window, measured startup/DLL inventory, shared transport and native parent owner.
+The retained-fault baseline remains552992768 and precreation is946929664 on
+this host, now independent of whether the mode will transport code.
+
+Standalone --arena-plan tests reject invalid alignment and overflow without
+native allocation, reject an actual one-byte-short quota before allocating,
+preserve native error8 with exact rollback, then admit33816576 bytes at a full
+ledger through the actual native free. A duplicate request leaves the live
+arena unchanged. The declared32MiB payload is allocation-only evidence,
+not compiled large-shader acceptance. The initial empty/mixed pair passed
+27.76s; the new startup/empty/mixed selection passed29.14s
+(build-rel\w2-v267-initial-lit.log and w2-v267-plan-lit.log).
+
+No public bridge/profile/capability or residency-policy change is made.
+General count-sized metadata, multiple-object/common/synthetic support,
+complete loader/stack/address accounting, production worker/callback integration,
+public broker quotas and the other W2 gates remain open.
+
 #### Checkpoint266 bounded native DLL-image admission
 
 Extend the compiler-worker test candidate's startup inventory to pinned static

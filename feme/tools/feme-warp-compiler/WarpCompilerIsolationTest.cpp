@@ -51,12 +51,12 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t MaxSections = 32;
-constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 7;
+constexpr std::uint32_t ProtocolVersion = 8;
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
+constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t SharedCapacity = 65536;
 constexpr DWORD WorkerLimitFlags =
     JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY |
@@ -108,7 +108,13 @@ enum class Request : std::uint32_t {
   Copy,
   Finalize,
   Describe,
-  Symbol
+  Symbol,
+  Reserve
+};
+
+struct ArenaPlan {
+  std::uint64_t Bytes[3]{};
+  std::uint64_t Alignment[3]{};
 };
 
 struct Packet {
@@ -1366,8 +1372,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
     P.Operation = Kind;
     P.Size = Size;
     P.Alignment = Alignment;
-    if (!Size || Size > ArtifactLimit || Sections.size() == MaxSections ||
-        !request(P))
+    if (Failed || !Size || Sections.size() == MaxSections || !request(P))
       return nullptr;
     auto *Local =
         VirtualAlloc(nullptr, Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1386,6 +1391,20 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
 
 public:
   using llvm::RTDyldMemoryManager::notifyObjectLoaded;
+
+  bool needsToReserveAllocationSpace() override { return true; }
+
+  void reserveAllocationSpace(uintptr_t CodeSize, llvm::Align CodeAlign,
+                              uintptr_t ROSize, llvm::Align ROAlign,
+                              uintptr_t RWSize, llvm::Align RWAlign) override {
+    ArenaPlan Plan{{CodeSize, ROSize, RWSize},
+                   {CodeAlign.value(), ROAlign.value(), RWAlign.value()}};
+    std::memcpy(M.Payload.data(), &Plan, sizeof(Plan));
+    Packet P;
+    P.Operation = Request::Reserve;
+    P.Size = sizeof(Plan);
+    Failed |= !request(P);
+  }
 
   RemoteMemoryManager(Message &M, HANDLE Go, HANDLE Done,
                       std::shared_ptr<RemoteLinkState> State)
@@ -1705,7 +1724,7 @@ struct ExecutableArtifact {
   };
   feme::probe::WarpMemoryReservation OwnerCharge, MappingCharge;
   void *Base = nullptr;
-  SIZE_T Used = 0;
+  SIZE_T Used = 0, Capacity = 0;
   std::array<Section, MaxSections> Sections{};
   std::array<HMODULE, MaxBindings> Imports{};
   unsigned ImportCount = 0, MissingSymbols = 0;
@@ -1827,27 +1846,82 @@ struct ExecutableArtifact {
     return Good;
   }
 
-  bool initialize() {
+  HRESULT allocateArena(SIZE_T Bytes) {
     if (Base) {
       std::fputs("Executable arena already initialized\n", stderr);
-      return false;
+      return E_UNEXPECTED;
     }
     feme::probe::WarpMemoryReservation Charge;
-    if (FAILED(Charge.reserve(ArtifactLimit)))
-      return false;
-    Base = VirtualAlloc(nullptr, ArtifactLimit, MEM_RESERVE | MEM_COMMIT,
-                        PAGE_READWRITE);
-    if (!Base)
-      return error("Allocate bounded executable arena");
+    auto Result = Charge.reserve(Bytes);
+    if (FAILED(Result))
+      return Result;
+    Base =
+        VirtualAlloc(nullptr, Bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!Base) {
+      auto Code = GetLastError();
+      error("Allocate bounded executable arena");
+      return Code ? HRESULT_FROM_WIN32(Code) : E_UNEXPECTED;
+    }
     MappingCharge.swap(Charge);
-    return true;
+    Capacity = Bytes;
+    return S_OK;
+  }
+
+  bool initialize() { return SUCCEEDED(allocateArena(ArtifactLimit)); }
+
+  static HRESULT planCapacity(const ArenaPlan &Plan, SIZE_T &Bytes) {
+    SYSTEM_INFO System{};
+    GetSystemInfo(&System);
+    UINT64 Packed = 0, Alignment = 1;
+    constexpr auto Maximum = std::numeric_limits<SIZE_T>::max();
+    for (unsigned I = 0; I < 3; ++I) {
+      auto A = Plan.Alignment[I];
+      if (!A || (A & (A - 1)) || A > System.dwAllocationGranularity)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      if (Plan.Bytes[I] > Maximum - Packed)
+        return E_OUTOFMEMORY;
+      Packed += Plan.Bytes[I];
+      Alignment = std::max(Alignment, A);
+    }
+    if (!Packed)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    // Each admitted section adds at most one alignment gap, its guard and
+    // one protection-page rounding gap to RuntimeDyld's declared storage.
+    auto Padding = UINT64(MaxSections) *
+                   (Alignment - 1 + Guard.size() + System.dwPageSize - 1);
+    auto Extra = Padding + SharedCapacity;
+    if (Extra > Maximum - Packed ||
+        Packed + Extra > Maximum - System.dwAllocationGranularity + 1)
+      return E_OUTOFMEMORY;
+    Bytes = allocationBytes(SIZE_T(Packed + Extra));
+    return S_OK;
   }
 
   HRESULT transfer(Message &M) {
     auto &P = M.Transfer;
-    if (++Transfers >
-        MaxSections * 4 + ArtifactLimit / PacketSize + MaxBindings)
+    if (++Transfers > MaxSections * 4 + Capacity / PacketSize + MaxBindings)
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (P.Operation == Request::Reserve) {
+      if (Base || Count || P.Size != sizeof(ArenaPlan) || P.Section ||
+          P.Offset || P.Address || P.Alignment)
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      ArenaPlan Plan{};
+      std::memcpy(&Plan, M.Payload.data(), sizeof(Plan));
+      SIZE_T Bytes = 0;
+      auto Result = planCapacity(Plan, Bytes);
+      if (FAILED(Result))
+        return Result;
+      Result = allocateArena(Bytes);
+      if (FAILED(Result))
+        return Result;
+      std::printf("Artifact declared arena packed=%llu/%llu/%llu "
+                  "alignment=%llu/%llu/%llu "
+                  "capacity=%zu precharged=1: PASS\n",
+                  Plan.Bytes[0], Plan.Bytes[1], Plan.Bytes[2],
+                  Plan.Alignment[0], Plan.Alignment[1], Plan.Alignment[2],
+                  Capacity);
+      return S_OK;
+    }
     if (P.Operation == Request::Symbol) {
       if (P.Size < 2 || P.Size > M.Payload.size() || P.Section || P.Offset ||
           P.Address || P.Alignment || M.Payload[SIZE_T(P.Size) - 1] ||
@@ -1909,9 +1983,8 @@ struct ExecutableArtifact {
         P.Operation == Request::ReadWrite || P.Operation == Request::Unwind) {
       SYSTEM_INFO System{};
       GetSystemInfo(&System);
-      if (!Base || Count == Sections.size() || !P.Size ||
-          P.Size > ArtifactLimit || !P.Alignment ||
-          (P.Alignment & (P.Alignment - 1)) ||
+      if (!Base || Count == Sections.size() || !P.Size || P.Size > Capacity ||
+          !P.Alignment || (P.Alignment & (P.Alignment - 1)) ||
           P.Alignment > System.dwAllocationGranularity)
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       SIZE_T Alignment =
@@ -1919,7 +1992,7 @@ struct ExecutableArtifact {
       SIZE_T Offset = (Used + Alignment - 1) & ~(Alignment - 1);
       SIZE_T Rounded = (SIZE_T(P.Size) + Guard.size() + System.dwPageSize - 1) &
                        ~(SIZE_T(System.dwPageSize) - 1);
-      constexpr auto CodeCapacity = ArtifactLimit - SharedCapacity;
+      auto CodeCapacity = Capacity - SharedCapacity;
       if (Offset > CodeCapacity || Rounded > CodeCapacity - Offset)
         return E_OUTOFMEMORY;
       P.Section = Count;
@@ -2196,8 +2269,7 @@ struct ExecutableArtifact {
         R.SharedSize > SharedCapacity - Guard.size() || !R.SharedAlignment ||
         (R.SharedAlignment & (R.SharedAlignment - 1)) ||
         R.SharedAlignment > SharedCapacity ||
-        (reinterpret_cast<std::uintptr_t>(Base) + ArtifactLimit -
-         SharedCapacity) %
+        (reinterpret_cast<std::uintptr_t>(Base) + Capacity - SharedCapacity) %
             R.SharedAlignment)
       return false;
     const auto &Range = R.Ranges[0];
@@ -2301,7 +2373,7 @@ struct ExecutableArtifact {
     Descriptor.Flags = feme::cpu::FEME_DESCRIPTOR_UAV;
     Descriptor.AccessGuard = &AccessGuard;
     auto *Shared =
-        static_cast<unsigned char *>(Base) + ArtifactLimit - SharedCapacity;
+        static_cast<unsigned char *>(Base) + Capacity - SharedCapacity;
     const auto &Range = Ranges[0];
     feme::cpu::BoundResourceBinding Binding{
         Range.Space, Range.BaseRegister, {&Descriptor, 1}, Range.Namespace};
@@ -3084,6 +3156,109 @@ bool testArtifactAdmission() {
   return Passed && Restored;
 }
 
+bool testArenaPlanAdmission() {
+  auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
+  auto **Free = feme::warp::test::findImportSlot("VirtualFree");
+  if (!Allocate || !Free) {
+    std::fputs("Planned arena imports not found uniquely\n", stderr);
+    return false;
+  }
+  auto *SavedAllocate = *Allocate, *SavedFree = *Free;
+  OriginalVirtualAlloc =
+      reinterpret_cast<decltype(OriginalVirtualAlloc)>(SavedAllocate);
+  OriginalVirtualFree =
+      reinterpret_cast<decltype(OriginalVirtualFree)>(SavedFree);
+  ArtifactOwner Owner;
+  if (createArtifact(Owner) != S_OK)
+    return false;
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  ArenaPlan Valid{{2 * UINT64(ArtifactLimit), 13, 29}, {16, 8, 4}};
+  SIZE_T Capacity = 0;
+  if (ExecutableArtifact::planCapacity(Valid, Capacity) != S_OK ||
+      Capacity <= ArtifactLimit || Capacity >= Limit - Before) {
+    std::fputs("Invalid planned arena test allowance\n", stderr);
+    return false;
+  }
+  bool Good = feme::warp::test::setImportSlot(
+      Allocate, reinterpret_cast<void *>(&observeVirtualAlloc));
+  Good &= feme::warp::test::setImportSlot(
+      Free, reinterpret_cast<void *>(&observeVirtualFree));
+  Message M;
+  if (Good) {
+    for (unsigned Case = 0; Case != 5; ++Case) {
+      auto Plan = Valid;
+      if (Case == 0)
+        Plan.Alignment[0] = 3;
+      else if (Case == 1)
+        Plan.Bytes[0] = UINT64_MAX;
+      M.Transfer = {};
+      M.Transfer.Operation = Request::Reserve;
+      M.Transfer.Size = sizeof(Plan);
+      std::memcpy(M.Payload.data(), &Plan, sizeof(Plan));
+      bool Passed = false;
+      {
+        feme::probe::WarpMemoryReservation Fill;
+        if (Case >= 2 && Case != 3 &&
+            Fill.reserve(Limit - Before - Capacity + (Case == 2 ? 1 : 0)) !=
+                S_OK) {
+          Good = false;
+          break;
+        }
+        Allocation = {};
+        Allocation.Active = true;
+        Allocation.FailAllocate = Case == 3;
+        auto Result = Owner->transfer(M);
+        UINT64 During = 0;
+        Passed = Allocation.Good &&
+                 feme::probe::getWarpMemoryBudget(Limit, During) == S_OK;
+        if (Case == 4) {
+          SIZE_T Actual = 0;
+          Passed &=
+              Result == S_OK && Owner->Base && Owner->Capacity == Capacity &&
+              reservationBytes(GetCurrentProcess(), Owner->Base, Actual) &&
+              Actual == Capacity && Allocation.Calls == 1 &&
+              Allocation.Bytes == Capacity && Allocation.AtAllocate == Limit &&
+              During == Limit;
+          auto *Identity = Owner->Base;
+          Passed &=
+              Owner->transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) &&
+              Owner->Base == Identity && Allocation.Calls == 1;
+          Owner->release();
+          Passed &= Allocation.Frees == 1 && Allocation.AtFree[0] == Limit;
+        } else {
+          auto Expected = Case == 0 ? HRESULT_FROM_WIN32(ERROR_INVALID_DATA)
+                          : Case == 3
+                              ? HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY)
+                              : E_OUTOFMEMORY;
+          Passed &= Result == Expected && !Owner->Base &&
+                    Allocation.Calls == (Case == 3 ? 1u : 0u) &&
+                    !Allocation.Frees && !Allocation.FailAllocate;
+          if (Case == 3)
+            Passed &= Allocation.Bytes == Capacity &&
+                      Allocation.AtAllocate == Before + Capacity &&
+                      During == Before;
+        }
+        Allocation.Active = false;
+      }
+      Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                After == Before;
+      std::printf("Artifact arena plan case=%u calls=%u capacity=%zu "
+                  "restored=1: %s\n",
+                  Case, Allocation.Calls, Capacity, Passed ? "PASS" : "FAIL");
+      Good &= Passed;
+    }
+  }
+  Allocation.Active = false;
+  bool Restored = feme::warp::test::setImportSlot(Allocate, SavedAllocate);
+  Restored &= feme::warp::test::setImportSlot(Free, SavedFree);
+  Restored &= *Allocate == SavedAllocate && *Free == SavedFree;
+  std::printf("Artifact arena plan imports restored=%u: %s\n",
+              unsigned(Restored), Good && Restored ? "PASS" : "FAIL");
+  return Good && Restored;
+}
+
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode, std::uint32_t Bindings, bool Externals) {
   ArtifactOwner Owner;
@@ -3127,9 +3302,6 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
   auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
   std::memcpy(Tail, Guard.data(), Guard.size());
-  if (transportsCode(Mode) && !Artifact.initialize())
-    return false;
-
   Attributes Attr;
   if (!Attr.initialize())
     return false;
@@ -3782,6 +3954,8 @@ int wmain(int Argc, wchar_t **Argv) {
 #else
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--inspection-memory"))
     return testInspectionMemory() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--arena-plan"))
+    return testArenaPlanAdmission() && !CleanupFailures ? 0 : 1;
   if (Argc < 2 || Argc > 5)
     return 2;
   bool DXIL = false, Externals = false;
@@ -3867,8 +4041,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Creation.Active = false;
         auto Expected = Before + WorkerLimit + artifactOwnerBytes() +
                         transportBytes(Count) + attributeBytes() +
-                        startupBytes() +
-                        (transportsCode(Mode) ? ArtifactLimit : 0);
+                        startupBytes();
         bool Precharged = Creation.Good && Creation.Calls == 1 &&
                           Creation.Created == 1 && Creation.Charged == Expected;
         std::printf("Worker job mode=%u created=%u pre-create-charged=%llu "

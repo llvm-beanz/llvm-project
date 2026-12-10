@@ -1807,6 +1807,33 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint267 removes the fixed16MiB code-arena allocation from actual worker
+transports. Private protocol8 carries RuntimeDyld's declared code/read-only/
+read-write storage sizes and maximum alignments before section allocation.
+The parent validates alignment and checked arithmetic, adds an explicit upper
+bound for per-section alignment gaps, canaries and protection-page rounding,
+and reserves the resulting allocation-rounded capacity before native allocation.
+That overhead is derived from the fixture's enforced32-section capacity, not
+a shader-byte scratch multiplier. The existing64KiB shared-work slab remains.
+Section requests and copies remain bounded by the actual admitted arena.
+
+Actual transport arenas are admitted on demand after child creation, not charged
+as an unrelated fixed16MiB precreation allocation. The worker's full enforced
+private window, startup inventory, transport and parent owner still precede
+creation. The original16MiB arena remains only in isolated cleanup-fault fixtures.
+Standalone plan tests reject malformed alignment and overflow before allocation,
+deny a one-byte-short quota without a native call, preserve an actual injected
+native allocation error and rollback, and admit a computed arena exceeding the
+old limit at an exact full ledger through native free. A second reservation
+cannot replace a live arena. This32MiB declared-capacity test is allocation
+evidence, not proof of executing a shader of that size.
+
+This is one-object calculated arena admission, not general fallible transport.
+Count-sized section/import/reflection/signature storage, general multiple-object
+and synthetic/common handling, complete worker lifetimes and production/public
+integration remain required. Fixed fixture capacities do not become product
+limits and the conservative residency contract is unchanged.
+
 Checkpoint266 extends the experimental precreation allowance to pinned static
 DLL dependencies. Resolve already-loaded names and API-set hosts by balanced
 module references; inspect other ordinary imports from pinned System32 files
