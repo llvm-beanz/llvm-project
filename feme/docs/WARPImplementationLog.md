@@ -771,6 +771,36 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint257 admitted enforced worker window
+
+Reserve the enforced256MiB private-commit allowance from the existing global
+ledger before creating the job/process; transfer it to Child only after
+successful creation. Retain it through process join, verified zero active
+job members and handle retirement. Reuse one job-retirement helper in normal
+and cleanup paths. Uncertain join retains the full charge; the tight-OOM
+probe's temporarily lowered job cap does not release the original window early.
+
+Actual executable-local CreateProcessW observation checks exact charges before
+every real creation, quota denial without creation and native failure rollback.
+Two bounded join failures exercise an actual child and retain its256MiB
+allowance. A separately captured process handle proves exit after job closure;
+the original owner's conservative retained charge remains unavailable. All
+creation/join imports are restored and fresh workers recover. With the earlier
+owner/arena/unwind fault controls the explicit retained baseline is302120960
+bytes. These are withheld logical allowances, not actual256MiB pressure loads.
+The six transport RUN lines explicitly select the existing1GiB override so
+fault-control recovery does not depend on host RAM. Production policy remains
+automatic min(1GiB, physical RAM/16) or its explicit byte setting, never threads.
+
+Initial three fixtures pass4.80s. With join-failure controls and explicit
+fixture configuration, four fixtures/all six DXBC/DXIL transports pass8.80s
+(`build-rel\w2-v257-{initial,join}-*`). Clean committed/full validation remains
+pending. Job private commit still does not admit shared mappings, mapped
+images, complete stack/address reservations or startup/other infrastructure.
+General metadata and production integration, the in-process construction
+counterexample, unknown-layout clean refusal and other W2 gates remain open.
+Protocol5/bridge24/profile242 are unchanged; W2 remains incomplete.
+
 #### Checkpoint256 admitted parent artifact storage
 
 Replace the experiment's uncharged stack artifact with a fallible, stable,

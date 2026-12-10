@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted enforced worker window (checkpoint257)
+
+The experiment reserves the real enforced256MiB worker private-commit ceiling
+from the existing process-wide ledger before creating its job/process.
+The child retains that lease through process join and verified zero active
+job members. A failed join cannot refund the allowance; a lower tight-OOM
+probe limit does not refund its originally reserved window prematurely.
+
+Actual executable-local CreateProcessW observation verifies each job's
+pre-creation charge and no creation on quota denial. A bounded native
+creation failure rolls back fully. Two injected join failures exercise
+retention with an actual child; a separately held process handle verifies
+exit after job closure before testing fresh workers. All modified imports
+are restored. Four focused fixtures, including all six DXBC/DXIL transports,
+initially pass8.80s. Fixtures explicitly configure the existing1GiB override
+to accommodate deliberately retained fault-control allowances on smaller
+hosts; this is not a new production cap or actual256MiB pressure allocation.
+
+This admits an enforced private-commit window, not total worker memory.
+Shared transport, mapped images, full stack/address reservations, startup
+and other infrastructure, general metadata and production integration remain
+required. The public in-process counterexample and other W2 gates remain open.
+
 ### W2 admitted parent artifact storage (checkpoint256)
 
 The compiler-free experiment now reserves its actual granularity-rounded

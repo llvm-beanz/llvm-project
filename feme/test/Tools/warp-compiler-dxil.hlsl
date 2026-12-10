@@ -5,7 +5,7 @@
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
 // RUN: feme-warp-compiler-test %t.dxil --dxil | FileCheck %s
-// RUN: feme-warp-compiler-isolation-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm
 // RUN: feme-warp-compiler-test %t.dxil --dxil-ddi | FileCheck %s --check-prefix=DDI
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-length 2>&1 | FileCheck %s --check-prefix=BAD
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-offset 2>&1 | FileCheck %s --check-prefix=BAD
@@ -13,9 +13,9 @@
 // RUN: feme-warp-compiler-test %t.dxil --dxil-bad-kind 2>&1 | FileCheck %s --check-prefix=BAD
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -Fo %t.buffer.dxil %s
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
-// RUN: feme-warp-compiler-isolation-test %t.buffer.dxil --dxil --bindings | FileCheck %S/warp-compiler-dispatch.dxasm --check-prefix=TRANSPORT
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.buffer.dxil --dxil --bindings | FileCheck %S/warp-compiler-dispatch.dxasm --check-prefix=TRANSPORT
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -DTRANSPORT_EXTERNALS=1 -Fo %t.external.dxil %s
-// RUN: feme-warp-compiler-isolation-test %t.external.dxil --dxil --bindings --externals | FileCheck %S/warp-compiler-external.dxasm --check-prefix=TRANSPORT
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.external.dxil --dxil --bindings --externals | FileCheck %S/warp-compiler-external.dxasm --check-prefix=TRANSPORT
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-groupshared-memory | FileCheck %s --check-prefix=SHARED
 // RUN: %dxil_dxc -T cs_6_6 -E main -DBUFFER=1 -DWAVE_SIZE=4 -Fo %t.wave4.dxil %s
 // RUN: feme-warp-compiler-test %t.wave4.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED

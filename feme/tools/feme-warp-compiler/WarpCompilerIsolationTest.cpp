@@ -251,12 +251,29 @@ struct Attributes {
   }
 };
 
+bool waitForJobRetirement(HANDLE Job,
+                          JOBOBJECT_BASIC_ACCOUNTING_INFORMATION &Accounting) {
+  for (unsigned I = 0; I != 200; ++I) {
+    if (!QueryInformationJobObject(Job, JobObjectBasicAccountingInformation,
+                                   &Accounting, sizeof(Accounting), nullptr))
+      return error("Read compiler job retirement");
+    if (!Accounting.ActiveProcesses)
+      return true;
+    Sleep(10);
+  }
+  std::fputs("Compiler job still has active processes\n", stderr);
+  return false;
+}
+
 struct Child {
+  feme::probe::WarpMemoryReservation Charge;
   HANDLE Job = nullptr;
   Handle Process, Thread;
   bool Joined = false;
-  explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info)
-      : Job(Job), Process(Info.hProcess), Thread(Info.hThread) {}
+  explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
+                 feme::probe::WarpMemoryReservation &&Charge)
+      : Charge(std::move(Charge)), Job(Job), Process(Info.hProcess),
+        Thread(Info.hThread) {}
   ~Child() {
     if (!Joined) {
       if (!TerminateJobObject(Job, WorkerFailure)) {
@@ -266,7 +283,15 @@ struct Child {
       if (WaitForSingleObject(Process.Value, 5000) != WAIT_OBJECT_0) {
         std::fputs("Compiler child cleanup did not join\n", stderr);
         ++CleanupFailures;
-      }
+      } else
+        Joined = true;
+    }
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
+    if (!Joined || !waitForJobRetirement(Job, Accounting)) {
+      std::fputs("Retaining unretired worker private-commit allowance\n",
+                 stderr);
+      ++CleanupFailures;
+      Charge.retainLeakedBacking();
     }
   }
 };
@@ -1630,6 +1655,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   if (FAILED(createArtifact(Owner)))
     return false;
   auto &Artifact = *Owner;
+  feme::probe::WarpMemoryReservation WorkerCharge;
+  if (FAILED(WorkerCharge.reserve(WorkerLimit)))
+    return false;
   Handle Job(CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return error("CreateJobObjectW");
@@ -1724,7 +1752,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                           CREATE_NO_WINDOW,
                       nullptr, nullptr, &Startup.StartupInfo, &Info))
     return error("CreateProcessW compiler worker");
-  Child Process(Job.Value, Info);
+  Child Process(Job.Value, Info, std::move(WorkerCharge));
   BOOL InJob = FALSE;
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION Observed{};
   if (!IsProcessInJob(Process.Process.Value, Job.Value, &InJob) || !InJob ||
@@ -1851,15 +1879,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                                  &Observed, sizeof(Observed), nullptr))
     return error("Read compiler exit and peak");
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-  for (unsigned I = 0; I != 200; ++I) {
-    if (!QueryInformationJobObject(Job.Value,
-                                   JobObjectBasicAccountingInformation,
-                                   &Accounting, sizeof(Accounting), nullptr))
-      return error("Read compiler job retirement");
-    if (!Accounting.ActiveProcesses)
-      break;
-    Sleep(10);
-  }
+  if (!waitForJobRetirement(Job.Value, Accounting))
+    return false;
   bool Good = Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
               Observed.ProcessMemoryLimit == EnforcedLimit &&
               Observed.JobMemoryLimit == EnforcedLimit &&
@@ -1964,6 +1985,140 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   return Good;
 }
 
+decltype(&CreateProcessW) OriginalCreateProcess = nullptr;
+struct ProcessCreationObservation {
+  bool Active = false, Good = true, Fail = false, Capture = false;
+  unsigned Calls = 0, Created = 0;
+  UINT64 Charged = 0;
+  HANDLE Captured = nullptr;
+} Creation;
+
+BOOL WINAPI observeCreateProcess(LPCWSTR Application, LPWSTR Command,
+                                 LPSECURITY_ATTRIBUTES ProcessSecurity,
+                                 LPSECURITY_ATTRIBUTES ThreadSecurity,
+                                 BOOL Inherit, DWORD Flags, LPVOID Environment,
+                                 LPCWSTR Directory, LPSTARTUPINFOW Startup,
+                                 LPPROCESS_INFORMATION Info) {
+  if (Creation.Active) {
+    ++Creation.Calls;
+    UINT64 Limit = 0;
+    Creation.Good &=
+        feme::probe::getWarpMemoryBudget(Limit, Creation.Charged) == S_OK;
+    if (std::exchange(Creation.Fail, false)) {
+      SetLastError(ERROR_ACCESS_DENIED);
+      return FALSE;
+    }
+  }
+  BOOL Result = OriginalCreateProcess(Application, Command, ProcessSecurity,
+                                      ThreadSecurity, Inherit, Flags,
+                                      Environment, Directory, Startup, Info);
+  if (Creation.Active && Result) {
+    ++Creation.Created;
+    if (Creation.Capture &&
+        !DuplicateHandle(GetCurrentProcess(), Info->hProcess,
+                         GetCurrentProcess(), &Creation.Captured, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS)) {
+      error("Capture worker failure-control process");
+      Creation.Good = false;
+    }
+  }
+  return Result;
+}
+
+decltype(&WaitForSingleObject) OriginalWait = nullptr;
+unsigned FailJoins = 0;
+DWORD WINAPI failWorkerJoin(HANDLE Object, DWORD Timeout) {
+  if (FailJoins) {
+    --FailJoins;
+    SetLastError(ERROR_INVALID_HANDLE);
+    return WAIT_FAILED;
+  }
+  return OriginalWait(Object, Timeout);
+}
+
+bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
+                           bool DXIL, bool Bindings, bool Externals) {
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  auto **Slot = feme::warp::test::findImportSlot("WaitForSingleObject");
+  if (!Slot) {
+    std::fputs("Worker join import not found uniquely\n", stderr);
+    return false;
+  }
+  auto *Saved = *Slot;
+  OriginalWait = reinterpret_cast<decltype(OriginalWait)>(Saved);
+  bool Installed = feme::warp::test::setImportSlot(
+      Slot, reinterpret_cast<void *>(&failWorkerJoin));
+  auto Failures = CleanupFailures;
+  Creation = {};
+  Creation.Active = Creation.Capture = true;
+  FailJoins = 2;
+  bool Ran = Installed &&
+             run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals);
+  Creation.Active = false;
+  Handle Captured(Creation.Captured);
+  Creation.Captured = nullptr;
+  bool Restored = feme::warp::test::setImportSlot(Slot, Saved);
+  Restored &= *Slot == Saved;
+  bool Joined =
+      Captured.Value && OriginalWait(Captured.Value, 30000) == WAIT_OBJECT_0;
+  bool ExpectedFailures = CleanupFailures == Failures + 2;
+  bool Good = Installed && !Ran && Restored && Joined && !FailJoins &&
+              ExpectedFailures && Creation.Good && Creation.Created == 1 &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + WorkerLimit;
+  if (ExpectedFailures)
+    CleanupFailures -= 2;
+  std::printf("Worker failed-join retained=%zu joined-after-close=%u "
+              "import-restored=%u: %s\n",
+              WorkerLimit, unsigned(Joined), unsigned(Restored),
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
+bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
+                         bool DXIL, bool Bindings, bool Externals) {
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  auto Remaining = artifactOwnerBytes() + WorkerLimit - 1;
+  if (Limit <= Before || Remaining >= Limit - Before) {
+    std::fputs("Insufficient allowance for worker admission control\n", stderr);
+    return false;
+  }
+  bool Good = false;
+  {
+    feme::probe::WarpMemoryReservation Fill;
+    if (Fill.reserve(Limit - Before - Remaining) != S_OK)
+      return false;
+    Creation = {};
+    Creation.Active = true;
+    bool Ran = run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals);
+    Creation.Active = false;
+    Good = !Ran && Creation.Good && !Creation.Calls && !Creation.Created &&
+           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+           After == Limit - Remaining;
+  }
+  Good &=
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  std::printf("Worker private-commit admission cap=%zu denied-created=%u "
+              "rollback=1: %s\n",
+              WorkerLimit, Creation.Created, Good ? "PASS" : "FAIL");
+  Creation = {};
+  Creation.Active = Creation.Fail = true;
+  bool Ran = run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals);
+  Creation.Active = false;
+  Good &= !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
+          !Creation.Fail &&
+          Creation.Charged == Before + artifactOwnerBytes() + WorkerLimit &&
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before;
+  std::printf("Worker native creation failure rollback=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
                View &Mapped, const std::uint32_t *&Words,
                std::uint32_t &Count) {
@@ -2058,33 +2213,67 @@ int wmain(int Argc, wchar_t **Argv) {
       std::fputs("Invalid compiler isolation fixture\n", stderr);
       return 2;
     }
-    Good = true;
-    for (auto Mode :
-         {Control::Calibrate, Control::Compile, Control::TightCompile,
-          Control::Compile, Control::InvalidProgram, Control::Exit,
-          Control::Timeout, Control::Compile, Control::Relocate,
-          Control::BadMetadata, Control::BadPacket, Control::BadEntry,
-          Control::MixedAdmission, Control::BadReflection,
-          Control::BadOriginalRequirement, Control::BadMetadataSpan,
-          Control::MissingSymbol, Control::BadSymbolPacket,
-          Control::Relocate}) {
-      if (((Mode == Control::BadReflection ||
-            Mode == Control::BadOriginalRequirement) &&
-           !Bindings) ||
-          ((Mode == Control::MissingSymbol ||
-            Mode == Control::BadSymbolPacket) &&
-           !Externals))
-        continue;
-      UINT64 Limit = 0, Before = 0, After = 0;
-      if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
-        return 1;
-      Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
-      bool Retired = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                     After == Before;
-      std::printf("Artifact job mode=%u ledger-before=%llu after=%llu: %s\n",
-                  unsigned(Mode), Before, After, Retired ? "PASS" : "FAIL");
-      Good &= Retired;
+    auto **Slot = feme::warp::test::findImportSlot("CreateProcessW");
+    if (!Slot) {
+      std::fputs("Worker creation import not found uniquely\n", stderr);
+      return 1;
     }
+    auto *Saved = *Slot;
+    OriginalCreateProcess =
+        reinterpret_cast<decltype(OriginalCreateProcess)>(Saved);
+    Good = feme::warp::test::setImportSlot(
+        Slot, reinterpret_cast<void *>(&observeCreateProcess));
+    if (Good) {
+      Good &= testWorkerAdmission(Words, Count, DXIL, Bindings, Externals);
+      Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
+      for (auto Mode :
+           {Control::Calibrate, Control::Compile, Control::TightCompile,
+            Control::Compile, Control::InvalidProgram, Control::Exit,
+            Control::Timeout, Control::Compile, Control::Relocate,
+            Control::BadMetadata, Control::BadPacket, Control::BadEntry,
+            Control::MixedAdmission, Control::BadReflection,
+            Control::BadOriginalRequirement, Control::BadMetadataSpan,
+            Control::MissingSymbol, Control::BadSymbolPacket,
+            Control::Relocate}) {
+        if (((Mode == Control::BadReflection ||
+              Mode == Control::BadOriginalRequirement) &&
+             !Bindings) ||
+            ((Mode == Control::MissingSymbol ||
+              Mode == Control::BadSymbolPacket) &&
+             !Externals))
+          continue;
+        UINT64 Limit = 0, Before = 0, After = 0;
+        if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before))) {
+          Good = false;
+          break;
+        }
+        Creation = {};
+        Creation.Active = true;
+        Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
+        Creation.Active = false;
+        auto Expected = Before + WorkerLimit + artifactOwnerBytes() +
+                        (transportsCode(Mode) ? ArtifactLimit : 0);
+        bool Precharged = Creation.Good && Creation.Calls == 1 &&
+                          Creation.Created == 1 && Creation.Charged == Expected;
+        std::printf("Worker job mode=%u created=%u pre-create-charged=%llu "
+                    "expected=%llu: "
+                    "%s\n",
+                    unsigned(Mode), Creation.Created, Creation.Charged,
+                    Expected, Precharged ? "PASS" : "FAIL");
+        Good &= Precharged;
+        bool Retired = feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                       After == Before;
+        std::printf("Artifact job mode=%u ledger-before=%llu after=%llu: %s\n",
+                    unsigned(Mode), Before, After, Retired ? "PASS" : "FAIL");
+        Good &= Retired;
+      }
+    }
+    Creation.Active = false;
+    bool Restored = feme::warp::test::setImportSlot(Slot, Saved);
+    Restored &= *Slot == Saved;
+    std::printf("Worker creation import restored=%u: %s\n", unsigned(Restored),
+                Restored ? "PASS" : "FAIL");
+    Good &= Restored;
   }
   Good &= !CleanupFailures;
   std::puts(Good ? "Bounded compiler process experiment PASS"

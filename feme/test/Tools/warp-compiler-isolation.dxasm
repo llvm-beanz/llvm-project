@@ -4,7 +4,7 @@
 
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
-// RUN: feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
 
 cs_5_0
 dcl_thread_group 1, 1, 1
@@ -15,6 +15,9 @@ ret
 // CHECK: Artifact failed-free kind=owner retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact failed-free kind=arena retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact native allocation imports restored=1: PASS
+// CHECK: Worker private-commit admission cap=268435456 denied-created=0 rollback=1: PASS
+// CHECK: Worker native creation failure rollback=1: PASS
+// CHECK: Worker failed-join retained=268435456 joined-after-close=1 import-restored=1: PASS
 // CHECK: mode=0 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
 // CHECK: mode=2 result=0x8007000e {{.*}}entered=1 {{.*}}active=0: PASS
@@ -36,4 +39,5 @@ ret
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS
+// CHECK: Worker creation import restored=1: PASS
 // CHECK: Bounded compiler process experiment PASS

@@ -1807,6 +1807,32 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint257 reserves the worker's enforced256MiB private-commit ceiling
+from the same process-wide ledger before job/process creation. The lease
+transfers into the child owner only after successful creation and remains
+charged through process join, zero-active-member verification and handle
+retirement. Early creation failure rolls back. Failed/uncertain join retains
+the whole allowance rather than refunding potentially live private storage.
+The tight-OOM probe's lower cap does not prematurely release the original
+window. This couples admission to the actual creation-time OS job limit;
+it is not a guessed compiler scratch charge or unenforced token.
+
+Executable-local CreateProcessW observation verifies every real job's
+pre-creation charge, zero calls on quota denial, native failure rollback and
+fresh recovery. Two bounded WaitForSingleObject failures exercise an actual
+child's uncertain retirement. A separate captured process handle then proves
+exit after the kill-on-close job retires; the original owner has already
+conservatively retained its allowance. All imports are restored, and later
+jobs must return to the resulting explicit baseline. Fault fixtures configure
+the existing1GiB byte override rather than depending on automatic host RAM;
+their deliberately withheld allowances do not allocate256MiB of host memory.
+
+Only the enforced private-commit window is admitted here. Job accounting
+does not cover shared mappings, mapped executable images or uncommitted stack/
+address reservations. Those lifetimes, startup/transport infrastructure,
+general metadata and production integration remain required. The experimental
+256MiB ceiling is not a selected product shader limit or accounting exclusion.
+
 Checkpoint256 admits the experiment's actual parent artifact storage through
 that existing ledger. A fallible VirtualAlloc owner contains the complete
 inline metadata/ranges and optional executable stage at a stable address.
