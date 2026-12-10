@@ -784,8 +784,19 @@ logical over-cap denial/null output, full release and fresh recovery; no host
 pressure or alternate cap is introduced.
 
 Initial main/package builds succeed, including package /W4 /WX. Native9 pass
-53.84s (`build-rel\w2-v255-initial-{build,native}.log`). Clean public/full
-regressions remain pending. Actual parent owner/mapping and worker/shared/
+53.84s (`build-rel\w2-v255-initial-{build,native}.log`). Clean committed source
+c3f4e0377fa9 then passes native9/50.07s, exact943 public controls/332.86s
+(941 required), all eleven actual quota phases and278 extra public root
+contracts/130.22s. Calibrated native/bridge/root/residency/ownership allocator
+controls and all six paired transports pass. Each compiler-free supervisor
+reports real callback reserve/deny/recovery PASS and retains its previous
+CPU-runtime/Support/Demangle-only static linkage plus the direct budget object.
+Main/package compiler hashes match. Actual same-shell-preflight check-feme
+passes4590 expanded/1507 unique physical cases/544.27s, with15 skipped and10
+unsupported; the exact physical names equal checkpoint254. Logs use
+`build-rel\w2-v255-*`. Both actual construction probes still observe585
+requests/152444 cumulative requested bytes before admission; this extraction
+does not repair that counterexample. Actual parent owner/mapping and worker/shared/
 startup/image/stack lifetime charges and production callback integration remain
 open; this extraction itself admits none of those omitted lifetimes.
 

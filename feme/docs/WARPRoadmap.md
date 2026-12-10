@@ -1381,6 +1381,10 @@ output, full release and fresh recovery against the same ledger snapshot.
 Main/package builds and native9 initially pass53.84s. This is prerequisite
 reuse, not parent artifact/worker admission: actual owner/mapping charging and
 full worker/startup/image/stack/shared lifetime integration remain required.
+Clean c3f4e0377fa9 also passes native9, exact943 public controls and all eleven
+quota phases,278 extra root controls, calibrated allocator controls and all six
+transports. Actual check-feme passes4590 expanded/1507 physical cases/544.27s,
+with15 skipped/10 unsupported and the same exact names as checkpoint254.
 
 ### W2 complete-field compute metadata transport (checkpoint254)
 
