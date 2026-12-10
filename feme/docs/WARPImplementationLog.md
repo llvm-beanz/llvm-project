@@ -804,6 +804,25 @@ General count-sized metadata, multiple-object/common/synthetic support,
 complete loader/stack/address accounting, production worker/callback integration,
 public broker quotas and the other W2 gates remain open.
 
+The first clean609e18e2a796 validation passes native13/110.84s, then its
+standalone normal window launch sees exit0 but active=1. It correctly retains
+both allowances and fails before audit/full check-feme. Preserve
+build-rel\w2-v267-window-normal-initial-failure.log, its .err.log companion and
+w2-v267-window-initial-failure-source.log. This is not a failed full-suite run.
+The forced --retirement-delay regression also fails before the fix with one
+accounting query and retained allowance
+(w2-v267-window-delay-before-fix.log and .err.log).
+
+Extract the compiler probe's bounded actual-job retirement check into shared
+WarpTestJobs.h. The window probe now waits up to two seconds for actual zero
+active members after joining, keeping its allowance and checking every query
+result; query failure/timeout still conservatively retains it. The injected
+first pending read checks the full software ledger at both native query
+boundaries, then requires another real read and actual retirement. Restore all
+three redirected imports. Startup/empty/window focused3 passes3.83s
+(w2-v267-retirement-fixed-lit.log), including normal, cancellation and delayed
+accounting window paths. This repairs synchronization, not acceptance by retry.
+
 #### Checkpoint266 bounded native DLL-image admission
 
 Extend the compiler-worker test candidate's startup inventory to pinned static

@@ -9,6 +9,7 @@
 
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpTestImports.h"
+#include "WarpTestJobs.h"
 
 #include <Windows.h>
 #include <psapi.h>
@@ -97,15 +98,39 @@ int child() {
 struct Observation {
   decltype(&VirtualAlloc) Allocate = nullptr;
   decltype(&VirtualFree) Free = nullptr;
+  decltype(&QueryInformationJobObject) Query = nullptr;
   HANDLE Job = nullptr;
   UINT64 Expected = 0;
   unsigned Allocations = 0, Frees = 0;
+  unsigned PendingReads = 0, RetirementReads = 0;
   bool Active = false, Retiring = false, Deny = false, Good = true;
 } Observe;
 
 bool charged(UINT64 Expected) {
   UINT64 Limit = 0, Bytes = 0;
   return getWarpMemoryBudget(Limit, Bytes) == S_OK && Bytes == Expected;
+}
+
+BOOL WINAPI observeJobQuery(HANDLE Job, JOBOBJECTINFOCLASS Class, LPVOID Data,
+                            DWORD Bytes, LPDWORD Returned) {
+  bool Retirement = Job == Observe.Job &&
+                    Class == JobObjectBasicAccountingInformation &&
+                    Bytes >= sizeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION);
+  if (Retirement)
+    Observe.Good &= charged(Observe.Expected);
+  auto Result = Observe.Query(Job, Class, Data, Bytes, Returned);
+  auto Code = GetLastError();
+  if (Result && Retirement) {
+    Observe.Good &= charged(Observe.Expected);
+    ++Observe.RetirementReads;
+    if (Observe.PendingReads) {
+      --Observe.PendingReads;
+      static_cast<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *>(Data)
+          ->ActiveProcesses = 1;
+    }
+  }
+  SetLastError(Code);
+  return Result;
 }
 
 LPVOID WINAPI allocate(LPVOID Address, SIZE_T Bytes, DWORD Type,
@@ -410,10 +435,7 @@ bool run(Arena &Output, bool Cancel) {
   }
   bool Joined = WaitForSingleObject(Process.hProcess, 5000) == WAIT_OBJECT_0;
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-  Joined &= QueryInformationJobObject(Job, JobObjectBasicAccountingInformation,
-                                      &Accounting, sizeof(Accounting),
-                                      nullptr) != FALSE &&
-            !Accounting.ActiveProcesses;
+  Joined = Joined && feme::warp::test::waitForJobRetirement(Job, Accounting);
   if (!Joined) {
     std::fputs("Retaining unretired private-window allowance\n", stderr);
     Window.retainLeakedBacking();
@@ -437,23 +459,31 @@ int wmain(int Argc, wchar_t **Argv) {
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--child"))
     return child();
   bool Cancel = Argc == 2 && !std::wcscmp(Argv[1], L"--cancel");
-  if (Argc != 1 && !Cancel)
+  bool Delay = Argc == 2 && !std::wcscmp(Argv[1], L"--retirement-delay");
+  if (Argc != 1 && !Cancel && !Delay)
     return 2;
   auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
   auto **Free = feme::warp::test::findImportSlot("VirtualFree");
-  if (!Allocate || !Free) {
+  auto **Query = feme::warp::test::findImportSlot("QueryInformationJobObject");
+  if (!Allocate || !Free || !Query) {
     std::fputs("Private-window allocation imports not found uniquely\n",
                stderr);
     return 1;
   }
   auto *SavedAllocate = *Allocate, *SavedFree = *Free;
+  auto *SavedQuery = *Query;
   Observe.Allocate =
       reinterpret_cast<decltype(Observe.Allocate)>(SavedAllocate);
   Observe.Free = reinterpret_cast<decltype(Observe.Free)>(SavedFree);
+  Observe.Query = reinterpret_cast<decltype(Observe.Query)>(SavedQuery);
+  Observe.PendingReads = Delay ? 1 : 0;
   bool Good = feme::warp::test::setImportSlot(
       Allocate, reinterpret_cast<void *>(&allocate));
   Good &=
       feme::warp::test::setImportSlot(Free, reinterpret_cast<void *>(&release));
+  if (Delay)
+    Good &= feme::warp::test::setImportSlot(
+        Query, reinterpret_cast<void *>(&observeJobQuery));
   UINT64 Limit = 0, Before = 0;
   if (Good && getWarpMemoryBudget(Limit, Before) == S_OK) {
     Arena Output;
@@ -472,7 +502,14 @@ int wmain(int Argc, wchar_t **Argv) {
   Good &= charged(Before) && Observe.Frees == 1 && Observe.Good;
   bool Restored = feme::warp::test::setImportSlot(Allocate, SavedAllocate);
   Restored &= feme::warp::test::setImportSlot(Free, SavedFree);
-  Restored &= *Allocate == SavedAllocate && *Free == SavedFree;
+  Restored &= feme::warp::test::setImportSlot(Query, SavedQuery);
+  Restored &=
+      *Allocate == SavedAllocate && *Free == SavedFree && *Query == SavedQuery;
+  if (Delay) {
+    Good &= !Observe.PendingReads && Observe.RetirementReads >= 2;
+    std::printf("Private-window delayed accounting queries=%u retired=1: %s\n",
+                Observe.RetirementReads, Good ? "PASS" : "FAIL");
+  }
   Good &= Restored;
   std::printf("Private-window arena charged-through-free=1 restored=%u: %s\n",
               unsigned(Restored), Good ? "PASS" : "FAIL");

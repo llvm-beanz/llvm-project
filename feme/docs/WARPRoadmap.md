@@ -1389,6 +1389,14 @@ General fallible transport, loader/stack/address lifetimes, production broker/
 callbacks, public quotas, unknown-layout clean refusal and the other W2
 operation gates remain open.
 
+The first clean609e18e2a796 validation passes native13 but its standalone window
+fixture observes a signaled exit0 with one active job member and correctly
+retains allowance. Preserve the failure; full check-feme had not started.
+Replace the immediate single read with the compiler probe's shared bounded
+retirement check. A deterministic delayed-accounting regression fails before
+the fix and passes after, with full charge at every native read and an actual
+zero count before release. Timeout/query failures still retain charge.
+
 ### W2 bounded native DLL-image admission (checkpoint266)
 
 The compiler-worker candidate now pins and measures its static DLL closure

@@ -1864,6 +1864,15 @@ dynamic loading, additional stacks, complete address lifetimes or production
 compiler integration. Those W2 requirements remain open; the selected residency
 contract and the experimental private window are unchanged.
 
+Compiler and private-window probes share a bounded native job-retirement check:
+a signaled process alone does not establish zero active job members. The window
+probe observed an exited child with accounting still reporting one member.
+Keep its full allowance through repeated actual accounting reads, and retain
+the charge on query failure or timeout. A process-local delayed-accounting
+regression forces the first read to remain pending, verifies the full ledger
+at both native query boundaries and requires a subsequent actual zero count.
+This does not waive retirement verification or retry a failed acceptance run.
+
 Checkpoint265 keeps the executable file pin, not merely its admission charge,
 when worker retirement remains unverified. Losing the file identity while a
 child may still use the image violates the same lifetime being reserved.

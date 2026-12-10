@@ -23,6 +23,7 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpRootValidation.h"
 #include "WarpTestImports.h"
+#include "WarpTestJobs.h"
 #include "feme/Core/Signature.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "llvm/Support/Endian.h"
@@ -1244,20 +1245,6 @@ bool testTransportAdmission() {
   return Passed && Restored;
 }
 
-bool waitForJobRetirement(HANDLE Job,
-                          JOBOBJECT_BASIC_ACCOUNTING_INFORMATION &Accounting) {
-  for (unsigned I = 0; I != 200; ++I) {
-    if (!QueryInformationJobObject(Job, JobObjectBasicAccountingInformation,
-                                   &Accounting, sizeof(Accounting), nullptr))
-      return error("Read compiler job retirement");
-    if (!Accounting.ActiveProcesses)
-      return true;
-    Sleep(10);
-  }
-  std::fputs("Compiler job still has active processes\n", stderr);
-  return false;
-}
-
 struct Child {
   feme::probe::WarpMemoryReservation Charge;
   Transport &Shared;
@@ -1283,7 +1270,7 @@ struct Child {
         Joined = true;
     }
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-    if (!Joined || !waitForJobRetirement(Job, Accounting)) {
+    if (!Joined || !feme::warp::test::waitForJobRetirement(Job, Accounting)) {
       std::fputs("Retaining unretired worker private-commit allowance\n",
                  stderr);
       ++CleanupFailures;
@@ -3475,7 +3462,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                                  &Observed, sizeof(Observed), nullptr))
     return error("Read compiler exit and peak");
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-  if (!waitForJobRetirement(Job.Value, Accounting))
+  if (!feme::warp::test::waitForJobRetirement(Job.Value, Accounting))
     return false;
   bool Good = Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
               Observed.ProcessMemoryLimit == EnforcedLimit &&
