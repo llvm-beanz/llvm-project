@@ -86,6 +86,64 @@ bool error(const char *Operation) {
 }
 
 #ifndef FEME_WARP_ISOLATION_WORKER
+bool testCompilerExitResults() {
+  Message M;
+  unsigned Cases = 0;
+  auto Check = [&](DWORD Exit, HRESULT Expected, bool TimedOut = false,
+                   HRESULT Transfer = S_OK) {
+    auto Result = compilerExitResult(M, Exit, TimedOut, Transfer);
+    ++Cases;
+    if (Result == Expected)
+      return true;
+    std::fprintf(stderr,
+                 "Worker result case=%u expected=0x%08x actual=0x%08x\n", Cases,
+                 unsigned(Expected), unsigned(Result));
+    return false;
+  };
+  M.Returned = 1;
+  M.Result = S_OK;
+  bool Good = Check(0, S_OK);
+  M.Result = E_ABORT;
+  Good &= Check(0, E_ABORT);
+  M.Result = E_OUTOFMEMORY;
+  Good &= Check(0, E_OUTOFMEMORY);
+  M.Result = S_FALSE;
+  Good &= Check(0, E_UNEXPECTED);
+  M.Result = S_OK;
+  Good &= Check(0, E_ACCESSDENIED, false, E_ACCESSDENIED);
+  Good &= Check(0, E_UNEXPECTED, false, S_FALSE);
+  M.Returned = 0;
+  M.MemoryFailure = 1;
+  Good &= Check(WorkerOOM, E_OUTOFMEMORY);
+  Good &= Check(WorkerFailure, E_FAIL);
+  M.MemoryFailure = 0;
+  Good &= Check(WorkerOOM, E_FAIL);
+  Good &= Check(ERROR_TIMEOUT, HRESULT_FROM_WIN32(ERROR_TIMEOUT), true);
+  Good &= Check(ERROR_TIMEOUT, E_FAIL);
+  M.Mode = Control::Calibrate;
+  M.Calibration = 1;
+  Good &= Check(0, S_OK);
+  M.Result = E_ABORT;
+  Good &= Check(0, E_ABORT);
+  M.Result = S_FALSE;
+  Good &= Check(0, E_UNEXPECTED);
+  M.Mode = Control::Compile;
+  M.Calibration = 0;
+  M.Result = S_OK;
+  M.Returned = 2;
+  Good &= Check(0, HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+  M.Returned = 1;
+  M.MemoryFailure = 1;
+  Good &= Check(0, HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+  M.MemoryFailure = 0;
+  ++M.Version;
+  Good &= Check(0, HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+  std::printf("Worker result classification cases=%u native-errors=1 "
+              "tagged-oom=1 timeout=1 transfer=1 malformed=1: %s\n",
+              Cases, Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testMemoryCallbacks() {
   UINT64 Limit = 0, Before = 0, Charged = 0;
   if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
@@ -5311,15 +5369,7 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
       std::memcmp(Tail, Guard.data(), Guard.size()), M.Calibration, M.Error,
       M.Info.Stage, M.Info.GroupSize[0], M.Info.GroupSize[1],
       M.Info.GroupSize[2], M.Destroyed);
-  HRESULT Result = E_FAIL;
-  if (Exit == WorkerOOM && M.MemoryFailure)
-    Result = E_OUTOFMEMORY;
-  else if (!Exit && M.Returned)
-    Result = FAILED(TransportResult) ? TransportResult : M.Result;
-  else if (TimedOut && Exit == ERROR_TIMEOUT)
-    Result = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-  else if (!Exit && Mode == Control::Calibrate && M.Calibration)
-    Result = M.Result;
+  HRESULT Result = compilerExitResult(M, Exit, TimedOut, TransportResult);
   if (Mode == Control::Calibrate)
     Good &= !Exit && M.Calibration && M.Result == S_OK && !M.Entered;
   else if (Mode == Control::Compile)
@@ -5872,6 +5922,8 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   return 2;
 #else
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-result"))
+    return testCompilerExitResults() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--inspection-memory"))
     return testInspectionMemory() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--arena-plan"))

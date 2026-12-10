@@ -32,6 +32,12 @@ add_feme_library(FeMeWarpCompilerReflection STATIC PARTIAL_SOURCES_INTENDED
 target_compile_definitions(FeMeWarpCompilerReflection PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN)
 
+add_feme_library(FeMeWarpCompilerProtocol STATIC PARTIAL_SOURCES_INTENDED
+  WarpCompilerProtocol.cpp
+  DISABLE_INSTALL)
+target_compile_definitions(FeMeWarpCompilerProtocol PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
+
 add_feme_library(FeMeWarpRootValidation STATIC PARTIAL_SOURCES_INTENDED
   WarpRootValidation.cpp
   DISABLE_INSTALL
@@ -89,7 +95,7 @@ target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
   FEME_WARP_COMPILER_STATIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
   FeMeWarpShaderRuntime FeMeWarpCompilerReflection FeMeWarpTransportStorage
-  psapi onecore)
+  FeMeWarpCompilerProtocol psapi onecore)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE

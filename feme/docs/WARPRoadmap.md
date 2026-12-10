@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable worker HRESULT classification (checkpoint286)
+
+The actual compiler supervisor now calls a shared, compiler/IR/ORC-independent
+protocol component to classify joined-worker outcomes. Preserve returned native
+errors and parent transfer failures. Only the matching native exit and recorded
+allocation-failure marker establish tagged worker OOM; unrelated exits remain
+distinct. Confirmed timeout termination retains its timeout HRESULT.
+
+Reject malformed protocol/status markers and contradictory successful failure
+records. Positive nonzero compile/transfer/calibration statuses become
+E_UNEXPECTED rather than success. Existing actual worker controls use this
+same classifier;17 focused status cases cover those distinctions. Focused two
+files pass3.15s and actual external-DXIL transport passes all controls, retained
+workspace dispatch, unwind, recovery and unchanged accounting.
+
+This extracts terminal HRESULT behavior, not a complete generic supervisor or
+successful-reply validation. Fixture reply checks, production frontend routing,
+other admission lifetimes, public quota phases and W2 operation/refusal gates
+remain open. No policy, protocol version, profile or milestone-status change.
+
 ### W2 reusable protocol and fixture-independent admission (checkpoint285)
 
 Extract the existing native compiler protocol into a reusable private header.

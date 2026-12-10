@@ -3,10 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 # REQUIRES: feme-warp-compiler
+# RUN: feme-warp-compiler-isolation-test --protocol-result | FileCheck %s --check-prefix=RESULT
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --inspection-memory | FileCheck %s
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --arena-plan | FileCheck %s --check-prefix=ARENA
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --module-storage | FileCheck %s --check-prefix=MODULE
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --metadata-storage | FileCheck %s --check-prefix=METADATA
+
+# RESULT: Worker result classification cases=17 native-errors=1 tagged-oom=1 timeout=1 transfer=1 malformed=1: PASS
 
 # CHECK: Worker inspection memory case=0 maps=0 unmaps=0 retained=0: PASS
 # CHECK: Worker inspection memory case=1 maps=1 unmaps=0 retained=0: PASS

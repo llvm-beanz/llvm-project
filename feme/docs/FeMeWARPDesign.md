@@ -1807,6 +1807,26 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint286 moves joined-worker terminal HRESULT classification into the
+small FeMeWarpCompilerProtocol component. The actual supervisor calls this
+shared implementation rather than retaining its own result-selection oracle.
+Preserve native negative compile errors and parent transfer errors. Only the
+matching native exit plus recorded allocation-failure marker establishes tagged
+worker OOM. Unrelated exits and confirmed timeout termination remain distinct.
+
+Validate protocol identity and binary terminal markers before classification.
+Reject a returned success record with a contradictory allocation-failure marker.
+Positive nonzero compile/transfer/calibration statuses become E_UNEXPECTED,
+not success or fabricated OOM. These operations allocate no storage and add no
+compiler/IR/ORC dependency. Classification alone does not validate successful
+shader metadata, artifact ownership or the whole transaction.
+
+Seventeen focused status cases and the existing actual worker controls use the
+same implementation. Focused two files pass3.15s; actual external-DXIL transport
+retains workspace dispatch, unwind, recovery and unchanged accounting. Generic
+successful-reply validation, production frontend routing and other W2 gates
+remain open; the public ABI, protocol13 and selected policy are unchanged.
+
 Checkpoint285 separates reusable protocol declarations and general artifact
 admission from test-fixture interpretation. WarpCompilerProtocol.h contains
 the unchanged native protocol13 enums, arena/packet records and shared message.

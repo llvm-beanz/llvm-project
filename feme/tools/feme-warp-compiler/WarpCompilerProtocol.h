@@ -108,6 +108,11 @@ struct Message {
   std::array<unsigned char, PacketSize> Payload{};
 };
 
+/// Classify a joined worker without treating an unrelated exit as OOM.
+/// Successful shader replies and artifacts require separate validation.
+std::int32_t compilerExitResult(const Message &M, DWORD Exit, bool TimedOut,
+                                std::int32_t TransferResult);
+
 } // namespace feme::warp::transport
 
 #endif

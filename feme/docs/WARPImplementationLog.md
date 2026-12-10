@@ -771,6 +771,29 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint286 reusable worker HRESULT classification
+
+Extract the actual supervisor's joined-worker result classification into
+FeMeWarpCompilerProtocol, with no compiler/IR/ORC dependencies. Preserve native
+negative compile errors, parent transfer errors, matching tagged actual worker
+OOM, unrelated exits and confirmed timeout termination. A successful HRESULT
+classification is not validation of a successful shader reply or artifact.
+
+The reusable boundary additionally rejects malformed protocol/binary status
+markers and a returned successful record carrying an allocation-failure marker.
+Normalize positive nonzero native compile, transfer and calibration statuses
+to E_UNEXPECTED; none is success or fabricated OOM. The supervisor uses this
+same function for every actual transaction. Existing standalone startup test
+now checks17 focused status cases, while actual resource-free/external-DXIL
+workers verify compilation, quota OOM, transfer, timeout, invalid input and
+unrelated-exit behavior through it.
+
+Focused two files pass3.15s. Actual external-DXIL transport passes all controls,
+retained workspace dispatch, unwind and recovery, preserving552730704 fault/
+946536568 precreation baselines. Generic successful-reply/transaction validation
+and production frontend routing remain outstanding, as do the other W2 gates.
+No public ABI, protocol version, profile, policy or milestone-status change.
+
 #### Checkpoint285 reusable protocol and fixture-independent admission
 
 Move the existing Windows compiler protocol into WarpCompilerProtocol.h so
