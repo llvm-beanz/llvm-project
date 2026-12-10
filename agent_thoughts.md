@@ -153749,3 +153749,50 @@ Commit it alone, relink main/package, and verify exact final provenance and
 focused controls against the fully tested functional sources. The preceding
 9858167 bytes retain SHA256
 a2a8b23e4188bab3bdf64b08bb2c5461b07539ee804f835d7bd6f3cdf70931b4.
+
+# W2 checkpoint254: complete-field compute metadata transport
+
+W2 remains incomplete; the active objective is to continue until its actual
+acceptance gates close. Do not mark the objective complete merely because a
+checkpoint or full regression suite passes.
+
+Implementation1dd4c1da5f07 replaces lossy public binding enumeration in the
+worker experiment with a private borrowed original-requirement getter. Protocol5
+preserves every original field and function-name bytes. It also transports entry
+name, all root-constant coordinates/minimum offset, sampler-heap use, static
+indices, serialized signature and side-effect flags. Counts and byte spans are
+bounded; capacity failure is explicit. Parent-owned metadata backs stage views.
+Overwriting the dead worker's shared metadata, indices and requirements before
+invocation preserves the stage's reflection/signature and retained original
+name/raw-root alignment. Modes14/15 reject malformed raw eligibility and
+overflowed entry-name offset without invocation or guard damage, followed by
+successful fresh recovery. Existing public bridge/profile versions are unchanged.
+
+Clean1dd4 passes native9/50.51s, exact943 public controls/331.13s (941 required),
+all11 quota phases, existing actual native/bridge allocator probes and278 extra
+public root controls/130.72s. Both15-control empty, both17-control buffer and
+both19-control CRT transports pass. Actual DXIL buffer metadata retains flags16,
+an8-byte compute signature and one static index after overwrite. Two successful
+metadata lifetimes and stage retirements per transport are audited. The
+supervisor still links only CPU runtime and LLVM Support/Demangle; the private
+original getter is not DLL-exported. Same-shell FeMe Vulkan-preflight check-feme
+passes4590 expanded/1507 unique physical in535.54s,15 skipped/10 unsupported,
+with every physical name matching253. Both warmed compiler-construction probes
+still observe585/152444 requests/cumulative requested bytes before admission,
+not retained/live/peak memory. Evidence03e847291436 and build-rel\w2-v254-*;
+session validate_w2_v254.ps1 and its two Python audits retain exact checks.
+
+Next continue genuinely fallible, charged parent artifact ownership using the
+existing process-wide budget/callback mechanism, without reintroducing compiler
+linkage into the supervisor or inventing a second production cap. Budget policy
+currently lives at the beginning of WarpHeap.cpp and compiler memory callbacks
+in WarpTables.cpp; isolate that existing mechanism before reusing it for the
+parent. Then admit actual parent owner/metadata/mapping lifetimes and validate
+allocation order, rollback, retirement and fresh recovery. Worker startup,
+images, complete stacks, shared mappings, production integration, general
+metadata/signature fixtures and remaining W2 operations still need completion.
+Unknown-layout clean refusal still needs a verified contract or an explicit
+architecture/policy decision; do not infer a new exception.
+
+The preceding9862921 bytes retain SHA256
+8c3a0bd54d1afeeeecbbad3dbe2ce1e5656b1bd5b60eabbf63840f3709a29fc4.
