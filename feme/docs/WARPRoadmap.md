@@ -1383,6 +1383,16 @@ restoring the worker ceiling. Normal, cancellation and delayed-retirement
 controls verify full-budget backing, guards, exact65544-byte retained arena/token
 ownership and charged-through-free retirement. Final focused five files pass8.10s.
 
+Clean92c9eca38da1 passes native16/205.75s, matching rebuilt main/package DLLs,
+source provenance, unchanged exports and exact runtime-only supervisor links.
+The standalone window links only FeMeWarpCompilerMemory among FeMe libraries.
+Nine original transports verify90 plans; twelve owned transports pass72 cases/
+plans with complete retirement. Private windows and standalone ownership,
+object-buffer/inspection/arena/module/metadata controls pass. Actual same-shell
+FeMe Vulkan-preflight check-feme passes4595 expanded/1512 physical cases in
+885.02s,15 skipped/10 unsupported, exactly281's physical names.
+Logs: build-rel\w2-v282-*.
+
 This closes the private callback partition primitive, not production worker
 integration or general process/image/stack/address accounting. Public quota
 phases and remaining W2 operation/refusal gates remain open. No policy, protocol,

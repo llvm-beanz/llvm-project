@@ -1831,6 +1831,15 @@ real arena guards and charged-through-free retirement. This establishes that
 private partition mechanism, not the integration of the production compiler
 frontend or general process/image/additional-stack/address lifetimes.
 
+Clean92c9eca38da1 verifies this boundary with native16/205.75s, nine original
+transports/90 plans, twelve owned transports/72 cases/plans, matching rebuilt
+main/package DLLs, provenance and unchanged exports. Exact link audits keep the
+supervisor compiler/IR/ORC/Object-free and the window dependent only on the small
+memory component among FeMe libraries. Actual same-shell FeMe-preflight
+check-feme passes4595 expanded/1512 physical cases in885.02s,15 skipped/
+10 unsupported, exactly281's physical names. These are prerequisite regression
+results, not production admission or W2 closure; retain build-rel\w2-v282-*.
+
 Checkpoint281 extends the same callbacks to the artifact self-owner and code
 arena. Snapshot callback identity before the first potentially reentrant
 reservation. A temporary TransportStorage owns the self mapping until placement

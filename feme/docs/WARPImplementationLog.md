@@ -794,6 +794,18 @@ destination padding. Codify the measured process rule in .instructions.md.
 Final focused five files pass8.10s. General production worker and public W2
 admission/operation/refusal gates remain outstanding.
 
+Clean-source validator w2-v282-validation exits0 for92c9eca38da1. Native16
+passes205.75s; main/package source provenance, matching DLLs, unchanged exports
+and exact runtime-only supervisor links pass. The standalone window has exactly
+one FeMe link dependency, FeMeWarpCompilerMemory, and no LLVM/compiler/IR/ORC
+libraries. Nine original transports verify90 plans; twelve owned transports
+pass72 cases/plans with complete retirement. Private windows and standalone
+ownership/object-buffer/inspection/arena/module/metadata controls pass. Actual
+same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/1512 unique
+physical cases in885.02s,15 skipped/10 unsupported, exactly281's physical names.
+Retain build-rel\w2-v282-* and session282 prepare/validator/auditor artifacts.
+No production compiler admission or W2 completion is claimed.
+
 #### Checkpoint281 caller-admitted artifact owner and executable backing
 
 Replace artifact self-owner and code-arena raw reservations/allocations with
