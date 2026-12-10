@@ -1820,7 +1820,47 @@ template <typename T> struct AdmittedArray {
     return Result;
   }
 };
-using ModuleArray = AdmittedArray<HMODULE>;
+struct ModuleArray {
+  TransportStorage Storage{&CleanupFailures};
+  HMODULE *Data = nullptr;
+  SIZE_T Bytes = 0;
+
+  void retain() {
+    Storage.retain();
+    Data = nullptr;
+    Bytes = 0;
+  }
+
+  HRESULT release() {
+    auto Result = Storage.release();
+    Data = nullptr;
+    Bytes = 0;
+    return Result;
+  }
+
+  HRESULT reserve(const FeMeWarpMemoryCallbacks &Memory, SIZE_T Count,
+                  SIZE_T Used = 0) {
+    if (Used > Bytes / sizeof(HMODULE))
+      return E_INVALIDARG;
+    if (Count > std::numeric_limits<SIZE_T>::max() / sizeof(HMODULE))
+      return E_OUTOFMEMORY;
+    if (Count * sizeof(HMODULE) <= Bytes)
+      return S_OK;
+    TransportStorage Next{&CleanupFailures};
+    auto Result = Next.reserve(&Memory, Count * sizeof(HMODULE));
+    if (FAILED(Result))
+      return Result;
+    auto *Rows = reinterpret_cast<HMODULE *>(Next.Data);
+    std::uninitialized_value_construct_n(Rows, Next.Bytes / sizeof(HMODULE));
+    if (Used)
+      std::copy_n(Data, Used, Rows);
+    Result = release();
+    Storage.swap(Next);
+    Data = reinterpret_cast<HMODULE *>(Storage.Data);
+    Bytes = Storage.Bytes;
+    return Result;
+  }
+};
 
 struct ExecutableArtifact {
   struct Section {
@@ -2162,7 +2202,7 @@ struct ExecutableArtifact {
           std::memchr(M.Payload.data(), 0, SIZE_T(P.Size) - 1))
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       // Keep space for both temporary module references if cleanup fails.
-      auto Result = Imports.reserve(ImportCount + 2, ImportCount);
+      auto Result = Imports.reserve(Memory, ImportCount + 2, ImportCount);
       if (FAILED(Result))
         return Result;
       ModuleArray Modules;
@@ -2180,7 +2220,7 @@ struct ExecutableArtifact {
           return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
         if (Needed <= Modules.Bytes)
           break;
-        auto Result = Modules.reserve(Needed / sizeof(HMODULE));
+        auto Result = Modules.reserve(Memory, Needed / sizeof(HMODULE));
         if (FAILED(Result))
           return Result;
       }
@@ -3682,10 +3722,12 @@ bool invokeOwnedRuntime(ArtifactOwner &Owner, Message &M, unsigned Case) {
     return false;
   auto *Code = Owner.get();
   std::array<void *, 3> Backing{Code, Code->Base, Code->Metadata.Data};
-  auto BackingBytes =
-      allocationBytes(sizeof(ExecutableArtifact)) + Code->Capacity +
-      Code->Metadata.Bytes + Code->Imports.Bytes +
-      (Code->Metadata.Data ? sizeof(feme::probe::WarpMemoryReservation) : 0);
+  auto BackingBytes = allocationBytes(sizeof(ExecutableArtifact)) +
+                      Code->Capacity + Code->Metadata.Bytes +
+                      Code->Imports.Bytes +
+                      (unsigned(Code->Metadata.Data != nullptr) +
+                       unsigned(Code->Imports.Data != nullptr)) *
+                          sizeof(feme::probe::WarpMemoryReservation);
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
       Before < BackingBytes)
@@ -4266,6 +4308,94 @@ bool testArenaPlanAdmission() {
 }
 
 bool testModuleStorage() {
+  struct Admission {
+    unsigned Calls = 0, Releases = 0, Deny = 0;
+    std::int32_t Result = E_ABORT;
+  } State;
+  FeMeWarpMemoryCallbacks Memory;
+  Memory.Context = &State;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                      void **Token) -> std::int32_t {
+    auto &S = *static_cast<Admission *>(Context);
+    ++S.Calls;
+    if (S.Result && (!S.Deny || S.Calls == S.Deny)) {
+      *Token = nullptr;
+      return S.Result;
+    }
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    return Native.Reserve(Native.Context, Bytes, Token);
+  };
+  Memory.Release = [](void *Context, void *Token) {
+    ++static_cast<Admission *>(Context)->Releases;
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    Native.Release(Native.Context, Token);
+  };
+  const auto SavedMemory = Memory;
+  UINT64 CallbackLimit = 0, CallbackBefore = 0, CallbackAfter = 0;
+  if (feme::probe::getWarpMemoryBudget(CallbackLimit, CallbackBefore) != S_OK)
+    return false;
+  bool CallbackGood;
+  {
+    ModuleArray Rows;
+    CallbackGood = Rows.reserve(Memory, 65) == E_ABORT && State.Calls == 1 &&
+                   !Rows.Data && !Rows.Bytes && !State.Releases;
+    State.Result = S_OK;
+    CallbackGood &= Rows.reserve(Memory, 65) == S_OK && Rows.Data &&
+                    Rows.Bytes == allocationBytes(65 * sizeof(HMODULE));
+    if (!CallbackGood)
+      return false;
+    auto *Identity = Rows.Data;
+    auto Bytes = Rows.Bytes;
+    Rows.Data[64] = GetModuleHandleW(nullptr);
+    State.Result = E_ABORT;
+    CallbackGood &=
+        Rows.reserve(Memory, Bytes / sizeof(HMODULE) + 1, 65) == E_ABORT &&
+        Rows.Data == Identity && Rows.Bytes == Bytes && Rows.Data[64] &&
+        State.Calls == 3 && !State.Releases;
+    State.Result = S_OK;
+    CallbackGood &=
+        Rows.reserve(Memory, Bytes / sizeof(HMODULE) + 1, 65) == S_OK &&
+        Rows.Data != Identity && Rows.Bytes == 2 * Bytes &&
+        Rows.Data[64] == GetModuleHandleW(nullptr) && State.Calls == 4 &&
+        State.Releases == 1;
+    Memory.Context = nullptr;
+    Memory.Release = nullptr;
+    CallbackGood &= Rows.release() == S_OK && State.Releases == 2;
+  }
+  Memory = SavedMemory;
+  {
+    ArtifactOwner Owner;
+    if (createArtifact(Owner, Memory) != S_OK)
+      return false;
+    Memory.Context = nullptr;
+    Memory.Reserve = nullptr;
+    Memory.Release = nullptr;
+    Message M;
+    constexpr char Name[] = "GetTickCount64";
+    M.Transfer.Operation = Request::Symbol;
+    M.Transfer.Size = sizeof(Name);
+    std::memcpy(M.Payload.data(), Name, sizeof(Name));
+    State.Result = E_ABORT;
+    CallbackGood &= Owner->transfer(M) == E_ABORT && State.Calls == 5 &&
+                    !Owner->Imports.Data && !Owner->ImportCount;
+    State.Deny = State.Calls + 2;
+    CallbackGood &= Owner->transfer(M) == E_ABORT && State.Calls == 7 &&
+                    Owner->Imports.Data && !Owner->ImportCount &&
+                    !M.Transfer.Address;
+    State.Result = S_OK;
+    CallbackGood &= Owner->transfer(M) == S_OK && M.Transfer.Address &&
+                    Owner->ImportCount == 1;
+  }
+  CallbackGood &=
+      State.Calls == 8 && State.Releases == 4 &&
+      feme::probe::getWarpMemoryBudget(CallbackLimit, CallbackAfter) == S_OK &&
+      CallbackBefore == CallbackAfter;
+  std::printf("Transport module caller-callbacks=1 non-oom=1 growth=1 "
+              "inventory=1 identity=1 retired=1: %s\n",
+              CallbackGood ? "PASS" : "FAIL");
+  if (!CallbackGood)
+    return false;
+
   auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
   auto **Free = feme::warp::test::findImportSlot("VirtualFree");
   if (!Allocate || !Free) {
@@ -4284,17 +4414,19 @@ bool testModuleStorage() {
   bool Good = Installed && [&] {
     UINT64 Limit = 0, Before = 0, After = 0;
     SIZE_T Bytes = allocationBytes(65 * sizeof(HMODULE));
+    const auto TokenBytes = sizeof(feme::probe::WarpMemoryReservation);
+    const auto ChargeBytes = Bytes + TokenBytes;
     UINT64 Retained = 0;
     bool Passed = true;
     for (unsigned Case = 0; Case != 7; ++Case) {
       if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
-          Limit - Before <= 3 * Bytes)
+          Limit - Before <= 3 * Bytes + 2 * TokenBytes)
         return false;
       bool CaseGood = true;
       {
         ModuleArray Rows;
         if (Case >= 4) {
-          if (Rows.reserve(65) != S_OK)
+          if (Rows.reserve(SavedMemory, 65) != S_OK)
             return false;
           Rows.Data[64] = GetModuleHandleW(nullptr);
           if (!Rows.Data[64])
@@ -4304,7 +4436,8 @@ bool testModuleStorage() {
         auto Failures = CleanupFailures;
         feme::probe::WarpMemoryReservation Fill;
         if ((Case == 0 || Case == 2) &&
-            Fill.reserve(Limit - Before - Bytes + (Case == 0 ? 1 : 0)) != S_OK)
+            Fill.reserve(Limit - Before - ChargeBytes + (Case == 0 ? 1 : 0)) !=
+                S_OK)
           return false;
         Allocation = {};
         Allocation.Active = true;
@@ -4312,7 +4445,8 @@ bool testModuleStorage() {
         Allocation.FailFree = Case >= 5;
         HRESULT Result =
             Case == 5 ? Rows.release()
-                      : Rows.reserve(Case == 3   ? SIZE_MAX
+                      : Rows.reserve(SavedMemory,
+                                     Case == 3   ? SIZE_MAX
                                      : Case >= 4 ? Bytes / sizeof(HMODULE) + 1
                                                  : 65,
                                      Case >= 4 ? 65 : 0);
@@ -4336,7 +4470,7 @@ bool testModuleStorage() {
           } else
             CaseGood &= !Rows.Data && !Rows.Bytes;
           if (Case == 1)
-            CaseGood &= Allocation.AtAllocate == Before + Bytes;
+            CaseGood &= Allocation.AtAllocate == Before + ChargeBytes;
         } else {
           bool FailedFree = Case >= 5;
           CaseGood &=
@@ -4349,16 +4483,18 @@ bool testModuleStorage() {
                 Rows.Data && Rows.Data != Identity && Rows.Bytes == 2 * Bytes &&
                 Rows.Data[64] == GetModuleHandleW(nullptr) &&
                 Allocation.Calls == 1 && Allocation.Frees == 1 &&
-                Allocation.AtAllocate == Before + 3 * Bytes &&
-                Allocation.AtFree[0] == Before + 3 * Bytes &&
+                Allocation.AtAllocate == Before + 3 * Bytes + 2 * TokenBytes &&
+                Allocation.AtFree[0] == Before + 3 * Bytes + 2 * TokenBytes &&
                 Rows.release() == S_OK && Allocation.Frees == 2 &&
-                Allocation.AtFree[1] == Before + (Case == 6 ? 3 : 2) * Bytes;
+                Allocation.AtFree[1] ==
+                    Before + (Case == 6 ? 3 * Bytes + 2 * TokenBytes
+                                        : 2 * Bytes + TokenBytes);
           } else
             CaseGood &= !Rows.Data && !Rows.Bytes && !Allocation.Calls &&
                         Allocation.Frees == 1 &&
-                        Allocation.AtFree[0] == Before + Bytes;
+                        Allocation.AtFree[0] == Before + ChargeBytes;
           if (FailedFree) {
-            Retained += Bytes;
+            Retained += ChargeBytes;
             if (CleanupFailures == Failures + 1)
               --CleanupFailures;
             CaseGood &= OriginalVirtualFree(Identity, 0, MEM_RELEASE) != FALSE;
@@ -4368,7 +4504,7 @@ bool testModuleStorage() {
         CaseGood &= Allocation.Good;
       }
       CaseGood &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                  After == Before + (Case >= 5 ? Bytes : 0);
+                  After == Before + (Case >= 5 ? ChargeBytes : 0);
       std::printf("Executor module rows case=%u calls=%u frees=%u "
                   "retained=%llu: %s\n",
                   Case, Allocation.Calls, Allocation.Frees, Retained,
@@ -4383,7 +4519,7 @@ bool testModuleStorage() {
       return false;
     {
       feme::probe::WarpMemoryReservation Fill;
-      if (Fill.reserve(Limit - Before - Bytes + 1) != S_OK)
+      if (Fill.reserve(Limit - Before - ChargeBytes + 1) != S_OK)
         return false;
       Message M;
       constexpr char Name[] = "GetTickCount64";
@@ -4395,7 +4531,7 @@ bool testModuleStorage() {
       Passed &= Owner->transfer(M) == E_OUTOFMEMORY && !Allocation.Calls &&
                 !Owner->Imports.Data && !Owner->ImportCount &&
                 feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                After == Limit - Bytes + 1;
+                After == Limit - ChargeBytes + 1;
       Allocation.Active = false;
     }
     Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
@@ -4407,7 +4543,7 @@ bool testModuleStorage() {
       return false;
     {
       feme::probe::WarpMemoryReservation Fill;
-      if (Fill.reserve(Limit - Before - 2 * Bytes) != S_OK)
+      if (Fill.reserve(Limit - Before - 2 * ChargeBytes) != S_OK)
         return false;
       Message M;
       for (unsigned I = 0; I < 70; ++I) {
@@ -4419,7 +4555,7 @@ bool testModuleStorage() {
         Passed &= Owner->transfer(M) == S_OK && M.Transfer.Address &&
                   Owner->ImportCount == I + 1 &&
                   feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-                  After == Limit - Bytes;
+                  After == Limit - ChargeBytes;
         if (!Passed)
           break;
       }
@@ -4428,8 +4564,8 @@ bool testModuleStorage() {
       Owner->release();
       Allocation.Active = false;
       Passed &= Allocation.Good && !Allocation.Calls && Allocation.Frees == 1 &&
-                Allocation.AtFree[0] == Limit - Bytes && !Owner->Imports.Data &&
-                !Owner->ImportCount;
+                Allocation.AtFree[0] == Limit - ChargeBytes &&
+                !Owner->Imports.Data && !Owner->ImportCount;
     }
     Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
               After == Before;

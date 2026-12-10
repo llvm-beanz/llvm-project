@@ -1366,6 +1366,29 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted import and module-inventory backing (checkpoint280)
+
+Transported import references and temporary executor module inventories now use
+the artifact's copied caller callbacks through TransportStorage, rather than raw
+probe-ledger arrays. Typed module growth admits replacement backing before
+copying live references and retiring the old backing. Preserve the old view on
+admission failure and retain failed-free charges while reporting the native
+error. Native callbacks charge one real reservation token per live mapping:
+65544 bytes per65536-byte mapping, including overlap during growth.
+
+Controls inject E_ABORT at initial reservation, growth and temporary inventory
+admission; verify unchanged old references, recovery, copied callback identity
+and complete retirement. Existing actual native allocation/free/quota controls
+now include token storage: successive retained failures hold65544/131088 bytes.
+Seventy real symbol lookups retain pinned imports through retirement. Focused
+three-file tests pass4.54s, and actual owned external-DXIL transport passes all
+six adoption cases with zero final ledgers.
+
+This removes import/inventory backing's raw-ledger dependency, not loader-image
+or general supervisor/process/worker admission. Compiler construction, public
+quota phases and remaining W2 operation/refusal gates remain open. No bridge,
+private protocol, residency policy or refusal exception changes.
+
 ### W2 caller-admitted transport metadata backing (checkpoint279)
 
 Replace retained metadata's test-ledger-specific array with reusable mapped

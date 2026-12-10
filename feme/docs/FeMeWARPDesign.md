@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint280 extends the artifact's copied callbacks to retained import-handle
+backing and temporary executor-module inventory. Reuse TransportStorage rather
+than introducing another native allocation/lease implementation. Typed growth
+admits the whole replacement while the old mapping and token remain charged,
+copies live handles, then retires the old backing. Callback denial leaves the
+old view intact. Failed native release retains the old charge and propagates its
+actual error; a successfully allocated replacement remains owned and charged.
+
+Include every native callback reservation token in overlapping growth, exact
+quota fills, failed-free retention and owned-artifact retirement. Exercise both
+import and inventory callback denial, not only a direct storage test. Copy the
+artifact callback identity before borrowing it for subsequent allocations, and
+retain each successful lease's original release identity. Import-handle backing
+does not account for the mapped DLL images themselves: loader/image lifetimes,
+other artifact/process/worker reservations and production compiler integration
+remain separate requirements.
+
 Checkpoint279 moves retained metadata backing into caller-admitted
 TransportStorage. Reserve actual allocation-rounded mapped bytes before the OS
 allocation; retain copied callback identities until backing retirement. A native

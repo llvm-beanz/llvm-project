@@ -36,6 +36,7 @@ public:
   std::int32_t reserve(const FeMeWarpMemoryCallbacks *Memory, std::size_t Size);
   std::int32_t release();
   void retain();
+  void swap(TransportStorage &Other);
 };
 
 } // namespace feme::warp::transport

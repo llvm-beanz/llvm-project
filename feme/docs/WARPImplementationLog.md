@@ -771,6 +771,26 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint280 caller-admitted import and module-inventory backing
+
+Use the artifact's copied caller callbacks for retained import-reference backing
+and temporary EnumProcessModules storage. Both use TransportStorage. Module
+growth reserves replacement backing before copying live handles and retiring the
+old view; failed admission preserves the old view, while failed native retirement
+retains its charge and reports the native failure. Include both callback tokens
+during overlap, and each retained token in owned-runtime retirement accounting.
+Other fixture input arrays, code/owner and process/worker reservations stay on
+their existing paths.
+
+New callback controls reject initial/growth/inventory admission with E_ABORT,
+preserve old references, recover and retire through copied identities after the
+caller's callback struct changes. Existing native allocation/free/quota and
+70-symbol lookup controls include actual token costs. One failed65536-byte
+mapping retains65544 bytes; two retain131088. Focused three-file tests pass4.54s.
+Actual owned external-DXIL transport passes all six adoption cases, scalar/
+workspace/unwind/recovery execution and zero final ledgers. This is not general
+loader admission, production compiler integration or W2 completion.
+
 #### Checkpoint279 caller-admitted transport metadata backing
 
 Extract TransportStorage with allocation-rounded, caller-admitted mapped backing

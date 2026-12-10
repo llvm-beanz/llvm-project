@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <utility>
 
 #include <Windows.h>
 
@@ -68,4 +69,11 @@ void TransportStorage::retain() {
   Charge.retainLeakedBacking();
   Data = nullptr;
   Bytes = 0;
+}
+
+void TransportStorage::swap(TransportStorage &Other) {
+  Charge.swap(Other.Charge);
+  std::swap(CleanupFailures, Other.CleanupFailures);
+  std::swap(Data, Other.Data);
+  std::swap(Bytes, Other.Bytes);
 }
