@@ -1366,6 +1366,35 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable canonical compute reflection (checkpoint278)
+
+Extract the private reflection schema, checked layout and allocation-free
+validation into a compiler/IR/ORC-independent component. Protocol13 requires
+canonical (space, register, namespace) ordering, dense finite heap prefixes and
+correct variable-range table indices. The worker sorts original requirements;
+duplicate declarations retain their separate original function names. The parent
+validates exact view/count agreement, spans, signature, flags, class/namespace/
+kind relationships, register bounds, heap bounds, overlap and original-range
+coverage in linear time without allocating. Fixture-specific declarations stay
+separate rather than becoming production limits.
+
+A real DXIL shader now transports two noinline helpers that reuse a12-byte
+structured SRV, plus a typed SINT SRV, CBV and raw UAV across unrelated register
+spaces and a2x2x1 group. Retained production pipeline/workspace APIs enumerate
+duplicate original requirements, validate one normalized root binding per
+identity, and execute independent data/guard/rebinding/denial/cancellation/
+unwind/recovery oracles after outer-owner transfer. All six adoption cases pass.
+The65-row metadata controls additionally reject short view counts, shuffled rows,
+overlapping heaps, invalid classes and overflowing register spans, and validate
+variable-range indices and the legal register endpoint without new allocations.
+Canonical focused five-file validation passes84.13s; final metadata tests pass.
+
+This removes fixed-declaration assumptions from reusable reflection validation,
+not the complete public compiler-worker boundary. General native code/object/
+symbol lifetimes, production integration, full quota phases, foreign-layout
+refusal and remaining public-operation gates stay open. W2 remains incomplete;
+public bridge24/profile242 and admission/refusal policies are unchanged.
+
 ### W2 transported native-heap capability metadata (checkpoint277)
 
 Private protocol12 carries the compiler's exact native image/sampler-heap flag

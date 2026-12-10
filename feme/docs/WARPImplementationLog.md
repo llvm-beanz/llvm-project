@@ -771,6 +771,29 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint278 reusable canonical compute reflection
+
+Move pointer-free reflection records, checked wire layout and retained views into
+FeMeWarpCompilerReflection, independent of compiler/IR/Object/ORC. Protocol13
+canonically orders declarations and requires exact counted-view agreement.
+Linear allocation-free validation checks signature/spans/flags, original record
+classification, finite register and physical heap bounds, unique nonoverlapping
+ranges, dense heap prefixes and variable-range table indices. Merge original
+requirements with ranges without quadratic supervisor work. Retain duplicate
+requirements and their individual original helper names.
+
+The new DXIL fixture has two noinline functions sharing a12-byte structured SRV,
+a typed SINT SRV, CBV, raw UAV, nontrivial spaces/registers and2x2x1 threads.
+Six actual owned-adoption cases retain real production pipeline/workspace
+execution with scalar data, guards, descriptor rebinding, resource denial,
+cancellation, unwind and recovery. Normalize duplicate root identities only in
+the test's root reader; preserve all original requirements for runtime queries.
+The65-row native metadata fixture checks exact counts, row order, heap overlap,
+invalid classes, variable ranges and valid/overflowing register endpoints with
+no additional allocation. Focused canonical five-file tests pass84.13s; final
+metadata ordering controls pass1/0.79s. W2 stays open on production integration
+and its unchanged admission/public acceptance prerequisites.
+
 #### Checkpoint277 transported native-heap capability metadata
 
 Preserve the compiler's independent UsesNativeImageOrSamplerHeap classification

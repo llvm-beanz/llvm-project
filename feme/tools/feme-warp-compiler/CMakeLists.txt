@@ -26,6 +26,12 @@ function(add_warp_stage_ownership)
 endfunction()
 add_warp_stage_ownership()
 
+add_feme_library(FeMeWarpCompilerReflection STATIC PARTIAL_SOURCES_INTENDED
+  WarpCompilerReflection.cpp
+  DISABLE_INSTALL)
+target_compile_definitions(FeMeWarpCompilerReflection PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+
 add_feme_library(FeMeWarpRootValidation STATIC PARTIAL_SOURCES_INTENDED
   WarpRootValidation.cpp
   DISABLE_INSTALL
@@ -69,14 +75,14 @@ add_llvm_executable(feme-warp-compiler-isolation-test
 target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
   FEME_WARP_COMPILER_STATIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
-  FeMeWarpShaderRuntime psapi onecore)
+  FeMeWarpShaderRuntime FeMeWarpCompilerReflection psapi onecore)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE
   FEME_WARP_ISOLATION_WORKER FEME_WARP_COMPILER_EXPORTS
   NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-worker-test PRIVATE
-  ${FEME_WARP_COMPILER_LIBS})
+  ${FEME_WARP_COMPILER_LIBS} FeMeWarpCompilerReflection)
 # CREATE_NO_WINDOW alone still adds a console host to the worker's job.
 set_target_properties(feme-warp-compiler-worker-test PROPERTIES
   WIN32_EXECUTABLE TRUE)

@@ -1807,6 +1807,31 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint278 extracts reusable private compute reflection from fixture
+declaration checks. Protocol13 uses canonical (space, register, namespace)
+ordering for execution ranges and original requirements; duplicates retain their
+individual function-name spans. Finite heap prefixes are dense in that order.
+Unbounded ranges retain reflection-row indices, not compile-time physical slots.
+Exact counted-view equality prevents consumers from observing an unvalidated
+tail when a declared count is shorter than its retained view.
+
+Validate canonical rows with a linear merge, not pairwise scans of unbounded
+metadata. Check spans/signature, booleans/enums, root-constant span and shared
+alignment, original resource classification, register endpoints, disjoint source
+and finite physical ranges, heap extents and matching original declarations.
+The shared component borrows only stable admitted views and allocates nothing.
+Do not infer original-record uniqueness from normalized execution ranges:
+multiple reachable helpers may legally use the same declaration.
+
+Actual retained runtime execution now covers two helper-owned declarations of
+one structured SRV with stride12, alongside typed SINT SRV, CBV and raw UAV
+bindings. Query every original requirement; the test root reader deduplicates
+binding identities rather than removing original records. Owned denial/error/
+recovery and guarded data/rebinding/cancellation/unwind checks remain required.
+This establishes reusable canonical compute reflection and that execution
+case, not arbitrary object/code/import/signature lifetimes or public production
+compiler-worker integration.
+
 Checkpoint277 carries the compiler's separate native image/sampler-heap
 classification in private protocol12. Reserved bound image/sampler heap counts
 do not imply direct ResourceDescriptorHeap/SamplerDescriptorHeap use. Validate
