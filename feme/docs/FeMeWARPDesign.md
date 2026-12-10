@@ -1807,6 +1807,28 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint261 moves the existing normalized compute-root projection/checker
+into a compiler-free shared helper. The public opaque-shader entry still
+requires a compute shader with retained original requirements, then projects
+them through an allocation-free borrowed reader. The isolated parent projects
+its own retained transported records through that same helper after shared
+metadata overwrite. No duplicate requirement container or second compatibility
+implementation is introduced.
+
+Both consumers preserve RootBindingPlanView's range/namespace/visibility,
+root-descriptor, direct-index flags and sampler-mode semantics, full normalized
+reader validation and native error propagation. Parent controls check matching
+roots, wrong-space rejection, an actual reader E_ABORT and successful reuse
+before invoking generated code. The static helper depends only on the borrowed
+DXIL binding runtime and LLVM BinaryFormat/TargetParser/Support, not IR, MLIR,
+ORC or the compiler DLL.
+
+This shares an actual production validation mechanism with the compiler-free
+candidate; it does not move public compilation into the worker or establish
+general transported signature/resource semantics. Remaining metadata fixtures,
+loader images/additional stacks/address/startup lifetimes and production
+callback integration still keep W2 open.
+
 Checkpoint260 additionally pre-admits the worker's actual main executable
 and complete initial-thread stack reserve. A read-only-sharing file owner
 pins the executable against replacement/write/delete while bounded PE64 header

@@ -21,6 +21,7 @@
 #include <vector>
 #else
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
+#include "WarpRootValidation.h"
 #include "WarpTestImports.h"
 #include "feme/Target/CPU/ExecutableStage.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1748,6 +1749,60 @@ struct ExecutableArtifact {
     return Good;
   }
 
+  bool validateRootMetadata(bool Bindings) const {
+    struct RootState {
+      FeMeWarpRootBinding Binding;
+      std::int32_t Result = S_OK;
+    } State;
+    State.Binding.Namespace = 2;
+    State.Binding.Count = 1;
+    FeMeWarpRootSignatureView Root;
+    Root.BindingCount = Bindings ? 1 : 0;
+    Root.Context = &State;
+    Root.GetBinding = [](const void *Context, std::uint32_t,
+                         FeMeWarpRootBinding *Output) {
+      const auto &State = *static_cast<const RootState *>(Context);
+      if (State.Result)
+        return State.Result;
+      *Output = State.Binding;
+      return std::int32_t(S_OK);
+    };
+    auto Check = [&]() {
+      return feme::warp::validateNormalizedComputeRoot(
+          &Root, Reflection.RequirementCount, [&](size_t Index) {
+            const auto &R = Reflection.Requirements[Index];
+            std::optional<std::uint32_t> SamplerMode;
+            if (R.SamplerMode != UINT32_MAX)
+              SamplerMode = R.SamplerMode;
+            return feme::dxil::ShaderRootBinding{
+                llvm::dxil::ResourceClass(R.Class),
+                R.Space,
+                R.Register,
+                R.Count,
+                R.RequiredRootFlags,
+                bool(R.IsRawBuffer),
+                SamplerMode};
+          });
+    };
+    bool Good = Check() == S_OK;
+    if (Bindings) {
+      State.Binding.Space = 1;
+      Good &= Check() == E_INVALIDARG;
+      State.Binding.Space = 0;
+    }
+    Root.BindingCount = 1;
+    State.Result = E_ABORT;
+    Good &= Check() == E_ABORT;
+    Root.BindingCount = Bindings ? 1 : 0;
+    State.Result = S_OK;
+    Good &= Check() == S_OK;
+    std::printf("Transported root validation requirements=%u match=1 "
+                "mismatch=%u reader-error=1 recovery=1: %s\n",
+                Reflection.RequirementCount, unsigned(Bindings),
+                Good ? "PASS" : "FAIL");
+    return Good;
+  }
+
   bool invoke(Message &M) {
     if (!importStage(M))
       return false;
@@ -1788,7 +1843,7 @@ struct ExecutableArtifact {
                 Reflection.SideEffectFlags, Reflection.Signature.Size,
                 Reflection.StaticHeapIndexCount, Reflection.MetadataSize,
                 MetadataGood ? "PASS" : "FAIL");
-    if (!MetadataGood)
+    if (!MetadataGood || !validateRootMetadata(M.Bindings))
       return false;
     if (M.Bindings)
       return invokeBindings(M);

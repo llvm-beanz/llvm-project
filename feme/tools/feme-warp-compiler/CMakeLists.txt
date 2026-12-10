@@ -20,9 +20,15 @@ function(add_warp_stage_ownership)
 endfunction()
 add_warp_stage_ownership()
 
+add_feme_library(FeMeWarpRootValidation STATIC PARTIAL_SOURCES_INTENDED
+  WarpRootValidation.cpp
+  DISABLE_INSTALL
+  LINK_LIBS PRIVATE FeMeDXILBindingRuntime)
+
 set(FEME_WARP_COMPILER_LIBS
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
-  FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership)
+  FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership
+  FeMeWarpRootValidation)
 add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
   WarpShaderCompiler.cpp
   LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS})
@@ -48,7 +54,7 @@ add_llvm_executable(feme-warp-compiler-isolation-test
 target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
-  FeMeTargetCPURuntime psapi)
+  FeMeTargetCPURuntime FeMeWarpRootValidation psapi)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE

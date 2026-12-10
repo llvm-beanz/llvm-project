@@ -10,6 +10,7 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "WarpCompilerInternal.h"
+#include "WarpRootValidation.h"
 #include "WarpStageOwnership.h"
 
 #include "feme/Core/Context.h"
@@ -1775,13 +1776,7 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
 std::int32_t
 FeMeWarpValidateNormalizedComputeRoot(void *Shader,
                                       const FeMeWarpRootSignatureView *Root) {
-  std::uint32_t KnownFlags = 0;
-#define ROOT_SIGNATURE_FLAG(Value, Name) KnownFlags |= Value;
-#include "llvm/BinaryFormat/DXContainerConstants.def"
-  if (!Shader || !Root || Root->Size != sizeof(*Root) ||
-      (Root->Flags & ~KnownFlags) ||
-      (Root->BindingCount && !Root->GetBinding) ||
-      (Root->StaticSamplerCount && !Root->GetStaticSampler)) {
+  if (!Shader) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
     return InvalidArgument;
   }
@@ -1791,114 +1786,17 @@ FeMeWarpValidateNormalizedComputeRoot(void *Shader,
     llvm::errs() << "FeMe WARP root signature: missing compute requirements\n";
     return InvalidArgument;
   }
-  using namespace feme::dxil;
-  struct Projection {
-    const FeMeWarpRootSignatureView &Root;
-    mutable std::int32_t Result = 0;
-
-    bool binding(std::uint32_t Index, VisibleRootBinding &Output) const {
-      if (Result)
-        return false;
-      FeMeWarpRootBinding Input;
-      Result = Root.GetBinding(Root.Context, Index, &Input);
-      if (Result > 0)
-        Result = InvalidArgument;
-      if (Result)
-        return false;
-      bool Table = Input.Kind == 0;
-      std::uint32_t ExpectedNamespace = Input.Kind == 3   ? 1
-                                        : Input.Kind == 4 ? 2
-                                                          : 3;
-      if (Input.Size != sizeof(Input) || Input.Namespace < 1 ||
-          Input.Namespace > 4 || Input.Kind > 4 ||
-          (!Table &&
-           (Input.Count != 1 || Input.Namespace != ExpectedNamespace)) ||
-          !Input.Count ||
-          (Input.Count != UINT32_MAX &&
-           std::uint64_t(Input.Register) + Input.Count >
-               (std::uint64_t(1) << 32)) ||
-          !llvm::dxbc::isValidShaderVisibility(Input.Visibility)) {
-        Result = InvalidArgument;
-        return false;
-      }
-      Output = {{static_cast<llvm::dxil::ResourceClass>(Input.Namespace - 1),
-                 Input.Space, Input.Register, Input.Count},
-                static_cast<llvm::dxbc::RootParameterType>(Input.Kind),
-                static_cast<llvm::dxbc::ShaderVisibility>(Input.Visibility)};
-      return true;
-    }
-
-    RootStaticSamplerView sampler(std::uint32_t Index) const {
-      if (Result)
-        return {};
-      FeMeWarpRootStaticSampler Input;
-      Result = Root.GetStaticSampler(Root.Context, Index, &Input);
-      if (Result > 0)
-        Result = InvalidArgument;
-      if (Result)
-        return {};
-      if (Input.Size != sizeof(Input) ||
-          !llvm::dxbc::isValidShaderVisibility(Input.Visibility) ||
-          !llvm::dxbc::isValidSamplerFilter(Input.Filter)) {
-        Result = InvalidArgument;
-        return {};
-      }
-      return {Input.Space, Input.Register, Input.Filter,
-              static_cast<llvm::dxbc::ShaderVisibility>(Input.Visibility)};
-    }
-  } State{*Root};
-  VisibleRootBinding Checked{};
-  for (std::uint32_t I = 0; I < Root->BindingCount; ++I)
-    if (!State.binding(I, Checked))
-      break;
-  for (std::uint32_t I = 0; !State.Result && I < Root->StaticSamplerCount; ++I)
-    State.sampler(I);
-  RootBindingPlanView View{
-      Root->Flags, &State,
-      [](const void *Context, RootBindingPlanView::Cursor &Position,
-         VisibleRootBinding &Output) {
-        const auto &State = *static_cast<const Projection *>(Context);
-        if (Position.Binding == State.Root.BindingCount)
-          return false;
-        return State.binding(static_cast<std::uint32_t>(Position.Binding++),
-                             Output);
-      },
-      Root->StaticSamplerCount,
-      [](const void *Context, size_t Index) {
-        const auto &State = *static_cast<const Projection *>(Context);
-        return State.sampler(static_cast<std::uint32_t>(Index));
-      }};
-  for (size_t Index = 0; Index < Object->Bindings.size(); ++Index) {
-    if (State.Result)
-      break;
-    const auto &Requirement = Object->Bindings[Index];
-    auto Failure = View.checkShaderBinding(
-        {Requirement.Class, Requirement.Space, Requirement.Register,
-         Requirement.Count, Requirement.RequiredRootFlags,
-         Requirement.IsRawBuffer, Requirement.SamplerMode},
-        llvm::dxbc::ShaderVisibility::All);
-    if (State.Result)
-      break;
-    if (Failure) {
-      llvm::errs() << "FeMe WARP root signature: normalized binding failure="
-                   << static_cast<unsigned>(Failure.Kind)
-                   << " requirement=" << Index
-                   << " class=" << static_cast<unsigned>(Requirement.Class)
-                   << " space=" << Requirement.Space
-                   << " register=" << Requirement.Register
-                   << " count=" << Requirement.Count
-                   << " uncovered=" << Failure.Cursor
-                   << " filter=" << Failure.Filter
-                   << " mode=" << Failure.SamplerMode
-                   << " required-flags=" << Requirement.RequiredRootFlags
-                   << " flags=" << Root->Flags << "\n";
-      return InvalidArgument;
-    }
-  }
-  if (State.Result)
-    llvm::errs() << "FeMe WARP root signature: normalized reader failure="
-                 << State.Result << "\n";
-  return State.Result;
+  return feme::warp::validateNormalizedComputeRoot(
+      Root, Object->Bindings.size(), [Object](size_t Index) {
+        const auto &Requirement = Object->Bindings[Index];
+        return feme::dxil::ShaderRootBinding{Requirement.Class,
+                                             Requirement.Space,
+                                             Requirement.Register,
+                                             Requirement.Count,
+                                             Requirement.RequiredRootFlags,
+                                             Requirement.IsRawBuffer,
+                                             Requirement.SamplerMode};
+      });
 }
 
 std::int32_t FeMeWarpRetainComputePipeline(void *Pipeline, void **Retained) {

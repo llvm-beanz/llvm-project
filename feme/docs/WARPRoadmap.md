@@ -1366,6 +1366,21 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler-free normalized root validation (checkpoint261)
+
+The public compiler's existing normalized root projection/checker now lives
+in a shared compiler-free helper. Both production validation and the isolated
+parent consume that same allocation-free mechanism, rather than duplicating
+root compatibility logic. The parent projects retained original requirements
+after shared metadata has been overwritten and checks compatible roots,
+wrong-space rejection, exact reader-error propagation and fresh recovery.
+Six initial compiler/transport fixtures pass13.09s.
+
+The parent adds only the borrowed DXIL binding runtime and its BinaryFormat/
+TargetParser/Support dependencies, not IR, MLIR, ORC or the compiler DLL.
+General signature/resource metadata fixtures, other startup lifetimes and
+production worker integration remain required. W2 remains incomplete.
+
 ### W2 admitted worker executable and initial stack (checkpoint260)
 
 The experiment pins its actual worker executable against write/delete, checks

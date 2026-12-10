@@ -37,6 +37,7 @@ ret
 // CHECK: mode=3 result=0x80004005 {{.*}}allocation-failure=0 active=0: PASS
 // CHECK: mode=4 result=0x800705b4 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
+// CHECK: Transported root validation requirements=0 match=1 mismatch=0 reader-error=1 recovery=1: PASS
 // CHECK: Transported parent execution {{.*}}recorded=0x80004004: PASS
 // CHECK: Runtime stage retirement code=0 imports=0 unwind=0: PASS
 // CHECK: mode=6 result=0x00000000 {{.*}}active=0: PASS

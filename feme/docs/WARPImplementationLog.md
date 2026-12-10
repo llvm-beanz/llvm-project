@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint261 shared compiler-free normalized root validation
+
+Extract the existing normalized root projection/checker from
+WarpShaderCompiler.cpp into WarpRootValidation, a static helper linked by both
+the public compiler and the compiler-free supervisor. Requirement readers
+project original declarations without constructing duplicate containers.
+Retain the shared RootBindingPlanView compatibility algorithm, input/reader
+validation, diagnostic details and native HRESULT propagation. The public
+opaque-shader wrapper still requires a compute shader with retained bindings.
+
+After worker retirement and shared metadata overwrite, the supervisor projects
+its own retained original requirements into that exact helper. Empty and bound
+fixtures check compatible roots, wrong-space rejection where a binding exists,
+an actual normalized reader returning E_ABORT and subsequent successful reuse.
+These checks precede generated-code invocation and do not borrow dead worker
+storage or add a new metadata/worker capacity.
+
+Initial six compiler/transport fixtures pass13.09s
+(`build-rel\w2-v261-initial-*`). Clean main/package, public root/admission,
+allocation-free observer and full validation are pending. The supervisor adds
+FeMeWarpRootValidation/FeMeDXILBindingRuntime and LLVM BinaryFormat/TargetParser
+to its existing CPU runtime/Support linkage; it remains free of compiler DLL,
+IR, MLIR and ORC dependencies. General metadata/signature fixtures, remaining
+image/stack/address/startup lifetimes and production worker integration remain
+required. Public ABI/bridge24/profile242 and residency policy are unchanged.
+W2 remains incomplete.
+
 #### Checkpoint260 admitted worker executable and initial stack
 
 Pin the actual worker executable with read-only sharing, retaining its file
