@@ -154946,3 +154946,65 @@ contract is unchanged.
 
 The preceding9933500 bytes retain SHA256
 915c9ac4fdda0a1f3d1a6cee0e6034671da8d4953ef30af467f8feef6d1f75f7.
+
+# W2 checkpoint275: owned transported compute-stage adoption
+
+The preceding checkpoint's production pipeline/workspace proof borrowed an
+embedded stage from a live outer fixture owner. Implementation67a19927d2c6
+adds a private runtime adoption descriptor that instead transfers the entire
+already admitted transport artifact into a separately allocated ExecutableStage.
+Its deleter retires executable storage, unwind tables, imported module refs,
+private metadata and the artifact owner. Do not make the artifact's embedded
+optional stage own the enclosing artifact; that would recurse during destruction.
+
+Runtime SharedShader supports a counted original-requirement view backed by the
+same transport owner while preserving existing compiler-owned containers.
+Queries and normalized/serialized root paths select that view for imported
+wrappers. Reuse the admitted shared allocator through a small runtime-only
+ExecutableStage ownership boundary, not the CompiledStage helper's compiler
+dependency. Exact header/stage, wrapper and allocator-measured control-block
+payloads are704/64/96 bytes on this ARM64 build. Callbacks are mandatory; consume
+the incoming owner even on failure, preserve callback HRESULTs, null failed
+outputs and leave shader info unchanged.
+
+Actual retired-worker empty DXBC/DXIL --owned controls relinquish the fixture's
+outer unique owner before production pipeline/workspace use. Release shader and
+caller pipeline refs, leaving the workspace to keep code and private metadata
+alive. Verify entry name/signature after shared overwrite, generated-frame
+unwind, cancellation and recovery. Final release unmaps owner/code/metadata,
+removes unwind lookup and restores all backing/runtime allowance. Independently
+deny each of the three adoption requests, preserve E_ABORT from control-block
+admission, and reject malformed callback size without calling Reserve. Fresh
+successful adoption follows all five failures; each complete job returns to0.
+
+Focused root-compatibility/DXIL/isolation/vertex passes4/45.87s; direct DXBC also
+passes all six owned cases. Clean67a19927d2c6 passes rebuilt main/package
+provenance and matching DLL hashes, unchanged bridge24 exports, native14/126.79s,
+both standalone windows and all object-buffer/inspection/arena/module/metadata
+controls. Nine existing exact transports verify90 object plans; deadlines
+handle10375-10892 requests and terminate at1000ms. Both standalone owned
+transports additionally pass all six cases. Existing native allowance
+measurements remain unchanged. Static/PE audits retain exactly the prior
+compiler/IR/Object/ORC-free dependencies plus FeMeWarpRuntimeStageOwnership.
+
+The generated auditor initially over-escapes its new owned-case regex. Correct
+the audit against preserved successful native logs, then resume only the full
+suite at unchanged source. Actual same-shell FeMe Vulkan-preflight check-feme
+passes4594 expanded/1511 physical cases in556.34s,15 skipped/10 unsupported,
+preserving274's exact physical name set. Evidenced8ce641d6f7f records these
+outcomes; build-rel\w2-v275-* preserves logs. Session prepare_w2_v275.py,
+validate_w2_v275.ps1, validate_w2_v275_full.ps1 and audit_w2_v275.py preserve
+the native/provenance/owned-retirement/export/linkage/history/exact-name audits.
+Generic feme\docs\Roadmap.md is unchanged.
+
+Next exercise owned nonempty counted requirements and bound/mixed/wide dispatch
+through production pipeline/workspace APIs, preserving independent oracles,
+resource guards, rebinding, cancellation, quota rollback and complete retirement.
+The helper is not yet a production worker/callback integration boundary. The
+in-process LLVM construction counterexample, general shader/signature and
+multiple-object support, full loader/stack/address accounting, unknown foreign
+layout clean refusal and remaining W2 public matrices stay open. No new refusal
+exception, compiler-memory exclusion, policy change or W2 closure is authorized.
+
+The preceding9938422 bytes retain SHA256
+b05d51fbf3d77246ceb3ed1410ac18361bdca983df06ea691c03a227b7b04b40.
