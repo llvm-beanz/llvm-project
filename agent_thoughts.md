@@ -153924,3 +153924,43 @@ exclusion or additional clean-refusal exception is authorized.
 
 The preceding9871328 bytes retain SHA256
 0ef2459702551877a06d2ed9546701c023c05b2959d466c02454624ed5381ce8.
+
+# W2 checkpoint258: admitted shared transport backing
+
+Implementation2a42b166ac6e reserves the complete granularity-rounded
+message/input/payload/guard section before CreateFileMappingW. A staged
+Transport owner publishes no partial output on native creation/map failure.
+Its charge survives both parent unmap and section-handle closure; failed
+unmap/close retains it. Child's uncertain-retirement path also retains this
+section charge, since inherited mappings can outlive the parent's references.
+
+Actual executable-local observation of CreateFileMappingW, MapViewOfFile,
+UnmapViewOfFile and CloseHandle verifies pre-allocation charges, no allocation
+at quota, native null-return rollback and charge-through-cleanup. Bounded
+unmap/close failures retain their real backing and permit fresh recovery;
+all imports are restored. Every actual process's pre-creation charge includes
+its own section; failed-join accounting includes both the worker allowance and
+shared backing. Explicit lit markers require those controls.
+
+Initial four fixtures/all six paired transports pass8.86s. Clean2a42b166ac6e
+builds main/package with matching compiler DLL hashes/native provenance,
+passes native9/49.12s and all six15/17/19-control transports. Mapping/import/
+retention assertions pass with196608-byte sections and a302710784-byte
+explicit retained baseline restored by every job. Actual same-shell-preflight
+check-feme passes4590 expanded/1507 unique physical cases/523.72s,15 skipped/
+10 unsupported; exact checkpoint257 names are preserved. Evidence commit
+afae2ac4cfff records build-rel\w2-v258-*. Parent static linkage remains
+CPU runtime/LLVM Support/Demangle, not compiler/IR. The public compiler
+implementation, protocol5/bridge24/profile242 are unchanged.
+
+Next: admit actual process-attribute storage before allocation and keep its
+charge through native list deletion/free, checking allocation order, quota
+denial, native rollback, retained cleanup failure and fresh recovery.
+Shared backing is counted once; per-view address reservations/kernel mapping
+bookkeeping, image/full-stack/startup/other infrastructure, general metadata/
+signature fixtures and production integration remain required. Unknown foreign
+layout clean refusal and remaining admitted-operation matrices still need
+completion. W2 remains incomplete; no additional exclusion is authorized.
+
+The preceding9874045 bytes retain SHA256
+b7c37804bb898de8ccd37992c2eb4b1a515e207032462e9700b438d1bd89988a.
