@@ -155245,3 +155245,59 @@ memory exclusion. No new refusal exception or W2/task-complete claim is made.
 
 The preceding9954655 bytes retain SHA256
 7ea817014f04fc6978f03ba9c3f0124f30d91b46b8f1744468cb8c1c96d9b4ec.
+
+# W2 checkpoint280: caller-admitted import and inventory backing
+
+Replace retained import-handle backing and temporary executor-module inventory
+with typed module storage using TransportStorage and the artifact's copied
+caller callbacks. Keep the wide fixture's independent input arrays unchanged.
+Storage swap transfers a complete mapping and its captured lease together.
+Growth admits replacement backing before copying handles and retiring the old
+view. Callback denial leaves the old view intact. Native failed retirement
+retains its mapping/token charge, publishes the already-admitted replacement
+where applicable, and returns the genuine native error.
+
+Every native mapping now includes its own8-byte callback token. Module controls
+therefore account for65544 bytes per65536-byte mapping,3*mapped bytes plus two
+tokens during growth, and65544/131088 bytes after successive injected failed
+frees. Owned-artifact retirement includes both metadata and import tokens.
+No token or backing is silently subtracted from the contract.
+
+New controls reject initial reservation, growth and temporary inventory with
+E_ABORT, check unchanged old handles, recover, and retire through copied
+callback identities after the original callback struct changes. The artifact
+test rejects both the import mapping and the inventory mapping separately.
+Existing native quota/map/free failures, overflow, exact-fill and70-symbol
+lookup controls remain. The extra callback recovery contributes a71st successful
+symbol lookup marker. Focused3 passes4.54s; actual owned external-DXIL transport
+passes all six adoption cases, production workspace/scalar/unwind/recovery
+execution and zero final ledgers. Implementationaee0e775917a is committed.
+
+Clean-source Native16 passes205.01s. Main/package provenance, identical DLLs,
+unchanged exports and exact runtime-only supervisor dependencies pass. Nine
+original transports retain90 plans; twelve owned transports pass72 cases/plans
+with complete retirement. Both private-window controls and standalone object
+buffer/inspection/arena/module/metadata checks pass. The initial validator stops
+only because the inherited log auditor expects70, not71, symbol markers.
+Preserve build-rel\w2-v280-initial-audit-failure.log; correct the audit against
+retained passing native logs, without rerunning native commands. The resumed
+same-clean-source actual FeMe Vulkan-preflight check-feme passes4595 expanded/
+1512 unique physical cases in738.26s,15 skipped/10 unsupported, exactly279's
+physical names. The corrected full audit exits0. Keep build-rel\w2-v280-* and
+session280 prepare/validator/resume/auditor artifacts. Evidencee2ee231aabcb
+records the tested source separately. No native build/test command failed.
+
+Next migrate artifact self-owner and executable-arena backing through the same
+copied callbacks. A local TransportStorage can own the self mapping before
+placement construction and after the artifact destructor; never free its own
+member storage while its destructor still needs it. Include each native token
+in admission, failed-free/unwind retention, exact arena fills, owned retirement
+and measured fault baselines. Capture the caller callback struct before the
+first reentrant reservation. Process/worker/transport/startup ownership and
+production frontend integration still require work, as do general loader,
+image/stack/address lifetimes, public quota phases and W2 operation/refusal
+matrices. No compiler exclusion, transient uncharged worker transfer, new
+refusal exception, policy/ABI change or W2/task-complete claim is made.
+
+The preceding9958044 bytes retain SHA256
+2e9b0c09bf0fe49a187b3ad5e0d5b43199d16922fd0e64c6fa6bc13aecff3190.
