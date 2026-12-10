@@ -771,6 +771,40 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint271 count-sized compiler reflection rows
+
+Protocol11 removes64 inline range/requirement/index records. A shared checked
+layout derives aligned row offsets followed by the name/signature bytes.
+Worker vectors remain within its private window. The parent snapshots scalar
+counts, validates the canonical wire extent and pre-admits that extent plus
+aligned native converted-range rows in one mapping. Trivial typed row lifetimes
+start before copies; native stage views borrow the private rows and strings.
+All views and byte/row extents reset before free or retained cleanup.
+
+Replace the normalized-root fixture's64-row scratch table with a counted
+original-requirement reader. A new65-row control checks every wire range,
+requirement, static index and native converted range, plus root match,
+mismatch, reader-error and recovery. No shader invocation is claimed. Its
+65536 wire bytes plus1560 native converted bytes cross the allocation boundary
+and require131072 bytes at an exactly full software ledger. This catches a
+wire-only charge even though all wire bytes fit one packet. The earlier
+65561-byte two-packet byte/name/signature controls remain separately exercised.
+
+Initial standalone validation exposed a test expectation error: UINT64_MAX
+bytes alone fits the arithmetic layout, though native allocation rounding
+rejects it. The overflow control now includes a real row prefix before that
+byte count, exercising actual checked-layout addition overflow. Preserve the
+initial failed output in w2-v271-initial-metadata-storage.log.
+
+Startup/empty/mixed passes3/29.25s and3/29.29s after strengthening the native-tail
+rounding boundary (build-rel\w2-v271-focused-* and -boundary-*). Direct empty
+transport also passes. Measured owner/transport65536/131072, retained-fault
+552730624, precreation946536448 and image/startup/object-plan allowances are
+unchanged. Clean-source full validation follows. Fixture descriptor heaps,
+general shader/signature and multiple-object/common/synthetic execution,
+complete loader/stack/address accounting and production/public integration
+remain; neither synthetic counted storage nor another passing subset closes W2.
+
 #### Checkpoint270 count-sized compiler metadata bytes
 
 The candidate no longer embeds64KiB of name/signature bytes in both transport

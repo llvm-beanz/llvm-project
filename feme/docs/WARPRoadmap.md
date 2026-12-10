@@ -1366,6 +1366,32 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 count-sized compiler reflection rows (checkpoint271)
+
+Private protocol11 replaces the64 inline range/requirement/index rows with a
+checked canonical counted prefix before the name/signature bytes. The parent
+admits both complete wire storage and an aligned native converted-range tail,
+starts trivial row lifetimes before byte copies, and lends private counted
+views through stage retirement. Reset every view before free/retained cleanup.
+The normalized-root fixture reader now reads original counted requirements
+directly instead of building another64-row table.
+
+A65-row storage/root control transports every range, original requirement and
+static index, converts native ranges and verifies matching/mismatched/read-error
+root validation without executing shader code. Its65536 wire bytes plus1560
+native range bytes require131072 admitted bytes, so native converted storage
+cannot hide inside a wire-only charge. Existing65561-byte two-packet controls,
+short quota, native-error rollback, overflow, malformed metadata, shared
+overwrite and failed-free retention remain.
+
+Startup/empty/mixed passes3/29.25s and3/29.29s after adding the native-tail
+rounding boundary. Owner/transport65536/131072, retained-fault552730624,
+precreation946536448 and image/startup/object-plan allowances are measured
+unchanged. Clean-source full validation follows. Fixture descriptor heaps,
+general signature/shader and multiple-object/common/synthetic execution,
+complete loader/stack/address accounting, production/public integration and
+the other W2 acceptance gates remain open.
+
 ### W2 count-sized compiler metadata bytes (checkpoint270)
 
 Remove the candidate's inline64KiB name/signature storage. Private protocol10

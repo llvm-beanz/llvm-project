@@ -1807,6 +1807,24 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint271 removes the candidate's inline64-row range/requirement/index
+arrays. Protocol11 uses a checked canonical aligned row prefix and the existing
+name/signature byte tail. Derive wire bytes from the scalar counts, append
+aligned native converted-range storage and admit the complete rounded mapping
+before allocation. Start trivial typed-row lifetimes before copying wire
+representations. Keep counted private views stable through stage retirement
+and reset all views before freeing or retaining backing after cleanup failure.
+The normalized-root fixture reader uses the counted original requirements
+directly, without another fixed scratch table.
+
+The65-row storage control checks all three wire tables, native conversion and
+root validation without shader execution. Its wire bytes exactly fill one
+packet; native converted rows force a second allocation-granularity unit.
+The separate beyond64KiB name/signature transport remains. This establishes
+counted storage and preserves real empty/bound/mixed execution, not general
+shader/signature acceptance. Fixture descriptor heaps and full lifetime/
+production/public integration remain required.
+
 Checkpoint270 replaces the candidate's inline64KiB metadata byte arrays with
 actual-sized worker staging and admitted native parent storage. Protocol10
 carries64-bit entry/signature/function-name spans. Snapshot the reflection
