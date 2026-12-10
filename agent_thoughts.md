@@ -154252,3 +154252,63 @@ W2 remains incomplete.
 
 The preceding9891252 bytes retain SHA256
 c690b61fcdefc6d02dab70353667fe27d5ed0bb98b98da22fe66ac202e2f4500.
+
+# W2 checkpoint265: executable identity through unverified retirement
+
+The candidate retained its startup allowance on failed child retirement but
+still closed the image file pin. Implementationd986f0bc4344 keeps both alive.
+The existing failed-join fixture now runs before the independent failed-close
+pin leak, completes the actual child through the original wait API, closes its
+last captured process handle and tests a write/delete open. The open must
+still fail with ERROR_SHARING_VIOLATION, without relying on another leaked pin
+or a live child. An unexpectedly successful probe handle closes before later
+size queries. Normal verified retirement continues closing its executable pin.
+
+The new check reports startup-pin-retained=0 and native exit1 before the fix,
+then1 and exit0 afterward. These are build-rel\w2-v265-before-pin-fix.log and
+w2-v265-fixed-pin.log. The first clean focused run atd986f0bc4344 passes the
+native pin assertion but fails two FileCheck consumers retaining the old
+cleanup-before-join ordering. Preserve that failure and its source log as
+w2-v265-order-failure*. Correcting only the dependent check order gives
+clean6fe9d922cda6.
+
+At that revision, main/package builds, owned native provenance and matching
+compiler DLL hashes pass. Native12 passes112.15s. Both private-window paths
+pass. Each of the eight17/19/21-control transports checks the new surviving
+pin, unchanged89849856-byte startup allowance,482476032-byte per-job baseline,
+exact control order, normal recovery, zero active children, restored imports
+and compiler-free static/PE linkage. Actual same-shell-preflight check-feme
+passes4592 expanded/1509 physical cases/737.61s,15 skipped/10 unsupported,
+with exactly checkpoint264's names. Evidence9903ca13ac12, build-rel\w2-v265-*
+and session validate_w2_v265.ps1/audit_w2_v265.py retain these results.
+Bridge24/profile242, production compiler behavior, Vulkan advertisements and
+the selected residency policy remain unchanged. No new CTS qualification.
+W2 remains incomplete.
+
+A separate bounded loader diagnostic examines the actual worker's static
+import records without compiling a shader or applying host pressure. The
+loaded-only walk fails at OLEAUT32.dll/error126; the supervisor's loaded
+module set alone is not sufficient. A second mode maps a missing System32
+DLL as an image resource/data file without running its code, while resolving
+already-loaded imports through balanced GetModuleHandleExA/FreeLibrary
+references. Its observed transitive graph has13 distinct images totaling
+34013184 allocation-granularity-rounded bytes. CRT/core API-set aliases
+resolve to their already-loaded host modules rather than separate images.
+All owned mappings and temporary module references retire successfully.
+
+Source/executable/object are session worker_loader_probe.*. Retained logs are
+build-rel\w2-loader-closure-probe.log (expected loaded-only failure),
+w2-loader-resource-closure-probe.log and
+w2-loader-resource-closure-aliases.log (successful bounded static walks).
+These observations are not complete loader dependency proof, lifetime
+admission, dynamic-load coverage or production integration. The probe's fixed
+capacities are not product limits. Next: admit/pin the represented static DLL
+images before child creation, verify actual child mappings against that
+inventory, and retain every such identity through verified retirement. Handle
+temporary inspection mappings with real charges, not untracked file-image
+views. Remaining additional-stack/address lifetimes, general artifact
+transport, production worker/callback integration, honest public quotas,
+unknown-layout clean refusal and W2 operation matrices remain open.
+
+The preceding9894854 bytes retain SHA256
+364ad16f366a77affde55959e9039e53c35bd34a00829afcab6dad7c7eb32906.
