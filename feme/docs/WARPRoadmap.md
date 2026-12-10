@@ -1385,6 +1385,16 @@ production workspace heaps remain separately admitted. Focused seven files pass
 built-in EMPTY directive; rename that shape prefix OWNED-ZERO. Native execution
 was not repaired or relabeled by this harness correction.
 
+Clean19b8b2e5a867 passes rebuilt main/package provenance and matching DLL hashes,
+unchanged exports, native14/151.28s, both private windows and inspection/
+arena/module/metadata controls. Nine original transports still verify90 object
+plans; nine owned transports additionally verify54 cases/plans with zero final
+ledgers. Timeout controls handle10356-10999 requests and stop at1000ms.
+Native admission measurements and compiler/IR/Object/ORC-free dependencies stay
+unchanged. Actual same-shell FeMe Vulkan-preflight check-feme passes4594
+expanded/1511 physical cases in763.60s,15 skipped/10 unsupported, preserving
+275's exact physical name set (build-rel\w2-v276-*).
+
 This establishes owned production-runtime execution for those transported
 shapes, not production UMD worker integration, general shader/signature support,
 complete compiler/loader/stack/address admission or the remaining W2 public

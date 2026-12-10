@@ -801,6 +801,18 @@ No compiler warnings or production ABI/policy changes. Production UMD worker
 integration, general shader/signature and complete lifetime accounting, unknown
 foreign-layout refusal and remaining W2 operation gates stay open.
 
+Clean implementation19b8b2e5a867 passes rebuilt main/package provenance,
+matching compiler DLL hashes and unchanged exports, native14/151.28s,
+both standalone windows and all object-buffer/inspection/arena/module/metadata
+controls. Nine existing exact transports verify90 object plans; nine owned
+transports additionally verify54 adoption cases/plans, complete final retirement
+and zero ledgers. Active deadlines handle10356-10999 requests and stop at1000ms.
+Static/PE compiler/IR/Object/ORC-free dependencies and existing native allowance
+measurements remain unchanged. Actual same-shell FeMe Vulkan-preflight full
+check-feme passes4594 expanded/1511 physical cases in763.60s,15 skipped/
+10 unsupported, preserving275's exact physical name set
+(build-rel\w2-v276-*). This is not a new complete public acceptance sweep.
+
 #### Checkpoint275 owned transported compute-stage adoption
 
 Add private admitted compute-artifact adoption to the shared production runtime.
