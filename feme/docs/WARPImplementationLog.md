@@ -810,6 +810,20 @@ Public bridge24/profile242/private protocol7 and residency policy are unchanged.
 General loader/stack/address accounting, fallible artifact transport, production
 broker integration and the other existing W2 operation gates remain open.
 
+At cleanba5d299b9fc2, main/package builds, owned provenance and matching compiler
+DLL hashes pass. Native13 passes113.63s. All eight original17/19/21-control
+DXBC/DXIL transports pass exact mode sequences, complete startup admission,
+actual pinned loaded-image checks, failed-join pin retention, per-job baseline
+restoration and zero active children. Both stopped-worker window paths and the
+standalone four-case inspection-memory run pass. Static and PE linkage audits
+keep the supervisor compiler-free; onecore adds the documented mapping API.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in712.43s,15 skipped/10 unsupported, with exactly checkpoint265's names plus
+Tools/warp-worker-startup.test. Logs use build-rel\w2-v266-*; session
+validate_w2_v266.ps1/audit_w2_v266.py retain exact audits and protected-history
+checks. No CTS qualification, new public registration or full W2 closure is
+claimed.
+
 #### Checkpoint265 executable pin through unverified retirement
 
 The isolation candidate retained its startup charge on unverified child

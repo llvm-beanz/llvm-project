@@ -1387,6 +1387,14 @@ unmap, and failed-unmap retention. The current allowance is125108224 bytes,
 including35258368 bytes for14 admitted DLLs; actual loaded image inventories
 are checked independently on every child, not inferred from that allowance.
 
+Cleanba5d299b9fc2 passes rebuilt main/package provenance with matching compiler
+DLL hashes, native13/113.63s, both private-window paths and all eight unchanged
+17/19/21-control transports. Each checks125108224 startup bytes and restores the
+552992768-byte retained-fault baseline. Actual same-shell-preflight check-feme
+passes4593 expanded/1510 physical cases/712.43s,15 skipped/10 unsupported,
+preserving all checkpoint265 names plus Tools/warp-worker-startup.test
+(`build-rel\w2-v266-*`).
+
 This advances a test candidate, not production residency admission. General
 dynamic loader/additional-stack/address lifetimes, general fallible transport,
 production worker/callback integration, real public broker quota fixtures and
