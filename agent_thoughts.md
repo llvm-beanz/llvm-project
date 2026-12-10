@@ -155008,3 +155008,67 @@ exception, compiler-memory exclusion, policy change or W2 closure is authorized.
 
 The preceding9938422 bytes retain SHA256
 b05d51fbf3d77246ceb3ed1410ac18361bdca983df06ea691c03a227b7b04b40.
+
+# W2 checkpoint276: owned bound/mixed/wide production dispatch
+
+Implementation19b8b2e5a867 extends the owned runtime path to the bound raw
+UAV/groupshared, resolved-CRT, mixed image/sampler/CBV and65-SRV-wide fixtures.
+Reuse their independent data, guard, input-immutability, live rebinding,
+point/linear/null, access-denial, cancellation, generated-unwind and recovery
+oracles. Direct controls retain their original CPU invocation. Owned controls
+construct actual production bindings and dispatch through retained production
+pipeline/workspace APIs. Reflect immutable capacities instead of guessing them.
+
+Release shader and caller pipeline refs before dispatch, leaving the workspace
+as remaining wrapper owner. Query every nonempty imported requirement and root
+address through production APIs backed by the retained private owner. Check
+normalized roots for matches, mismatches, reader errors and recovery. The wide
+production fixture needs two actual admitted input mappings totaling131072;
+its prepared production heaps retain separate existing admission. Record real
+native return HRESULTs, not synthesized calls to the direct guard callback.
+The mixed denial oracle now requires an executed access as well as unchanged
+output and the actual failure.
+
+All nine empty/bound/external/mixed DXBC/DXIL and wide DXIL transports run six
+owned adoption cases, preserving three separate quota denials, E_ABORT,
+malformed-callback rejection, successful recovery, complete owner/code/metadata/
+unwind/import retirement and zero final job ledgers. Initial seven-file lit
+validation fails because OWNED-EMPTY collides with FileCheck's built-in EMPTY
+directive when OWNED is active. Rename only that shape prefix OWNED-ZERO and
+preserve the failed log; this does not repair or relabel native execution.
+Corrected seven-file validation passes117.20s. After strengthening mixed access
+observation, both mixed fixture files pass2/91.52s.
+
+Clean19b8b2e5a867 passes rebuilt main/package provenance, matching compiler DLL
+hashes, unchanged bridge24 exports and native14/151.28s. Both standalone windows
+and all object-buffer/inspection/arena/module/metadata controls pass. Nine
+original exact transports verify90 object plans; nine owned transports verify
+54 additional cases/plans. Active deadlines handle10356-10999 requests and stop
+at1000ms. Existing native allowances and exact compiler/IR/Object/ORC-free
+dependencies remain unchanged. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4594 expanded/1511 physical cases in763.60s,15 skipped/
+10 unsupported, preserving275's exact physical name set. Evidence3881555c73cd
+records these outcomes; build-rel\w2-v276-* retains logs. Session
+prepare_w2_v276.py, validate_w2_v276.ps1 and audit_w2_v276.py preserve exact
+source/provenance/owned-retirement/accounting/link/export/history/name audits.
+Generic feme\docs\Roadmap.md is unchanged.
+
+A bounded read-only recheck of describeOpenedResource/openHeapAndResource
+confirms validation failures already return without publishing ownership or
+setting a device error locally; only a genuine unlock-cleanup failure reports
+an error. It establishes no missing trivial HRESULT substitution or new public
+unsupported-layout refusal contract. Do not repeat the twelve historical
+substitution experiments or invent an OOM fallback.
+
+Next move the validated ownership path toward general metadata and production
+worker/callback integration, rather than adding unrelated public-format slices.
+The current transport validation still recognizes finite fixture shapes;
+general helpers/original requirements, signatures, multiple objects, symbols,
+loader/stack/address lifetimes and complete actual public quota gates remain.
+The production frontend's in-process LLVM construction counterexample,
+unknown foreign-layout clean refusal and remaining W2 public matrices are not
+closed. No compiler-memory exclusion, additional refusal exception, policy/ABI
+change or W2 closure is authorized.
+
+The preceding9942478 bytes retain SHA256
+ae210058aa71f7f30acd10b66b8266747f286d241d0273f8050b907e925070e1.
