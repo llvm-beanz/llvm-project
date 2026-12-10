@@ -153880,3 +153880,47 @@ require completion; W2 remains incomplete.
 
 The preceding9868337 bytes retain SHA256
 76127b780aca934d014becba411cdc7004c07217b28d759994253add8661c8bf.
+
+# W2 checkpoint257: admitted enforced worker window
+
+Implementation36cadfc75fd7 reserves the actual enforced256MiB private-commit
+window from the existing ledger before job/process creation. The lease moves
+into Child after successful creation, survives process join and zero-active
+job verification, and retires after process/thread handles. Uncertain join
+retains the whole charge. The tight-OOM probe's lower cap does not prematurely
+refund the originally admitted window. One retirement helper serves normal
+and cleanup paths.
+
+Actual executable-local CreateProcessW observation verifies each real job's
+exact prior charge, no creation call on quota denial and native failure
+rollback. Two bounded join failures exercise an actual child and retain its
+256MiB allowance. A separate captured process handle proves exit after
+kill-on-close job retirement; the original owner has already conservatively
+retained its charge. Every later job restores the explicit302120960-byte
+baseline. All creation/join imports are restored and fresh workers recover.
+The six transport RUN lines explicitly choose the existing1GiB override so
+deliberate retained-failure controls do not depend on host RAM. Withheld
+256MiB allowances are not physical pressure allocations or a product limit.
+
+Initial three fixtures pass4.80s; with join-failure controls, four fixtures/
+all six paired transports pass8.80s. Clean36cadfc75fd7 builds main/package
+with matching compiler DLL hashes/native provenance, passes native9/51.34s,
+all six15/17/19-control transports and every creation/retirement assertion.
+Actual same-shell-preflight check-feme passes4590 expanded/1507 unique
+physical cases/564.27s,15 skipped/10 unsupported; exact checkpoint256 names
+are preserved. Evidence commit df8685c2220c records build-rel\w2-v257-*.
+The parent remains compiler/IR-free. Protocol5/bridge24/profile242 and the
+public in-process compiler implementation remain unchanged.
+
+Next: admit actual shared-transport backing and process-attribute allocations
+before creation, preserve their leases through successful unmap/close/free
+and uncertain child retirement, and verify native allocation order, denial,
+rollback and recovery. Job private commit still does not admit mapped images,
+full stack/address reservations, shared mappings or other startup/runtime
+infrastructure. General metadata/signature fixtures and production integration
+remain open. Unknown-layout clean refusal and other admitted-operation
+matrices still require completion. W2 remains incomplete; no compiler-memory
+exclusion or additional clean-refusal exception is authorized.
+
+The preceding9871328 bytes retain SHA256
+0ef2459702551877a06d2ed9546701c023c05b2959d466c02454624ed5381ce8.
