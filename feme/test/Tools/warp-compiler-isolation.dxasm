@@ -37,6 +37,7 @@ ret
 // CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: mode=5 result=0x80070057 {{.*}}entered=1 returned=1 {{.*}}active=0: PASS
 // CHECK: mode=3 result=0x80004005 {{.*}}allocation-failure=0 active=0: PASS
+// CHECK: Compiler active-transport deadline requests={{[1-9][0-9]*}} elapsed={{[0-9]+}}: PASS
 // CHECK: mode=4 result=0x800705b4 {{.*}}active=0: PASS
 // CHECK: mode=1 result=0x00000000 {{.*}}active=0: PASS
 // CHECK: Artifact declared arena packed={{[0-9]+/[0-9]+/[0-9]+}} alignment={{[0-9]+/[0-9]+/[0-9]+}} sections={{[0-9]+}} metadata={{[0-9]+}} capacity={{[0-9]+}} precharged=1: PASS

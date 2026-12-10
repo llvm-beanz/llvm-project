@@ -1807,6 +1807,35 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint269 removes the candidate executor's fixed64 import slots and256
+module-enumeration entries. Query the actual required enumeration extent,
+pre-admit allocation-rounded native rows and grow before querying again if the
+live inventory outgrows that storage. Pin storage also grows from actual demand.
+Reserve new backing while old backing remains charged, copy used rows and
+retire old backing before its charge. A failed free retains its charge and
+reports failure without losing the live copied rows.
+
+Pre-admit room for both temporary lookup/target references before acquiring
+them. Keep failed-cleanup references for retirement, retain pin metadata on
+unverified unwind/module cleanup, and free ordinary metadata only after its
+references retire. Explicitly propagate native allocation/enumeration/cleanup
+failures, without success-shaped zero-error results. This is metadata/reference
+admission, not proof of accounting for newly loaded DLL mappings.
+
+Remove the unrelated fixed binding-count allowance from symbol handshakes.
+Bound the entire experimental transaction by elapsed time instead of restarting
+the wait allowance after every message. The timeout fixture actively resolves
+real parent symbols until its one-second deadline terminates the job, retaining
+allowance through actual retirement. Other fixture transactions use30 seconds
+overall. These test deadlines are not product shader/resource limits.
+
+Standalone tests cover native rows beyond the old slot limit, overlapping
+growth, short quota, native error8, overflow, exact-full admission and failed
+cleanup charge retention. Seventy real repeated symbol references survive and
+retire under the software allowance; no mass DLL load or host pressure is used.
+General reflection/signature/binding transport, complete loader/stack/address
+accounting and production/public integration remain required.
+
 Checkpoint268 forwards the prospective object buffer into the optional COFF
 memory-manager factory. Inspect that actual object before requesting an arena,
 and carry its source-section count plus one possible common-symbol section in

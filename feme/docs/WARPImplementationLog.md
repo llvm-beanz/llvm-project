@@ -771,6 +771,47 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint269 count-sized executor module storage
+
+The compiler-free parent's64-slot import table and256-module enumeration array
+are replaced by precharged allocation-rounded native rows. Enumeration queries
+actual demand and grows before a subsequent read; pin rows grow from actual
+reference demand. Growth admits new backing while old backing remains charged,
+preserves used rows and retires old storage before its charge. Failed old-free
+publishes the still-valid copied rows but returns the actual failure and retains
+the old charge. Ordinary failed free likewise retains backing allowance.
+
+Before lookup, reserve space for both temporary module references in case
+cleanup fails. Failed reference cleanup remains tracked, verified pin retirement
+precedes metadata free, and unverified unwind/module cleanup retains metadata.
+Native failures cannot turn into success-shaped zero-error results. This does
+not establish accounting for new DLL mappings.
+
+Symbol handshakes no longer consume a fixed binding-count allowance. A single
+elapsed deadline covers the entire candidate transaction, not a fresh wait per
+packet. The old sleep-only timeout control now continuously resolves a real
+parent symbol, requiring active requests and actual job termination after one
+second. Other fixture transactions have30 seconds overall. No production
+compiler deadline or resource limit is selected.
+
+Seven standalone storage cases cover short quota, injected native error8
+preservation/rollback, exact-full admission/free, overflow, data-preserving growth with
+old/new charge overlap, failed free and failed old-buffer free. Test-only native
+cleanup after observing retained charge prevents host leaks without reclaiming
+those conservative software reservations. A real symbol lookup denies a
+one-byte-short row allowance without allocation;70 repeated symbol references
+then survive and retire with exact charge through native metadata free.
+This does not load70 DLLs. Startup/empty/mixed passes3/31.44s initially,
+3/31.28s after preadmission, and3/29.02s after final ownership changes
+(build-rel\w2-v269-initial-lit.log, w2-v269-preadmission-lit.log and
+w2-v269-final-focused-lit.log).
+
+Public bridge24/profile242/private protocol9 and the residency contract are
+unchanged. General reflection/signature/binding transport, multiple objects
+and common/synthetic execution, complete loader/stack/address lifetimes,
+production worker/callback integration, public quotas, unknown-layout clean
+refusal and remaining admitted-operation matrices still keep W2 open.
+
 #### Checkpoint268 object-derived section storage
 
 The optional COFF memory-manager factory now borrows the prospective object

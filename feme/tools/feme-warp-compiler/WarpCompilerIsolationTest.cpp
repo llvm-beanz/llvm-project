@@ -1586,7 +1586,14 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   if (M.Mode == Control::Exit)
     return WorkerFailure;
   if (M.Mode == Control::Timeout)
-    Sleep(INFINITE);
+    for (;;) {
+      auto Symbol = lookupParentSymbol(M, Go, Done, "GetTickCount64");
+      if (!Symbol) {
+        llvm::logAllUnhandledErrors(Symbol.takeError(), llvm::errs(),
+                                    "Active timeout symbol lookup: ");
+        return WorkerFailure;
+      }
+    }
   if (M.Mode == Control::Calibrate) {
     void *Small =
         VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1723,6 +1730,71 @@ bool setLimits(HANDLE Job, SIZE_T Bytes) {
          error("SetInformationJobObject limits");
 }
 
+struct ModuleArray {
+  feme::probe::WarpMemoryReservation Charge;
+  HMODULE *Data = nullptr;
+  SIZE_T Bytes = 0;
+
+  ModuleArray() = default;
+  ModuleArray(const ModuleArray &) = delete;
+  ~ModuleArray() { release(); }
+
+  void retain() {
+    Charge.retainLeakedBacking();
+    Data = nullptr;
+    Bytes = 0;
+  }
+
+  HRESULT release() {
+    if (Data && !VirtualFree(Data, 0, MEM_RELEASE)) {
+      auto LastError = GetLastError();
+      error("Free executor module rows");
+      ++CleanupFailures;
+      retain();
+      return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+    }
+    Data = nullptr;
+    Bytes = 0;
+    feme::probe::WarpMemoryReservation Released;
+    Charge.swap(Released);
+    return S_OK;
+  }
+
+  HRESULT reserve(SIZE_T Count, SIZE_T Used = 0) {
+    SYSTEM_INFO System{};
+    GetSystemInfo(&System);
+    auto Maximum = std::numeric_limits<SIZE_T>::max();
+    if (Used > Bytes / sizeof(HMODULE))
+      return E_INVALIDARG;
+    if (Count >
+        (Maximum - System.dwAllocationGranularity + 1) / sizeof(HMODULE))
+      return E_OUTOFMEMORY;
+    auto Needed = allocationBytes(Count * sizeof(HMODULE));
+    if (Needed <= Bytes)
+      return S_OK;
+    ModuleArray Next;
+    auto Result = Next.Charge.reserve(Needed);
+    if (FAILED(Result))
+      return Result;
+    Next.Data = static_cast<HMODULE *>(VirtualAlloc(
+        nullptr, Needed, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    if (!Next.Data) {
+      auto LastError = GetLastError();
+      error("Allocate executor module rows");
+      return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+    }
+    Next.Bytes = Needed;
+    std::uninitialized_value_construct_n(Next.Data, Needed / sizeof(HMODULE));
+    if (Used)
+      std::copy_n(Data, Used, Next.Data);
+    Result = release();
+    Data = std::exchange(Next.Data, nullptr);
+    Bytes = std::exchange(Next.Bytes, 0);
+    Charge.swap(Next.Charge);
+    return Result;
+  }
+};
+
 struct ExecutableArtifact {
   struct Section {
     SIZE_T Offset = 0, Size = 0, Received = 0, LogicalSize = 0;
@@ -1736,10 +1808,11 @@ struct ExecutableArtifact {
   SIZE_T Used = 0, Capacity = 0, CodeCapacity = 0;
   std::array<Section, FixtureSections> FixtureRows{};
   llvm::MutableArrayRef<Section> Sections{FixtureRows};
-  std::array<HMODULE, MaxBindings> Imports{};
-  unsigned ImportCount = 0, MissingSymbols = 0;
+  ModuleArray Imports;
+  SIZE_T ImportCount = 0;
+  unsigned MissingSymbols = 0;
   unsigned Count = 0;
-  std::uint64_t Transfers = 0;
+  std::uint64_t Transfers = 0, SectionTransfers = 0;
   unsigned Invocations = 0;
   RemoteReflection Reflection;
   std::array<feme::cpu::BoundResourceRange, MaxBindings> Ranges{};
@@ -1769,6 +1842,7 @@ struct ExecutableArtifact {
     if (UnwindFailed) {
       // Live unwind tables can still reference this mapping and its imports.
       MappingCharge.retainLeakedBacking();
+      Imports.retain();
       Base = nullptr;
       ImportCount = 0;
       return;
@@ -1782,12 +1856,18 @@ struct ExecutableArtifact {
     Capacity = CodeCapacity = 0;
     feme::probe::WarpMemoryReservation Released;
     MappingCharge.swap(Released);
-    for (unsigned I = 0; I < ImportCount; ++I)
-      if (!FreeLibrary(Imports[I])) {
+    bool ImportFailed = false;
+    for (SIZE_T I = 0; I < ImportCount; ++I)
+      if (!FreeLibrary(Imports.Data[I])) {
         error("Release executor symbol module");
         ++CleanupFailures;
+        ImportFailed = true;
       }
     ImportCount = 0;
+    if (ImportFailed)
+      Imports.retain();
+    else
+      Imports.release();
   }
 
   bool importStage(const Message &M) {
@@ -1855,7 +1935,7 @@ struct ExecutableArtifact {
     DWORD64 ImageBase = 0;
     Good &= !RtlLookupFunctionEntry(M.Entry, &ImageBase, nullptr);
 #endif
-    std::printf("Runtime stage retirement code=0 imports=%u unwind=0: %s\n",
+    std::printf("Runtime stage retirement code=0 imports=%zu unwind=0: %s\n",
                 ImportCount, Good ? "PASS" : "FAIL");
     return Good;
   }
@@ -1926,7 +2006,10 @@ struct ExecutableArtifact {
 
   HRESULT transfer(Message &M) {
     auto &P = M.Transfer;
-    if (++Transfers > Sections.size() * 4 + Capacity / PacketSize + MaxBindings)
+    ++Transfers;
+    if (P.Operation != Request::Symbol &&
+        ++SectionTransfers >
+            Sections.size() * 4 + Capacity / PacketSize + MaxBindings)
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     if (P.Operation == Request::Reserve) {
       if (Base || Count || P.Size != sizeof(ArenaPlan) || P.Section ||
@@ -1961,15 +2044,29 @@ struct ExecutableArtifact {
           P.Address || P.Alignment || M.Payload[SIZE_T(P.Size) - 1] ||
           std::memchr(M.Payload.data(), 0, SIZE_T(P.Size) - 1))
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      if (ImportCount == Imports.size())
-        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
-      std::array<HMODULE, 256> Modules{};
+      // Keep space for both temporary module references if cleanup fails.
+      auto Result = Imports.reserve(ImportCount + 2, ImportCount);
+      if (FAILED(Result))
+        return Result;
+      ModuleArray Modules;
       DWORD Needed = 0;
-      if (!EnumProcessModules(GetCurrentProcess(), Modules.data(),
-                              DWORD(sizeof(Modules)), &Needed))
-        return HRESULT_FROM_WIN32(GetLastError());
-      if (Needed > sizeof(Modules) || Needed % sizeof(HMODULE))
-        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+      for (;;) {
+        auto Supplied = DWORD(
+            std::min(Modules.Bytes, SIZE_T(std::numeric_limits<DWORD>::max())));
+        if (!EnumProcessModules(GetCurrentProcess(), Modules.Data, Supplied,
+                                &Needed)) {
+          auto LastError = GetLastError();
+          error("Enumerate executor modules");
+          return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+        }
+        if (!Needed || Needed % sizeof(HMODULE))
+          return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+        if (Needed <= Modules.Bytes)
+          break;
+        auto Result = Modules.reserve(Needed / sizeof(HMODULE));
+        if (FAILED(Result))
+          return Result;
+      }
       const auto *Name = reinterpret_cast<const char *>(M.Payload.data());
       const auto *Lookup = M.Mode == Control::MissingSymbol
                                ? "feme_deliberately_missing_executor_symbol"
@@ -1977,38 +2074,61 @@ struct ExecutableArtifact {
       for (unsigned I = 0; I < Needed / sizeof(HMODULE); ++I) {
         HMODULE Module = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                                reinterpret_cast<LPCWSTR>(Modules[I]), &Module))
-          return HRESULT_FROM_WIN32(GetLastError());
+                                reinterpret_cast<LPCWSTR>(Modules.Data[I]),
+                                &Module)) {
+          auto LastError = GetLastError();
+          error("Pin executor lookup module");
+          return LastError ? HRESULT_FROM_WIN32(LastError) : E_UNEXPECTED;
+        }
         auto Address = GetProcAddress(Module, Lookup);
         HMODULE Target = nullptr;
         DWORD Failure = Address ? ERROR_SUCCESS : GetLastError();
+        if (!Address && !Failure)
+          Failure = ERROR_GEN_FAILURE;
         if (Failure == ERROR_PROC_NOT_FOUND)
           Failure = ERROR_SUCCESS;
         if (Address &&
             !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                                reinterpret_cast<LPCWSTR>(Address), &Target))
+                                reinterpret_cast<LPCWSTR>(Address), &Target)) {
           Failure = GetLastError();
+          if (!Failure)
+            Failure = ERROR_GEN_FAILURE;
+        }
         if (!FreeLibrary(Module)) {
           auto LastError = GetLastError();
           error("Release executor lookup module");
           ++CleanupFailures;
+          Imports.Data[ImportCount++] = Module;
           if (!Failure)
-            Failure = LastError;
+            Failure = LastError ? LastError : ERROR_GEN_FAILURE;
         }
         if (Failure) {
           if (Target && !FreeLibrary(Target)) {
             error("Release failed executor target");
             ++CleanupFailures;
+            Imports.Data[ImportCount++] = Target;
           }
           return HRESULT_FROM_WIN32(Failure);
         }
         if (Address) {
-          Imports[ImportCount++] = Target;
+          Result = Modules.release();
+          if (FAILED(Result)) {
+            if (!FreeLibrary(Target)) {
+              error("Release executor target after failed inventory cleanup");
+              ++CleanupFailures;
+              Imports.Data[ImportCount++] = Target;
+            }
+            return Result;
+          }
+          Imports.Data[ImportCount++] = Target;
           P.Address = reinterpret_cast<std::uintptr_t>(Address);
           std::printf("Executor symbol name=%s pinned=1: PASS\n", Name);
           return S_OK;
         }
       }
+      Result = Modules.release();
+      if (FAILED(Result))
+        return Result;
       ++MissingSymbols;
       std::fprintf(stderr, "Executor symbol unresolved: %s\n", Lookup);
       return S_FALSE;
@@ -3331,6 +3451,188 @@ bool testArenaPlanAdmission() {
   return Good && Restored;
 }
 
+bool testModuleStorage() {
+  auto **Allocate = feme::warp::test::findImportSlot("VirtualAlloc");
+  auto **Free = feme::warp::test::findImportSlot("VirtualFree");
+  if (!Allocate || !Free) {
+    std::fputs("Executor module storage imports not found uniquely\n", stderr);
+    return false;
+  }
+  auto *SavedAllocate = *Allocate, *SavedFree = *Free;
+  OriginalVirtualAlloc =
+      reinterpret_cast<decltype(OriginalVirtualAlloc)>(SavedAllocate);
+  OriginalVirtualFree =
+      reinterpret_cast<decltype(OriginalVirtualFree)>(SavedFree);
+  bool Installed = feme::warp::test::setImportSlot(
+      Allocate, reinterpret_cast<void *>(&observeVirtualAlloc));
+  Installed &= feme::warp::test::setImportSlot(
+      Free, reinterpret_cast<void *>(&observeVirtualFree));
+  bool Good = Installed && [&] {
+    UINT64 Limit = 0, Before = 0, After = 0;
+    SIZE_T Bytes = allocationBytes(65 * sizeof(HMODULE));
+    UINT64 Retained = 0;
+    bool Passed = true;
+    for (unsigned Case = 0; Case != 7; ++Case) {
+      if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK ||
+          Limit - Before <= 3 * Bytes)
+        return false;
+      bool CaseGood = true;
+      {
+        ModuleArray Rows;
+        if (Case >= 4) {
+          if (Rows.reserve(65) != S_OK)
+            return false;
+          Rows.Data[64] = GetModuleHandleW(nullptr);
+          if (!Rows.Data[64])
+            return error("Read executor module storage marker");
+        }
+        auto *Identity = Rows.Data;
+        auto Failures = CleanupFailures;
+        feme::probe::WarpMemoryReservation Fill;
+        if ((Case == 0 || Case == 2) &&
+            Fill.reserve(Limit - Before - Bytes + (Case == 0 ? 1 : 0)) != S_OK)
+          return false;
+        Allocation = {};
+        Allocation.Active = true;
+        Allocation.FailAllocate = Case == 1;
+        Allocation.FailFree = Case >= 5;
+        HRESULT Result =
+            Case == 5 ? Rows.release()
+                      : Rows.reserve(Case == 3   ? SIZE_MAX
+                                     : Case >= 4 ? Bytes / sizeof(HMODULE) + 1
+                                                 : 65,
+                                     Case >= 4 ? 65 : 0);
+        CaseGood &= Allocation.Good;
+        if (Case <= 3) {
+          auto Expected = Case == 2 ? S_OK
+                          : Case == 1
+                              ? HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY)
+                              : E_OUTOFMEMORY;
+          CaseGood &= Result == Expected &&
+                      Allocation.Calls == (Case == 1 || Case == 2 ? 1u : 0u) &&
+                      !Allocation.Frees && !Allocation.FailAllocate;
+          if (Case == 2) {
+            SIZE_T Actual = 0;
+            CaseGood &=
+                Rows.Bytes == Bytes && Rows.Data &&
+                reservationBytes(GetCurrentProcess(), Rows.Data, Actual) &&
+                Actual == Bytes && Allocation.AtAllocate == Limit &&
+                Rows.release() == S_OK && Allocation.Frees == 1 &&
+                Allocation.AtFree[0] == Limit;
+          } else
+            CaseGood &= !Rows.Data && !Rows.Bytes;
+          if (Case == 1)
+            CaseGood &= Allocation.AtAllocate == Before + Bytes;
+        } else {
+          bool FailedFree = Case >= 5;
+          CaseGood &=
+              Result == (FailedFree ? HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)
+                                    : S_OK) &&
+              CleanupFailures == Failures + unsigned(FailedFree) &&
+              !Allocation.FailFree;
+          if (Case != 5) {
+            CaseGood &=
+                Rows.Data && Rows.Data != Identity && Rows.Bytes == 2 * Bytes &&
+                Rows.Data[64] == GetModuleHandleW(nullptr) &&
+                Allocation.Calls == 1 && Allocation.Frees == 1 &&
+                Allocation.AtAllocate == Before + 3 * Bytes &&
+                Allocation.AtFree[0] == Before + 3 * Bytes &&
+                Rows.release() == S_OK && Allocation.Frees == 2 &&
+                Allocation.AtFree[1] == Before + (Case == 6 ? 3 : 2) * Bytes;
+          } else
+            CaseGood &= !Rows.Data && !Rows.Bytes && !Allocation.Calls &&
+                        Allocation.Frees == 1 &&
+                        Allocation.AtFree[0] == Before + Bytes;
+          if (FailedFree) {
+            Retained += Bytes;
+            if (CleanupFailures == Failures + 1)
+              --CleanupFailures;
+            CaseGood &= OriginalVirtualFree(Identity, 0, MEM_RELEASE) != FALSE;
+          }
+        }
+        Allocation.Active = false;
+        CaseGood &= Allocation.Good;
+      }
+      CaseGood &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                  After == Before + (Case >= 5 ? Bytes : 0);
+      std::printf("Executor module rows case=%u calls=%u frees=%u "
+                  "retained=%llu: %s\n",
+                  Case, Allocation.Calls, Allocation.Frees, Retained,
+                  CaseGood ? "PASS" : "FAIL");
+      Passed &= CaseGood;
+    }
+    if (!Passed)
+      return false;
+    ArtifactOwner Owner;
+    if (createArtifact(Owner) != S_OK ||
+        feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    {
+      feme::probe::WarpMemoryReservation Fill;
+      if (Fill.reserve(Limit - Before - Bytes + 1) != S_OK)
+        return false;
+      Message M;
+      constexpr char Name[] = "GetTickCount64";
+      M.Transfer.Operation = Request::Symbol;
+      M.Transfer.Size = sizeof(Name);
+      std::memcpy(M.Payload.data(), Name, sizeof(Name));
+      Allocation = {};
+      Allocation.Active = true;
+      Passed &= Owner->transfer(M) == E_OUTOFMEMORY && !Allocation.Calls &&
+                !Owner->Imports.Data && !Owner->ImportCount &&
+                feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                After == Limit - Bytes + 1;
+      Allocation.Active = false;
+    }
+    Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+    std::printf(
+        "Executor symbol admission denied-allocations=0 restored=1: %s\n",
+        Passed ? "PASS" : "FAIL");
+    if (!Passed)
+      return false;
+    {
+      feme::probe::WarpMemoryReservation Fill;
+      if (Fill.reserve(Limit - Before - 2 * Bytes) != S_OK)
+        return false;
+      Message M;
+      for (unsigned I = 0; I < 70; ++I) {
+        constexpr char Name[] = "GetTickCount64";
+        M.Transfer = {};
+        M.Transfer.Operation = Request::Symbol;
+        M.Transfer.Size = sizeof(Name);
+        std::memcpy(M.Payload.data(), Name, sizeof(Name));
+        Passed &= Owner->transfer(M) == S_OK && M.Transfer.Address &&
+                  Owner->ImportCount == I + 1 &&
+                  feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                  After == Limit - Bytes;
+        if (!Passed)
+          break;
+      }
+      Allocation = {};
+      Allocation.Active = true;
+      Owner->release();
+      Allocation.Active = false;
+      Passed &= Allocation.Good && !Allocation.Calls && Allocation.Frees == 1 &&
+                Allocation.AtFree[0] == Limit - Bytes && !Owner->Imports.Data &&
+                !Owner->ImportCount;
+    }
+    Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+    std::printf("Executor module lookup imports=70 retired=1 "
+                "charged-through-free=1: %s\n",
+                Passed ? "PASS" : "FAIL");
+    return Passed;
+  }();
+  Allocation.Active = false;
+  bool Restored = feme::warp::test::setImportSlot(Allocate, SavedAllocate);
+  Restored &= feme::warp::test::setImportSlot(Free, SavedFree);
+  Restored &= *Allocate == SavedAllocate && *Free == SavedFree;
+  std::printf("Executor module storage imports restored=%u: %s\n",
+              unsigned(Restored), Good && Restored ? "PASS" : "FAIL");
+  return Good && Restored;
+}
+
 bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          Control Mode, std::uint32_t Bindings, bool Externals) {
   ArtifactOwner Owner;
@@ -3482,10 +3784,16 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   if (Mode != Control::Calibrate && Mode != Control::Exit) {
     HANDLE DoneOrExit[]{Done.Value, Process.Process.Value};
     DWORD Wait;
+    auto Started = GetTickCount64();
+    DWORD Timeout = Mode == Control::Timeout ? 1000 : 30000;
     for (;;) {
-      Wait = WaitForMultipleObjects(2, DoneOrExit, FALSE,
-                                    Mode == Control::Timeout ? 100 : 30000);
-      if (Wait != WAIT_OBJECT_0 || M.Returned || !transportsCode(Mode))
+      auto Elapsed = GetTickCount64() - Started;
+      Wait = Elapsed >= Timeout
+                 ? WAIT_TIMEOUT
+                 : WaitForMultipleObjects(2, DoneOrExit, FALSE,
+                                          Timeout - DWORD(Elapsed));
+      if (Wait != WAIT_OBJECT_0 || M.Returned ||
+          (!transportsCode(Mode) && Mode != Control::Timeout))
         break;
       auto Result = Artifact.transfer(M);
       if (FAILED(Result)) {
@@ -3534,7 +3842,18 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
       TimedOut = true;
       if (!TerminateJobObject(Job.Value, ERROR_TIMEOUT))
         return error("Terminate timed-out compiler job");
+      bool Active = Artifact.Transfers && Artifact.ImportCount;
+      std::printf("Compiler active-transport deadline requests=%llu "
+                  "elapsed=%llu: %s\n",
+                  Artifact.Transfers, GetTickCount64() - Started,
+                  Active ? "PASS" : "FAIL");
+      if (!Active)
+        return false;
     } else if (Wait != WAIT_OBJECT_0 + 1) {
+      if (Wait == WAIT_TIMEOUT) {
+        std::fputs("Compiler transaction deadline exceeded\n", stderr);
+        return false;
+      }
       return error("Wait for compiler result");
     }
   }
@@ -4028,6 +4347,8 @@ int wmain(int Argc, wchar_t **Argv) {
     return testInspectionMemory() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--arena-plan"))
     return testArenaPlanAdmission() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--module-storage"))
+    return testModuleStorage() && !CleanupFailures ? 0 : 1;
   if (Argc < 2 || Argc > 5)
     return 2;
   bool DXIL = false, Externals = false;

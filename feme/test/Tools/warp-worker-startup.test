@@ -5,6 +5,7 @@
 # REQUIRES: feme-warp-compiler
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --inspection-memory | FileCheck %s
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --arena-plan | FileCheck %s --check-prefix=ARENA
+# RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --module-storage | FileCheck %s --check-prefix=MODULE
 
 # CHECK: Worker inspection memory case=0 maps=0 unmaps=0 retained=0: PASS
 # CHECK: Worker inspection memory case=1 maps=1 unmaps=0 retained=0: PASS
@@ -21,3 +22,14 @@
 # ARENA: Artifact arena plan case=5 calls=0 capacity={{[0-9]+}} restored=1: PASS
 # ARENA: Artifact arena plan case=6 calls=0 capacity={{[0-9]+}} restored=1: PASS
 # ARENA: Artifact arena plan imports restored=1: PASS
+
+# MODULE: Executor module rows case=0 calls=0 frees=0 retained=0: PASS
+# MODULE: Executor module rows case=1 calls=1 frees=0 retained=0: PASS
+# MODULE: Executor module rows case=2 calls=1 frees=1 retained=0: PASS
+# MODULE: Executor module rows case=3 calls=0 frees=0 retained=0: PASS
+# MODULE: Executor module rows case=4 calls=1 frees=2 retained=0: PASS
+# MODULE: Executor module rows case=5 calls=0 frees=1 retained={{[0-9]+}}: PASS
+# MODULE: Executor module rows case=6 calls=1 frees=2 retained={{[0-9]+}}: PASS
+# MODULE: Executor symbol admission denied-allocations=0 restored=1: PASS
+# MODULE: Executor module lookup imports=70 retired=1 charged-through-free=1: PASS
+# MODULE: Executor module storage imports restored=1: PASS

@@ -1366,6 +1366,36 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 count-sized executor module storage (checkpoint269)
+
+Replace the candidate parent's64 import slots and256-module enumeration array
+with fallible, allocation-granularity-rounded native rows. Charge before mapping
+and preserve old/new overlap during growth; retain charge on failed free,
+including failed old-buffer retirement after copying existing rows. Pre-admit
+space for both temporary module references before lookup, retain references
+whose cleanup fails, and release enumeration storage and pins in lifetime order.
+
+Symbol requests no longer consume an unrelated fixed binding-count allowance.
+An elapsed transaction deadline bounds active handshakes instead: the existing
+timeout control continuously resolves a real parent symbol and must still
+terminate its actual job after one second. Other fixture transactions retain a
+30-second overall deadline. These are experimental test deadlines, not a new
+production shader limit or residency policy.
+
+Seven storage cases cover short quota, native error8, exact-full admission,
+overflow, data-preserving growth with overlap charge, failed free and failed
+old-buffer free. A real lookup rejects a one-byte-short storage quota without
+native allocation, then retains/retires70 symbol references under a bounded
+software allowance. These are repeated references, not70 loaded DLLs. Final
+startup/empty/mixed passes3/29.02s (w2-v269-final-focused-lit.log).
+
+This removes fixed module-row capacities, not new-DLL mapping/accounting gaps.
+General reflection/signature/binding transport, multiple objects and common/
+synthetic execution, loader/stack/address lifetimes, production broker/callback
+integration, public quotas, unknown-layout clean refusal and remaining W2
+operation gates are still open. Public bridge24/profile242/private protocol9
+and the conservative residency contract are unchanged. W2 remains incomplete.
+
 ### W2 object-derived section storage (checkpoint268)
 
 Forward the prospective object buffer through the optional COFF allocator
