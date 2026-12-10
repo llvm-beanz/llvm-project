@@ -1825,6 +1825,15 @@ rejects incomplete framing and recovers without allocating. Final focused four
 files pass48.89s. Generic worker transaction/HRESULT behavior, production
 frontend integration and the other W2 gates remain open.
 
+Clean defecf21a588 passes native16/202.56s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent
+native-entry controls. Rebuilt main/package provenance, matching DLLs,
+unchanged exports and exact runtime-only supervisor/window links pass.
+Actual same-shell FeMe-preflight check-feme passes4595 expanded/1512 physical
+cases in569.50s,15 skipped/10 unsupported, exactly284's physical names.
+These regression results do not close production compiler admission or W2;
+retain build-rel\w2-v285-*.
+
 Checkpoint284 extends captured caller admission to the actual supervisor's
 retained image/initial-stack allowance and temporary bounded inspection maps.
 For mapping growth, reserve an extension before increasing its enforced address

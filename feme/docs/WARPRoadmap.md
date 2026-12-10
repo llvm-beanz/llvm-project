@@ -1381,6 +1381,16 @@ changes; fixture execution still rejects the mismatched shape. Counted metadata
 also verifies general admission, rejection of incomplete transfer and recovery.
 Final focused four files pass48.89s.
 
+Clean defecf21a588 passes native16/202.56s, rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor/window links.
+Nine original transports verify90 plans; twelve owned transports pass72 cases/
+plans and all12 fixture-independent native-entry controls with complete
+retirement. Private windows and standalone ownership/object-buffer/inspection/
+arena/module/metadata controls pass. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 physical cases in569.50s,
+15 skipped/10 unsupported, exactly284's physical names.
+Logs: build-rel\w2-v285-*.
+
 Generic worker transaction/HRESULT behavior, production frontend integration,
 general loader/stack/address lifetimes, public quota phases and W2 operation/
 refusal gates remain open. No policy, protocol version, profile or milestone

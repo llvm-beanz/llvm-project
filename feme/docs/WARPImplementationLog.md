@@ -795,6 +795,17 @@ dependent call sites without changing their expected framing results.
 Final focused four files pass48.89s, including actual general/native-heap
 retained execution/adoption and standalone metadata controls.
 
+Clean-source validator w2-v285-validation exits0 for defecf21a588. Native16
+passes202.56s; rebuilt main/package provenance, matching DLLs, unchanged exports
+and exact runtime-only supervisor/window links pass. Nine original transports
+verify90 plans; twelve owned transports pass72 cases/plans and all12
+fixture-independent native-entry controls with complete retirement. Private
+windows and standalone ownership/object-buffer/inspection/arena/module/metadata
+controls pass. Actual same-shell FeMe Vulkan-preflight check-feme passes4595
+expanded/1512 unique physical cases in569.50s,15 skipped/10 unsupported,
+exactly284's physical names. Retain build-rel\w2-v285-* and session285
+prepare/validator/auditor artifacts.
+
 The worker transaction still returns a bool test oracle and hardcodes fixture
 reply expectations. Generic HRESULT propagation, production frontend routing
 and other W2 admission/operation/refusal gates remain outstanding. No public
