@@ -15,6 +15,8 @@
 
 namespace feme::warp {
 
+bool isValidNormalizedRootInput(const FeMeWarpRootSignatureView *Root);
+
 /// Borrows unchanged normalized root records and original shader requirements.
 /// Readers and validation must not allocate or retain any input storage.
 std::int32_t validateNormalizedComputeRoot(

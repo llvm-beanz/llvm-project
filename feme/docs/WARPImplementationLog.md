@@ -789,7 +789,15 @@ These checks precede generated-code invocation and do not borrow dead worker
 storage or add a new metadata/worker capacity.
 
 Initial six compiler/transport fixtures pass13.09s
-(`build-rel\w2-v261-initial-*`). Clean main/package, public root/admission,
+(`build-rel\w2-v261-initial-*`). A subsequent guard-order review reproduces
+the extraction's malformed-root access violation with an unreadable opaque
+shader and a null/invalid-sized root. A shared input predicate restores the
+original reject-before-shader-access order without duplicating guard logic.
+The new focused regression fails0xc0000005 before the fix; all seven
+compiler/root/transport fixtures then pass17.00s. Superseded broad validation
+was stopped; `w2-v261-pre-guard-*` and `w2-v261-guard-{repro,fix}*` retain that
+history, not final-code acceptance.
+Clean main/package, public root/admission,
 allocation-free observer and full validation are pending. The supervisor adds
 FeMeWarpRootValidation/FeMeDXILBindingRuntime and LLVM BinaryFormat/TargetParser
 to its existing CPU runtime/Support linkage; it remains free of compiler DLL,

@@ -688,8 +688,13 @@ static bool testRootCompatibility(const std::vector<std::uint32_t> &Tokens) {
       FeMeWarpValidateNormalizedComputeRoot(nullptr, &Valid) == E_INVALIDARG;
   Good &=
       FeMeWarpValidateNormalizedComputeRoot(Retained, nullptr) == E_INVALIDARG;
+  auto *UnreadableShader = reinterpret_cast<void *>(std::uintptr_t(1));
+  Good &= FeMeWarpValidateNormalizedComputeRoot(UnreadableShader, nullptr) ==
+          E_INVALIDARG;
   auto Invalid = Valid;
   Invalid.Size = 0;
+  Good &= FeMeWarpValidateNormalizedComputeRoot(UnreadableShader, &Invalid) ==
+          E_INVALIDARG;
   Good &=
       FeMeWarpValidateNormalizedComputeRoot(Retained, &Invalid) == E_INVALIDARG;
   Invalid = Valid;

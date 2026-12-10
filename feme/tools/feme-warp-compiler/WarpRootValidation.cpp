@@ -1,5 +1,4 @@
-//===- WarpRootValidation.cpp - Borrowed WARP root validation
-//---------------===//
+//===- WarpRootValidation.cpp - Root validation ------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -10,17 +9,22 @@
 #include "WarpRootValidation.h"
 #include "llvm/Support/raw_ostream.h"
 
+bool feme::warp::isValidNormalizedRootInput(
+    const FeMeWarpRootSignatureView *Root) {
+  std::uint32_t KnownFlags = 0;
+#define ROOT_SIGNATURE_FLAG(Value, Name) KnownFlags |= Value;
+#include "llvm/BinaryFormat/DXContainerConstants.def"
+  return Root && Root->Size == sizeof(*Root) && !(Root->Flags & ~KnownFlags) &&
+         (!Root->BindingCount || Root->GetBinding) &&
+         (!Root->StaticSamplerCount || Root->GetStaticSampler);
+}
+
 std::int32_t feme::warp::validateNormalizedComputeRoot(
     const FeMeWarpRootSignatureView *Root, size_t RequirementCount,
     llvm::function_ref<dxil::ShaderRootBinding(size_t)> GetRequirement) {
   constexpr std::int32_t InvalidArgument =
       static_cast<std::int32_t>(0x80070057u);
-  std::uint32_t KnownFlags = 0;
-#define ROOT_SIGNATURE_FLAG(Value, Name) KnownFlags |= Value;
-#include "llvm/BinaryFormat/DXContainerConstants.def"
-  if (!Root || Root->Size != sizeof(*Root) || (Root->Flags & ~KnownFlags) ||
-      (Root->BindingCount && !Root->GetBinding) ||
-      (Root->StaticSamplerCount && !Root->GetStaticSampler)) {
+  if (!isValidNormalizedRootInput(Root)) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
     return InvalidArgument;
   }

@@ -1776,7 +1776,7 @@ std::int32_t FeMeWarpValidateComputeRootSignature(void *Shader,
 std::int32_t
 FeMeWarpValidateNormalizedComputeRoot(void *Shader,
                                       const FeMeWarpRootSignatureView *Root) {
-  if (!Shader) {
+  if (!Shader || !feme::warp::isValidNormalizedRootInput(Root)) {
     llvm::errs() << "FeMe WARP root signature: invalid normalized input\n";
     return InvalidArgument;
   }
