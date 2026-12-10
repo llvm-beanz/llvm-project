@@ -154312,3 +154312,81 @@ unknown-layout clean refusal and W2 operation matrices remain open.
 
 The preceding9894854 bytes retain SHA256
 364ad16f366a77affde55959e9039e53c35bd34a00829afcab6dad7c7eb32906.
+
+# W2 checkpoint266: bounded native worker DLL-image admission
+
+Implementation ba5d299b9fc2 extends the experimental worker's precreation
+inventory to pinned static DLL files, balanced references for already-loaded
+names/API-set hosts, and an explicitly admitted Windows compatibility image.
+It does not change public compiler routing, bridge24, profile242, protocol7,
+capability advertisements or the selected process-wide residency contract.
+
+The initial PE-header-only attempt was insufficient on this ARM64 host:
+KERNEL32's1495040-byte SizeOfImage rounded to1507328 did not cover the
+actual1519616-byte native image. Ready-child verification rejected it in
+build-rel\w2-v266-initial-loader.log. Session image_mapping_range_probe.*
+observed low-address native mapping failures and successful high-address
+SEC_IMAGE mappings under documented MapViewOfFile3 address requirements.
+KERNEL32 requires1572864 bytes of admitted capacity in that experiment.
+SEC_IMAGE_NO_EXECUTE/resource-image extents did not establish the real native
+hybrid mapping bound. No mapped code or DLL initialization is invoked.
+
+Temporary native inspections now reserve actual capacity before mapping into
+a bounded free high-address range. Native error8 can grow only after another
+actual allocation unit is reserved and transferred without releasing global
+charge. Inspect imports within the actual mapped extent, verify the full
+returned reservation fits the precharged range, and keep the charge through
+real unmap and section-handle close. Failed cleanup conservatively retains it.
+The eventual aggregate startup charge precedes child creation. All admitted
+file pins survive unverified retirement. Each ready child must match unique
+admitted file identities and actual extents before compilation.
+
+The new standalone --inspection-memory path passed its first run, while the
+paired transport refused unexpected apphelp.dll. Preserve
+build-rel\w2-v266-initial-lit.log. Windows compatibility handling can add that
+image without a static import. The candidate now conservatively admits its
+measured static closure before creation whether or not a particular child
+loads it. No machine compatibility setting was disabled, no unknown mapping
+was silently accepted, and no new clean-refusal exception was introduced.
+The corrected two-test run passed3.44s; final precommit run passed3.53s.
+
+The isolated regression uses only admission-ledger reservations, not host
+pressure. A one-byte-short allowance makes zero native map calls. A real
+insufficient bounded native map fails and cannot acquire its next allocation
+unit at a full ledger. Exact-full-cap success remains charged through actual
+unmap. An injected failed unmap retains the charge; test-only original native
+cleanup retires the captured view without falsely releasing the conservative
+retained token. Both imports are restored and expected cleanup diagnostics
+are distinguished from unrelated failures.
+
+This host's14 admitted DLLs require35258368 bytes. The root image allowance
+remains79822848, actual root mapping79785984 and full initial stack10027008,
+giving125108224 startup bytes. Actual loaded inventories are independently
+verified rather than required to consume unused compatibility allowance.
+The retained-fault baseline is552992768. Precreation charge is946929664
+without the experimental artifact arena,963706880 with it. These are observed
+fixture charges, not accepted product limits or a complete loader proof.
+
+Clean ba5d299b9fc2 passes rebuilt main/package owned provenance with matching
+compiler DLL hashes, native13/113.63s, both private-window paths, standalone
+inspection checks and all eight original17/19/21-control DXBC/DXIL transports.
+Audits verify exact control order, startup admission, loaded identities and
+extents, failed-join pin retention, per-job baseline restoration, actual zero
+active children, runtime retirement and compiler-free static/PE linkage.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in712.43s,15 skipped/10 unsupported. The exact physical set is checkpoint265
+plus Tools/warp-worker-startup.test. Evidence docs commit ca996f0daee2; logs
+are build-rel\w2-v266-*; session validate_w2_v266.ps1/audit_w2_v266.py retain
+the clean-source, exact-name, accounting, linkage and protected-file audits.
+
+W2 remains open. Next: general fallible executable/reflection/binding transport
+without adopting fixed test capacities as product limits, complete dynamic
+loader/additional-stack/address lifetimes, production compiler worker and
+callback integration, honest public broker quota fixtures, unknown foreign
+layout clean refusal and the remaining admitted-operation matrices. Existing
+foreign-refusal error-substitution failures are not proof that every
+architecture is impossible, and do not authorize fabricated OOM or another
+policy exception. No CTS qualification or full W2 completion is claimed.
+
+The preceding9898644 bytes retain SHA256
+8b7a40f90184fc0028e6a08eb137c75f00cc5d750ddebf3ebf385cee2b6dc20a.
