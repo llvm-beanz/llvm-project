@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint281 extends the same callbacks to the artifact self-owner and code
+arena. Snapshot callback identity before the first potentially reentrant
+reservation. A temporary TransportStorage owns the self mapping until placement
+construction succeeds; destruction first moves that ownership out, then runs the
+artifact destructor, and only then releases the self mapping. Its member storage
+must never deallocate the object while member/destructor code still needs it.
+
+Code-arena release follows unwind-table retirement. Retain the code mapping,
+imports, metadata and their callback-token liabilities if native unwind cleanup
+fails. Native deallocation failure retains the corresponding backing/token
+charge. Count self/code tokens alongside metadata/import tokens in all exact
+quota, overlap, retirement and native precreation controls. Tests deny owner and
+arena callbacks with non-OOM errors and mutate the source callback struct during
+the first successful reservation, proving both the factory snapshot and captured
+release identities. This does not move process/worker/shared-transport/startup
+reservations or the production frontend onto the caller-budgeted supervisor.
+
 Checkpoint280 extends the artifact's copied callbacks to retained import-handle
 backing and temporary executor-module inventory. Reuse TransportStorage rather
 than introducing another native allocation/lease implementation. Typed growth

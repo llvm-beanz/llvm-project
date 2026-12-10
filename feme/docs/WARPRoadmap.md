@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted artifact owner and executable backing (checkpoint281)
+
+The artifact self-owner and executable arena now use TransportStorage through
+the same copied caller callbacks as metadata/import backing. Snapshot the callback
+struct before the first reservation, including reentrant callbacks. Hold the
+self mapping in a local owner before placement construction and after artifact
+destruction; never free its own storage while its destructor still needs it.
+Failed native free/unwind retirement retains backing and token charges.
+
+Controls inject non-OOM denial before owner/arena OS allocation, poison the
+original callback struct during the first successful reservation, recover and
+verify exact charged-through-free retirement. Native allocation/free/unwind,
+planned-arena exact-fill and worker-precreation checks include both new tokens.
+Measured retained-fault baseline is552730648; precreation is946536480.
+Focused four-file tests pass6.51s; actual owned external-DXIL transport passes
+all six adoption cases and zero final ledgers.
+
+This completes caller-callback backing for these artifact storage classes, not
+process/worker/transport/startup admission or production frontend integration.
+Compiler construction, loader/stack/address lifetimes, public quota phases and
+remaining W2 operation/refusal gates remain open. No policy or ABI change.
+
 ### W2 caller-admitted import and module-inventory backing (checkpoint280)
 
 Transported import references and temporary executor module inventories now use

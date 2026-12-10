@@ -771,6 +771,27 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint281 caller-admitted artifact owner and executable backing
+
+Replace artifact self-owner and code-arena raw reservations/allocations with
+TransportStorage using the artifact's copied callbacks. Factory snapshots precede
+the first callback. A local owner holds the self mapping before placement
+construction and after destruction. Preserve failed native free/unwind retention
+and genuine callback/native errors. Owned runtime accounting includes all four
+possible backing tokens: self, code, metadata and imports.
+
+New controls reject owner/arena admission with E_ABORT before OS allocation,
+mutate the caller's callback struct reentrantly during owner reservation, recover,
+and verify two exact charged-through-free releases and full ledger restoration.
+Existing map/free/unwind/quota/arena controls include real token costs. Initial
+focused failures exposed worker precreation/calibration expectations missing the
+self token; retain w2-v281-initial-focused-failure.log and correct all four
+dependent expectations. Final focused four files pass6.51s. Actual owned
+external-DXIL transport passes six adoption cases and zero final ledgers.
+Observed retained-fault baseline552730648 and precreation946536480 include the
+new retained/live tokens. Process/worker/transport/startup and production frontend
+integration remain outstanding; W2 is not complete.
+
 #### Checkpoint280 caller-admitted import and module-inventory backing
 
 Use the artifact's copied caller callbacks for retained import-reference backing

@@ -40,6 +40,7 @@ ret
 // OWNED: Owned compiler transport experiment PASS
 
 // CHECK: Runtime memory callbacks reserve/deny/recovery: PASS
+// CHECK: Transport artifact caller-callbacks=1 non-oom=1 snapshot=1 owner=1 arena=1 retired=1: PASS
 // CHECK: Artifact admission owner={{[0-9]+}} arena=16777216 precharged=1 denied-calls=0 rollback=1 charged-through-free=1: PASS
 // CHECK: Artifact failed-free kind=owner retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Artifact failed-free kind=arena retained={{[0-9]+}} recovery=1: PASS
