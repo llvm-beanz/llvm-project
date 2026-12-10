@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted worker executable and initial stack (checkpoint260)
+
+The experiment pins its actual worker executable against write/delete, checks
+bounded PE64 headers and reserves granularity-rounded SizeOfImage plus the
+complete SizeOfStackReserve before CreateProcessW. These conservative charges
+survive process/thread retirement and file closure; failed file close or
+uncertain child retirement retains them. No image/stack multiplier or compiler
+memory exclusion is introduced.
+
+Before resuming each actual child, VirtualQueryEx measures the loaded main
+image reservation and the complete initial stack reservation selected by its
+real suspended-thread context. Both must fit their prior charges. Controls
+check one-byte-short quota denial without process creation, an actual
+write/delete sharing violation, native creation rollback, charge-through-close,
+retained close/join failures, restored imports and recovery. Four focused
+fixtures/all six paired transports pass8.84s.
+
+This covers the main executable and initial thread, not the loader's DLL
+graph, additional threads/stacks or other address/startup infrastructure.
+Shared-view address reservations, general metadata validation and production
+callback integration remain required. W2 remains incomplete.
+
 ### W2 admitted process-attribute storage (checkpoint259)
 
 The experiment now reserves a complete granularity-rounded committed

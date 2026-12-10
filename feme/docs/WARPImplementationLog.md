@@ -771,6 +771,43 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint260 admitted worker executable and initial stack
+
+Pin the actual worker executable with read-only sharing, retaining its file
+identity against write/delete while preparing and retiring a child. Read
+bounded DOS/PE64 headers without a mapping or compiler linkage; reject invalid,
+truncated and overflowing image/stack extents. Reserve complete allocation-
+granularity-rounded SizeOfImage and SizeOfStackReserve before CreateProcessW.
+Hold both through process/thread retirement and file closure. Failed close
+retains the charge; Child's uncertain-retirement path also retains it.
+
+Before ResumeThread, get the actual suspended thread context and walk its
+initial stack reservation with VirtualQueryEx. Independently identify the
+worker's actual MEM_IMAGE mapping by mapped filename and walk its complete
+reservation. Require the image to fit its admitted rounded extent and the
+stack to match its complete admitted reserve. On this ARM64 build, the
+79781888-byte image fits79822848 admitted bytes; the actual10027008-byte stack
+matches its rounded PE10000000-byte reserve. Their89849856-byte allowance is
+conservative and separate from the enforced private-commit window, not a
+scratch multiplier or a measured resident-memory total.
+
+Controls leave exactly one byte insufficient for startup admission and require
+no CreateProcessW call, observe a real write/delete sharing violation without
+modifying the executable, extend native creation-failure rollback and actual
+failed-join retention, and observe the native file close's prior charge.
+One injected close failure retains its allowance and file handle; a fresh
+owner recovers and imports are restored. Every ordinary process's creation
+charge includes its own startup allowance. Initial four fixtures/all six
+paired DXBC/DXIL transports pass8.84s (`build-rel\w2-v260-cleanup-*`).
+Clean committed/full validation is pending.
+
+Additional loader DLLs, additional thread stacks and other address/startup
+infrastructure remain unaccounted; this does not establish a general worker
+boundary or production integration. Shared-view address reservations, general
+metadata/signature fixtures, unknown foreign-layout clean refusal and remaining
+admitted-operation matrices remain. Protocol5/bridge24/profile242 and the
+selected process-wide residency cap are unchanged. W2 remains incomplete.
+
 #### Checkpoint259 admitted process-attribute storage
 
 Replace uncharged HeapAlloc attributes with a complete pre-admitted,

@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <limits>
 #include <new>
 
 #include <Windows.h>
@@ -232,6 +233,204 @@ struct Handle {
     }
   }
 };
+
+bool workerPath(wchar_t *Path, DWORD Capacity) {
+  auto Length = GetModuleFileNameW(nullptr, Path, Capacity);
+  if (!Length || Length == Capacity)
+    return error("Get worker directory");
+  auto *Slash = std::wcsrchr(Path, L'\\');
+  if (!Slash || wcscpy_s(Slash + 1, Capacity - (Slash + 1 - Path),
+                         L"feme-warp-compiler-worker-test.exe")) {
+    std::fputs("Invalid compiler worker path\n", stderr);
+    return false;
+  }
+  return true;
+}
+
+struct StartupImage {
+  feme::probe::WarpMemoryReservation Charge;
+  HANDLE File = INVALID_HANDLE_VALUE;
+  SIZE_T ImageBytes = 0, StackBytes = 0;
+  StartupImage() = default;
+  StartupImage(const StartupImage &) = delete;
+  ~StartupImage() {
+    if (File != INVALID_HANDLE_VALUE && !CloseHandle(File)) {
+      error("Close pinned worker image");
+      ++CleanupFailures;
+      Charge.retainLeakedBacking();
+    }
+  }
+
+  static bool read(HANDLE File, UINT64 FileBytes, UINT64 Offset, void *Data,
+                   DWORD Bytes) {
+    if (Offset > FileBytes || Bytes > FileBytes - Offset) {
+      std::fputs("Truncated worker image headers\n", stderr);
+      return false;
+    }
+    LARGE_INTEGER Position{};
+    Position.QuadPart = Offset;
+    DWORD Read = 0;
+    if (!SetFilePointerEx(File, Position, nullptr, FILE_BEGIN) ||
+        !ReadFile(File, Data, Bytes, &Read, nullptr))
+      return error("Read pinned worker image");
+    if (Read != Bytes) {
+      std::fputs("Incomplete worker image headers\n", stderr);
+      return false;
+    }
+    return true;
+  }
+
+  static bool extents(HANDLE File, SIZE_T &Image, SIZE_T &Stack) {
+    LARGE_INTEGER FileSize{};
+    if (!GetFileSizeEx(File, &FileSize))
+      return error("Size pinned worker image");
+    IMAGE_DOS_HEADER DOS{};
+    IMAGE_NT_HEADERS64 NT{};
+    if (FileSize.QuadPart < 0 ||
+        !read(File, FileSize.QuadPart, 0, &DOS, sizeof(DOS)))
+      return false;
+    if (DOS.e_magic != IMAGE_DOS_SIGNATURE ||
+        DOS.e_lfanew < LONG(sizeof(DOS)) ||
+        !read(File, FileSize.QuadPart, DOS.e_lfanew, &NT, sizeof(NT))) {
+      std::fputs("Invalid worker DOS headers\n", stderr);
+      return false;
+    }
+    SYSTEM_INFO System{};
+    GetSystemInfo(&System);
+    auto Alignment = SIZE_T(System.dwAllocationGranularity);
+    auto Maximum = std::numeric_limits<SIZE_T>::max();
+    const auto &Optional = NT.OptionalHeader;
+    if (NT.Signature != IMAGE_NT_SIGNATURE ||
+        NT.FileHeader.SizeOfOptionalHeader < sizeof(Optional) ||
+        Optional.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+        !Optional.SizeOfImage || !Optional.SizeOfStackReserve ||
+        Optional.SizeOfStackCommit > Optional.SizeOfStackReserve ||
+        !Alignment || Optional.SizeOfStackReserve > Maximum - Alignment + 1 ||
+        Optional.SizeOfImage > Maximum - Alignment + 1) {
+      std::fputs("Invalid worker image or stack extents\n", stderr);
+      return false;
+    }
+    Image = allocationBytes(Optional.SizeOfImage);
+    Stack = allocationBytes(Optional.SizeOfStackReserve);
+    if (Image > Maximum - Stack) {
+      std::fputs("Overflowed worker startup extents\n", stderr);
+      return false;
+    }
+    return true;
+  }
+
+  bool initialize(const wchar_t *Path) {
+    if (File != INVALID_HANDLE_VALUE) {
+      std::fputs("Worker image already pinned\n", stderr);
+      return false;
+    }
+    StartupImage Next;
+    Next.File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (Next.File == INVALID_HANDLE_VALUE)
+      return error("Pin worker image against replacement");
+    if (!extents(Next.File, Next.ImageBytes, Next.StackBytes) ||
+        FAILED(Next.Charge.reserve(Next.ImageBytes + Next.StackBytes)))
+      return false;
+    Charge.swap(Next.Charge);
+    std::swap(File, Next.File);
+    std::swap(ImageBytes, Next.ImageBytes);
+    std::swap(StackBytes, Next.StackBytes);
+    return true;
+  }
+};
+
+SIZE_T startupBytes() {
+  wchar_t Path[32768];
+  if (!workerPath(Path, DWORD(std::size(Path))))
+    return 0;
+  Handle File(CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (File.Value == INVALID_HANDLE_VALUE) {
+    error("Open worker extents");
+    return 0;
+  }
+  SIZE_T Image = 0, Stack = 0;
+  return StartupImage::extents(File.Value, Image, Stack) ? Image + Stack : 0;
+}
+
+bool reservationBytes(HANDLE Process, const void *Address, SIZE_T &Bytes) {
+  MEMORY_BASIC_INFORMATION Memory{};
+  if (VirtualQueryEx(Process, Address, &Memory, sizeof(Memory)) !=
+      sizeof(Memory))
+    return error("Query worker reservation");
+  auto Base = Memory.AllocationBase;
+  auto Next = reinterpret_cast<ULONG_PTR>(Base);
+  Bytes = 0;
+  for (;;) {
+    if (VirtualQueryEx(Process, reinterpret_cast<void *>(Next), &Memory,
+                       sizeof(Memory)) != sizeof(Memory))
+      return error("Query worker reservation region");
+    if (Memory.AllocationBase != Base)
+      return Bytes != 0;
+    if (!Memory.RegionSize ||
+        Memory.RegionSize > std::numeric_limits<ULONG_PTR>::max() - Next) {
+      std::fputs("Invalid worker reservation region\n", stderr);
+      return false;
+    }
+    Bytes += Memory.RegionSize;
+    Next += Memory.RegionSize;
+  }
+}
+
+bool verifyStartup(const PROCESS_INFORMATION &Process,
+                   const StartupImage &Image) {
+  CONTEXT Context{};
+  Context.ContextFlags = CONTEXT_FULL;
+  if (!GetThreadContext(Process.hThread, &Context))
+    return error("Read suspended worker initial context");
+#if defined(_M_ARM64)
+  auto StackPointer = Context.Sp;
+#elif defined(_M_X64)
+  auto StackPointer = Context.Rsp;
+#else
+#error Unsupported worker initial-stack architecture
+#endif
+  SIZE_T Stack = 0, MappedImage = 0;
+  if (!StackPointer ||
+      !reservationBytes(Process.hProcess,
+                        reinterpret_cast<void *>(StackPointer - 1), Stack))
+    return false;
+  for (ULONG_PTR Address = 0;;) {
+    MEMORY_BASIC_INFORMATION Region{};
+    if (VirtualQueryEx(Process.hProcess, reinterpret_cast<void *>(Address),
+                       &Region, sizeof(Region)) != sizeof(Region))
+      return error("Find suspended worker image");
+    if (Region.Type == MEM_IMAGE &&
+        Region.BaseAddress == Region.AllocationBase) {
+      wchar_t Name[32768];
+      auto Length = GetMappedFileNameW(Process.hProcess, Region.AllocationBase,
+                                       Name, DWORD(std::size(Name)));
+      if (!Length || Length == std::size(Name))
+        return error("Identify suspended worker image");
+      auto *Slash = std::wcsrchr(Name, L'\\');
+      if (Slash &&
+          !std::wcscmp(Slash + 1, L"feme-warp-compiler-worker-test.exe")) {
+        if (!reservationBytes(Process.hProcess, Region.AllocationBase,
+                              MappedImage))
+          return false;
+        break;
+      }
+    }
+    if (!Region.RegionSize ||
+        Region.RegionSize > std::numeric_limits<ULONG_PTR>::max() - Address) {
+      std::fputs("Suspended worker image not found\n", stderr);
+      return false;
+    }
+    Address += Region.RegionSize;
+  }
+  bool Good = MappedImage <= Image.ImageBytes && Stack == Image.StackBytes;
+  std::printf("Worker startup image=%zu stack=%zu mapped-image=%zu "
+              "reserved-stack=%zu pinned=1: %s\n",
+              Image.ImageBytes, Image.StackBytes, MappedImage, Stack,
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
 #endif
 
 struct View {
@@ -531,12 +730,14 @@ bool waitForJobRetirement(HANDLE Job,
 struct Child {
   feme::probe::WarpMemoryReservation Charge;
   Transport &Shared;
+  StartupImage &Image;
   HANDLE Job = nullptr;
   Handle Process, Thread;
   bool Joined = false;
   explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
-                 feme::probe::WarpMemoryReservation &&Charge, Transport &Shared)
-      : Charge(std::move(Charge)), Shared(Shared), Job(Job),
+                 feme::probe::WarpMemoryReservation &&Charge, Transport &Shared,
+                 StartupImage &Image)
+      : Charge(std::move(Charge)), Shared(Shared), Image(Image), Job(Job),
         Process(Info.hProcess), Thread(Info.hThread) {}
   ~Child() {
     if (!Joined) {
@@ -557,6 +758,7 @@ struct Child {
       ++CleanupFailures;
       Charge.retainLeakedBacking();
       Shared.Charge.retainLeakedBacking();
+      Image.Charge.retainLeakedBacking();
     }
   }
 };
@@ -2052,14 +2254,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     return error("Set creation-time job and handle list");
 
   wchar_t Path[32768], Command[32768];
-  auto Length = GetModuleFileNameW(nullptr, Path, std::size(Path));
-  if (!Length || Length == std::size(Path))
-    return error("Get worker directory");
-  auto *Slash = std::wcsrchr(Path, L'\\');
-  if (!Slash ||
-      wcscpy_s(Slash + 1, std::size(Path) - (Slash + 1 - Path),
-               L"feme-warp-compiler-worker-test.exe") ||
-      swprintf_s(Command, L"\"%s\" --worker %llu %llu %llu %llu", Path,
+  if (!workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  if (swprintf_s(Command, L"\"%s\" --worker %llu %llu %llu %llu", Path,
                  static_cast<unsigned long long>(
                      reinterpret_cast<ULONG_PTR>(Shared.Mapping)),
                  static_cast<unsigned long long>(
@@ -2069,6 +2266,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                  static_cast<unsigned long long>(
                      reinterpret_cast<ULONG_PTR>(Done.Value))) < 0)
     return error("Format worker command");
+  StartupImage Image;
+  if (!Image.initialize(Path))
+    return false;
   STARTUPINFOEXW Startup{};
   Startup.StartupInfo.cb = sizeof(Startup);
   Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -2082,7 +2282,9 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
                           CREATE_NO_WINDOW,
                       nullptr, nullptr, &Startup.StartupInfo, &Info))
     return error("CreateProcessW compiler worker");
-  Child Process(Job.Value, Info, std::move(WorkerCharge), Shared);
+  Child Process(Job.Value, Info, std::move(WorkerCharge), Shared, Image);
+  if (!verifyStartup(Info, Image))
+    return false;
   BOOL InJob = FALSE;
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION Observed{};
   if (!IsProcessInJob(Process.Process.Value, Job.Value, &InJob) || !InJob ||
@@ -2394,10 +2596,11 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
   bool Joined =
       Captured.Value && OriginalWait(Captured.Value, 30000) == WAIT_OBJECT_0;
   bool ExpectedFailures = CleanupFailures == Failures + 2;
-  bool Good = Installed && !Ran && Restored && Joined && !FailJoins &&
-              ExpectedFailures && Creation.Good && Creation.Created == 1 &&
-              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-              After == Before + WorkerLimit + transportBytes(Count);
+  bool Good =
+      Installed && !Ran && Restored && Joined && !FailJoins &&
+      ExpectedFailures && Creation.Good && Creation.Created == 1 &&
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+      After == Before + WorkerLimit + transportBytes(Count) + startupBytes();
   if (ExpectedFailures)
     CleanupFailures -= 2;
   std::printf("Worker failed-join retained=%zu joined-after-close=%u "
@@ -2406,6 +2609,8 @@ bool testWorkerJoinFailure(const std::uint32_t *Words, std::uint32_t Count,
               Good ? "PASS" : "FAIL");
   std::printf("Worker failed-join transport-retained=%zu: %s\n",
               transportBytes(Count), Good ? "PASS" : "FAIL");
+  std::printf("Worker failed-join startup-retained=%zu: %s\n", startupBytes(),
+              Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -2444,12 +2649,154 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   Good &= !Ran && Creation.Good && Creation.Calls == 1 && !Creation.Created &&
           !Creation.Fail &&
           Creation.Charged == Before + artifactOwnerBytes() + WorkerLimit +
-                                  transportBytes(Count) + attributeBytes() &&
+                                  transportBytes(Count) + attributeBytes() +
+                                  startupBytes() &&
           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
           After == Before;
   std::printf("Worker native creation failure rollback=1: %s\n",
               Good ? "PASS" : "FAIL");
   return Good;
+}
+
+bool testStartupAdmission(const std::uint32_t *Words, std::uint32_t Count,
+                          bool DXIL, bool Bindings, bool Externals) {
+  UINT64 Limit = 0, Before = 0, After = 0;
+  auto Bytes = startupBytes();
+  if (!Bytes || feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  auto Remaining = artifactOwnerBytes() + WorkerLimit + transportBytes(Count) +
+                   attributeBytes() + Bytes - 1;
+  if (Limit <= Before || Remaining >= Limit - Before) {
+    std::fputs("Insufficient allowance for startup admission control\n",
+               stderr);
+    return false;
+  }
+  bool Good = false;
+  {
+    feme::probe::WarpMemoryReservation Fill;
+    if (Fill.reserve(Limit - Before - Remaining) != S_OK)
+      return false;
+    Creation = {};
+    Creation.Active = true;
+    bool Ran = run(Words, Count, DXIL, Control::Calibrate, Bindings, Externals);
+    Creation.Active = false;
+    Good = !Ran && Creation.Good && !Creation.Calls && !Creation.Created &&
+           feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+           After == Limit - Remaining;
+  }
+  Good &=
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  wchar_t Path[32768];
+  if (!workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  {
+    StartupImage Image;
+    if (!Image.initialize(Path))
+      return false;
+    Handle Writer(
+        CreateFileW(Path, GENERIC_WRITE | DELETE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    Good &= Writer.Value == INVALID_HANDLE_VALUE &&
+            GetLastError() == ERROR_SHARING_VIOLATION &&
+            feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before + Bytes;
+  }
+  Good &=
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  std::printf("Worker startup admission bytes=%zu denied-created=0 "
+              "immutable-file=1 rollback=1: %s\n",
+              Bytes, Good ? "PASS" : "FAIL");
+  return Good;
+}
+
+decltype(&CloseHandle) OriginalStartupClose = nullptr;
+struct StartupCloseObservation {
+  HANDLE File = INVALID_HANDLE_VALUE;
+  bool Good = true, Fail = false;
+  unsigned Calls = 0;
+  UINT64 Charged = 0;
+} StartupClose;
+
+BOOL WINAPI observeStartupClose(HANDLE Object) {
+  if (Object == StartupClose.File) {
+    UINT64 Limit = 0;
+    ++StartupClose.Calls;
+    StartupClose.Good &=
+        feme::probe::getWarpMemoryBudget(Limit, StartupClose.Charged) == S_OK;
+    if (std::exchange(StartupClose.Fail, false)) {
+      SetLastError(ERROR_ACCESS_DENIED);
+      return FALSE;
+    }
+  }
+  return OriginalStartupClose(Object);
+}
+
+bool testStartupCleanup() {
+  auto **Slot = feme::warp::test::findImportSlot("CloseHandle");
+  if (!Slot) {
+    std::fputs("Startup close import not found uniquely\n", stderr);
+    return false;
+  }
+  auto *Saved = *Slot;
+  OriginalStartupClose =
+      reinterpret_cast<decltype(OriginalStartupClose)>(Saved);
+  if (!feme::warp::test::setImportSlot(
+          Slot, reinterpret_cast<void *>(&observeStartupClose)))
+    return false;
+  bool Good = [&]() {
+    wchar_t Path[32768];
+    UINT64 Limit = 0, Before = 0, After = 0;
+    auto Bytes = startupBytes();
+    if (!Bytes || !workerPath(Path, DWORD(std::size(Path))) ||
+        feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    StartupClose = {};
+    {
+      StartupImage Image;
+      if (!Image.initialize(Path))
+        return false;
+      StartupClose.File = Image.File;
+    }
+    StartupClose.File = INVALID_HANDLE_VALUE;
+    bool Passed = StartupClose.Good && StartupClose.Calls == 1 &&
+                  StartupClose.Charged == Before + Bytes &&
+                  feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                  After == Before;
+    auto Failures = CleanupFailures;
+    StartupClose = {};
+    {
+      StartupImage Image;
+      if (!Image.initialize(Path))
+        return false;
+      StartupClose.File = Image.File;
+      StartupClose.Fail = true;
+    }
+    StartupClose.File = INVALID_HANDLE_VALUE;
+    bool ExpectedFailure = CleanupFailures == Failures + 1;
+    Passed &= ExpectedFailure && StartupClose.Good && !StartupClose.Fail &&
+              StartupClose.Calls == 1 &&
+              StartupClose.Charged == Before + Bytes &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + Bytes;
+    if (ExpectedFailure)
+      --CleanupFailures;
+    {
+      StartupImage Image;
+      Passed &= Image.initialize(Path);
+    }
+    Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before + Bytes;
+    return Passed;
+  }();
+  StartupClose.File = INVALID_HANDLE_VALUE;
+  bool Restored = feme::warp::test::setImportSlot(Slot, Saved);
+  Restored &= *Slot == Saved;
+  std::printf("Worker startup cleanup charged-through-close=1 retained=%zu "
+              "import-restored=%u recovery=1: %s\n",
+              startupBytes(), unsigned(Restored),
+              Good && Restored ? "PASS" : "FAIL");
+  return Good && Restored;
 }
 
 bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
@@ -2559,6 +2906,8 @@ int wmain(int Argc, wchar_t **Argv) {
         Slot, reinterpret_cast<void *>(&observeCreateProcess));
     if (Good) {
       Good &= testWorkerAdmission(Words, Count, DXIL, Bindings, Externals);
+      Good &= testStartupAdmission(Words, Count, DXIL, Bindings, Externals);
+      Good &= testStartupCleanup();
       Good &= testWorkerJoinFailure(Words, Count, DXIL, Bindings, Externals);
       for (auto Mode :
            {Control::Calibrate, Control::Compile, Control::TightCompile,
@@ -2587,6 +2936,7 @@ int wmain(int Argc, wchar_t **Argv) {
         Creation.Active = false;
         auto Expected = Before + WorkerLimit + artifactOwnerBytes() +
                         transportBytes(Count) + attributeBytes() +
+                        startupBytes() +
                         (transportsCode(Mode) ? ArtifactLimit : 0);
         bool Precharged = Creation.Good && Creation.Calls == 1 &&
                           Creation.Created == 1 && Creation.Charged == Expected;

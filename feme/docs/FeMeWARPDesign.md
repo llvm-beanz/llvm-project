@@ -1807,6 +1807,32 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint260 additionally pre-admits the worker's actual main executable
+and complete initial-thread stack reserve. A read-only-sharing file owner
+pins the executable against replacement/write/delete while bounded PE64 header
+reads establish SizeOfImage and SizeOfStackReserve. Checked allocation-
+granularity rounding precedes a single reservation from the same ledger,
+before CreateProcessW. The file and charge survive process/thread retirement;
+failed close or uncertain retirement retains the charge. The allowance is
+conservative alongside the separate private-commit ceiling: it is not an
+exact physical/resident-memory sum and does not subtract an estimated overlap.
+
+Before resuming each child, the compiler-free parent reads its real suspended
+thread context and walks the complete initial stack reservation using
+VirtualQueryEx. It independently locates the actual main MEM_IMAGE mapping
+through its mapped filename and measures its full reservation. Image storage
+must fit the rounded admitted image and the initial stack must match the
+admitted reserve. One-byte-short quota causes no process creation; actual
+write/delete sharing violation, native creation rollback, charge-through-file
+close, retained failed-close/join allowances, import restoration and fresh
+recovery are tested without writing the executable or applying host pressure.
+
+This covers neither additional loader images nor compiler/loader-created
+threads and their stacks, and does not bound dynamic address reservations or
+other startup infrastructure. Shared-view address-space admission, general
+metadata/signature validation and production callback integration remain
+required. No new exclusion, product worker limit or residency policy is chosen.
+
 Checkpoint259 additionally replaces uncharged HeapAlloc process-attribute
 storage with a pre-admitted, granularity-rounded committed VirtualAlloc buffer.
 The native size query remains authoritative. Initialization is staged so native
