@@ -1366,6 +1366,36 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 object-derived section storage (checkpoint268)
+
+Forward the prospective object buffer through the optional COFF allocator
+factory. The worker inspects that actual object before reserving storage;
+private protocol9 carries its source-section count plus one possible common
+section. COFF stubs/import slots remain within source sections, and these COFF
+backends do not allocate a separate GOT or IFunc section. This is a per-object
+bound, not a new fixed shader-section limit or multiple-object acceptance.
+
+The compiler-free parent's section rows now occupy a count-sized RW tail in the
+same precharged native arena. Round that tail to allocation granularity so the
+preceding shared-work slab retains its supported alignment. Copies, protection
+changes and generated shared storage cannot overlap the metadata. Reset the
+row view before native free or retained failed cleanup; a subsequent release
+must not inspect unmapped rows. Only cleanup-fault fixtures retain32 inline rows.
+
+The existing CPU failure regression verifies that the allocator receives a
+parseable nonempty COFF object. Startup/empty/mixed passes3/34.49s. Expanded
+standalone arena tests reject zero/unrepresentable counts before allocation
+and exercise65 section allocations, descriptions, copies, finalizations and
+guards at an exact full ledger, with RW metadata and charge through native free.
+The computed arena is34013184 bytes. This is storage/protocol evidence, not
+execution of a65-section or32MiB shader (w2-v268-plan-lit.log).
+
+Count-sized imports/reflection/signatures/bindings, multiple objects and general
+common/synthetic execution coverage remain required, as do complete loader/
+stack/address lifetimes, production broker/callback integration, public quota
+fixtures, unknown-layout clean refusal and the other W2 operation gates.
+Public bridge24/profile242 and the residency contract are unchanged. W2 is open.
+
 ### W2 declared-size executable arenas (checkpoint267)
 
 Actual transports now request arenas from RuntimeDyld's declared code/RO/RW

@@ -32,6 +32,7 @@
 #include <vector>
 
 namespace llvm {
+class MemoryBuffer;
 class RTDyldMemoryManager;
 namespace orc {
 class LLJIT;
@@ -47,9 +48,11 @@ namespace feme::cpu {
 
 struct JITOptions;
 
-/// Optional COFF allocator override; a null result fails materialization.
+/// Optional COFF allocator override with the prospective object buffer.
+/// The buffer is borrowed for this call; a null result fails materialization.
 using COFFMemoryManagerFactory =
-    std::function<std::unique_ptr<llvm::RTDyldMemoryManager>()>;
+    std::function<std::unique_ptr<llvm::RTDyldMemoryManager>(
+        const llvm::MemoryBuffer &)>;
 
 /// Receives mapped object sections before relocation finalization.
 using COFFObjectLoadedCallback =

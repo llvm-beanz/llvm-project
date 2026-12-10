@@ -1807,6 +1807,32 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint268 forwards the prospective object buffer into the optional COFF
+memory-manager factory. Inspect that actual object before requesting an arena,
+and carry its source-section count plus one possible common-symbol section in
+private protocol9. RuntimeDyld emits each source section at most once per
+object; COFF stubs/import slots stay inside those sections, and the supported
+COFF backends do not allocate a separate GOT or IFunc section. This is an upper
+bound for this object's rows, not a fixed shader limit or multiple-object proof.
+
+Allocate count-sized section rows inside the already-precharged native arena,
+in a separate RW metadata tail. Include checked row bytes and object-derived
+per-section padding in its capacity. Round the tail to allocation granularity,
+preserving the preceding shared slab's supported alignment, and keep code
+requests/protections and shared work outside that tail. Reset the row view and
+count before freeing or retaining failed backing, including when stage teardown
+and artifact destruction both release storage. Only cleanup-fault fixtures
+retain32 inline rows. Transfer accounting must represent the larger row count.
+
+The existing CPU recovery regression verifies a real nonempty COFF buffer at
+the factory. Standalone arena tests reject zero and unrepresentable counts,
+then allocate/describe/copy/finalize65 sections with guards and RW metadata at
+an exactly full software ledger, preserving native-error rollback, duplicate
+stability and charge through actual free. This tests storage and protocol,
+not execution of a65-section shader. Count-sized imports/reflection/signatures/
+bindings, multiple objects and general common/synthetic execution, complete
+worker lifetimes and production/public integration remain required.
+
 Checkpoint267 removes the fixed16MiB code-arena allocation from actual worker
 transports. Private protocol8 carries RuntimeDyld's declared code/read-only/
 read-write storage sizes and maximum alignments before section allocation.

@@ -771,6 +771,41 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint268 object-derived section storage
+
+The optional COFF memory-manager factory now borrows the prospective object
+buffer that RTDyldObjectLinkingLayer already supplies. Update all three
+consumers without changing ordinary admitted allocation. The worker parses
+that actual object and passes its source-section count plus one possible
+common-symbol section in private protocol9. RuntimeDyld's per-object section
+map emits each source once; common storage is one extra allocation, while
+COFF stubs/import slots remain in sections and no separate GOT/IFunc section
+is allocated by these COFF backends.
+
+Replace the actual transport's32-row ceiling with a count-sized section table
+inside a separate RW arena tail. Its checked allocation-granularity-rounded
+size and object-derived section padding are included before native allocation.
+Shared storage remains aligned and separate from rows/code. Release resets
+the row view/count before free or retained failed cleanup so a stage deleter
+followed by artifact destruction cannot inspect freed metadata. Cleanup-fault
+fixtures alone retain32 inline rows. Widen transfer counting consistently.
+
+The CPU recovery regression now verifies a parseable nonempty COFF object at
+the factory and passes. Startup/empty/mixed passes3/34.49s. Additional standalone
+plan cases reject zero and unrepresentable counts without a native call. The
+exact-full-ledger case admits34013184 bytes and allocates/describes/copies/
+finalizes65 sections, verifies guards and RW metadata, rejects replacement of
+the live arena and stays charged through native free. Seven cases preserve
+short-quota/native-error rollback and restore imports. Startup passes again
+0.78s (build-rel\w2-v268-initial-lit.log, w2-v268-plan-lit.log and
+w2-v268-plan-development.log). This does not execute a65-section or32MiB shader.
+
+No public bridge/profile/capability or residency-policy change is made.
+Count-sized imports/reflection/signatures/bindings, multiple objects and general
+common/synthetic execution, complete loader/stack/address accounting,
+production worker/callback integration, public quotas, unknown-layout clean
+refusal and remaining admitted-operation matrices still keep W2 open.
+
 #### Checkpoint267 declared-size executable arenas
 
 The worker's explicit RuntimeDyld memory manager requests a storage plan before

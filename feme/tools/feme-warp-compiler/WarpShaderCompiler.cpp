@@ -1347,8 +1347,8 @@ compileStage(feme::Context &Context, feme::Module Module,
     return OutOfMemory;
   }
   if (Info->Memory)
-    CreateMemoryManager =
-        [Allocations]() -> std::unique_ptr<llvm::RTDyldMemoryManager> {
+    CreateMemoryManager = [Allocations](const llvm::MemoryBuffer &)
+        -> std::unique_ptr<llvm::RTDyldMemoryManager> {
       CompilerMemoryLease Charge;
       auto Result = Charge.reserve(Allocations->Charge.callbacks(),
                                    sizeof(StageMemoryManager));

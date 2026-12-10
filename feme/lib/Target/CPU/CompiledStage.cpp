@@ -456,8 +456,8 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
             orc::ExecutionSession &ES, jitlink::JITLinkMemoryManager &)
             -> Expected<std::unique_ptr<orc::ObjectLayer>> {
           auto Layer = std::make_unique<orc::RTDyldObjectLinkingLayer>(
-              ES, [CreateMemoryManager](const MemoryBuffer &) {
-                return CreateMemoryManager();
+              ES, [CreateMemoryManager](const MemoryBuffer &Object) {
+                return CreateMemoryManager(Object);
               });
           Layer->setOverrideObjectFlagsWithResponsibilityFlags(true);
           Layer->setAutoClaimResponsibilityForObjectSymbols(true);

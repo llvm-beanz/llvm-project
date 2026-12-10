@@ -16,5 +16,8 @@
 # ARENA: Artifact arena plan case=1 calls=0 capacity={{[0-9]+}} restored=1: PASS
 # ARENA: Artifact arena plan case=2 calls=0 capacity={{[0-9]+}} restored=1: PASS
 # ARENA: Artifact arena plan case=3 calls=1 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact planned sections allocated=65 finalized=65 guards=1: PASS
 # ARENA: Artifact arena plan case=4 calls=1 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=5 calls=0 capacity={{[0-9]+}} restored=1: PASS
+# ARENA: Artifact arena plan case=6 calls=0 capacity={{[0-9]+}} restored=1: PASS
 # ARENA: Artifact arena plan imports restored=1: PASS

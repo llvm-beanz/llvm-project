@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <iterator>
 #include <limits>
 #include <new>
 
@@ -51,12 +52,12 @@ constexpr DWORD WorkerOOM = 0xe0460001;
 constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
-constexpr std::uint32_t MaxSections = 32;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 8;
+constexpr std::uint32_t ProtocolVersion = 9;
 constexpr std::uint32_t MaxBindings = 64;
 constexpr std::uint32_t MetadataCapacity = 65536;
 #ifndef FEME_WARP_ISOLATION_WORKER
+constexpr std::uint32_t FixtureSections = 32;
 constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr std::uint32_t SharedCapacity = 65536;
 constexpr DWORD WorkerLimitFlags =
@@ -116,6 +117,7 @@ enum class Request : std::uint32_t {
 struct ArenaPlan {
   std::uint64_t Bytes[3]{};
   std::uint64_t Alignment[3]{};
+  std::uint64_t SectionCount = 0;
 };
 
 struct Packet {
@@ -1343,6 +1345,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
   HANDLE Go, Done;
   std::vector<Section> Sections;
   std::shared_ptr<RemoteLinkState> State;
+  std::uint32_t SectionCapacity = 0;
   bool Failed = false;
 
   bool request(Packet P) {
@@ -1359,7 +1362,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
     P.Operation = Kind;
     P.Size = Size;
     P.Alignment = Alignment;
-    if (Failed || !Size || Sections.size() == MaxSections || !request(P))
+    if (Failed || !Size || Sections.size() == SectionCapacity || !request(P))
       return nullptr;
     auto *Local =
         VirtualAlloc(nullptr, Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1385,7 +1388,8 @@ public:
                               uintptr_t ROSize, llvm::Align ROAlign,
                               uintptr_t RWSize, llvm::Align RWAlign) override {
     ArenaPlan Plan{{CodeSize, ROSize, RWSize},
-                   {CodeAlign.value(), ROAlign.value(), RWAlign.value()}};
+                   {CodeAlign.value(), ROAlign.value(), RWAlign.value()},
+                   SectionCapacity};
     std::memcpy(M.Payload.data(), &Plan, sizeof(Plan));
     Packet P;
     P.Operation = Request::Reserve;
@@ -1394,8 +1398,10 @@ public:
   }
 
   RemoteMemoryManager(Message &M, HANDLE Go, HANDLE Done,
-                      std::shared_ptr<RemoteLinkState> State)
-      : M(M), Go(Go), Done(Done), State(std::move(State)) {
+                      std::shared_ptr<RemoteLinkState> State,
+                      std::uint32_t SectionCapacity)
+      : M(M), Go(Go), Done(Done), State(std::move(State)),
+        SectionCapacity(SectionCapacity) {
     this->State->Managers.push_back(this);
   }
   ~RemoteMemoryManager() override {
@@ -1605,9 +1611,25 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
     auto *Words = reinterpret_cast<const std::uint32_t *>(&M + 1);
     if (transportsCode(M.Mode) || M.Mode == Control::MixedAdmission) {
       auto State = std::make_shared<RemoteLinkState>();
-      auto Link = [&M, Go, Done,
-                   State]() -> std::unique_ptr<llvm::RTDyldMemoryManager> {
-        return std::make_unique<RemoteMemoryManager>(M, Go, Done, State);
+      auto Link = [&M, Go, Done, State](const llvm::MemoryBuffer &Buffer)
+          -> std::unique_ptr<llvm::RTDyldMemoryManager> {
+        auto Object = llvm::object::ObjectFile::createObjectFile(
+            Buffer.getMemBufferRef());
+        if (!Object) {
+          llvm::logAllUnhandledErrors(Object.takeError(), llvm::errs(),
+                                      "Inspect prospective worker object: ");
+          return nullptr;
+        }
+        auto Count =
+            std::distance((*Object)->section_begin(), (*Object)->section_end());
+        if (!(*Object)->isCOFF() || Count < 0 ||
+            std::uint64_t(Count) >= UINT32_MAX) {
+          std::fputs("Invalid prospective worker COFF section count\n", stderr);
+          return nullptr;
+        }
+        // COFF stubs stay within source sections; common symbols can add one.
+        return std::make_unique<RemoteMemoryManager>(M, Go, Done, State,
+                                                     std::uint32_t(Count) + 1);
       };
       auto Notify = [State](const llvm::object::ObjectFile &Object,
                             const llvm::RuntimeDyld::LoadedObjectInfo &Info) {
@@ -1711,11 +1733,13 @@ struct ExecutableArtifact {
   };
   feme::probe::WarpMemoryReservation OwnerCharge, MappingCharge;
   void *Base = nullptr;
-  SIZE_T Used = 0, Capacity = 0;
-  std::array<Section, MaxSections> Sections{};
+  SIZE_T Used = 0, Capacity = 0, CodeCapacity = 0;
+  std::array<Section, FixtureSections> FixtureRows{};
+  llvm::MutableArrayRef<Section> Sections{FixtureRows};
   std::array<HMODULE, MaxBindings> Imports{};
   unsigned ImportCount = 0, MissingSymbols = 0;
-  unsigned Count = 0, Transfers = 0;
+  unsigned Count = 0;
+  std::uint64_t Transfers = 0;
   unsigned Invocations = 0;
   RemoteReflection Reflection;
   std::array<feme::cpu::BoundResourceRange, MaxBindings> Ranges{};
@@ -1740,6 +1764,8 @@ struct ExecutableArtifact {
       S.Registered = false;
     }
 #endif
+    Sections = FixtureRows;
+    Count = 0;
     if (UnwindFailed) {
       // Live unwind tables can still reference this mapping and its imports.
       MappingCharge.retainLeakedBacking();
@@ -1753,6 +1779,7 @@ struct ExecutableArtifact {
       MappingCharge.retainLeakedBacking();
     }
     Base = nullptr;
+    Capacity = CodeCapacity = 0;
     feme::probe::WarpMemoryReservation Released;
     MappingCharge.swap(Released);
     for (unsigned I = 0; I < ImportCount; ++I)
@@ -1851,16 +1878,20 @@ struct ExecutableArtifact {
     }
     MappingCharge.swap(Charge);
     Capacity = Bytes;
+    CodeCapacity = Bytes - SharedCapacity;
     return S_OK;
   }
 
   bool initialize() { return SUCCEEDED(allocateArena(ArtifactLimit)); }
 
-  static HRESULT planCapacity(const ArenaPlan &Plan, SIZE_T &Bytes) {
+  static HRESULT planCapacity(const ArenaPlan &Plan, SIZE_T &Bytes,
+                              SIZE_T &RowBytes) {
     SYSTEM_INFO System{};
     GetSystemInfo(&System);
     UINT64 Packed = 0, Alignment = 1;
     constexpr auto Maximum = std::numeric_limits<SIZE_T>::max();
+    if (!Plan.SectionCount || Plan.SectionCount > UINT32_MAX)
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     for (unsigned I = 0; I < 3; ++I) {
       auto A = Plan.Alignment[I];
       if (!A || (A & (A - 1)) || A > System.dwAllocationGranularity)
@@ -1874,19 +1905,28 @@ struct ExecutableArtifact {
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     // Each admitted section adds at most one alignment gap, its guard and
     // one protection-page rounding gap to RuntimeDyld's declared storage.
-    auto Padding = UINT64(MaxSections) *
-                   (Alignment - 1 + Guard.size() + System.dwPageSize - 1);
-    auto Extra = Padding + SharedCapacity;
-    if (Extra > Maximum - Packed ||
-        Packed + Extra > Maximum - System.dwAllocationGranularity + 1)
+    auto PerSection = Alignment - 1 + Guard.size() + System.dwPageSize - 1;
+    if (Plan.SectionCount > Maximum / PerSection)
       return E_OUTOFMEMORY;
-    Bytes = allocationBytes(SIZE_T(Packed + Extra));
+    auto Padding = Plan.SectionCount * PerSection;
+    if (Plan.SectionCount >
+        (Maximum - System.dwAllocationGranularity + 1) / sizeof(Section))
+      return E_OUTOFMEMORY;
+    RowBytes = allocationBytes(SIZE_T(Plan.SectionCount) * sizeof(Section));
+    for (auto Extra : {Padding, UINT64(SharedCapacity), UINT64(RowBytes)}) {
+      if (Extra > Maximum - Packed)
+        return E_OUTOFMEMORY;
+      Packed += Extra;
+    }
+    if (Packed > Maximum - System.dwAllocationGranularity + 1)
+      return E_OUTOFMEMORY;
+    Bytes = allocationBytes(SIZE_T(Packed));
     return S_OK;
   }
 
   HRESULT transfer(Message &M) {
     auto &P = M.Transfer;
-    if (++Transfers > MaxSections * 4 + Capacity / PacketSize + MaxBindings)
+    if (++Transfers > Sections.size() * 4 + Capacity / PacketSize + MaxBindings)
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     if (P.Operation == Request::Reserve) {
       if (Base || Count || P.Size != sizeof(ArenaPlan) || P.Section ||
@@ -1894,19 +1934,26 @@ struct ExecutableArtifact {
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       ArenaPlan Plan{};
       std::memcpy(&Plan, M.Payload.data(), sizeof(Plan));
-      SIZE_T Bytes = 0;
-      auto Result = planCapacity(Plan, Bytes);
+      SIZE_T Bytes = 0, RowBytes = 0;
+      auto Result = planCapacity(Plan, Bytes, RowBytes);
       if (FAILED(Result))
         return Result;
       Result = allocateArena(Bytes);
       if (FAILED(Result))
         return Result;
+      CodeCapacity = Capacity - SharedCapacity - RowBytes;
+      auto *Rows = reinterpret_cast<Section *>(
+          static_cast<unsigned char *>(Base) + CodeCapacity + SharedCapacity);
+      for (SIZE_T I = 0; I < Plan.SectionCount; ++I)
+        new (Rows + I) Section;
+      Sections = {Rows, SIZE_T(Plan.SectionCount)};
       std::printf("Artifact declared arena packed=%llu/%llu/%llu "
                   "alignment=%llu/%llu/%llu "
+                  "sections=%llu metadata=%zu "
                   "capacity=%zu precharged=1: PASS\n",
                   Plan.Bytes[0], Plan.Bytes[1], Plan.Bytes[2],
                   Plan.Alignment[0], Plan.Alignment[1], Plan.Alignment[2],
-                  Capacity);
+                  Plan.SectionCount, RowBytes, Capacity);
       return S_OK;
     }
     if (P.Operation == Request::Symbol) {
@@ -1979,7 +2026,6 @@ struct ExecutableArtifact {
       SIZE_T Offset = (Used + Alignment - 1) & ~(Alignment - 1);
       SIZE_T Rounded = (SIZE_T(P.Size) + Guard.size() + System.dwPageSize - 1) &
                        ~(SIZE_T(System.dwPageSize) - 1);
-      auto CodeCapacity = Capacity - SharedCapacity;
       if (Offset > CodeCapacity || Rounded > CodeCapacity - Offset)
         return E_OUTOFMEMORY;
       P.Section = Count;
@@ -2256,7 +2302,7 @@ struct ExecutableArtifact {
         R.SharedSize > SharedCapacity - Guard.size() || !R.SharedAlignment ||
         (R.SharedAlignment & (R.SharedAlignment - 1)) ||
         R.SharedAlignment > SharedCapacity ||
-        (reinterpret_cast<std::uintptr_t>(Base) + Capacity - SharedCapacity) %
+        (reinterpret_cast<std::uintptr_t>(Base) + CodeCapacity) %
             R.SharedAlignment)
       return false;
     const auto &Range = R.Ranges[0];
@@ -2359,8 +2405,7 @@ struct ExecutableArtifact {
     Descriptor.Kind = std::uint32_t(feme::cpu::ResourceKind::Raw);
     Descriptor.Flags = feme::cpu::FEME_DESCRIPTOR_UAV;
     Descriptor.AccessGuard = &AccessGuard;
-    auto *Shared =
-        static_cast<unsigned char *>(Base) + Capacity - SharedCapacity;
+    auto *Shared = static_cast<unsigned char *>(Base) + CodeCapacity;
     const auto &Range = Ranges[0];
     feme::cpu::BoundResourceBinding Binding{
         Range.Space, Range.BaseRegister, {&Descriptor, 1}, Range.Namespace};
@@ -3161,9 +3206,10 @@ bool testArenaPlanAdmission() {
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  ArenaPlan Valid{{2 * UINT64(ArtifactLimit), 13, 29}, {16, 8, 4}};
-  SIZE_T Capacity = 0;
-  if (ExecutableArtifact::planCapacity(Valid, Capacity) != S_OK ||
+  ArenaPlan Valid{{2 * UINT64(ArtifactLimit), 13, 29}, {16, 8, 4}, 65};
+  SIZE_T Capacity = 0, RowBytes = 0;
+  if (ExecutableArtifact::planCapacity(Valid, Capacity, RowBytes) != S_OK ||
+      RowBytes < Valid.SectionCount * sizeof(ExecutableArtifact::Section) ||
       Capacity <= ArtifactLimit || Capacity >= Limit - Before) {
     std::fputs("Invalid planned arena test allowance\n", stderr);
     return false;
@@ -3174,12 +3220,16 @@ bool testArenaPlanAdmission() {
       Free, reinterpret_cast<void *>(&observeVirtualFree));
   Message M;
   if (Good) {
-    for (unsigned Case = 0; Case != 5; ++Case) {
+    for (unsigned Case = 0; Case != 7; ++Case) {
       auto Plan = Valid;
       if (Case == 0)
         Plan.Alignment[0] = 3;
       else if (Case == 1)
         Plan.Bytes[0] = UINT64_MAX;
+      else if (Case == 5)
+        Plan.SectionCount = 0;
+      else if (Case == 6)
+        Plan.SectionCount = UINT64_MAX;
       M.Transfer = {};
       M.Transfer.Operation = Request::Reserve;
       M.Transfer.Size = sizeof(Plan);
@@ -3204,6 +3254,8 @@ bool testArenaPlanAdmission() {
           SIZE_T Actual = 0;
           Passed &=
               Result == S_OK && Owner->Base && Owner->Capacity == Capacity &&
+              Owner->Sections.size() == Valid.SectionCount &&
+              Owner->CodeCapacity + SharedCapacity + RowBytes == Capacity &&
               reservationBytes(GetCurrentProcess(), Owner->Base, Actual) &&
               Actual == Capacity && Allocation.Calls == 1 &&
               Allocation.Bytes == Capacity && Allocation.AtAllocate == Limit &&
@@ -3212,13 +3264,46 @@ bool testArenaPlanAdmission() {
           Passed &=
               Owner->transfer(M) == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) &&
               Owner->Base == Identity && Allocation.Calls == 1;
+          for (unsigned I = 0; Passed && I < Valid.SectionCount; ++I) {
+            M.Transfer = {};
+            M.Transfer.Operation = Request::Code;
+            M.Transfer.Size = 16;
+            M.Transfer.Alignment = 16;
+            Passed = Owner->transfer(M) == S_OK && M.Transfer.Section == I;
+            if (!Passed)
+              break;
+            M.Transfer = {};
+            M.Transfer.Operation = Request::Describe;
+            M.Transfer.Section = I;
+            M.Transfer.Size = 16;
+            Passed = Owner->transfer(M) == S_OK;
+            M.Transfer.Operation = Request::Copy;
+            M.Payload.fill(static_cast<unsigned char>(I));
+            Passed &= Owner->transfer(M) == S_OK;
+          }
+          M.Transfer = {};
+          M.Transfer.Operation = Request::Finalize;
+          M.Transfer.Address = reinterpret_cast<std::uintptr_t>(Owner->Base);
+          Passed &= Owner->transfer(M) == S_OK &&
+                    Owner->Count == Valid.SectionCount && Owner->guardsIntact();
+          unsigned Finalized = 0;
+          for (auto &S : Owner->Sections)
+            Finalized += S.Finalized;
+          Passed &= Finalized == Valid.SectionCount;
+          MEMORY_BASIC_INFORMATION Memory{};
+          Passed &= VirtualQuery(Owner->Sections.data(), &Memory,
+                                 sizeof(Memory)) == sizeof(Memory) &&
+                    Memory.Protect == PAGE_READWRITE;
+          std::printf("Artifact planned sections allocated=%u finalized=%u "
+                      "guards=1: %s\n",
+                      Owner->Count, Finalized, Passed ? "PASS" : "FAIL");
           Owner->release();
           Passed &= Allocation.Frees == 1 && Allocation.AtFree[0] == Limit;
         } else {
-          auto Expected = Case == 0 ? HRESULT_FROM_WIN32(ERROR_INVALID_DATA)
-                          : Case == 3
-                              ? HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY)
-                              : E_OUTOFMEMORY;
+          auto Expected =
+              (Case == 0 || Case >= 5) ? HRESULT_FROM_WIN32(ERROR_INVALID_DATA)
+              : Case == 3 ? HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY)
+                          : E_OUTOFMEMORY;
           Passed &= Result == Expected && !Owner->Base &&
                     Allocation.Calls == (Case == 3 ? 1u : 0u) &&
                     !Allocation.Frees && !Allocation.FailAllocate;

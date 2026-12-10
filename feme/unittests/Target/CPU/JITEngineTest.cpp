@@ -14,6 +14,8 @@
 #include "llvm/ExecutionEngine/RTDyldMemoryManager.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
@@ -112,19 +114,30 @@ TEST(JITEngineTest, COFFMemoryManagerFailureIsRecoverable) {
   StageCompileOptions Opts;
   Opts.WaveSize = 4;
   unsigned Calls = 0;
-  auto Stage =
-      CompiledStage::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts,
-                            [&]() -> std::unique_ptr<RTDyldMemoryManager> {
-                              ++Calls;
-                              return nullptr;
-                            });
+  bool SawObject = false;
+  auto Stage = CompiledStage::create(
+      Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts,
+      [&](const MemoryBuffer &Buffer) -> std::unique_ptr<RTDyldMemoryManager> {
+        ++Calls;
+        auto Object =
+            object::ObjectFile::createObjectFile(Buffer.getMemBufferRef());
+        if (!Object) {
+          ADD_FAILURE() << toString(Object.takeError());
+          return nullptr;
+        }
+        SawObject = (*Object)->isCOFF() &&
+                    (*Object)->section_begin() != (*Object)->section_end();
+        return nullptr;
+      });
 #ifdef _WIN32
   EXPECT_THAT_EXPECTED(Stage, Failed());
   EXPECT_GT(Calls, 0u);
+  EXPECT_TRUE(SawObject);
 #else
   EXPECT_THAT_EXPECTED(
       Stage, FailedWithMessage("COFF memory manager requires a COFF target"));
   EXPECT_EQ(Calls, 0u);
+  EXPECT_FALSE(SawObject);
 #endif
 }
 
