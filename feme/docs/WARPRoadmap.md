@@ -1396,6 +1396,18 @@ stack/address lifetimes, production broker/callback integration, public quota
 fixtures, unknown-layout clean refusal and the other W2 operation gates.
 Public bridge24/profile242 and the residency contract are unchanged. W2 is open.
 
+Clean30a673ac6232 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler format diagnostics. Native13 passes112.75s, both
+standalone window paths and the object-buffer/inspection/seven-case arena
+regressions pass, and all eight exact17/19/21-control transports verify80 plans.
+Object bounds are7 rows for empty,10/11 for buffer/CRT and25 for mixed; metadata
+is65536 bytes, with196608-byte empty/buffer/CRT arenas and458752-byte mixed
+arenas. Layout arithmetic,115081216-byte image allowance,946929664-byte
+precreation,552992768-byte baseline, zero active children and compiler-free
+linkage are audited. Actual same-shell-preflight check-feme passes4593 expanded/
+1510 physical cases in726.31s,15 skipped/10 unsupported, preserving267's exact
+names (build-rel\w2-v268-*). This does not close W2.
+
 ### W2 declared-size executable arenas (checkpoint267)
 
 Actual transports now request arenas from RuntimeDyld's declared code/RO/RW

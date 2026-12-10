@@ -814,6 +814,23 @@ rather than accepting a mismatched varargs type. Preserve the interrupted
 source/build/full logs under build-rel\w2-v268-before-format-fix-*; these are
 not completed or failed full-suite evidence.
 
+Clean30a673ac6232 passes rebuilt main/package provenance with matching compiler
+DLL hashes and no compiler format warnings. Native13 passes112.75s; the focused
+object-buffer regression, both standalone window paths, four inspection cases
+and seven arena-plan cases pass. Eight exact17/19/21-control transports pass80
+plans:7 source-plus-common rows for empty,10/11 for buffer/CRT and25 for mixed.
+Each metadata tail is65536 bytes; actual capacities are196608 for empty/buffer/
+CRT and458752 for mixed. Audit every plan's byte/alignment/count/metadata
+arithmetic,115081216 image allowance,946929664 precreation,552992768 baseline,
+zero active children, stage retirement and compiler-free static/PE linkage.
+
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in726.31s,15 skipped/10 unsupported, with exactly checkpoint267's physical
+names. Logs use build-rel\w2-v268-*; session validate_w2_v268.ps1/
+audit_w2_v268.py retain exact clean-source/accounting/linkage/protected-history
+checks. The interrupted pre-format-fix logs remain separate. No large/many-
+section shader execution, production broker quota or W2 closure is claimed.
+
 #### Checkpoint267 declared-size executable arenas
 
 The worker's explicit RuntimeDyld memory manager requests a storage plan before
