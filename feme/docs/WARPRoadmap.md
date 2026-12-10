@@ -1397,6 +1397,15 @@ retirement check. A deterministic delayed-accounting regression fails before
 the fix and passes after, with full charge at every native read and an actual
 zero count before release. Timeout/query failures still retain charge.
 
+Clean8ef815a6bcd0 passes rebuilt main/package provenance with matching compiler
+DLL hashes, native13/111.62s and both standalone window paths. All eight exact
+17/19/21-control transports verify80 actual object plans:262144-byte arenas for
+empty/buffer/CRT fixtures and458752 for mixed resources, with exact layout
+capacity arithmetic, unchanged startup/baseline and946929664 precreation bytes.
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in713.51s,15 skipped/10 unsupported, preserving checkpoint266's exact names
+(`build-rel\w2-v267-*`). W2 remains incomplete.
+
 ### W2 bounded native DLL-image admission (checkpoint266)
 
 The compiler-worker candidate now pins and measures its static DLL closure

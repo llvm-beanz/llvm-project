@@ -823,6 +823,24 @@ three redirected imports. Startup/empty/window focused3 passes3.83s
 (w2-v267-retirement-fixed-lit.log), including normal, cancellation and delayed
 accounting window paths. This repairs synchronization, not acceptance by retry.
 
+At clean8ef815a6bcd0, rebuilt main/package source/device provenance and matching
+compiler DLL hashes pass. Native13 passes111.62s, including delayed job
+accounting. Both standalone window paths pass, followed by the standalone
+inspection and five-case arena-plan tests. All eight exact17/19/21-control
+transports pass80 object plans: empty/buffer/CRT capacity262144 and mixed458752,
+with complete code/RO/RW size/alignment arithmetic independently audited.
+Every mode has946929664 precreation bytes; every retired job restores the
+unchanged552992768 baseline and zero active children. Compiler-free static/PE
+linkage remains exact.
+
+Actual same-shell-preflight check-feme passes4593 expanded/1510 physical cases
+in713.51s,15 skipped/10 unsupported, with exactly checkpoint266's physical
+names. Logs use build-rel\w2-v267-*; session validate_w2_v267.ps1/
+audit_w2_v267.py retain the clean-source, exact-name, plan/accounting/linkage and
+protected-history audits. The earlier failed clean window observation and
+deterministic pre-fix failure remain preserved. No public quota, complete
+transport or W2 closure is claimed.
+
 #### Checkpoint266 bounded native DLL-image admission
 
 Extend the compiler-worker test candidate's startup inventory to pinned static
