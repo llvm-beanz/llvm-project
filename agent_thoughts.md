@@ -154678,3 +154678,72 @@ is claimed.
 
 The preceding9916987 bytes retain SHA256
 558963bde589bae453375cf446130900563f2aa2582dc4406222ed5688322da0.
+
+# W2 checkpoint271: count-sized compiler reflection rows
+
+Protocol11 removes64 inline range/requirement/index rows. A checked canonical
+layout derives aligned row offsets followed by name/signature bytes. The
+worker's actual-count vectors stay inside its private window. The parent
+snapshots scalar counts, validates the canonical wire extent and pre-admits
+both wire bytes and aligned native converted-range rows in one mapping.
+
+Trivial typed row lifetimes begin before byte copies, guarded by compile-time
+trivial-copy/destruction checks. Native stage views borrow counted private rows
+and strings. Reset every view and received/wire extent before free or retained
+cleanup, including repeated stage/artifact release. The normalized-root fixture
+reads counted original requirements directly, eliminating its64-row scratch.
+
+The sixth metadata control copies65 ranges,65 original requirements and65
+static indices, checks every row, converts native ranges and verifies normalized
+root match/mismatch/reader-error/recovery without invoking shader code. Its
+65536 wire bytes plus1560 native converted-range bytes require131072 admitted
+bytes at an exactly full software ledger. Thus native rows cannot hide in a
+wire-only allocation/charge. Existing65561-byte two-packet name/signature
+controls, short quota, native error8, overflow, malformed packets/spans/signature,
+private-header retention and failed-free/repeated-release controls remain.
+
+The initial standalone test expected UINT64_MAX bytes alone to overflow the
+arithmetic layout, although the exact byte count fits and only native rounding
+fails. Add an actual row prefix before that count to test checked-layout
+addition overflow. Preserve the initial failure in
+build-rel\w2-v271-initial-metadata-storage.log; do not relabel it as passing.
+Corrected startup/empty/mixed passes3/29.25s and3/29.29s after strengthening
+the native-tail rounding boundary. Direct empty transport also passes.
+
+Implementationf7b441bbb713 changes no product bridge/profile or selected
+residency contract. Measured owner/transport65536/131072, retained-fault
+552730624, precreation946536448, root image79822848, initial stack10027008,
+DLL allowance35258368, total image115081216, startup125108224 and
+object-derived code/row arena arithmetic remain unchanged.
+
+Cleanf7b441bbb713 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler warnings. Native13 passes122.59s, both standalone
+window paths and all object-buffer/inspection/arena/module controls pass.
+All six metadata cases pass, including the65-row/native-tail boundary.
+Eight exact17/19/21-control transports verify80 plans, compiler-free static/PE
+linkage, actual zero-member job retirement, metadata/code/import retirement
+and unchanged accounting. Timeout controls handle9711-10740 actual symbol
+requests and terminate at1000ms, exercising real pin-table growth.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in682.08s,15 skipped/10 unsupported, preserving checkpoint270's
+exact names. Logs use build-rel\w2-v271-*; session validate_w2_v271.ps1 and
+audit_w2_v271.py retain clean-source/exact-name/accounting/linkage/protected-
+history checks. Evidence6c425b360d47 records these outcomes. Generic Roadmap.md
+is unchanged.
+
+Next establish actual wide executable reflection rather than inferring it from
+storage/root tests: use a finite compute fixture with more than64 distinct live
+resource declarations, counted admitted invocation storage and guarded scalar
+output after worker retirement. Distinct register spaces can preserve separate
+declarations. Existing fixture descriptor heaps remain64 rows; do not mistake
+counted wire storage for removal of every fixture execution capacity.
+
+General shader/signature and multiple-object/common/synthetic execution,
+complete loader/additional-stack/address lifetimes, production worker/callback
+integration, honest public broker quotas, unknown foreign-layout clean refusal
+and remaining admitted-operation matrices still keep W2 open. No new exception,
+compiler-memory exclusion, CTS qualification or W2 closure is claimed.
+
+The preceding9921772 bytes retain SHA256
+917767efdb01a6bd39f0cd8cfa9dd21dc2979ca66aba8cc1e4f99d4195ca19c7.
