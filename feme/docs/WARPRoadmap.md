@@ -1387,6 +1387,18 @@ workers then demonstrate successful adoption. Focused root-compatibility/DXIL/
 isolation/vertex passes4/45.87s; direct DXBC verifies all six adoption cases.
 Measured adoption payloads are704/64/96 bytes on this ARM64 build.
 
+Clean67a19927d2c6 passes rebuilt main/package provenance, matching DLL hashes,
+unchanged exports, native14/126.79s, both private windows and inspection/
+arena/module/metadata controls. Nine original transports still verify90 object
+plans; deadlines handle10375-10892 requests and terminate at1000ms. Both
+standalone owned transports pass all six adoption cases. Static/PE audits retain
+compiler/IR/Object/ORC-free supervisor linkage with the runtime-only ownership
+helper. Native admission measurements remain unchanged. Actual same-shell FeMe
+Vulkan-preflight check-feme passes4594 expanded/1511 physical cases in556.34s,
+15 skipped/10 unsupported, preserving274's exact names
+(build-rel\w2-v275-*). Correct an over-escaped new audit regex against preserved
+successful native logs, then run only the full suite at unchanged source.
+
 This removes the live-outer-owner dependency for these empty stages, not general
 production worker integration. Bound/mixed/wide production-runtime dispatch,
 complete compiler/address/loader lifetimes and all other W2 gates remain open.

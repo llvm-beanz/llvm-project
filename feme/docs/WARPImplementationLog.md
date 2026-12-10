@@ -800,6 +800,21 @@ verifies all six adoption cases. The native builds have no compiler warnings.
 Bound/mixed/wide production dispatch, general worker/callback integration,
 complete lifetime admission and the other W2 acceptance gates remain open.
 
+Clean implementation67a19927d2c6 passes main/package rebuild/provenance and
+matching compiler DLL hashes, unchanged bridge24 exports, native14/126.79s,
+both standalone private windows and all inspection/arena/module/metadata
+controls. Nine existing exact transports verify90 object plans; active timeout
+controls handle10375-10892 requests and stop at1000ms. The two owned standalone
+transports additionally pass all six cases each, with zero final ledgers.
+Compiler/IR/Object/ORC-free static/PE audits include the runtime-only ownership
+helper. Existing native owner/transport/startup/precreation/retained-fault
+measurements remain unchanged. The new auditor initially over-escapes its
+owned-case regex; correct that pattern against the preserved successful native
+logs, without rerunning native commands. Resume the actual full suite at the
+same clean source. Same-shell FeMe Vulkan-preflight check-feme passes4594
+expanded/1511 physical cases in556.34s,15 skipped/10 unsupported, preserving
+274's exact physical name set (build-rel\w2-v275-*).
+
 #### Checkpoint274 compiler-free production compute runtime
 
 Mechanically extract production compute runtime code from WarpShaderCompiler.cpp
