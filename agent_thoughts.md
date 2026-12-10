@@ -155072,3 +155072,54 @@ change or W2 closure is authorized.
 
 The preceding9942478 bytes retain SHA256
 ae210058aa71f7f30acd10b66b8266747f286d241d0273f8050b907e925070e1.
+
+# W2 checkpoint277: transported native image/sampler-heap classification
+
+Implementation10c605b93d59 closes a concrete general-metadata omission:
+the private transport previously omitted SharedShader's independent
+UsesNativeImageOrSamplerHeap flag, so owning adoption defaulted it false.
+Reserved bound image/sampler heap sizes are not an equivalent classification.
+Private protocol12 now copies the actual compiler flag, validates its boolean
+encoding and projects retained private reflection into the owning descriptor.
+Existing finite executable fixtures reject unexpected native flags. Public
+bridge24/profile242 and the selected conservative residency policy do not change.
+
+Reuse real SM6.6 ResourceDescriptorHeap texture and SamplerDescriptorHeap sampler
+fixtures. Each now runs the six owned quota-denial, preserved E_ABORT,
+malformed-callback and successful-adoption cases. After dropping shader and caller
+pipeline references, the retained production pipeline must still have the native
+flag and return its existing E_INVALIDARG before execution. These are capability
+preservation/refusal tests, not native direct-heap execution support or a new
+authorized public refusal exception. Synthetic metadata controls reject flag2,
+check flag1 descriptor projection and reject native flags in ordinary fixtures.
+Focused sampler/isolation/startup validation passes3/58.82s without a failed run.
+
+Clean10c605b93d59 passes rebuilt main/package provenance and matching DLL hashes,
+unchanged exports and exact compiler/IR/Object/ORC-free supervisor dependencies.
+Native15 passes195.30s. Nine original transports still verify90 exact plans;
+nine existing owned transports verify54 cases/plans, and two native-heap
+transports add12 with complete owner/code/metadata/unwind/import retirement and
+zero final ledgers. Both private windows, object-buffer regression and
+inspection/arena/module/metadata admission controls pass. Existing startup,
+precreation, parent, transport, import and fault-arena allowances are unchanged.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4594 expanded/
+1511 physical cases in699.83s,15 skipped/10 unsupported, preserving276's exact
+physical names. Evidence6ac99f0878b5 records results. Retain build-rel\w2-v277-*
+and session prepare_w2_v277.py, validate_w2_v277.ps1 and audit_w2_v277.py.
+Generic feme\docs\Roadmap.md remains unchanged.
+
+A read-only roadmap/production-entry review confirms createShader still invokes
+the in-process compiler through FeMeWarpCompileDXILProgram/FeMeWarpCompileRawDXBC.
+This checkpoint does not repair the measured pre-callback LLVM construction
+counterexample. Next generalize the finite transport metadata/entry contracts
+and integrate the admitted worker/owner path with production compiler callbacks.
+Keep real general shader/original-requirement/signature, symbol/object/common
+support, loader/new-image/additional-stack/address lifetimes, eleven actual
+public quota phases and remaining admitted-operation matrices explicit.
+Unknown foreign-layout public refusal still needs a verified contract or an
+explicit architecture/policy decision; do not repeat HRESULT substitutions,
+invent OOM or silently broaden the sole static-sampler mismatch exception.
+W2 remains incomplete; no task-complete or milestone closure claim is made.
+
+The preceding9946558 bytes retain SHA256
+db920d1adfa25ab562c3534780f8e6cd14816e7e5e8bf287d50e59278b5dbf0a.
