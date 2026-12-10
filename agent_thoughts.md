@@ -154532,3 +154532,71 @@ memory exclusion, CTS qualification or W2 closure is claimed.
 
 The preceding9908701 bytes retain SHA256
 81059381ecfc47dfbf6e7281ba1818c93b707205a8e408f5a018e1e39448265d.
+
+# W2 checkpoint269: count-sized executor module storage
+
+The compiler-free candidate replaces64 import slots and256 enumeration entries
+with fallible allocation-rounded native module rows. Enumeration queries the
+actual required extent and grows before reading again. Pin rows grow from
+reference demand. Both arrays reserve before mapping, hold old/new charges
+during growth and preserve copied rows when old-buffer free fails. Cleanup
+failure returns its actual status and retains backing allowance.
+
+Pre-admit capacity for both temporary module references before lookup. Track
+references whose cleanup fails, retire ordinary references before freeing their
+metadata, and retain metadata when unwind/module cleanup cannot be verified.
+Native enumeration/allocation/cleanup errors remain explicit; zero last-error
+values after failed APIs cannot become success.
+
+Symbol requests no longer consume the unrelated fixed binding-count allowance.
+A single elapsed deadline bounds the complete experimental transaction rather
+than restarting after each packet. The old sleep-only timeout control now
+continuously resolves a real parent symbol until its one-second deadline
+terminates the actual job. Other fixture transactions have30 seconds overall.
+These are test deadlines, not selected production shader/resource limits.
+
+Seven standalone module-storage cases cover short quota, injected native error8
+rollback, exact-full admission/free, overflow, data-preserving growth with
+old/new charge overlap, failed free and failed old-buffer free. The last two
+retain65536 then131072 software bytes. Test-only native cleanup prevents
+physical leaks without reclaiming those conservative software reservations.
+A real symbol lookup denies a one-byte-short row allowance without allocation;
+70 repeated symbol references then survive and retire with exact charge through
+native metadata free. This does not load70 DLLs. Startup/empty/mixed passes
+3/31.44s initially,3/31.28s after preadmission and3/29.02s after ownership
+changes. Implementation commitaf987af20550 includes final native error guards.
+
+Cleanaf987af20550 rebuilds main/package provenance with matching compiler DLL
+hashes and no compiler warnings. Native13 passes123.10s, both standalone
+window paths and the object-buffer/inspection/arena/module controls pass.
+Eight exact17/19/21-control transports verify80 unchanged calculated object
+plans, pinned image inventory, startup/precreation accounting, zero active
+children, stage retirement and compiler-free static/PE linkage. Their timeout
+controls process10090-10758 actual symbol requests and terminate at1000ms,
+also exercising real pin-table growth. Every job restores552992768 bytes.
+
+Actual same-shell FeMe Vulkan-preflight check-feme passes4593 expanded/1510
+physical cases in732.56s,15 skipped/10 unsupported, preserving checkpoint268's
+exact physical names. Logs use build-rel\w2-v269-*; session
+validate_w2_v269.ps1 and audit_w2_v269.py retain clean-source, exact-name,
+accounting/linkage and protected-history checks. Evidence236433225239 records
+these outcomes. The generic Roadmap.md remains unchanged.
+
+Next work is count-sized reflection/signature/binding transport. Message and
+parent reflection currently retain64 rows and64KiB inline metadata; replacing
+them requires measured owner/transport/baseline accounting, retained original
+names/indices/signature fields, malformed-span/semantic rejection before
+execution and private copies surviving shared-transport overwrite. Existing
+ModuleArray allocation/growth/failed-cleanup mechanics can support shared
+native byte storage if generalized with appropriate trivial element lifetime.
+Apply malformed-metadata controls before transmitting a newly serialized blob.
+Do not treat synthetic65-row/large-byte storage checks as shader execution.
+
+Multiple objects and general common/synthetic execution, complete loader/
+additional-stack/address lifetimes, production worker/callback integration,
+honest public broker quotas, unknown foreign-layout clean refusal and remaining
+admitted-operation matrices still keep W2 open. No new refusal exception,
+compiler-memory exclusion, CTS qualification or full W2 closure is claimed.
+
+The preceding9912685 bytes retain SHA256
+6dfa184f132fc5e14aa63d9b5476035e8899e99407c2319c2f753958b37495f6.
