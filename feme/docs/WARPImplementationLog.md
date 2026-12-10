@@ -797,8 +797,22 @@ CBV raw-load ABI; using the existing raw descriptor ABI repairs the fixture
 without changing production lowering/runtime semantics.
 
 The strengthened paired fixtures pass52.48s, including native root
-compatibility (`build-rel\w2-v262-strengthened-lit.log`). Clean main/package,
-eight transport and full regression validation follow. Production bridge24/
+compatibility (`build-rel\w2-v262-strengthened-lit.log`). Clean f72d78adbd42
+builds main/package with matching DLL hashes and native provenance. Native11
+passes104.32s; all eight15/17/19-control transports pass exact control ordering,
+zero-active-child retirement, restored imports, retained metadata and per-job
+482476032-byte retained-fault baseline restoration. The mixed pair has17
+controls each. Runtime helpers resolve parent-pinned __chkstk/powf/sqrtf;
+static and PE import/export inspection confirms the parent remains compiler-free.
+The79785984-byte main image,79822848-byte image allowance,10027008-byte initial
+stack and89849856-byte startup allowance remain unchanged.
+
+Actual same-shell-preflight check-feme passes4591 expanded/1508 unique physical
+cases/806.91s,15 skipped/10 unsupported. Exact-name comparison preserves every
+checkpoint261 case plus Tools/warp-compiler-mixed.dxasm. Final evidence is in
+`build-rel\w2-v262-*`. No production compiler/root/runtime behavior changed;
+checkpoint261's separate943 public/278 root controls are not relabeled as
+rerun evidence. Production bridge24/
 profile242, feature advertisements and residency policy are unchanged.
 General signature/resource validation, additional startup lifetimes, production
 worker integration and remaining admitted-operation matrices still keep W2 open.

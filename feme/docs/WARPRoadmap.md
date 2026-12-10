@@ -1380,8 +1380,13 @@ Independent point/linear/null sampling and CBV/raw-output oracles cover live
 destination/CBV/sampler rebinding, real access denial, cancellation without
 resource access, unwind, guarded storage and recovery. Duplicate logical ranges
 with disjoint physical slots and incorrect image dimensions reject without
-invocation. The strengthened paired fixtures pass52.48s; clean regression
-validation follows. Private test protocol6 adds only the mixed fixture selector;
+invocation. The strengthened paired fixtures pass52.48s. Clean f72d78adbd42
+passes native11/104.32s, all eight exact transport controls and actual
+check-feme4591 expanded/1508 physical cases/806.91s,15 skipped/10 unsupported.
+Every checkpoint261 physical name is retained, plus the new mixed DXBC fixture.
+Main/package provenance and matching DLL hashes pass; the startup admission
+and482476032-byte retained-fault baseline remain unchanged.
+Private test protocol6 adds only the mixed fixture selector;
 bridge24/profile242 and production compilation remain unchanged.
 
 This closes the empty/raw-only experimental metadata-fixture restriction,
