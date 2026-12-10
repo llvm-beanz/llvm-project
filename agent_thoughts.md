@@ -154145,3 +154145,53 @@ W2 remains incomplete; no product exclusion or new product limit is added.
 
 The preceding9884904 bytes retain SHA256
 eec2481833432a629b51f68680afbd2749cbb6264cb2a87588ed792a33075f05.
+
+# W2 checkpoint263: transported compute-signature validation
+
+Implementation30403bffe634 validates the compute signature before stage import:
+exactly the canonical two-word header, shared Core SignatureAbiVersion and zero
+conventional I/O elements. Compute system values use frame fields. Header-only
+use of the shared version constant adds no Core/compiler library or allocating
+deserializer. Private protocol7 adds wrong-version and nonzero-count packets
+with otherwise valid spans to every transport profile. Both reject without
+generated-code invocation; final normal execution recovers.
+
+Six focused fixtures pass65.03s. Clean30403bffe634 main/package builds have
+matching compiler DLL hashes and native provenance. Native11 passes154.73s.
+All eight17/19/21-control transports pass exact control order, both semantic
+signature rejections, zero active children, restored imports, retained metadata
+and per-job482476032-byte retained-fault baseline restoration. Static/PE linkage
+remains compiler-free. Actual image79785984, admitted image79822848, initial
+stack10027008 and startup allowance89849856 are unchanged.
+
+Actual same-shell-preflight check-feme passes4591 expanded/1508 unique physical
+cases/860.89s,15 skipped/10 unsupported, preserving checkpoint262's exact names.
+Evidence commit02e9a4108613 and build-rel\w2-v263-* record those results.
+Bridge24/profile242, production behavior and residency policy are unchanged.
+W2 remains incomplete.
+
+A separate bounded Windows diagnostic explores worker-window repartition,
+not production admission. A creation-time16MiB job contains a child with4MiB
+of real guarded private storage. At a debug event its background counter remains
+2 across25ms, demonstrating the observed all-thread stop. Windows permits
+lowering the job/process ceiling below current private usage: the call succeeds
+while observed usage remains5165056 bytes. A production partition must therefore
+measure stopped current usage and refuse an undersized new ceiling; successful
+SetInformationJobObject alone is insufficient. Raising to16MiB minus65536
+permits a real parent65536-byte allocation. The child then observes a real
+over-ceiling allocation denial, recovers, preserves its storage and exits;
+parent guards and zero active children pass. This does not yet transfer actual
+ledger ownership or establish total startup/residency accounting.
+
+The standalone source/executable/object remain in the session files directory
+as worker_debug_window.*; build-rel\w2-private-window-{probe,thread-probe}.*
+retain output. It uses documented debug/job APIs, sccache, native ARM64,
+normal CRT startup, Windows subsystem and /W4 /WX, without host pressure.
+Next: integrate a checked existing-charge transfer with the real process-wide
+ledger and test native repartition/rollback/retirement before using dynamic
+worker windows in the production broker. General resource transport, remaining
+loader/stack/address startup charges, production worker/callback integration,
+unknown foreign-layout clean refusal and W2 operation matrices remain open.
+
+The preceding9888082 bytes retain SHA256
+803ded2a41c3243b3bb7632191226502ed58b7ca77895fd34d410ef6a8132019.
