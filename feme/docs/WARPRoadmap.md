@@ -1382,7 +1382,12 @@ Native9 pass47.68s after updating the empty-root admission expectation to its
 actual smaller ownership. The packaged warning-clean build also audits the new
 compiler export. Removing real storage changes quota alignment: three fewer
 timestamp rows restore the measured control-block denial window, and all11
-distinct denial diagnostics/recovery pass. Full clean regressions are pending.
+distinct denial diagnostics/recovery pass. Clean2b12f9a48172 passes native9/
+48.50s, exact943 public controls/327.76s (941 required), and278 additional
+public root/unbounded/indirect controls/134.42s. All six worker transports and
+actual native/normalized-root allocation controls pass. Actual same-shell
+FeMe-preflight `check-feme` passes4590 expanded/1507 unique physical in535.47s,
+15 skipped/10 unsupported, preserving every physical name from251.
 This removes a concrete native construction/reparse gap, not general compiler
 construction, full worker/lifetime admission or the other W2 gates.
 
@@ -1398,8 +1403,8 @@ including2033 static samplers; malformed-reader and recovery cases also pass.
 An actual compiler-import probe calibrates four requests/192 bytes, observes
 one504-byte request in the old positive parser, and zero requests in normalized
 positive, uncovered, malformed and recovery calls. Imports are restored.
-Native UMD integration and removal of serialization remain required; this
-additive foundation does not close production compiler admission or W2.
+Checkpoint253 above integrates the native UMD and removes its serialization;
+this additive foundation does not close production compiler admission or W2.
 
 ### W2 native root-validation scratch (checkpoint251)
 

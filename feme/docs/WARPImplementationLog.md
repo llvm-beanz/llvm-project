@@ -800,7 +800,22 @@ Native PE imports contain no D3D12Serialize entry. Preserve all failed logs;
 evidence is `build-rel\w2-v253-{initial-*,root-charge-*,corrected-package-build,
 root-memory-admission,export-*,quota-calibration-build,
 calibrated-memory-admission,native-imports}.log`.
-Clean committed public/full regressions remain pending. General original
+Clean2b12f9a48172 passes native9/48.50s, exact943 public/327.76s (941 required),
+all11 quota phases, ownership/three existing actual allocator probes and all
+six paired worker transports with native-stage retirement. Nine actual native
+root allocation controls preserve prior statuses and zero requests. The actual
+normalized bridge probe again observes legacy1/504 versus normalized zero on
+positive/uncovered/malformed/recovery, with calibration4/192 and restored imports.
+An additional exact278 public compute-root-validation/indirect-root/unbounded/
+large-static selection passes134.42s. Actual same-shell FeMe-preflight
+check-feme passes4590 expanded/1507 unique physical in535.47s,15 skipped/
+10 unsupported; exact physical names equal251. The independent final audit
+checks actual selection names, source identity, counts and allocator results.
+Compiler construction remains a counterexample: warmed success observes585/
+152444 and first-callback denial583/151356 before admission (requests/cumulative
+requested bytes, not retained/live/peak/total memory). Logs:
+`build-rel\w2-v253-{committed-*,check-feme,construction,full-source}.log`.
+General original
 metadata transport, fallible parent ownership, compiler/worker full lifetime
 admission, unknown-layout clean refusal and remaining W2 operations stay open.
 
