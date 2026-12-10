@@ -153673,3 +153673,79 @@ Commit this append alone/last, relink main/package, then check exact final
 provenance and the focused gate against the fully tested functional sources.
 The preceding9852821 bytes retain SHA256
 96fe94c736b446a7624cc30ac6e3a79394bc5c1363a31eab772c7c61149813c3.
+
+# W2 checkpoints252-253: native normalized-root admission
+
+## Status and implementation record
+
+W2 remains incomplete. Checkpoint252 adds an allocation-free borrowed private
+root bridge over the existing shared compatibility checker and complete retained
+original requirements. Existing layouts, serialized API and bridge24 remain.
+Every declared row is checked; callback failures retain their HRESULT, including
+failure after initial validation. S_FALSE within a declared count is malformed,
+not EOF. Diagnostics use bounded scalar fields. Existing compatibility cases
+compare both interfaces, including2033 static samplers; malformed and late-reader
+failure/recovery cases are added. Implementation e22d98a42eee.
+
+Checkpoint253 integrates actual native owner readers under RootSignatureLock.
+It removes serialized root ownership/charges, scratch conversions and the native
+D3D12 serializer call, including its pre-size-admission Blob construction.
+Native validation preserves known/local flags and cross-class table-slot
+overlap; same-class aliases with disjoint registers remain legal. Focused native
+controls cover adjacent/APPEND/unbounded slots, guarded failed outputs and fresh
+recovery. Implementation2b12f9a48172; evidence998175a10337.
+
+## Validation and preserved failures
+
+The actual compiler CRT-import probe calibrates4 requests/192 bytes. Equivalent
+legacy positive validation requests504 bytes once; normalized positive,
+uncovered, malformed and recovery calls request zero. Imports restore.
+The nine actual native root validation probes preserve prior statuses and zero
+allocation requests. The existing actual native serializer flag probe observes
+2049 accepted/2047 rejected/zero unexpected across4096 combinations.
+
+Initial252 test compilation catches an Invalid local-name collision; rename the
+old byte fixture InvalidBytes. Initial253 native tests catch the stale empty-root
+minimum charge, now exactly its owner size rather than a serialized owner too.
+Package /W4 /WX catches Flags shadowing; rename RootFlags. The explicit compiler
+export audit catches the additive bridge export; update its allowlist.
+The first packaged quota run returns success but fails independent phase audit:
+both intended reflection/control-block cases reach reflection. Actual query
+rows account for16 bytes each. With693 bytes before a708-byte reflection request,
+three fewer timestamp rows leave33 bytes after reflection for genuine104-byte
+control-block denial. Change8422 to8419; retain every distinct phase diagnostic.
+No warning suppression, dummy storage/charge or earlier-phase substitution.
+All initial failed build/test/audit logs remain under build-rel.
+
+Clean2b12f9a48172 passes native9/48.50s, exact943 public controls/327.76s
+(941 required), all11 quota phases, ownership/three existing actual allocation
+probes and all six paired transports with stage retirement. Exact278 additional
+public compute-root/indirect-root/unbounded/large-static controls pass134.42s.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4590 expanded/
+1507 unique physical in535.47s,15 skipped/10 unsupported. Every physical name
+equals251. Independent final audit verifies source, exact selections, result
+classes/counts and actual native/bridge allocator observations. Native PE imports
+have no D3D12Serialize entry. Compiler construction remains unadmitted:
+warmed success585/152444 and first-callback denial583/151356 requests/cumulative
+requested bytes before admission; these are not retained/live/peak/total bytes.
+Evidence is build-rel\w2-v252-* and build-rel\w2-v253-*; session validators
+validate_w2_v253.ps1 and audit_w2_v253.py retain exact audits.
+
+## Remaining work
+
+Continue complete original binding/reflection/signature/side-effect transport,
+fallible parent artifact ownership and production compiler-free worker
+integration. Charge all startup/image/stack/worker/shared/artifact lifetimes
+against the same process-wide cap; do not exclude compiler memory or treat
+prototype capacities as production admission. Existing4MiB fixtures need honest
+phase-specific redesign if real worker infrastructure cannot fit. Unknown
+foreign-layout clean refusal still needs a verified contract or explicit
+architecture/policy decision; the only approved exception remains static-sampler
+filter mismatch option2. Other admitted binding/view/counter/state/query/
+indirect/removal matrices stay open. No shared-host pressure testing.
+
+This append records implementation decisions and observed results only.
+Commit it alone, relink main/package, and verify exact final provenance and
+focused controls against the fully tested functional sources. The preceding
+9858167 bytes retain SHA256
+a2a8b23e4188bab3bdf64b08bb2c5461b07539ee804f835d7bd6f3cdf70931b4.
