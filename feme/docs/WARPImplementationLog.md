@@ -847,6 +847,13 @@ execution; after fixing it, the external-symbol regression above failed.
 After the protocol correction, all three focused files pass in14.69s.
 The final five-case raw/DXIL service tests and general-compute regression
 pass all three focused files in16.22s with a warning-free build.
+Clean2175aa996e11 passes native16 in283.18s, ten standalone raw/DXIL
+service cases, matching packaged DLL/source provenance, unchanged exports
+and exact runtime-only link closure (including FeMeWarpCompilerService).
+Actual same-shell FeMe check-feme passes4595 expanded/1512 physical cases
+in796.41s,15 skipped/10 unsupported, exact292 passing names. Preserve
+build-rel\w2-v293-* and session293 validator/auditor artifacts. These results
+validate the symbol-miss correction as well as the final service source.
 This remains a private compute-only service, not production routing or W2
 closure. All-stage validation/packaging/discovery and other W2 gates remain.
 

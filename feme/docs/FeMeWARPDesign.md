@@ -1823,6 +1823,10 @@ Raw/DXIL controls exercise poisoned descriptors, workspace-only execution,
 cancellation/recovery, adoption/late-cleanup/combined failures and first-owner
 admission refusal. This private service remains compute-only; it does not
 replace the public all-stage frontend or select new product limits.
+Clean2175aa996e11 passes native16/283.18s and ten standalone raw/DXIL
+service cases, runtime-only link/export/provenance checks and actual
+same-shell FeMe check-feme4595 expanded/1512 physical PASS in796.41s
+(15 skipped/10 unsupported, exact292 passing names).
 
 Checkpoint292 extracts the actual HRESULT job into FeMeWarpCompilerSupervisor.
 The caller supplies an admitted artifact, explicit worker path/private-transfer

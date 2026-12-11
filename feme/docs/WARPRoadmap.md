@@ -1378,6 +1378,9 @@ and recovery, poisoned source descriptors, adoption refusal, late native
 cleanup failure, combined failure and first-owner admission refusal.
 The existing unresolved-symbol protocol reply remains legal only when the
 artifact records that miss; other positive callback results remain errors.
+Clean2175aa996e11 passes native16/283.18s, ten standalone service cases
+and check-feme4595 expanded/1512 physical PASS in796.41s, with exact292
+passing names,15 skipped/10 unsupported and matching packaged provenance.
 
 This is not production frontend routing. All-stage metadata/signature
 validation, runtime-only packaging and module-relative discovery still
