@@ -222,7 +222,7 @@ enum class SignatureFrequency : uint8_t {
 /// operations and cross-stage linkage need to retain both source identity
 /// and executable linkage for a single element (see "Signature reflection"
 /// in feme/docs/FeMeGraphicsDesign.md).
-struct SignatureElement {
+template <typename NameT> struct BasicSignatureElement {
   /// A stable numeric ID, unique within one entry point's `EntrySignature`.
   /// Canonical stage operations refer to elements by this ID rather than by
   /// semantic string; import metadata separately maps IDs back to DXIL
@@ -250,7 +250,7 @@ struct SignatureElement {
   /// semantic (e.g. it was authored directly against a location). Direct3D
   /// links compatible signatures by semantic name/index; `SemanticIndex` is
   /// only meaningful when this is non-empty.
-  std::string SemanticName;
+  NameT SemanticName;
   uint32_t SemanticIndex = 0;
 
   SignatureSystemValue SystemValue = SignatureSystemValue::None;
@@ -441,6 +441,8 @@ struct SignatureElement {
   /// variables. Only meaningful when `XfbBuffer` has a value.
   uint32_t XfbStride = 0;
 };
+
+using SignatureElement = BasicSignatureElement<std::string>;
 
 /// One entry point's whole signature: its input, output, patch-input and
 /// patch-output elements together, distinguished by each element's own

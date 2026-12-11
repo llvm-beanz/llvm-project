@@ -8,8 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "WarpCompilerReflection.h"
-#include "feme/Core/Signature.h"
-#include "llvm/Support/Endian.h"
+#include "feme/Core/SignatureView.h"
 
 #include <algorithm>
 #include <array>
@@ -76,11 +75,12 @@ bool feme::warp::transport::validComputeReflection(
       (R.SharedAlignment & (R.SharedAlignment - 1)))
     return false;
   // Compute system values live in the frame ABI, not user I/O elements.
+  llvm::ArrayRef<feme::SignatureElementView> Elements;
   if (R.Signature.Size != 2 * sizeof(std::uint32_t) ||
-      llvm::support::endian::read32le(R.Metadata.data() + R.Signature.Offset) !=
-          feme::SignatureAbiVersion ||
-      llvm::support::endian::read32le(R.Metadata.data() + R.Signature.Offset +
-                                      sizeof(std::uint32_t)) != 0 ||
+      !feme::readSignatureView(
+          R.Metadata.slice(R.Signature.Offset, R.Signature.Size), {},
+          Elements) ||
+      !feme::verifySignatureView(Elements, {}) ||
       !std::is_sorted(R.StaticHeapIndices.begin(), R.StaticHeapIndices.end()) ||
       std::adjacent_find(R.StaticHeapIndices.begin(),
                          R.StaticHeapIndices.end()) !=

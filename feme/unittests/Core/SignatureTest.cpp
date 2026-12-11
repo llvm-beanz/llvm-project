@@ -7,10 +7,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Core/Signature.h"
+#include "feme/Core/SignatureView.h"
 
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
+
+#include <array>
 
 using namespace feme;
 using namespace llvm;
@@ -335,33 +339,41 @@ TEST(SignatureTest, SerializeParseRoundTrips) {
   Expected<EntrySignature> Parsed = parseSignature(Bytes);
   ASSERT_THAT_EXPECTED(Parsed, Succeeded());
   ASSERT_EQ(Parsed->Elements.size(), Sig.Elements.size());
+  std::vector<SignatureElementView> Scratch(Sig.Elements.size());
+  ArrayRef<SignatureElementView> Borrowed;
+  ASSERT_TRUE(readSignatureView(Bytes, Scratch, Borrowed));
+  ASSERT_EQ(Borrowed.size(), Sig.Elements.size());
 
   for (size_t I = 0, E = Sig.Elements.size(); I != E; ++I) {
     const SignatureElement &Want = Sig.Elements[I];
-    const SignatureElement &Got = Parsed->Elements[I];
-    EXPECT_EQ(Got.ElementID, Want.ElementID);
-    EXPECT_EQ(Got.Direction, Want.Direction);
-    EXPECT_EQ(Got.Location, Want.Location);
-    EXPECT_EQ(Got.Index, Want.Index);
-    EXPECT_EQ(Got.SemanticName, Want.SemanticName);
-    EXPECT_EQ(Got.SemanticIndex, Want.SemanticIndex);
-    EXPECT_EQ(Got.SystemValue, Want.SystemValue);
-    EXPECT_EQ(Got.ComponentType, Want.ComponentType);
-    EXPECT_EQ(Got.BitWidth, Want.BitWidth);
-    EXPECT_EQ(Got.FirstComponent, Want.FirstComponent);
-    EXPECT_EQ(Got.ComponentCount, Want.ComponentCount);
-    EXPECT_EQ(Got.RowCount, Want.RowCount);
-    EXPECT_EQ(Got.Interpolation, Want.Interpolation);
-    EXPECT_EQ(Got.Frequency, Want.Frequency);
-    EXPECT_EQ(Got.Stream, Want.Stream);
-    EXPECT_EQ(Got.FromInputPatch, Want.FromInputPatch);
-    EXPECT_EQ(Got.RowCountIsVertexArray, Want.RowCountIsVertexArray);
-    EXPECT_EQ(Got.XfbBuffer, Want.XfbBuffer);
-    EXPECT_EQ(Got.XfbOffset, Want.XfbOffset);
-    EXPECT_EQ(Got.XfbStride, Want.XfbStride);
-    EXPECT_EQ(Got.XfbInstanceRows, Want.XfbInstanceRows);
-    EXPECT_EQ(Got.XfbInstanceStride, Want.XfbInstanceStride);
-    EXPECT_EQ(Got.CapturedSelfIndex, Want.CapturedSelfIndex);
+    auto Check = [&](const auto &Got) {
+      EXPECT_EQ(Got.ElementID, Want.ElementID);
+      EXPECT_EQ(Got.Direction, Want.Direction);
+      EXPECT_EQ(Got.Location, Want.Location);
+      EXPECT_EQ(Got.Index, Want.Index);
+      EXPECT_EQ(Got.SemanticName, Want.SemanticName);
+      EXPECT_EQ(Got.SemanticIndex, Want.SemanticIndex);
+      EXPECT_EQ(Got.SystemValue, Want.SystemValue);
+      EXPECT_EQ(Got.ComponentType, Want.ComponentType);
+      EXPECT_EQ(Got.BitWidth, Want.BitWidth);
+      EXPECT_EQ(Got.FirstComponent, Want.FirstComponent);
+      EXPECT_EQ(Got.ComponentCount, Want.ComponentCount);
+      EXPECT_EQ(Got.RowCount, Want.RowCount);
+      EXPECT_EQ(Got.Interpolation, Want.Interpolation);
+      EXPECT_EQ(Got.Frequency, Want.Frequency);
+      EXPECT_EQ(Got.Stream, Want.Stream);
+      EXPECT_EQ(Got.FromInputPatch, Want.FromInputPatch);
+      EXPECT_EQ(Got.RowCountIsVertexArray, Want.RowCountIsVertexArray);
+      EXPECT_EQ(Got.XfbBuffer, Want.XfbBuffer);
+      EXPECT_EQ(Got.XfbOffset, Want.XfbOffset);
+      EXPECT_EQ(Got.XfbStride, Want.XfbStride);
+      EXPECT_EQ(Got.XfbBufferArrayStride, Want.XfbBufferArrayStride);
+      EXPECT_EQ(Got.XfbInstanceRows, Want.XfbInstanceRows);
+      EXPECT_EQ(Got.XfbInstanceStride, Want.XfbInstanceStride);
+      EXPECT_EQ(Got.CapturedSelfIndex, Want.CapturedSelfIndex);
+    };
+    Check(Parsed->Elements[I]);
+    Check(Borrowed[I]);
   }
 }
 
@@ -443,6 +455,103 @@ TEST(SignatureTest, ParseRejectsUnknownSystemValue) {
   EXPECT_THAT_ERROR(Parsed.takeError(), Failed<StringError>(testing::Property(
                                             &StringError::getMessage,
                                             testing::HasSubstr("unknown"))));
+}
+
+TEST(SignatureTest, BorrowedNamesAndScratchStayCallerOwned) {
+  EntrySignature Sig;
+  Sig.Elements.push_back(validInputElement(UINT32_MAX));
+  Sig.Elements.push_back(validInputElement(0));
+  Sig.Elements[0].SemanticName.assign(300, 'a');
+  auto Bytes = serializeSignature(Sig);
+  std::array<SignatureElementView, 2> Scratch;
+  std::array<uint32_t, 2> IDs;
+  ArrayRef<SignatureElementView> Elements;
+  ASSERT_TRUE(readSignatureView(Bytes, Scratch, Elements));
+  ASSERT_EQ(Elements.data(), Scratch.data());
+  ASSERT_EQ(Elements.size(), 2u);
+  constexpr size_t NameOffset = 8 + 6 * sizeof(uint32_t);
+  EXPECT_EQ(Elements[0].SemanticName.data(),
+            reinterpret_cast<const char *>(Bytes.data() + NameOffset));
+  EXPECT_EQ(Elements[0].SemanticName, Sig.Elements[0].SemanticName);
+  Bytes[NameOffset] = 'b';
+  EXPECT_EQ(Elements[0].SemanticName.front(), 'b');
+  EXPECT_TRUE(verifySignatureView(Elements, IDs));
+  EXPECT_EQ(IDs[0], 0u);
+  EXPECT_EQ(IDs[1], UINT32_MAX);
+  EXPECT_EQ(Elements[0].ElementID, UINT32_MAX);
+}
+
+TEST(SignatureTest, BorrowedScratchRefusalDoesNotPublishOrOverwrite) {
+  EntrySignature Sig;
+  Sig.Elements.push_back(validInputElement(0));
+  Sig.Elements.push_back(validInputElement(1));
+  auto Bytes = serializeSignature(Sig);
+  std::array<SignatureElementView, 1> Short;
+  Short[0].ElementID = 1234;
+  ArrayRef<SignatureElementView> Elements(Short);
+  SignatureReadFailure Failure;
+  EXPECT_FALSE(readSignatureView(Bytes, Short, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::InsufficientScratch);
+  EXPECT_TRUE(Elements.empty());
+  EXPECT_EQ(Short[0].ElementID, 1234u);
+  std::array<SignatureElementView, 2> Scratch;
+  ASSERT_TRUE(readSignatureView(Bytes, Scratch, Elements));
+  std::array<uint32_t, 1> IDs;
+  EXPECT_FALSE(verifySignatureView(Elements, IDs));
+}
+
+TEST(SignatureTest, BorrowedValidationSharesOwnedStructuralRules) {
+  auto Sig = makeRichSignature();
+  auto Check = [&] {
+    auto Bytes = serializeSignature(Sig);
+    std::vector<SignatureElementView> Scratch(Sig.Elements.size());
+    std::vector<uint32_t> IDs(Sig.Elements.size());
+    ArrayRef<SignatureElementView> Elements;
+    EXPECT_TRUE(readSignatureView(Bytes, Scratch, Elements));
+    EXPECT_EQ(verifySignatureView(Elements, IDs), verifySignature(Sig));
+    return verifySignatureView(Elements, IDs);
+  };
+  EXPECT_TRUE(Check());
+  Sig.Elements[1].ElementID = Sig.Elements[0].ElementID;
+  EXPECT_FALSE(Check());
+  Sig = makeRichSignature();
+  Sig.Elements[0].ComponentCount = 0;
+  EXPECT_FALSE(Check());
+  Sig = makeRichSignature();
+  Sig.Elements.back().XfbInstanceRows = 3;
+  EXPECT_FALSE(Check());
+}
+
+TEST(SignatureTest, BorrowedMalformedFramingIsBounded) {
+  EntrySignature Sig;
+  Sig.Elements.push_back(validInputElement(0));
+  auto Original = serializeSignature(Sig);
+  std::array<SignatureElementView, 1> Scratch;
+  ArrayRef<SignatureElementView> Elements;
+  SignatureReadFailure Failure;
+  auto Bytes = Original;
+  support::endian::write32le(Bytes.data() + sizeof(uint32_t), UINT32_MAX);
+  SignatureReader Header(Bytes);
+  EXPECT_FALSE(Header.valid());
+  EXPECT_FALSE(readSignatureView(Bytes, Scratch, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::TruncatedField);
+  EXPECT_THAT_EXPECTED(parseSignature(Bytes), Failed());
+  Bytes = Original;
+  support::endian::write32le(Bytes.data() + 3 * sizeof(uint32_t), UINT32_MAX);
+  EXPECT_FALSE(readSignatureView(Bytes, Scratch, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::UnknownEnum);
+  Bytes = Original;
+  support::endian::write32le(Bytes.data() + 7 * sizeof(uint32_t), UINT32_MAX);
+  EXPECT_FALSE(readSignatureView(Bytes, Scratch, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::TruncatedName);
+  Bytes = Original;
+  Bytes.pop_back();
+  EXPECT_FALSE(readSignatureView(Bytes, Scratch, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::TruncatedField);
+  Bytes = Original;
+  Bytes.push_back(0);
+  EXPECT_FALSE(readSignatureView(Bytes, Scratch, Elements, &Failure));
+  EXPECT_EQ(Failure.Error, SignatureReadError::TrailingBytes);
 }
 
 } // namespace

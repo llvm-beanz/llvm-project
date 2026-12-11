@@ -28,7 +28,8 @@ add_warp_stage_ownership()
 
 add_feme_library(FeMeWarpCompilerReflection STATIC PARTIAL_SOURCES_INTENDED
   WarpCompilerReflection.cpp
-  DISABLE_INSTALL)
+  DISABLE_INSTALL
+  LINK_LIBS PRIVATE FeMeSignatureRuntime)
 target_compile_definitions(FeMeWarpCompilerReflection PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN)
 

@@ -1366,6 +1366,22 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared borrowed signature decoding (checkpoint296)
+
+FeMeSignatureRuntime provides a shared ABI9 decoder and structural rules for
+owned and borrowed signatures. Borrowed names reference the serialized bytes;
+element records and ID-sorting scratch belong to the caller. Null-diagnostic
+validation allocates no storage. Reject impossible record counts before the
+owned parser reserves memory. Compute reflection uses the shared decoder
+without relaxing its empty-signature requirement or adding scratch admission.
+
+All32 signature tests, including four borrowed-decoding cases, and focused
+raw/DXIL/general controls pass3/16.82s. Rich round trips compare every field;
+borrowed lifetime, scratch refusal, malformed framing/enums and structural
+rejection are covered. This is a runtime-only validation prerequisite, not
+admitted nonempty transported signatures or production all-stage routing.
+Those tasks and the other W2 acceptance gates remain open.
+
 ### W2 stage-aware admitted runtime construction (checkpoint295)
 
 RuntimeShaderDesc/adoptShader retain conventional stage identity, borrowed

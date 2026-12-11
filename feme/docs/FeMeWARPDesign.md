@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint296 introduces FeMeSignatureRuntime, an LLVM-Support-only shared
+signature decoder and structural validator. ABI9 remains27 fixed DWORDs plus
+semantic-name bytes per element. Owned and borrowed element models share
+fields; borrowed names reference caller-retained bytes. readSignatureView
+uses caller-owned record storage, clears its output on failure and publishes
+only complete decoding. verifySignatureView uses separate caller-owned
+ID-sorting scratch and allocates nothing with a null diagnostic stream.
+The owned parser uses the same decoder and rejects impossible record counts
+before reserving its vector. Structural checks are shared private helpers.
+
+The compute reflection validator uses this API without changing its strict
+eight-byte empty-signature contract or adding scratch allocation. Nonempty
+transported signatures require explicitly admitted, count-sized record and
+ID scratch with correct failure/retirement behavior before all-stage routing.
+All32 signature cases and focused raw/DXIL/general3/16.82s pass; these do not
+prove transported graphics shaders or complete compiler-memory admission.
+
 Checkpoint295 factors admitted construction into adoptShader with a
 RuntimeShaderDesc carrying actual conventional stage identity. Preserve
 resource/group/shared/signature/guard fields and their admitted storage.

@@ -824,6 +824,35 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint296 shared borrowed signature decoding
+
+Factor signature framing/enumerator decoding into SignatureReader, sharing
+the fixed fields between owned strings and borrowed StringRefs. Keep ABI9
+and its27 fixed DWORDs unchanged. The owned parser copies decoded fields;
+readSignatureView publishes only after complete decoding into caller storage.
+Reject impossible element counts before owned reserve. Borrowed verification
+uses caller-owned ID-sorting scratch and shared structural rules rather than
+an allocating DenseSet. Keep shared implementation helpers private.
+
+FeMeSignatureRuntime links LLVM Support only. Compute reflection now calls
+the borrowed API with zero scratch while retaining the exact eight-byte,
+zero-element signature contract. The decoder object's only undefined
+dependencies are Twine/raw_ostream output, assertion/security support and
+memmove; it references no allocation or compiler/IR entry point.
+
+All32 SignatureTest cases pass, including four new focused cases for borrowed
+names/lifetime and sorting, scratch refusal without publication/overwrite,
+shared structural rejection and bounded malformed framing/enums. Extend the
+rich round trip to both models and compare every field. Native focused
+raw/DXIL/general controls pass3/16.82s. The initial dependency rebuild exposed
+three pre-existing IRBuilder deprecation warnings in CanonicalizeStage.cpp;
+no warning suppression or unrelated source change was made.
+
+Nonempty transported signature scratch still needs explicit admission, and
+stage-aware producer/reply validation must precede production routing.
+No new graphics transport, public acceptance, ABI/profile or policy claim.
+All other W2 gates remain open.
+
 #### Checkpoint295 stage-aware runtime construction
 
 Replace the compute-specific descriptor with RuntimeShaderDesc and factor the
