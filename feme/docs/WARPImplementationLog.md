@@ -824,6 +824,39 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint299 shared borrowed serialized-root validation
+
+Add RootSignatureView to FeMeDXILBindingRuntime. Decode validated raw RTS0
+bytes on demand without records, scratch or allocated diagnostics; failures
+carry static messages and clear output. The owner must retain unchanged source.
+Move raw framing and structural rules from RootBindingPlan::parse into this
+shared decoder; the owned parser copies all fields through the validated view.
+Keep the original strict LLVMObject container reader unchanged.
+
+Preserve 1.0/1.1 parameter/range/sampler enums, flags,64-DWORD cost, visibility,
+APPEND and overflow checks, mixed-table and cross-class slot conflicts,
+register overlap and static-sampler conflicts. Same-class table-slot aliases,
+unbounded ranges with explicit following offsets, noncontiguous/backward data
+and sampler-before-parameter storage stay supported. The internal C++ cursor
+carries resolved table offset so projection remains linear; pairwise structural
+checks do not add prefix rescans. No public/wire ABI or profile changes.
+
+All37 root unit cases pass, including four new borrowed cases: all-field
+owned conversion for both versions, borrowed source lifetime and reset,
+coverage/sampler/root-descriptor semantics and300-row APPEND traversal with
+table reset. Existing error/prefix controls also run the borrowed decoder.
+The compiler-free isolation executable directly executes both versions,
+complete-coverage acceptance/refusal, all truncated prefixes, unknown flags
+and cleared failure output. Focused root/isolation/raw-vertex/DXIL-vertex/
+general controls pass5/54.90s. The decoder object's undefined dependencies
+are only BinaryFormat enum checks and assertion/security helpers, with no
+allocation, compiler/IR or Object entry point.
+
+This is raw decoding, not removal of the public serialized-root export's
+container-reader dependency. Production frontend routing, complete
+construction/address/stack/loader admission, public quota/operation/refusal
+and all remaining W2 acceptance gates stay open.
+
 #### Checkpoint298 compiler-free graphics runtime exports
 
 Extract Pipeline.cpp/ImageFixture.cpp into FeMeGraphicsRuntime, retaining

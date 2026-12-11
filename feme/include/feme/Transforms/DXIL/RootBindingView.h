@@ -84,6 +84,7 @@ struct RootBindingPlanView {
   struct Cursor {
     size_t Parameter = 0;
     size_t Binding = 0;
+    uint64_t TableOffset = 0;
   };
   uint32_t Flags = 0;
   const void *Context = nullptr;

@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "feme/Transforms/DXIL/RootBindingPlan.h"
+#include "feme/Transforms/DXIL/RootSignatureView.h"
 #include "feme/Transforms/DXIL/SignatureImport.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -87,9 +88,157 @@ std::vector<uint32_t> sampler(uint32_t Register = 3, uint32_t Space = 7,
 }
 
 void expectError(ArrayRef<uint8_t> Bytes, StringRef Message) {
+  RootSignatureView View;
+  auto Failure = RootSignatureView::parse(Bytes, View);
+  ASSERT_TRUE(bool(Failure));
+  EXPECT_TRUE(View.empty());
+  EXPECT_TRUE(StringRef(Failure.Message).contains(Message));
   auto Plan = RootBindingPlan::parse(Bytes);
   ASSERT_FALSE(bool(Plan));
   EXPECT_TRUE(StringRef(toString(Plan.takeError())).contains(Message));
+}
+
+TEST(RootBindingPlanTest, BorrowedSerializedLayoutMatchesEveryOwnedField) {
+  for (uint32_t Version : {1u, 2u}) {
+    auto Bytes =
+        root(Version,
+             {{1, 0, {3, 7, 4}},
+              {2, 0,
+               Version == 1 ? std::vector<uint32_t>{4, 7}
+                            : std::vector<uint32_t>{4, 7, 4}},
+              table(Version, Version == 1
+                                 ? std::vector<uint32_t>{0, 2, 3, 2, 5, 1, 1, 9,
+                                                         2, UINT32_MAX}
+                                 : std::vector<uint32_t>{0, 2, 3, 2, 4, 5, 1, 1,
+                                                         9, 2, 2, UINT32_MAX})},
+             {sampler()});
+    RootSignatureView View;
+    ASSERT_FALSE(bool(RootSignatureView::parse(Bytes, View)));
+    auto Plan = RootBindingPlan::parse(Bytes);
+    ASSERT_TRUE(bool(Plan));
+    EXPECT_EQ(View.getVersion(), Plan->getVersion());
+    EXPECT_EQ(View.getFlags(), Plan->getFlags());
+    EXPECT_EQ(View.getDWORDCost(), Plan->getDWORDCost());
+    ASSERT_EQ(View.getParameterCount(), Plan->getParameters().size());
+    auto Borrowed = View.getView();
+    auto Owned = Plan->getView();
+    RootBindingPlanView::Cursor BPosition, OPosition;
+    VisibleRootBinding B, O;
+    while (Owned.NextBinding(Owned.Context, OPosition, O)) {
+      ASSERT_TRUE(Borrowed.NextBinding(Borrowed.Context, BPosition, B));
+      EXPECT_EQ(B.Kind, O.Kind);
+      EXPECT_EQ(B.Visibility, O.Visibility);
+      EXPECT_EQ(B.Binding.Class, O.Binding.Class);
+      EXPECT_EQ(B.Binding.Space, O.Binding.Space);
+      EXPECT_EQ(B.Binding.Register, O.Binding.Register);
+      EXPECT_EQ(B.Binding.Count, O.Binding.Count);
+      EXPECT_EQ(B.Binding.TableOffset, O.Binding.TableOffset);
+      EXPECT_EQ(B.Binding.Flags, O.Binding.Flags);
+    }
+    EXPECT_FALSE(Borrowed.NextBinding(Borrowed.Context, BPosition, B));
+    for (size_t I = 0; I < View.getParameterCount(); ++I) {
+      auto P = View.getParameter(I);
+      const auto &Q = Plan->getParameters()[I];
+      EXPECT_EQ(P.Kind, Q.Kind);
+      EXPECT_EQ(P.Visibility, Q.Visibility);
+      EXPECT_EQ(P.ConstantCount, Q.ConstantCount);
+      EXPECT_EQ(P.BindingCount, Q.Bindings.size());
+    }
+    ASSERT_EQ(View.getStaticSamplerCount(), 1u);
+    auto S = View.getStaticSampler(0);
+    const auto &T = Plan->getStaticSamplers()[0];
+    EXPECT_EQ(S.Filter, T.Filter);
+    EXPECT_EQ(S.AddressU, T.AddressU);
+    EXPECT_EQ(S.AddressV, T.AddressV);
+    EXPECT_EQ(S.AddressW, T.AddressW);
+    EXPECT_EQ(S.MipLODBias, T.MipLODBias);
+    EXPECT_EQ(S.MaxAnisotropy, T.MaxAnisotropy);
+    EXPECT_EQ(S.ComparisonFunc, T.ComparisonFunc);
+    EXPECT_EQ(S.BorderColor, T.BorderColor);
+    EXPECT_EQ(S.MinLOD, T.MinLOD);
+    EXPECT_EQ(S.MaxLOD, T.MaxLOD);
+    EXPECT_EQ(S.ShaderRegister, T.ShaderRegister);
+    EXPECT_EQ(S.RegisterSpace, T.RegisterSpace);
+    EXPECT_EQ(S.ShaderVisibility, T.ShaderVisibility);
+    auto Projected = Borrowed.GetStaticSampler(Borrowed.Context, 0);
+    EXPECT_EQ(Projected.Space, S.RegisterSpace);
+    EXPECT_EQ(Projected.Register, S.ShaderRegister);
+    EXPECT_EQ(Projected.Filter, S.Filter);
+    EXPECT_EQ(uint32_t(Projected.Visibility), S.ShaderVisibility);
+  }
+}
+
+TEST(RootBindingPlanTest, BorrowedSerializedBindingsUseOriginalBytes) {
+  auto Bytes = root(2, {{3, 0, {4, 7, 4}}});
+  RootSignatureView View;
+  ASSERT_FALSE(bool(RootSignatureView::parse(Bytes, View)));
+  auto Plan = RootBindingPlan::parse(Bytes);
+  ASSERT_TRUE(bool(Plan));
+  setWord(Bytes, 9, 19);
+  EXPECT_EQ(View.getBinding(0, 0).Register, 19u);
+  EXPECT_EQ(Plan->getParameters()[0].Bindings[0].Register, 4u);
+  EXPECT_TRUE(bool(RootSignatureView::parse({}, View)));
+  EXPECT_TRUE(View.empty());
+}
+
+TEST(RootBindingPlanTest, BorrowedSerializedCoverageAndSamplerModes) {
+  auto Bytes =
+      root(2, {table(2, {0, 3, 2, 7, 0, 0}), {3, 0, {8, 7, 0}}}, {sampler()});
+  RootSignatureView View;
+  ASSERT_FALSE(bool(RootSignatureView::parse(Bytes, View)));
+  auto Bindings = View.getView();
+  EXPECT_FALSE(bool(Bindings.checkBindingCoverage(
+      dxil::ResourceClass::SRV, 7, 2, 3, dxbc::ShaderVisibility::All)));
+  EXPECT_TRUE(bool(Bindings.checkBindingCoverage(
+      dxil::ResourceClass::SRV, 7, 2, 4, dxbc::ShaderVisibility::All)));
+  EXPECT_FALSE(bool(Bindings.checkShaderBinding(
+      {dxil::ResourceClass::Sampler, 7, 3, 1, 0, false, 0},
+      dxbc::ShaderVisibility::All)));
+  EXPECT_EQ(Bindings
+                .checkShaderBinding(
+                    {dxil::ResourceClass::Sampler, 7, 3, 1, 0, false, 1},
+                    dxbc::ShaderVisibility::All)
+                .Kind,
+            RootBindingFailureKind::SamplerMismatch);
+  EXPECT_EQ(
+      Bindings
+          .checkShaderBinding({dxil::ResourceClass::SRV, 7, 8, 1, 0, false, {}},
+                              dxbc::ShaderVisibility::All)
+          .Kind,
+      RootBindingFailureKind::RootDescriptorMismatch);
+}
+
+TEST(RootBindingPlanTest, BorrowedAppendTraversalResetsBetweenTables) {
+  for (uint32_t Version : {1u, 2u}) {
+    std::vector<uint32_t> Ranges;
+    for (uint32_t I = 0; I < 300; ++I) {
+      Ranges.insert(Ranges.end(), {0, 1, I, 9});
+      if (Version == 2)
+        Ranges.push_back(0);
+      Ranges.push_back(UINT32_MAX);
+    }
+    auto Bytes =
+        root(Version,
+             {table(Version, std::move(Ranges)),
+              table(Version,
+                    Version == 1
+                        ? std::vector<uint32_t>{1, 2, 0, 9, UINT32_MAX}
+                        : std::vector<uint32_t>{1, 2, 0, 9, 0, UINT32_MAX})});
+    RootSignatureView View;
+    ASSERT_FALSE(bool(RootSignatureView::parse(Bytes, View)));
+    EXPECT_EQ(View.getBinding(0, 299).TableOffset, 299u);
+    auto Bindings = View.getView();
+    RootBindingPlanView::Cursor Position;
+    VisibleRootBinding B;
+    for (uint32_t I = 0; I < 301; ++I) {
+      ASSERT_TRUE(Bindings.NextBinding(Bindings.Context, Position, B));
+      EXPECT_EQ(B.Binding.TableOffset, I < 300 ? I : 0);
+      EXPECT_EQ(B.Binding.Class,
+                I < 300 ? dxil::ResourceClass::SRV : dxil::ResourceClass::UAV);
+      EXPECT_EQ(B.Binding.Count, I < 300 ? 1u : 2u);
+    }
+    EXPECT_FALSE(Bindings.NextBinding(Bindings.Context, Position, B));
+  }
 }
 
 TEST(RootBindingPlanTest, AllParameterKindsAndOwnedStorage) {
@@ -249,6 +398,11 @@ TEST(RootBindingPlanTest, StaticSamplerConflictsAndEnums) {
 TEST(RootBindingPlanTest, ChecksEveryTruncatedPrefixAndArrayOverflow) {
   auto Bytes = root(2, {table(2, {0, 2, 0, 0, 0, 0})}, {sampler()});
   for (size_t Size = 0; Size != Bytes.size(); ++Size) {
+    RootSignatureView View;
+    EXPECT_TRUE(
+        bool(RootSignatureView::parse(ArrayRef(Bytes).take_front(Size), View)))
+        << Size;
+    EXPECT_TRUE(View.empty());
     auto Plan = RootBindingPlan::parse(ArrayRef(Bytes).take_front(Size));
     ASSERT_FALSE(bool(Plan)) << Size;
     consumeError(Plan.takeError());

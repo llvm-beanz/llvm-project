@@ -21,6 +21,7 @@
 #include "WarpTransportStorage.h"
 #include "feme/Core/Signature.h"
 #include "feme/Target/CPU/ExecutableStage.h"
+#include "feme/Transforms/DXIL/RootSignatureView.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 #include <memory>
@@ -4835,6 +4836,45 @@ bool testRuntimeClearPacking() {
          !Size && Output == Before;
 }
 
+bool testRuntimeRootSignature() {
+  using namespace feme::dxil;
+  bool Good = true;
+  for (std::uint32_t Version : {1u, 2u}) {
+    std::array<std::uint32_t, 17> Words{Version, 1,  24, 0, 0, 0, 0, 0, 36,
+                                        1,       44, 0,  3, 2, 7, 0, 5};
+    if (Version == 1)
+      Words[15] = 5;
+    llvm::ArrayRef<std::uint8_t> Bytes(
+        reinterpret_cast<const std::uint8_t *>(Words.data()),
+        (Version == 1 ? 16 : 17) * sizeof(std::uint32_t));
+    RootSignatureView Root;
+    auto Failure = RootSignatureView::parse(Bytes, Root);
+    if (Failure) {
+      std::fprintf(stderr, "Runtime root signature: %s\n", Failure.Message);
+      return false;
+    }
+    auto View = Root.getView();
+    Good &=
+        Root.getVersion() == Version && Root.getDWORDCost() == 1 &&
+        Root.getBinding(0, 0).TableOffset == 5 &&
+        !View.checkBindingCoverage(llvm::dxil::ResourceClass::SRV, 7, 2, 3,
+                                   llvm::dxbc::ShaderVisibility::All) &&
+        bool(View.checkBindingCoverage(llvm::dxil::ResourceClass::SRV, 7, 2, 4,
+                                       llvm::dxbc::ShaderVisibility::All));
+    for (size_t Size = 0; Size < Bytes.size(); ++Size) {
+      Failure = RootSignatureView::parse(Bytes.take_front(Size), Root);
+      Good &= bool(Failure) && Root.empty();
+    }
+    Words[5] = UINT32_MAX;
+    Failure = RootSignatureView::parse(Bytes, Root);
+    Good &= bool(Failure) && Root.empty();
+  }
+  std::printf("Runtime serialized root versions=2 append=1 coverage=1 "
+              "truncation=1 flags=1 cleared=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testRuntimeStageAdoption() {
   using namespace feme::warp;
   namespace cpu = feme::cpu;
@@ -4881,7 +4921,7 @@ bool testRuntimeStageAdoption() {
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  bool Good = true, Graphics = testRuntimeClearPacking();
+  bool Good = testRuntimeRootSignature(), Graphics = testRuntimeClearPacking();
   for (unsigned Case = 0; Case < 4; ++Case) {
     Admission State;
     auto Memory = State.callbacks();

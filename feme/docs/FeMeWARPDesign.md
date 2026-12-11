@@ -1807,6 +1807,24 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint299 shares raw RTS0 framing and structural validation between
+RootSignatureView and owned RootBindingPlan conversion. The borrowed view
+allocates no records, scratch or diagnostics and requires source bytes to stay
+alive and unchanged. Preserve 1.0/1.1 cost/flags, parameter and range kinds,
+visibility, register/table overlap, static samplers and APPEND semantics;
+same-class table-slot aliases and noncontiguous/backward offsets stay legal.
+The streaming cursor carries table-offset state, preserving linear projection
+and the validator's existing pairwise structural checks. This changes only
+an internal C++ cursor layout; rebuild consumers together.
+
+All37 root cases pass, including four new borrowed cases and existing malformed
+framing/structural controls; native compiler-free controls cover both versions,
+coverage, prefixes, flags and cleared failure output. Focused controls pass
+5/54.90s. The original owned container reader and its checks remain unchanged;
+the public serialized-root export still depends on it. Raw decoding alone is
+not compiler-free public serialized-root construction, production frontend
+routing, complete admission or remaining W2 gate closure.
+
 Checkpoint298 moves the public vertex-pipeline and UAV-clear packing exports
 into FeMeWarpShaderRuntime. FeMeGraphicsRuntime contains Pipeline.cpp and
 ImageFixture.cpp with only CPU-runtime/LLVM-Support dependencies; compiler/IR

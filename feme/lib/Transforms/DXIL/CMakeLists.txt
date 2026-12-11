@@ -1,6 +1,7 @@
 add_feme_library(FeMeDXILBindingRuntime
   PARTIAL_SOURCES_INTENDED
   RootBindingView.cpp
+  RootSignatureView.cpp
 
   LINK_COMPONENTS
   BinaryFormat

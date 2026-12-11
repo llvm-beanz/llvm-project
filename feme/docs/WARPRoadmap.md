@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared borrowed serialized-root validation (checkpoint299)
+
+RootSignatureView decodes raw RTS0 payloads without allocating records,
+diagnostics or scratch. Share framing and structural rules with the owned
+RootBindingPlan parser, retaining 1.0/1.1 parameter/range/flag/cost/visibility/
+overlap/static-sampler semantics and resolved APPEND offsets. Borrowed views
+require unchanged live source bytes; owned conversion copies every field.
+Its streaming cursor retains table-offset state without rescanning prefixes.
+The internal C++ cursor changes, not any public/wire ABI.
+
+All37 root unit cases pass, including four new borrowed cases, all-field
+conversion, source lifetime, coverage/sampler modes and300-row APPEND traversal.
+Existing malformed/truncated controls exercise both entry points. Compiler-free
+native controls execute both versions and check coverage, prefixes, flags and
+cleared failure output. Focused native controls pass5/54.90s.
+The public serialized-root export still uses the original strict container
+reader; this raw decoder does not remove its LLVMObject dependency. Production
+routing, complete admission and remaining W2 public gates stay open.
+
 ### W2 compiler-free graphics runtime exports (checkpoint298)
 
 FeMeGraphicsRuntime physically separates Pipeline.cpp and ImageFixture.cpp
