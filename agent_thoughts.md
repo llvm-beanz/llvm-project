@@ -156188,3 +156188,42 @@ No new policy exception, limits, pressure test or W2 closure is claimed.
 
 The preceding10014931 bytes retain SHA256
 7a35c4e21780f6f51a93c41013499cdfc4255eb5a263fe4f2cd8ef421de8d860.
+
+# W2 checkpoint296: shared borrowed signature runtime
+
+Implemented shared allocation-free framing/enumerator decoding and structural
+checks in FeMeSignatureRuntime. Owned and borrowed element models share fields;
+owned parsing copies the common reader's results, while borrowed names retain
+the serialized byte lifetime. Caller-owned record and ID-sorting scratch avoid
+allocating containers in runtime validation. Impossible record counts reject
+before owned vector reserve. Signature wire ABI9 and its27 fixed DWORDs remain
+unchanged. Compute reflection uses the common API with zero scratch and keeps
+its strict empty-signature contract.
+
+Implementation8029863ff7c4 passes all32 signature tests, including four focused
+borrowed cases and complete rich-field comparisons. Focused native3 pass16.82s.
+Clean-source validation passes native16/211.92s, four direct stage cases, ten
+raw/DXIL service cases and actual same-shell FeMe check-feme4599 expanded/
+1512 physical PASS in582.85s,15 skipped/10 unsupported, exact295 physical names.
+Runtime-only linking adds FeMeSignatureRuntime, not FeMeCore/LLVMCore/MLIR/ORC/
+Object. The borrowed decoder object references only Twine/raw_ostream output,
+assertion/security support and memmove; no allocation entry point. Compiler
+exports and matching packaged compiler/worker hashes/source provenance pass.
+Evidence commit8e39c9574ca7 and build-rel\w2-v296-* retain the results; session296
+prepare/validator/auditor artifacts reproduce the audit.
+
+The initial dependency rebuild exposed three pre-existing IRBuilder
+deprecation warnings in CanonicalizeStage.cpp; no unrelated fix or warning
+suppression was made. Later committed targeted builds are warning-free.
+
+Next, admit count-sized record/ID scratch within transported metadata and
+propagate real admission failures without relabeling them invalid packets.
+Extend producer/reply validation coherently for actual stage/native groups,
+shared/guard fields and reference invocation-mutex semantics before routing
+the production frontend. These tests are not transported graphics shader
+evidence. Complete construction/address/stack/loader accounting, public quota/
+operation matrices and foreign-layout refusal remain open. No W2 closure,
+new limits, policy exception or shared-host pressure is claimed.
+
+The preceding10018188 bytes retain SHA256
+b6380fb5c962b3c3ac463ae073900a80e882c3a25be8e36f744295f2b145004e.
