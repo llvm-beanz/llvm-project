@@ -824,6 +824,33 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint298 compiler-free graphics runtime exports
+
+Extract Pipeline.cpp/ImageFixture.cpp into FeMeGraphicsRuntime, retaining
+compiler/IR readers in FeMeGraphics. The new leaf links CPU runtime and LLVM
+Support, not FeMeCore/LLVMCore. Move public vertex pipeline creation/destruction
+and UAV clear packing from WarpShaderCompiler.cpp into WarpShaderRuntime.cpp.
+The existing runtime object remains referenced by compiler construction, so
+the public DLL still exports these entry points without whole-archive tricks.
+
+The zero-color-attachment vertex pipeline formerly used the generic
+constructor's default one-element blend vector, outside its owner admission.
+Pass explicit empty blend storage and retain the owner lease through object
+deallocation. No color attachment could consume that unused blend state.
+Keep public ABI24, private protocol14, artifact20, signature9 and profile242.
+
+Extend the existing compiler-free stage controls with invalid-descriptor
+rejection before admission, original E_ABORT, callback snapshots and native
+invocation after the shader wrapper and explicit SharedShader reference are
+gone: only the public vertex pipeline retains storage. Check clear clamping,
+ties-to-even, NaN normalization, untouched input and complete output guards;
+an invalid integer/float combination leaves output unchanged and clears size.
+Actual raw/DXIL transported vertex controls now also execute with pipeline-only
+retained ownership after worker/wrapper retirement. Main build and focused
+compute/isolation/raw-vertex/DXIL-vertex/general controls pass5/9.00s.
+Production routing, serialized-root runtime extraction, complete admission and
+public quota/operation/refusal gates remain open; this is not W2 closure.
+
 #### Checkpoint297 admitted conventional-stage transport
 
 Advance private protocol13 to14 with actual stage/native groups, declared

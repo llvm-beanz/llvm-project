@@ -39,6 +39,7 @@
 #include <type_traits>
 
 #include <Windows.h>
+#include <dxgiformat.h>
 #include <psapi.h>
 
 #include "WarpCompilerProtocol.h"
@@ -4808,6 +4809,32 @@ void adoptedVertex(const feme::cpu::FemeVertexArgs *Args) {
                 Args->Invocations[I].InstanceID;
 }
 
+bool testRuntimeClearPacking() {
+  std::array<float, 4> Input{-1.0f, 0.5f, 2.0f,
+                             std::numeric_limits<float>::quiet_NaN()};
+  auto Original = Input;
+  std::array<std::uint8_t, 24> Output;
+  Output.fill(0xa5);
+  std::uint32_t Size = UINT32_MAX;
+  if (FeMeWarpPackUAVClear(DXGI_FORMAT_R8G8B8A8_UNORM, 1, Input.data(),
+                           Output.data() + 4, &Size) != S_OK ||
+      Size != 4 || Output[4] != 0 || Output[5] != 128 || Output[6] != 255 ||
+      Output[7] != 0 ||
+      std::memcmp(Input.data(), Original.data(), sizeof(Input)))
+    return false;
+  for (unsigned I = 0; I < Output.size(); ++I)
+    if (I < 4 || I >= 20) {
+      if (Output[I] != 0xa5)
+        return false;
+    } else if (I >= 8 && Output[I]) {
+      return false;
+    }
+  auto Before = Output;
+  return FeMeWarpPackUAVClear(DXGI_FORMAT_R32_UINT, 1, Input.data(),
+                              Output.data() + 4, &Size) == E_INVALIDARG &&
+         !Size && Output == Before;
+}
+
 bool testRuntimeStageAdoption() {
   using namespace feme::warp;
   namespace cpu = feme::cpu;
@@ -4854,7 +4881,7 @@ bool testRuntimeStageAdoption() {
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  bool Good = true;
+  bool Good = true, Graphics = testRuntimeClearPacking();
   for (unsigned Case = 0; Case < 4; ++Case) {
     Admission State;
     auto Memory = State.callbacks();
@@ -4910,12 +4937,30 @@ bool testRuntimeStageAdoption() {
         Passed &=
             FeMeWarpCreateComputePipeline(Shader, &Pipeline) == E_INVALIDARG &&
             !Pipeline && !Retained->HasBindings;
+        FeMeWarpVertexPipelineDesc PipelineDesc;
+        PipelineDesc.Topology = 3;
+        auto Calls = State.Calls;
+        Graphics &= FeMeWarpCreateVertexPipeline(Shader, &PipelineDesc,
+                                                 &Pipeline) == E_INVALIDARG &&
+                    !Pipeline && State.Calls == Calls;
+        PipelineDesc.Topology = 2;
+        State.Deny = State.Calls + 1;
+        Graphics &= FeMeWarpCreateVertexPipeline(Shader, &PipelineDesc,
+                                                 &Pipeline) == E_ABORT &&
+                    !Pipeline && State.Calls == Calls + 1;
+        State.Deny = 0;
+        Graphics &= FeMeWarpCreateVertexPipeline(Shader, &PipelineDesc,
+                                                 &Pipeline) == S_OK &&
+                    Pipeline && State.Calls == Calls + 2;
         FeMeWarpDestroyCompiledShader(Shader);
+        auto *Runtime = Retained.get();
+        if (Pipeline)
+          Retained.reset();
         Passed &= !Retired &&
-                  Retained->Stage->getGroupSize() ==
+                  Runtime->Stage->getGroupSize() ==
                       std::array<std::uint32_t, 3>{2, 3, 7} &&
-                  Retained->Stage->GroupSharedReqs.Alignment == 16 &&
-                  Retained->Stage->getSignature().data() ==
+                  Runtime->Stage->GroupSharedReqs.Alignment == 16 &&
+                  Runtime->Stage->getSignature().data() ==
                       reinterpret_cast<const std::uint8_t *>(Data->Signature);
         std::array<std::uint32_t, 3> Input{7, 11, 19}, Output{};
         std::array<cpu::FemeVertexInvocation, 3> Invocations{};
@@ -4928,13 +4973,15 @@ bool testRuntimeStageAdoption() {
         Resources.Outputs = Output.data();
         Resources.Invocations = Invocations;
         auto Prepared = cpu::PreparedVertexBatch::create(
-            Retained->Stage->getResourceInfo(), Resources);
-        if (auto Error = Retained->Stage->invokeVertices(Prepared)) {
+            Runtime->Stage->getResourceInfo(), Resources);
+        if (auto Error = Runtime->Stage->invokeVertices(Prepared)) {
           llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
                                       "Adopted vertex execution: ");
           Passed = false;
         }
         Passed &= Output == std::array<std::uint32_t, 3>{12, 24, 59};
+        Graphics &= Pipeline && !Retired;
+        FeMeWarpDestroyVertexPipeline(Pipeline);
         Retained.reset();
         Passed &= Retired == 1;
       }
@@ -4947,15 +4994,25 @@ bool testRuntimeStageAdoption() {
   std::printf("Runtime stage adoption vertex=1 native=1 retained=1 snapshot=1 "
               "binding-semantics=1 compute-strict=1 refusal=1 restored=1: %s\n",
               Good ? "PASS" : "FAIL");
-  return Good;
+  Graphics &= Good;
+  std::printf("Runtime graphics exports pipeline=1 refusal=1 invalid=1 "
+              "retained=1 clear=1 guards=1 restored=1: %s\n",
+              Graphics ? "PASS" : "FAIL");
+  return Good && Graphics;
 }
 
 bool invokeTransportedVertex(void *Shader) {
   using namespace feme::warp;
   namespace cpu = feme::cpu;
-  llvm::IntrusiveRefCntPtr<SharedShader> Retained(
-      static_cast<CompiledShader *>(Shader)->Storage);
+  auto *Retained = static_cast<CompiledShader *>(Shader)->Storage.get();
+  FeMeWarpVertexPipelineDesc Desc;
+  void *Pipeline = nullptr;
+  auto Result = FeMeWarpCreateVertexPipeline(Shader, &Desc, &Pipeline);
   FeMeWarpDestroyCompiledShader(Shader);
+  if (Result != S_OK || !Pipeline)
+    return false;
+  std::unique_ptr<void, decltype(&FeMeWarpDestroyVertexPipeline)> Owner(
+      Pipeline, &FeMeWarpDestroyVertexPipeline);
   auto &Stage = *Retained->Stage;
   std::array<feme::SignatureElementView, 2> Scratch;
   llvm::ArrayRef<feme::SignatureElementView> Elements;

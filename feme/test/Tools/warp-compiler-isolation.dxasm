@@ -18,6 +18,7 @@ ret
 
 // WORKER: Compiler worker source revision: {{[0-9a-f]+}}
 // STAGE: Runtime stage adoption vertex=1 native=1 retained=1 snapshot=1 binding-semantics=1 compute-strict=1 refusal=1 restored=1: PASS
+// STAGE: Runtime graphics exports pipeline=1 refusal=1 invalid=1 retained=1 clear=1 guards=1 restored=1: PASS
 // SIGNATURE: Transported signature admission cases=6 counted=1 non-oom=1 snapshot=1 duplicate=1 enum=1 framing=1 retired=1: PASS
 // SERVICE: Compiler worker discovery module-relative=1 invalid=1 truncated=1: PASS
 // SERVICE: Compiler compute service case=0 result=0x00000000 retired=1: PASS

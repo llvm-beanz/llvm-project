@@ -1,4 +1,17 @@
+add_feme_library(FeMeGraphicsRuntime
+  PARTIAL_SOURCES_INTENDED
+  ImageFixture.cpp
+  Pipeline.cpp
+
+  LINK_COMPONENTS
+  Support
+
+  LINK_LIBS PUBLIC
+  FeMeTargetCPURuntime
+  )
+
 add_feme_library(FeMeGraphics
+  PARTIAL_SOURCES_INTENDED
   AmplificationDispatch.cpp
   DomainInvocations.cpp
   Executor.cpp
@@ -6,7 +19,6 @@ add_feme_library(FeMeGraphics
   GeometryInputs.cpp
   GeometryStream.cpp
   GeometryStreamCollection.cpp
-  ImageFixture.cpp
   LayeredRendering.cpp
   LineRasterization.cpp
   Mesh.cpp
@@ -14,7 +26,6 @@ add_feme_library(FeMeGraphics
   MeshOutput.cpp
   Patch.cpp
   PatchPipeline.cpp
-  Pipeline.cpp
   Scene.cpp
   StageLink.cpp
   StageStorage.cpp
@@ -29,5 +40,6 @@ add_feme_library(FeMeGraphics
 
   LINK_LIBS PUBLIC
   FeMeCore
+  FeMeGraphicsRuntime
   FeMeTargetCPURuntime
   )

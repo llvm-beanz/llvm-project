@@ -1366,6 +1366,25 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler-free graphics runtime exports (checkpoint298)
+
+FeMeGraphicsRuntime physically separates Pipeline.cpp and ImageFixture.cpp
+from Graphics compiler/IR readers, linking only CPU runtime and LLVM Support.
+Move public vertex-pipeline creation/destruction and UAV-clear packing into
+FeMeWarpShaderRuntime. Its zero-color-attachment vertex pipeline now passes
+empty blend storage rather than allocating the constructor's default blend
+vector outside admission; its owner lease remains live through deallocation.
+Public ABI/protocol/profile and visible pipeline behavior are unchanged.
+
+The compiler-free isolation executable checks original non-OOM refusal,
+invalid descriptors before admission, callback snapshots, clear normalization/
+NaN handling and complete guards. Its vertex pipeline alone retains native
+storage after shader/reference destruction. Actual raw/DXIL vertex service
+controls also execute through pipeline-only retained ownership after worker
+and shader-wrapper retirement. Focused five-file controls pass9.00s.
+Production frontend routing, serialized-root runtime extraction and all
+remaining admission/public quota/operation/refusal gates remain open.
+
 ### W2 admitted conventional-stage transport (checkpoint297)
 
 Private protocol14 carries actual stage/native groups, signature element

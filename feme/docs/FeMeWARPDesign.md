@@ -1807,6 +1807,24 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint298 moves the public vertex-pipeline and UAV-clear packing exports
+into FeMeWarpShaderRuntime. FeMeGraphicsRuntime contains Pipeline.cpp and
+ImageFixture.cpp with only CPU-runtime/LLVM-Support dependencies; compiler/IR
+readers remain in FeMeGraphics. A vertex-only pipeline has zero color
+attachments and explicitly empty blend storage, avoiding the generic
+constructor's otherwise unadmitted default blend-vector allocation.
+Keep its owner lease until after object deallocation. The public ABI,
+private protocol and existing descriptor/pipeline semantics are unchanged.
+
+Compiler-free controls cover invalid descriptors before admission, original
+non-OOM refusal, snapshotted callbacks, pipeline-only retained native ownership,
+guarded clear packing and NaN normalization. Original raw/DXIL vertex service
+controls execute after worker retirement and wrapper destruction with only
+the public vertex pipeline retaining shader storage. Focused five-file
+controls pass9.00s. This is a physical runtime-extraction prerequisite:
+serialized-root validation, production compiler routing and remaining W2
+admission/public quota/operation/refusal gates are still open.
+
 Checkpoint297 extends private compiler protocol14 with actual conventional
 stage, native group dimensions, declared signature element count and
 invocation-mutex requirement. Public noncompute Info dimensions remain zero;

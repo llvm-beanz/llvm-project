@@ -1,4 +1,4 @@
-//===- WarpShaderRuntime.cpp - Native WARP compute runtime
+//===- WarpShaderRuntime.cpp - Native WARP shader runtime
 //----------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -11,6 +11,8 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpBindingStorage.h"
 #include "WarpStageOwnership.h"
 #include "feme/Direct3D/ComputePlan.h"
+#include "feme/Graphics/ImageFixture.h"
+#include "feme/Graphics/Pipeline.h"
 #include "feme/Image/BCSamplingBridge.h"
 #include "feme/Image/BlockGeometry.h"
 #include "feme/Image/ViewMaterialization.h"
@@ -39,6 +41,22 @@ constexpr std::int32_t InvalidArgument = static_cast<std::int32_t>(0x80070057u);
 constexpr std::int32_t CompileFailure = static_cast<std::int32_t>(0x80004005u);
 constexpr std::int32_t OutOfMemory = static_cast<std::int32_t>(0x8007000eu);
 constexpr std::int32_t Unexpected = static_cast<std::int32_t>(0x8000ffffu);
+
+struct VertexPipeline {
+  CompilerMemoryLease Charge;
+  llvm::IntrusiveRefCntPtr<SharedShader> Storage;
+  feme::graphics::GraphicsPipeline Pipeline;
+  VertexPipeline(CompilerMemoryLease &&Charge, SharedShader *Storage,
+                 feme::graphics::PrimitiveTopology Topology,
+                 const feme::graphics::RasterState &Raster)
+      : Charge(std::move(Charge)), Storage(Storage),
+        Pipeline(Storage->Stage, nullptr, Topology, Raster,
+                 feme::graphics::DepthState{},
+                 feme::graphics::BlendMode::Replace, 1,
+                 std::vector<feme::graphics::AttachmentFormat>{},
+                 feme::graphics::StencilState{},
+                 std::vector<feme::graphics::BlendState>{}) {}
+};
 
 struct BufferAccessContext {
   const FeMeWarpDispatchDesc *Dispatch = nullptr;
@@ -1076,6 +1094,124 @@ std::int32_t feme::warp::wrapShader(SharedShader *Storage,
 void FeMeWarpDestroyCompiledShader(void *Compiled) {
   if (Compiled)
     static_cast<CompiledShader *>(Compiled)->Release();
+}
+
+std::int32_t FeMeWarpPackUAVClear(std::uint32_t Format,
+                                  std::uint32_t FloatValues, const void *Values,
+                                  std::uint8_t *Texel,
+                                  std::uint32_t *TexelSize) {
+  if (TexelSize)
+    *TexelSize = 0;
+  auto Typed = typedBufferFormat(Format);
+  std::uint32_t Size = typedBufferElementSize(Typed);
+  if (!Values || !Texel || !TexelSize || FloatValues > 1 || !Size ||
+      (FloatValues && feme::cpu::isIntegerResourceFormat(Typed))) {
+    llvm::errs() << "FeMe WARP UAV clear: invalid arguments or typed format\n";
+    return InvalidArgument;
+  }
+  std::array<std::uint8_t, 16> Packed{};
+  if (FloatValues) {
+    std::array<float, 4> Input;
+    std::memcpy(Input.data(), Values, sizeof(Input));
+    std::array<double, 4> Color;
+    const bool Normalized = Typed == feme::cpu::ResourceFormat::R8_UNORM ||
+                            Typed == feme::cpu::ResourceFormat::R8G8B8A8_UNORM;
+    for (std::uint32_t I = 0; I < Color.size(); ++I)
+      Color[I] = Normalized && std::isnan(Input[I]) ? 0.0 : Input[I];
+    if (auto Error = feme::graphics::packClearColor(
+            Typed, Color, llvm::MutableArrayRef(Packed).take_front(Size))) {
+      llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                  "FeMe WARP UAV clear: ");
+      return InvalidArgument;
+    }
+  } else {
+    std::uint32_t ChannelBytes = 4;
+    switch (Typed) {
+    case feme::cpu::ResourceFormat::R8_UNORM:
+    case feme::cpu::ResourceFormat::R8_UINT:
+    case feme::cpu::ResourceFormat::R8_SINT:
+    case feme::cpu::ResourceFormat::R8G8_UINT:
+    case feme::cpu::ResourceFormat::R8G8_SINT:
+    case feme::cpu::ResourceFormat::R8G8B8A8_UNORM:
+    case feme::cpu::ResourceFormat::R8G8B8A8_UINT:
+    case feme::cpu::ResourceFormat::R8G8B8A8_SINT:
+      ChannelBytes = 1;
+      break;
+    case feme::cpu::ResourceFormat::R16_FLOAT:
+    case feme::cpu::ResourceFormat::R16_UINT:
+    case feme::cpu::ResourceFormat::R16_SINT:
+    case feme::cpu::ResourceFormat::R16G16_UINT:
+    case feme::cpu::ResourceFormat::R16G16_SINT:
+    case feme::cpu::ResourceFormat::R16G16_FLOAT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_FLOAT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_UINT:
+    case feme::cpu::ResourceFormat::R16G16B16A16_SINT:
+      ChannelBytes = 2;
+      break;
+    default:
+      break;
+    }
+    for (std::uint32_t I = 0; I < Size / ChannelBytes; ++I)
+      std::memcpy(Packed.data() + I * ChannelBytes,
+                  static_cast<const std::uint8_t *>(Values) +
+                      I * sizeof(std::uint32_t),
+                  ChannelBytes);
+  }
+  std::copy(Packed.begin(), Packed.end(), Texel);
+  *TexelSize = Size;
+  return 0;
+}
+
+std::int32_t FeMeWarpCreateVertexPipeline(
+    void *Shader, const FeMeWarpVertexPipelineDesc *Desc, void **Pipeline) {
+  if (Pipeline)
+    *Pipeline = nullptr;
+  if (!Shader || !Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
+      Desc->Topology > 2 || Desc->Cull > 2 || Desc->FrontCounterClockwise > 1 ||
+      Desc->Wireframe > 1 || Desc->DepthClamp > 1) {
+    llvm::errs() << "FeMe WARP compiler: invalid vertex pipeline descriptor\n";
+    return InvalidArgument;
+  }
+  auto *Storage = static_cast<CompiledShader *>(Shader)->Storage.get();
+  auto &Stage = Storage->Stage;
+  if (Stage->getStage() != feme::ShaderStage::Vertex) {
+    llvm::errs() << "FeMe WARP compiler: pipeline requires a vertex stage\n";
+    return InvalidArgument;
+  }
+  using namespace feme::graphics;
+  constexpr PrimitiveTopology Topologies[] = {PrimitiveTopology::PointList,
+                                              PrimitiveTopology::LineList,
+                                              PrimitiveTopology::TriangleList};
+  constexpr CullMode Culls[] = {CullMode::None, CullMode::Front,
+                                CullMode::Back};
+  RasterState Raster;
+  Raster.Cull = Culls[Desc->Cull];
+  Raster.Front = Desc->FrontCounterClockwise ? FrontFace::CounterClockwise
+                                             : FrontFace::Clockwise;
+  Raster.Polygon = Desc->Wireframe ? PolygonMode::Line : PolygonMode::Fill;
+  Raster.DepthClampEnable = Desc->DepthClamp != 0;
+  CompilerMemoryLease Charge;
+  auto Admitted =
+      Charge.reserve(Storage->Charge.callbacks(), sizeof(VertexPipeline));
+  if (Admitted)
+    return Admitted;
+  auto *Result = new (std::nothrow) VertexPipeline(
+      std::move(Charge), Storage, Topologies[Desc->Topology], Raster);
+  if (!Result) {
+    llvm::errs() << "FeMe WARP compiler: vertex pipeline allocation failed\n";
+    return OutOfMemory;
+  }
+  Result->Pipeline.setSampleMask(Desc->SampleMask);
+  *Pipeline = Result;
+  return 0;
+}
+
+void FeMeWarpDestroyVertexPipeline(void *Pipeline) {
+  if (!Pipeline)
+    return;
+  auto *Object = static_cast<VertexPipeline *>(Pipeline);
+  CompilerMemoryLease Charge(std::move(Object->Charge));
+  delete Object;
 }
 
 std::int32_t FeMeWarpCreateComputePipeline(void *Shader, void **Pipeline) {
