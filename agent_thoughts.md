@@ -156038,3 +156038,50 @@ completion is claimed. W2 remains incomplete; continue actual integration.
 
 The preceding10001753 bytes retain SHA256
 678c65f7b7d28675b3298b8f57e35325349496d337ec16c28031a0c7d03309b1.
+
+# W2 checkpoint293: admitted compute compilation service
+
+Compose generic rounded/admitted artifact ownership, actual worker supervision
+and runtime compute adoption in FeMeWarpCompilerService. Snapshot request,
+Info and callbacks before first admission. Keep adopted shader private until
+native cleanup succeeds; late cleanup failure destroys it and preserves Info.
+An earlier adoption failure remains primary. Generic artifact backing stays
+charged through destructor/native free; retained ownership has no stack-local
+cleanup counter.
+
+The initial focused run found an unreachable, misnested service CLI branch;
+fix dispatch before treating tests as service execution evidence. The next
+run exposed checkpoint292's overbroad positive-status normalization: S_FALSE
+is the existing unresolved-symbol wire response. Preserve only a zero-address
+symbol reply with one newly recorded artifact miss; reject other positive
+results as before. Commit5600cbd73344 separately fixes this regression.
+
+Raw/DXIL tests cover poisoned request/callback descriptors, workspace-only
+retained execution, cooperative cancellation/recovery, E_ABORT adoption
+refusal, late native close failure, adoption failure plus cleanup failure and
+first-owner E_ACCESSDENIED with exactly one admission call. Recover the
+captured handle, restore imports and verify exact ledger restoration.
+Implementation2175aa996e11 passes focused3/16.22s; clean-source validation
+passes native16/283.18s, ten standalone service cases and matching package
+DLL/source provenance. Exact exports and runtime-only link closure pass;
+FeMeWarpCompilerService adds no compiler/IR/ORC/Object dependency.
+
+Actual same-shell FeMe check-feme passes4595 expanded/1512 physical cases
+in796.41s,15 skipped/10 unsupported, exact292 names. Preserve
+build-rel\w2-v293-* and session validate_w2_v293.ps1/audit_w2_v293.py.
+Evidence commit e66bd3810e24 pins these results to2175aa996e11.
+No tracked source changed during clean-source validation.
+
+Next, preserve all public shader-stage semantics before production routing.
+Public raw supports tags0-5; DXIL supports vertex/compute. The current service,
+reflection signature checks, reply validator and adoption are compute-only.
+Worker reflection already borrows the actual stage, but serialized signature
+validation and HasBindings/stage/group/guard semantics need real generalization,
+not relaxed compute checks. Core Signature parsing/verification allocates;
+reuse/factor its contract into an admitted runtime mechanism rather than
+pulling compiler libraries into the parent. Packaging/discovery and remaining
+construction/address/stack/loader/public quota/operation/refusal gates remain.
+W2 is not complete. No new limits, refusal exception or shared-host pressure.
+
+The preceding10008804 bytes retain SHA256
+b0bd4b8da91227b67f34982f4743c6847384c1f6157ff0b3903224c3d4b3130a.
