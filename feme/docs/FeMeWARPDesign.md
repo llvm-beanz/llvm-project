@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint295 factors admitted construction into adoptShader with a
+RuntimeShaderDesc carrying actual conventional stage identity. Preserve
+resource/group/shared/signature/guard fields and their admitted storage.
+Imported requirements remain compute-only, matching the existing public
+frontend; HasBindings follows the actual stage. adoptComputeShader remains
+strict and rejects noncompute descriptors. Snapshot callback descriptors before
+construction admission so callbacks may overwrite their source descriptor
+without changing subsequent admissions or retained release behavior.
+
+Four trusted-descriptor controls prove native vertex execution after wrapper
+destruction, retained signature lifetime, poisoned source callbacks, E_ABORT
+control-block refusal and strict-compute/unsupported-stage cleanup. Focused
+raw/DXIL/general controls pass3/16.08s. This is not a transported-vertex proof:
+the producer/transport still require stage-aware info and serialized signature
+validation before those descriptors can be supplied. Compute wire checks and
+all other W2 acceptance gates remain unchanged.
+
 Checkpoint294 separates WarpCompilerWorker.cpp from the test facade and builds
 feme-warp-compiler-worker.exe. The service resolves the sibling executable
 relative to the module containing a supplied address, never the current

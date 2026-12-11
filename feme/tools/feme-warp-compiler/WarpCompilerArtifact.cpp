@@ -166,13 +166,13 @@ void CompilerArtifact::convertRanges() {
   }
 }
 
-feme::warp::RuntimeComputeShaderDesc CompilerArtifact::describeStage(
+feme::warp::RuntimeShaderDesc CompilerArtifact::describeStage(
     const Message &M, feme::cpu::ExecutableStage::StorageOwner Storage) {
   if (!Sealed) {
     convertRanges();
     Sealed = true;
   }
-  feme::warp::RuntimeComputeShaderDesc Desc(std::move(Storage));
+  feme::warp::RuntimeShaderDesc Desc(std::move(Storage));
   auto &Info = Desc.Resources;
   Info.EntryName = llvm::StringRef(
       reinterpret_cast<const char *>(Reflection.Metadata.data() +

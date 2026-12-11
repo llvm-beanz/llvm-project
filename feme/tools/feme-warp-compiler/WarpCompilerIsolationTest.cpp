@@ -4645,6 +4645,153 @@ bool testCompilerWorkerPath() {
   return Good;
 }
 
+void adoptedVertex(const feme::cpu::FemeVertexArgs *Args) {
+  if (Args->AbiVersion != feme::cpu::StageArgsAbiVersion)
+    return;
+  auto *Output = static_cast<std::uint32_t *>(Args->Outputs);
+  const auto *Input = static_cast<const std::uint32_t *>(Args->Inputs);
+  for (unsigned I = 0; I < Args->InvocationCount; ++I)
+    Output[I] = Input[I] + Args->Invocations[I].VertexID +
+                Args->Invocations[I].InstanceID;
+}
+
+bool testRuntimeStageAdoption() {
+  using namespace feme::warp;
+  namespace cpu = feme::cpu;
+  struct Admission {
+    unsigned Calls = 0, Deny = 0, Live = 0;
+    FeMeWarpMemoryCallbacks *Source = nullptr;
+    bool Poison = false;
+    FeMeWarpMemoryCallbacks callbacks() {
+      FeMeWarpMemoryCallbacks Memory;
+      Memory.Context = this;
+      Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                          void **Token) -> std::int32_t {
+        auto &S = *static_cast<Admission *>(Context);
+        if (++S.Calls == S.Deny) {
+          *Token = nullptr;
+          return E_ABORT;
+        }
+        if (S.Poison && S.Calls == 2) {
+          *S.Source = {};
+          S.Poison = false;
+        }
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        auto Result = Native.Reserve(Native.Context, Bytes, Token);
+        if (!Result && *Token)
+          ++S.Live;
+        return Result;
+      };
+      Memory.Release = [](void *Context, void *Token) {
+        auto &S = *static_cast<Admission *>(Context);
+        --S.Live;
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        Native.Release(Native.Context, Token);
+      };
+      return Memory;
+    }
+  };
+  struct Storage {
+    TransportStorage Backing;
+    unsigned *Retired = nullptr;
+    std::uint32_t Signature[2]{feme::SignatureAbiVersion, 0};
+    char Entry[sizeof("adopted-vertex")] = "adopted-vertex";
+    ~Storage() { ++*Retired; }
+  };
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  bool Good = true;
+  for (unsigned Case = 0; Case < 4; ++Case) {
+    Admission State;
+    auto Memory = State.callbacks();
+    State.Source = &Memory;
+    TransportStorage Backing;
+    if (Backing.reserve(&Memory, sizeof(Storage)))
+      return false;
+    unsigned Retired = 0;
+    auto *Data = new (Backing.Data) Storage;
+    Data->Retired = &Retired;
+    Data->Backing.swap(Backing);
+    RuntimeShaderDesc Desc(
+        cpu::ExecutableStage::StorageOwner(Data, [](void *Context) {
+          auto *S = static_cast<Storage *>(Context);
+          TransportStorage Backing;
+          Backing.swap(S->Backing);
+          S->~Storage();
+        }));
+    Desc.Stage =
+        Case == 3 ? feme::ShaderStage::Library : feme::ShaderStage::Vertex;
+    Desc.EntryFn = reinterpret_cast<void *>(&adoptedVertex);
+    Desc.Resources.EntryName = Data->Entry;
+    Desc.WaveSize = 4;
+    Desc.Signature = {reinterpret_cast<const std::uint8_t *>(Data->Signature),
+                      sizeof(Data->Signature)};
+    if (Case == 1)
+      State.Deny = State.Calls + 3;
+    State.Poison = Case == 0;
+    FeMeWarpCompiledShaderInfo Info;
+    Info.Memory = &Memory;
+    Info.Stage = UINT32_MAX;
+    void *Shader = nullptr;
+    auto Result = Case == 2
+                      ? adoptComputeShader(std::move(Desc), &Shader, &Info)
+                      : adoptShader(std::move(Desc), &Shader, &Info);
+    bool Passed = true;
+    if (Case) {
+      Passed = Result == (Case == 1 ? E_ABORT : E_INVALIDARG) && !Shader &&
+               Info.Stage == UINT32_MAX && Info.Memory == &Memory &&
+               Retired == 1 && State.Calls == (Case == 1 ? 4u : 1u);
+      FeMeWarpDestroyCompiledShader(Shader);
+    } else {
+      Passed = Result == S_OK && Shader && !Retired && !Info.Memory &&
+               !Memory.Reserve && !Memory.Release &&
+               Info.Stage == unsigned(feme::ShaderStage::Vertex) &&
+               !Info.GroupSize[0] && !Info.GroupSize[1] && !Info.GroupSize[2];
+      if (Shader) {
+        llvm::IntrusiveRefCntPtr<SharedShader> Retained(
+            static_cast<CompiledShader *>(Shader)->Storage);
+        void *Pipeline = reinterpret_cast<void *>(1);
+        Passed &=
+            FeMeWarpCreateComputePipeline(Shader, &Pipeline) == E_INVALIDARG &&
+            !Pipeline && !Retained->HasBindings;
+        FeMeWarpDestroyCompiledShader(Shader);
+        Passed &= !Retired &&
+                  Retained->Stage->getSignature().data() ==
+                      reinterpret_cast<const std::uint8_t *>(Data->Signature);
+        std::array<std::uint32_t, 3> Input{7, 11, 19}, Output{};
+        std::array<cpu::FemeVertexInvocation, 3> Invocations{};
+        Invocations[0].VertexID = 5;
+        Invocations[1].InstanceID = 13;
+        Invocations[2].VertexID = 17;
+        Invocations[2].InstanceID = 23;
+        cpu::VertexResources Resources;
+        Resources.Inputs = Input.data();
+        Resources.Outputs = Output.data();
+        Resources.Invocations = Invocations;
+        auto Prepared = cpu::PreparedVertexBatch::create(
+            Retained->Stage->getResourceInfo(), Resources);
+        if (auto Error = Retained->Stage->invokeVertices(Prepared)) {
+          llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                      "Adopted vertex execution: ");
+          Passed = false;
+        }
+        Passed &= Output == std::array<std::uint32_t, 3>{12, 24, 59};
+        Retained.reset();
+        Passed &= Retired == 1;
+      }
+    }
+    Passed &= !State.Live &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+    Good &= Passed;
+  }
+  std::printf("Runtime stage adoption vertex=1 native=1 retained=1 snapshot=1 "
+              "binding-semantics=1 compute-strict=1 refusal=1 restored=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
                          bool DXIL) {
   using namespace feme::warp;
@@ -4873,6 +5020,8 @@ bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
 int wmain(int Argc, wchar_t **Argv) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--runtime-stage"))
+    return testRuntimeStageAdoption() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-result"))
     return testCompilerExitResults() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-info"))

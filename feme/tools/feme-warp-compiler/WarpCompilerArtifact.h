@@ -79,7 +79,7 @@ public:
   ~CompilerArtifact();
   void release();
   void convertRanges();
-  feme::warp::RuntimeComputeShaderDesc
+  feme::warp::RuntimeShaderDesc
   describeStage(const Message &M,
                 feme::cpu::ExecutableStage::StorageOwner Storage);
   std::int32_t allocateArena(std::size_t Bytes);

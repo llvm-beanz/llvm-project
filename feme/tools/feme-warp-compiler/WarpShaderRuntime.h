@@ -41,9 +41,10 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
         UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
   SharedShader(CompilerMemoryLease &&Charge,
                ComputeBindingRequirementsView Requirements,
-               bool NativeImageHeap)
+               bool NativeImageHeap, ShaderStage Stage)
       : Charge(std::move(Charge)), ImportedBindings(Requirements),
-        HasBindings(true), UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
+        HasBindings(Stage == ShaderStage::Compute),
+        UsesNativeImageOrSamplerHeap(NativeImageHeap) {}
 
   feme::warp::ComputeBindingRequirementsView getBindings() const {
     if (ImportedBindings)
@@ -65,8 +66,9 @@ struct SharedShader : llvm::ThreadSafeRefCountedBase<SharedShader> {
 
 /// All borrowed reflection/requirement storage must belong to Storage.
 /// The transport validates code, reflection and signature before adoption.
-struct RuntimeComputeShaderDesc {
+struct RuntimeShaderDesc {
   cpu::ExecutableStage::StorageOwner Storage;
+  ShaderStage Stage = ShaderStage::Compute;
   void *EntryFn = nullptr;
   cpu::ResourceInfoView Resources;
   unsigned WaveSize = 0;
@@ -78,13 +80,19 @@ struct RuntimeComputeShaderDesc {
   ComputeBindingRequirementsView Requirements;
   bool UsesNativeImageOrSamplerHeap = false;
 
-  explicit RuntimeComputeShaderDesc(cpu::ExecutableStage::StorageOwner Storage)
+  explicit RuntimeShaderDesc(cpu::ExecutableStage::StorageOwner Storage)
       : Storage(std::move(Storage)) {}
 };
 
 /// Consumes the admitted transport owner, including on failure. Requires
 /// retained memory callbacks; failure leaves a null shader and unchanged Info.
-std::int32_t adoptComputeShader(RuntimeComputeShaderDesc Desc, void **Compiled,
+/// Conventional stages retain their identity; binding requirements are compute-
+/// only, matching the public frontend. This does not validate serialized I/O.
+std::int32_t adoptShader(RuntimeShaderDesc Desc, void **Compiled,
+                         FeMeWarpCompiledShaderInfo *Info);
+
+/// Compute-only wrapper; rejects a descriptor naming another stage.
+std::int32_t adoptComputeShader(RuntimeShaderDesc Desc, void **Compiled,
                                 FeMeWarpCompiledShaderInfo *Info);
 
 struct PipelineGroupShared {

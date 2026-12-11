@@ -1366,6 +1366,21 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 stage-aware admitted runtime construction (checkpoint295)
+
+RuntimeShaderDesc/adoptShader retain conventional stage identity, borrowed
+reflection and native ownership instead of forcing Compute. Imported binding
+requirements retain the public frontend's compute-only semantics, and
+adoptComputeShader remains a strict compute wrapper. Admission callbacks are
+snapshotted before construction. Four direct runtime cases cover retained
+native vertex execution, poisoned callback descriptors, control-block refusal,
+strict compute rejection and invalid-stage cleanup, with full ledger recovery.
+Focused raw/DXIL/general controls pass3/16.08s.
+
+These are trusted runtime-descriptor controls, not transported vertex shaders.
+Stage-aware wire validation, admitted serialized I/O validation and production
+routing remain prerequisites; the compute transport is not loosened.
+
 ### W2 dedicated compiler worker and discovery (checkpoint294)
 
 The existing worker branch now builds from WarpCompilerWorker.cpp as

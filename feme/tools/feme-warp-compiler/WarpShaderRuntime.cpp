@@ -988,49 +988,64 @@ std::int32_t feme::warp::report(llvm::Error Error) {
   return CompileFailure;
 }
 
-std::int32_t feme::warp::adoptComputeShader(RuntimeComputeShaderDesc Desc,
-                                            void **Compiled,
-                                            FeMeWarpCompiledShaderInfo *Info) {
+std::int32_t feme::warp::adoptShader(RuntimeShaderDesc Desc, void **Compiled,
+                                     FeMeWarpCompiledShaderInfo *Info) {
   if (Compiled)
     *Compiled = nullptr;
+  bool Compute = Desc.Stage == ShaderStage::Compute;
   if (!Compiled || !Info || Info->Size != sizeof(*Info) ||
       Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
       !Desc.Storage || !Desc.Storage.get_deleter() || !Desc.EntryFn ||
-      !Desc.WaveSize || !Desc.GroupSize[0] || !Desc.GroupSize[1] ||
-      !Desc.GroupSize[2] ||
+      unsigned(Desc.Stage) > unsigned(ShaderStage::Compute) || !Desc.WaveSize ||
+      (Compute &&
+       (!Desc.GroupSize[0] || !Desc.GroupSize[1] || !Desc.GroupSize[2])) ||
+      (!Compute && Desc.Requirements.Count) ||
       (Desc.Requirements.Count && !Desc.Requirements.Get)) {
-    llvm::errs() << "FeMe WARP runtime: invalid compute adoption input\n";
+    llvm::errs() << "FeMe WARP runtime: invalid shader adoption input\n";
     return InvalidArgument;
   }
-  const auto *Memory = Info->Memory;
+  const auto Memory = *Info->Memory;
   CompilerMemoryLease Charge, WrapperCharge;
-  auto Result = Charge.reserve(Memory, sizeof(SharedShader) +
-                                           sizeof(cpu::ExecutableStage));
+  auto Result = Charge.reserve(&Memory, sizeof(SharedShader) +
+                                            sizeof(cpu::ExecutableStage));
   if (!Result)
-    Result = WrapperCharge.reserve(Memory, sizeof(CompiledShader));
+    Result = WrapperCharge.reserve(&Memory, sizeof(CompiledShader));
   if (Result)
     return Result;
   llvm::IntrusiveRefCntPtr<SharedShader> Storage(
-      new (std::nothrow) SharedShader(std::move(Charge), Desc.Requirements,
-                                      Desc.UsesNativeImageOrSamplerHeap));
+      new (std::nothrow)
+          SharedShader(std::move(Charge), Desc.Requirements,
+                       Desc.UsesNativeImageOrSamplerHeap, Desc.Stage));
   if (!Storage) {
     llvm::errs() << "FeMe WARP runtime: shader owner allocation failed\n";
     return OutOfMemory;
   }
   auto Stage = std::unique_ptr<cpu::ExecutableStage>(
       new (std::nothrow) cpu::ExecutableStage(
-          std::move(Desc.Storage), Desc.EntryFn, ShaderStage::Compute,
-          Desc.Resources, Desc.WaveSize, Desc.GroupSize, Desc.Shared,
-          Desc.SideEffectFlags, Desc.Signature, Desc.SupportsExecutionGuard,
+          std::move(Desc.Storage), Desc.EntryFn, Desc.Stage, Desc.Resources,
+          Desc.WaveSize, Desc.GroupSize, Desc.Shared, Desc.SideEffectFlags,
+          Desc.Signature, Desc.SupportsExecutionGuard,
           Desc.SupportsRuntimeBindings));
   if (!Stage) {
     llvm::errs() << "FeMe WARP runtime: stage allocation failed\n";
     return OutOfMemory;
   }
-  Result = shareExecutableStage(std::move(Stage), Memory, Storage->Stage);
+  Result = shareExecutableStage(std::move(Stage), &Memory, Storage->Stage);
   if (Result)
     return Result;
   return wrapShader(Storage.get(), std::move(WrapperCharge), Compiled, Info);
+}
+
+std::int32_t feme::warp::adoptComputeShader(RuntimeShaderDesc Desc,
+                                            void **Compiled,
+                                            FeMeWarpCompiledShaderInfo *Info) {
+  if (Desc.Stage != ShaderStage::Compute) {
+    if (Compiled)
+      *Compiled = nullptr;
+    llvm::errs() << "FeMe WARP runtime: compute adoption requires compute\n";
+    return InvalidArgument;
+  }
+  return adoptShader(std::move(Desc), Compiled, Info);
 }
 
 std::int32_t feme::warp::wrapShader(SharedShader *Storage,

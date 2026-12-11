@@ -824,6 +824,31 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint295 stage-aware runtime construction
+
+Replace the compute-specific descriptor with RuntimeShaderDesc and factor the
+existing admitted construction into adoptShader. Preserve the supplied
+conventional stage, resource/group/shared/signature/guard fields and owned
+storage. Imported requirements remain compute-only, matching compileStage;
+derive HasBindings from the actual stage. Keep adoptComputeShader as a strict
+wrapper rejecting noncompute descriptors before admission. Snapshot callback
+values before the first construction admission.
+
+Four direct runtime cases execute a retained native vertex after wrapper
+destruction, poison original callback descriptors, refuse control-block
+admission with E_ABORT and check both strict-compute and unsupported-stage
+rejection. Retained reflection belongs to admitted backing and retires once;
+Info/output failure contracts and exact callback/ledger recovery hold.
+This tests trusted runtime construction, not vertex transport or arbitrary
+serialized I/O. Existing compute transport validation remains unchanged.
+
+The initial build caught an ambiguous brace-initialized SharedShader overload;
+use an explicit stage-valued constructor parameter rather than another bool.
+Also fix the tightly coupled discovery size comparison's signedness warning.
+Final focused raw/DXIL/general controls pass3/16.08s.
+All-stage wire/signature validation and production routing remain outstanding,
+as do the other W2 gates. No public ABI, protocol, profile or policy changes.
+
 #### Checkpoint294 dedicated worker and module-relative discovery
 
 Mechanically select the existing worker and parent preprocessor branches into
