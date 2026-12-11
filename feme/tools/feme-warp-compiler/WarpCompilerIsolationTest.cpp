@@ -144,6 +144,89 @@ bool testCompilerExitResults() {
   return Good;
 }
 
+bool testCompilerComputeInfo() {
+  FeMeWarpCompiledShaderInfo Info;
+  Info.ArtifactVersion = feme::cpu::ArtifactAbiVersion;
+  Info.Stage = unsigned(feme::ShaderStage::Compute);
+  Info.WaveSize = 4;
+  Info.HasNativeEntry = 1;
+  unsigned Cases = 0;
+  auto Check = [&](bool Expected,
+                   std::uint32_t Version = feme::cpu::ArtifactAbiVersion,
+                   std::uint32_t Wave = 4) {
+    ++Cases;
+    auto Valid = validCompilerComputeInfo(Info, Version, Wave);
+    if (Valid == Expected)
+      return true;
+    std::fprintf(stderr, "Worker compute info case=%u expected=%u actual=%u\n",
+                 Cases, unsigned(Expected), unsigned(Valid));
+    return false;
+  };
+  bool Good = true;
+  for (const auto &Group : {
+           std::array<std::uint32_t, 3>{1, 1, 1},
+           {5, 3, 2},
+           {7, 2, 3},
+           {1024, 1, 1},
+           {1, 1024, 1},
+           {1, 16, 64},
+       }) {
+    std::copy(Group.begin(), Group.end(), Info.GroupSize);
+    Good &= Check(true);
+  }
+  for (const auto &Group : {
+           std::array<std::uint32_t, 3>{0, 1, 1},
+           {1, 0, 1},
+           {1, 1, 0},
+           {1025, 1, 1},
+           {1, 1025, 1},
+           {1, 1, 65},
+           {1024, 2, 1},
+           {0x80000000, 0x80000000, 4},
+       }) {
+    std::copy(Group.begin(), Group.end(), Info.GroupSize);
+    Good &= Check(false);
+  }
+  Info.GroupSize[0] = 7;
+  Info.GroupSize[1] = 2;
+  Info.GroupSize[2] = 3;
+  const auto Valid = Info;
+  auto Reject = [&](auto Change) {
+    Change();
+    Good &= Check(false);
+    Info = Valid;
+  };
+  Reject([&] { --Info.Size; });
+  Reject([&] { ++Info.BridgeVersion; });
+  Reject([&] { Info.ArtifactVersion = 0; });
+  Reject([&] { ++Info.ArtifactVersion; });
+  Reject([&] { Info.Stage = unsigned(feme::ShaderStage::Vertex); });
+  Reject([&] { Info.WaveSize = 0; });
+  Reject([&] { Info.WaveSize = 8; });
+  Reject([&] { Info.HasNativeEntry = 0; });
+  Reject([&] { Info.HasNativeEntry = 2; });
+  FeMeWarpMemoryCallbacks Memory;
+  Reject([&] { Info.Memory = &Memory; });
+  Good &= Check(false, 0) && Check(false, feme::cpu::ArtifactAbiVersion, 0);
+  Good &= Check(true);
+  std::printf("Worker compute info cases=%u generic=1 version=1 wave=1 "
+              "dimensions=1 overflow=1 callback-free=1: %s\n",
+              Cases, Good ? "PASS" : "FAIL");
+  return Good;
+}
+
+bool matchesFixtureGroupSize(const FeMeWarpCompiledShaderInfo &Info,
+                             std::uint32_t Bindings) {
+  return Info.GroupSize[0] == (Bindings == 1   ? 5u
+                               : Bindings == 4 ? 4u
+                               : Bindings == 5 ? 2u
+                                               : 1u) &&
+         Info.GroupSize[1] == (Bindings == 1   ? 3u
+                               : Bindings == 5 ? 2u
+                                               : 1u) &&
+         Info.GroupSize[2] == (Bindings == 1 ? 2u : 1u);
+}
+
 bool testMemoryCallbacks() {
   UINT64 Limit = 0, Before = 0, Charged = 0;
   if (FAILED(feme::probe::getWarpMemoryBudget(Limit, Before)))
@@ -5296,21 +5379,19 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
         return error("Reply to compiler transfer");
     }
     if (Wait == WAIT_OBJECT_0) {
-      if (!M.Returned ||
+      if (M.Returned != 1 ||
           (M.Result == S_OK &&
-           (!M.StageAlive || M.Info.Size != sizeof(M.Info) ||
-            M.Info.BridgeVersion != FeMeWarpCompilerBridgeVersion ||
-            !M.Info.ArtifactVersion || M.Info.Stage != 5 ||
-            M.Info.WaveSize != 4 || !M.Info.HasNativeEntry ||
-            M.Info.GroupSize[0] != (Bindings == 1   ? 5u
-                                    : Bindings == 4 ? 4u
-                                    : Bindings == 5 ? 2u
-                                                    : 1u) ||
-            M.Info.GroupSize[1] != (Bindings == 1   ? 3u
-                                    : Bindings == 5 ? 2u
-                                                    : 1u) ||
-            M.Info.GroupSize[2] != (Bindings == 1 ? 2u : 1u) || M.Info.Memory)))
+           (M.StageAlive != 1 ||
+            !validCompilerComputeInfo(M.Info, feme::cpu::ArtifactAbiVersion,
+                                      4)))) {
+        std::fputs("Invalid compiler compute reply\n", stderr);
         return false;
+      }
+      if (M.Result == S_OK && !matchesFixtureGroupSize(M.Info, Bindings)) {
+        std::fputs("Compiler compute reply differs from test fixture\n",
+                   stderr);
+        return false;
+      }
       if (transportsCode(Mode) && M.Result == S_OK && !Artifact.valid(M))
         TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       if (!SetEvent(Go.Value))
@@ -5924,6 +6005,8 @@ int wmain(int Argc, wchar_t **Argv) {
 #else
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-result"))
     return testCompilerExitResults() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-info"))
+    return testCompilerComputeInfo() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--inspection-memory"))
     return testInspectionMemory() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--arena-plan"))

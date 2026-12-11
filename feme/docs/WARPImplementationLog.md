@@ -771,6 +771,31 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint287 generic successful compute-info validation
+
+Extract successful cross-process compute-info validation into the existing tiny
+FeMeWarpCompilerProtocol component. The actual supervisor calls it, then checks
+fixture group sizes through a separate test-only predicate. The reusable
+predicate has no fixture selector and allocates no storage. Match active bridge,
+artifact and wave versions, compute stage, exact native-entry marker and absent
+input-only callback pointer. Check nonzero logical dimensions against Direct3D
+1024/1024/64 axis and1024 total-thread limits using bounded division before
+multiplication.
+
+The former inline test accepted any nonzero artifact version/entry marker.
+Reject incompatible versions and nonbinary native-entry flags at the shared
+boundary instead. Preserve all supported fixture dimensions and partial waves;
+general validation additionally admits legal unseen groups.
+
+Twenty-seven focused cases cover those accept/reject boundaries, zero axes,
+total-thread and overflow cases, wrong stage/versions/wave, native entry and
+cross-process callback pointers. Focused four files pass54.84s, including actual
+general compute, native image/sampler-heap transports and retained adoption.
+The supervisor still needs a genuine HRESULT-returning production transaction
+boundary; this does not route WarpTables::createShader to an isolated worker or
+close the other W2 admission/public-operation/refusal gates. No public ABI,
+protocol version, profile or selected policy changes.
+
 #### Checkpoint286 reusable worker HRESULT classification
 
 Extract the actual supervisor's joined-worker result classification into

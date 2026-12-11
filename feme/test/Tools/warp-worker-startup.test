@@ -4,12 +4,14 @@
 
 # REQUIRES: feme-warp-compiler
 # RUN: feme-warp-compiler-isolation-test --protocol-result | FileCheck %s --check-prefix=RESULT
+# RUN: feme-warp-compiler-isolation-test --protocol-info | FileCheck %s --check-prefix=INFO
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --inspection-memory | FileCheck %s
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --arena-plan | FileCheck %s --check-prefix=ARENA
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --module-storage | FileCheck %s --check-prefix=MODULE
 # RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test --metadata-storage | FileCheck %s --check-prefix=METADATA
 
 # RESULT: Worker result classification cases=17 native-errors=1 tagged-oom=1 timeout=1 transfer=1 malformed=1: PASS
+# INFO: Worker compute info cases=27 generic=1 version=1 wave=1 dimensions=1 overflow=1 callback-free=1: PASS
 
 # CHECK: Worker inspection memory case=0 maps=0 unmaps=0 retained=0: PASS
 # CHECK: Worker inspection memory case=1 maps=1 unmaps=0 retained=0: PASS

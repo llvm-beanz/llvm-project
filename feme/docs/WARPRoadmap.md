@@ -1366,6 +1366,28 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 generic successful compute-info validation (checkpoint287)
+
+The actual compiler supervisor validates successful compute information through
+the reusable protocol component, separately from its fixture group-size oracle.
+The predicate checks the active bridge/artifact/wave contract, compute stage,
+exact native-entry marker and absent cross-process callback pointer. Legal
+logical Direct3D dimensions are nonzero, at most1024/1024/64 and at most1024
+threads together, checked without multiplication overflow.
+
+Nonzero but incompatible artifact versions and nonbinary entry markers are no
+longer accepted. General validation admits legal dimensions not belonging to a
+fixture; existing fixture-specific expectations remain execution-test checks.
+Twenty-seven focused cases cover legal partial waves/unseen groups/boundaries,
+zero/oversized/overflowing groups and malformed information. Focused four files
+pass54.84s, including actual general/native-heap transported execution and
+standalone controls.
+
+This is successful-info validation, not a production frontend or complete
+HRESULT-returning supervisor. Production routing, remaining admission lifetimes,
+public quota phases, unknown-layout clean refusal and other W2 gates remain
+open. No public ABI, protocol version, profile or selected policy changes.
+
 ### W2 reusable worker HRESULT classification (checkpoint286)
 
 The actual compiler supervisor now calls a shared, compiler/IR/ORC-independent

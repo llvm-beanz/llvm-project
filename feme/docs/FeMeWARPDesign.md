@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint287 separates successful compute-info validation from fixture
+expectations. The reusable protocol component checks the active bridge/artifact/
+wave contract, compute stage, exact native-entry flag and no cross-process
+input-only callback pointer. Logical Direct3D dimensions must be nonzero,
+within1024/1024/64 and within1024 total threads. Division before multiplication
+avoids overflow. Partial SIMD waves and legal groups absent from the fixtures
+remain valid.
+
+The actual supervisor uses this predicate, then separately applies its
+test-only group-size oracle. It no longer accepts incompatible nonzero artifact
+versions or nonbinary native-entry flags. Twenty-seven focused accept/reject
+cases and focused four files pass54.84s, including actual general/native-heap
+retained execution/adoption. The helper allocates no storage and adds no
+compiler/IR/ORC dependency. It is not complete transaction validation or
+production frontend routing. Other W2 gates, public ABI, protocol13, profile
+and selected policy remain unchanged.
+
 Checkpoint286 moves joined-worker terminal HRESULT classification into the
 small FeMeWarpCompilerProtocol component. The actual supervisor calls this
 shared implementation rather than retaining its own result-selection oracle.

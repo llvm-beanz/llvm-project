@@ -113,6 +113,12 @@ struct Message {
 std::int32_t compilerExitResult(const Message &M, DWORD Exit, bool TimedOut,
                                 std::int32_t TransferResult);
 
+/// Validate successful cross-process compute info against the active contract.
+/// Logical dimensions follow Direct3D limits, not test-fixture identities.
+bool validCompilerComputeInfo(const FeMeWarpCompiledShaderInfo &Info,
+                              std::uint32_t ArtifactVersion,
+                              std::uint32_t WaveSize);
+
 } // namespace feme::warp::transport
 
 #endif

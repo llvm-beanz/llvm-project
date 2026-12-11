@@ -9,6 +9,8 @@
 
 #include "WarpCompilerProtocol.h"
 
+#include "feme/Core/ShaderStage.h"
+
 std::int32_t feme::warp::transport::compilerExitResult(
     const Message &M, DWORD Exit, bool TimedOut, std::int32_t TransferResult) {
   if (M.Signature != Magic || M.Version != ProtocolVersion ||
@@ -31,4 +33,24 @@ std::int32_t feme::warp::transport::compilerExitResult(
       !M.MemoryFailure)
     return M.Result <= 0 ? M.Result : E_UNEXPECTED;
   return E_FAIL;
+}
+
+bool feme::warp::transport::validCompilerComputeInfo(
+    const FeMeWarpCompiledShaderInfo &Info, std::uint32_t ArtifactVersion,
+    std::uint32_t WaveSize) {
+  if (Info.Size != sizeof(Info) ||
+      Info.BridgeVersion != FeMeWarpCompilerBridgeVersion || !ArtifactVersion ||
+      Info.ArtifactVersion != ArtifactVersion ||
+      Info.Stage != unsigned(feme::ShaderStage::Compute) || !WaveSize ||
+      Info.WaveSize != WaveSize || Info.HasNativeEntry != 1 || Info.Memory)
+    return false;
+  std::uint32_t Threads = 1;
+  for (unsigned I = 0; I != 3; ++I) {
+    auto Dimension = Info.GroupSize[I];
+    if (!Dimension || Dimension > (I == 2 ? 64u : 1024u) ||
+        Threads > 1024u / Dimension)
+      return false;
+    Threads *= Dimension;
+  }
+  return true;
 }
