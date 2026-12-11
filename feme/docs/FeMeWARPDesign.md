@@ -1823,6 +1823,12 @@ worker source provenance; do not infer matching source merely from adjacency.
 Focused raw/DXIL/general controls pass3/15.82s with matching packaged worker
 hashes. The worker preserves existing transaction/diagnostic semantics and
 experimental limits. All-stage validation and production routing remain open.
+Clean38d00ddba87c passes native16/206.67s, ten standalone service cases,
+runtime-only links/unchanged exports and exact packaged compiler/worker
+hashes/source provenance. Actual same-shell FeMe check-feme passes4595
+expanded/1512 physical cases in594.72s,15 skipped/10 unsupported, exact293
+passing names. Standalone GUI worker provenance uses explicit waited process
+capture and requires nonempty output.
 
 Checkpoint293 composes admitted generic artifact ownership, worker supervision
 and compute adoption into FeMeWarpCompilerService. Snapshot request, Info and

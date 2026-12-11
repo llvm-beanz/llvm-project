@@ -844,6 +844,16 @@ Compiler-profile packaging now requires the adjacent worker, includes it in
 LINK_DEPENDS and copies it beside the compiler DLL, without cross-linking
 main/package C++ CRTs. Add the executable to declared lit dependencies/tools.
 Focused raw/DXIL/general tests pass3/15.82s; packaged worker hash matches.
+Clean38d00ddba87c passes native16/206.67s, ten standalone service cases,
+exact runtime-only link closure, unchanged exports and matching packaged
+compiler/worker hashes and source provenance. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in594.72s,15 skipped/
+10 unsupported, exact293 passing names. Preserve build-rel\w2-v294-* and
+session294 extraction/prepare/validator/auditor artifacts.
+The first worker-provenance audit correctly found an empty GUI-subsystem
+PowerShell capture. An explicit waited process with redirected stdout/stderr
+verifies38d00ddba87c without rerunning the successful native/full suites.
+The corrected validator rejects empty output and checks the process ExitCode.
 This does not route the production frontend, generalize compute-only stage
 validation or change the experimental worker's memory/deadline policy.
 

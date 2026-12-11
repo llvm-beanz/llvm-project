@@ -1380,6 +1380,9 @@ tracks it as a link dependency and copies it beside the packaged DLL. Build
 the feme-warp-compiler-worker target before configuring/building the package.
 The worker's --revision control permits exact packaged provenance checks.
 Focused raw/DXIL/general controls pass3/15.82s and packaged worker hashes match.
+Clean38d00ddba87c passes native16/206.67s, ten service cases and actual
+check-feme4595 expanded/1512 physical PASS in594.72s,15 skipped/
+10 unsupported, exact293 names and verified compiler/worker provenance.
 This completes packaging/discovery prerequisites only: all-stage validation,
 production frontend routing and other W2 gates remain open.
 
