@@ -794,6 +794,16 @@ a generic HRESULT-returning transaction/ownership boundary and production
 frontend routing. Other W2 admission, public quota, unknown-layout clean-refusal
 and operation gates remain open. No ABI/protocol/profile or policy changes.
 
+Clean5ea9f23ead73 passes native16/195.74s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Rebuilt main/package provenance, matching
+DLLs, unchanged exports and exact runtime-only supervisor/window links pass.
+New startup-result controls and existing launch/status/info/ownership/
+object-buffer/window/inspection/arena/module/metadata checks pass. Actual
+same-shell FeMe check-feme passes4595 expanded/1512 unique physical cases
+in734.12s,15 skipped/10 unsupported, exact288 names. Keep build-rel\w2-v289-*
+and session289 audit/validator artifacts; W2 remains open.
+
 #### Checkpoint288 reusable HRESULT-returning launch storage
 
 Extract the actual process-attribute and shared-mapping owners into

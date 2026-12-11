@@ -1822,6 +1822,13 @@ HRESULTs. Focused two files pass2.96s. All dependent calls explicitly interpret
 S_OK. This does not yet expose a complete generic supervisor or production
 frontend; remaining W2 gates and the selected policy remain unchanged.
 
+Clean5ea9f23ead73 passes native16/195.74s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Main/package provenance, matching DLLs,
+unchanged exports and exact runtime-only links pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in734.12s,15 skipped/
+10 unsupported, exact288 names. This is checkpoint evidence, not W2 closure.
+
 Checkpoint288 makes actual process-attribute/shared-mapping ownership reusable
 in FeMeWarpCompilerLaunchStorage. Both owners return callback/native HRESULTs,
 without a compiler/IR/ORC dependency or bootstrap-ledger identity. Shared
