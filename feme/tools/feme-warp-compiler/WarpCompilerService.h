@@ -1,4 +1,4 @@
-//===- WarpCompilerService.h - Admitted compute compilation -------*- C++
+//===- WarpCompilerService.h - Admitted shader compilation --------*- C++
 //-*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -18,7 +18,7 @@ namespace feme::warp {
 std::int32_t compilerWorkerPath(const void *ModuleAddress, wchar_t *Path,
                                 std::uint32_t Capacity);
 
-struct CompilerComputeRequest {
+struct CompilerStageRequest {
   const std::uint32_t *Words = nullptr;
   std::uint32_t Count = 0;
   bool DXIL = false;
@@ -26,13 +26,19 @@ struct CompilerComputeRequest {
   CompilerMemoryTransferCallback Transfer = nullptr;
   std::uint32_t TimeoutMs = 30000;
 };
+using CompilerComputeRequest = CompilerStageRequest;
 
-/// Experimental compute-only service, not the public all-stage frontend.
+/// Experimental conventional-stage service, not the public frontend.
 /// Requires Info->Memory and its matching private transfer adapter. Request
 /// and callback values are captured before admission. Words/path stay unchanged
 /// and context remains valid through return; callbacks retained by a successful
 /// shader outlive that shader. Failure clears Compiled, preserves
 /// Info and destroys any shader adopted before a later transaction failure.
+std::int32_t compileShaderWorker(const CompilerStageRequest &Request,
+                                 void **Compiled,
+                                 FeMeWarpCompiledShaderInfo *Info);
+
+/// Strict compute-only wrapper around compileShaderWorker.
 std::int32_t compileComputeWorker(const CompilerComputeRequest &Request,
                                   void **Compiled,
                                   FeMeWarpCompiledShaderInfo *Info);

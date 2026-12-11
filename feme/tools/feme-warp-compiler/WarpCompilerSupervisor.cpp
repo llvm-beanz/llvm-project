@@ -206,6 +206,7 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
     std::fputs("Invalid compiler transaction input\n", stderr);
     return E_INVALIDARG;
   }
+  const auto Stage = compilerProgramStage(Words[0], DXIL);
   auto *Slash = std::wcsrchr(Path, L'\\');
   if (!Slash || !Slash[1]) {
     std::fputs("Invalid compiler worker path\n", stderr);
@@ -430,12 +431,18 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
         return nativeFailure("Reply to compiler transfer");
     }
     if (Wait == WAIT_OBJECT_0) {
-      if (M.Returned != 1 ||
-          (M.Result == S_OK &&
-           (M.StageAlive != 1 ||
-            !validCompilerComputeInfo(M.Info, feme::cpu::ArtifactAbiVersion,
-                                      4)))) {
-        std::fputs("Invalid compiler compute reply\n", stderr);
+      bool ValidReply = Stage && M.StageAlive == 1 &&
+                        validCompilerStageInfo(
+                            M.Info, feme::cpu::ArtifactAbiVersion, 4, *Stage);
+      if (ValidReply && Config.TransportCode)
+        ValidReply = M.Reflection.Stage == unsigned(*Stage) &&
+                     !M.Reflection.RequiresInvocationMutex &&
+                     (*Stage != feme::ShaderStage::Compute ||
+                      std::equal(std::begin(M.Info.GroupSize),
+                                 std::end(M.Info.GroupSize),
+                                 std::begin(M.Reflection.GroupSize)));
+      if (M.Returned != 1 || (M.Result == S_OK && !ValidReply)) {
+        std::fputs("Invalid compiler stage reply\n", stderr);
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
       }
       if (Config.TransportCode && M.Result == S_OK && TransportResult == S_OK &&
@@ -501,8 +508,9 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
     return imageFailure("Invalid retired compiler transaction");
   Result = compilerExitResult(M, Exit, TimedOut, TransportResult);
   if (Result == S_OK && M.Returned &&
-      (M.Entered != 1 || M.Destroyed != 1 || M.StageAlive != 1 ||
-       !validCompilerComputeInfo(M.Info, feme::cpu::ArtifactAbiVersion, 4) ||
+      (M.Entered != 1 || M.Destroyed != 1 || M.StageAlive != 1 || !Stage ||
+       !validCompilerStageInfo(M.Info, feme::cpu::ArtifactAbiVersion, 4,
+                               *Stage) ||
        (Config.TransportCode && !Artifact.valid(M))))
     Result = imageFailure("Invalid final compiler artifact");
   if (Observe)

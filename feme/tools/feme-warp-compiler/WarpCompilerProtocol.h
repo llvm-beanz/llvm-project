@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include <Windows.h>
 
@@ -26,7 +27,7 @@ constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 13;
+constexpr std::uint32_t ProtocolVersion = 14;
 
 enum class Control : std::uint32_t {
   Calibrate,
@@ -118,6 +119,15 @@ std::int32_t compilerExitResult(const Message &M, DWORD Exit, bool TimedOut,
 bool validCompilerComputeInfo(const FeMeWarpCompiledShaderInfo &Info,
                               std::uint32_t ArtifactVersion,
                               std::uint32_t WaveSize);
+
+/// Decode the conventional program kinds accepted by the public frontends.
+std::optional<feme::ShaderStage> compilerProgramStage(std::uint32_t FirstWord,
+                                                      bool DXIL);
+
+/// Validate reply identity and preserve the public zero noncompute groups.
+bool validCompilerStageInfo(const FeMeWarpCompiledShaderInfo &Info,
+                            std::uint32_t ArtifactVersion,
+                            std::uint32_t WaveSize, feme::ShaderStage Expected);
 
 } // namespace feme::warp::transport
 

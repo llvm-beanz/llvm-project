@@ -4,6 +4,7 @@
 
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --compile-stage | FileCheck %s --check-prefix=SERVICE
 // RUN: feme-warp-compiler-test %t.dxbc | FileCheck %s
 // RUN: feme-warp-compiler-test %t.dxbc --ddi | FileCheck %s --check-prefix=DDI
 
@@ -17,3 +18,9 @@ ret
 // CHECK-NEXT: native stage=0 wave=4 artifact={{[1-9][0-9]*}} group=0,0,0
 // CHECK-NEXT: compiled and released twice
 // DDI: compiled DDI ownership PASS
+// SERVICE: Compiler vertex service case=0 result=0x00000000 retired=1: PASS
+// SERVICE: Compiler vertex service case=1 result=0x80004004 retired=1: PASS
+// SERVICE: Compiler vertex service case=2 result=0x80004005 retired=1: PASS
+// SERVICE: Compiler vertex service case=3 result=0x80004004 retired=1: PASS
+// SERVICE: Compiler vertex service case=4 result=0x80070005 retired=1: PASS
+// SERVICE: Compiler vertex service transported=1 native=1 signature=1 retained=1 guards=1 snapshot=1 refusal=1 late-cleanup=1 primary=1 restored=1: PASS

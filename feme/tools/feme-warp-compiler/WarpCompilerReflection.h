@@ -1,4 +1,4 @@
-//===- WarpCompilerReflection.h - Owned compute reflection -------*- C++
+//===- WarpCompilerReflection.h - Owned shader reflection --------*- C++
 //-*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -10,6 +10,8 @@
 #ifndef FEME_TOOLS_WARPCOMPILERREFLECTION_H
 #define FEME_TOOLS_WARPCOMPILERREFLECTION_H
 
+#include "feme/Core/ShaderStage.h"
+#include "feme/Core/SignatureView.h"
 #include "llvm/ADT/ArrayRef.h"
 
 #include <cstddef>
@@ -46,6 +48,9 @@ struct RemoteReflection {
   std::uint64_t MetadataSize = 0;
   MetadataSpan EntryName, Signature;
   std::uint64_t SharedSize = 0, SharedAlignment = 1;
+  std::uint32_t Stage = unsigned(feme::ShaderStage::Compute);
+  std::uint32_t GroupSize[3]{};
+  std::uint32_t SignatureElementCount = 0, RequiresInvocationMutex = 0;
 };
 
 struct ReflectionLayout {
@@ -72,9 +77,15 @@ std::int32_t reflectionLayout(const RemoteReflection &R,
 /// Canonical declaration order; duplicate requirements retain their names.
 bool requirementLess(const RemoteRequirement &A, const RemoteRequirement &B);
 
-/// Validates canonical immutable views, including finite and variable ranges.
-/// Linear in row counts; does not allocate or impose fixture identities.
+/// Strict compute validation, including finite and variable ranges.
+/// Does not allocate or impose fixture identities.
 bool validComputeReflection(const RetainedReflection &R);
+
+/// Conventional-stage validation with caller-admitted signature scratch.
+bool validStageReflection(
+    const RetainedReflection &R,
+    llvm::MutableArrayRef<feme::SignatureElementView> Elements,
+    llvm::MutableArrayRef<std::uint32_t> ElementIDs);
 
 } // namespace feme::warp::transport
 

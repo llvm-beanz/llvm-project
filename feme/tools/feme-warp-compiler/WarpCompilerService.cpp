@@ -1,4 +1,4 @@
-//===- WarpCompilerService.cpp - Admitted compute compilation
+//===- WarpCompilerService.cpp - Admitted shader compilation
 //--------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -54,9 +54,9 @@ std::int32_t feme::warp::compilerWorkerPath(const void *ModuleAddress,
 }
 
 std::int32_t
-feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
-                                 void **Compiled,
-                                 FeMeWarpCompiledShaderInfo *Info) {
+feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
+                                void **Compiled,
+                                FeMeWarpCompiledShaderInfo *Info) {
   const auto Input = Request;
   if (Compiled)
     *Compiled = nullptr;
@@ -64,8 +64,8 @@ feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
       Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
       !Input.Words || Input.Count < (Input.DXIL ? 6u : 2u) ||
       Input.Count > MaxWords || !Input.WorkerPath || !Input.Transfer ||
-      (Input.Words[0] >> 16) != 5) {
-    std::fputs("Invalid admitted compute service input\n", stderr);
+      !compilerProgramStage(Input.Words[0], Input.DXIL)) {
+    std::fputs("Invalid admitted shader service input\n", stderr);
     return E_INVALIDARG;
   }
   const auto InitialInfo = *Info;
@@ -105,7 +105,7 @@ feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
                      }));
     S.Info.Memory = &S.Memory;
     void *Shader = nullptr;
-    S.AdoptResult = adoptComputeShader(std::move(Desc), &Shader, &S.Info);
+    S.AdoptResult = adoptShader(std::move(Desc), &Shader, &S.Info);
     S.Shader.reset(Shader);
   };
   Result = runCompilerWorker(*Owner, Job);
@@ -120,4 +120,17 @@ feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
   *Info = State.Info;
   *Compiled = State.Shader.release();
   return S_OK;
+}
+
+std::int32_t
+feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
+                                 void **Compiled,
+                                 FeMeWarpCompiledShaderInfo *Info) {
+  if (!Request.Words || Request.Count < 2 || (Request.Words[0] >> 16) != 5) {
+    if (Compiled)
+      *Compiled = nullptr;
+    std::fputs("Admitted compute service requires compute input\n", stderr);
+    return E_INVALIDARG;
+  }
+  return compileShaderWorker(Request, Compiled, Info);
 }

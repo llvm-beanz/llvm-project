@@ -1,4 +1,4 @@
-//===- WarpCompilerReflection.cpp - Owned compute reflection
+//===- WarpCompilerReflection.cpp - Owned shader reflection
 //---------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
@@ -59,13 +59,18 @@ std::int32_t feme::warp::transport::reflectionLayout(const RemoteReflection &R,
   return S_OK;
 }
 
-bool feme::warp::transport::validComputeReflection(
-    const RetainedReflection &R) {
+bool feme::warp::transport::validStageReflection(
+    const RetainedReflection &R,
+    llvm::MutableArrayRef<feme::SignatureElementView> Scratch,
+    llvm::MutableArrayRef<std::uint32_t> ElementIDs) {
   auto ValidSpan = [&](MetadataSpan Span) {
     return Span.Offset <= R.MetadataSize &&
            Span.Size <= R.MetadataSize - Span.Offset;
   };
-  if (R.RangeCount != R.Ranges.size() ||
+  bool Compute = R.Stage == unsigned(feme::ShaderStage::Compute);
+  if (R.Stage > unsigned(feme::ShaderStage::Compute) ||
+      R.RequiresInvocationMutex || (!Compute && R.RequirementCount) ||
+      R.RangeCount != R.Ranges.size() ||
       R.RequirementCount != R.Requirements.size() ||
       R.StaticHeapIndexCount != R.StaticHeapIndices.size() ||
       R.MetadataSize != R.Metadata.size() || !ValidSpan(R.EntryName) ||
@@ -74,13 +79,14 @@ bool feme::warp::transport::validComputeReflection(
       R.RootConstantMinOffset > R.RootConstantSize || !R.SharedAlignment ||
       (R.SharedAlignment & (R.SharedAlignment - 1)))
     return false;
-  // Compute system values live in the frame ABI, not user I/O elements.
+  auto Signature = R.Metadata.slice(R.Signature.Offset, R.Signature.Size);
+  feme::SignatureReader Header(Signature);
   llvm::ArrayRef<feme::SignatureElementView> Elements;
-  if (R.Signature.Size != 2 * sizeof(std::uint32_t) ||
-      !feme::readSignatureView(
-          R.Metadata.slice(R.Signature.Offset, R.Signature.Size), {},
-          Elements) ||
-      !feme::verifySignatureView(Elements, {}) ||
+  // Compute system values live in the frame ABI, not user I/O elements.
+  if ((Compute && R.Signature.Size != 2 * sizeof(std::uint32_t)) ||
+      !Header.valid() || Header.size() != R.SignatureElementCount ||
+      !feme::readSignatureView(Signature, Scratch, Elements) ||
+      !feme::verifySignatureView(Elements, ElementIDs) ||
       !std::is_sorted(R.StaticHeapIndices.begin(), R.StaticHeapIndices.end()) ||
       std::adjacent_find(R.StaticHeapIndices.begin(),
                          R.StaticHeapIndices.end()) !=
@@ -145,8 +151,14 @@ bool feme::warp::transport::validComputeReflection(
       Matched |= !Q.RequiredRootFlags && Q.HeapClass == Range.Class &&
                  Q.Count == Range.Count;
     }
-    if (!Matched)
+    if (Compute && !Matched)
       return false;
   }
   return std::equal(HeapEnds.begin(), HeapEnds.end(), R.HeapSize);
+}
+
+bool feme::warp::transport::validComputeReflection(
+    const RetainedReflection &R) {
+  return R.Stage == unsigned(feme::ShaderStage::Compute) &&
+         validStageReflection(R, {}, {});
 }

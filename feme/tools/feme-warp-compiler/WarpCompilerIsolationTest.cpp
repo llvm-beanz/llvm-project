@@ -196,6 +196,159 @@ bool testCompilerComputeInfo() {
   std::printf("Worker compute info cases=%u generic=1 version=1 wave=1 "
               "dimensions=1 overflow=1 callback-free=1: %s\n",
               Cases, Good ? "PASS" : "FAIL");
+  constexpr std::array Stages{
+      feme::ShaderStage::Fragment, feme::ShaderStage::Vertex,
+      feme::ShaderStage::Geometry, feme::ShaderStage::Hull,
+      feme::ShaderStage::Domain,   feme::ShaderStage::Compute};
+  for (unsigned Kind = 0; Kind < Stages.size(); ++Kind) {
+    auto Stage = Stages[Kind];
+    Good &= compilerProgramStage(Kind << 16, false) == Stage;
+    Good &= compilerProgramStage(Kind << 16, true) ==
+            ((Kind == 1 || Kind == 5) ? std::optional(Stage) : std::nullopt);
+    Info = Valid;
+    Info.Stage = unsigned(Stage);
+    std::fill(std::begin(Info.GroupSize), std::end(Info.GroupSize),
+              Stage == feme::ShaderStage::Compute ? 1u : 0u);
+    Good &=
+        validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
+    Info.Memory = &Memory;
+    Good &=
+        !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
+    Info.Memory = nullptr;
+    Info.Stage = unsigned(feme::ShaderStage::Library);
+    Good &=
+        !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4, Stage);
+    Info.Stage = unsigned(Stage);
+    if (Stage != feme::ShaderStage::Compute) {
+      Info.GroupSize[0] = 1;
+      Good &= !validCompilerStageInfo(Info, feme::cpu::ArtifactAbiVersion, 4,
+                                      Stage);
+    }
+  }
+  Good &= !compilerProgramStage(6u << 16, false) &&
+          !compilerProgramStage(UINT32_MAX, true);
+  std::printf("Worker stage info kinds=6 identity=1 compute-strict=1 "
+              "public-groups=1 callback-free=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
+bool testSignatureStorage() {
+  constexpr auto Fields = feme::SignatureElementFixedFieldCount;
+  constexpr auto SignatureBytes = (2 + 2 * Fields) * sizeof(std::uint32_t);
+  constexpr auto SignatureOffset = PacketSize - SignatureBytes;
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  bool Good = true;
+  for (unsigned Case = 0; Case < 6; ++Case) {
+    struct Admission {
+      HRESULT Result = S_OK;
+      unsigned Calls = 0, Live = 0;
+      std::uint64_t Requested = 0;
+    } State;
+    FeMeWarpMemoryCallbacks Memory;
+    Memory.Context = &State;
+    Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                        void **Token) -> std::int32_t {
+      auto &S = *static_cast<Admission *>(Context);
+      ++S.Calls;
+      S.Requested = Bytes;
+      *Token = nullptr;
+      if (S.Result != S_OK)
+        return S.Result;
+      const auto &Native = feme::probe::getWarpMemoryCallbacks();
+      auto Result = Native.Reserve(Native.Context, Bytes, Token);
+      if (Result == S_OK)
+        ++S.Live;
+      return Result;
+    };
+    Memory.Release = [](void *Context, void *Token) {
+      --static_cast<Admission *>(Context)->Live;
+      const auto &Native = feme::probe::getWarpMemoryCallbacks();
+      Native.Release(Native.Context, Token);
+    };
+    CompilerArtifactOwner Artifact;
+    if (createCompilerArtifact(Artifact, Memory))
+      return false;
+    Message M;
+    auto &R = M.Reflection;
+    R.Stage = unsigned(feme::ShaderStage::Vertex);
+    R.MetadataSize = PacketSize;
+    R.EntryName = {0, SignatureOffset};
+    R.Signature = {SignatureOffset, SignatureBytes};
+    R.SignatureElementCount = Case == 5 ? UINT32_MAX : 2;
+    ReflectionLayout Layout;
+    if (reflectionLayout(R, Layout))
+      return false;
+    M.Transfer.Operation = Request::MetadataReserve;
+    M.Transfer.Size = Layout.Bytes;
+    State.Result = Case == 0 ? E_ABORT : S_OK;
+    auto ExpectedBytes = feme::warp::detail::allocationBytes(
+        PacketSize + 2 * sizeof(feme::SignatureElementView) +
+        2 * sizeof(std::uint32_t));
+    auto Result = Artifact->transfer(M);
+    bool Passed = true;
+    if (Case == 0 || Case == 5) {
+      Passed =
+          Result ==
+              (Case == 0 ? E_ABORT : HRESULT_FROM_WIN32(ERROR_INVALID_DATA)) &&
+          !Artifact->Metadata.Data && Artifact->SignatureElements.empty() &&
+          Artifact->SignatureIDs.empty() &&
+          State.Calls == (Case == 0 ? 2u : 1u) &&
+          (Case != 0 || State.Requested == ExpectedBytes);
+    } else {
+      Passed = Result == S_OK && State.Calls == 2 &&
+               State.Requested == ExpectedBytes &&
+               Artifact->Metadata.Bytes == ExpectedBytes &&
+               Artifact->SignatureElements.size() == 2 &&
+               Artifact->SignatureIDs.size() == 2 &&
+               !Artifact->validReflection();
+      M.Payload.fill('a');
+      std::fill(M.Payload.begin() + SignatureOffset, M.Payload.end(), 0);
+      auto Write = [&](SIZE_T Word, std::uint32_t Value) {
+        llvm::support::endian::write32le(M.Payload.data() + SignatureOffset +
+                                             Word * sizeof(std::uint32_t),
+                                         Value);
+      };
+      Write(0, feme::SignatureAbiVersion);
+      Write(1, Case == 4 ? 1 : 2);
+      for (unsigned I = 0; I < 2; ++I) {
+        auto Base = 2 + I * Fields;
+        Write(Base, Case == 2 ? 0 : I);
+        Write(Base + 1, Case == 3 ? UINT32_MAX : I);
+        Write(Base + 2, 1);
+        Write(Base + 7, I ? unsigned(feme::SignatureSystemValue::Position) : 0);
+        Write(Base + 8, unsigned(feme::SignatureComponentType::Float));
+        Write(Base + 9, 32);
+        Write(Base + 11, 4);
+        Write(Base + 12, 1);
+      }
+      M.Reflection = {};
+      M.Transfer = {};
+      M.Transfer.Operation = Request::MetadataCopy;
+      M.Transfer.Size = M.Payload.size();
+      Passed &= Artifact->transfer(M) == S_OK;
+      M.Payload.fill(0xac);
+      Passed &= Artifact->Reflection.Metadata.front() == 'a' &&
+                Artifact->validReflection() == (Case == 1) && State.Calls == 2;
+      if (Case == 1) {
+        Artifact->SignatureElements[0].BitWidth = 0;
+        Passed &= Artifact->validReflection() &&
+                  Artifact->SignatureElements[0].BitWidth == 32 &&
+                  Artifact->SignatureIDs[0] == 0 &&
+                  Artifact->SignatureIDs[1] == 1;
+      }
+    }
+    Artifact.reset();
+    Passed &= !State.Live &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              Before == After;
+    Good &= Passed;
+  }
+  std::printf("Transported signature admission cases=6 counted=1 non-oom=1 "
+              "snapshot=1 duplicate=1 enum=1 framing=1 retired=1: %s\n",
+              Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -4725,6 +4878,8 @@ bool testRuntimeStageAdoption() {
     Desc.EntryFn = reinterpret_cast<void *>(&adoptedVertex);
     Desc.Resources.EntryName = Data->Entry;
     Desc.WaveSize = 4;
+    Desc.GroupSize = {2, 3, 7};
+    Desc.Shared.Alignment = 16;
     Desc.Signature = {reinterpret_cast<const std::uint8_t *>(Data->Signature),
                       sizeof(Data->Signature)};
     if (Case == 1)
@@ -4757,6 +4912,9 @@ bool testRuntimeStageAdoption() {
             !Pipeline && !Retained->HasBindings;
         FeMeWarpDestroyCompiledShader(Shader);
         Passed &= !Retired &&
+                  Retained->Stage->getGroupSize() ==
+                      std::array<std::uint32_t, 3>{2, 3, 7} &&
+                  Retained->Stage->GroupSharedReqs.Alignment == 16 &&
                   Retained->Stage->getSignature().data() ==
                       reinterpret_cast<const std::uint8_t *>(Data->Signature);
         std::array<std::uint32_t, 3> Input{7, 11, 19}, Output{};
@@ -4792,9 +4950,86 @@ bool testRuntimeStageAdoption() {
   return Good;
 }
 
-bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
-                         bool DXIL) {
+bool invokeTransportedVertex(void *Shader) {
   using namespace feme::warp;
+  namespace cpu = feme::cpu;
+  llvm::IntrusiveRefCntPtr<SharedShader> Retained(
+      static_cast<CompiledShader *>(Shader)->Storage);
+  FeMeWarpDestroyCompiledShader(Shader);
+  auto &Stage = *Retained->Stage;
+  std::array<feme::SignatureElementView, 2> Scratch;
+  llvm::ArrayRef<feme::SignatureElementView> Elements;
+  if (!feme::readSignatureView(Stage.getSignature(), Scratch, Elements) ||
+      Elements.size() != 2 || Retained->HasBindings ||
+      Stage.SupportsExecutionGuard || Stage.SupportsRuntimeBindings ||
+      Stage.ReferenceInvocationMutex)
+    return false;
+  constexpr unsigned Invocations = 3, Components = 4, Guard = 4;
+  constexpr unsigned Payload = Invocations * Components;
+  std::array<float, Payload + 2 * Guard> Input, Output;
+  Input.fill(-1234);
+  Output.fill(-5678);
+  for (unsigned I = 0; I < Payload; ++I)
+    Input[Guard + I] = float(I) * 0.25f - 1.0f;
+  std::array<cpu::FemeStageElement, 2> LayoutElements{};
+  bool InputSeen = false, OutputSeen = false;
+  for (const auto &E : Elements) {
+    if (E.ElementID >= LayoutElements.size() || E.ComponentCount != 4 ||
+        E.FirstComponent || E.RowCount != 1 || E.BitWidth != 32)
+      return false;
+    auto &L = LayoutElements[E.ElementID];
+    L.ElementID = E.ElementID;
+    L.ScalarKind = unsigned(E.ComponentType);
+    L.BitWidth = E.BitWidth;
+    L.ComponentCount = E.ComponentCount;
+    L.RowCount = E.RowCount;
+    L.Interpolation = unsigned(E.Interpolation);
+    L.Frequency = unsigned(E.Frequency);
+    L.SystemValue = unsigned(E.SystemValue);
+    L.Flags = E.SystemValue == feme::SignatureSystemValue::None
+                  ? 0u
+                  : cpu::FEME_STAGE_ELEMENT_SYSTEM_VALUE;
+    L.InvocationStride = sizeof(float);
+    L.ComponentStride = Invocations * sizeof(float);
+    L.RowStride = Payload * sizeof(float);
+    L.DataOffset = Guard * sizeof(float);
+    InputSeen |= E.Direction == feme::SignatureDirection::Input;
+    OutputSeen |= E.Direction == feme::SignatureDirection::Output;
+  }
+  cpu::FemeStageLayout Layout{};
+  Layout.Elements = LayoutElements.data();
+  Layout.ElementCount = LayoutElements.size();
+  std::array<cpu::FemeVertexInvocation, Invocations> InvocationRows{};
+  cpu::VertexResources Resources;
+  Resources.InputLayout = Resources.OutputLayout = &Layout;
+  Resources.Inputs = Input.data();
+  Resources.Outputs = Output.data();
+  Resources.Invocations = InvocationRows;
+  auto Prepared =
+      cpu::PreparedVertexBatch::create(Stage.getResourceInfo(), Resources);
+  if (auto Error = Stage.invokeVertices(Prepared)) {
+    llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),
+                                "Transported vertex invocation: ");
+    return false;
+  }
+  bool Good = InputSeen && OutputSeen;
+  for (unsigned I = 0; I < Output.size(); ++I) {
+    bool PayloadElement = I >= Guard && I < Guard + Payload;
+    auto Expected = PayloadElement ? float(I - Guard) * 0.25f - 1.0f : 0.0f;
+    Good &= Output[I] == (PayloadElement ? Expected : -5678) &&
+            Input[I] == (PayloadElement ? Expected : -1234);
+  }
+  return Good;
+}
+
+bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
+                         bool DXIL, bool Generic = false) {
+  using namespace feme::warp;
+  auto Stage = compilerProgramStage(Words[0], DXIL);
+  if (!Stage || (*Stage != feme::ShaderStage::Compute &&
+                 (!Generic || *Stage != feme::ShaderStage::Vertex)))
+    return false;
+  bool Vertex = *Stage == feme::ShaderStage::Vertex;
   if (!testCompilerWorkerPath())
     return false;
   wchar_t Path[32768];
@@ -4872,6 +5107,17 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
     Info.Memory = &Memory;
     Info.Stage = 0x12345678;
     Info.ArtifactVersion = 0x87654321;
+    if (Vertex && Case == 0) {
+      void *Rejected = nullptr;
+      auto Strict = compileComputeWorker(Request, &Rejected, &Info);
+      bool Passed = Strict == E_INVALIDARG && !Rejected &&
+                    !StateAdmission.Calls && Info.Memory == &Memory &&
+                    Info.Stage == 0x12345678 &&
+                    Info.ArtifactVersion == 0x87654321;
+      FeMeWarpDestroyCompiledShader(Rejected);
+      if (!Passed)
+        return false;
+    }
     bool InjectClose = Case == 2 || Case == 3;
     if (InjectClose) {
       if (!feme::warp::test::setImportSlot(
@@ -4887,7 +5133,8 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
     FailedTransactionClose = nullptr;
     ObserveServiceExit = InjectClose;
     void *Shader = nullptr;
-    auto Result = compileComputeWorker(Request, &Shader, &Info);
+    auto Result = Generic ? compileShaderWorker(Request, &Shader, &Info)
+                          : compileComputeWorker(Request, &Shader, &Info);
     ObserveServiceExit = FailTransactionClose = false;
     bool Restored = true, Recovered = !InjectClose;
     if (InjectClose) {
@@ -4910,7 +5157,7 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
       FeMeWarpDestroyCompiledShader(Shader);
     } else {
       Passed &= Result == S_OK && Shader && !Info.Memory &&
-                Info.Stage == unsigned(feme::ShaderStage::Compute) &&
+                Info.Stage == unsigned(*Stage) &&
                 Info.ArtifactVersion == feme::cpu::ArtifactAbiVersion &&
                 !Request.Words && !Memory.Reserve && !Memory.Release;
       auto Invoke = [&] {
@@ -4954,14 +5201,28 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
         State.Result = S_OK;
         return Passed && Invoke() == S_OK;
       };
-      Passed &= Invoke();
+      if (Vertex) {
+        Passed &=
+            !Info.GroupSize[0] && !Info.GroupSize[1] && !Info.GroupSize[2];
+        if (Shader)
+          Passed &= invokeTransportedVertex(Shader);
+      } else
+        Passed &= Invoke();
     }
     Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
               After == Before;
-    std::printf("Compiler compute service case=%u result=0x%08x "
+    std::printf("Compiler %s service case=%u result=0x%08x "
                 "retired=1: %s\n",
-                Case, unsigned(Result), Passed ? "PASS" : "FAIL");
+                Vertex ? "vertex" : "compute", Case, unsigned(Result),
+                Passed ? "PASS" : "FAIL");
     Good &= Passed;
+  }
+  if (Vertex) {
+    std::printf("Compiler vertex service transported=1 native=1 signature=1 "
+                "retained=1 guards=1 snapshot=1 refusal=1 late-cleanup=1 "
+                "primary=1 restored=1: %s\n",
+                Good ? "PASS" : "FAIL");
+    return Good;
   }
   std::printf("Compiler compute service generic-owner=1 snapshot=1 "
               "workspace-only=1 cancelled=1 recovery=1 adoption=1 "
@@ -5022,6 +5283,8 @@ int wmain(int Argc, wchar_t **Argv) {
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--runtime-stage"))
     return testRuntimeStageAdoption() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--signature-storage"))
+    return testSignatureStorage() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-result"))
     return testCompilerExitResults() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-info"))
@@ -5051,7 +5314,8 @@ int wmain(int Argc, wchar_t **Argv) {
                                                                             : 1;
   }
   if ((Argc == 3 || (Argc == 4 && !std::wcscmp(Argv[3], L"--dxil"))) &&
-      !std::wcscmp(Argv[2], L"--compile-service")) {
+      (!std::wcscmp(Argv[2], L"--compile-service") ||
+       !std::wcscmp(Argv[2], L"--compile-stage"))) {
     Handle File, Mapping;
     View Mapped;
     const std::uint32_t *Words = nullptr;
@@ -5061,7 +5325,11 @@ int wmain(int Argc, wchar_t **Argv) {
       std::fputs("Invalid compiler service fixture\n", stderr);
       return 2;
     }
-    return testCompilerService(Words, Count, DXIL) && !CleanupFailures ? 0 : 1;
+    return testCompilerService(Words, Count, DXIL,
+                               !std::wcscmp(Argv[2], L"--compile-stage")) &&
+                   !CleanupFailures
+               ? 0
+               : 1;
   }
   if (Argc < 2 || Argc > 6)
     return 2;

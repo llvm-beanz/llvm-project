@@ -1807,6 +1807,34 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint297 extends private compiler protocol14 with actual conventional
+stage, native group dimensions, declared signature element count and
+invocation-mutex requirement. Public noncompute Info dimensions remain zero;
+runtime adoption preserves the independent native dimensions. Match stage
+against the source program kind and retained native groups against the final
+reply, including compute Info. Preserve compute's strict dimensions,
+zero-element signature and cooperative guard; noncompute guard/runtime-binding
+flags must match the existing non-reference public compilation path.
+A nonzero invocation-mutex requirement is rejected explicitly: these frontends
+never select reference compilation, so it must not be silently discarded.
+
+Metadata admission includes checked, aligned, count-sized borrowed signature
+records and ID-sorting scratch in the retained backing. Validate the declared
+count against serialized framing bounds before allocation and against decoded
+count before publication. Wire-copy bounds exclude the scratch tail.
+Malformed framing/enums/structural fields fail validation; actual allocation
+or admission failures retain their HRESULT and normal cleanup semantics.
+Compute-only requirement import remains unchanged for conventional graphics.
+
+compileShaderWorker adopts validated conventional stages through the existing
+transaction; compileComputeWorker remains strict. Original raw/DXIL vertex
+controls now execute transported code with retained signature/storage and
+independent guarded input/output oracles after compiled-wrapper destruction.
+Non-OOM admission, descriptor snapshots, cleanup precedence and full
+retirement controls cover the new path. This is not graphics pipeline or
+rasterization acceptance, nor production compiler routing.
+Final focused compute/vertex/raw/DXIL/general controls pass5/15.92s.
+
 Checkpoint296 introduces FeMeSignatureRuntime, an LLVM-Support-only shared
 signature decoder and structural validator. ABI9 remains27 fixed DWORDs plus
 semantic-name bytes per element. Owned and borrowed element models share

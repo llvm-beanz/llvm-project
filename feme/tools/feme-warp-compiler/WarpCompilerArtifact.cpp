@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
@@ -108,6 +109,8 @@ std::int32_t CompilerModuleArray::reserve(const FeMeWarpMemoryCallbacks &Memory,
 void CompilerArtifact::release() {
   Reflection = {};
   Ranges = {};
+  SignatureElements = {};
+  SignatureIDs = {};
   MetadataReceived = MetadataExtent = 0;
   bool UnwindFailed = false;
 #ifdef _WIN64
@@ -173,6 +176,7 @@ feme::warp::RuntimeShaderDesc CompilerArtifact::describeStage(
     Sealed = true;
   }
   feme::warp::RuntimeShaderDesc Desc(std::move(Storage));
+  Desc.Stage = feme::ShaderStage(Reflection.Stage);
   auto &Info = Desc.Resources;
   Info.EntryName = llvm::StringRef(
       reinterpret_cast<const char *>(Reflection.Metadata.data() +
@@ -191,8 +195,8 @@ feme::warp::RuntimeShaderDesc CompilerArtifact::describeStage(
   Info.BoundRanges = {Ranges.data(), Reflection.RangeCount};
   Desc.EntryFn = reinterpret_cast<void *>(static_cast<std::uintptr_t>(M.Entry));
   Desc.WaveSize = M.Info.WaveSize;
-  Desc.GroupSize = {M.Info.GroupSize[0], M.Info.GroupSize[1],
-                    M.Info.GroupSize[2]};
+  Desc.GroupSize = {Reflection.GroupSize[0], Reflection.GroupSize[1],
+                    Reflection.GroupSize[2]};
   Desc.Shared = {Reflection.SharedSize, Reflection.SharedAlignment};
   Desc.SideEffectFlags = Reflection.SideEffectFlags;
   Desc.Signature = {Reflection.Metadata.data() + Reflection.Signature.Offset,
@@ -282,8 +286,36 @@ std::int32_t CompilerArtifact::transfer(Message &M) {
                      ~(SIZE_T(alignof(NativeRange)) - 1);
     if (Header.RangeCount > (SIZE_MAX - Converted) / sizeof(NativeRange))
       return E_OUTOFMEMORY;
-    Result = Metadata.reserve(&Memory, Converted + SIZE_T(Header.RangeCount) *
-                                                       sizeof(NativeRange));
+    auto Bytes = Converted + SIZE_T(Header.RangeCount) * sizeof(NativeRange);
+    auto AppendScratch = [&](SIZE_T Count, SIZE_T Size, SIZE_T Alignment,
+                             SIZE_T &Offset) {
+      if (Bytes > SIZE_MAX - (Alignment - 1))
+        return false;
+      Offset = (Bytes + Alignment - 1) & ~(Alignment - 1);
+      if (Count > (SIZE_MAX - Offset) / Size)
+        return false;
+      Bytes = Offset + Count * Size;
+      return true;
+    };
+    using Element = feme::SignatureElementView;
+    static_assert(std::is_trivially_destructible_v<Element>);
+    if (Header.SignatureElementCount &&
+        (Header.Signature.Offset > Header.MetadataSize ||
+         Header.Signature.Size >
+             Header.MetadataSize - Header.Signature.Offset ||
+         Header.Signature.Size < 2 * sizeof(std::uint32_t) ||
+         Header.SignatureElementCount >
+             (Header.Signature.Size - 2 * sizeof(std::uint32_t)) /
+                 (feme::SignatureElementFixedFieldCount *
+                  sizeof(std::uint32_t))))
+      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    SIZE_T ElementsOffset = 0, IDsOffset = 0;
+    if (!AppendScratch(Header.SignatureElementCount, sizeof(Element),
+                       alignof(Element), ElementsOffset) ||
+        !AppendScratch(Header.SignatureElementCount, sizeof(std::uint32_t),
+                       alignof(std::uint32_t), IDsOffset))
+      return E_OUTOFMEMORY;
+    Result = Metadata.reserve(&Memory, Bytes);
     if (FAILED(Result))
       return Result;
     static_cast<RemoteReflection &>(Reflection) = Header;
@@ -300,6 +332,12 @@ std::int32_t CompilerArtifact::transfer(Message &M) {
                            SIZE_T(Header.MetadataSize)};
     Ranges = {reinterpret_cast<NativeRange *>(Metadata.Data + Converted),
               Header.RangeCount};
+    SignatureElements = {
+        reinterpret_cast<Element *>(Metadata.Data + ElementsOffset),
+        Header.SignatureElementCount};
+    SignatureIDs = {
+        reinterpret_cast<std::uint32_t *>(Metadata.Data + IDsOffset),
+        Header.SignatureElementCount};
     // Start typed row lifetimes before receiving their byte representations.
     std::uninitialized_value_construct_n(Reflection.Ranges.data(),
                                          Reflection.Ranges.size());
@@ -308,6 +346,10 @@ std::int32_t CompilerArtifact::transfer(Message &M) {
     std::uninitialized_value_construct_n(Reflection.StaticHeapIndices.data(),
                                          Reflection.StaticHeapIndices.size());
     std::uninitialized_value_construct_n(Ranges.data(), Ranges.size());
+    std::uninitialized_value_construct_n(SignatureElements.data(),
+                                         SignatureElements.size());
+    std::uninitialized_value_construct_n(SignatureIDs.data(),
+                                         SignatureIDs.size());
     MetadataExtent = Layout.Bytes;
     return S_OK;
   }
@@ -562,8 +604,22 @@ bool CompilerArtifact::valid(const Message &M) const {
   bool Finalized = Count != 0;
   for (unsigned I = 0; I < Count; ++I)
     Finalized &= Sections[I].Finalized;
+  bool Compute = Reflection.Stage == unsigned(feme::ShaderStage::Compute);
   if (!containsCode(M.Entry) || !Finalized || M.Entry > UINTPTR_MAX ||
-      !(M.ExecutionFlags & 1) || (M.ExecutionFlags & ~3u) || !validReflection())
+      Reflection.Stage != M.Info.Stage ||
+      Reflection.Stage != M.Reflection.Stage ||
+      Reflection.SignatureElementCount != M.Reflection.SignatureElementCount ||
+      Reflection.RequiresInvocationMutex !=
+          M.Reflection.RequiresInvocationMutex ||
+      !std::equal(std::begin(Reflection.GroupSize),
+                  std::end(Reflection.GroupSize),
+                  std::begin(M.Reflection.GroupSize)) ||
+      (Compute && !std::equal(std::begin(Reflection.GroupSize),
+                              std::end(Reflection.GroupSize),
+                              std::begin(M.Info.GroupSize))) ||
+      (Compute ? !(M.ExecutionFlags & 1) || (M.ExecutionFlags & ~3u)
+               : M.ExecutionFlags != 0) ||
+      !validReflection())
     return false;
   MEMORY_BASIC_INFORMATION Memory{};
   if (VirtualQuery(
@@ -584,7 +640,7 @@ bool CompilerArtifact::valid(const Message &M) const {
 }
 bool CompilerArtifact::validReflection() const {
   return Metadata.Data && MetadataReceived == MetadataExtent &&
-         validComputeReflection(Reflection);
+         validStageReflection(Reflection, SignatureElements, SignatureIDs);
 }
 
 feme::warp::ComputeBindingRequirementsView

@@ -824,6 +824,46 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint297 admitted conventional-stage transport
+
+Advance private protocol13 to14 with actual stage/native groups, declared
+signature element count and invocation-mutex requirement. Keep public bridge24,
+artifact20 and signature9 unchanged. Count-sized signature records and ID
+sorting storage are included in the existing admitted metadata backing.
+Check framing-derived count bounds and checked aligned extents before native
+allocation, preserving original admission HRESULTs. Typed scratch lifetimes
+and all backing retire with the artifact; copied wire bytes cannot reach
+the scratch tail. Repeated validation re-decodes, not trusts cached views.
+
+Generalize reflection/reply checks without relaxing compute's zero-element
+signature, dimensional limits or guard. Match stage against the input program
+kind before and after worker retirement, and match retained native groups
+against final reflection/compute Info. Keep public noncompute groups zero
+and retain actual native groups separately. Conventional noncompute original
+requirements stay empty, matching compileStage. The public frontends create
+non-reference stages; a nonzero invocation-mutex requirement is explicitly
+rejected rather than silently discarded.
+
+compileShaderWorker uses admitted generic adoption; the compute wrapper
+rejects vertex input before admission. Reuse existing service failure controls
+for original raw/DXIL vertices, executing retained native code with independent
+float oracles and complete source/output guards after wrapper destruction.
+Cover poisoned request/callback descriptors, E_ABORT/E_ACCESSDENIED admission,
+late CloseHandle failure, primary-error precedence and exact retirement.
+Six direct metadata cases cover non-OOM refusal, counted borrowed scratch,
+duplicate IDs, enum/framing corruption and impossible pre-admission counts.
+The admitted scratch crosses a physical allocation boundary even though the
+wire metadata fits one block; both backing and callback bytes include growth.
+Protocol checks exercise six conventional kinds and strict public Info.
+
+The first vertex run exposed a second compute-only final-retirement check in
+the supervisor; update both reply boundaries. Preserve the failing
+build-rel\w2-v297-first-focused.log and subsequent successful focused logs.
+Final focused compute/vertex/raw/DXIL/general controls pass5/15.92s.
+This is actual transported vertex execution, not graphics PSO/rasterization
+or production frontend routing. Other conventional-stage execution, complete
+admission, public quota/operation/refusal and all remaining W2 gates stay open.
+
 #### Checkpoint296 shared borrowed signature decoding
 
 Factor signature framing/enumerator decoding into SignatureReader, sharing

@@ -319,6 +319,17 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
     return true;
   };
   const auto Signature = Stage.getSignature();
+  feme::SignatureReader SignatureHeader(Signature);
+  if (!SignatureHeader.valid()) {
+    std::fputs("Compiler worker produced an invalid signature header\n",
+               stderr);
+    return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  }
+  R.SignatureElementCount = SignatureHeader.size();
+  R.Stage = unsigned(Stage.getStage());
+  auto Group = Stage.getGroupSize();
+  std::copy(Group.begin(), Group.end(), R.GroupSize);
+  R.RequiresInvocationMutex = bool(Stage.ReferenceInvocationMutex);
   if (!Append(Info.EntryName.data(), Info.EntryName.size(), R.EntryName) ||
       !Append(Signature.data(), Signature.size(), R.Signature)) {
     std::fputs("Compiler worker metadata extent is not representable\n",

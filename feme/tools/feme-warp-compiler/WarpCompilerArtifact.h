@@ -70,6 +70,8 @@ public:
   TransportStorage Metadata;
   std::size_t MetadataReceived = 0, MetadataExtent = 0;
   llvm::MutableArrayRef<feme::cpu::BoundResourceRange> Ranges;
+  llvm::MutableArrayRef<feme::SignatureElementView> SignatureElements;
+  llvm::MutableArrayRef<std::uint32_t> SignatureIDs;
   bool Sealed = false;
 
   explicit CompilerArtifact(const FeMeWarpMemoryCallbacks &Memory,

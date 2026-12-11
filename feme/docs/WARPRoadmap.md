@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted conventional-stage transport (checkpoint297)
+
+Private protocol14 carries actual stage/native groups, signature element
+count and invocation-mutex requirement. Metadata backing admits exact counted
+signature-record and ID scratch before allocation; malformed counts reject
+before admission. Structural and framing validation reuse the borrowed
+decoder. Compute still requires an empty signature, valid compute dimensions
+and cooperative guard. Noncompute public groups remain zero, independently
+of retained native groups; imported requirements remain compute-only.
+
+compileShaderWorker adopts conventional stages through the existing admitted
+transaction; compileComputeWorker remains strict. Original raw/DXIL vertex
+controls execute worker-produced code after wrapper destruction, preserve
+borrowed signatures and input/output guards, and cover callback poisoning,
+non-OOM refusal, late cleanup failure and primary-error precedence. Six
+metadata controls cover counted scratch, malformed packets and retirement;
+protocol controls cover all six conventional program kinds. Production
+routing, broader stage execution and all remaining W2 gates stay open.
+Final focused compute/vertex/raw/DXIL/general controls pass5/15.92s.
+
 ### W2 shared borrowed signature decoding (checkpoint296)
 
 FeMeSignatureRuntime provides a shared ABI9 decoder and structural rules for
