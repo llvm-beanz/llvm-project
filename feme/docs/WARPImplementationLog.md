@@ -771,6 +771,33 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint288 reusable HRESULT-returning launch storage
+
+Extract the actual process-attribute and shared-mapping owners into
+FeMeWarpCompilerLaunchStorage. Initialization/release return HRESULT instead
+of losing callback/native failures through bool. The supervisor uses these
+same owners, with explicit caller memory and cleanup accounting; no bootstrap
+ledger identity or test globals belong to the component.
+
+Preserve callback snapshots before native allocation, rollback on failure,
+allocation-rounded shared extents and charge-through-cleanup. Delete process
+attributes before freeing their backing. Failed free/unmap/close and unverified
+worker retirement retain their admitted charge. Repeated initialization
+returns E_INVALIDARG without replacing a live owner.
+
+Four direct cases check E_ABORT denial, reentrant source-callback poisoning,
+rounded active charges, repeated initialization and retirement for both owners.
+Existing native injection controls now assert exact allocation/cleanup HRESULTs
+as well as their original call counts, rollback and retained-failure accounting.
+Keep Win32 ERROR_NOT_ENOUGH_MEMORY distinct from callback E_OUTOFMEMORY and
+cleanup ERROR_ACCESS_DENIED. Focused two files pass3.10s; actual external-DXIL
+transport passes all controls, retained workspace dispatch, unwind and recovery,
+with unchanged552730704 fault/946536568 precreation baselines.
+
+Startup/inspection and whole-transaction HRESULT propagation, production
+frontend routing and remaining W2 gates remain open. No public ABI, protocol,
+profile, selected policy or milestone-status change.
+
 #### Checkpoint287 generic successful compute-info validation
 
 Extract successful cross-process compute-info validation into the existing tiny

@@ -1366,6 +1366,27 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable HRESULT-returning launch storage (checkpoint288)
+
+The actual compiler supervisor now uses shared CompilerProcessAttributes and
+CompilerSharedTransport ownership, rather than test-local bool initialization.
+Both preserve callback/native HRESULTs, capture caller admission before native
+allocation and retain charges through cleanup. Shared mappings round their own
+requested extent. Process attributes are deleted before backing release.
+Failed native cleanup or unverified worker retirement still retains its charge.
+
+Four direct callback cases preserve E_ABORT, reentrant callback snapshots,
+rounded extents, repeated-initialization rejection and complete retirement.
+Existing actual fault controls now also assert exact native allocation and
+cleanup HRESULTs, preserving ERROR_NOT_ENOUGH_MEMORY rather than relabeling it.
+Focused two files pass3.10s; actual external-DXIL transport passes all controls,
+retained workspace dispatch, unwind, recovery and unchanged accounting.
+
+This compiler/IR/ORC-independent component is reusable launch storage, not a
+complete supervisor or production frontend. Startup/inspection and transaction
+HRESULT propagation, production routing and other W2 gates remain open.
+No public ABI, protocol version, profile or selected policy changes.
+
 ### W2 generic successful compute-info validation (checkpoint287)
 
 The actual compiler supervisor validates successful compute information through

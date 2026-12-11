@@ -49,6 +49,9 @@
 #include <psapi.h>
 
 #include "WarpCompilerProtocol.h"
+#ifndef FEME_WARP_ISOLATION_WORKER
+#include "WarpCompilerLaunchStorage.h"
+#endif
 
 namespace {
 using namespace feme::warp::transport;
@@ -225,6 +228,84 @@ bool matchesFixtureGroupSize(const FeMeWarpCompiledShaderInfo &Info,
                                : Bindings == 5 ? 2u
                                                : 1u) &&
          Info.GroupSize[2] == (Bindings == 1 ? 2u : 1u);
+}
+
+bool testLaunchStorageCallbacks() {
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  bool Good = true;
+  unsigned Cases = 0;
+  for (bool Attributes : {false, true}) {
+    for (bool Deny : {true, false}) {
+      struct Admission {
+        unsigned Calls = 0, Releases = 0;
+        std::uint64_t Bytes = 0;
+        bool Deny = false;
+        FeMeWarpMemoryCallbacks *Source = nullptr;
+      } State;
+      State.Deny = Deny;
+      FeMeWarpMemoryCallbacks Memory;
+      State.Source = &Memory;
+      Memory.Context = &State;
+      Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                          void **Token) -> std::int32_t {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Calls;
+        S.Bytes = Bytes;
+        S.Source->Context = nullptr;
+        S.Source->Reserve = nullptr;
+        S.Source->Release = nullptr;
+        *Token = nullptr;
+        if (S.Deny)
+          return E_ABORT;
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        return Native.Reserve(Native.Context, Bytes, Token);
+      };
+      Memory.Release = [](void *Context, void *Token) {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Releases;
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        Native.Release(Native.Context, Token);
+      };
+      {
+        CompilerProcessAttributes Attr(&CleanupFailures);
+        CompilerSharedTransport Shared(&CleanupFailures);
+        SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
+        auto Initialize = [&] {
+          return Attributes ? Attr.initialize(&Memory)
+                            : Shared.initialize(1, Security, &Memory);
+        };
+        auto Result = Initialize();
+        Good &= Result == (Deny ? E_ABORT : S_OK) && State.Calls == 1 &&
+                State.Bytes == System.dwAllocationGranularity &&
+                !State.Releases && !Memory.Context && !Memory.Reserve &&
+                !Memory.Release && bool(Attr.Data) == (Attributes && !Deny) &&
+                Attr.Initialized == (Attributes && !Deny) &&
+                bool(Shared.Mapping) == (!Attributes && !Deny) &&
+                bool(Shared.Data) == (!Attributes && !Deny) &&
+                feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                After ==
+                    Before +
+                        (Deny ? 0
+                              : State.Bytes +
+                                    sizeof(feme::probe::WarpMemoryReservation));
+        if (!Deny)
+          Good &= Initialize() == E_INVALIDARG && State.Calls == 1;
+        Good &= (Attributes ? Attr.release() : Shared.release()) == S_OK;
+      }
+      Good &= State.Releases == unsigned(!Deny) &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+      ++Cases;
+    }
+  }
+  std::printf("Worker launch storage cases=%u non-oom=1 snapshot=1 "
+              "rounded=1 repeated=1 retired=1: %s\n",
+              Cases, Good ? "PASS" : "FAIL");
+  return Good;
 }
 
 bool testMemoryCallbacks() {
@@ -1072,51 +1153,12 @@ struct View {
 };
 
 #ifndef FEME_WARP_ISOLATION_WORKER
-struct Attributes {
-  TransportStorage Backing{&CleanupFailures};
-  LPPROC_THREAD_ATTRIBUTE_LIST Data = nullptr;
-  bool Initialized = false;
-  Attributes() = default;
-  Attributes(const Attributes &) = delete;
-  ~Attributes() {
-    if (Initialized)
-      DeleteProcThreadAttributeList(Data);
-  }
-
-  static bool size(SIZE_T &Bytes) {
-    if (InitializeProcThreadAttributeList(nullptr, 2, 0, &Bytes) ||
-        GetLastError() != ERROR_INSUFFICIENT_BUFFER || !Bytes)
-      return error("Size process attributes");
-    return true;
-  }
-
-  bool initialize(const FeMeWarpMemoryCallbacks &Memory =
-                      feme::probe::getWarpMemoryCallbacks()) {
-    if (Data) {
-      std::fputs("Process attributes already initialized\n", stderr);
-      return false;
-    }
-    SIZE_T Bytes = 0;
-    if (!size(Bytes))
-      return false;
-    Attributes Next;
-    if (FAILED(Next.Backing.reserve(&Memory, Bytes)))
-      return false;
-    Next.Data =
-        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Next.Backing.Data);
-    if (!InitializeProcThreadAttributeList(Next.Data, 2, 0, &Bytes))
-      return error("Initialize process attributes");
-    Next.Initialized = true;
-    Backing.swap(Next.Backing);
-    std::swap(Data, Next.Data);
-    std::swap(Initialized, Next.Initialized);
-    return true;
-  }
-};
+using Attributes = CompilerProcessAttributes;
+using Transport = CompilerSharedTransport;
 
 SIZE_T attributeBytes() {
   SIZE_T Bytes = 0;
-  return Attributes::size(Bytes) ? allocationBytes(Bytes) : 0;
+  return Attributes::size(Bytes) == S_OK ? allocationBytes(Bytes) : 0;
 }
 
 SIZE_T attributeChargeBytes() {
@@ -1131,53 +1173,6 @@ SIZE_T transportBytes(std::uint32_t Count) {
 SIZE_T transportChargeBytes(std::uint32_t Count) {
   return transportBytes(Count) + sizeof(feme::probe::WarpMemoryReservation);
 }
-
-struct Transport {
-  feme::warp::CompilerMemoryLease Charge;
-  HANDLE Mapping = nullptr;
-  void *Data = nullptr;
-  Transport() = default;
-  Transport(const Transport &) = delete;
-  ~Transport() {
-    bool Failed = false;
-    if (Data && !UnmapViewOfFile(Data)) {
-      error("Unmap admitted transport");
-      ++CleanupFailures;
-      Failed = true;
-    }
-    if (Mapping && !CloseHandle(Mapping)) {
-      error("Close admitted transport");
-      ++CleanupFailures;
-      Failed = true;
-    }
-    if (Failed)
-      Charge.retainLeakedBacking();
-  }
-
-  bool initialize(std::uint32_t Count, SECURITY_ATTRIBUTES &Security,
-                  const FeMeWarpMemoryCallbacks &Memory =
-                      feme::probe::getWarpMemoryCallbacks()) {
-    if (Mapping || Data || Count > MaxWords) {
-      std::fputs("Invalid shared transport initialization\n", stderr);
-      return false;
-    }
-    Transport Next;
-    auto Bytes = transportBytes(Count);
-    if (FAILED(Next.Charge.reserve(&Memory, Bytes)))
-      return false;
-    Next.Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &Security,
-                                      PAGE_READWRITE, 0, DWORD(Bytes), nullptr);
-    if (!Next.Mapping)
-      return error("Create admitted transport");
-    Next.Data = MapViewOfFile(Next.Mapping, FILE_MAP_ALL_ACCESS, 0, 0, Bytes);
-    if (!Next.Data)
-      return error("Map admitted transport");
-    Charge.swap(Next.Charge);
-    std::swap(Mapping, Next.Mapping);
-    std::swap(Data, Next.Data);
-    return true;
-  }
-};
 
 decltype(&CreateFileMappingW) OriginalCreateMapping = nullptr;
 decltype(&MapViewOfFile) OriginalMapView = nullptr;
@@ -1272,8 +1267,15 @@ bool testTransportAdmission() {
         MappingObservation.Active = true;
         MappingObservation.FailOperation = Kind == 1 ? 0 : Kind == 2 ? 1 : -1;
         {
-          Transport Shared;
-          bool Created = Shared.initialize(Count, Security);
+          Transport Shared(&CleanupFailures);
+          auto Result = Shared.initialize(
+              Bytes, Security, &feme::probe::getWarpMemoryCallbacks());
+          bool Created = Result == S_OK;
+          auto ExpectedResult =
+              Kind == 0   ? S_OK
+              : Kind == 3 ? E_OUTOFMEMORY
+                          : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY);
+          Good &= Result == ExpectedResult;
           Good &= Created == (Kind == 0) && bool(Shared.Mapping) == Created &&
                   bool(Shared.Data) == Created &&
                   feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
@@ -1307,10 +1309,12 @@ bool testTransportAdmission() {
       MappingObservation.Active = true;
       auto Failures = CleanupFailures;
       {
-        Transport Shared;
-        if (!Shared.initialize(Count, Security))
+        Transport Shared(&CleanupFailures);
+        if (Shared.initialize(Bytes, Security,
+                              &feme::probe::getWarpMemoryCallbacks()))
           return false;
         MappingObservation.FailOperation = Operation;
+        Good &= Shared.release() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
       }
       MappingObservation.Active = false;
       bool ExpectedFailure = CleanupFailures == Failures + 1;
@@ -1323,8 +1327,10 @@ bool testTransportAdmission() {
         --CleanupFailures;
       bool Recovered = false;
       {
-        Transport Next;
-        Recovered = Next.initialize(Count, Security);
+        Transport Next(&CleanupFailures);
+        Recovered =
+            Next.initialize(Bytes, Security,
+                            &feme::probe::getWarpMemoryCallbacks()) == S_OK;
       }
       Good &= Recovered &&
               feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
@@ -1376,7 +1382,7 @@ struct Child {
                  stderr);
       ++CleanupFailures;
       Charge.retainLeakedBacking();
-      Shared.Charge.retainLeakedBacking();
+      Shared.retainUnretired();
       Image.retainUnretired();
     }
   }
@@ -4032,19 +4038,19 @@ bool testAttributeAdmission() {
       return false;
     Allocation = {};
     Allocation.Active = true;
-    Attributes Attr;
-    bool Created = Attr.initialize();
+    Attributes Attr(&CleanupFailures);
+    auto Result = Attr.initialize(&feme::probe::getWarpMemoryCallbacks());
     Allocation.Active = false;
-    Good &= !Created && !Attr.Data && !Allocation.Calls &&
+    Good &= Result == E_OUTOFMEMORY && !Attr.Data && !Allocation.Calls &&
             feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
             After == Limit;
   }
   Allocation = {};
   Allocation.Active = Allocation.FailAllocate = true;
   {
-    Attributes Attr;
-    bool Created = Attr.initialize();
-    Good &= !Created && !Attr.Data;
+    Attributes Attr(&CleanupFailures);
+    auto Result = Attr.initialize(&feme::probe::getWarpMemoryCallbacks());
+    Good &= Result == HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY) && !Attr.Data;
   }
   Allocation.Active = false;
   Good &= Allocation.Good && Allocation.Calls == 1 && !Allocation.Frees &&
@@ -4055,8 +4061,9 @@ bool testAttributeAdmission() {
   Allocation = {};
   Allocation.Active = true;
   {
-    Attributes Attr;
-    Good &= Attr.initialize() && Attr.Initialized && Attr.Data;
+    Attributes Attr(&CleanupFailures);
+    Good &= Attr.initialize(&feme::probe::getWarpMemoryCallbacks()) == S_OK &&
+            Attr.Initialized && Attr.Data;
   }
   Allocation.Active = false;
   Good &= Allocation.Good && Allocation.Calls == 1 && Allocation.Frees == 1 &&
@@ -4072,12 +4079,13 @@ bool testAttributeAdmission() {
   Allocation = {};
   Allocation.Active = true;
   {
-    Attributes Attr;
-    if (!Attr.initialize()) {
+    Attributes Attr(&CleanupFailures);
+    if (Attr.initialize(&feme::probe::getWarpMemoryCallbacks())) {
       Allocation.Active = false;
       return false;
     }
     Allocation.FailFree = true;
+    Good &= Attr.release() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
   }
   Allocation.Active = false;
   bool ExpectedFailure = CleanupFailures == Failures + 1;
@@ -4090,8 +4098,8 @@ bool testAttributeAdmission() {
     --CleanupFailures;
   bool Recovered = false;
   {
-    Attributes Attr;
-    Recovered = Attr.initialize();
+    Attributes Attr(&CleanupFailures);
+    Recovered = Attr.initialize(&feme::probe::getWarpMemoryCallbacks()) == S_OK;
   }
   Good &= Recovered && feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
           After == Before + ChargedBytes;
@@ -5177,6 +5185,10 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
          const FeMeWarpMemoryCallbacks &Memory =
              feme::probe::getWarpMemoryCallbacks(),
          feme::warp::CompilerMemoryTransferCallback Transfer = nullptr) {
+  if (!Words || !Count || Count > MaxWords) {
+    std::fputs("Invalid compiler transaction input\n", stderr);
+    return false;
+  }
   const auto Callbacks = Memory;
   if (!Transfer) {
     const auto &Native = feme::probe::getWarpMemoryCallbacks();
@@ -5204,8 +5216,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
     return false;
   SIZE_T EnforcedLimit = WorkerLimit;
   SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
-  Transport Shared;
-  if (!Shared.initialize(Count, Security, Artifact.Memory))
+  Transport Shared(&CleanupFailures);
+  if (Shared.initialize(transportBytes(Count), Security, &Artifact.Memory))
     return false;
   Handle Ready(CreateEventW(&Security, FALSE, FALSE, nullptr));
   Handle Go(CreateEventW(&Security, FALSE, FALSE, nullptr));
@@ -5231,8 +5243,8 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool DXIL,
   std::memcpy(Input, Words, SIZE_T(Count) * 4);
   auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
   std::memcpy(Tail, Guard.data(), Guard.size());
-  Attributes Attr;
-  if (!Attr.initialize(Artifact.Memory))
+  Attributes Attr(&CleanupFailures);
+  if (Attr.initialize(&Artifact.Memory))
     return false;
   HANDLE Handles[]{Shared.Mapping, Ready.Value, Go.Value,
                    Done.Value,     Null.Value,  Diagnostics.Value};
@@ -6007,6 +6019,8 @@ int wmain(int Argc, wchar_t **Argv) {
     return testCompilerExitResults() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--protocol-info"))
     return testCompilerComputeInfo() && !CleanupFailures ? 0 : 1;
+  if (Argc == 2 && !std::wcscmp(Argv[1], L"--launch-storage"))
+    return testLaunchStorageCallbacks() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--inspection-memory"))
     return testInspectionMemory() && !CleanupFailures ? 0 : 1;
   if (Argc == 2 && !std::wcscmp(Argv[1], L"--arena-plan"))

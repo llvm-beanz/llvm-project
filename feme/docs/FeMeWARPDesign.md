@@ -1807,6 +1807,24 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint288 makes actual process-attribute/shared-mapping ownership reusable
+in FeMeWarpCompilerLaunchStorage. Both owners return callback/native HRESULTs,
+without a compiler/IR/ORC dependency or bootstrap-ledger identity. Shared
+transport rounds its own extent; both capture caller admission before native
+allocation and preserve charge-through-cleanup. Attribute-list deletion
+precedes backing release. Failed native release or unverified worker retirement
+retains its admitted charge.
+
+Four direct cases exercise E_ABORT, reentrant callback-source poisoning,
+rounded active accounting, repeated-initialization rejection and retirement.
+The actual supervisor uses these owners. Existing native allocation/cleanup
+fault controls additionally assert precise HRESULTs: Win32 allocation failure
+is not relabeled callback OOM, and cleanup access denial remains distinct.
+Focused two files pass3.10s; actual external-DXIL transport retains workspace
+dispatch, unwind, recovery and unchanged accounting. This does not yet provide
+complete startup/inspection/transaction HRESULT propagation or production
+frontend routing. Other W2 gates and the selected policy remain unchanged.
+
 Checkpoint287 separates successful compute-info validation from fixture
 expectations. The reusable protocol component checks the active bridge/artifact/
 wave contract, compute stage, exact native-entry flag and no cross-process
