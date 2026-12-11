@@ -9,7 +9,7 @@
 # RUN: not feme-run --inspect-root-signature %t.missing 2>&1 | FileCheck %s --check-prefix=MISSING
 # CONTAINER: feme-run:
 # CONTAINER-NOT: root-signature:
-# BLOB: feme-run: Invalid root signature, insufficient space for header.
+# BLOB: feme-run: invalid root signature: insufficient space for root signature header
 # BLOB-NOT: root-signature:
 # MISSING: feme-run:
 # MISSING-NOT: root-signature:
