@@ -1381,6 +1381,12 @@ same classifier;17 focused status cases cover those distinctions. Focused two
 files pass3.15s and actual external-DXIL transport passes all controls, retained
 workspace dispatch, unwind, recovery and unchanged accounting.
 
+Clean9b12c61f1201 passes native16/201.68s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries. Exact runtime-only links, unchanged exports and matching main/package
+DLL/source provenance pass. Actual same-shell FeMe check-feme passes4595
+expanded/1512 physical cases in601.20s,15 skipped/10 unsupported, exact285 names.
+
 This extracts terminal HRESULT behavior, not a complete generic supervisor or
 successful-reply validation. Fixture reply checks, production frontend routing,
 other admission lifetimes, public quota phases and W2 operation/refusal gates

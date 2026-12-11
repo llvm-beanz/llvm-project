@@ -794,6 +794,17 @@ retained workspace dispatch, unwind and recovery, preserving552730704 fault/
 and production frontend routing remain outstanding, as do the other W2 gates.
 No public ABI, protocol version, profile, policy or milestone-status change.
 
+Clean9b12c61f1201 passes native16/201.68s and the full exact transport audit:
+nine original transports/90 plans, twelve owned transports/72 cases/plans,
+all12 fixture-independent native-entry controls and complete retirement.
+Main/package source provenance, matching DLLs, unchanged exports and exact
+runtime-only supervisor/window links pass. Standalone17-case result
+classification and existing ownership/object-buffer/window/inspection/arena/
+module/metadata controls pass. Actual same-shell FeMe check-feme passes4595
+expanded/1512 unique physical cases in601.20s,15 skipped/10 unsupported,
+exact285 names. Retain build-rel\w2-v286-* and session286 audit/validator
+artifacts; evidence does not close W2.
+
 #### Checkpoint285 reusable protocol and fixture-independent admission
 
 Move the existing Windows compiler protocol into WarpCompilerProtocol.h so

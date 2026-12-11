@@ -1827,6 +1827,13 @@ retains workspace dispatch, unwind, recovery and unchanged accounting. Generic
 successful-reply validation, production frontend routing and other W2 gates
 remain open; the public ABI, protocol13 and selected policy are unchanged.
 
+Clean9b12c61f1201 passes native16/201.68s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Main/package provenance, matching DLLs,
+unchanged exports and exact runtime-only links pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in601.20s,15 skipped/
+10 unsupported, exact285 names. This is checkpoint evidence, not W2 closure.
+
 Checkpoint285 separates reusable protocol declarations and general artifact
 admission from test-fixture interpretation. WarpCompilerProtocol.h contains
 the unchanged native protocol13 enums, arena/packet records and shared message.
