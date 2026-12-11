@@ -1827,6 +1827,14 @@ diagnostic modes/global cleanup accounting, not an extracted production
 supervisor or frontend route. Preserve existing noncompute compiler stages
 when integrating that route; all remaining W2 gates/policy stay unchanged.
 
+Cleanb24637f760e4 passes native16/223.21s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Standalone11 typed-transaction controls,
+exact runtime-only links, unchanged exports and main/package DLL/source
+provenance pass. Actual same-shell FeMe check-feme passes4595 expanded/1512
+physical cases in946.87s,15 skipped/10 unsupported, exact289 names.
+This is checkpoint evidence, not W2 closure.
+
 Checkpoint289 preserves HRESULT throughout actual startup image parsing,
 dependency inspection, temporary mappings, growth/opaque-token transfer and
 retained admission. Native file/query/mapping errors remain native errors;

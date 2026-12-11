@@ -1393,6 +1393,13 @@ real compiler without dropping existing shader-stage behavior. Remaining
 admission lifetimes, public quota phases and W2 operation/refusal gates remain
 open. No ABI, protocol, profile or selected policy changes.
 
+Cleanb24637f760e4 passes native16/223.21s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. The11 standalone typed-transaction cases,
+exact runtime-only links, unchanged exports and main/package DLL/source
+provenance pass. Actual same-shell FeMe check-feme passes4595 expanded/1512
+physical cases in946.87s,15 skipped/10 unsupported, exact289 names.
+
 ### W2 startup and inspection HRESULT propagation (checkpoint289)
 
 The actual startup image read/extent/dependency/inspection/admission chain now

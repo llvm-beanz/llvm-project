@@ -802,6 +802,16 @@ packaging or frontend routing. Global diagnostics/test controls remain.
 Remaining W2 admission/public quota/operation/clean-refusal gates stay open;
 no ABI, protocol, profile or selected policy changes.
 
+Cleanb24637f760e4 passes native16/223.21s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Main/package provenance, matching DLLs,
+unchanged exports and exact runtime-only supervisor/window links pass.
+Standalone11 typed-transaction cases and existing result/info/launch/startup/
+ownership/object-buffer/window/inspection/arena/module/metadata checks pass.
+Actual same-shell FeMe check-feme passes4595 expanded/1512 physical cases
+in946.87s,15 skipped/10 unsupported, exact289 names. Retain build-rel\w2-v290-*
+and session290 validator/auditor artifacts; W2 remains incomplete.
+
 #### Checkpoint289 startup and inspection HRESULT propagation
 
 Convert the actual StartupImage read/extent/dependency/inspection/initialize
