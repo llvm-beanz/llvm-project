@@ -824,6 +824,29 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint294 dedicated worker and module-relative discovery
+
+Mechanically select the existing worker and parent preprocessor branches into
+separate sources. Build WarpCompilerWorker.cpp as feme-warp-compiler-worker;
+remove FEME_WARP_ISOLATION_WORKER and compiler includes from the test facade.
+Keep the actual native worker transaction, fault classification, object
+transport/reflection and diagnostic controls unchanged. Add --revision for
+packaged source-provenance checks, not a new public bridge ABI.
+
+Move sibling-path resolution into the service using the module containing a
+caller-supplied address. Explicitly reject invalid inputs and truncated module
+or sibling paths with diagnostics. Tests use an actual DLL base to distinguish
+module-relative lookup from executable-relative lookup, then exercise actual
+service compilation with its containing module. Path storage remains caller-
+owned; startup identity admission/pinning remains the supervisor's job.
+
+Compiler-profile packaging now requires the adjacent worker, includes it in
+LINK_DEPENDS and copies it beside the compiler DLL, without cross-linking
+main/package C++ CRTs. Add the executable to declared lit dependencies/tools.
+Focused raw/DXIL/general tests pass3/15.82s; packaged worker hash matches.
+This does not route the production frontend, generalize compute-only stage
+validation or change the experimental worker's memory/deadline policy.
+
 #### Checkpoint293 admitted compute service
 
 Compose generic rounded/admitted artifact ownership, actual worker supervision

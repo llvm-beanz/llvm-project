@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint294 separates WarpCompilerWorker.cpp from the test facade and builds
+feme-warp-compiler-worker.exe. The service resolves the sibling executable
+relative to the module containing a supplied address, never the current
+directory or implicitly the process executable. Caller-owned path storage
+must fit both the containing module path and sibling leaf; invalid/truncated
+requests fail explicitly. Native startup inspection still pins and admits the
+resolved image/dependencies. An actual DLL-relative control distinguishes the
+new lookup from executable-relative discovery.
+
+Compiler-profile packaging requires the worker beside the input compiler DLL,
+tracks both files for relinking and copies both beside the packaged UMD.
+Build the worker target before configuring the package. --revision exposes
+worker source provenance; do not infer matching source merely from adjacency.
+Focused raw/DXIL/general controls pass3/15.82s with matching packaged worker
+hashes. The worker preserves existing transaction/diagnostic semantics and
+experimental limits. All-stage validation and production routing remain open.
+
 Checkpoint293 composes admitted generic artifact ownership, worker supervision
 and compute adoption into FeMeWarpCompilerService. Snapshot request, Info and
 callback descriptors before the first admission callback. Input words/path

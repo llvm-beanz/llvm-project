@@ -128,21 +128,21 @@ target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
   FeMeWarpCompilerProtocol FeMeWarpCompilerLaunchStorage
   FeMeWarpCompilerArtifact FeMeWarpCompilerSupervisor FeMeWarpCompilerService
   psapi onecore)
-add_llvm_executable(feme-warp-compiler-worker-test
-  PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
-target_compile_definitions(feme-warp-compiler-worker-test PRIVATE
-  FEME_WARP_ISOLATION_WORKER FEME_WARP_COMPILER_EXPORTS
+add_llvm_executable(feme-warp-compiler-worker
+  PARTIAL_SOURCES_INTENDED WarpCompilerWorker.cpp WarpShaderCompiler.cpp)
+target_compile_definitions(feme-warp-compiler-worker PRIVATE
+  FEME_WARP_COMPILER_EXPORTS
   NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(feme-warp-compiler-worker-test PRIVATE
+target_link_libraries(feme-warp-compiler-worker PRIVATE
   ${FEME_WARP_COMPILER_LIBS} FeMeWarpCompilerReflection)
 # CREATE_NO_WINDOW alone still adds a console host to the worker's job.
-set_target_properties(feme-warp-compiler-worker-test PROPERTIES
+set_target_properties(feme-warp-compiler-worker PROPERTIES
   WIN32_EXECUTABLE TRUE)
-target_link_options(feme-warp-compiler-worker-test PRIVATE
+target_link_options(feme-warp-compiler-worker PRIVATE
   /ENTRY:wmainCRTStartup)
-add_dependencies(feme-warp-compiler-worker-test llvm_vcsrevision_h)
+add_dependencies(feme-warp-compiler-worker llvm_vcsrevision_h)
 add_dependencies(feme-warp-compiler-isolation-test
-  feme-warp-compiler-worker-test)
+  feme-warp-compiler-worker)
 
 add_llvm_executable(feme-warp-window-test PARTIAL_SOURCES_INTENDED
   WarpWorkerWindowTest.cpp

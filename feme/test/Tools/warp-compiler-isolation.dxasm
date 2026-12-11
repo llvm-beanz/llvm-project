@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 // REQUIRES: feme-warp-compiler
+// RUN: feme-warp-compiler-worker --revision | FileCheck %s --check-prefix=WORKER
 // RUN: dxbc-as %s -o %t.dxbc
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --compile-service | FileCheck %s --check-prefix=SERVICE
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --transaction-result | FileCheck %s --check-prefix=RESULT
@@ -13,6 +14,8 @@ cs_5_0
 dcl_thread_group 1, 1, 1
 ret
 
+// WORKER: Compiler worker source revision: {{[0-9a-f]+}}
+// SERVICE: Compiler worker discovery module-relative=1 invalid=1 truncated=1: PASS
 // SERVICE: Compiler compute service case=0 result=0x00000000 retired=1: PASS
 // SERVICE: Compiler compute service case=1 result=0x80004004 retired=1: PASS
 // SERVICE: Compiler compute service case=2 result=0x80004005 retired=1: PASS

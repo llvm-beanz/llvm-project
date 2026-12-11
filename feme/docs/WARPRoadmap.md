@@ -1366,6 +1366,23 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 dedicated compiler worker and discovery (checkpoint294)
+
+The existing worker branch now builds from WarpCompilerWorker.cpp as
+feme-warp-compiler-worker.exe, independently of the test facade. The service
+resolves its sibling from a supplied module address, not the process executable
+or current directory. Controls distinguish DLL-relative discovery and reject
+invalid/truncated paths; the existing raw/DXIL service and transport cases use
+the dedicated executable.
+
+Compiler-profile packaging requires that worker beside its input compiler DLL,
+tracks it as a link dependency and copies it beside the packaged DLL. Build
+the feme-warp-compiler-worker target before configuring/building the package.
+The worker's --revision control permits exact packaged provenance checks.
+Focused raw/DXIL/general controls pass3/15.82s and packaged worker hashes match.
+This completes packaging/discovery prerequisites only: all-stage validation,
+production frontend routing and other W2 gates remain open.
+
 ### W2 admitted compute service (checkpoint293)
 
 The experimental FeMeWarpCompilerService composes generic admitted artifact

@@ -50,6 +50,7 @@ endif()
 if(WIN32)
   list(APPEND FEME_TEST_DEPENDS feme-warp-compiler-test
     feme-warp-stage-ownership-test feme-warp-compiler-isolation-test
+    feme-warp-compiler-worker
     feme-warp-window-test)
 endif()
 if(FEME_HAVE_VULKAN_LOADER)

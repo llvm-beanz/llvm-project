@@ -8,14 +8,49 @@
 //===----------------------------------------------------------------------===//
 
 #include "WarpCompilerService.h"
+#include "WarpCompilerNative.h"
 #include "WarpCompilerSupervisor.h"
 
 #include <cstdio>
+#include <cwchar>
+#include <iterator>
 #include <memory>
 #include <utility>
 
 using namespace feme::warp;
 using namespace feme::warp::transport;
+
+std::int32_t feme::warp::compilerWorkerPath(const void *ModuleAddress,
+                                            wchar_t *Path,
+                                            std::uint32_t Capacity) {
+  if (!ModuleAddress || !Path || !Capacity) {
+    std::fputs("Invalid compiler worker path input\n", stderr);
+    return E_INVALIDARG;
+  }
+  Path[0] = 0;
+  HMODULE Module = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(ModuleAddress), &Module))
+    return detail::nativeFailure("Identify compiler service module");
+  auto Length = GetModuleFileNameW(Module, Path, Capacity);
+  if (!Length)
+    return detail::nativeFailure("Get compiler service module path");
+  if (Length == Capacity) {
+    Path[0] = 0;
+    std::fputs("Compiler service module path is truncated\n", stderr);
+    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
+  auto *Slash = std::wcsrchr(Path, L'\\');
+  constexpr wchar_t WorkerName[] = L"feme-warp-compiler-worker.exe";
+  if (!Slash || std::size(WorkerName) > Capacity - (Slash + 1 - Path)) {
+    Path[0] = 0;
+    std::fputs("Compiler worker path does not fit\n", stderr);
+    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
+  std::wmemcpy(Slash + 1, WorkerName, std::size(WorkerName));
+  return S_OK;
+}
 
 std::int32_t
 feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,

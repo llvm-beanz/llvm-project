@@ -13,6 +13,11 @@
 #include "WarpCompilerMemory.h"
 
 namespace feme::warp {
+/// Resolve the worker beside the module containing ModuleAddress, not the
+/// process executable or current directory. The caller owns Path storage.
+std::int32_t compilerWorkerPath(const void *ModuleAddress, wchar_t *Path,
+                                std::uint32_t Capacity);
+
 struct CompilerComputeRequest {
   const std::uint32_t *Words = nullptr;
   std::uint32_t Count = 0;

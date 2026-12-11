@@ -486,6 +486,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
      NOT EXISTS "${FEME_WARP_COMPILER_LIBRARY}")
     message(FATAL_ERROR "Both FeMe compiler DLL and import library are required")
   endif()
+  get_filename_component(FEME_WARP_COMPILER_DIRECTORY
+    "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
+  set(FEME_WARP_COMPILER_WORKER
+    "${FEME_WARP_COMPILER_DIRECTORY}/feme-warp-compiler-worker.exe")
+  if(NOT EXISTS "${FEME_WARP_COMPILER_WORKER}")
+    message(FATAL_ERROR
+      "Build feme-warp-compiler-worker beside the FeMe compiler DLL before packaging")
+  endif()
   set(WARP_COMPILER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/warp-compiler")
   add_library(warp-compiler-shim SHARED
     ../windows-adapter-bootstrap/BootstrapStub.cpp
@@ -505,10 +513,12 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     OUTPUT_NAME d3d10warp
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}"
     ARCHIVE_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}"
-    LINK_DEPENDS "${FEME_WARP_COMPILER_DLL}")
+    LINK_DEPENDS "${FEME_WARP_COMPILER_DLL};${FEME_WARP_COMPILER_WORKER}")
   add_custom_command(TARGET warp-compiler-shim POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_DLL}"
-      "${WARP_COMPILER_OUTPUT_DIR}/feme_warp_compiler.dll")
+      "${WARP_COMPILER_OUTPUT_DIR}/feme_warp_compiler.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_WORKER}"
+      "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe")
   add_executable(warp-compiler-harness
     ../windows-adapter-probe/WarpPrototypeProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
