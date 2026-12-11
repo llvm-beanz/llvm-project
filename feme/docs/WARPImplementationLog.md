@@ -846,6 +846,12 @@ The initial build caught an ambiguous brace-initialized SharedShader overload;
 use an explicit stage-valued constructor parameter rather than another bool.
 Also fix the tightly coupled discovery size comparison's signedness warning.
 Final focused raw/DXIL/general controls pass3/16.08s.
+Clean0f175d5d5149 passes native16/210.19s, four direct stage cases and ten
+standalone service cases. Runtime-only link closure, unchanged exports and
+matching packaged compiler/worker hashes/source provenance pass. Actual
+same-shell FeMe check-feme passes4595 expanded/1512 physical cases in595.01s,
+15 skipped/10 unsupported, exact294 passing names. Preserve
+build-rel\w2-v295-* and session295 prepare/validator/auditor artifacts.
 All-stage wire/signature validation and production routing remain outstanding,
 as do the other W2 gates. No public ABI, protocol, profile or policy changes.
 

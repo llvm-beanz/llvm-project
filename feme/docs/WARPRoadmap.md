@@ -1376,6 +1376,9 @@ snapshotted before construction. Four direct runtime cases cover retained
 native vertex execution, poisoned callback descriptors, control-block refusal,
 strict compute rejection and invalid-stage cleanup, with full ledger recovery.
 Focused raw/DXIL/general controls pass3/16.08s.
+Clean0f175d5d5149 passes native16/210.19s, four stage cases, ten service
+cases and actual check-feme4595 expanded/1512 physical PASS in595.01s,
+15 skipped/10 unsupported, exact294 names and verified packaged provenance.
 
 These are trusted runtime-descriptor controls, not transported vertex shaders.
 Stage-aware wire validation, admitted serialized I/O validation and production

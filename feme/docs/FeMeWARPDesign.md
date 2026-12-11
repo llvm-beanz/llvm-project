@@ -1823,6 +1823,10 @@ raw/DXIL/general controls pass3/16.08s. This is not a transported-vertex proof:
 the producer/transport still require stage-aware info and serialized signature
 validation before those descriptors can be supplied. Compute wire checks and
 all other W2 acceptance gates remain unchanged.
+Clean0f175d5d5149 passes native16/210.19s, four direct stage cases, ten
+standalone service cases, runtime-only link/export/provenance checks and
+actual same-shell FeMe check-feme4595 expanded/1512 physical PASS in595.01s,
+15 skipped/10 unsupported, exact294 passing names.
 
 Checkpoint294 separates WarpCompilerWorker.cpp from the test facade and builds
 feme-warp-compiler-worker.exe. The service resolves the sibling executable
