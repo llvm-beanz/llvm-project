@@ -156085,3 +156085,54 @@ W2 is not complete. No new limits, refusal exception or shared-host pressure.
 
 The preceding10008804 bytes retain SHA256
 b0bd4b8da91227b67f34982f4743c6847384c1f6157ff0b3903224c3d4b3130a.
+
+# W2 checkpoint294: dedicated worker, module discovery and packaging
+
+Mechanically split existing worker/parent preprocessor branches into separate
+sources. WarpCompilerWorker.cpp now builds feme-warp-compiler-worker.exe;
+remove FEME_WARP_ISOLATION_WORKER and compiler includes from the test facade.
+Keep existing worker transaction, native fault classification, object transport,
+reflection and diagnostic controls. Add a --revision provenance control.
+Service path resolution uses the module containing a caller-supplied address,
+not the process executable/current directory. Tests distinguish a real DLL
+base and reject invalid inputs and both truncation paths with explicit errors.
+
+Compiler-profile packaging requires the adjacent worker, tracks DLL/worker
+as link dependencies and copies both beside the packaged UMD. Declare the new
+worker in lit tools/dependencies. This is a genuine packaging prerequisite,
+not a claim that the production frontend now uses the service.
+
+Focused controls pass3/15.82s. Implementation38d00ddba87c is clean throughout
+native16/206.67s, ten standalone service cases and actual same-shell FeMe
+check-feme4595 expanded/1512 physical PASS in594.72s. Exact293 names,
+15 skipped/10 unsupported. Runtime-only links and unchanged exports pass;
+main/package compiler and worker hashes and source provenance match.
+Evidence4c158f2922aa records results. Preserve build-rel\w2-v294-* plus session
+extract_w2_worker.py, prepare_w2_v294.py, validator and auditor. Do not rerun
+the extraction generator on migrated source or old clean-source assertions.
+
+The first final auditor caught an empty worker-provenance capture. Direct
+PowerShell invocation of this GUI-subsystem executable did not supply the
+expected output, and a null -notmatch guard failed to reject that empty result.
+Explicit Start-Process -Wait -PassThru with stdout/stderr redirection verifies
+the exact committed revision; check process ExitCode and nonempty output.
+Correct the validator/auditor against preserved successful native/full logs
+rather than rerunning them. Codify the verified environment mechanism in
+feme/.instructions.md. Do not mislabel this harness error as a compiler failure.
+
+Next: all-stage runtime adoption and metadata/signature validation must
+preserve the existing raw tags0-5 and DXIL vertex/compute public frontends
+before routing production calls. Generic service/protocol/reflection/adoption
+remain compute-only. ExecutableStage already invokes vertex/fragment/hull/
+domain/geometry entries, but runtime construction currently forces Compute
+and HasBindings=true. A future general factory must preserve real stage,
+group/reflection/guard semantics; keep compute-only wrappers strict. Core
+signature parsing/verification allocates and cannot be silently pulled into
+the admitted parent. Also retain outstanding construction/address/stack/
+loader/public quota/operation/unknown-layout refusal gates. Historical
+profile230's R32_FLOAT shape was repaired by later layout contracts; do not
+relabel its old failed substitutions as a current failing shape.
+
+W2 remains incomplete, with no new exception, pressure test or product limits.
+The preceding10011667 bytes retain SHA256
+e71b59144a1a1eb1ae45df26068c18210c409f1d42d71b300c29aa6f8d674511.
