@@ -1827,6 +1827,14 @@ files pass12.55s, including general-compute and existing native fault/lifetime
 controls. Full supervisor/frontend extraction and remaining W2 gates stay
 open; no ABI/protocol/profile or selected policy changes.
 
+Clean5ac464659248 passes native16/253.82s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Sealed handoff, standalone controls, exact
+runtime-only artifact/supervisor links, unchanged window link/exports and
+main/package DLL/source provenance pass. Actual same-shell FeMe check-feme
+passes4595 expanded/1512 physical cases in756.26s,15 skipped/10 unsupported,
+exact290 names. This is checkpoint evidence, not W2 completion.
+
 Checkpoint290 separates actual worker transaction HRESULT/ownership from the
 fixture completion oracle. A scoped completion callback may move admitted
 artifact ownership into runtime storage, but shared reply/accounting references

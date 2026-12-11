@@ -801,6 +801,16 @@ frontend. Runtime-only packaging, all supported stage routing and other W2
 admission/public quota/operation/clean-refusal gates remain open. No ABI,
 protocol, profile or selected policy changes.
 
+Clean5ac464659248 passes native16/253.82s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Standalone sealed handoff and existing
+status/info/launch/startup/ownership/window/storage controls pass. Exact
+runtime-only supervisor links include FeMeWarpCompilerArtifact; the window
+link is unchanged. Exports, rebuilt main/package DLL hashes and source
+provenance pass. Actual same-shell FeMe check-feme passes4595 expanded/1512
+physical cases in756.26s,15 skipped/10 unsupported, exact290 names.
+Retain build-rel\w2-v291-* and session291 audit/validator artifacts.
+
 #### Checkpoint290 typed compiler transaction boundary
 
 Split actual worker transaction HRESULT/ownership from the bool fixture oracle.

@@ -1390,6 +1390,14 @@ The typed supervisor itself, production runtime-only packaging/frontend
 routing, remaining admission lifetimes and W2 public quota/operation/refusal
 gates remain open. No ABI, protocol, profile or selected policy changes.
 
+Clean5ac464659248 passes native16/253.82s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Sealed generic handoff and all standalone
+controls pass; exact runtime-only links now include the artifact component
+without compiler/IR/ORC/Object. Exports and main/package DLL/source provenance
+remain correct. Actual same-shell FeMe check-feme passes4595 expanded/1512
+physical cases in756.26s,15 skipped/10 unsupported, exact290 names.
+
 ### W2 typed compiler transaction boundary (checkpoint290)
 
 Separate the actual admitted worker transaction from the fixture's expected
