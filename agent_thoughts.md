@@ -155731,3 +155731,60 @@ protocol/profile change or W2/task-complete claim is made.
 
 The preceding9985787 bytes retain SHA256
 f84e89bc3d9e22a8536bbe8c7c7089b12d926a874bd250d7aac3f0c55afdc396.
+
+# W2 checkpoint289: startup and inspection HRESULT propagation
+
+Continue toward the real supervisor boundary by preserving actual startup
+failures, not reconstructing them after bool returns. StartupImage read,
+extents, dependency inspection, bounded temporary mappings, growth, private
+opaque-token transfer and retained initialization now return HRESULT.
+Native reservation queries also preserve their native failure. Update every
+dependent call explicitly for S_OK.
+
+Native file/query/mapping errors remain native errors. Malformed image/spans
+return ERROR_INVALID_DATA, not fabricated OOM. Preserve callback E_ABORT at
+initial inspection, final startup admission, forced extension and private token
+transfer. Cleanup preserves an earlier primary error, reports native failures
+and retains mapping admission when unmap/close cannot retire the backing.
+Repeated live initialization remains E_INVALIDARG.
+
+Direct startup-result controls verify those distinctions, invalid-handle and
+malformed-span native results, reentrant callback-source poisoning, repeated
+initialization, rounded retained charge and full retirement. Force inspection
+growth by reducing the measured capacity one allocation unit, with ledger-only
+admission; no process creation or host pressure is needed. Existing inspection
+fault controls additionally assert precise E_OUTOFMEMORY admission and native
+ERROR_ACCESS_DENIED cleanup results. Focused2 passes2.96s. Implementation
+5ea9f23ead73 records the change.
+
+Clean-source validator w2-v289-validation exits0. Native16 passes195.74s.
+Nine original transports verify90 plans; twelve owned transports pass72
+cases/plans and all12 fixture-independent native-entry controls with complete
+retirement. Startup/launch/status/info/ownership/object-buffer/window/
+inspection/arena/module/metadata checks pass. Main/package provenance, matching
+DLLs, unchanged exports and exact runtime-only supervisor/window links pass.
+Actual same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/1512
+unique physical cases in734.12s,15 skipped/10 unsupported, exactly288's physical
+names. Evidence f3d532c0d567 records this separately. Keep build-rel\w2-v289-*
+and session289 prepare/validator/auditor artifacts.
+
+Next separate the real transaction's HRESULT and retained artifact from its
+fixture completion oracle. Worker path, job-limit and startup/loader
+verification helpers still return bool; preserve their failures rather than
+guessing last error after a bool helper. Generic successful-info validation,
+canonical artifact admission, launch storage and startup outcomes are now
+separate enough to support that extraction. Keep test expectations outside
+the production path, including fixture group sizes and expected negative
+control results. Do not expose run()'s bool success oracle as a compiler API.
+
+Production WarpTables::createShader still calls the in-process frontend.
+Reusable artifact/supervisor extraction and runtime-only packaging/frontend
+routing remain necessary. Existing raw frontend accepts all conventional DXBC
+stage tags and DXIL vertex/compute, so a future routing change must preserve
+existing behavior rather than silently narrowing noncompute support.
+Other admission lifetimes, actual public quota phases, unknown foreign-layout
+clean refusal and remaining W2 operations stay open. No new refusal exception,
+ABI/protocol/profile/policy change or W2/task-complete claim is made.
+
+The preceding9989101 bytes retain SHA256
+03c1aa9f72e1e1ab8a3a88b23418087502ff9c84c3401279b542bbc46f908b32.
