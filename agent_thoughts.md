@@ -156136,3 +156136,55 @@ relabel its old failed substitutions as a current failing shape.
 W2 remains incomplete, with no new exception, pressure test or product limits.
 The preceding10011667 bytes retain SHA256
 e71b59144a1a1eb1ae45df26068c18210c409f1d42d71b300c29aa6f8d674511.
+
+# W2 checkpoint295: stage-aware admitted runtime adoption
+
+Factor existing admitted construction into adoptShader with RuntimeShaderDesc
+carrying the actual conventional stage. Preserve resources, group/shared,
+signature and guard fields. Imported requirements remain compute-only, as in
+the public frontend; derive HasBindings from stage. Keep adoptComputeShader
+strict. Capture callbacks before first admission so later admission/release
+does not depend on a caller descriptor overwritten by its own callback.
+
+Four trusted-descriptor controls prove native vertex execution after wrapper
+destruction, retained signature lifetime, poisoned source callbacks, E_ABORT
+control-block refusal and strict-compute/unsupported-stage cleanup. These are
+runtime ownership tests, NOT transported-vertex or arbitrary-signature proof.
+Compute transport validation remains unchanged. Existing empty-brace calls
+made a new bool-valued constructor overload ambiguous; use an explicit stage
+parameter instead.022a76f44b5a separately fixes the discovery size comparison's
+signedness warning exposed by the rebuild.
+
+Implementation0f175d5d5149 passes focused3/16.08s. Clean-source validation
+passes native16/210.19s, four direct stage cases and ten standalone service
+cases. Runtime-only links, unchanged compiler exports and matching packaged
+compiler/worker hashes/source provenance pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in595.01s,15 skipped/
+10 unsupported, exact294 names. Evidence d92c694e3410. Preserve
+build-rel\w2-v295-* and session295 prepare/validator/auditor artifacts.
+No tracked edits occurred during validation.
+
+Next, supply real all-stage transport metadata validation before routing
+production. Current supervisor reply checking and artifact reflection still
+require compute, and the worker service still rejects noncompute inputs.
+Core Signature.cpp owns the real27-field serialized signature parser and
+structural verification rules, but allocates vectors/strings/DenseSet.
+Prefer factoring shared decoding/validation into a borrowed runtime mechanism
+with explicitly admitted scratch rather than duplicating rules or linking
+FeMeCore/LLVMCore into the parent. A borrowed element model could share fixed
+fields with owned elements while borrowing semantic names; preserve existing
+wire version/layout and owned-parser behavior/diagnostics. This is a candidate
+direction, NOT implemented or a selected new admission policy.
+
+Do not silently discard noncompute native group/shared/guard or invocation
+mutex semantics when extending metadata. Worker reflect already accesses the
+real ExecutableStage; public Info intentionally emits zero noncompute groups.
+Current Message lacks an independent native group field. Runtime adoption now
+accepts supplied stage fields but does not validate serialized I/O, and tested
+vertex code is a native fixture, not a worker-produced shader. Production
+frontend routing, remaining construction/address/stack/loader accounting,
+public quota/operation matrices and unknown-layout refusal remain open.
+No new policy exception, limits, pressure test or W2 closure is claimed.
+
+The preceding10014931 bytes retain SHA256
+7a35c4e21780f6f51a93c41013499cdfc4255eb5a263fe4f2cd8ef421de8d860.
