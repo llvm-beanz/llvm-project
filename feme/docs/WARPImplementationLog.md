@@ -852,6 +852,14 @@ Nonempty transported signature scratch still needs explicit admission, and
 stage-aware producer/reply validation must precede production routing.
 No new graphics transport, public acceptance, ABI/profile or policy claim.
 All other W2 gates remain open.
+Clean8029863ff7c4 passes native16/211.92s, all32 signature cases, four direct
+stage cases and ten standalone raw/DXIL service cases. The audited runtime
+link adds only FeMeSignatureRuntime to the existing FeMe closure; LLVM
+dependencies and compiler exports remain unchanged. Matching main/package
+compiler and worker hashes/source provenance pass. Actual same-shell FeMe
+check-feme passes4599 expanded/1512 physical cases in582.85s,15 skipped/
+10 unsupported, exact295 physical passing names. Preserve
+build-rel\w2-v296-* and session296 prepare/validator/auditor artifacts.
 
 #### Checkpoint295 stage-aware runtime construction
 

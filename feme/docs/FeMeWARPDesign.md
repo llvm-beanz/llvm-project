@@ -1823,6 +1823,10 @@ transported signatures require explicitly admitted, count-sized record and
 ID scratch with correct failure/retirement behavior before all-stage routing.
 All32 signature cases and focused raw/DXIL/general3/16.82s pass; these do not
 prove transported graphics shaders or complete compiler-memory admission.
+Clean8029863ff7c4 additionally passes native16/211.92s, four direct stage
+cases, ten service cases, runtime-only link/export/package provenance and
+actual same-shell FeMe check-feme4599 expanded/1512 physical PASS in582.85s,
+15 skipped/10 unsupported, exact295 physical passing names.
 
 Checkpoint295 factors admitted construction into adoptShader with a
 RuntimeShaderDesc carrying actual conventional stage identity. Preserve

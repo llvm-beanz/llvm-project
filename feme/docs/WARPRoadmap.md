@@ -1381,6 +1381,11 @@ borrowed lifetime, scratch refusal, malformed framing/enums and structural
 rejection are covered. This is a runtime-only validation prerequisite, not
 admitted nonempty transported signatures or production all-stage routing.
 Those tasks and the other W2 acceptance gates remain open.
+Clean8029863ff7c4 passes native16/211.92s, all32 signature cases, four direct
+stage cases, ten service cases and actual check-feme4599 expanded/1512
+physical PASS in582.85s,15 skipped/10 unsupported, exact295 physical names.
+Runtime-only links include FeMeSignatureRuntime without compiler/IR/ORC/Object;
+compiler exports and packaged compiler/worker source/hash provenance pass.
 
 ### W2 stage-aware admitted runtime construction (checkpoint295)
 
