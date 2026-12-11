@@ -21,7 +21,7 @@ ret
 // RESULT: Compiler transaction mode=2 result=0x8007000e expected=0x8007000e retired=1: PASS
 // RESULT: Production runtime transported entry retained=1 workspace-owner=1 cancelled=1 recovery=1 unwind=1: PASS
 // RESULT: Compiler transaction mode=6 result=0x00000000 expected=0x00000000 retired=1: PASS
-// RESULT: Compiler transaction results cases=11 typed=1 generic=1 reply-retired=1 owner-retained=1 cleanup=1 restored=1: PASS
+// RESULT: Compiler transaction results cases=11 typed=1 generic=1 sealed=1 reply-retired=1 owner-retained=1 cleanup=1 restored=1: PASS
 
 // OWNED: Owned runtime adoption case=1 result=0x8007000e source-owner=0 retired=1 {{.*}}: PASS
 // OWNED: Owned runtime job case=1 ledger-before=0 after=0: PASS

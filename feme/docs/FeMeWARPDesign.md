@@ -1807,6 +1807,26 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint291 moves the actual supervisor's executable sections, retained
+reflection/ranges, module inventories/pins, native protection/unwind
+registration, validation and runtime descriptions into
+FeMeWarpCompilerArtifact. Explicit caller callbacks and cleanup accounting
+replace bootstrap-ledger/test-global identity in that component. Inline
+section storage is replaced by counted arena plans, not a production cap.
+All physical scratch/arena storage remains admitted; failed release retains
+its charge. Fixture identity/execution and missing-symbol injection remain
+outside the component.
+
+Runtime-description handoff seals all further transfers before allocation,
+module pinning or mutation; repeated descriptions do not rewrite converted
+range storage. The existing packet-count guard and its control allowance are
+independent of fixture binding counts. The direct generic transaction rejects a
+valid symbol request after handoff without side effects, then executes
+through retained runtime ownership after the reply retires. Focused three
+files pass12.55s, including general-compute and existing native fault/lifetime
+controls. Full supervisor/frontend extraction and remaining W2 gates stay
+open; no ABI/protocol/profile or selected policy changes.
+
 Checkpoint290 separates actual worker transaction HRESULT/ownership from the
 fixture completion oracle. A scoped completion callback may move admitted
 artifact ownership into runtime storage, but shared reply/accounting references

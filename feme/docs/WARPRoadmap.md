@@ -1366,6 +1366,30 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable admitted executable artifact (checkpoint291)
+
+The actual supervisor now uses FeMeWarpCompilerArtifact for admitted executable
+sections, retained reflection/ranges, module inventories/pins, protection,
+unwind registration, validation and runtime descriptions. Caller callbacks and
+cleanup accounting are explicit; the component has no bootstrap-ledger
+identity, fixture selector or compiler/IR/ORC/Object dependency. Fixture
+execution, identity checks and missing-symbol injection stay in the test.
+Counted arena plans still replace inline section storage;32 inline rows are
+not a production section limit. Physical scratch/arena reservations remain
+fully charged.
+
+Runtime description handoff seals further transfers before they can allocate,
+pin a module or mutate retained metadata/code. The direct generic transaction
+test attempts a valid symbol request after sealing, checks rejection without
+side effects, then dispatches/cancels/recovers after the shared reply retires.
+The existing packet-count guard retains its control allowance independently
+of fixture binding counts. Focused three files pass12.55s, including
+actual general-compute adoption and existing native storage/retirement faults.
+
+The typed supervisor itself, production runtime-only packaging/frontend
+routing, remaining admission lifetimes and W2 public quota/operation/refusal
+gates remain open. No ABI, protocol, profile or selected policy changes.
+
 ### W2 typed compiler transaction boundary (checkpoint290)
 
 Separate the actual admitted worker transaction from the fixture's expected

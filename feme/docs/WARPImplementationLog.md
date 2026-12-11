@@ -771,6 +771,36 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint291 reusable admitted executable artifact
+
+Extract actual executable section/module/reflection ownership into
+FeMeWarpCompilerArtifact. The supervisor uses the component through its
+fixture-only execution wrapper. Callback snapshots, rounded admission,
+opaque-token ownership, failed-release retention, native protections, unwind
+registration and pinned imports retain their existing mechanisms.
+The component takes caller callbacks/cleanup accounting, not bootstrap-ledger
+identity or diagnostic mode selectors. Module inventory storage also uses
+explicit callback-owned TransportStorage. Inline section rows are a small
+buffer, replaced by counted arena-plan storage rather than a production cap.
+
+Keep fixture identity/execution and missing-symbol injection in the test.
+Seal the generic artifact when creating runtime descriptions; reject every
+later transfer before allocation, pinning or mutation. Repeated descriptions
+do not rewrite converted range storage. Keep the existing packet-count guard
+and its control allowance independent of fixture binding counts. No physical
+arena/scratch accounting changes.
+
+Extend the direct generic transaction control with a valid post-handoff
+symbol request: it must fail without increasing transfer count, then retained
+runtime dispatch/cancellation/recovery must still pass after reply destruction.
+Focused three files pass12.55s, including actual general-compute adoption and
+existing startup/storage/fault/retirement controls.
+
+This extracts artifact ownership, not the complete production supervisor or
+frontend. Runtime-only packaging, all supported stage routing and other W2
+admission/public quota/operation/clean-refusal gates remain open. No ABI,
+protocol, profile or selected policy changes.
+
 #### Checkpoint290 typed compiler transaction boundary
 
 Split actual worker transaction HRESULT/ownership from the bool fixture oracle.
