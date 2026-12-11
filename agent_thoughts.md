@@ -155632,3 +155632,49 @@ public ABI/protocol/profile change or W2/task-complete claim is made.
 
 The preceding9979933 bytes retain SHA256
 c56e1a49676805ae7ba0e596de86ec69888e15b291a6ad80a7313386d2e58bd7.
+
+# W2 checkpoint287: generic successful compute-info validation
+
+Continue separating the real transaction contract from run()'s test oracle.
+The actual supervisor now calls validCompilerComputeInfo in the existing tiny
+protocol component. It accepts active bridge/artifact/wave identity, compute
+stage, exact native-entry marker and no cross-process input-only callback.
+Logical groups follow Direct3D's nonzero1024/1024/64 axis and1024 total-thread
+limits. Divide before multiplying so an oversized product cannot overflow.
+Partial SIMD waves and unseen legal group shapes remain valid.
+
+The former inline oracle accepted any nonzero artifact version/entry marker.
+Reject incompatible versions and nonbinary entry flags at this shared boundary.
+Keep fixture group-size expectations in a separate test-only predicate. The
+general predicate has no fixture selector and performs no allocation or
+compiler/IR/ORC operation. Twenty-seven focused accept/reject cases cover legal
+groups/boundaries, zero/oversized/overflowing dimensions, versions/stage/wave,
+entry flags and a cross-process callback pointer. Focused4 passes54.84s,
+including actual general and native-heap execution/adoption. Implementation
+71f07dd746aa records this change.
+
+Clean-source validator w2-v287-validation exits0. Native16 passes207.31s.
+Nine original transports verify90 plans; twelve owned transports pass72
+cases/plans and all12 fixture-independent native-entry controls with complete
+retirement. Standalone27-case info and17-case status checks, existing storage,
+ownership and stopped-worker windows pass. Rebuilt main/package provenance,
+matching DLLs, unchanged exports and exact runtime-only supervisor/window
+links pass. Actual same-shell FeMe Vulkan-preflight check-feme passes4595
+expanded/1512 unique physical cases in565.37s,15 skipped/10 unsupported,
+exactly286's physical names. Evidence f3d881e8089e records this separately.
+Retain build-rel\w2-v287-* and session287 prepare/validator/auditor artifacts.
+
+Next make the actual admitted launch-storage helpers reusable and preserve
+their HRESULTs. Current Attributes and Transport initialization still reduce
+callback/native failure to bool. Caller denial must remain E_ABORT rather than
+being guessed from stale GetLastError or relabeled OOM. Preserve captured caller
+leases, full rollback, charge-through-native-cleanup and retained failed-release
+behavior, then continue extracting the genuine supervisor transaction/ownership
+boundary. Production WarpTables::createShader still calls the in-process
+frontend. Other admission lifetimes, actual public quota phases, unknown
+foreign-layout clean refusal and remaining W2 operations stay open.
+No new policy/refusal exception, public ABI/protocol/profile change or
+W2/task-complete claim is made. GenericRoadmap remains unchanged.
+
+The preceding9982862 bytes retain SHA256
+20d707d990526e7d2cd4b977c0c467a16e24c61ae109861c678461d8702dab1b.
