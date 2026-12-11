@@ -155585,3 +155585,50 @@ policy change or W2/task-complete claim is made. GenericRoadmap is unchanged.
 
 The preceding9976346 bytes retain SHA256
 90967a11675bca6305bd612739168f59bc5ea48258915504d60a2edc6481726f.
+
+# W2 checkpoint286: reusable worker HRESULT classification
+
+Continue the requested production-boundary extraction without mistaking another
+passing checkpoint for W2 completion. Move actual joined-worker status selection
+from run() to the small FeMeWarpCompilerProtocol component. Actual supervisor
+transactions call this shared implementation. Successful terminal classification
+does not validate successful shader information or artifact ownership.
+
+Preserve native negative compile HRESULTs, parent transfer failures, matching
+tagged worker allocation failure, confirmed timeout termination and unrelated
+exit distinctions. Validate protocol identity and binary terminal markers.
+Reject contradictory successful failure records and positive nonzero compile,
+transfer or calibration statuses; the latter become E_UNEXPECTED, never success
+or fabricated OOM. No storage allocation or compiler/IR/ORC dependency is added.
+
+Seventeen focused cases and the existing actual worker controls use the same
+classifier. Focused2 passes3.15s and actual external-DXIL transport passes all
+controls, retained workspace dispatch, unwind and recovery. Implementation
+9b12c61f1201 records the change.
+
+Clean-source validator w2-v286-validation exits0. Native16 passes201.68s.
+Nine original transports verify90 plans; twelve owned transports pass72
+cases/plans and all12 fixture-independent native-entry controls with complete
+retirement. Standalone result/ownership/object-buffer/window/inspection/arena/
+module/metadata controls pass. Exact supervisor/window static-link allowlists,
+unchanged compiler exports, matching main/package DLLs and source provenance
+pass. The supervisor gains only the tiny FeMeWarpCompilerProtocol static library;
+window links remain unchanged. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 unique physical cases in601.20s,15 skipped/
+10 unsupported, exactly285's physical names. Evidence97b19f77dc85 records this
+separately. Keep build-rel\w2-v286-* and session286 prepare/validator/auditor
+artifacts.
+
+Next extract general successful compute-info validation from fixture group-size
+expectations. The reusable predicate should validate the active bridge/artifact/
+wave contract, native entry and legal logical dimensions without recognizing
+fixture selectors; retain fixture-specific execution checks separately.
+Then continue extracting a real HRESULT-returning supervisor/ownership boundary,
+not the bool run() oracle. Production WarpTables::createShader still routes to
+the in-process frontend. Compiler construction, general loader/additional-stack/
+address lifetimes, actual public quota phases, unknown foreign-layout clean
+refusal and remaining W2 operation matrices stay open. No policy/refusal,
+public ABI/protocol/profile change or W2/task-complete claim is made.
+
+The preceding9979933 bytes retain SHA256
+c56e1a49676805ae7ba0e596de86ec69888e15b291a6ad80a7313386d2e58bd7.
