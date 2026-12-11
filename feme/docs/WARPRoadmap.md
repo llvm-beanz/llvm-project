@@ -1366,6 +1366,33 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 typed compiler transaction boundary (checkpoint290)
+
+Separate the actual admitted worker transaction from the fixture's expected
+result/execution oracle. The transaction now returns HRESULT directly,
+preserving callback, startup, native creation, transfer, compilation and timeout
+results. A scoped completion callback can move the admitted artifact owner;
+shared reply/accounting references cannot escape it. Final successful metadata
+is revalidated after worker retirement. Later cleanup failure prevents an
+otherwise successful transaction from reporting success, without replacing an
+earlier primary failure. Cleanup diagnostics retain the native error.
+
+Eleven direct cases cover invalid input framing, calibration, successful
+compilation, invalid program, unrelated worker exit, actual active timeout,
+bounded worker OOM, generic artifact adoption and native cleanup failure.
+The generic case deliberately disagrees with the fixture group-size selector,
+destroys shared metadata and dispatches through retained runtime ownership
+after the transaction returns. Existing admission controls now assert exact
+E_ABORT, E_OUTOFMEMORY, E_INVALIDARG and native access-denial HRESULTs.
+Focused two files pass5.35s, including unchanged fixture/owned behavior.
+
+This boundary is still internal to the experiment, with diagnostic controls
+and global cleanup accounting; it is not a production supervisor API or
+frontend route. Extract reusable artifact/supervisor ownership and route the
+real compiler without dropping existing shader-stage behavior. Remaining
+admission lifetimes, public quota phases and W2 operation/refusal gates remain
+open. No ABI, protocol, profile or selected policy changes.
+
 ### W2 startup and inspection HRESULT propagation (checkpoint289)
 
 The actual startup image read/extent/dependency/inspection/admission chain now

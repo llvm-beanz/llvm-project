@@ -1807,6 +1807,26 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint290 separates actual worker transaction HRESULT/ownership from the
+fixture completion oracle. A scoped completion callback may move admitted
+artifact ownership into runtime storage, but shared reply/accounting references
+are valid only inside that callback. Successful compute/artifact metadata is
+revalidated after worker retirement. Preserve earlier primary errors; if later
+cleanup alone fails, return E_FAIL rather than success and retain the native
+cleanup diagnostic. Path, startup/loader verification and job-limit helpers
+also preserve HRESULT. Native events are checked individually before proceeding.
+
+Eleven direct controls cover input framing, calibration, compile, invalid
+program, unrelated worker exit, active timeout, bounded worker OOM, generic
+adoption and native cleanup failure. Generic adoption deliberately disagrees
+with the fixture's group-size selector, overwrites the shared reply and
+dispatches through retained runtime ownership after transaction retirement.
+Existing admission controls now assert exact native/callback HRESULTs.
+Focused two files pass5.35s. This is still internal experiment code with
+diagnostic modes/global cleanup accounting, not an extracted production
+supervisor or frontend route. Preserve existing noncompute compiler stages
+when integrating that route; all remaining W2 gates/policy stay unchanged.
+
 Checkpoint289 preserves HRESULT throughout actual startup image parsing,
 dependency inspection, temporary mappings, growth/opaque-token transfer and
 retained admission. Native file/query/mapping errors remain native errors;

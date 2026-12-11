@@ -771,6 +771,37 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint290 typed compiler transaction boundary
+
+Split actual worker transaction HRESULT/ownership from the bool fixture oracle.
+The core preserves admission, startup, Win32 creation, transfer, compilation,
+unrelated-exit and timeout outcomes. Each native event creation is checked
+immediately, preserving the first failure. Explicitly distinguish failed waits,
+deadlines and invalid states. Revalidate successful compute/artifact metadata
+after retirement. Completion reply/accounting references are callback-scoped;
+the admitted artifact owner can move into retained runtime ownership.
+
+Preserve earlier errors when later cleanup fails; otherwise return E_FAIL
+rather than success when existing cleanup diagnostics report failure. This
+fallback does not replace the logged native cleanup error with fabricated OOM.
+Path, job-limit and startup/loader verification helpers now return HRESULT.
+Fix the remaining bool-polarity call in the startup-cleanup fault control.
+
+Eleven direct cases cover framing, calibration, compile, invalid program,
+unrelated exit, active timeout, bounded worker OOM, generic adoption and
+cleanup failure. Generic adoption intentionally disagrees with the fixture
+group selector, overwrites the shared reply and executes from retained
+runtime ownership after return. Native CloseHandle failure makes a successful
+core outcome fail; the test explicitly closes that failed handle afterward.
+Existing precreation/callback controls assert exact error codes, including
+first-owner E_ABORT, callback snapshots and zero live backing after retirement.
+Focused two files pass5.35s.
+
+This is an internal typed boundary, not reusable production supervisor
+packaging or frontend routing. Global diagnostics/test controls remain.
+Remaining W2 admission/public quota/operation/clean-refusal gates stay open;
+no ABI, protocol, profile or selected policy changes.
+
 #### Checkpoint289 startup and inspection HRESULT propagation
 
 Convert the actual StartupImage read/extent/dependency/inspection/initialize
