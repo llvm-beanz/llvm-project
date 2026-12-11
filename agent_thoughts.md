@@ -155788,3 +155788,71 @@ ABI/protocol/profile/policy change or W2/task-complete claim is made.
 
 The preceding9989101 bytes retain SHA256
 03c1aa9f72e1e1ab8a3a88b23418087502ff9c84c3401279b542bbc46f908b32.
+
+# W2 checkpoint290: typed compiler transaction boundary
+
+The admitted worker transaction now returns its actual HRESULT independently
+of the fixture's bool expected-result/execution oracle. Implementation
+b24637f760e4 preserves callback denial, Win32 creation, startup inspection,
+transport, compile, unrelated-exit and actual timeout distinctions. Check each
+event creation immediately rather than letting a later native call overwrite
+the first error. Path, job-limit and startup/loader verification helpers now
+return HRESULT. Distinguish failed waits from unexpected wait states; do not
+turn stale last-error state into a successful or fabricated OOM result.
+
+The completion callback receives borrowed reply/accounting references and can
+move admitted artifact ownership into runtime storage. It must not retain the
+shared message. Final successful compute/artifact metadata is revalidated
+after worker retirement. The outer transaction observes cleanup after inner
+scope destruction: preserve an earlier primary error, otherwise return E_FAIL
+instead of success if existing cleanup diagnostics report failure. This does
+not yet preserve a typed native cleanup HRESULT as the final result; the native
+error remains explicit in the diagnostic. Completion's result precedes that
+cleanup, so callers must check the final transaction result as well as any
+runtime-adoption outcome.
+
+Eleven direct cases cover null/empty/oversized input, calibration, compile,
+invalid program, unrelated worker exit, actual active timeout, bounded worker
+OOM, generic adoption and native cleanup failure. Generic adoption deliberately
+uses the wrong fixture group-size selector, consumes the admitted owner,
+overwrites shared metadata, then dispatches/cancels/recovers through retained
+runtime ownership after transaction return. Actual CloseHandle denial makes
+an otherwise successful transaction fail; explicitly repair that failed close
+in the test. Existing admission controls now assert exact E_OUTOFMEMORY,
+E_INVALIDARG, native access denial and E_ABORT, including first-owner denial,
+reentrant callback snapshots and full retirement.
+
+Focused validation first caught a missed bool-polarity workerPath call in the
+startup-cleanup test; fix that call rather than weakening the cleanup gate.
+The new direct adoption test initially omitted its required retained memory
+callbacks; explicitly supply them rather than defaulting admission away.
+Final focused two files pass5.35s. Native16 passes223.21s. Nine original
+transports/90 plans, twelve owned transports/72 adoption cases/plans and all12
+fixture-independent native entries pass. Retained-fault baseline552730704 and
+precreation946536568 remain unchanged. Exact runtime-only links, unchanged
+exports, matching main/package DLL/source provenance and all standalone
+result/info/launch/startup/ownership/window/storage controls pass. Actual
+same-shell FeMe Vulkan-preflight check-feme passes4595 expanded/1512 physical
+cases in946.87s,15 skipped/10 unsupported, exactly289's physical names.
+Evidence5c679b169c58 records the clean implementation revision separately;
+retain build-rel\w2-v290-* and session290 audit/validator artifacts.
+
+This remains internal experiment code with diagnostic controls and global
+cleanup accounting, not qualified production supervisor packaging. Next move
+actual generic executable artifact/module/reflection ownership into a reusable
+component, leaving fixture identity/execution oracles in the test. A session
+mechanical extraction script is prepared and dry-run only; no291 source has
+been applied or validated yet. Review its output and test the actual callers.
+Then extract the supervisor and route the real frontend without silently
+dropping conventional DXBC or existing DXIL vertex behavior. Runtime-only
+parent packaging, callback/private-transfer plumbing and per-transaction
+cleanup ownership must be resolved rather than hidden behind a test wrapper.
+
+W2 remains incomplete: production frontend compiler construction still runs
+in-process; general admission lifetimes, actual public quota phases,
+unknown-layout device-preserving refusal and operation matrices remain.
+No shared-host pressure, ABI/protocol/profile change, new refusal exception,
+policy relaxation or task/milestone-completion claim is made.
+
+The preceding9992633 bytes retain SHA256
+f29e3879b9bda365b3c54e8e0c521cb4018e349e7573d99a982c1bbcb38b7a53.
