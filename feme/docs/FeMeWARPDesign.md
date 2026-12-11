@@ -1841,6 +1841,15 @@ that primary failure through cleanup. Two additional real counter-free
 worker cases cover both paths with native close failure and complete
 restoration; focused three files pass5.31s.
 
+Clean44e1883e56d1 passes native16/211.90s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Runtime-only supervisor/window links,
+unchanged compiler exports and matching main/package DLL/source provenance
+pass. Actual same-shell FeMe check-feme passes4595 expanded/1512 physical
+cases in620.37s,15 skipped/10 unsupported, exact291 names. The subsequent
+c7181daf626b positive-callback correction is validated separately by the
+focused three-file5.31s run; comprehensive evidence remains pinned to44e1883e56d1.
+
 Checkpoint291 moves the actual supervisor's executable sections, retained
 reflection/ranges, module inventories/pins, native protection/unwind
 registration, validation and runtime descriptions into

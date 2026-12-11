@@ -1389,6 +1389,15 @@ than S_OK as E_UNEXPECTED, never successful work. Two additional real
 counter-free worker cases preserve that primary failure through failed native
 cleanup; the focused three-file run passes5.31s.
 
+Clean44e1883e56d1 passes native16/211.90s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Standalone controls, exact runtime-only
+links/exports and matching main/package DLL/source provenance pass. Actual
+same-shell FeMe check-feme passes4595 expanded/1512 physical cases in620.37s,
+15 skipped/10 unsupported, exact291 names. Subsequent c7181daf626b adds the
+positive-callback correction validated by the focused three-file5.31s run;
+the comprehensive result belongs to44e1883e56d1, not that later revision.
+
 This is a reusable internal experimental compute boundary, not production
 packaging or routing. The worker's256MiB/30-second choices remain experimental,
 not selected product shader limits. Module-relative discovery/packaging,

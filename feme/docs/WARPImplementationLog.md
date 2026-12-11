@@ -806,6 +806,18 @@ real counter-free jobs exercise both callback paths under native cleanup
 failure, preserving the primary error and restoring imports/handles/charges.
 Focused three files pass5.31s.
 
+Clean44e1883e56d1 passes native16/211.90s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Exact runtime-only links now include
+FeMeWarpCompilerSupervisor, without compiler/IR/ORC/Object; the window link
+and compiler exports remain unchanged. Standalone controls and matching
+main/package DLL hashes/source provenance pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in620.37s,15 skipped/
+10 unsupported, exact291 names. Preserve build-rel\w2-v292-* and session292
+prepare/audit/validator/extraction artifacts. The later c7181daf626b callback
+correction has its own focused three-file5.31s result; do not relabel the
+clean44e1883e56d1 comprehensive result as validation of a later revision.
+
 This retains the experimental compute worker policy, not production shader
 limits or complete admission. Production packaging, module-relative discovery,
 all supported shader stages, actual frontend routing and remaining W2
