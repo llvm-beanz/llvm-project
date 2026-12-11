@@ -156227,3 +156227,47 @@ new limits, policy exception or shared-host pressure is claimed.
 
 The preceding10018188 bytes retain SHA256
 b6380fb5c962b3c3ac463ae073900a80e882c3a25be8e36f744295f2b145004e.
+
+# W2 checkpoint297: admitted conventional-stage transport
+
+Private protocol14 carries actual stage/native groups, declared signature
+count and invocation-mutex requirement. Metadata backing admits exact aligned
+borrowed record and ID scratch, excluding it from wire copy bounds. Framing
+bounds reject impossible counts before admission; repeated validation decodes
+again. Compute retains its empty signature, dimensions and cooperative guard.
+Public noncompute dimensions stay zero while native dimensions are preserved.
+Noncompute requirements remain empty, matching the original frontend, and a
+nonzero reference mutex is explicitly rejected rather than silently discarded.
+
+The generic admitted service now adopts conventional stages. Raw/DXIL vertex
+controls execute worker-produced code after wrapper destruction with retained
+signature/storage, independent float oracles and complete input/output guards.
+They cover poisoned requests/callbacks, non-OOM refusal, cleanup precedence and
+balanced retirement. A first failing vertex run found another compute-only
+final reply check; both boundaries now validate source stage and final metadata.
+Six direct metadata cases cross a physical scratch allocation boundary and
+cover duplicates, enums, framing, snapshots and original admission HRESULTs.
+
+Implementation71e02bfe649f passes clean main/package builds, native16/215.09s
+and the additional DXIL vertex case/0.68s. Ten compute/ten vertex service
+cases, six metadata/six stage-kind checks, four direct stage cases and all32
+signature tests pass. Actual check-feme passes4600 expanded/1513 physical
+cases in595.93s,15 skipped/10 unsupported: exact296 names plus the DXIL vertex
+fixture. Runtime-only static links/imports, allocation-free decoder dependencies,
+unchanged compiler exports and compiler/worker package source/hash provenance
+pass. Evidence605d6e2138f4 and build-rel\w2-v297-* preserve the results; session297
+validator/auditor artifacts reproduce the audit.
+
+Next, extract the remaining graphics-only runtime exports and physically
+separate their small runtime dependencies from Graphics compiler/IR readers.
+The vertex-only pipeline currently uses a default one-element blend vector
+despite having no color attachments; avoid that unadmitted allocation when
+moving construction. Preserve public behavior and test runtime-only linking,
+admission refusal, retention and teardown. Production frontend routing still
+needs full callback/policy/construction/address/stack/loader accounting, not
+the experimental256MiB/30s defaults. Other conventional stages, all public quota/
+operation/refusal gates and foreign-layout refusal remain open. No W2 closure,
+new product limit, compiler-memory exclusion or shared-host pressure is claimed.
+
+The preceding10020594 bytes retain SHA256
+bcda97210948146d4815140bd6455981d9d31d88059272d4d0447ad6f35b1ae0.
