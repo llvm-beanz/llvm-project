@@ -155856,3 +155856,77 @@ policy relaxation or task/milestone-completion claim is made.
 
 The preceding9992633 bytes retain SHA256
 f29e3879b9bda365b3c54e8e0c521cb4018e349e7573d99a982c1bbcb38b7a53.
+
+# W2 checkpoint291: reusable admitted executable artifact
+
+Implementation5ac464659248 moves actual section/module/reflection ownership
+into FeMeWarpCompilerArtifact. The supervisor's fixture wrapper inherits that
+same implementation; only fixture identity, execution oracles, optional local
+stage and missing-symbol injection stay in the test. The component receives
+explicit callback values and an optional caller-owned cleanup counter. It
+has no bootstrap ledger, native default callbacks, test-global counter,
+diagnostic mode selector or compiler/IR/ORC/Object link dependency.
+
+Preserve the same admission-before-allocation, immutable callback snapshots,
+rounded backing extents, pinned modules, section protections, unwind tables,
+failed-release retention and runtime resource/requirement views. Counted arena
+plans replace the inline32 section rows; this small buffer is not a production
+section ceiling. Keep the existing physical64KiB scratch extent and complete
+arena charge rather than introducing an accounting shortcut. The existing
+packet-count guard keeps its64 control-packet allowance under its own name,
+independent of fixture binding count; do not silently tighten framing while
+mechanically moving ownership.
+
+Runtime descriptions now seal the artifact before handoff. Reject all later
+transfers before allocation, pinning, counters or mutation, and do not rewrite
+converted range storage for repeated descriptions. The direct generic
+transaction case attempts a valid GetTickCount64 symbol request after sealing,
+checks invalid-data rejection without increasing transfer count, poisons the
+shared reply and dispatches/cancels/recovers after the transaction returns.
+This tests the new handoff invariant using actual admitted code/runtime
+ownership, not a constant/accessor assertion.
+
+The session mechanical extraction tool moved existing method bodies. Its
+dry-run guards caught namespace/indent matching mistakes before source edits.
+Normalize generated C++/CMake line endings before formatting, avoiding an
+accidental whole-file CRLF diff. Focused three files pass12.55s. The final clean
+implementation passes native16/253.82s, nine original transports/90 plans,
+twelve owned transports/72 adoption cases/plans and all12 fixture-independent
+native entries. Exact runtime-only links now include the artifact archive;
+the window still links only its memory helper. Exports, rebuilt main/package
+DLL/source provenance and standalone sealed/status/info/launch/startup/
+ownership/window/storage controls pass. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 physical cases in756.26s,15 skipped/
+10 unsupported, exactly290's physical names. Evidence cbd485ac74f5 records
+the clean source separately. Keep build-rel\w2-v291-* and session291
+prepare/validator/auditor/extraction artifacts. Fault baseline552730704 and
+precreation946536568 remain unchanged.
+
+Next extract the actual typed supervisor, startup inspection/pins, native
+handles and job retirement into a caller-configured component. Keep ownership
+creation/oracles outside its core; use the generic artifact and explicit
+callbacks/private transfer/cleanup reporting. Caller-scoped borrowed completion
+records must not escape. Preserve typed early/late errors and uncertain-worker
+retention, and do not leave WarpTestJobs or native-ledger identity inside the
+production-facing component. Module-relative worker discovery/packaging,
+all-stage frontend compatibility, callback/private-transfer plumbing and
+per-transaction cleanup lifetime remain necessary before actual routing.
+
+Production WarpTables::createShader still calls the in-process frontend.
+The experimental256MiB/30-second worker choices are not selected product
+shader limits. Additional stack/address/loader lifetimes and complete public
+quota/operation evidence remain open. No new residency model is selected here.
+The idea that generic reportError itself removes devices for every non-OOM
+error was checked and rejected: retainWarpDeviceRemoval only retains four
+explicit device-loss codes, and the historical12 substitutions still record
+actual public-runtime removal. Those tests are not proof that every clean-
+refusal architecture is impossible. Unknown-layout refusal stays open without
+a new policy exception; only static-sampler option2 remains authorized.
+
+W2 is not complete. Do not equate this component or passing checkpoint suites
+with production compiler construction admission or full operation/refusal
+coverage. No shared-host pressure, ABI/protocol/profile change, policy
+relaxation or milestone/task-completion claim is made.
+
+The preceding9997030 bytes retain SHA256
+09ab3f7a3ee078b84cc3b73921d806d619252d094d8642e7ab24dad99691ec92.
