@@ -156314,3 +156314,18 @@ No W2 closure, new exception or shared-host pressure is claimed.
 
 The preceding10023453 bytes retain SHA256
 9907aea92eceac8dd1083e636964025f2529ce16a9ab73e17b2e888773e7a7ae.
+
+# FeMe root-signature diagnostic regression
+
+The full check-feme target reproduced one failing test:
+Tools/feme-run/inspect-root-signature-errors.test. The shared serialized-root
+validator introduced in 002f455ed41b reports a different truncated-header
+diagnostic than the former LLVMObject parser. Update the exact FileCheck
+expectation to the shared validator's message without changing runtime behavior
+or weakening malformed-input checks. Normalize the edited test to LF.
+
+The focused lit test passes. The complete check-feme target then passes all
+4604 expanded cases (1524 physical invocations), with 15 skipped and 10
+unsupported, in 347.69 seconds. Validation used the existing sccache-enabled,
+assertions-enabled, PCH-disabled build and confirmed the FeMe Vulkan device.
+No further follow-up is required for this failure.
