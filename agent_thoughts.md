@@ -155678,3 +155678,56 @@ W2/task-complete claim is made. GenericRoadmap remains unchanged.
 
 The preceding9982862 bytes retain SHA256
 20d707d990526e7d2cd4b977c0c467a16e24c61ae109861c678461d8702dab1b.
+
+# W2 checkpoint288: reusable HRESULT-returning launch storage
+
+Replace the actual supervisor's local bool-returning process-attribute and
+shared-transport owners with CompilerProcessAttributes/CompilerSharedTransport
+in FeMeWarpCompilerLaunchStorage. The component takes explicit caller callbacks
+and optional cleanup accounting; no test globals, native-ledger identity or
+compiler/IR/ORC dependency belong to it. Preserve initialization/release
+HRESULTs rather than guessing errors from stale GetLastError.
+
+The shared owner rounds its own requested extent before admission, then creates
+the mapping and view. Both owners capture callback identity before native
+allocation, roll back failures and hold admission through native release.
+Attribute-list deletion precedes backing free. Failed free/unmap/close or
+unverified worker retirement still retains its charge. Reinitializing a live
+owner returns E_INVALIDARG without replacement.
+
+Four direct callback cases preserve E_ABORT, poison the original callback table
+reentrantly, check rounded active charges, reject repeated initialization and
+fully retire both owners. Existing actual native allocation/cleanup fault
+controls now additionally assert exact HRESULTs. In particular preserve Win32
+ERROR_NOT_ENOUGH_MEMORY rather than relabeling it callback E_OUTOFMEMORY, and
+preserve cleanup ERROR_ACCESS_DENIED. Explicit release followed by destruction
+also verifies idempotent retirement. Focused2 passes3.10s and actual external
+DXIL transport passes all controls, retained workspace dispatch, unwind and
+recovery. Implementation8db012d053c9 records this change.
+
+Clean-source validator w2-v288-validation exits0. Native16 passes206.54s.
+Nine original transports verify90 plans; twelve owned transports pass72
+cases/plans and all12 fixture-independent native-entry controls with complete
+retirement. Standalone launch/status/info/ownership/object-buffer/window/
+inspection/arena/module/metadata checks pass. Main/package provenance, matching
+DLLs, unchanged exports and exact runtime-only supervisor/window links pass.
+The supervisor gains only the tiny FeMeWarpCompilerLaunchStorage library;
+window links remain unchanged. Actual same-shell FeMe Vulkan-preflight
+check-feme passes4595 expanded/1512 unique physical cases in726.79s,15 skipped/
+10 unsupported, exactly287's physical names. Evidence885a627f4736 records this
+separately. Keep build-rel\w2-v288-* and session288 prepare/validator/auditor
+artifacts.
+
+Next preserve startup/inspection HRESULTs, including admission/extension/
+transfer/native mapping/cleanup failure, rather than reducing those to bool.
+The existing StartupImage read/extents/dependency/inspection/initialize chain
+still loses those errors. Continue toward a genuine HRESULT-returning generic
+supervisor/ownership API; do not export run()'s bool execution oracle.
+Production WarpTables::createShader still calls the in-process frontend.
+Compiler construction, general loader/additional-stack/address lifetimes,
+actual public quota phases, unknown foreign-layout clean refusal and remaining
+W2 operation matrices remain open. No policy/refusal exception, public ABI/
+protocol/profile change or W2/task-complete claim is made.
+
+The preceding9985787 bytes retain SHA256
+f84e89bc3d9e22a8536bbe8c7c7089b12d926a874bd250d7aac3f0c55afdc396.
