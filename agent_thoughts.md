@@ -156271,3 +156271,46 @@ new product limit, compiler-memory exclusion or shared-host pressure is claimed.
 
 The preceding10020594 bytes retain SHA256
 bcda97210948146d4815140bd6455981d9d31d88059272d4d0447ad6f35b1ae0.
+
+# W2 checkpoint298: compiler-free graphics runtime exports
+
+FeMeGraphicsRuntime physically separates Pipeline.cpp/ImageFixture.cpp from
+the Graphics compiler/IR readers. Public vertex pipeline construction/
+destruction and UAV-clear packing now live in WarpShaderRuntime.cpp. The
+zero-color-attachment vertex pipeline passes empty blend storage instead of
+allocating the generic constructor's default blend vector outside admission.
+Keep its owner lease live through object deallocation. Public ABI/protocol/
+profile and visible pipeline behavior are unchanged.
+
+The compiler-free isolation executable now exercises invalid descriptors
+before admission, original E_ABORT, callback snapshots, clear normalization/
+NaN handling and complete guards. Its vertex pipeline alone retains native
+storage after shader/reference destruction. Actual raw/DXIL vertex service
+controls also execute through pipeline-only retained ownership after worker
+and shader-wrapper retirement. The focused five-file run passes9.00s.
+
+Implementation a936b3d2276b passes clean main/package builds, native16/202.53s
+and the additional DXIL vertex case/0.64s. Ten compute/ten vertex service
+cases, four direct stage cases, six metadata/six stage-kind checks and all32
+signature tests pass. Actual check-feme passes4600 expanded/1513 physical
+cases in587.75s,15 skipped/10 unsupported, preserving exact297 names.
+Static-link/import audits add only FeMeGraphicsRuntime to the runtime leaf
+set, without compiler/IR/ORC/Object. Public exports and matching compiler/
+worker package source/hash provenance pass. Evidence8317cce4f604 and
+build-rel\w2-v298-* retain results; session298 validator/auditor artifacts
+reproduce the audit.
+
+Next, separate serialized-root decoding/structural rules from compiler/IR
+requirements capture. The remaining serialized-root export still uses the
+owned RootBindingPlan parser and LLVMObject DXContainer reader. Do not call
+that runtime-only merely because its public function moved files. Preserve
+valid raw/container inputs, checked framing, append offsets, flags, overlap,
+visibility, static-sampler and complete-declaration coverage semantics.
+Container parsing must not silently lose existing malformed-input checks.
+Production frontend routing also still needs callback/policy/construction/
+address/stack/loader accounting, not experimental256MiB/30s defaults. All
+public quota/operation/refusal gates and foreign-layout refusal stay open.
+No W2 closure, new exception or shared-host pressure is claimed.
+
+The preceding10023453 bytes retain SHA256
+9907aea92eceac8dd1083e636964025f2529ce16a9ab73e17b2e888773e7a7ae.
