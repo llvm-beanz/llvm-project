@@ -1366,6 +1366,26 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 startup and inspection HRESULT propagation (checkpoint289)
+
+The actual startup image read/extent/dependency/inspection/admission chain now
+preserves HRESULTs instead of collapsing failures to bool. Caller denial,
+inspection growth admission, opaque-token transfer and native mapping/query/
+cleanup failures retain their distinctions. Invalid image metadata returns
+invalid-data failure, not fabricated OOM. Cleanup preserves an earlier primary
+error while still reporting failures and retaining unreleased backing charges.
+
+Direct controls preserve E_ABORT at first inspection and final startup
+admission, forced inspection extension and transfer. They also verify native
+invalid-handle and malformed-span errors, reentrant callback snapshots,
+repeated initialization and complete retirement. Existing inspection controls
+now assert exact admission/cleanup HRESULTs. Focused two files pass2.96s.
+
+These are precise internal startup outcomes, not a complete generic
+HRESULT-returning supervisor or production frontend. Production routing,
+remaining admission lifetimes, public quota phases and W2 operation/refusal
+gates remain open. No ABI, protocol, profile or selected policy changes.
+
 ### W2 reusable HRESULT-returning launch storage (checkpoint288)
 
 The actual compiler supervisor now uses shared CompilerProcessAttributes and

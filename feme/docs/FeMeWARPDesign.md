@@ -1807,6 +1807,21 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint289 preserves HRESULT throughout actual startup image parsing,
+dependency inspection, temporary mappings, growth/opaque-token transfer and
+retained admission. Native file/query/mapping errors remain native errors;
+invalid image framing returns invalid data rather than OOM. Inspection cleanup
+preserves the primary failure, reports native cleanup errors and retains the
+charge whenever the backing cannot be retired.
+
+Direct controls preserve E_ABORT at first inspection/final startup admission
+and forced growth/transfer, native invalid-handle and malformed-span results,
+reentrant callback snapshots, repeated-initialization rejection and retirement.
+Existing bounded-inspection controls now assert precise admission/cleanup
+HRESULTs. Focused two files pass2.96s. All dependent calls explicitly interpret
+S_OK. This does not yet expose a complete generic supervisor or production
+frontend; remaining W2 gates and the selected policy remain unchanged.
+
 Checkpoint288 makes actual process-attribute/shared-mapping ownership reusable
 in FeMeWarpCompilerLaunchStorage. Both owners return callback/native HRESULTs,
 without a compiler/IR/ORC dependency or bootstrap-ledger identity. Shared

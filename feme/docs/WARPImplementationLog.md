@@ -771,6 +771,29 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint289 startup and inspection HRESULT propagation
+
+Convert the actual StartupImage read/extent/dependency/inspection/initialize
+chain and native reservation queries to HRESULT. Preserve callback denial,
+extension admission, private opaque-token transfer and native file/mapping/
+query errors. Invalid image metadata/spans return ERROR_INVALID_DATA, not OOM.
+For inspection cleanup, preserve the first failure, report subsequent native
+cleanup errors and retain the charge whenever retirement fails.
+
+Update all dependent consumers explicitly for S_OK rather than accidentally
+using HRESULT as bool. Existing bounded-inspection controls additionally assert
+exact E_OUTOFMEMORY admission and ERROR_ACCESS_DENIED cleanup outcomes.
+New direct controls preserve E_ABORT at first inspection/final startup
+admission and forced inspection growth/transfer. Reentrant source-table
+poisoning, repeated initialization, native invalid-handle/malformed-span errors
+and complete retirement are checked without process creation or host pressure.
+Focused two files pass2.96s.
+
+Startup remains internal to the experiment; the actual supervisor still needs
+a generic HRESULT-returning transaction/ownership boundary and production
+frontend routing. Other W2 admission, public quota, unknown-layout clean-refusal
+and operation gates remain open. No ABI/protocol/profile or policy changes.
+
 #### Checkpoint288 reusable HRESULT-returning launch storage
 
 Extract the actual process-attribute and shared-mapping owners into
