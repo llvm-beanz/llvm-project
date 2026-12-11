@@ -1385,6 +1385,14 @@ and shader-wrapper retirement. Focused five-file controls pass9.00s.
 Production frontend routing, serialized-root runtime extraction and all
 remaining admission/public quota/operation/refusal gates remain open.
 
+Clean a936b3d2276b passes native16/202.53s, the additional DXIL vertex case,
+ten compute/ten vertex service cases, four direct stage cases, six metadata/
+six stage-kind checks and all32 signature tests. Actual check-feme passes4600
+expanded/1513 physical cases in587.75s,15 skipped/10 unsupported, preserving
+the exact297 physical names. The static runtime-only link includes the new
+graphics leaf without compiler/IR/ORC/Object; exports and compiler/worker
+package source/hash provenance remain unchanged and verified.
+
 ### W2 admitted conventional-stage transport (checkpoint297)
 
 Private protocol14 carries actual stage/native groups, signature element

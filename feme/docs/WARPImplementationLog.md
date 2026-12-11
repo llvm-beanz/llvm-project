@@ -851,6 +851,18 @@ compute/isolation/raw-vertex/DXIL-vertex/general controls pass5/9.00s.
 Production routing, serialized-root runtime extraction, complete admission and
 public quota/operation/refusal gates remain open; this is not W2 closure.
 
+Clean a936b3d2276b passes rebuilt main/package targets, native16/202.53s,
+the additional DXIL vertex fixture/0.64s, ten compute/ten vertex service
+cases, four direct stage cases, six metadata/six stage-kind checks and all32
+signature tests. Actual check-feme passes4600 expanded/1513 unique physical
+cases in587.75s,15 skipped/10 unsupported, preserving the exact297 names.
+The same-shell Vulkan preflight identifies FeMe CPU Vulkan Device.
+Static-link/import audits prove the isolation executable adds only
+FeMeGraphicsRuntime, without compiler/IR/ORC/Object dependencies. All existing
+public exports and matching compiler/worker package source/hash provenance
+pass. No tracked changes occurred during validation. Preserve
+build-rel\w2-v298-* and session298 validator/auditor artifacts.
+
 #### Checkpoint297 admitted conventional-stage transport
 
 Advance private protocol13 to14 with actual stage/native groups, declared

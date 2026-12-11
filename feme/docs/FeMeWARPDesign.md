@@ -1825,6 +1825,15 @@ controls pass9.00s. This is a physical runtime-extraction prerequisite:
 serialized-root validation, production compiler routing and remaining W2
 admission/public quota/operation/refusal gates are still open.
 
+Clean a936b3d2276b passes native16/202.53s and the additional DXIL vertex
+fixture; all ten compute/ten vertex service cases, four direct stage cases,
+six metadata/six stage-kind checks and32 signature tests pass. Actual
+check-feme passes4600 expanded/1513 physical cases in587.75s,15 skipped/10
+unsupported, with exact297 physical names. The physical static link adds
+only FeMeGraphicsRuntime to the existing runtime leaf set and no compiler/
+IR/ORC/Object libraries. Compiler exports and compiler/worker package
+source/hash provenance pass unchanged.
+
 Checkpoint297 extends private compiler protocol14 with actual conventional
 stage, native group dimensions, declared signature element count and
 invocation-mutex requirement. Public noncompute Info dimensions remain zero;
