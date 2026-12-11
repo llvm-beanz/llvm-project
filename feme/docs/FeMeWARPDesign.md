@@ -1825,6 +1825,13 @@ dispatch, unwind, recovery and unchanged accounting. This does not yet provide
 complete startup/inspection/transaction HRESULT propagation or production
 frontend routing. Other W2 gates and the selected policy remain unchanged.
 
+Clean8db012d053c9 passes native16/206.54s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Main/package source provenance, matching
+DLLs, unchanged exports and exact runtime-only links pass. Actual same-shell
+FeMe check-feme passes4595 expanded/1512 physical cases in726.79s,15 skipped/
+10 unsupported, exact287 names. This is checkpoint evidence, not W2 closure.
+
 Checkpoint287 separates successful compute-info validation from fixture
 expectations. The reusable protocol component checks the active bridge/artifact/
 wave contract, compute stage, exact native-entry flag and no cross-process

@@ -798,6 +798,17 @@ Startup/inspection and whole-transaction HRESULT propagation, production
 frontend routing and remaining W2 gates remain open. No public ABI, protocol,
 profile, selected policy or milestone-status change.
 
+Clean8db012d053c9 passes native16/206.54s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Main/package source provenance, matching
+DLLs, unchanged exports and exact runtime-only supervisor/window links pass.
+The supervisor gains only FeMeWarpCompilerLaunchStorage; window links are
+unchanged. Four direct launch-storage callback cases and all existing native
+fault/retirement/storage/status controls pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 unique physical cases in726.79s,
+15 skipped/10 unsupported, exact287 names. Keep build-rel\w2-v288-* and
+session288 audit/validator artifacts; W2 remains open.
+
 #### Checkpoint287 generic successful compute-info validation
 
 Extract successful cross-process compute-info validation into the existing tiny

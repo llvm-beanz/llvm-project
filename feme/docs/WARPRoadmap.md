@@ -1387,6 +1387,13 @@ complete supervisor or production frontend. Startup/inspection and transaction
 HRESULT propagation, production routing and other W2 gates remain open.
 No public ABI, protocol version, profile or selected policy changes.
 
+Clean8db012d053c9 passes native16/206.54s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Exact runtime-only links, unchanged exports
+and matching main/package DLL/source provenance pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in726.79s,15 skipped/
+10 unsupported, exact287 names.
+
 ### W2 generic successful compute-info validation (checkpoint287)
 
 The actual compiler supervisor validates successful compute information through
