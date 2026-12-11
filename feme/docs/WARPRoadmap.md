@@ -1388,6 +1388,13 @@ HRESULT-returning supervisor. Production routing, remaining admission lifetimes,
 public quota phases, unknown-layout clean refusal and other W2 gates remain
 open. No public ABI, protocol version, profile or selected policy changes.
 
+Clean71f07dd746aa passes native16/207.31s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Exact runtime-only links, unchanged exports
+and matching main/package DLL/source provenance pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in565.37s,15 skipped/
+10 unsupported, exact286 names.
+
 ### W2 reusable worker HRESULT classification (checkpoint286)
 
 The actual compiler supervisor now calls a shared, compiler/IR/ORC-independent

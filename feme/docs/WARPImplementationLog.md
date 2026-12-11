@@ -796,6 +796,16 @@ boundary; this does not route WarpTables::createShader to an isolated worker or
 close the other W2 admission/public-operation/refusal gates. No public ABI,
 protocol version, profile or selected policy changes.
 
+Clean71f07dd746aa passes native16/207.31s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries. Main/package provenance, matching DLLs, unchanged exports and exact
+runtime-only supervisor/window links pass. Standalone27-case compute-info and
+17-case terminal-result controls pass alongside the existing storage, ownership
+and stopped-window checks. Actual same-shell FeMe check-feme passes4595
+expanded/1512 unique physical cases in565.37s,15 skipped/10 unsupported,
+exact286 names. Keep build-rel\w2-v287-* and session287 audit/validator
+artifacts; W2 remains open.
+
 #### Checkpoint286 reusable worker HRESULT classification
 
 Extract the actual supervisor's joined-worker result classification into

@@ -1824,6 +1824,13 @@ compiler/IR/ORC dependency. It is not complete transaction validation or
 production frontend routing. Other W2 gates, public ABI, protocol13, profile
 and selected policy remain unchanged.
 
+Clean71f07dd746aa passes native16/207.31s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries with complete retirement. Rebuilt main/package provenance, matching
+DLLs, unchanged exports and exact runtime-only links pass. Actual same-shell
+FeMe check-feme passes4595 expanded/1512 physical cases in565.37s,15 skipped/
+10 unsupported, exact286 names. This is checkpoint evidence, not W2 closure.
+
 Checkpoint286 moves joined-worker terminal HRESULT classification into the
 small FeMeWarpCompilerProtocol component. The actual supervisor calls this
 shared implementation rather than retaining its own result-selection oracle.
