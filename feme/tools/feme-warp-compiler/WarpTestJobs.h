@@ -10,29 +10,13 @@
 #ifndef FEME_TOOLS_FEME_WARP_COMPILER_WARPTESTJOBS_H
 #define FEME_TOOLS_FEME_WARP_COMPILER_WARPTESTJOBS_H
 
-#include <Windows.h>
-#include <cstdio>
+#include "WarpCompilerJobs.h"
 
 namespace feme::warp::test {
 inline bool
 waitForJobRetirement(HANDLE Job,
                      JOBOBJECT_BASIC_ACCOUNTING_INFORMATION &Accounting) {
-  auto Start = GetTickCount64();
-  for (;;) {
-    if (!QueryInformationJobObject(Job, JobObjectBasicAccountingInformation,
-                                   &Accounting, sizeof(Accounting), nullptr)) {
-      std::fprintf(stderr, "Read worker job retirement failed: %lu\n",
-                   GetLastError());
-      return false;
-    }
-    if (!Accounting.ActiveProcesses)
-      return true;
-    if (GetTickCount64() - Start >= 2000)
-      break;
-    Sleep(10);
-  }
-  std::fputs("Worker job still has active processes\n", stderr);
-  return false;
+  return waitForCompilerJobRetirement(Job, Accounting) == S_OK;
 }
 } // namespace feme::warp::test
 

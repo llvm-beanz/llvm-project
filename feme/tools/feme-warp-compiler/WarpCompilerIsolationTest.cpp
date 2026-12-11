@@ -21,6 +21,8 @@
 #else
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpCompilerArtifact.h"
+#include "WarpCompilerStartupImage.h"
+#include "WarpCompilerSupervisor.h"
 #include "WarpRootValidation.h"
 #include "WarpShaderRuntime.h"
 #include "WarpTestImports.h"
@@ -63,10 +65,6 @@ constexpr std::uint32_t ArtifactLimit = 16 * 1024 * 1024;
 constexpr auto SharedCapacity = CompilerArtifact::ScratchCapacity;
 constexpr SIZE_T WorkerChargeBytes =
     WorkerLimit + sizeof(feme::probe::WarpMemoryReservation);
-constexpr DWORD WorkerLimitFlags =
-    JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY |
-    JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-constexpr auto Guard = CompilerArtifact::Guard;
 #endif
 unsigned CleanupFailures = 0;
 
@@ -389,22 +387,12 @@ bool testMemoryCallbacks() {
 }
 
 SIZE_T allocationBytes(SIZE_T Bytes) {
-  SYSTEM_INFO System{};
-  GetSystemInfo(&System);
-  auto Alignment = SIZE_T(System.dwAllocationGranularity);
-  return (Bytes + Alignment - 1) / Alignment * Alignment;
+  return feme::warp::detail::allocationBytes(Bytes);
 }
 
-struct Handle {
-  HANDLE Value = nullptr;
-  explicit Handle(HANDLE Value = nullptr) : Value(Value) {}
-  Handle(const Handle &) = delete;
-  ~Handle() {
-    if (Value && Value != INVALID_HANDLE_VALUE && !CloseHandle(Value)) {
-      error("CloseHandle");
-      ++CleanupFailures;
-    }
-  }
+struct Handle : feme::warp::detail::CompilerHandle {
+  explicit Handle(HANDLE Value = nullptr)
+      : CompilerHandle(&CleanupFailures, Value) {}
 };
 
 HRESULT nativeFailure(const char *Operation);
@@ -423,415 +411,19 @@ HRESULT workerPath(wchar_t *Path, DWORD Capacity) {
 }
 
 HRESULT nativeFailure(const char *Operation) {
-  auto Code = GetLastError();
-  std::fprintf(stderr, "%s failed: %lu\n", Operation, Code);
-  return Code ? HRESULT_FROM_WIN32(Code) : E_UNEXPECTED;
-}
-
-HRESULT imageFailure(const char *Reason) {
-  std::fprintf(stderr, "%s\n", Reason);
-  return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+  return feme::warp::detail::nativeFailure(Operation);
 }
 
 HRESULT reservationBytes(HANDLE Process, const void *Address, SIZE_T &Bytes);
 
-struct StartupImage {
-  struct Dependency {
-    HANDLE File = INVALID_HANDLE_VALUE;
-    HMODULE Module = nullptr;
-    BY_HANDLE_FILE_INFORMATION Identity{};
-    SIZE_T Bytes = 0;
-  };
-  FeMeWarpMemoryCallbacks Memory;
-  feme::warp::CompilerMemoryTransferCallback Transfer;
-  feme::warp::CompilerMemoryLease Charge;
-  HANDLE File = INVALID_HANDLE_VALUE;
-  SIZE_T ImageBytes = 0, StackBytes = 0;
-  SIZE_T DLLBytes = 0;
-  std::array<Dependency, 64> DLLs{};
-  unsigned DLLCount = 0;
-  bool KeepPins = false;
+struct StartupImage : feme::warp::CompilerStartupImage {
   StartupImage()
-      : StartupImage(feme::probe::getWarpMemoryCallbacks(),
-                     feme::probe::transferWarpMemory) {}
+      : CompilerStartupImage(feme::probe::getWarpMemoryCallbacks(),
+                             feme::probe::transferWarpMemory,
+                             &CleanupFailures) {}
   StartupImage(const FeMeWarpMemoryCallbacks &Memory,
                feme::warp::CompilerMemoryTransferCallback Transfer)
-      : Memory(Memory), Transfer(Transfer) {}
-  StartupImage(const StartupImage &) = delete;
-  void retainUnretired() {
-    Charge.retainLeakedBacking();
-    // Keep the file pin alive while worker retirement remains unverified.
-    KeepPins = true;
-  }
-  ~StartupImage() {
-    if (KeepPins)
-      return;
-    for (unsigned I = 0; I < DLLCount; ++I) {
-      if (DLLs[I].Module && !FreeLibrary(DLLs[I].Module)) {
-        error("Release worker dependency reference");
-        ++CleanupFailures;
-        Charge.retainLeakedBacking();
-      }
-      if (DLLs[I].File != INVALID_HANDLE_VALUE && !CloseHandle(DLLs[I].File)) {
-        error("Close pinned worker dependency");
-        ++CleanupFailures;
-        Charge.retainLeakedBacking();
-      }
-    }
-    if (File != INVALID_HANDLE_VALUE && !CloseHandle(File)) {
-      error("Close pinned worker image");
-      ++CleanupFailures;
-      Charge.retainLeakedBacking();
-    }
-  }
-
-  static HRESULT read(HANDLE File, UINT64 FileBytes, UINT64 Offset, void *Data,
-                      DWORD Bytes) {
-    if (Offset > FileBytes || Bytes > FileBytes - Offset)
-      return imageFailure("Truncated worker image headers");
-    LARGE_INTEGER Position{};
-    Position.QuadPart = Offset;
-    DWORD Read = 0;
-    if (!SetFilePointerEx(File, Position, nullptr, FILE_BEGIN) ||
-        !ReadFile(File, Data, Bytes, &Read, nullptr))
-      return nativeFailure("Read pinned worker image");
-    if (Read != Bytes)
-      return imageFailure("Incomplete worker image headers");
-    return S_OK;
-  }
-
-  static HRESULT extents(HANDLE File, SIZE_T &Image, SIZE_T &Stack,
-                         bool Library = false) {
-    LARGE_INTEGER FileSize{};
-    if (!GetFileSizeEx(File, &FileSize))
-      return nativeFailure("Size pinned worker image");
-    IMAGE_DOS_HEADER DOS{};
-    IMAGE_NT_HEADERS64 NT{};
-    if (FileSize.QuadPart < 0)
-      return imageFailure("Invalid worker image size");
-    auto Result = read(File, FileSize.QuadPart, 0, &DOS, sizeof(DOS));
-    if (Result)
-      return Result;
-    if (DOS.e_magic != IMAGE_DOS_SIGNATURE || DOS.e_lfanew < LONG(sizeof(DOS)))
-      return imageFailure("Invalid worker DOS headers");
-    Result = read(File, FileSize.QuadPart, DOS.e_lfanew, &NT, sizeof(NT));
-    if (Result)
-      return Result;
-    SYSTEM_INFO System{};
-    GetSystemInfo(&System);
-    auto Alignment = SIZE_T(System.dwAllocationGranularity);
-    auto Maximum = std::numeric_limits<SIZE_T>::max();
-    const auto &Optional = NT.OptionalHeader;
-    if (NT.Signature != IMAGE_NT_SIGNATURE ||
-        NT.FileHeader.SizeOfOptionalHeader < sizeof(Optional) ||
-        Optional.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-        !Optional.SizeOfImage || (!Library && !Optional.SizeOfStackReserve) ||
-        (Library && !(NT.FileHeader.Characteristics & IMAGE_FILE_DLL)) ||
-        Optional.SizeOfStackCommit > Optional.SizeOfStackReserve ||
-        !Alignment || Optional.SizeOfStackReserve > Maximum - Alignment + 1 ||
-        Optional.SizeOfImage > Maximum - Alignment + 1) {
-      return imageFailure("Invalid worker image or stack extents");
-    }
-    Image = allocationBytes(Optional.SizeOfImage);
-    Stack = allocationBytes(Optional.SizeOfStackReserve);
-    if (Image > Maximum - Stack)
-      return imageFailure("Overflowed worker startup extents");
-    return S_OK;
-  }
-
-  static bool sameFile(const BY_HANDLE_FILE_INFORMATION &A,
-                       const BY_HANDLE_FILE_INFORMATION &B) {
-    return A.dwVolumeSerialNumber == B.dwVolumeSerialNumber &&
-           A.nFileIndexHigh == B.nFileIndexHigh &&
-           A.nFileIndexLow == B.nFileIndexLow;
-  }
-
-  HRESULT addDependency(const char *Name) {
-    if (!*Name)
-      return imageFailure("Empty worker dependency name");
-    struct Reference {
-      HMODULE Value = nullptr;
-      ~Reference() {
-        if (Value && !FreeLibrary(Value)) {
-          error("Release inspected dependency reference");
-          ++CleanupFailures;
-        }
-      }
-    } Module;
-    wchar_t Path[32768]{};
-    if (GetModuleHandleExA(0, Name, &Module.Value)) {
-      for (unsigned I = 0; I < DLLCount; ++I)
-        if (DLLs[I].Module == Module.Value)
-          return S_OK;
-      auto Length =
-          GetModuleFileNameW(Module.Value, Path, DWORD(std::size(Path)));
-      if (!Length)
-        return nativeFailure("Locate loaded worker dependency");
-      if (Length == std::size(Path))
-        return imageFailure("Truncated loaded worker dependency path");
-    } else {
-      if (GetLastError() != ERROR_MOD_NOT_FOUND)
-        return nativeFailure("Resolve loaded worker dependency");
-      auto Length = GetSystemDirectoryW(Path, DWORD(std::size(Path)));
-      if (!Length)
-        return nativeFailure("Locate worker system dependency directory");
-      auto NameBytes = std::strlen(Name);
-      if (Length >= std::size(Path) ||
-          NameBytes >= std::size(Path) - Length - 1 ||
-          std::strpbrk(Name, "\\/:")) {
-        return imageFailure("Invalid unresolved worker dependency name");
-      }
-      Path[Length++] = L'\\';
-      for (SIZE_T I = 0; I <= NameBytes; ++I) {
-        auto Character = static_cast<unsigned char>(Name[I]);
-        if (Character > 127)
-          return imageFailure("Non-ASCII worker dependency name");
-        Path[Length + I] = Character;
-      }
-    }
-    Handle Candidate(CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
-                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
-                                 nullptr));
-    if (Candidate.Value == INVALID_HANDLE_VALUE)
-      return nativeFailure("Pin worker dependency against replacement");
-    BY_HANDLE_FILE_INFORMATION Identity{};
-    if (!GetFileInformationByHandle(Candidate.Value, &Identity))
-      return nativeFailure("Identify pinned worker dependency");
-    for (unsigned I = 0; I < DLLCount; ++I)
-      if (sameFile(Identity, DLLs[I].Identity))
-        return S_OK;
-    if (DLLCount == DLLs.size())
-      return imageFailure("Worker dependency fixture capacity exceeded");
-    SIZE_T Bytes = 0, UnusedStack = 0;
-    auto Result = extents(Candidate.Value, Bytes, UnusedStack, true);
-    if (Result)
-      return Result;
-    if (Bytes > std::numeric_limits<SIZE_T>::max() - DLLBytes)
-      return imageFailure("Overflowed worker dependency allowance");
-    auto &Entry = DLLs[DLLCount++];
-    Entry.File = std::exchange(Candidate.Value, nullptr);
-    Entry.Module = std::exchange(Module.Value, nullptr);
-    Entry.Identity = Identity;
-    Entry.Bytes = Bytes;
-    DLLBytes += Bytes;
-    return S_OK;
-  }
-
-  HRESULT inspectImports(const void *Data, SIZE_T Bytes) {
-    auto *Base = static_cast<const unsigned char *>(Data);
-    if (Bytes < sizeof(IMAGE_NT_HEADERS64)) {
-      return imageFailure("Truncated inspected dependency image");
-    }
-    auto *DOS = reinterpret_cast<const IMAGE_DOS_HEADER *>(Base);
-    if (DOS->e_magic != IMAGE_DOS_SIGNATURE || DOS->e_lfanew < 0 ||
-        SIZE_T(DOS->e_lfanew) > Bytes - sizeof(IMAGE_NT_HEADERS64)) {
-      return imageFailure("Invalid inspected dependency DOS header");
-    }
-    auto *NT =
-        reinterpret_cast<const IMAGE_NT_HEADERS64 *>(Base + DOS->e_lfanew);
-    if (NT->Signature != IMAGE_NT_SIGNATURE ||
-        NT->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-      return imageFailure("Invalid inspected dependency image header");
-    }
-    const auto &Directory =
-        NT->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!Directory.VirtualAddress && !Directory.Size)
-      return S_OK;
-    if (!Directory.VirtualAddress || Directory.VirtualAddress > Bytes ||
-        Directory.Size > Bytes - Directory.VirtualAddress) {
-      return imageFailure("Invalid inspected dependency import span");
-    }
-    auto *Rows = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR *>(
-        Base + Directory.VirtualAddress);
-    for (SIZE_T I = 0; I < Directory.Size / sizeof(*Rows); ++I) {
-      if (!Rows[I].Name)
-        return S_OK;
-      if (Rows[I].Name >= Bytes ||
-          !std::memchr(Base + Rows[I].Name, 0, Bytes - Rows[I].Name)) {
-        return imageFailure("Invalid inspected dependency import name");
-      }
-      auto Result =
-          addDependency(reinterpret_cast<const char *>(Base + Rows[I].Name));
-      if (Result)
-        return Result;
-    }
-    return imageFailure("Unterminated inspected dependency import directory");
-  }
-
-  static HRESULT inspectionRange(SIZE_T Bytes,
-                                 MEM_ADDRESS_REQUIREMENTS &Bounds) {
-    if (!Bytes)
-      return imageFailure("Empty worker inspection extent");
-    SYSTEM_INFO System{};
-    GetSystemInfo(&System);
-    auto Maximum =
-        reinterpret_cast<ULONG_PTR>(System.lpMaximumApplicationAddress);
-    auto Alignment = SIZE_T(System.dwAllocationGranularity);
-    // Native hybrid images need a 64-bit inspection address, not low VA space.
-    ULONG_PTR Address = 0x100000000ull;
-    while (Address < Maximum) {
-      MEMORY_BASIC_INFORMATION Memory{};
-      if (VirtualQuery(reinterpret_cast<void *>(Address), &Memory,
-                       sizeof(Memory)) != sizeof(Memory))
-        return nativeFailure("Find bounded inspection address range");
-      auto Base = reinterpret_cast<ULONG_PTR>(Memory.BaseAddress);
-      auto Candidate = std::max(Base, Address);
-      auto Aligned = (Candidate + Alignment - 1) / Alignment * Alignment;
-      if (Memory.State == MEM_FREE && Aligned <= Maximum &&
-          Bytes - 1 <= Maximum - Aligned && Aligned >= Base &&
-          Aligned - Base <= Memory.RegionSize &&
-          Bytes <= Memory.RegionSize - (Aligned - Base)) {
-        Bounds.LowestStartingAddress = reinterpret_cast<void *>(Aligned);
-        Bounds.HighestEndingAddress =
-            reinterpret_cast<void *>(Aligned + Bytes - 1);
-        return S_OK;
-      }
-      if (!Memory.RegionSize || Memory.RegionSize > Maximum - Base)
-        break;
-      Address = Base + Memory.RegionSize;
-    }
-    std::fputs("No bounded inspection address range available\n", stderr);
-    return HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_MEMORY);
-  }
-
-  HRESULT inspectFile(HANDLE File, SIZE_T &Bytes) {
-    feme::warp::CompilerMemoryLease MappingCharge;
-    auto Result = MappingCharge.reserve(&Memory, Bytes);
-    if (Result)
-      return Result;
-    HANDLE Mapping = CreateFileMappingW(
-        File, nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr);
-    if (!Mapping)
-      return nativeFailure("Create admitted worker inspection mapping");
-    void *Data = nullptr;
-    MEM_ADDRESS_REQUIREMENTS Bounds{};
-    for (;;) {
-      Bounds = {};
-      Result = inspectionRange(Bytes, Bounds);
-      if (Result)
-        break;
-      MEM_EXTENDED_PARAMETER Parameter{};
-      Parameter.Type = MemExtendedParameterAddressRequirements;
-      Parameter.Pointer = &Bounds;
-      Data = MapViewOfFile3(Mapping, GetCurrentProcess(), nullptr, 0, 0, 0,
-                            PAGE_READONLY, &Parameter, 1);
-      if (Data)
-        break;
-      auto Code = GetLastError();
-      if (Code != ERROR_NOT_ENOUGH_MEMORY) {
-        Result = nativeFailure("Map admitted worker inspection image");
-        break;
-      }
-      std::fprintf(stderr,
-                   "Bounded worker inspection capacity=%zu native-error=%lu; "
-                   "growing by one allocation unit\n",
-                   Bytes, Code);
-      SYSTEM_INFO System{};
-      GetSystemInfo(&System);
-      auto Extra = SIZE_T(System.dwAllocationGranularity);
-      feme::warp::CompilerMemoryLease Extension;
-      if (!Extra || Extra > std::numeric_limits<SIZE_T>::max() - Bytes) {
-        std::fputs("Overflowed worker inspection extent\n", stderr);
-        Result = E_OUTOFMEMORY;
-        break;
-      }
-      Result = Extension.reserve(&Memory, Extra);
-      if (Result)
-        break;
-      Result = Extension.transferTo(MappingCharge, Extra, Transfer);
-      if (Result)
-        break;
-      Bytes += Extra;
-    }
-    SIZE_T Actual = 0;
-    auto Address = reinterpret_cast<ULONG_PTR>(Data);
-    auto Lower = reinterpret_cast<ULONG_PTR>(Bounds.LowestStartingAddress);
-    auto Upper = reinterpret_cast<ULONG_PTR>(Bounds.HighestEndingAddress);
-    if (!Result)
-      Result = reservationBytes(GetCurrentProcess(), Data, Actual);
-    if (!Result && (Actual > Bytes || Address < Lower || Address > Upper ||
-                    !Actual || Actual - 1 > Upper - Address))
-      Result =
-          imageFailure("Inspection mapping exceeded enforced address bounds");
-    if (!Result)
-      Result = inspectImports(Data, Actual);
-    bool Retired = true;
-    if (Data && !UnmapViewOfFile(Data)) {
-      auto Failure = nativeFailure("Unmap admitted worker inspection image");
-      if (!Result)
-        Result = Failure;
-      ++CleanupFailures;
-      Retired = false;
-    }
-    if (!CloseHandle(Mapping)) {
-      auto Failure = nativeFailure("Close admitted worker inspection mapping");
-      if (!Result)
-        Result = Failure;
-      ++CleanupFailures;
-      Retired = false;
-    }
-    if (!Retired)
-      MappingCharge.retainLeakedBacking();
-    return Result;
-  }
-
-  HRESULT inspectDependencies() {
-    auto Result = inspectFile(File, ImageBytes);
-    if (Result)
-      return Result;
-    for (unsigned I = 0; I < DLLCount; ++I) {
-      auto Previous = DLLs[I].Bytes;
-      Result = inspectFile(DLLs[I].File, DLLs[I].Bytes);
-      if (Result)
-        return Result;
-      auto Growth = DLLs[I].Bytes - Previous;
-      if (Growth > std::numeric_limits<SIZE_T>::max() - DLLBytes) {
-        return imageFailure("Overflowed native worker dependency allowance");
-      }
-      DLLBytes += Growth;
-    }
-    return S_OK;
-  }
-
-  SIZE_T bytes() const { return ImageBytes + StackBytes + DLLBytes; }
-
-  HRESULT initialize(const wchar_t *Path) {
-    if (File != INVALID_HANDLE_VALUE) {
-      std::fputs("Worker image already pinned\n", stderr);
-      return E_INVALIDARG;
-    }
-    StartupImage Next(Memory, Transfer);
-    Next.File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (Next.File == INVALID_HANDLE_VALUE)
-      return nativeFailure("Pin worker image against replacement");
-    // Windows compatibility handling can add this image without a PE import.
-    // Admit its measured closure even when the current child does not load it.
-    auto Result = Next.addDependency("apphelp.dll");
-    if (!Result)
-      Result = extents(Next.File, Next.ImageBytes, Next.StackBytes);
-    if (!Result)
-      Result = Next.inspectDependencies();
-    if (Result)
-      return Result;
-    if (Next.ImageBytes >
-            std::numeric_limits<SIZE_T>::max() - Next.StackBytes ||
-        Next.DLLBytes > std::numeric_limits<SIZE_T>::max() - Next.ImageBytes -
-                            Next.StackBytes) {
-      return imageFailure("Overflowed worker startup allowance");
-    }
-    Result = Next.Charge.reserve(&Next.Memory, Next.bytes());
-    if (Result)
-      return Result;
-    Charge.swap(Next.Charge);
-    std::swap(File, Next.File);
-    std::swap(ImageBytes, Next.ImageBytes);
-    std::swap(StackBytes, Next.StackBytes);
-    std::swap(DLLBytes, Next.DLLBytes);
-    std::swap(DLLCount, Next.DLLCount);
-    std::swap(DLLs, Next.DLLs);
-    return S_OK;
-  }
+      : CompilerStartupImage(Memory, Transfer, &CleanupFailures) {}
 };
 
 bool testStartupResults() {
@@ -958,146 +550,9 @@ SIZE_T startupChargeBytes() {
 }
 
 HRESULT reservationBytes(HANDLE Process, const void *Address, SIZE_T &Bytes) {
-  MEMORY_BASIC_INFORMATION Memory{};
-  if (VirtualQueryEx(Process, Address, &Memory, sizeof(Memory)) !=
-      sizeof(Memory))
-    return nativeFailure("Query worker reservation");
-  auto Base = Memory.AllocationBase;
-  auto Next = reinterpret_cast<ULONG_PTR>(Base);
-  Bytes = 0;
-  for (;;) {
-    if (VirtualQueryEx(Process, reinterpret_cast<void *>(Next), &Memory,
-                       sizeof(Memory)) != sizeof(Memory))
-      return nativeFailure("Query worker reservation region");
-    if (Memory.AllocationBase != Base)
-      return Bytes ? S_OK : imageFailure("Empty worker reservation");
-    if (!Memory.RegionSize ||
-        Memory.RegionSize > std::numeric_limits<ULONG_PTR>::max() - Next) {
-      return imageFailure("Invalid worker reservation region");
-    }
-    Bytes += Memory.RegionSize;
-    Next += Memory.RegionSize;
-  }
+  return feme::warp::detail::reservationBytes(Process, Address, Bytes);
 }
 
-HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
-                      const StartupImage &Image) {
-  CONTEXT Context{};
-  Context.ContextFlags = CONTEXT_FULL;
-  if (!GetThreadContext(Process.hThread, &Context))
-    return nativeFailure("Read suspended worker initial context");
-#if defined(_M_ARM64)
-  auto StackPointer = Context.Sp;
-#elif defined(_M_X64)
-  auto StackPointer = Context.Rsp;
-#else
-#error Unsupported worker initial-stack architecture
-#endif
-  SIZE_T Stack = 0, MappedImage = 0;
-  if (!StackPointer)
-    return imageFailure("Empty suspended worker stack pointer");
-  auto Result = reservationBytes(
-      Process.hProcess, reinterpret_cast<void *>(StackPointer - 1), Stack);
-  if (Result)
-    return Result;
-  for (ULONG_PTR Address = 0;;) {
-    MEMORY_BASIC_INFORMATION Region{};
-    if (VirtualQueryEx(Process.hProcess, reinterpret_cast<void *>(Address),
-                       &Region, sizeof(Region)) != sizeof(Region))
-      return nativeFailure("Find suspended worker image");
-    if (Region.Type == MEM_IMAGE &&
-        Region.BaseAddress == Region.AllocationBase) {
-      wchar_t Name[32768];
-      auto Length = GetMappedFileNameW(Process.hProcess, Region.AllocationBase,
-                                       Name, DWORD(std::size(Name)));
-      if (!Length)
-        return nativeFailure("Identify suspended worker image");
-      if (Length == std::size(Name))
-        return imageFailure("Truncated suspended worker image path");
-      auto *Slash = std::wcsrchr(Name, L'\\');
-      if (Slash &&
-          !std::wcscmp(Slash + 1, L"feme-warp-compiler-worker-test.exe")) {
-        Result = reservationBytes(Process.hProcess, Region.AllocationBase,
-                                  MappedImage);
-        if (Result)
-          return Result;
-        break;
-      }
-    }
-    if (!Region.RegionSize ||
-        Region.RegionSize > std::numeric_limits<ULONG_PTR>::max() - Address) {
-      return imageFailure("Suspended worker image not found");
-    }
-    Address += Region.RegionSize;
-  }
-  bool Good = MappedImage <= Image.ImageBytes && Stack == Image.StackBytes;
-  std::printf("Worker startup image=%zu stack=%zu mapped-image=%zu "
-              "reserved-stack=%zu pinned=1: %s\n",
-              Image.ImageBytes, Image.StackBytes, MappedImage, Stack,
-              Good ? "PASS" : "FAIL");
-  return Good ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-}
-
-HRESULT verifyLoader(HANDLE Process, const StartupImage &Image) {
-  HMODULE Modules[65]{};
-  DWORD Needed = 0;
-  if (!EnumProcessModules(Process, Modules, sizeof(Modules), &Needed))
-    return nativeFailure("Enumerate loaded compiler images");
-  if (Needed > sizeof(Modules) || Needed % sizeof(HMODULE)) {
-    return imageFailure("Loaded compiler image fixture capacity exceeded");
-  }
-  BY_HANDLE_FILE_INFORMATION Root{};
-  if (!GetFileInformationByHandle(Image.File, &Root))
-    return nativeFailure("Identify admitted compiler executable");
-  bool SeenRoot = false, Good = true;
-  std::array<bool, 64> SeenDLLs{};
-  SIZE_T MappedBytes = 0;
-  auto Count = unsigned(Needed / sizeof(HMODULE));
-  for (unsigned I = 0; I < Count; ++I) {
-    wchar_t Path[32768]{};
-    auto Length =
-        GetModuleFileNameExW(Process, Modules[I], Path, DWORD(std::size(Path)));
-    if (!Length)
-      return nativeFailure("Locate loaded compiler image");
-    if (Length == std::size(Path))
-      return imageFailure("Truncated loaded compiler image path");
-    Handle File(CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (File.Value == INVALID_HANDLE_VALUE)
-      return nativeFailure("Open loaded compiler image identity");
-    BY_HANDLE_FILE_INFORMATION Identity{};
-    if (!GetFileInformationByHandle(File.Value, &Identity))
-      return nativeFailure("Read loaded compiler image identity");
-    SIZE_T Bytes = 0;
-    auto Result = reservationBytes(Process, Modules[I], Bytes);
-    if (Result)
-      return Result;
-    bool Known = false;
-    if (StartupImage::sameFile(Identity, Root)) {
-      Good &= !SeenRoot && Bytes <= Image.ImageBytes;
-      SeenRoot = Known = true;
-    } else {
-      for (unsigned J = 0; J < Image.DLLCount; ++J)
-        if (StartupImage::sameFile(Identity, Image.DLLs[J].Identity)) {
-          Known = !SeenDLLs[J] && Bytes <= Image.DLLs[J].Bytes;
-          SeenDLLs[J] = true;
-          break;
-        }
-    }
-    if (!Known) {
-      std::fprintf(stderr, "Unadmitted compiler image: %ls bytes=%zu\n", Path,
-                   Bytes);
-      return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-    }
-    MappedBytes += Bytes;
-  }
-  Good &= SeenRoot && MappedBytes <= Image.ImageBytes + Image.DLLBytes;
-  std::printf("Worker loaded images count=%u admitted-dlls=%u "
-              "mapped-image-bytes=%zu allowance=%zu pinned=1: %s\n",
-              Count, Image.DLLCount, MappedBytes,
-              Image.ImageBytes + Image.DLLBytes, Good ? "PASS" : "FAIL");
-  return Good ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-}
 
 struct InspectionObservation {
   decltype(&MapViewOfFile3) Map = nullptr;
@@ -1303,8 +758,7 @@ SIZE_T attributeChargeBytes() {
 }
 
 SIZE_T transportBytes(std::uint32_t Count) {
-  SIZE_T Bytes = sizeof(Message) + SIZE_T(Count) * 4 + Guard.size();
-  return allocationBytes(Bytes);
+  return feme::warp::compilerTransportBytes(Count);
 }
 
 SIZE_T transportChargeBytes(std::uint32_t Count) {
@@ -1489,41 +943,6 @@ bool testTransportAdmission() {
   return Passed && Restored;
 }
 
-struct Child {
-  feme::warp::CompilerMemoryLease Charge;
-  Transport &Shared;
-  StartupImage &Image;
-  HANDLE Job = nullptr;
-  Handle Process, Thread;
-  bool Joined = false;
-  explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
-                 feme::warp::CompilerMemoryLease &&Charge, Transport &Shared,
-                 StartupImage &Image)
-      : Charge(std::move(Charge)), Shared(Shared), Image(Image), Job(Job),
-        Process(Info.hProcess), Thread(Info.hThread) {}
-  ~Child() {
-    if (!Joined) {
-      if (!TerminateJobObject(Job, WorkerFailure)) {
-        error("TerminateJobObject cleanup");
-        ++CleanupFailures;
-      }
-      if (WaitForSingleObject(Process.Value, 5000) != WAIT_OBJECT_0) {
-        std::fputs("Compiler child cleanup did not join\n", stderr);
-        ++CleanupFailures;
-      } else
-        Joined = true;
-    }
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-    if (!Joined || !feme::warp::test::waitForJobRetirement(Job, Accounting)) {
-      std::fputs("Retaining unretired worker private-commit allowance\n",
-                 stderr);
-      ++CleanupFailures;
-      Charge.retainLeakedBacking();
-      Shared.retainUnretired();
-      Image.retainUnretired();
-    }
-  }
-};
 #endif
 
 #ifdef FEME_WARP_ISOLATION_WORKER
@@ -2013,16 +1432,6 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
 }
 #else
 
-HRESULT setLimits(HANDLE Job, SIZE_T Bytes) {
-  JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
-  Limits.BasicLimitInformation.LimitFlags = WorkerLimitFlags;
-  Limits.BasicLimitInformation.ActiveProcessLimit = 1;
-  Limits.ProcessMemoryLimit = Limits.JobMemoryLimit = Bytes;
-  if (!SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits,
-                               sizeof(Limits)))
-    return nativeFailure("SetInformationJobObject limits");
-  return S_OK;
-}
 
 template <typename T> struct AdmittedArray {
   static_assert(std::is_trivially_copyable_v<T> &&
@@ -4814,298 +4223,61 @@ compilerTransactionImpl(const std::uint32_t *Words, std::uint32_t Count,
   auto Result = createArtifact(Owner, Callbacks);
   if (Result)
     return Result;
-  auto &Artifact = *Owner;
-  feme::warp::CompilerMemoryLease WorkerCharge;
-  Result = WorkerCharge.reserve(&Artifact.Memory, WorkerLimit);
-  if (Result)
-    return Result;
-  Handle Job(CreateJobObjectW(nullptr, nullptr));
-  if (!Job.Value)
-    return nativeFailure("CreateJobObjectW");
-  Result = setLimits(Job.Value, WorkerLimit);
-  if (Result)
-    return Result;
-  SIZE_T EnforcedLimit = WorkerLimit;
-  SECURITY_ATTRIBUTES Security{sizeof(Security), nullptr, TRUE};
-  Transport Shared(&CleanupFailures);
-  Result = Shared.initialize(transportBytes(Count), Security, &Artifact.Memory);
-  if (Result)
-    return Result;
-  Handle Ready(CreateEventW(&Security, FALSE, FALSE, nullptr));
-  if (!Ready.Value)
-    return nativeFailure("Create compiler ready event");
-  Handle Go(CreateEventW(&Security, FALSE, FALSE, nullptr));
-  if (!Go.Value)
-    return nativeFailure("Create compiler go event");
-  Handle Done(CreateEventW(&Security, FALSE, FALSE, nullptr));
-  if (!Done.Value)
-    return nativeFailure("Create compiler done event");
-  Handle Null(CreateFileW(L"NUL", GENERIC_READ,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE, &Security,
-                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (Null.Value == INVALID_HANDLE_VALUE)
-    return nativeFailure("Create compiler null input");
-  Handle Diagnostics;
-  if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE),
-                       GetCurrentProcess(), &Diagnostics.Value, 0, TRUE,
-                       DUPLICATE_SAME_ACCESS))
-    return nativeFailure("Duplicate worker diagnostic handle");
-  auto &M = *new (Shared.Data) Message;
-  M.Words = Count;
-  M.DXIL = DXIL;
-  M.Bindings = Bindings;
-  M.Externals = Externals;
-  M.Mode = Mode;
-  auto *Input = reinterpret_cast<std::uint32_t *>(&M + 1);
-  std::memcpy(Input, Words, SIZE_T(Count) * 4);
-  auto *Tail = reinterpret_cast<unsigned char *>(Input + Count);
-  std::memcpy(Tail, Guard.data(), Guard.size());
-  Attributes Attr(&CleanupFailures);
-  Result = Attr.initialize(&Artifact.Memory);
-  if (Result)
-    return Result;
-  HANDLE Handles[]{Shared.Mapping, Ready.Value, Go.Value,
-                   Done.Value,     Null.Value,  Diagnostics.Value};
-  if (!UpdateProcThreadAttribute(Attr.Data, 0,
-                                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST, Handles,
-                                 sizeof(Handles), nullptr, nullptr) ||
-      !UpdateProcThreadAttribute(Attr.Data, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                                 &Job.Value, sizeof(Job.Value), nullptr,
-                                 nullptr))
-    return nativeFailure("Set creation-time job and handle list");
-
-  wchar_t Path[32768], Command[32768];
+  wchar_t Path[32768];
   Result = workerPath(Path, DWORD(std::size(Path)));
   if (Result)
     return Result;
-  if (swprintf_s(Command, L"\"%s\" --worker %llu %llu %llu %llu", Path,
-                 static_cast<unsigned long long>(
-                     reinterpret_cast<ULONG_PTR>(Shared.Mapping)),
-                 static_cast<unsigned long long>(
-                     reinterpret_cast<ULONG_PTR>(Ready.Value)),
-                 static_cast<unsigned long long>(
-                     reinterpret_cast<ULONG_PTR>(Go.Value)),
-                 static_cast<unsigned long long>(
-                     reinterpret_cast<ULONG_PTR>(Done.Value))) < 0)
-    return imageFailure("Format worker command");
-  StartupImage Image(Artifact.Memory, Transfer);
-  Result = Image.initialize(Path);
-  if (Result)
-    return Result;
-  STARTUPINFOEXW Startup{};
-  Startup.StartupInfo.cb = sizeof(Startup);
-  Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-  Startup.StartupInfo.hStdInput = Null.Value;
-  Startup.StartupInfo.hStdOutput = Diagnostics.Value;
-  Startup.StartupInfo.hStdError = Diagnostics.Value;
-  Startup.lpAttributeList = Attr.Data;
-  PROCESS_INFORMATION Info{};
-  if (!CreateProcessW(Path, Command, nullptr, nullptr, TRUE,
-                      CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT |
-                          CREATE_NO_WINDOW,
-                      nullptr, nullptr, &Startup.StartupInfo, &Info))
-    return nativeFailure("CreateProcessW compiler worker");
-  Child Process(Job.Value, Info, std::move(WorkerCharge), Shared, Image);
-  Result = verifyStartup(Info, Image);
-  if (Result)
-    return Result;
-  BOOL InJob = FALSE;
-  JOBOBJECT_EXTENDED_LIMIT_INFORMATION Observed{};
-  if (!IsProcessInJob(Process.Process.Value, Job.Value, &InJob))
-    return nativeFailure("Read compiler creation-time job");
-  if (!QueryInformationJobObject(Job.Value, JobObjectExtendedLimitInformation,
-                                 &Observed, sizeof(Observed), nullptr))
-    return nativeFailure("Read compiler creation-time limits");
-  if (!InJob || Observed.ProcessMemoryLimit != WorkerLimit ||
-      Observed.JobMemoryLimit != WorkerLimit ||
-      (Observed.BasicLimitInformation.LimitFlags & WorkerLimitFlags) !=
-          WorkerLimitFlags ||
-      Observed.BasicLimitInformation.ActiveProcessLimit != 1)
-    return imageFailure("Verify creation-time memory limits");
-  if (ResumeThread(Process.Thread.Value) == DWORD(-1))
-    return nativeFailure("ResumeThread");
-  HANDLE ReadyOrExit[]{Ready.Value, Process.Process.Value};
-  auto ReadyWait = WaitForMultipleObjects(2, ReadyOrExit, FALSE, 30000);
-  if (ReadyWait == WAIT_FAILED)
-    return nativeFailure("Wait for loaded compiler");
-  if (ReadyWait == WAIT_TIMEOUT) {
-    std::fputs("Compiler initialization deadline exceeded\n", stderr);
-    return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-  }
-  if (ReadyWait != WAIT_OBJECT_0) {
-    std::fputs("Compiler exited before initialization\n", stderr);
-    return E_FAIL;
-  }
-  if (M.Started != 1 || M.Initialized != 1)
-    return imageFailure("Invalid initialized compiler reply");
-  Result = verifyLoader(Process.Process.Value, Image);
-  if (Result)
-    return Result;
-  struct {
-    DWORD NumberOfAssignedProcesses = 0, NumberOfProcessIdsInList = 0;
-    ULONG_PTR ProcessIdList[8]{};
-  } Members;
-  if (!QueryInformationJobObject(Job.Value, JobObjectBasicProcessIdList,
-                                 &Members, sizeof(Members), nullptr))
-    return nativeFailure("Read compiler job membership");
-  if (Members.NumberOfAssignedProcesses != 1 ||
-      Members.NumberOfProcessIdsInList != 1 ||
-      Members.ProcessIdList[0] != Info.dwProcessId) {
-    std::printf("Job membership expected=%lu assigned=%lu listed=%lu "
-                "first=%llu second=%llu flags=%lx process-limit=%lu\n",
-                Info.dwProcessId, Members.NumberOfAssignedProcesses,
-                Members.NumberOfProcessIdsInList,
-                static_cast<unsigned long long>(Members.ProcessIdList[0]),
-                static_cast<unsigned long long>(Members.ProcessIdList[1]),
-                Observed.BasicLimitInformation.LimitFlags,
-                Observed.BasicLimitInformation.ActiveProcessLimit);
-    return imageFailure("Verify sole live compiler worker");
-  }
-  if (Mode == Control::TightCompile) {
-    PROCESS_MEMORY_COUNTERS_EX Memory{};
-    Memory.cb = sizeof(Memory);
-    SYSTEM_INFO System{};
-    GetSystemInfo(&System);
-    if (!GetProcessMemoryInfo(
-            Process.Process.Value,
-            reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&Memory),
-            sizeof(Memory)))
-      return nativeFailure("Read ready-worker private commit");
-    EnforcedLimit = (Memory.PrivateUsage + 65536 + System.dwPageSize - 1) /
-                    System.dwPageSize * System.dwPageSize;
-    M.Limit = EnforcedLimit;
-    if (EnforcedLimit >= WorkerLimit)
-      return imageFailure("Invalid tight compiler limit");
-    Result = setLimits(Job.Value, EnforcedLimit);
-    if (Result)
-      return Result;
-  }
-  if (!SetEvent(Go.Value))
-    return nativeFailure("Release compiler worker");
-  bool TimedOut = false;
-  ULONGLONG DeadlineElapsed = 0;
-  HRESULT TransportResult = S_OK;
-  Request RejectedOperation = Request::None;
-  if (Mode != Control::Calibrate && Mode != Control::Exit) {
-    HANDLE DoneOrExit[]{Done.Value, Process.Process.Value};
-    DWORD Wait;
-    auto Started = GetTickCount64();
-    DWORD Timeout = Mode == Control::Timeout ? 1000 : 30000;
-    for (;;) {
-      auto Elapsed = GetTickCount64() - Started;
-      Wait = Elapsed >= Timeout
-                 ? WAIT_TIMEOUT
-                 : WaitForMultipleObjects(2, DoneOrExit, FALSE,
-                                          Timeout - DWORD(Elapsed));
-      if (Wait != WAIT_OBJECT_0 || M.Returned ||
-          (!transportsCode(Mode) && Mode != Control::Timeout))
-        break;
-      auto TransferStatus = Artifact.transfer(M);
-      if (FAILED(TransferStatus)) {
-        std::fprintf(stderr,
-                     "Compiler transfer rejected: op=%u section=%u "
-                     "size=%llu offset=%llu address=%llx result=0x%08x\n",
-                     unsigned(M.Transfer.Operation), M.Transfer.Section,
-                     static_cast<unsigned long long>(M.Transfer.Size),
-                     static_cast<unsigned long long>(M.Transfer.Offset),
-                     static_cast<unsigned long long>(M.Transfer.Address),
-                     unsigned(TransferStatus));
-        for (unsigned I = 0; I < Artifact.Count; ++I) {
-          const auto &S = Artifact.Sections[I];
-          std::fprintf(stderr,
-                       "  section=%u kind=%u offset=%zu size=%zu logical=%zu "
-                       "received=%zu described=%u finalized=%u registered=%u\n",
-                       I, unsigned(S.Kind), S.Offset, S.Size, S.LogicalSize,
-                       S.Received, unsigned(S.Described), unsigned(S.Finalized),
-                       unsigned(S.Registered));
-        }
-        if (SUCCEEDED(TransportResult)) {
-          TransportResult = TransferStatus;
-          RejectedOperation = M.Transfer.Operation;
-        }
-      }
-      M.Transfer.Result = TransferStatus;
-      if (!SetEvent(Go.Value))
-        return nativeFailure("Reply to compiler transfer");
-    }
-    if (Wait == WAIT_OBJECT_0) {
-      if (M.Returned != 1 ||
-          (M.Result == S_OK &&
-           (M.StageAlive != 1 ||
-            !validCompilerComputeInfo(M.Info, feme::cpu::ArtifactAbiVersion,
-                                      4)))) {
-        std::fputs("Invalid compiler compute reply\n", stderr);
-        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      }
-      if (transportsCode(Mode) && M.Result == S_OK && TransportResult == S_OK &&
-          !Artifact.valid(M))
-        TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      if (!SetEvent(Go.Value))
-        return nativeFailure("Release retained compiled stage");
-    } else if (Wait == WAIT_TIMEOUT) {
-      TimedOut = true;
-      if (!TerminateJobObject(Job.Value, ERROR_TIMEOUT))
-        return nativeFailure("Terminate timed-out compiler job");
-      DeadlineElapsed = GetTickCount64() - Started;
-    } else if (Wait == WAIT_FAILED) {
-      return nativeFailure("Wait for compiler result");
-    } else if (Wait != WAIT_OBJECT_0 + 1) {
-      return imageFailure("Unexpected compiler result wait");
-    }
-  }
-  auto Joined = WaitForSingleObject(Process.Process.Value, 30000);
-  if (Joined == WAIT_FAILED)
-    return nativeFailure("Join compiler worker");
-  if (Joined != WAIT_OBJECT_0) {
-    std::fputs("Compiler join deadline exceeded\n", stderr);
-    return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-  }
-  Process.Joined = true;
-  DWORD Exit = 0;
-  if (!GetExitCodeProcess(Process.Process.Value, &Exit) ||
-      !QueryInformationJobObject(Job.Value, JobObjectExtendedLimitInformation,
-                                 &Observed, sizeof(Observed), nullptr))
-    return nativeFailure("Read compiler exit and peak");
-  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-  if (!feme::warp::test::waitForJobRetirement(Job.Value, Accounting))
-    return E_FAIL;
-  bool Good = Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
-              Observed.ProcessMemoryLimit == EnforcedLimit &&
-              Observed.JobMemoryLimit == EnforcedLimit &&
-              (Observed.BasicLimitInformation.LimitFlags & WorkerLimitFlags) ==
-                  WorkerLimitFlags &&
-              Observed.PeakProcessMemoryUsed &&
-              Observed.PeakProcessMemoryUsed <= WorkerLimit &&
-              Observed.PeakJobMemoryUsed &&
-              Observed.PeakJobMemoryUsed <= WorkerLimit &&
-              M.Signature == Magic && M.Version == ProtocolVersion &&
-              M.Words == Count && M.Mode == Mode && M.DXIL == unsigned(DXIL) &&
-              M.Limit == EnforcedLimit && M.Bindings == unsigned(Bindings) &&
-              M.Externals == unsigned(Externals) &&
-              std::memcmp(Input, Words, SIZE_T(Count) * 4) == 0 &&
-              std::memcmp(Tail, Guard.data(), Guard.size()) == 0 &&
-              Artifact.guardsIntact();
-  std::printf(
-      "Job detail total=%lu signature=%x words=%u/%u input=%d guard=%d "
-      "calibration=%ld error=%lu stage=%u group=%u,%u,%u destroyed=%ld\n",
-      Accounting.TotalProcesses, M.Signature, M.Words, Count,
-      std::memcmp(Input, Words, SIZE_T(Count) * 4),
-      std::memcmp(Tail, Guard.data(), Guard.size()), M.Calibration, M.Error,
-      M.Info.Stage, M.Info.GroupSize[0], M.Info.GroupSize[1],
-      M.Info.GroupSize[2], M.Destroyed);
-  if (!Good)
-    return imageFailure("Invalid retired compiler transaction");
-  Result = compilerExitResult(M, Exit, TimedOut, TransportResult);
-  if (Result == S_OK && M.Returned &&
-      (M.Entered != 1 || M.Destroyed != 1 || M.StageAlive != 1 ||
-       !validCompilerComputeInfo(M.Info, feme::cpu::ArtifactAbiVersion, 4) ||
-       (transportsCode(Mode) && !Artifact.valid(M))))
-    Result = imageFailure("Invalid final compiler artifact");
+  struct Adapter {
+    ArtifactOwner &Owner;
+    CompilerObserver Observe;
+    void *Context;
+  } State{Owner, Observe, Context};
+  feme::warp::CompilerJobRequest Request;
+  Request.Words = Words;
+  Request.Count = Count;
+  Request.DXIL = DXIL;
+  Request.Mode = Mode;
+  Request.Bindings = Bindings;
+  Request.Externals = Externals;
+  Request.WaitForResult = Mode != Control::Calibrate && Mode != Control::Exit;
+  Request.TransportCode = transportsCode(Mode) || Mode == Control::Timeout;
+  Request.TimeoutMs = Mode == Control::Timeout ? 1000 : 30000;
+  Request.Path = Path;
+  Request.Transfer = Transfer;
+  Request.Context = &State;
+  Request.CleanupCounter = &CleanupFailures;
+  if (Mode == Control::TightCompile)
+    Request.OnReady = [](HANDLE Job, HANDLE Process, Message &M,
+                         SIZE_T &EnforcedLimit, void *) -> std::int32_t {
+      PROCESS_MEMORY_COUNTERS_EX Memory{};
+      Memory.cb = sizeof(Memory);
+      SYSTEM_INFO System{};
+      GetSystemInfo(&System);
+      if (!GetProcessMemoryInfo(
+              Process, reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&Memory),
+              sizeof(Memory)))
+        return nativeFailure("Read ready-worker private commit");
+      EnforcedLimit = (Memory.PrivateUsage + 65536 + System.dwPageSize - 1) /
+                      System.dwPageSize * System.dwPageSize;
+      M.Limit = EnforcedLimit;
+      if (EnforcedLimit >= WorkerLimit)
+        return feme::warp::detail::imageFailure("Invalid tight compiler limit");
+      return feme::warp::setCompilerJobLimits(Job, EnforcedLimit);
+    };
+  Request.TransferPacket = [](CompilerArtifact &Artifact, Message &M,
+                              void *) -> std::int32_t {
+    return static_cast<ExecutableArtifact &>(Artifact).transfer(M);
+  };
   if (Observe)
-    Observe({Owner, M, Result, TransportResult, Exit, TimedOut,
-             RejectedOperation, Observed, Accounting, DeadlineElapsed},
-            Context);
-  return Result;
+    Request.Observe = [](const feme::warp::CompilerJobCompletion &C,
+                         void *Context) {
+      auto &S = *static_cast<Adapter *>(Context);
+      S.Observe({S.Owner, C.Reply, C.Result, C.TransportResult, C.Exit,
+                 C.TimedOut, C.RejectedOperation, C.Limits, C.Accounting,
+                 C.DeadlineElapsed},
+                S.Context);
+    };
+  return feme::warp::runCompilerWorker(*Owner, Request);
 }
 
 HRESULT compilerTransaction(const std::uint32_t *Words, std::uint32_t Count,
@@ -5675,8 +4847,135 @@ BOOL WINAPI failTransactionClose(HANDLE Object) {
   return TransactionClose(Object);
 }
 
+bool testGenericCompilerSupervisor(const std::uint32_t *Words,
+                                   std::uint32_t Count) {
+  wchar_t Path[32768];
+  if (workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  const auto &Native = feme::probe::getWarpMemoryCallbacks();
+  struct Admission {
+    unsigned Calls = 0;
+  } StateAdmission;
+  auto Memory = Native;
+  Memory.Context = &StateAdmission;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes, void **Token) {
+    ++static_cast<Admission *>(Context)->Calls;
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    return Native.Reserve(Native.Context, Bytes, Token);
+  };
+  Memory.Release = [](void *, void *Token) {
+    const auto &Native = feme::probe::getWarpMemoryCallbacks();
+    Native.Release(Native.Context, Token);
+  };
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  bool Good = true;
+  {
+    ArtifactOwner Owner;
+    if (createArtifact(Owner, Memory))
+      return false;
+    feme::warp::CompilerJobRequest Config;
+    Config.Words = Words;
+    Config.Count = Count;
+    Config.Path = Path;
+    Config.Transfer = feme::probe::transferWarpMemory;
+    auto Calls = StateAdmission.Calls;
+    for (unsigned Case = 0; Case < 6; ++Case) {
+      auto Invalid = Config;
+      switch (Case) {
+      case 0:
+        Invalid.Path = nullptr;
+        break;
+      case 1:
+        Invalid.Path = L"worker.exe";
+        break;
+      case 2:
+        Invalid.Count = 0;
+        break;
+      case 3:
+        Invalid.Count = MaxWords + 1;
+        break;
+      case 4:
+        Invalid.Words = nullptr;
+        break;
+      case 5:
+        Invalid.Transfer = nullptr;
+        break;
+      }
+      Good &= feme::warp::runCompilerWorker(*Owner, Invalid) == E_INVALIDARG &&
+              StateAdmission.Calls == Calls;
+    }
+  }
+  Good &=
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+
+  auto **Slot = feme::warp::test::findImportSlot("CloseHandle");
+  if (!Slot) {
+    std::fputs("Generic supervisor close import not found uniquely\n", stderr);
+    return false;
+  }
+  auto *Saved = *Slot;
+  TransactionClose = reinterpret_cast<decltype(TransactionClose)>(Saved);
+  bool Restored = true;
+  for (bool Abort : {false, true}) {
+    ArtifactOwner Owner;
+    if (createArtifact(Owner, Native))
+      return false;
+    feme::warp::CompilerJobRequest Config;
+    Config.Words = Words;
+    Config.Count = Count;
+    Config.Path = Path;
+    Config.Transfer = feme::probe::transferWarpMemory;
+    Config.Mode = Control::Calibrate;
+    Config.WaitForResult = Config.TransportCode = false;
+    struct Completion {
+      bool Called = false;
+      HRESULT Result = E_PENDING;
+    } State;
+    Config.Context = &State;
+    if (Abort)
+      Config.OnReady = [](HANDLE, HANDLE, Message &, SIZE_T &,
+                          void *) -> std::int32_t {
+        FailTransactionClose = true;
+        return E_ABORT;
+      };
+    else
+      Config.Observe = [](const feme::warp::CompilerJobCompletion &C,
+                          void *Context) {
+        auto &S = *static_cast<Completion *>(Context);
+        S.Called = true;
+        S.Result = C.Result;
+        FailTransactionClose = true;
+      };
+    if (!feme::warp::test::setImportSlot(
+            Slot, reinterpret_cast<void *>(&failTransactionClose)))
+      return false;
+    auto Failures = CleanupFailures;
+    FailedTransactionClose = nullptr;
+    auto Result = feme::warp::runCompilerWorker(*Owner, Config);
+    FailTransactionClose = false;
+    Restored &= feme::warp::test::setImportSlot(Slot, Saved);
+    Restored &= *Slot == Saved;
+    bool Recovered =
+        FailedTransactionClose && TransactionClose(FailedTransactionClose);
+    FailedTransactionClose = nullptr;
+    Good &= Restored && Recovered && CleanupFailures == Failures &&
+            Result == (Abort ? E_ABORT : E_FAIL) &&
+            (Abort ? !State.Called : State.Called && State.Result == S_OK);
+  }
+  Good &=
+      feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+  std::printf("Generic compiler supervisor input=6 cleanup=1 primary=1 "
+              "counter-free=1 restored=%u: %s\n",
+              unsigned(Restored), Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testCompilerTransactionResults(const std::uint32_t *Words,
                                     std::uint32_t Count) {
+  if (!testGenericCompilerSupervisor(Words, Count))
+    return false;
   const auto &Memory = feme::probe::getWarpMemoryCallbacks();
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)

@@ -1366,6 +1366,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 reusable admitted worker supervisor (checkpoint292)
+
+The actual transaction now calls FeMeWarpCompilerSupervisor with an admitted
+artifact, explicit worker path, matching private-transfer adapter and scoped
+completion/packet/ready callbacks. Startup image inspection/pins and native
+handle ownership take explicit callbacks/cleanup accounting. Shared typed job
+retirement preserves query errors/deadlines instead of depending on test code.
+Worker discovery, owner creation, fixture oracles and diagnostic control
+selection remain in the test facade. The core has no bootstrap-ledger identity,
+test-global cleanup counter or compiler/IR/ORC/Object dependency.
+
+Per-job native cleanup accounting prevents success even without an external
+counter, while preserving an earlier primary failure. Six direct invalid
+requests invoke no admission callback; actual caller-owned jobs verify both
+otherwise-successful cleanup failure and earlier E_ABORT with cleanup failure,
+restoring imports/handles and the ledger. Existing eleven typed/sealed cases
+and startup/window controls pass in the focused three-file run,5.94s.
+
+This is a reusable internal experimental compute boundary, not production
+packaging or routing. The worker's256MiB/30-second choices remain experimental,
+not selected product shader limits. Module-relative discovery/packaging,
+all-stage frontend compatibility, complete construction/stack/address/loader
+admission and public quota/operation/refusal gates remain open. No ABI,
+protocol, profile or selected residency/refusal policy changes; W2 is incomplete.
+
 ### W2 reusable admitted executable artifact (checkpoint291)
 
 The actual supervisor now uses FeMeWarpCompilerArtifact for admitted executable

@@ -1807,6 +1807,34 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint292 extracts the actual HRESULT job into FeMeWarpCompilerSupervisor.
+The caller supplies an admitted artifact, explicit worker path/private-transfer
+adapter and scoped completion/packet/ready callbacks. Startup image
+inspection/pins, native handles and typed retirement also use explicit
+callbacks/cleanup accounting, not bootstrap-ledger identity, test globals or
+test job helpers. Owner creation, executable-relative discovery, fixture
+oracles/execution and diagnostic mode selection remain in the test facade.
+The runtime-only boundary adds no compiler/IR/ORC/Object dependency.
+
+Count native cleanup failures locally for every job, even without an external
+counter. Later cleanup turns success into E_FAIL but never replaces an earlier
+primary error; merge counts into an optional caller counter after native job
+resources retire. Input/path remain unchanged and context/counter remain valid
+through return. Completion may consume the admitted artifact owner; borrowed
+reply/accounting references cannot escape the callback. Suspended image
+identification follows the caller path's leaf name case-insensitively; loaded
+image identities still match pinned files.
+
+Six invalid direct requests prove no admission callback runs. Two actual
+counter-free generic jobs preserve cleanup-only E_FAIL and earlier E_ABORT
+despite native close failure, restore imports/handles and retire all charges.
+Existing eleven typed/sealed controls and startup/window cases pass in the
+three-file focused run,5.94s. These are experimental compute-worker mechanisms,
+not product limits, packaging or actual frontend routing. Preserve all supported
+shader stages when integrating. Full construction/stack/address/loader
+admission and W2 public quota/operation/refusal gates remain open; no ABI,
+protocol, profile or selected policy changes.
+
 Checkpoint291 moves the actual supervisor's executable sections, retained
 reflection/ranges, module inventories/pins, native protection/unwind
 registration, validation and runtime descriptions into

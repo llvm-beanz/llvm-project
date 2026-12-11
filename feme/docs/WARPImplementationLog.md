@@ -771,6 +771,41 @@ profile207 evidence remains pinned to its validated code. W2 remains
 incomplete on its existing foreign-sharing, isolated-host residency and
 remaining admitted-operation prerequisites.
 
+#### Checkpoint292 reusable admitted worker supervisor
+
+Move the actual HRESULT transaction into FeMeWarpCompilerSupervisor. Its
+caller supplies an admitted artifact, explicit worker path/private-transfer
+adapter and scoped completion/packet/ready callbacks. Keep owner creation,
+native default identity, executable-relative worker discovery, fixture
+execution/oracles, missing-symbol injection and diagnostic mode interpretation
+in the test facade. Startup image ownership now captures caller callbacks/
+transfer/cleanup accounting, including inspection extensions and nested
+dependency references. Shared typed native retirement preserves query errors
+and deadlines; the legacy test wrapper delegates to it.
+
+Keep per-job cleanup accounting even without an external counter. Otherwise
+successful work returns E_FAIL after cleanup failure; earlier primary failures
+win, and native diagnostics remain explicit. Merge local counts into an
+optional caller counter after all job resources retire. Artifact completion
+may consume ownership; shared reply/accounting references remain callback-scoped.
+Caller input/path/context/counter lifetimes are explicit. Suspended root-image
+identification uses the supplied leaf name with Windows case-insensitive
+comparison; loaded image identities are still checked against pinned files.
+
+Six direct invalid requests prove rejection before any callback admission.
+Two actual generic caller-owned jobs, without an external counter, prove
+cleanup-only E_FAIL and primary E_ABORT preservation under native close
+failure; explicitly restore the import, close the captured handle and check
+ledger restoration. Existing eleven typed/sealed cases and startup/window
+controls pass in the three-file focused run,5.94s. The core and startup
+ownership have no bootstrap-ledger/test-global/fixture/compiler dependency.
+
+This retains the experimental compute worker policy, not production shader
+limits or complete admission. Production packaging, module-relative discovery,
+all supported shader stages, actual frontend routing and remaining W2
+construction/stack/address/loader/public quota/operation/refusal gates remain
+open. No ABI/protocol/profile or selected policy changes.
+
 #### Checkpoint291 reusable admitted executable artifact
 
 Extract actual executable section/module/reflection ownership into

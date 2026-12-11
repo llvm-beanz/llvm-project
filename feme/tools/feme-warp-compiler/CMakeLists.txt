@@ -80,6 +80,14 @@ add_feme_library(FeMeWarpCompilerArtifact STATIC PARTIAL_SOURCES_INTENDED
 target_compile_definitions(FeMeWarpCompilerArtifact PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
 
+add_feme_library(FeMeWarpCompilerSupervisor STATIC PARTIAL_SOURCES_INTENDED
+  WarpCompilerSupervisor.cpp
+  DISABLE_INSTALL
+  LINK_LIBS PRIVATE FeMeWarpCompilerArtifact FeMeWarpCompilerProtocol
+    FeMeWarpCompilerLaunchStorage psapi onecore)
+target_compile_definitions(FeMeWarpCompilerSupervisor PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
+
 set(FEME_WARP_COMPILER_LIBS
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership
@@ -111,7 +119,7 @@ target_compile_definitions(feme-warp-compiler-isolation-test PRIVATE
 target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
   FeMeWarpShaderRuntime FeMeWarpCompilerReflection FeMeWarpTransportStorage
   FeMeWarpCompilerProtocol FeMeWarpCompilerLaunchStorage
-  FeMeWarpCompilerArtifact psapi onecore)
+  FeMeWarpCompilerArtifact FeMeWarpCompilerSupervisor psapi onecore)
 add_llvm_executable(feme-warp-compiler-worker-test
   PARTIAL_SOURCES_INTENDED WarpCompilerIsolationTest.cpp WarpShaderCompiler.cpp)
 target_compile_definitions(feme-warp-compiler-worker-test PRIVATE
