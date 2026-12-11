@@ -155930,3 +155930,111 @@ relaxation or milestone/task-completion claim is made.
 
 The preceding9997030 bytes retain SHA256
 09ab3f7a3ee078b84cc3b73921d806d619252d094d8642e7ab24dad99691ec92.
+
+# W2 checkpoint292: reusable admitted worker supervision
+
+Implementation44e1883e56d1 moves the actual typed transaction to
+FeMeWarpCompilerSupervisor. It receives a caller-admitted CompilerArtifact,
+explicit worker path, matching private-transfer adapter and scoped callbacks.
+Keep the derived fixture owner factory, native callback default-identity
+selection, executable-relative worker discovery, expected-result/execution
+oracles and diagnostic control interpretation in the test facade. The generic
+core receives explicit transport/wait/deadline/ready behavior instead of
+recognizing individual diagnostic modes. Its wire echo still preserves the
+private protocol's existing fields/version; this is not a new product API.
+
+CompilerStartupImage moves actual startup extent inspection, measured PE
+dependency closure, file/module pins, inspection mappings/extensions and
+lease transfer into reusable ownership with copied callbacks/transfer and an
+explicit optional cleanup counter. Propagate that counter to the temporary
+Next image and nested module Reference as well as native handle wrappers.
+Do not silently reintroduce a default ledger in constructors. Shared native
+job retirement now returns query errors or a real timeout; the existing bool
+test helper delegates. Suspended root-image lookup uses the caller's filename
+instead of the hardcoded test executable, with case-insensitive comparison.
+Loaded image/file identities and measured extents remain checked afterward.
+
+Every job tracks native cleanup failures locally even without an exported
+counter. Aggregate into an optional caller counter only after the transient
+job scope has destroyed its handles/mappings/images. Preserve any earlier
+primary error; otherwise report E_FAIL instead of success after cleanup
+failure. Capture configuration/counter identity before callbacks. Artifact
+ownership can be consumed in completion and is not accessed afterward; shared
+message/accounting references are callback-scoped. The input/path stay
+unchanged and context/counter survive through return. Runtime-retained artifact
+cleanup counters still have the separate longer lifetime from291's contract.
+
+The mechanical generator dry-run verifies anchors/dependency exclusions before
+writing LF source. Its first compilation caught the omitted shared
+transportBytes helper. Put sizing in the actual supervisor interface and
+delegate the test's expected-charge helper to that same implementation, rather
+than maintaining two framing formulas. Remove the now-unused test Guard and
+job-limit constants. Final build is warning-free; focused three files pass
+5.94s. Six invalid direct calls perform no job admission after their separately
+admitted owner is constructed. Two real direct caller-owned jobs omit any
+external counter and verify cleanup-only E_FAIL versus preserved primary
+E_ABORT, explicit close-import/handle recovery and exact ledger restoration.
+The existing eleven typed/sealed cases still exercise actual generic
+post-transaction runtime execution.
+
+Clean44e1883e56d1 passes native16/211.90s, nine original transports/90 plans,
+twelve owned transports/72 cases/plans and all12 fixture-independent native
+entries. Existing standalone status/info/launch/startup/ownership/window/
+storage controls and all exact retirement/admission checks pass. The allowed
+runtime-only supervisor archives now include FeMeWarpCompilerSupervisor; it
+has no compiler/IR/ORC/Object/bootstrap-ledger/test-global dependency. The
+window still links only its memory helper with no LLVM libraries. Exports,
+main/package DLL hashes and source provenance pass. Actual same-shell FeMe
+check-feme passes4595 expanded/1512 physical cases in620.37s,15 skipped/
+10 unsupported, exactly291's names. Baseline552730704 and precreation946536568
+stay unchanged. Preserve build-rel\w2-v292-* and session292 prepare/audit/
+validator/extraction artifacts. The generator is a one-shot tool; do not rerun
+it on the migrated source.
+
+Review of the new callback seam found a tightly coupled status bug: a positive
+ready result could escape as success-shaped S_FALSE, while a positive packet
+result could be treated as a successful response. Follow-up c7181daf626b
+requires exact S_OK and normalizes other positive results to E_UNEXPECTED.
+Ready normalization logs explicitly; packet rejection uses the existing
+transport diagnostic. Two more actual counter-free jobs return S_FALSE from
+each hook and independently fail a later native close. They must preserve
+E_UNEXPECTED, restore the import/handle and retire every charge. Together with
+the prior two cases there are now four generic native cases, six invalid
+requests and the existing eleven typed/sealed cases. Focused three files pass
+5.31s with no compiler warnings and converged formatting.
+
+Do not misattribute validation: the comprehensive clean-source result belongs
+to44e1883e56d1; the later callback correction has its own focused result, not a
+new full-source check-feme run. Evidence00619f607516 records those revisions
+separately. Original292 full audit/logs intentionally remain pinned to their
+original source and pre-correction marker.
+
+Next use a reusable admitted owner factory/service and integrate actual
+frontend routing/runtime-only packaging, retaining every supported stage.
+The current service is only the experimental compute worker boundary.
+WarpShaderRuntime::adoptComputeShader and validComputeReflection still assume
+compute; the latter accepts only the version/count eight-byte empty signature.
+Raw public compilation accepts conventional tags0-5, DXIL vertex1/compute5;
+both public compilers and private MaxWords currently permit4*1024*1024 words.
+Do not invent a smaller framing limit during integration.
+
+Packaging also must preserve compiler revision, clear-texel packing, raw-root
+validation and existing vertex-pipeline exports still in WarpShaderCompiler.
+The vertex pipeline uses FeMeGraphics, whose current CMake links FeMeCore and
+LLVMCore; Geometry.cpp, Mesh.cpp and Tessellation.cpp directly include LLVM IR.
+Simply moving those exports or linking that archive into the parent does not
+establish a compiler/IR-free runtime. Signature.cpp's parser/verification uses
+owned vectors/strings/DenseSet; calling it is not automatically an admitted
+borrowed transport validator. Factor/reuse carefully and preserve actual
+stage semantics instead of loosening compute checks. Main/package CRTs remain
+different; C ABI separation cannot become an unchecked cross-CRT C++ link.
+
+No product compiler limits, alternate memory policy or new refusal exception
+are selected.256MiB/30-second worker choices remain experimental. Real
+construction/stack/address/loader admission, production discovery/packaging/
+routing, public quota phases and W2 operation/refusal gates remain open.
+No shared-host pressure, HLK/CTS qualification, full public sweep or milestone
+completion is claimed. W2 remains incomplete; continue actual integration.
+
+The preceding10001753 bytes retain SHA256
+678c65f7b7d28675b3298b8f57e35325349496d337ec16c28031a0c7d03309b1.
