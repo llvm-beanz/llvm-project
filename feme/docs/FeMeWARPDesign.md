@@ -1834,6 +1834,14 @@ Non-OOM admission, descriptor snapshots, cleanup precedence and full
 retirement controls cover the new path. This is not graphics pipeline or
 rasterization acceptance, nor production compiler routing.
 Final focused compute/vertex/raw/DXIL/general controls pass5/15.92s.
+Clean71e02bfe649f additionally passes native16/215.09s and the DXIL vertex
+fixture; ten compute/ten vertex service cases, six metadata and six stage-kind
+checks, four direct stage cases and all32 signature tests pass. Actual
+check-feme passes4600 expanded/1513 physical cases in595.93s,15 skipped/10
+unsupported, preserving the exact296 names plus the new DXIL vertex fixture.
+Runtime-only dependency and unchanged export audits, and compiler/worker
+package source/hash provenance, pass. No production-routing or W2 closure
+is implied by these experimental-service results.
 
 Checkpoint296 introduces FeMeSignatureRuntime, an LLVM-Support-only shared
 signature decoder and structural validator. ABI9 remains27 fixed DWORDs plus

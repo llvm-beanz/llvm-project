@@ -1385,6 +1385,14 @@ metadata controls cover counted scratch, malformed packets and retirement;
 protocol controls cover all six conventional program kinds. Production
 routing, broader stage execution and all remaining W2 gates stay open.
 Final focused compute/vertex/raw/DXIL/general controls pass5/15.92s.
+Clean71e02bfe649f passes native16/215.09s, the additional DXIL vertex case,
+ten compute and ten actual transported vertex service cases, six metadata
+cases, six stage-kind checks, four direct stage cases and all32 signature
+tests. Actual check-feme passes4600 expanded/1513 physical cases in595.93s,
+15 skipped/10 unsupported: exact296 names plus the DXIL vertex fixture.
+Runtime-only links, unchanged compiler exports and packaged compiler/worker
+source/hash provenance pass. These results do not close production routing
+or the remaining W2 gates.
 
 ### W2 shared borrowed signature decoding (checkpoint296)
 

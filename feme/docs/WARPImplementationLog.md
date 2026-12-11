@@ -864,6 +864,19 @@ This is actual transported vertex execution, not graphics PSO/rasterization
 or production frontend routing. Other conventional-stage execution, complete
 admission, public quota/operation/refusal and all remaining W2 gates stay open.
 
+Clean71e02bfe649f is rebuilt in the main assertions-enabled cached/no-PCH
+tree and the /W4 /WX package. Native16 pass215.09s; the additional DXIL vertex
+case passes0.68s. Ten compute and ten transported vertex service cases,
+six signature-storage cases, six stage-kind mappings, four direct stage
+cases and all32 signature unit tests pass. Actual check-feme passes4600
+expanded/1513 unique physical cases in595.93s,15 skipped/10 unsupported;
+the exact296 names remain, with only Tools/warp-compiler-vertex.hlsl added.
+The same-shell Vulkan preflight identifies FeMe CPU Vulkan Device.
+Runtime-only static links/imports, allocation-free borrowed decoder
+dependencies, unchanged public exports, and matching compiler/worker package
+hashes/source revisions pass. Evidence remains in build-rel\w2-v297-* and
+the session297 validator/auditor. No tracked changes occurred during validation.
+
 #### Checkpoint296 shared borrowed signature decoding
 
 Factor signature framing/enumerator decoding into SignatureReader, sharing
