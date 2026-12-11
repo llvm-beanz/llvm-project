@@ -43,7 +43,8 @@ std::int32_t feme::warp::compilerWorkerPath(const void *ModuleAddress,
   }
   auto *Slash = std::wcsrchr(Path, L'\\');
   constexpr wchar_t WorkerName[] = L"feme-warp-compiler-worker.exe";
-  if (!Slash || std::size(WorkerName) > Capacity - (Slash + 1 - Path)) {
+  if (!Slash ||
+      std::size(WorkerName) > Capacity - std::size_t(Slash + 1 - Path)) {
     Path[0] = 0;
     std::fputs("Compiler worker path does not fit\n", stderr);
     return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
