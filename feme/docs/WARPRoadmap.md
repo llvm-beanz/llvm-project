@@ -1384,6 +1384,11 @@ otherwise-successful cleanup failure and earlier E_ABORT with cleanup failure,
 restoring imports/handles and the ledger. Existing eleven typed/sealed cases
 and startup/window controls pass in the focused three-file run,5.94s.
 
+Follow-up status validation treats positive ready/packet callback codes other
+than S_OK as E_UNEXPECTED, never successful work. Two additional real
+counter-free worker cases preserve that primary failure through failed native
+cleanup; the focused three-file run passes5.31s.
+
 This is a reusable internal experimental compute boundary, not production
 packaging or routing. The worker's256MiB/30-second choices remain experimental,
 not selected product shader limits. Module-relative discovery/packaging,

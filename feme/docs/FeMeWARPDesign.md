@@ -1835,6 +1835,12 @@ shader stages when integrating. Full construction/stack/address/loader
 admission and W2 public quota/operation/refusal gates remain open; no ABI,
 protocol, profile or selected policy changes.
 
+Ready/packet status callbacks require exactly S_OK for success. Normalize
+other positive results to E_UNEXPECTED before continuing/replying, preserving
+that primary failure through cleanup. Two additional real counter-free
+worker cases cover both paths with native close failure and complete
+restoration; focused three files pass5.31s.
+
 Checkpoint291 moves the actual supervisor's executable sections, retained
 reflection/ranges, module inventories/pins, native protection/unwind
 registration, validation and runtime descriptions into

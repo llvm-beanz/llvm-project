@@ -800,6 +800,12 @@ ledger restoration. Existing eleven typed/sealed cases and startup/window
 controls pass in the three-file focused run,5.94s. The core and startup
 ownership have no bootstrap-ledger/test-global/fixture/compiler dependency.
 
+Reject malformed positive ready/packet callback results with E_UNEXPECTED,
+matching the existing exact-S_OK transaction/callback contract. Two further
+real counter-free jobs exercise both callback paths under native cleanup
+failure, preserving the primary error and restoring imports/handles/charges.
+Focused three files pass5.31s.
+
 This retains the experimental compute worker policy, not production shader
 limits or complete admission. Production packaging, module-relative discovery,
 all supported shader stages, actual frontend routing and remaining W2

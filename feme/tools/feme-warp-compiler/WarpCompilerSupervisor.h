@@ -57,6 +57,7 @@ struct CompilerJobRequest {
 /// or consume the owner, which is not accessed afterward. Check the returned
 /// HRESULT as well as observer/adoption results: cleanup can fail afterward.
 /// Native cleanup failures affect that HRESULT even without CleanupCounter.
+/// Status callbacks must return S_OK for success, never another positive code.
 /// This retains the experimental worker limits, not product shader limits.
 std::int32_t runCompilerWorker(transport::CompilerArtifact &Artifact,
                                const CompilerJobRequest &Request);

@@ -4918,7 +4918,7 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
   auto *Saved = *Slot;
   TransactionClose = reinterpret_cast<decltype(TransactionClose)>(Saved);
   bool Restored = true;
-  for (bool Abort : {false, true}) {
+  for (unsigned Case = 0; Case < 4; ++Case) {
     ArtifactOwner Owner;
     if (createArtifact(Owner, Native))
       return false;
@@ -4932,15 +4932,18 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
     struct Completion {
       bool Called = false;
       HRESULT Result = E_PENDING;
+      HRESULT ReadyResult = S_OK;
     } State;
     Config.Context = &State;
-    if (Abort)
+    bool ReadyFailure = Case == 1 || Case == 2;
+    if (ReadyFailure) {
+      State.ReadyResult = Case == 1 ? E_ABORT : S_FALSE;
       Config.OnReady = [](HANDLE, HANDLE, Message &, SIZE_T &,
-                          void *) -> std::int32_t {
+                          void *Context) -> std::int32_t {
         FailTransactionClose = true;
-        return E_ABORT;
+        return static_cast<Completion *>(Context)->ReadyResult;
       };
-    else
+    } else
       Config.Observe = [](const feme::warp::CompilerJobCompletion &C,
                           void *Context) {
         auto &S = *static_cast<Completion *>(Context);
@@ -4948,6 +4951,12 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
         S.Result = C.Result;
         FailTransactionClose = true;
       };
+    if (Case == 3) {
+      Config.Mode = Control::Relocate;
+      Config.WaitForResult = Config.TransportCode = true;
+      Config.TransferPacket = [](CompilerArtifact &, Message &,
+                                 void *) -> std::int32_t { return S_FALSE; };
+    }
     if (!feme::warp::test::setImportSlot(
             Slot, reinterpret_cast<void *>(&failTransactionClose)))
       return false;
@@ -4960,14 +4969,18 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
     bool Recovered =
         FailedTransactionClose && TransactionClose(FailedTransactionClose);
     FailedTransactionClose = nullptr;
-    Good &= Restored && Recovered && CleanupFailures == Failures &&
-            Result == (Abort ? E_ABORT : E_FAIL) &&
-            (Abort ? !State.Called : State.Called && State.Result == S_OK);
+    auto Expected = Case == 0 ? E_FAIL : Case == 1 ? E_ABORT : E_UNEXPECTED;
+    Good &=
+        Restored && Recovered && CleanupFailures == Failures &&
+        Result == Expected &&
+        (ReadyFailure ? !State.Called
+                      : State.Called &&
+                            State.Result == (Case == 3 ? E_UNEXPECTED : S_OK));
   }
   Good &=
       feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
   std::printf("Generic compiler supervisor input=6 cleanup=1 primary=1 "
-              "counter-free=1 restored=%u: %s\n",
+              "counter-free=1 positive=1 restored=%u: %s\n",
               unsigned(Restored), Good ? "PASS" : "FAIL");
   return Good;
 }

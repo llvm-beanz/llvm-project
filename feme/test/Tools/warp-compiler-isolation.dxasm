@@ -12,7 +12,7 @@ cs_5_0
 dcl_thread_group 1, 1, 1
 ret
 
-// RESULT: Generic compiler supervisor input=6 cleanup=1 primary=1 counter-free=1 restored=1: PASS
+// RESULT: Generic compiler supervisor input=6 cleanup=1 primary=1 counter-free=1 positive=1 restored=1: PASS
 // RESULT: Compiler transaction input invalid=1 retired=1: PASS
 // RESULT: Compiler transaction mode=0 result=0x00000000 expected=0x00000000 retired=1: PASS
 // RESULT: Compiler transaction mode=1 result=0x00000000 expected=0x00000000 retired=1: PASS

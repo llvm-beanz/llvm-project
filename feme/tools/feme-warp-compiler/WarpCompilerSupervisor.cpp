@@ -366,6 +366,10 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   if (Config.OnReady) {
     Result = Config.OnReady(Job.Value, Process.Process.Value, M, EnforcedLimit,
                             Context);
+    if (Result > 0) {
+      std::fputs("Invalid compiler-ready callback result\n", stderr);
+      Result = E_UNEXPECTED;
+    }
     if (Result)
       return Result;
   }
@@ -391,6 +395,8 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
       auto TransferStatus = Config.TransferPacket
                                 ? Config.TransferPacket(Artifact, M, Context)
                                 : Artifact.transfer(M);
+      if (TransferStatus > 0)
+        TransferStatus = E_UNEXPECTED;
       if (FAILED(TransferStatus)) {
         std::fprintf(stderr,
                      "Compiler transfer rejected: op=%u section=%u "
