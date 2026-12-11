@@ -392,10 +392,15 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
                                           Timeout - DWORD(Elapsed));
       if (Wait != WAIT_OBJECT_0 || M.Returned || !Config.TransportCode)
         break;
+      auto MissingSymbols = Artifact.MissingSymbols;
       auto TransferStatus = Config.TransferPacket
                                 ? Config.TransferPacket(Artifact, M, Context)
                                 : Artifact.transfer(M);
-      if (TransferStatus > 0)
+      bool MissingSymbol = TransferStatus == S_FALSE &&
+                           M.Transfer.Operation == Request::Symbol &&
+                           !M.Transfer.Address &&
+                           Artifact.MissingSymbols == MissingSymbols + 1;
+      if (TransferStatus > 0 && !MissingSymbol)
         TransferStatus = E_UNEXPECTED;
       if (FAILED(TransferStatus)) {
         std::fprintf(stderr,
