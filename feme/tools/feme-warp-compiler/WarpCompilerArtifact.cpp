@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <psapi.h>
 #include <type_traits>
 #include <utility>
@@ -43,6 +44,31 @@ CompilerArtifact::CompilerArtifact(const FeMeWarpMemoryCallbacks &Memory,
       Metadata(CleanupCounter) {}
 
 CompilerArtifact::~CompilerArtifact() { release(); }
+
+void CompilerArtifactDeleter::operator()(CompilerArtifact *Artifact) const {
+  TransportStorage Backing;
+  Backing.swap(Artifact->OwnerBacking);
+  Artifact->~CompilerArtifact();
+}
+
+std::int32_t feme::warp::transport::createCompilerArtifact(
+    CompilerArtifactOwner &Output, const FeMeWarpMemoryCallbacks &Memory,
+    unsigned *CleanupCounter) {
+  if (Output) {
+    std::fputs("Compiler artifact output is not empty\n", stderr);
+    return E_INVALIDARG;
+  }
+  const auto Callbacks = Memory;
+  TransportStorage Backing(CleanupCounter);
+  auto Result = Backing.reserve(&Callbacks, sizeof(CompilerArtifact));
+  if (Result)
+    return Result;
+  auto *Artifact =
+      new (Backing.Data) CompilerArtifact(Callbacks, CleanupCounter);
+  Artifact->OwnerBacking.swap(Backing);
+  Output.reset(Artifact);
+  return S_OK;
+}
 
 void CompilerModuleArray::retain() {
   Storage.retain();

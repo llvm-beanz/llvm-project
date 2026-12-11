@@ -4,6 +4,7 @@
 
 // REQUIRES: feme-warp-compiler
 // RUN: dxbc-as %s -o %t.dxbc
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --compile-service | FileCheck %s --check-prefix=SERVICE
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --transaction-result | FileCheck %s --check-prefix=RESULT
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc | FileCheck %s
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxbc --owned | FileCheck %s --check-prefixes=OWNED,OWNED-ZERO
@@ -11,6 +12,13 @@
 cs_5_0
 dcl_thread_group 1, 1, 1
 ret
+
+// SERVICE: Compiler compute service case=0 result=0x00000000 retired=1: PASS
+// SERVICE: Compiler compute service case=1 result=0x80004004 retired=1: PASS
+// SERVICE: Compiler compute service case=2 result=0x80004005 retired=1: PASS
+// SERVICE: Compiler compute service case=3 result=0x80004004 retired=1: PASS
+// SERVICE: Compiler compute service case=4 result=0x80070005 retired=1: PASS
+// SERVICE: Compiler compute service generic-owner=1 snapshot=1 workspace-only=1 cancelled=1 recovery=1 adoption=1 late-cleanup=1 primary=1 restored=1: PASS
 
 // RESULT: Generic compiler supervisor input=6 cleanup=1 primary=1 counter-free=1 positive=1 restored=1: PASS
 // RESULT: Compiler transaction input invalid=1 retired=1: PASS

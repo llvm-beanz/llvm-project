@@ -4,6 +4,7 @@
 
 // REQUIRES: feme-warp-compiler, system-dxc-dxil
 // RUN: %dxil_dxc -T cs_6_0 -E main -Fo %t.dxil %s
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --compile-service --dxil | FileCheck %S/warp-compiler-isolation.dxasm --check-prefix=SERVICE
 // RUN: feme-warp-compiler-test %t.dxil --dxil | FileCheck %s
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil | FileCheck %S/warp-compiler-isolation.dxasm
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.dxil --dxil --owned | FileCheck %S/warp-compiler-isolation.dxasm --check-prefixes=OWNED,OWNED-ZERO

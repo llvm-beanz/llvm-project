@@ -1,0 +1,87 @@
+//===- WarpCompilerService.cpp - Admitted compute compilation
+//--------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#include "WarpCompilerService.h"
+#include "WarpCompilerSupervisor.h"
+
+#include <cstdio>
+#include <memory>
+#include <utility>
+
+using namespace feme::warp;
+using namespace feme::warp::transport;
+
+std::int32_t
+feme::warp::compileComputeWorker(const CompilerComputeRequest &Request,
+                                 void **Compiled,
+                                 FeMeWarpCompiledShaderInfo *Info) {
+  const auto Input = Request;
+  if (Compiled)
+    *Compiled = nullptr;
+  if (!Compiled || !Info || Info->Size != sizeof(*Info) ||
+      Info->BridgeVersion != FeMeWarpCompilerBridgeVersion || !Info->Memory ||
+      !Input.Words || Input.Count < (Input.DXIL ? 6u : 2u) ||
+      Input.Count > MaxWords || !Input.WorkerPath || !Input.Transfer ||
+      (Input.Words[0] >> 16) != 5) {
+    std::fputs("Invalid admitted compute service input\n", stderr);
+    return E_INVALIDARG;
+  }
+  const auto InitialInfo = *Info;
+  const auto Callbacks = *InitialInfo.Memory;
+  CompilerArtifactOwner Owner;
+  auto Result = createCompilerArtifact(Owner, Callbacks);
+  if (Result)
+    return Result;
+  using ShaderOwner = std::unique_ptr<void, void (*)(void *)>;
+  struct Completion {
+    CompilerArtifactOwner &Owner;
+    const FeMeWarpMemoryCallbacks &Memory;
+    FeMeWarpCompiledShaderInfo Info;
+    ShaderOwner Shader{nullptr, FeMeWarpDestroyCompiledShader};
+    bool Called = false;
+    HRESULT CompileResult = E_PENDING, AdoptResult = E_PENDING;
+  } State{Owner, Callbacks, InitialInfo};
+  CompilerJobRequest Job;
+  Job.Words = Input.Words;
+  Job.Count = Input.Count;
+  Job.DXIL = Input.DXIL;
+  Job.Path = Input.WorkerPath;
+  Job.Transfer = Input.Transfer;
+  Job.TimeoutMs = Input.TimeoutMs;
+  Job.Context = &State;
+  Job.Observe = [](const CompilerJobCompletion &C, void *Context) {
+    auto &S = *static_cast<Completion *>(Context);
+    S.Called = true;
+    S.CompileResult = C.Result;
+    if (C.Result != S_OK)
+      return;
+    auto Desc = C.Artifact.describeStage(
+        C.Reply, cpu::ExecutableStage::StorageOwner(
+                     S.Owner.release(), [](void *Storage) {
+                       CompilerArtifactDeleter{}(
+                           static_cast<CompilerArtifact *>(Storage));
+                     }));
+    S.Info.Memory = &S.Memory;
+    void *Shader = nullptr;
+    S.AdoptResult = adoptComputeShader(std::move(Desc), &Shader, &S.Info);
+    S.Shader.reset(Shader);
+  };
+  Result = runCompilerWorker(*Owner, Job);
+  if (State.Called && State.CompileResult == S_OK && State.AdoptResult != S_OK)
+    return State.AdoptResult;
+  if (Result)
+    return Result;
+  if (!State.Called || !State.Shader) {
+    std::fputs("Compiler service completed without a shader\n", stderr);
+    return E_UNEXPECTED;
+  }
+  *Info = State.Info;
+  *Compiled = State.Shader.release();
+  return S_OK;
+}

@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace feme::warp::transport {
 
@@ -91,6 +92,18 @@ public:
   bool validReflection() const;
   feme::warp::ComputeBindingRequirementsView getBindings() const;
 };
+
+struct CompilerArtifactDeleter {
+  void operator()(CompilerArtifact *Artifact) const;
+};
+using CompilerArtifactOwner =
+    std::unique_ptr<CompilerArtifact, CompilerArtifactDeleter>;
+
+/// Output must be empty. Failure preserves it; callback values are captured
+/// before admission. Any cleanup counter must outlive the resulting owner.
+std::int32_t createCompilerArtifact(CompilerArtifactOwner &Output,
+                                    const FeMeWarpMemoryCallbacks &Memory,
+                                    unsigned *CleanupCounter = nullptr);
 
 } // namespace feme::warp::transport
 

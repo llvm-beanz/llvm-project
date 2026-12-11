@@ -1366,6 +1366,24 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 admitted compute service (checkpoint293)
+
+The experimental FeMeWarpCompilerService composes generic admitted artifact
+ownership, worker supervision and runtime compute adoption. It snapshots
+request/callback descriptors before admission and publishes a shader only
+after native cleanup succeeds. Adoption failure takes precedence over later
+cleanup failure; otherwise failed cleanup destroys the unpublished shader.
+Raw and DXIL controls cover workspace-only retained execution, cancellation
+and recovery, poisoned source descriptors, adoption refusal, late native
+cleanup failure, combined failure and first-owner admission refusal.
+The existing unresolved-symbol protocol reply remains legal only when the
+artifact records that miss; other positive callback results remain errors.
+
+This is not production frontend routing. All-stage metadata/signature
+validation, runtime-only packaging and module-relative discovery still
+precede integration; construction/address/stack/loader accounting, public
+quota phases and remaining operation/refusal matrices keep W2 open.
+
 ### W2 reusable admitted worker supervisor (checkpoint292)
 
 The actual transaction now calls FeMeWarpCompilerSupervisor with an admitted

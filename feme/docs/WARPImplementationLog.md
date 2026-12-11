@@ -824,6 +824,32 @@ all supported shader stages, actual frontend routing and remaining W2
 construction/stack/address/loader/public quota/operation/refusal gates remain
 open. No ABI/protocol/profile or selected policy changes.
 
+#### Checkpoint293 admitted compute service
+
+Compose generic rounded/admitted artifact ownership, actual worker supervision
+and runtime compute adoption without the fixture's derived owner. Snapshot
+request, Info and callback values before admission. Keep the shader private
+until final native cleanup succeeds; late cleanup failure destroys it and
+preserves caller Info. Adoption failure remains primary if cleanup also fails.
+
+Raw/DXIL service controls retain only a dispatch workspace, exercise
+cancellation/recovery, poison original request/callback descriptors, reject
+runtime-header admission with E_ABORT, inject a post-adoption CloseHandle
+failure, combine adoption/cleanup failures and reject the first owner admission
+with E_ACCESSDENIED. Check exact ledger and native import/handle restoration.
+The existing external-symbol controls exposed checkpoint292's overbroad
+positive-status rejection: S_FALSE is the protocol's unresolved-symbol reply.
+Preserve it only for a zero-address symbol packet with one newly recorded
+artifact miss; retain E_UNEXPECTED for other positive results.
+
+The initial focused run rejected the misnested service CLI branch before
+execution; after fixing it, the external-symbol regression above failed.
+After the protocol correction, all three focused files pass in14.69s.
+The final five-case raw/DXIL service tests and general-compute regression
+pass all three focused files in16.22s with a warning-free build.
+This remains a private compute-only service, not production routing or W2
+closure. All-stage validation/packaging/discovery and other W2 gates remain.
+
 #### Checkpoint291 reusable admitted executable artifact
 
 Extract actual executable section/module/reflection ownership into

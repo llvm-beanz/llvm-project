@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint293 composes admitted generic artifact ownership, worker supervision
+and compute adoption into FeMeWarpCompilerService. Snapshot request, Info and
+callback descriptors before the first admission callback. Input words/path
+remain borrowed through return; successful runtime ownership retains captured
+callbacks, whose context must outlive the shader. Admit the artifact's rounded
+physical backing before placement construction and keep it charged through
+destruction/free.
+
+Adopt into private RAII ownership during completion, but publish output only
+after supervisor cleanup succeeds. On failure preserve caller Info and leave
+output null. Adoption failure wins over subsequent cleanup failure; successful
+adoption followed by failed cleanup destroys the unpublished shader.
+Raw/DXIL controls exercise poisoned descriptors, workspace-only execution,
+cancellation/recovery, adoption/late-cleanup/combined failures and first-owner
+admission refusal. This private service remains compute-only; it does not
+replace the public all-stage frontend or select new product limits.
+
 Checkpoint292 extracts the actual HRESULT job into FeMeWarpCompilerSupervisor.
 The caller supplies an admitted artifact, explicit worker path/private-transfer
 adapter and scoped completion/packet/ready callbacks. Startup image
@@ -1835,8 +1852,11 @@ shader stages when integrating. Full construction/stack/address/loader
 admission and W2 public quota/operation/refusal gates remain open; no ABI,
 protocol, profile or selected policy changes.
 
-Ready/packet status callbacks require exactly S_OK for success. Normalize
-other positive results to E_UNEXPECTED before continuing/replying, preserving
+Ready/packet status callbacks require S_OK for success. Packet transfer also
+preserves S_FALSE for a zero-address symbol request with one newly recorded
+artifact symbol miss; this is the existing negative-lookup wire reply, not
+successful symbol resolution. Normalize other positive results to
+E_UNEXPECTED before continuing/replying, preserving
 that primary failure through cleanup. Two additional real counter-free
 worker cases cover both paths with native close failure and complete
 restoration; focused three files pass5.31s.

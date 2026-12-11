@@ -21,6 +21,7 @@
 #else
 #include "..\..\utils\windows-adapter-bootstrap\WarpMemoryBudget.h"
 #include "WarpCompilerArtifact.h"
+#include "WarpCompilerService.h"
 #include "WarpCompilerStartupImage.h"
 #include "WarpCompilerSupervisor.h"
 #include "WarpRootValidation.h"
@@ -5116,6 +5117,191 @@ bool testCompilerTransactionResults(const std::uint32_t *Words,
   return Good;
 }
 
+decltype(&GetExitCodeProcess) ServiceExit = nullptr;
+bool ObserveServiceExit = false;
+BOOL WINAPI observeServiceExit(HANDLE Process, LPDWORD Code) {
+  auto Result = ServiceExit(Process, Code);
+  if (Result && ObserveServiceExit)
+    FailTransactionClose = true;
+  return Result;
+}
+
+bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
+                         bool DXIL) {
+  using namespace feme::warp;
+  wchar_t Path[32768];
+  if (workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  struct Admission {
+    CompilerComputeRequest *Request = nullptr;
+    FeMeWarpMemoryCallbacks *Source = nullptr;
+    bool Poison = false, DenyHeader = false, DenyOwner = false;
+    unsigned Calls = 0, Denials = 0;
+    FeMeWarpMemoryCallbacks callbacks() {
+      FeMeWarpMemoryCallbacks Memory;
+      Memory.Context = this;
+      Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                          void **Token) -> std::int32_t {
+        auto &S = *static_cast<Admission *>(Context);
+        ++S.Calls;
+        if (S.DenyOwner) {
+          ++S.Denials;
+          *Token = nullptr;
+          return E_ACCESSDENIED;
+        }
+        if (S.DenyHeader && Bytes == sizeof(SharedShader) +
+                                         sizeof(feme::cpu::ExecutableStage)) {
+          ++S.Denials;
+          *Token = nullptr;
+          return E_ABORT;
+        }
+        if (std::exchange(S.Poison, false)) {
+          *S.Request = {};
+          *S.Source = {};
+          S.Source->Reserve = nullptr;
+          S.Source->Release = nullptr;
+        }
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        return Native.Reserve(Native.Context, Bytes, Token);
+      };
+      Memory.Release = [](void *, void *Token) {
+        const auto &Native = feme::probe::getWarpMemoryCallbacks();
+        Native.Release(Native.Context, Token);
+      };
+      return Memory;
+    }
+  };
+  auto Transfer = [](void *, void **Source, void **Destination,
+                     std::uint64_t Bytes) -> std::int32_t {
+    return feme::probe::transferWarpMemory(
+        feme::probe::getWarpMemoryCallbacks().Context, Source, Destination,
+        Bytes);
+  };
+  auto **CloseSlot = feme::warp::test::findImportSlot("CloseHandle");
+  auto **ExitSlot = feme::warp::test::findImportSlot("GetExitCodeProcess");
+  if (!CloseSlot || !ExitSlot) {
+    std::fputs("Compiler service imports not found uniquely\n", stderr);
+    return false;
+  }
+  auto *SavedClose = *CloseSlot;
+  auto *SavedExit = *ExitSlot;
+  TransactionClose = reinterpret_cast<decltype(TransactionClose)>(SavedClose);
+  ServiceExit = reinterpret_cast<decltype(ServiceExit)>(SavedExit);
+  bool Good = true;
+  for (unsigned Case = 0; Case < 5; ++Case) {
+    CompilerComputeRequest Request{Words, Count, DXIL, Path, Transfer};
+    Admission StateAdmission;
+    auto Memory = StateAdmission.callbacks();
+    StateAdmission.Request = &Request;
+    StateAdmission.Source = &Memory;
+    StateAdmission.Poison = Case == 0;
+    StateAdmission.DenyHeader = Case == 1 || Case == 3;
+    StateAdmission.DenyOwner = Case == 4;
+    FeMeWarpCompiledShaderInfo Info;
+    Info.Memory = &Memory;
+    Info.Stage = 0x12345678;
+    Info.ArtifactVersion = 0x87654321;
+    bool InjectClose = Case == 2 || Case == 3;
+    if (InjectClose) {
+      if (!feme::warp::test::setImportSlot(
+              CloseSlot, reinterpret_cast<void *>(&failTransactionClose)))
+        return false;
+      if (!feme::warp::test::setImportSlot(
+              ExitSlot, reinterpret_cast<void *>(&observeServiceExit))) {
+        feme::warp::test::setImportSlot(CloseSlot, SavedClose);
+        return false;
+      }
+    }
+    auto Failures = CleanupFailures;
+    FailedTransactionClose = nullptr;
+    ObserveServiceExit = InjectClose;
+    void *Shader = nullptr;
+    auto Result = compileComputeWorker(Request, &Shader, &Info);
+    ObserveServiceExit = FailTransactionClose = false;
+    bool Restored = true, Recovered = !InjectClose;
+    if (InjectClose) {
+      Restored &= feme::warp::test::setImportSlot(ExitSlot, SavedExit);
+      Restored &= feme::warp::test::setImportSlot(CloseSlot, SavedClose);
+      Restored &= *ExitSlot == SavedExit && *CloseSlot == SavedClose;
+      Recovered =
+          FailedTransactionClose && TransactionClose(FailedTransactionClose);
+      FailedTransactionClose = nullptr;
+    }
+    bool Passed =
+        Restored && Recovered && CleanupFailures == Failures &&
+        StateAdmission.Denials == unsigned(Case == 1 || Case == 3 || Case == 4);
+    if (Case) {
+      auto Expected = Case == 4 ? E_ACCESSDENIED : Case == 2 ? E_FAIL : E_ABORT;
+      Passed &= !Shader && Result == Expected && Info.Memory == &Memory &&
+                Info.Stage == 0x12345678 && Info.ArtifactVersion == 0x87654321;
+      if (Case == 4)
+        Passed &= StateAdmission.Calls == 1;
+      FeMeWarpDestroyCompiledShader(Shader);
+    } else {
+      Passed &= Result == S_OK && Shader && !Info.Memory &&
+                Info.Stage == unsigned(feme::ShaderStage::Compute) &&
+                Info.ArtifactVersion == feme::cpu::ArtifactAbiVersion &&
+                !Request.Words && !Memory.Reserve && !Memory.Release;
+      auto Invoke = [&] {
+        using Owner = std::unique_ptr<void, void (*)(void *)>;
+        Owner ShaderOwner(Shader, FeMeWarpDestroyCompiledShader);
+        void *Pipeline = nullptr, *Retained = nullptr, *Workspace = nullptr;
+        if (FeMeWarpCreateComputePipeline(Shader, &Pipeline))
+          return false;
+        Owner PipelineOwner(Pipeline, FeMeWarpDestroyComputePipeline);
+        ShaderOwner.reset();
+        if (FeMeWarpRetainComputePipeline(Pipeline, &Retained))
+          return false;
+        Owner RetainedOwner(Retained, FeMeWarpDestroyComputePipeline);
+        PipelineOwner.reset();
+        FeMeWarpDispatchWorkspaceDesc Desc;
+        if (FeMeWarpCreateComputeDispatchWorkspace(Retained, &Desc, &Workspace))
+          return false;
+        Owner WorkspaceOwner(Workspace,
+                             FeMeWarpDestroyComputeDispatchWorkspace);
+        RetainedOwner.reset();
+        struct Execution {
+          HRESULT Result = S_OK;
+          unsigned Polls = 0;
+        } State;
+        FeMeWarpDispatchDesc Dispatch;
+        Dispatch.ExecutionFlags = FeMeWarpDispatchCooperativeExecution;
+        Dispatch.ExecutionStateContext = &State;
+        Dispatch.ValidateExecutionState = [](void *Context) -> std::int32_t {
+          auto &S = *static_cast<Execution *>(Context);
+          ++S.Polls;
+          return S.Result;
+        };
+        auto Invoke = [&] {
+          return FeMeWarpDispatchComputeWithWorkspace(Retained, Workspace,
+                                                      &Dispatch);
+        };
+        bool Passed = Invoke() == S_OK && State.Polls;
+        auto Polls = State.Polls;
+        State.Result = E_ABORT;
+        Passed &= Invoke() == E_ABORT && State.Polls > Polls;
+        State.Result = S_OK;
+        return Passed && Invoke() == S_OK;
+      };
+      Passed &= Invoke();
+    }
+    Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              After == Before;
+    std::printf("Compiler compute service case=%u result=0x%08x "
+                "retired=1: %s\n",
+                Case, unsigned(Result), Passed ? "PASS" : "FAIL");
+    Good &= Passed;
+  }
+  std::printf("Compiler compute service generic-owner=1 snapshot=1 "
+              "workspace-only=1 cancelled=1 recovery=1 adoption=1 "
+              "late-cleanup=1 primary=1 restored=1: %s\n",
+              Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
                View &Mapped, const std::uint32_t *&Words,
                std::uint32_t &Count) {
@@ -5210,6 +5396,19 @@ int wmain(int Argc, wchar_t **Argv) {
     }
     return testCompilerTransactionResults(Words, Count) && !CleanupFailures ? 0
                                                                             : 1;
+  }
+  if ((Argc == 3 || (Argc == 4 && !std::wcscmp(Argv[3], L"--dxil"))) &&
+      !std::wcscmp(Argv[2], L"--compile-service")) {
+    Handle File, Mapping;
+    View Mapped;
+    const std::uint32_t *Words = nullptr;
+    std::uint32_t Count = 0;
+    bool DXIL = Argc == 4;
+    if (!readInput(Argv[1], DXIL, File, Mapping, Mapped, Words, Count)) {
+      std::fputs("Invalid compiler service fixture\n", stderr);
+      return 2;
+    }
+    return testCompilerService(Words, Count, DXIL) && !CleanupFailures ? 0 : 1;
   }
   if (Argc < 2 || Argc > 6)
     return 2;
