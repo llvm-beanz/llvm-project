@@ -2136,17 +2136,28 @@ the one that issued them.
 A genuinely unbounded host wait on a timeline semaphore is, in principle,
 correct per the Vulkan spec (`vkWaitSemaphores`'s `UINT64_MAX` timeout means
 "wait forever," and `vkQueueSubmit` takes no timeout parameter at all). In
-practice this driver clamps every such wait -- now including a binary
-semaphore's own wait and a fence's own host-visible wait, not only a timeline
-semaphore's -- to a bounded internal safety-net timeout regardless of the
-caller's own requested timeout. This development safety policy can return
-`VK_TIMEOUT` or latch `VK_ERROR_DEVICE_LOST` when the internal bound expires;
-returning a timeout before the caller's requested deadline is a deviation
-from Vulkan wait semantics, not proof that the submitted work is incorrect.
-`FEME_VULKAN_SAFETY_NET_TIMEOUT_MS` overrides the default five-second bound.
-Finite CPU workloads can legitimately exceed it: the experimental CTS
-4096/8192 nested-loop stress cases pass unchanged with a five-minute bound,
-but the 4096 case fails with a thirty-second bound.
+practice this driver bounds **inactivity**, rather than total runtime, for
+unbounded host waits and internal queue waits. Explicit finite Vulkan wait
+timeouts are honored independently: completion progress neither extends them
+nor shortens them to the development watchdog budget.
+`FEME_VULKAN_SAFETY_NET_TIMEOUT_MS` overrides the default five-second
+inactivity budget. Completed workgroups and commands advance monotonic
+progress timestamps; watchdog polls and loop iterations do not.
+
+Progress is scoped to the awaited work. Fences observe their producing queue,
+including prerequisite tasks ahead of their signal. Pending semaphore signals
+weakly reference submission progress and its producing queue; expired signals
+and signals below the awaited timeline value do not keep a wait alive. Actual
+timeline counter advancement also counts as progress. For wait-all, every
+unsatisfied dependency must remain within its budget; for wait-any, one
+progressing candidate is sufficient. No device-global heartbeat allows a busy
+unrelated queue to hide a stalled dependency.
+
+`FEME_VULKAN_EXECUTION_TIMEOUT_MS` optionally sets a separate hard execution
+limit, disabled by default. Progress cannot extend this limit. It applies to
+guarded dispatches and unbounded/internal waits; explicit finite caller
+deadlines remain independent. A host-wait timeout is not itself shader
+cancellation.
 
 Compute pipelines with potentially nonterminating loops enable the CPU
 target's existing cooperative-execution guard. Standard promotion exposes
@@ -2158,25 +2169,29 @@ Other loops retain cooperative entry/backedge/barrier-region polls.
 
 Each guarded dispatch borrows a shared cancellation context through the
 workgroup scheduler's join, including direct/base/indirect dispatches and
-secondary command buffers. Its deadline uses the synchronization safety-net
-budget minus two host device-loss poll slices, capped at half a short budget,
+secondary command buffers. Its inactivity deadline uses the synchronization
+safety-net budget minus two host device-loss poll slices, capped at half a short budget,
 so the default five-second policy leaves 100 milliseconds for propagation.
+Only completion of another workgroup in this dispatch resets that deadline;
+activity in other dispatches or queues cannot extend it.
 Failure is retained in the context. Watchdog loss is published to the device
 only after every scheduled workgroup returns, before command execution
 reports its error. This repairs the original intentional-infinite compute
 case and permits safe queue/device teardown without killing native threads.
 
 This is not a general GPU-style TDR implementation. Proven finite kernels
-retain their previous unguarded execution and still need sufficient host
-wait/process budgets; other shader stages and broader cross-queue recovery
+retain their previous unguarded execution, but their workgroup completions now
+keep relevant host waits alive. A single workgroup taking longer than the
+inactivity budget without completing can still need a larger budget: arbitrary
+loop iterations cannot prove termination. Other shader stages and broader cross-queue recovery
 need independent verification. The experimental device-loss CTS case itself
 requests five-second waits: raising the global safety-net budget for that
 case also delays cancellation and can produce its timeout quality warning.
 Verify default recovery separately from larger-budget finite stress cases.
 `QueueExecutor::waitIdle` (backing `vkQueueWaitIdle`/`vkDeviceWaitIdle`) uses a
-deliberately longer bound (`QueueIdleSafetyNetTimeoutNs`, four times a single
-task's own internal safety net) so it always comfortably outlasts any one
-task's own worst-case internal wait, rather than racing it.
+deliberately longer inactivity budget (four times a single task's own internal
+safety net), reset by completed commands, workgroups, and queue tasks, so it
+comfortably outlasts a task's stalled internal wait rather than racing it.
 
 
 ## Pipeline Cache

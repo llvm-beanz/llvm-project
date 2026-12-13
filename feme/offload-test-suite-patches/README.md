@@ -64,3 +64,8 @@ Then re-run `cmake .` in the `llvm-project` build directory so the new
    expected failure and budgets the finite Mandelbrot dispatch explicitly,
    without changing the driver's ordinary safety-net timeout. The complete
    DXC FeMe Vulkan target passes with patches 0004 through 0006 applied.
+7. `0007-Mandelbrot-use-progress-watchdog.patch` -- removes the Mandelbrot
+   timeout override introduced by patch 0006. With FeMe's no-forward-progress
+   watchdog, completed workgroups keep the relevant queue and pending timeline
+   signal alive; the image comparison passes using the default inactivity
+   budget. Apply this after patch 0006 and with the corresponding driver fix.
