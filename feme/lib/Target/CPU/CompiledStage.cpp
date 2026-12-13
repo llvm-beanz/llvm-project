@@ -406,6 +406,16 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
     return Default;
   }());
 
+  auto JTMB = orc::JITTargetMachineBuilder::detectHost();
+  if (!JTMB)
+    return JTMB.takeError();
+  if (CreateMemoryManager && !JTMB->getTargetTriple().isOSBinFormatCOFF())
+    return createStringError(inconvertibleErrorCode(),
+                             "COFF memory manager requires a COFF target");
+  // Runtime libcall selection uses the module triple even when the JIT's
+  // target machine is native. Do not retain the imported shader triple.
+  Mod.setTargetTriple(JTMB->getTargetTriple());
+
   // Debug aid: with `FEME_DUMP_IR_PREOPT`/`FEME_DUMP_IR_POSTOPT` set in the
   // environment, print the module immediately before/after
   // `feme::OptimizerPipeline` runs -- the module here already has
@@ -430,6 +440,7 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
                              "JIT module failed verification");
 
   orc::LLJITBuilder Builder;
+  Builder.setJITTargetMachineBuilder(std::move(*JTMB));
   if (LookupSymbol)
     Builder.setProcessSymbolsJITDylibSetup(
         [LookupSymbol = std::move(LookupSymbol)](
@@ -441,15 +452,6 @@ Expected<std::unique_ptr<CompiledStage>> createStage(
           return &JD;
         });
   if (CreateMemoryManager) {
-    auto JTMB = orc::JITTargetMachineBuilder::detectHost();
-    if (!JTMB)
-      return JTMB.takeError();
-    if (!JTMB->getTargetTriple().isOSBinFormatCOFF())
-      return createStringError(inconvertibleErrorCode(),
-                               "COFF memory manager requires a COFF target");
-    if (EmitUnwindTables)
-      Mod.setTargetTriple(JTMB->getTargetTriple());
-    Builder.setJITTargetMachineBuilder(std::move(*JTMB));
     Builder.setObjectLinkingLayerCreator(
         [CreateMemoryManager = std::move(CreateMemoryManager),
          NotifyLoaded = std::move(NotifyLoaded)](

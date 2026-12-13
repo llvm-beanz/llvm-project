@@ -141,6 +141,63 @@ TEST(JITEngineTest, COFFMemoryManagerFailureIsRecoverable) {
 #endif
 }
 
+TEST(JITEngineTest, ImportedShaderUsesNativeMathLibcalls) {
+#if !defined(__x86_64__) && !defined(_M_X64)
+  GTEST_SKIP() << "Requires x86 baseline math libcall lowering";
+#else
+  constexpr char IR[] = R"(
+    target triple = "dxil-unknown-shadermodel6.0-compute"
+    define void @main() #0 {
+      %h = call target("dx.RawBuffer", i8, 1, 0)
+          @llvm.dx.resource.handlefromheap(i32 0)
+      %tid = call i32 @llvm.dx.thread.id(i32 0)
+      %offset = mul i32 %tid, 4
+      %raw = call {i32, i1} @llvm.dx.resource.load.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison)
+      %bits = extractvalue {i32, i1} %raw, 0
+      %value = bitcast i32 %bits to float
+      %floor = call float @llvm.floor.f32(float %value)
+      %round = call float @llvm.round.f32(float %value)
+      %sum = fadd float %floor, %round
+      %result = fptosi float %sum to i32
+      call void @llvm.dx.resource.store.rawbuffer.i32(
+          target("dx.RawBuffer", i8, 1, 0) %h, i32 %offset, i32 poison,
+          i32 %result)
+      ret void
+    }
+    declare target("dx.RawBuffer", i8, 1, 0)
+        @llvm.dx.resource.handlefromheap(i32)
+    declare i32 @llvm.dx.thread.id(i32)
+    declare {i32, i1} @llvm.dx.resource.load.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32)
+    declare void @llvm.dx.resource.store.rawbuffer.i32(
+        target("dx.RawBuffer", i8, 1, 0), i32, i32, i32)
+    declare float @llvm.floor.f32(float)
+    declare float @llvm.round.f32(float)
+    attributes #0 = {
+      "hlsl.shader"="compute" "hlsl.numthreads"="4,1,1"
+      "target-cpu"="x86-64" "target-features"="-sse4.1,-avx"
+    }
+  )";
+  Context Ctx;
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(IR, Err, Ctx.getLLVMContext());
+  ASSERT_TRUE(M) << Err.getMessage().str();
+  JITOptions Opts;
+  Opts.WaveSize = 4;
+  auto Engine =
+      JITEngine::create(Ctx, feme::Module::fromLLVMIR(std::move(M)), Opts);
+  ASSERT_THAT_EXPECTED(Engine, Succeeded());
+  std::vector<int32_t> Buffer{0x3fc00000, int32_t(0xbfc00000), 0x40200000,
+                              int32_t(0xc0200000)};
+  auto Desc = makeRawDescriptor(Buffer);
+  DispatchResources Resources;
+  Resources.ResourceHeap = ArrayRef<FemeDescriptor>(&Desc, 1);
+  ASSERT_THAT_ERROR((*Engine)->dispatch(Resources, {1, 1, 1}), Succeeded());
+  EXPECT_EQ(Buffer, (std::vector<int32_t>{3, -4, 5, -6}));
+#endif
+}
+
 TEST(JITEngineTest, DispatchReportsPhysicalExtentOverflowWithoutExecuting) {
   if (sizeof(size_t) <= sizeof(uint32_t))
     GTEST_SKIP() << "requires descriptor counts wider than uint32";
