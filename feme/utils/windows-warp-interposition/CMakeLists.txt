@@ -481,10 +481,27 @@ feme_add_probe_test(NAME os-routed-warp-prototype-reference-buffer
 
 set(FEME_WARP_COMPILER_DLL "" CACHE FILEPATH "Owned FeMe compiler bridge DLL")
 set(FEME_WARP_COMPILER_LIBRARY "" CACHE FILEPATH "Compiler bridge import library")
-if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
+option(FEME_WARP_COMPILER_SERVICE
+  "Experimentally use the admitted worker service and runtime-only DLL" OFF)
+set(FEME_WARP_COMPILER_MODULE_NAME "feme_warp_compiler.dll")
+set(FEME_WARP_COMPILER_BACKEND "legacy-in-process")
+if(FEME_WARP_COMPILER_SERVICE)
+  set(FEME_WARP_COMPILER_MODULE_NAME "feme_warp_runtime.dll")
+  set(FEME_WARP_COMPILER_BACKEND "admitted-worker-experimental")
+endif()
+if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
+   FEME_WARP_COMPILER_SERVICE)
   if(NOT EXISTS "${FEME_WARP_COMPILER_DLL}" OR
      NOT EXISTS "${FEME_WARP_COMPILER_LIBRARY}")
     message(FATAL_ERROR "Both FeMe compiler DLL and import library are required")
+  endif()
+  if(FEME_WARP_COMPILER_SERVICE)
+    get_filename_component(COMPILER_MODULE_NAME "${FEME_WARP_COMPILER_DLL}" NAME)
+    string(TOLOWER "${COMPILER_MODULE_NAME}" COMPILER_MODULE_NAME)
+    if(NOT COMPILER_MODULE_NAME STREQUAL FEME_WARP_COMPILER_MODULE_NAME)
+      message(FATAL_ERROR
+        "The compiler service requires feme_warp_runtime.dll, not a renamed compiler DLL")
+    endif()
   endif()
   get_filename_component(FEME_WARP_COMPILER_DIRECTORY
     "${FEME_WARP_COMPILER_DLL}" DIRECTORY)
@@ -495,6 +512,11 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "Build feme-warp-compiler-worker beside the FeMe compiler DLL before packaging")
   endif()
   set(WARP_COMPILER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/warp-compiler")
+  if(FEME_WARP_COMPILER_SERVICE AND
+     EXISTS "${WARP_COMPILER_OUTPUT_DIR}/feme_warp_compiler.dll")
+    message(FATAL_ERROR
+      "Use a separate build directory for the runtime-only compiler-service package")
+  endif()
   add_library(warp-compiler-shim SHARED
     ../windows-adapter-bootstrap/BootstrapStub.cpp
     ../windows-adapter-bootstrap/WarpHeap.cpp
@@ -516,7 +538,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     LINK_DEPENDS "${FEME_WARP_COMPILER_DLL};${FEME_WARP_COMPILER_WORKER}")
   add_custom_command(TARGET warp-compiler-shim POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_DLL}"
-      "${WARP_COMPILER_OUTPUT_DIR}/feme_warp_compiler.dll"
+      "${WARP_COMPILER_OUTPUT_DIR}/${FEME_WARP_COMPILER_MODULE_NAME}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FEME_WARP_COMPILER_WORKER}"
       "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe")
   add_executable(warp-compiler-harness
@@ -526,8 +548,17 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   set_target_properties(warp-compiler-harness PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${WARP_COMPILER_OUTPUT_DIR}")
   target_link_libraries(warp-compiler-harness PRIVATE d3d12 dxgi d3dcompiler)
+  if(FEME_WARP_COMPILER_SERVICE)
+    target_compile_definitions(warp-compiler-shim PRIVATE
+      FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
+    target_compile_definitions(warp-compiler-harness PRIVATE
+      FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
+  endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(FEME_WARP_PROFILE_VERSION 242)
+  if(FEME_WARP_COMPILER_SERVICE)
+    set(FEME_WARP_PROFILE_VERSION 243)
+  endif()
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
   set(FEME_WARP_UAV_ALIAS_HISTORY_GATES "")

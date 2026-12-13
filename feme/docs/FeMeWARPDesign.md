@@ -1807,10 +1807,48 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint303 exposes that native route in a separate experimental
+stock-runtime interposition package. The standalone
+windows-warp-interposition CMake option FEME_WARP_COMPILER_SERVICE defaults
+OFF. With it ON, supply the real feme_warp_runtime.dll and its import library
+through FEME_WARP_COMPILER_DLL and FEME_WARP_COMPILER_LIBRARY, and use a
+separate build directory. The worker must already exist beside the input DLL.
+Do not rename the compatibility DLL or mix it into a runtime-only package.
+The existing default compiler package remains available independently.
+
+Both the shim and public harness select the service mode consistently. The
+shim imports only the runtime DLL; its actual link has no compiler/IR/ORC/
+Object libraries. The harness requires the runtime's exact seventeen exports,
+the expected module-relative path and source revision, and absence of the
+compatibility compiler DLL before and after application execution. The
+default harness retains its exact twenty-one-export compatibility audit.
+The harness can intentionally load independent D3DCompiler/DXC or Vulkan
+components; absence of the FeMe compiler DLL is not a claim that those
+independent components contain no compiler.
+
+The generated inventory identifies admitted-worker-experimental and the
+actual runtime module in schema243, versus legacy-in-process in schema242;
+compiler_policy_final remains false. Twenty-two focused public controls
+exercise owned/reference device/refusal contracts, raw/DXIL dispatch,
+retained replay, wide image metadata, comparison/static/FP16 cube-array
+samplers, counters, indirect dispatch, root validation and fences.
+These controls do not establish the entire public matrix or W2 closure.
+
+The default compatibility package's existing eleven-phase public quota gate
+is unchanged. Its four-MiB fixture cannot initialize the experimental service
+package: the enforced 256MiB worker private window is admitted before process
+creation, and the first initialization shader returns E_OUTOFMEMORY with no
+device. Preserve that failing experimental quota evidence, not a passing
+classification or a reason to bypass admission. Final worker policy,
+construction/loader/thread/address lifetime accounting and equivalent
+phase-specific public denial/recovery evidence remain prerequisites for
+default production selection.
+
 Checkpoint302 adds an opt-in native createShader service route. The
 FEME_BOOTSTRAP_WARP_COMPILER_SERVICE definition is selected only by the
-runtime-only native integration target, not the existing public compiler
-profile. Preserve stage validation and publication/ownership rules; route both
+runtime-only native integration target at that checkpoint; checkpoint303
+also selects it explicitly in the experimental package, not by default.
+Preserve stage validation and publication/ownership rules; route both
 legacy words and DXIL programs through the generic admitted-stage service,
 not the compute-only wrapper. Use the actual native ledger's matching atomic
 transfer adapter.

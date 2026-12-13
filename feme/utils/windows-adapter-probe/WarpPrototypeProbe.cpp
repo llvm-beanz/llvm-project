@@ -185,18 +185,31 @@ constexpr const char *WarpExports[] = {
     "OpenAdapter10_2",
     "OpenAdapter12"};
 
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+constexpr const wchar_t *CompilerModuleName = L"feme_warp_runtime.dll";
+#else
+constexpr const wchar_t *CompilerModuleName = L"feme_warp_compiler.dll";
+#endif
+
 constexpr const char *CompilerExports[] = {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+    "FeMeWarpCompileShaderWorker",
+    "FeMeWarpGetCompilerWorkerPath",
+#else
     "?registerImplicitTypeID@FallbackTypeIDResolver@detail@mlir@@KA?AVTypeID@3@"
     "VStringRef@llvm@@@Z",
     "FeMeWarpCompileDXILProgram",
     "FeMeWarpCompileRawDXBC",
+#endif
     "FeMeWarpCompilerRevision",
     "FeMeWarpPackUAVClear",
     "FeMeWarpCreateComputePipeline",
     "FeMeWarpCreateComputeDispatchWorkspace",
     "FeMeWarpGetComputeBindingRequirement",
     "FeMeWarpValidateComputeRootBufferAddress",
+#ifndef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     "FeMeWarpValidateComputeRootSignature",
+#endif
     "FeMeWarpValidateNormalizedComputeRoot",
     "FeMeWarpCreateVertexPipeline",
     "FeMeWarpDestroyCompiledShader",
@@ -206,8 +219,11 @@ constexpr const char *CompilerExports[] = {
     "FeMeWarpDispatchCompute",
     "FeMeWarpDispatchComputeWithWorkspace",
     "FeMeWarpRetainComputePipeline",
+#ifndef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
     "__jit_debug_descriptor",
-    "__jit_debug_register_code"};
+    "__jit_debug_register_code",
+#endif
+};
 
 #ifdef FEME_WARP_COEXIST
 struct CoexistState {
@@ -15285,11 +15301,15 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   if (!Reference && SUCCEEDED(Result)) {
     Result = checkExports(Module, WarpExports);
-    HMODULE Compiler = GetModuleHandleW(L"feme_warp_compiler.dll");
+    HMODULE Compiler = GetModuleHandleW(CompilerModuleName);
     if (Compiler && SUCCEEDED(Result))
       Result = checkExports(Compiler, CompilerExports);
     else if (!ExpectShaderRejection && SUCCEEDED(Result))
       Result = report("Missing owned compiler exports", E_FAIL);
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+    if (GetModuleHandleW(L"feme_warp_compiler.dll") && SUCCEEDED(Result))
+      Result = report("Unexpected in-process compiler dependency", E_FAIL);
+#endif
   }
   if (SubmissionAdmission) {
     if (SUCCEEDED(Result))
@@ -15498,15 +15518,15 @@ int wmain(int Argc, wchar_t **Argv) {
     ValidOwned &= DeviceLuid.HighPart == Desc.AdapterLuid.HighPart &&
                   DeviceLuid.LowPart == Desc.AdapterLuid.LowPart &&
                   Device->GetNodeCount() == 1;
-    HMODULE Compiler = GetModuleHandleW(L"feme_warp_compiler.dll");
+    HMODULE Compiler = GetModuleHandleW(CompilerModuleName);
     using RevisionFn = const char *(*)();
     auto Revision = Compiler ? reinterpret_cast<RevisionFn>(GetProcAddress(
                                    Compiler, "FeMeWarpCompilerRevision"))
                              : nullptr;
     const char *Source = Revision ? Revision() : nullptr;
     std::wstring Expected =
-        ModulePath.substr(0, ModulePath.find_last_of(L'\\')) +
-        L"\\feme_warp_compiler.dll";
+        ModulePath.substr(0, ModulePath.find_last_of(L'\\')) + L"\\" +
+        CompilerModuleName;
     DWORD CompilerLength =
         Compiler ? GetModuleFileNameW(Compiler, Path, ARRAYSIZE(Path)) : 0;
     ValidOwned &= CompilerLength && CompilerLength < ARRAYSIZE(Path) &&
@@ -15517,6 +15537,12 @@ int wmain(int Argc, wchar_t **Argv) {
       std::wprintf(L"Owned compiler: %ls\n", Path);
       std::printf("Compiler source revision: %s\n", Source);
     }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+    ValidOwned &= !GetModuleHandleW(L"feme_warp_compiler.dll");
+    if (ValidOwned)
+      std::puts(
+          "Compiler execution: isolated worker, no in-process FeMe compiler DLL");
+#endif
   }
   Device.Reset();
   Adapter.Reset();
