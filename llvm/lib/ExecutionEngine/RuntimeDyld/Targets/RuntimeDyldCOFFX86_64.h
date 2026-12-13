@@ -16,6 +16,7 @@
 #include "../RuntimeDyldCOFF.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Object/COFF.h"
+#include "llvm/Support/MathExtras.h"
 
 #define DEBUG_TYPE "dyld"
 
@@ -252,6 +253,8 @@ public:
     case COFF::IMAGE_REL_AMD64_ADDR32NB: {
       uint8_t *Displacement = (uint8_t *)ObjTarget;
       Addend = readBytesUnaligned(Displacement, 4);
+      if (RelType != COFF::IMAGE_REL_AMD64_ADDR32NB)
+        Addend = SignExtend64<32>(Addend);
 
       if (IsExtern)
         std::tie(Offset, RelType, Addend) = generateRelocationStub(

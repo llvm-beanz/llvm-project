@@ -40,6 +40,18 @@ inst1:
 .Ltmp2:
 	.seh_endproc
 
+        .globl negative_addend
+# rtdyld-check: decode_operand(negative_addend, 4) = \
+# rtdyld-check:   (__real400921f9f01b866e - 1) - next_pc(negative_addend)
+negative_addend:
+        leaq __real400921f9f01b866e-1(%rip), %rax
+
+        .globl positive_addend
+# rtdyld-check: decode_operand(positive_addend, 4) = \
+# rtdyld-check:   (__real400921f9f01b866e + 1) - next_pc(positive_addend)
+positive_addend:
+        leaq __real400921f9f01b866e+1(%rip), %rax
+
 	.globl	call_to_dllimport
         .p2align	4, 0x90
 # Check calls to dllimports.
