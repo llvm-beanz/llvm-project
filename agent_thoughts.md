@@ -156587,3 +156587,61 @@ only the runtime DLL and actually invokes the existing createShader entry;
 then integrate the standalone public package with truthful quota adaptation.
 Do not silently enable experimental worker limits as final product policy,
 repeat rejected unknown-layout HRESULT guesses or waive remaining operations.
+
+# W2 native service integration and public packaging (checkpoints302-303)
+
+Continued implementation through the actual native shader entry and then an
+explicitly selected stock-runtime package. Native commit6182af8ce4a2
+pre-admits its worker-path buffer, resolves beside the runtime DLL, passes the
+real native transfer adapter and preserves generic-stage, failure/publication
+and ownership rules without a direct fallback. Raw/original-DXIL compute and
+vertex controls cover path/artifact denial, untouched private storage,
+unpublished failures, real non-OOM compilation errors and healthy recreation.
+The shared fixture selector is test-only, not a shallow replacement for
+production serialized-container or root validation.
+
+The full native run initially exposed a genuine pre-existing MLIR OOM bug:
+regex allocation failure made a valid dialect namespace fail an assertion,
+escaping the worker's tagged allocation-failure path. First reproduce the
+allocation independently of FeMe in a standalone MLIRIR-linked executable.
+All twelve grammar cases remain unchanged while tracked C++ allocations fall
+from twelve to zero after the allocation-free predicate. Add grammar edges to
+DialectTest, run its five units and commit only MLIR files inbf010fbd4969.
+Three actual low-limit worker runs subsequently return tagged E_OUTOFMEMORY,
+allocation-failure=1 and zero active children. Do not mask abort3, change the
+worker's new-handler semantics, inflate slack or apply real host pressure.
+Actual full check-feme then passes4620/970.77s,15 skipped/11 unsupported;
+the failed full log remains preserved. Six focused controls pass17.57s.
+
+Public package commit5d45477a539a deliberately remains experimental and OFF
+by default. A separate build imports the actual runtime DLL and checks its
+exact17 exports, path/revision and absence of the FeMe compiler DLL; legacy
+mode retains21 exports and profile242. Profile243 records the worker backend,
+real module and final-policy=false. Wrong-DLL and mixed-directory
+configurations fail explicitly and both packages are restored afterward.
+The public harness can intentionally load independent D3DCompiler/DXC or
+Vulkan, so describe this as absence of the in-process FeMe compiler DLL,
+not absence of every compiler from the application.
+
+Twenty-two distinct public controls pass across smoke/refusal1.67s,
+raw/DXIL command/root/fence20.45s and image/sampler/counter/indirect10.14s.
+Actual final shim/runtime/native-host links exclude compiler/IR/ORC/Object
+and compatibility import libraries. After rebuilding functional5d45477a539a,
+all three revision exports match and both packages' DLL/worker hashes match
+the main binaries. The final actual check-feme selection passes6/18.27s,
+service public execution/metadata4/5.52s and default public controls6/77.14s,
+including all eleven genuine quota phases, residency/fences and recovery.
+Logs and exact scope are recorded in WARPRoadmap.md.
+
+The new public route identifies the next concrete integration problem instead
+of hiding it: the unchanged4MiB quota fixture cannot initialize its first
+shader because the experimental worker's256MiB window is pre-admitted.
+The actual failure log shows E_OUTOFMEMORY before device creation, not device
+removal or a passing quota scenario. Keep legacy quota evidence intact while
+designing selected worker policy/accounting and equivalent service-specific
+public phase denial/recovery. Also finish loader/additional-thread/address
+lifetimes, unknown-layout import or a verified clean-refusal contract and the
+remaining binding/resource/state/queue matrices. Do not quietly approve the
+experimental limit, bypass accounting, fake old phase diagnostics, add a
+refusal exception or mark W2 complete. Continue implementation from this
+measured boundary rather than treating the open gates as permission to stop.
