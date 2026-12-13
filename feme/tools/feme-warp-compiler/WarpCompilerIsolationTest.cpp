@@ -884,6 +884,14 @@ SIZE_T attributeBytes() {
   return Attributes::size(Bytes) == S_OK ? allocationBytes(Bytes) : 0;
 }
 
+SIZE_T supervisorScratchBytes() {
+  return feme::warp::detail::allocationBytes(32768 * sizeof(wchar_t));
+}
+
+SIZE_T supervisorScratchChargeBytes() {
+  return supervisorScratchBytes() + sizeof(feme::probe::WarpMemoryReservation);
+}
+
 SIZE_T attributeChargeBytes() {
   return attributeBytes() + sizeof(feme::probe::WarpMemoryReservation);
 }
@@ -4182,7 +4190,8 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  auto Remaining = artifactOwnerChargeBytes() + WorkerChargeBytes - 1;
+  auto Remaining = artifactOwnerChargeBytes() + supervisorScratchChargeBytes() +
+                   WorkerChargeBytes - 1;
   if (Limit <= Before || Remaining >= Limit - Before) {
     std::fputs("Insufficient allowance for worker admission control\n", stderr);
     return false;
@@ -4218,6 +4227,7 @@ bool testWorkerAdmission(const std::uint32_t *Words, std::uint32_t Count,
       Result == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) && Creation.Good &&
       Creation.Calls == 1 && !Creation.Created && !Creation.Fail &&
       Creation.Charged == Before + artifactOwnerChargeBytes() +
+                              supervisorScratchChargeBytes() +
                               WorkerChargeBytes + transportChargeBytes(Count) +
                               attributeChargeBytes() + startupChargeBytes() &&
       feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
@@ -4234,7 +4244,7 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
     bool Good = true;
     FeMeWarpMemoryCallbacks *Source = nullptr;
     void *Window = nullptr;
-    std::array<std::uint64_t, 4> Bytes{};
+    std::array<std::uint64_t, 5> Bytes{};
     FeMeWarpMemoryCallbacks callbacks() {
       FeMeWarpMemoryCallbacks Memory;
       Memory.Context = this;
@@ -4286,8 +4296,8 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
       !Unpaired.Calls && !Unpaired.Releases && !Creation.Calls;
   Creation.Active = false;
   unsigned StartupAdmission = 0;
-  for (unsigned Case : {0, 2, 3, 4, 5, 6, 1}) {
-    auto Deny = Case == 1 ? StartupAdmission : (Case == 6 ? 1 : Case);
+  for (unsigned Case : {0, 2, 3, 4, 5, 6, 7, 1}) {
+    auto Deny = Case == 1 ? StartupAdmission : (Case == 7 ? 1 : Case);
     Admission State;
     State.Deny = Deny;
     auto Memory = State.callbacks();
@@ -4312,21 +4322,22 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
             Creation.Created == unsigned(!Deny) &&
             feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
             After == Before;
-    std::array<std::uint64_t, 4> Expected{artifactOwnerBytes(), WorkerLimit,
-                                          transportBytes(Count),
-                                          attributeBytes()};
+    std::array<std::uint64_t, 5> Expected{
+        artifactOwnerBytes(), supervisorScratchBytes(), WorkerLimit,
+        transportBytes(Count), attributeBytes()};
     for (unsigned I = 0; I < Calls && I < Expected.size(); ++I)
       Good &= State.Bytes[I] == Expected[I];
     if (!Deny) {
       StartupAdmission = State.Calls;
-      Good &= State.Calls > 5 && State.LastBytes == startupBytes() &&
+      Good &= State.Calls > 6 && State.LastBytes == startupBytes() &&
               Creation.Charged ==
-                  Before + artifactOwnerChargeBytes() + WorkerChargeBytes +
+                  Before + artifactOwnerChargeBytes() +
+                      supervisorScratchChargeBytes() + WorkerChargeBytes +
                       transportChargeBytes(Count) + attributeChargeBytes() +
                       startupChargeBytes();
     }
     if (Case == 1)
-      Good &= StartupAdmission > 5 && State.LastBytes == startupBytes();
+      Good &= StartupAdmission > 6 && State.LastBytes == startupBytes();
   }
   std::printf("Worker caller-callbacks=1 non-oom=1 snapshot=1 window=1 "
               "transport=1 attributes=1 startup=1 inspection=1 adapter=1 "
@@ -4342,9 +4353,9 @@ bool testStartupAdmission(const std::uint32_t *Words, std::uint32_t Count,
   auto ChargedBytes = startupChargeBytes();
   if (!Bytes || feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
     return false;
-  auto Remaining = artifactOwnerChargeBytes() + WorkerChargeBytes +
-                   transportChargeBytes(Count) + attributeChargeBytes() +
-                   ChargedBytes - 1;
+  auto Remaining = artifactOwnerChargeBytes() + supervisorScratchChargeBytes() +
+                   WorkerChargeBytes + transportChargeBytes(Count) +
+                   attributeChargeBytes() + ChargedBytes - 1;
   if (Limit <= Before || Remaining >= Limit - Before) {
     std::fputs("Insufficient allowance for startup admission control\n",
                stderr);
@@ -4499,11 +4510,19 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
   const auto &Native = feme::probe::getWarpMemoryCallbacks();
   struct Admission {
     unsigned Calls = 0;
+    std::uint64_t Bytes = 0;
+    HRESULT Result = S_OK;
   } StateAdmission;
   auto Memory = Native;
   Memory.Context = &StateAdmission;
-  Memory.Reserve = [](void *Context, std::uint64_t Bytes, void **Token) {
-    ++static_cast<Admission *>(Context)->Calls;
+  Memory.Reserve = [](void *Context, std::uint64_t Bytes,
+                      void **Token) -> std::int32_t {
+    auto &S = *static_cast<Admission *>(Context);
+    ++S.Calls;
+    S.Bytes = Bytes;
+    *Token = nullptr;
+    if (FAILED(S.Result))
+      return S.Result;
     const auto &Native = feme::probe::getWarpMemoryCallbacks();
     return Native.Reserve(Native.Context, Bytes, Token);
   };
@@ -4553,6 +4572,27 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
   }
   Good &=
       feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
+
+  for (auto Expected : {E_OUTOFMEMORY, E_ACCESSDENIED}) {
+    {
+      ArtifactOwner Owner;
+      if (createArtifact(Owner, Memory))
+        return false;
+      feme::warp::CompilerJobRequest Config;
+      Config.Words = Words;
+      Config.Count = Count;
+      Config.Path = Path;
+      Config.Transfer = feme::probe::transferWarpMemory;
+      auto Calls = StateAdmission.Calls;
+      StateAdmission.Result = Expected;
+      auto Result = feme::warp::runCompilerWorker(*Owner, Config);
+      StateAdmission.Result = S_OK;
+      Good &= Result == Expected && StateAdmission.Calls == Calls + 1 &&
+              StateAdmission.Bytes == supervisorScratchBytes();
+    }
+    Good &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+            After == Before;
+  }
 
   auto **Slot = feme::warp::test::findImportSlot("CloseHandle");
   if (!Slot) {
@@ -4623,9 +4663,10 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
   }
   Good &=
       feme::probe::getWarpMemoryBudget(Limit, After) == S_OK && After == Before;
-  std::printf("Generic compiler supervisor input=6 cleanup=1 primary=1 "
-              "counter-free=1 positive=1 restored=%u: %s\n",
-              unsigned(Restored), Good ? "PASS" : "FAIL");
+  std::printf(
+      "Generic compiler supervisor input=6 scratch=2 cleanup=1 primary=1 "
+      "counter-free=1 positive=1 restored=%u: %s\n",
+      unsigned(Restored), Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -5518,8 +5559,8 @@ int wmain(int Argc, wchar_t **Argv) {
         Creation.Active = true;
         Good &= run(Words, Count, DXIL, Mode, Bindings, Externals);
         Creation.Active = false;
-        auto Expected = Before + WorkerChargeBytes +
-                        artifactOwnerChargeBytes() +
+        auto Expected = Before + supervisorScratchChargeBytes() +
+                        WorkerChargeBytes + artifactOwnerChargeBytes() +
                         transportChargeBytes(Count) + attributeChargeBytes() +
                         startupChargeBytes();
         bool Precharged = Creation.Good && Creation.Calls == 1 &&

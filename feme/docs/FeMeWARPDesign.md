@@ -1807,6 +1807,26 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint304 moves the generic supervisor's command-line, suspended-image
+path and loaded-module path buffers into one caller-admitted TransportStorage
+allocation with capacity32768 wide characters. These uses are sequential;
+borrow the same checked span instead of nesting independent large stack
+arrays. Admission precedes the worker window and native job/process work.
+Keep the original worker-path input distinct from the writable command/path
+scratch and preserve existing formatting, truncation and native error rules.
+
+The existing storage helper rounds actual backing before admission, snapshots
+callbacks, frees backing before retiring its charge and retains the charge on
+failed cleanup. Scratch stays alive through supervisor completion and cleanup,
+but the child borrows none of it after CreateProcessW; uncertain child
+retirement does not turn this parent-only temporary into retained child
+backing. Denied scratch admission preserves original OOM/non-OOM errors and
+rolls back before later worker resources are constructed.
+
+This removes those three fixed supervisor arrays, not every PE-inspection
+stack object, worker additional-thread/address lifetime, final compiler
+policy or service-specific public quota obligation.
+
 Checkpoint303 exposes that native route in a separate experimental
 stock-runtime interposition package. The standalone
 windows-warp-interposition CMake option FEME_WARP_COMPILER_SERVICE defaults

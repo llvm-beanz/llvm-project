@@ -10,6 +10,7 @@
 #include "WarpCompilerJobs.h"
 #include "WarpCompilerLaunchStorage.h"
 #include "WarpCompilerStartupImage.h"
+#include "llvm/ADT/ArrayRef.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,7 +29,8 @@ using namespace feme::warp::detail;
 namespace {
 HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
                       const CompilerStartupImage &Image,
-                      const wchar_t *ExpectedName) {
+                      const wchar_t *ExpectedName,
+                      llvm::MutableArrayRef<wchar_t> PathBuffer) {
   CONTEXT Context{};
   Context.ContextFlags = CONTEXT_FULL;
   if (!GetThreadContext(Process.hThread, &Context))
@@ -54,14 +56,14 @@ HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
       return nativeFailure("Find suspended worker image");
     if (Region.Type == MEM_IMAGE &&
         Region.BaseAddress == Region.AllocationBase) {
-      wchar_t Name[32768];
-      auto Length = GetMappedFileNameW(Process.hProcess, Region.AllocationBase,
-                                       Name, DWORD(std::size(Name)));
+      auto Length =
+          GetMappedFileNameW(Process.hProcess, Region.AllocationBase,
+                             PathBuffer.data(), DWORD(PathBuffer.size()));
       if (!Length)
         return nativeFailure("Identify suspended worker image");
-      if (Length == std::size(Name))
+      if (Length == PathBuffer.size())
         return imageFailure("Truncated suspended worker image path");
-      auto *Slash = std::wcsrchr(Name, L'\\');
+      auto *Slash = std::wcsrchr(PathBuffer.data(), L'\\');
       if (Slash && !_wcsicmp(Slash + 1, ExpectedName)) {
         Result = reservationBytes(Process.hProcess, Region.AllocationBase,
                                   MappedImage);
@@ -85,7 +87,8 @@ HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
 }
 
 HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
-                     unsigned *CleanupCounter) {
+                     unsigned *CleanupCounter,
+                     llvm::MutableArrayRef<wchar_t> PathBuffer) {
   HMODULE Modules[65]{};
   DWORD Needed = 0;
   if (!EnumProcessModules(Process, Modules, sizeof(Modules), &Needed))
@@ -101,16 +104,15 @@ HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
   SIZE_T MappedBytes = 0;
   auto Count = unsigned(Needed / sizeof(HMODULE));
   for (unsigned I = 0; I < Count; ++I) {
-    wchar_t Path[32768]{};
-    auto Length =
-        GetModuleFileNameExW(Process, Modules[I], Path, DWORD(std::size(Path)));
+    auto Length = GetModuleFileNameExW(Process, Modules[I], PathBuffer.data(),
+                                       DWORD(PathBuffer.size()));
     if (!Length)
       return nativeFailure("Locate loaded compiler image");
-    if (Length == std::size(Path))
+    if (Length == PathBuffer.size())
       return imageFailure("Truncated loaded compiler image path");
     CompilerHandle File(CleanupCounter,
-                        CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ,
-                                    nullptr, OPEN_EXISTING,
+                        CreateFileW(PathBuffer.data(), GENERIC_READ,
+                                    FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                     FILE_ATTRIBUTE_NORMAL, nullptr));
     if (File.Value == INVALID_HANDLE_VALUE)
       return nativeFailure("Open loaded compiler image identity");
@@ -134,8 +136,8 @@ HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
         }
     }
     if (!Known) {
-      std::fprintf(stderr, "Unadmitted compiler image: %ls bytes=%zu\n", Path,
-                   Bytes);
+      std::fprintf(stderr, "Unadmitted compiler image: %ls bytes=%zu\n",
+                   PathBuffer.data(), Bytes);
       return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     }
     MappedBytes += Bytes;
@@ -213,7 +215,14 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
     return E_INVALIDARG;
   }
   const auto *ExpectedName = Slash + 1;
-  HRESULT Result = S_OK;
+  constexpr std::size_t PathCapacity = 32768;
+  TransportStorage Scratch(CleanupCounter);
+  HRESULT Result =
+      Scratch.reserve(&Artifact.Memory, PathCapacity * sizeof(wchar_t));
+  if (Result)
+    return Result;
+  llvm::MutableArrayRef<wchar_t> PathBuffer(
+      reinterpret_cast<wchar_t *>(Scratch.Data), PathCapacity);
   feme::warp::CompilerMemoryLease WorkerCharge;
   Result = WorkerCharge.reserve(&Artifact.Memory, WorkerLimit);
   if (Result)
@@ -279,8 +288,8 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
                                  nullptr))
     return nativeFailure("Set creation-time job and handle list");
 
-  wchar_t Command[32768];
-  if (swprintf_s(Command, L"\"%s\" --worker %llu %llu %llu %llu", Path,
+  if (swprintf_s(PathBuffer.data(), PathBuffer.size(),
+                 L"\"%s\" --worker %llu %llu %llu %llu", Path,
                  static_cast<unsigned long long>(
                      reinterpret_cast<ULONG_PTR>(Shared.Mapping)),
                  static_cast<unsigned long long>(
@@ -302,14 +311,14 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   Startup.StartupInfo.hStdError = Diagnostics.Value;
   Startup.lpAttributeList = Attr.Data;
   PROCESS_INFORMATION Info{};
-  if (!CreateProcessW(Path, Command, nullptr, nullptr, TRUE,
+  if (!CreateProcessW(Path, PathBuffer.data(), nullptr, nullptr, TRUE,
                       CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT |
                           CREATE_NO_WINDOW,
                       nullptr, nullptr, &Startup.StartupInfo, &Info))
     return nativeFailure("CreateProcessW compiler worker");
   Child Process(Job.Value, Info, std::move(WorkerCharge), Shared, Image,
                 CleanupCounter);
-  Result = verifyStartup(Info, Image, ExpectedName);
+  Result = verifyStartup(Info, Image, ExpectedName, PathBuffer);
   if (Result)
     return Result;
   BOOL InJob = FALSE;
@@ -341,7 +350,8 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   }
   if (M.Started != 1 || M.Initialized != 1)
     return imageFailure("Invalid initialized compiler reply");
-  Result = verifyLoader(Process.Process.Value, Image, CleanupCounter);
+  Result =
+      verifyLoader(Process.Process.Value, Image, CleanupCounter, PathBuffer);
   if (Result)
     return Result;
   struct {
