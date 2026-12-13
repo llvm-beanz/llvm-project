@@ -156355,3 +156355,43 @@ SPIR-V regression and unit suites also pass. FeMe validation confirmed the
 FeMe CPU Vulkan Device and used the existing assertions-enabled, cached,
 PCH-disabled build. The resolved merge is staged but left uncommitted for the
 user to finalize.
+
+# Repair the post-merge FeMe Vulkan offload suite
+
+Reproduced 27 failures and two unexpected passes against the rebuilt FeMe CPU
+Vulkan Device. Removing the intermediate SPIR-V element-aligned-vector data
+layout repaired 20 failures: LLVM export had baked 12-byte vector-three array
+strides into GEPs, while the native CPU pipeline stored those elements at
+16-byte strides. Keep the LLVM module's vector alignment consistent with the
+type converter; explicit packed physical layouts remain unchanged. Added an
+LLVM IR regression checking the actual 16-byte indexing stride.
+
+Added OpGroupNonUniformQuadBroadcast import/export and verification to MLIR
+and lowered it in FeMe through the existing wave-readlane intrinsic, selecting
+the source inside the current invocation's quad. Preserve pre-1.5 constant
+index restrictions and normalize valid narrow/wide integer indices to the
+intrinsic's i32 lane ID. Binary round-trip, invalid-scope/index, vector-half,
+and narrow/wide-index regression cases cover the affected phases.
+
+Applied the existing external WaveActiveMax and push-constant patches.
+WaveActiveMax now uses unique in-bounds invocations and the specified Vulkan
+negative-infinity result. The remaining byte-address fixture allocated only
+two or ten bytes despite DXC's full-word loads/stores; pad storage to complete
+words rather than weaken descriptor bounds. Qualify the obsolete Darwin
+SPIRV-Cross frac expected failure for non-FeMe drivers. Mandelbrot performs a
+finite 16-million-pixel dispatch and completes its golden-image comparison
+with an explicit per-test wait budget, leaving the driver default unchanged.
+Committed the isolated auxiliary repairs and saved the new changes as patch
+0006 so they survive auxiliary-checkout replacement.
+
+Final complete check-hlsl-feme-vk: 583 passed, 39 expected failures, 308
+unsupported, zero failures and zero unexpected passes. Mandelbrot completed
+in about 9.5 seconds. Full check-feme: 4593 passed, 38 unsupported, zero
+failures. Affected MLIR SPIR-V regression suites: 236 passed, three unsupported;
+import/export and type-conversion unit suites also passed. Used the existing
+assertions-enabled sccache build with PCH disabled and confirmed FeMe device
+identity before each Vulkan invocation.
+
+Keep the source fixes in small commits, with the MLIR addition isolated from
+FeMe and these notes committed separately. Upstream the isolated external test
+repairs when possible; until then reapply the documented patch series.
