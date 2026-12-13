@@ -156518,3 +156518,33 @@ W2(a-d) binding/view/counter, resource/sampling/footprint, state/query/indirect
 and cross-queue/removal matrices. Existing extraction and compiler-only tests
 are prerequisites, not public closure evidence. No capability, admission,
 residency or sharing contract is narrowed, and W2 is not struck through.
+
+# W2 public quota follow-up (checkpoint300)
+
+Continued the requested implementation instead of treating unresolved W2
+contracts as permission to stop. Commit1afb4a58f37c fixes the concrete x64
+public quota failure. The compiler success-boundary calibration now runs only
+after the existing recording/groupshared/dispatch scenarios retire; their
+original holder sizes and actual denial phases are preserved. Bounded public
+query-heap and pipeline calls locate the native success boundary, then a finite
+denial window reaches the required reflection and shared-control-block phases.
+Each attempt checks null/error contracts and device health; releasing the
+query storage restores successful compiler admission.
+
+The complete registered quota control and its five adjacent public controls
+pass6/76.41seconds in `build-rel\feme-w2-quota-final.log`. All eleven required
+phase diagnostics, real residency/fence operations and final recovery pass.
+The helper gives only this longer control180seconds and leaves other tests
+at30seconds. Separate generated suites preserve existing public test names;
+the obsolete root-level copy is removed during reconfiguration. The initial
+three-case calibration run passes77.30seconds. No ARM64 rerun is claimed.
+The earlier failing and timed-out experiments remain historical evidence,
+not the current result. The main FeMe runtime/compiler sources are unchanged
+by this standalone-harness checkpoint; the prior full4619-pass result remains
+the recorded main-suite baseline.
+
+No public ABI, profile, capability, production admission or refusal policy is
+changed. This fixes a real acceptance-harness portability defect, not the
+underlying unaccounted compiler construction. Continue with compiler-free
+production packaging and admitted frontend routing, while keeping strict
+serialized-container validation and all remaining W2 public gates intact.
