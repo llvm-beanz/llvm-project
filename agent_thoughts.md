@@ -156437,3 +156437,84 @@ a 200-millisecond stall budget and 50-millisecond hard limit. Changed-range
 formatting and patch replay checks pass; assertions, sccache, and disabled PCH
 remain enabled in the existing build. Preserve unrelated worktree changes and
 upstream the isolated external patch when possible.
+
+# Windows x64 FeMe regression repair and W2 acceptance audit (2026-12-13)
+
+The requested first checkpoint is complete. The original actual `check-feme`
+run discovered 4643 cases: 4564 passed, 53 failed, 15 skipped and 11 unsupported.
+The final actual target discovers 4645: 4619 passed, 15 skipped, 11 unsupported,
+zero failures, in 950.82 seconds. The extra two cases are focused regressions;
+the skipped/unsupported counts are unchanged. Logs are retained under
+`build-rel\feme-suite-{baseline,repaired}.log`, with the successful explicit
+FeMe CPU Vulkan ICD preflight in `feme-suite-vulkan-preflight.log`.
+
+The isolated external LLVM fix is 5dbd4ab816da. A negative x64 COFF REL32 addend
+was zero-extended, creating a spurious approximately 4 GiB displacement. The
+standalone reproducer fails before sign extension and passes afterward, as do
+the adjacent COFF IMGREL and SECREL controls. An earlier contiguous-section
+allocation experiment did not address the cause and is completely removed.
+
+FeMe commit 63491482359b sets imported shader modules' native triples before
+optimization and native code generation. LLJIT does not replace a nonempty
+shader triple, and libcall selection consults that triple. The added
+baseline-x86 floor/round unit reproduces the fatal missing-libcall failure
+without retargeting; all 12 JITEngine cases pass with the fix. Both original
+large WARP image/sampler fixtures also pass.
+
+Commit 2e3b327d7006 builds compiler-rt's existing half conversions for Win64
+with their correct half ABI and registers their addresses in object-mode ORC.
+Generic AOT objects remain generic rather than requiring F16C. The new
+conversion test covers signed zero, subnormals, underflow, ties-to-even,
+infinities, NaN, finite limits, overflow, replay and partial-wave guards.
+It reproduces unresolved helpers before the fix. It and four original AOT
+fixtures pass after the fix, followed by the complete successful suite.
+
+The no-PCH configuration required a large rebuild. Builds stayed bounded
+after stopping our initial unbounded invocation. One sccache object-persistence
+Access Denied failure was retained separately; the bounded cached retry
+succeeded. The shared cache server and machine-wide driver configuration were
+not changed. Missing psutil was installed only into ignored build-local
+storage for process-local lit timeouts. Known disposable diagnostic objects
+and the extracted dependency's download archive are removed; logs are kept.
+
+The subsequent W2 public audit found another infrastructure regression:
+standalone probes supplied a removed ShTest constructor argument.
+Commit a28d59e64a4f fixes it. The required pinned WARP 1.0.19 reference is
+restored in ignored build-local storage, retaining certificate verification
+and the existing x64 hash. The official v2 NuGet endpoint worked after both
+curl and Python failed TLS negotiation against the v3 flat-container endpoint.
+Current main/package compiler and worker hashes match; the compiler reports
+implementation revision 2e3b327d7006.
+
+W2 is not complete. Five current public controls pass: owned/reference buffer
+execution, reserved-buffer and MSAA refusal, and invalid-budget refusal.
+The complete public memory-admission control still fails on x64 because
+its reflection/control-block cases instead deny mapped JIT storage. Its
+phase-specific diagnostics remain required. A bounded public-success-boundary
+calibration experiment exposed those phases but exceeded the existing timeout
+and changed later groupshared headroom, admitting its intended over-cap PSO.
+That unsuccessful experiment is fully reverted, and the packaged harness is
+rebuilt from restored source. The current six-case result is five passes and
+one failure in 10.22 seconds, not full public acceptance. Preserve
+`build-rel\feme-w2-public-current.log`, package provenance and the separate
+failed/time-out `feme-w2-quota-*` logs.
+
+The closure-critical foreign-layout contract is still unresolved, not
+silently excluded. Current code already validates imported metadata during
+private sizing and before publishing open ownership. Rechecked Microsoft
+open/size callback documentation gives no verified unsupported-import
+HRESULT mapping or early-refusal guarantee; newer GUID layouts do not decode
+legacy UNKNOWN layouts. Prior failing HRESULT substitutions are not permission
+to report removal as clean refusal, substitute OOM, or create a new exception.
+This is a missing verified contract/architecture decision, not a proof that
+every possible implementation is impossible.
+
+Next steps are recorded explicitly in WARPRoadmap.md: resolve that import or
+clean-refusal contract under the accepted policy; finish compiler construction,
+retained-memory and production worker routing, including strict serialized
+container/runtime separation; make the entire public quota scenario portable
+without losing later denial/recovery controls; and complete the remaining
+W2(a-d) binding/view/counter, resource/sampling/footprint, state/query/indirect
+and cross-queue/removal matrices. Existing extraction and compiler-only tests
+are prerequisites, not public closure evidence. No capability, admission,
+residency or sharing contract is narrowed, and W2 is not struck through.
