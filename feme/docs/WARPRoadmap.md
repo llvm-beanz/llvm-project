@@ -1366,6 +1366,45 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler-free service DLL (checkpoint301)
+
+Commit26a7e82ec129 links the admitted service/runtime leaves into a distinct
+feme_warp_runtime.dll. Its version1 request ABI is additive to unchanged
+bridge24 and carries an explicit atomic transfer adapter without extending
+the existing memory-callback record. Requests/callbacks are snapshotted before
+admission; failures preserve Info, clear output and retain the original error.
+Sibling-worker discovery is relative to the runtime DLL. There is no direct
+compiler fallback.
+
+The actual DLL link contains no compiler, IR, ORC or Object libraries; the x64
+artifact is1586688bytes versus87370752 for the compatibility compiler DLL.
+The new DLL deliberately omits direct compilation and serialized-container
+root validation, preserving those unchanged compatibility exports and their
+strict reader. A new import-library-linked process proves the old compiler DLL
+is absent before and after actual worker compilation, then retains and replays
+guarded raw-UAV code after compiled-wrapper destruction. Invalid requests,
+non-OOM admission refusal, descriptor snapshots and full ledger retirement
+pass alongside the existing isolation and direct dispatch controls:3/9.91s.
+The actual `check-feme` target passes4620 expanded cases in927.71s:
+4646 discovered,15 skipped,11 unsupported and no failures. Before the final
+deadline edge case, this adds exactly the new runtime-service fixture.
+The infinite-timeout rejection regression fails without its guard, then the
+final actual `check-feme` selection passes all three affected controls in5.10s.
+
+After committing, all three rebuilt revision exports match26a7e82ec129;
+packaged compiler/worker SHA256s match the main binaries, the runtime's actual
+link is reaudited and legacy export names/ordinals are unchanged. The refreshed
+legacy public package again passes all six controls, including eleven genuine
+quota phases and recovery, in69.01s. Evidence is in
+`build-rel\feme-w2-runtime-{suite,final,public,provenance}.log`; the deliberate
+pre-fix deadline failure is preserved separately.
+
+This is a physical packaging boundary, not production DDI routing or final
+worker policy. The existing public compiler-profile package still uses the
+compatibility DLL. Full construction admission, production integration,
+unknown-layout import/refusal and the remaining W2 operation matrices stay
+open; W2 is not complete.
+
 ### W2 independent public compiler quota calibration (checkpoint300)
 
 Commit1afb4a58f37c repairs the x64 public memory-admission gate without
