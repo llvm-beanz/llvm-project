@@ -1,0 +1,20 @@
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+// REQUIRES: feme-warp-compiler
+// RUN: dxbc-as %s -o %t.dxbc
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-runtime-test %t.dxbc | FileCheck %s
+
+cs_5_0
+dcl_uav_raw u0
+dcl_temps 1
+dcl_thread_group 1, 1, 1
+ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) r0.x, l(0), u0.xxxx
+iadd r0.x, r0.x, l(37)
+store_raw u0.x, l(0), r0.x
+ret
+
+// CHECK: Runtime DLL compiler-free exports=1 provenance=1: PASS
+// CHECK: Runtime DLL invalid requests cleared=1 untouched=1 unadmitted=1: PASS
+// CHECK: Runtime DLL worker denied=1 recovery=1 snapshot=1 retained=1 replay=1 guards=1 retired=1: PASS

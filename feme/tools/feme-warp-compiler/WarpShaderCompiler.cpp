@@ -35,7 +35,6 @@
 #include "llvm/IR/PassManager.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
-#include "llvm/Support/VCSRevision.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -358,15 +357,6 @@ compileStage(feme::Context &Context, feme::Module Module,
                                 Compiled, Info);
 }
 } // namespace
-
-const char *FeMeWarpCompilerRevision() {
-#ifdef LLVM_REVISION
-  return LLVM_REVISION;
-#else
-  llvm::errs() << "FeMe WARP compiler: build revision unavailable\n";
-  return nullptr;
-#endif
-}
 
 std::int32_t
 feme::warp::compileRawDXBC(const std::uint32_t *Tokens, std::uint32_t Count,

@@ -1807,6 +1807,32 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint301 packages the existing admitted shader service and runtime leaves
+as feme_warp_runtime.dll, with no compiler/IR/ORC/Object dependency. Keep the
+legacy feme_warp_compiler.dll and its existing exports for direct-backend
+compatibility. Share the source-revision implementation between both DLLs and
+the independently linked compiler worker; a shared revision string is not a
+substitute for package hash verification.
+
+The additive compiler-service ABI is version1, independently sized/versioned
+from unchanged shader bridge24. Its request carries borrowed words/path,
+explicit DXIL selection, the matching atomic memory-transfer adapter and a
+bounded worker deadline. Capture request and memory callback descriptors before
+admission; contexts outlive derived runtime owners. Unknown flags, size/version
+mismatches and invalid service inputs fail explicitly, clear output and preserve
+caller Info. Preserve original non-OOM admission errors and service cleanup
+precedence. There is no in-process compiler fallback. Worker discovery is
+relative to the module containing the runtime export, not the host executable
+or current directory.
+
+The DLL exports the existing normalized-root execution/ownership operations,
+not the legacy direct-compilation or serialized-container root-validation
+exports. This does not weaken the compatibility DLL's strict container reader
+or claim general serialized-root construction is compiler-free. Actual public
+DDI routing and compiler-profile packaging still use the compatibility DLL
+until separately integrated and validated. Existing experimental worker
+limits are not thereby selected as final product policy.
+
 Checkpoint299 shares raw RTS0 framing and structural validation between
 RootSignatureView and owned RootBindingPlan conversion. The borrowed view
 allocates no records, scratch or diagnostics and requires source bytes to stay

@@ -97,12 +97,19 @@ add_feme_library(FeMeWarpCompilerService STATIC PARTIAL_SOURCES_INTENDED
 target_compile_definitions(FeMeWarpCompilerService PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN FEME_WARP_COMPILER_STATIC)
 
+add_feme_library(feme_warp_runtime SHARED PARTIAL_SOURCES_INTENDED
+  WarpCompilerFrontend.cpp WarpCompilerRevision.cpp
+  LINK_LIBS PRIVATE FeMeWarpCompilerService)
+target_compile_definitions(feme_warp_runtime PRIVATE
+  FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
+add_dependencies(feme_warp_runtime llvm_vcsrevision_h)
+
 set(FEME_WARP_COMPILER_LIBS
   FeMeCore FeMeTranslateDXSA FeMeTargetDXSA FeMeTargetCPU FeMeTransformsDXIL
   FeMeGraphics FeMeDirect3D FeMeImportDXIL FeMeImage FeMeWarpStageOwnership
   FeMeWarpRootValidation FeMeWarpShaderRuntime)
 add_feme_library(feme_warp_compiler SHARED PARTIAL_SOURCES_INTENDED
-  WarpShaderCompiler.cpp
+  WarpShaderCompiler.cpp WarpCompilerRevision.cpp
   LINK_LIBS PRIVATE ${FEME_WARP_COMPILER_LIBS})
 target_compile_definitions(feme_warp_compiler PRIVATE
   FEME_WARP_COMPILER_EXPORTS NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -131,7 +138,8 @@ target_link_libraries(feme-warp-compiler-isolation-test PRIVATE
   FeMeWarpCompilerArtifact FeMeWarpCompilerSupervisor FeMeWarpCompilerService
   psapi onecore)
 add_llvm_executable(feme-warp-compiler-worker
-  PARTIAL_SOURCES_INTENDED WarpCompilerWorker.cpp WarpShaderCompiler.cpp)
+  PARTIAL_SOURCES_INTENDED WarpCompilerWorker.cpp WarpShaderCompiler.cpp
+  WarpCompilerRevision.cpp)
 target_compile_definitions(feme-warp-compiler-worker PRIVATE
   FEME_WARP_COMPILER_EXPORTS
   NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -154,3 +162,12 @@ target_compile_definitions(feme-warp-window-test PRIVATE
 target_link_libraries(feme-warp-window-test PRIVATE FeMeWarpCompilerMemory psapi)
 set_target_properties(feme-warp-window-test PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(feme-warp-window-test PRIVATE /ENTRY:wmainCRTStartup)
+
+set(LLVM_LINK_COMPONENTS Support)
+add_llvm_executable(feme-warp-runtime-test PARTIAL_SOURCES_INTENDED
+  WarpCompilerFrontendTest.cpp
+  ../../utils/windows-adapter-bootstrap/WarpMemoryBudget.cpp)
+target_compile_definitions(feme-warp-runtime-test PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(feme-warp-runtime-test PRIVATE feme_warp_runtime)
+add_dependencies(feme-warp-runtime-test feme-warp-compiler-worker)

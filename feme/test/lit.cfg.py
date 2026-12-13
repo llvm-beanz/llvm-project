@@ -161,6 +161,7 @@ if os.name == "nt":
     tools.append("feme-warp-stage-ownership-test")
     tools.append("feme-warp-compiler-isolation-test")
     tools.append("feme-warp-compiler-worker")
+    tools.append("feme-warp-runtime-test")
     config.available_features.add("feme-warp-compiler")
 llvm_config.add_tool_substitutions(tools, tool_dirs)
 
