@@ -40,17 +40,13 @@
 // order reproduces the old synchronous ordering exactly, just off the
 // calling thread.
 //
-// Every blocking wait in this file (`Fence::wait`, `Semaphore`'s
-// `waitTimeline`/`waitAndConsumeBinary`, `QueueExecutor::waitIdle`) is
-// clamped to `getSafetyNetTimeoutNs()` below regardless of what the caller
-// asked for (including a literal `UINT64_MAX` "wait forever" sentinel):
-// generous enough for any real cross-thread dependency this ICD has no
-// real device latency to actually need, but bounded so an unrelated FeMe
-// bug that genuinely never signals the awaited value fails that one call
-// instead of hanging the calling process (and, transitively, any batch
-// test harness driving many cases through one process) forever -- this
-// software driver's analogue of a real GPU driver's hardware TDR
-// (timeout-detection-and-recovery).
+// Explicit finite Vulkan waits retain their caller deadlines. Unbounded
+// host waits and internal queue waits use a no-forward-progress watchdog:
+// completed commands/workgroups extend the relevant inactivity deadline,
+// while polls and unrelated queues do not. An optional hard execution
+// limit is independent of that progress. Cooperative compute guards can
+// cancel stalled shaders before publishing device loss; a host timeout
+// alone does not stop native execution.
 //
 // Device loss is latched once (`Device::isLost`/`markLost`, `Objects.h`):
 // any `QueueExecutor` task that fails (an unmet wait past its own safety
@@ -70,14 +66,17 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace feme::vulkan {
 
@@ -86,26 +85,86 @@ namespace feme::vulkan {
 /// hardcoded bound.
 constexpr uint64_t DefaultSafetyNetTimeoutNs = 5'000'000'000ULL;
 
-/// (Roadmap L228(h)/(i), L252) The longest any blocking wait in this file
-/// ever keeps a thread parked on an unmet condition, regardless of what
-/// the caller asked for -- see the file comment. `DefaultSafetyNetTimeoutNs`
-/// unless overridden by the `FEME_VULKAN_SAFETY_NET_TIMEOUT_MS`
-/// environment variable (a positive integer number of milliseconds):
-/// this ICD has no real device latency of its own to need more than the
-/// default, but a *host* machine heavily oversubscribed by many
-/// concurrently-running processes (e.g. a CTS/lit run with as many
-/// parallel workers as CPU cores, each driving its own FeMe process) can
-/// legitimately make one otherwise-unremarkable large dispatch's own
-/// worker thread wait past the default bound purely from scheduling
-/// contention, not a real FeMe hang -- see `Sync.cpp` for the whole story
-/// and how this was found (`dEQP-VK`-adjacent `Basic/Mandelbrot.test`,
-/// roadmap L252). Cached after the first call (unlike
-/// `FEME_VULKAN_LOG_CREATION_ERRORS`'s own uncached, checked-every-call
-/// `Diagnostics.cpp`, whose creation-failure call site is rare enough
-/// that the cost never matters): every one of this file's blocking waits
-/// is frequent enough that an uncached `getenv` per call would be
-/// wasteful, and no real driver run ever toggles this mid-process anyway.
+/// Inactivity budget, defaulting to five seconds. The positive millisecond
+/// override `FEME_VULKAN_SAFETY_NET_TIMEOUT_MS` is cached on first use.
+/// Workgroup/command completion may extend total runtime indefinitely;
+/// a single long-running workgroup can still need a larger inactivity budget.
 uint64_t getSafetyNetTimeoutNs();
+
+/// Optional total execution limit; zero disables it. Unlike the stall budget,
+/// workgroup completion never extends this limit.
+uint64_t parseExecutionTimeoutMsEnv(const char *Env);
+uint64_t getExecutionTimeoutNs();
+
+/// Submission progress includes its queue's FIFO prerequisites. Only completed
+/// units of work record progress, never execution-guard polls.
+class ExecutionProgress {
+public:
+  explicit ExecutionProgress(std::shared_ptr<ExecutionProgress> Parent = {})
+      : Parent(std::move(Parent)) {}
+
+  static uint64_t nowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
+
+  void record(uint64_t NowNs = nowNs()) {
+    uint64_t Previous = LastProgressNs.load(std::memory_order_relaxed);
+    while (Previous < NowNs &&
+           !LastProgressNs.compare_exchange_weak(Previous, NowNs,
+                                                 std::memory_order_relaxed)) {
+    }
+    if (Parent)
+      Parent->record(NowNs);
+  }
+
+  uint64_t lastProgressNs() const {
+    uint64_t Last = LastProgressNs.load(std::memory_order_relaxed);
+    return Parent ? std::max(Last, Parent->lastProgressNs()) : Last;
+  }
+
+private:
+  std::atomic<uint64_t> LastProgressNs{0};
+  std::shared_ptr<ExecutionProgress> Parent;
+};
+
+/// Finite caller deadlines are never extended or shortened by the watchdog.
+/// Unbounded/internal waits instead expire after inactivity or an optional
+/// hard execution limit. Timestamps avoid overflowing absolute deadlines.
+class ProgressWatchdog {
+public:
+  explicit ProgressWatchdog(
+      uint64_t CallerTimeoutNs = UINT64_MAX,
+      uint64_t StallTimeoutNs = getSafetyNetTimeoutNs(),
+      uint64_t ExecutionTimeoutNs = getExecutionTimeoutNs(),
+      uint64_t StartNs = ExecutionProgress::nowNs())
+      : CallerTimeoutNs(CallerTimeoutNs), StallTimeoutNs(StallTimeoutNs),
+        ExecutionTimeoutNs(ExecutionTimeoutNs), StartNs(StartNs) {}
+
+  uint64_t remaining(uint64_t LastProgressNs,
+                     uint64_t NowNs = ExecutionProgress::nowNs()) const {
+    uint64_t Elapsed = NowNs > StartNs ? NowNs - StartNs : 0;
+    if (CallerTimeoutNs != UINT64_MAX)
+      return subtract(CallerTimeoutNs, Elapsed);
+    uint64_t Last = std::max(StartNs, LastProgressNs);
+    uint64_t Idle = NowNs > Last ? NowNs - Last : 0;
+    uint64_t Remaining = subtract(StallTimeoutNs, Idle);
+    if (ExecutionTimeoutNs)
+      Remaining = std::min(Remaining, subtract(ExecutionTimeoutNs, Elapsed));
+    return Remaining;
+  }
+
+private:
+  static uint64_t subtract(uint64_t Budget, uint64_t Elapsed) {
+    return Elapsed < Budget ? Budget - Elapsed : 0;
+  }
+
+  uint64_t CallerTimeoutNs;
+  uint64_t StallTimeoutNs;
+  uint64_t ExecutionTimeoutNs;
+  uint64_t StartNs;
+};
 
 /// The pure parsing logic `getSafetyNetTimeoutNs()` applies to
 /// `FEME_VULKAN_SAFETY_NET_TIMEOUT_MS`'s value, factored out so
@@ -117,13 +176,13 @@ uint64_t getSafetyNetTimeoutNs();
 /// integer.
 uint64_t parseSafetyNetTimeoutMsEnv(const char *Env);
 
-/// (Roadmap L228(h)/(i)) The bound `QueueExecutor::waitIdle` (and thus
-/// `vkQueueWaitIdle`/`vkDeviceWaitIdle`) uses instead of
+/// (Roadmap L228(h)/(i)) The inactivity budget `QueueExecutor::waitIdle` (and
+/// thus `vkQueueWaitIdle`/`vkDeviceWaitIdle`) uses instead of
 /// `getSafetyNetTimeoutNs()` directly -- see that method's own comment
 /// for why it must be a generous multiple of a single blocking wait's
 /// own bound, not the same value.
 inline uint64_t getQueueIdleSafetyNetTimeoutNs() {
-  return 4 * getSafetyNetTimeoutNs();
+  return 4 * std::min(getSafetyNetTimeoutNs(), UINT64_MAX / 4);
 }
 
 /// (Roadmap L234) The longest `vkWaitForFences`'s `waitAll == VK_TRUE`
@@ -172,13 +231,11 @@ public:
   void reset() {
     std::lock_guard<std::mutex> Lock(Mutex);
     Signaled = false;
+    Progress.reset();
   }
 
-  /// Blocks the calling thread until this fence is signaled or \p
-  /// TimeoutNs nanoseconds elapse (already clamped to `getSafetyNetTimeoutNs()`
-  /// by the caller, matching `vkWaitForFences`'s own `applyWaitSafetyNet`
-  /// use for semaphores). Returns whether it was actually signaled (false
-  /// only on a genuine timeout).
+  /// Blocks for a caller-selected poll slice, returning whether the fence
+  /// signaled. The Vulkan wait entry point owns deadline/watchdog policy.
   bool wait(uint64_t TimeoutNs) const {
     std::unique_lock<std::mutex> Lock(Mutex);
     return CV.wait_for(Lock, std::chrono::nanoseconds(TimeoutNs),
@@ -190,9 +247,16 @@ public:
   /// `makeFenceSignalTask` closure onto its `QueueExecutor` -- see
   /// `requestDestroy` below for why this object must know how many such
   /// tasks are still outstanding.
-  void retainForPendingSignal() {
+  void retainForPendingSignal(
+      std::shared_ptr<ExecutionProgress> PendingProgress = {}) {
     std::lock_guard<std::mutex> Lock(Mutex);
     ++PendingSignalTasks;
+    Progress = std::move(PendingProgress);
+  }
+
+  uint64_t lastProgressNs() const {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    return Progress ? Progress->lastProgressNs() : 0;
   }
 
   /// Called by a `makeFenceSignalTask` closure once it finishes running
@@ -251,6 +315,7 @@ public:
 
 private:
   bool Signaled;
+  std::shared_ptr<ExecutionProgress> Progress;
   int PendingSignalTasks = 0;
   bool DestroyRequested = false;
   const VkAllocationCallbacks *PendingDestroyCallbacks = nullptr;
@@ -310,6 +375,28 @@ public:
       : Timeline(Timeline), Value(InitialValue) {}
 
   bool isTimeline() const { return Timeline; }
+
+  void retainSignalProgress(uint64_t Target,
+                            std::shared_ptr<ExecutionProgress> Progress) {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    PendingProgress.erase(std::remove_if(PendingProgress.begin(),
+                                         PendingProgress.end(),
+                                         [](const auto &Pending) {
+                                           return Pending.second.expired();
+                                         }),
+                          PendingProgress.end());
+    PendingProgress.emplace_back(Target, std::move(Progress));
+  }
+
+  uint64_t lastProgressNs(uint64_t Target) const {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    uint64_t Last = ValueProgressNs;
+    for (const auto &Pending : PendingProgress)
+      if (!Timeline || Pending.first >= Target)
+        if (auto Progress = Pending.second.lock())
+          Last = std::max(Last, Progress->lastProgressNs());
+    return Last;
+  }
 
   /// Binary semaphores only: whether this is currently signaled, without
   /// blocking or consuming the signal (diagnostics/tests only -- a real
@@ -371,6 +458,8 @@ public:
     // thread destroy this `Semaphore` while this call is still using
     // `CV`.
     std::lock_guard<std::mutex> Lock(Mutex);
+    if (NewValue > Value)
+      ValueProgressNs = ExecutionProgress::nowNs();
     Value = NewValue;
     CV.notify_all();
   }
@@ -396,6 +485,9 @@ public:
 private:
   bool Timeline;
   uint64_t Value;
+  uint64_t ValueProgressNs = 0;
+  std::vector<std::pair<uint64_t, std::weak_ptr<ExecutionProgress>>>
+      PendingProgress;
   mutable std::mutex Mutex;
   mutable std::condition_variable CV;
 };
@@ -442,26 +534,36 @@ public:
   /// every task already enqueued for this queue, and returns immediately
   /// without waiting for it to run (`vkQueueSubmit`'s new, roadmap
   /// L228(h)/(i) behavior).
-  void enqueue(std::function<void()> Task) { Impl.enqueue(std::move(Task)); }
+  void enqueue(std::function<void()> Task) {
+    Impl.enqueue([Task = std::move(Task), Progress = Progress] {
+      Task();
+      Progress->record();
+    });
+  }
 
-  /// Blocks the calling thread until every task enqueued so far has
-  /// completed (`vkQueueWaitIdle`/`vkDeviceWaitIdle`), or
-  /// `getQueueIdleSafetyNetTimeoutNs()` elapses -- deliberately a generous
-  /// multiple of `getSafetyNetTimeoutNs()` (rather than that same bound), so
-  /// this can never spuriously time out merely because it happened to be
-  /// called at nearly the same moment some already-running task's own
-  /// single blocking wait started its own, independent
-  /// `getSafetyNetTimeoutNs()` countdown; a queue only ever fails to drain
-  /// within this longer bound if a whole *chain* of tasks each separately hit
-  /// their own safety net, or a task is genuinely stuck outside any bounded
-  /// wait at all (a FeMe bug either way). Returns whether the queue was
-  /// actually drained (false only on a genuine timeout).
+  const std::shared_ptr<ExecutionProgress> &getProgress() const {
+    return Progress;
+  }
+
+  /// Waits for queued work to drain, bounded by queue inactivity and the
+  /// optional hard limit. The larger stall budget permits device-loss
+  /// propagation after an internal wait/guard expires. False does not itself
+  /// cancel native execution.
   bool waitIdle() {
-    return Impl.waitIdle(
-        std::chrono::nanoseconds(getQueueIdleSafetyNetTimeoutNs()));
+    ProgressWatchdog Watchdog(UINT64_MAX, getQueueIdleSafetyNetTimeoutNs());
+    while (true) {
+      uint64_t Remaining = Watchdog.remaining(Progress->lastProgressNs());
+      if (Impl.waitIdle(std::chrono::nanoseconds(
+              std::min(Remaining, DeviceLostPollSliceNs))))
+        return true;
+      if (!Remaining)
+        return false;
+    }
   }
 
 private:
+  std::shared_ptr<ExecutionProgress> Progress =
+      std::make_shared<ExecutionProgress>();
   feme::execution::TaskExecutor Impl;
 };
 

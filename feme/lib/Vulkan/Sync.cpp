@@ -44,7 +44,8 @@ namespace feme::vulkan {
 uint64_t parseSafetyNetTimeoutMsEnv(const char *Env) {
   if (Env && *Env) {
     uint64_t Ms = 0;
-    if (!StringRef(Env).getAsInteger(10, Ms) && Ms > 0)
+    if (!StringRef(Env).getAsInteger(10, Ms) && Ms > 0 &&
+        Ms <= uint64_t(INT64_MAX) / 1'000'000ULL)
       return Ms * 1'000'000ULL;
   }
   return DefaultSafetyNetTimeoutNs;
@@ -53,6 +54,20 @@ uint64_t parseSafetyNetTimeoutMsEnv(const char *Env) {
 uint64_t getSafetyNetTimeoutNs() {
   static const uint64_t TimeoutNs = parseSafetyNetTimeoutMsEnv(
       std::getenv("FEME_VULKAN_SAFETY_NET_TIMEOUT_MS"));
+  return TimeoutNs;
+}
+
+uint64_t parseExecutionTimeoutMsEnv(const char *Env) {
+  uint64_t Ms = 0;
+  if (!Env || !*Env || StringRef(Env).getAsInteger(10, Ms) ||
+      Ms > uint64_t(INT64_MAX) / 1'000'000ULL)
+    return 0;
+  return Ms * 1'000'000ULL;
+}
+
+uint64_t getExecutionTimeoutNs() {
+  static const uint64_t TimeoutNs = parseExecutionTimeoutMsEnv(
+      std::getenv("FEME_VULKAN_EXECUTION_TIMEOUT_MS"));
   return TimeoutNs;
 }
 
@@ -71,11 +86,38 @@ struct SemaphoreOp {
   uint64_t Value;
 };
 
-/// Clamps a caller-supplied timeout (as passed to `vkWaitSemaphores`'s
-/// explicit \p timeout parameter, which may legally be `UINT64_MAX`) to
-/// `getSafetyNetTimeoutNs()` (`Sync.h`).
-uint64_t applyWaitSafetyNet(uint64_t RequestedTimeoutNs) {
-  return std::min(RequestedTimeoutNs, getSafetyNetTimeoutNs());
+template <typename ReadyFn, typename ProgressFn, typename WaitFn>
+VkResult waitForSynchronization(Device &Dev, uint32_t Count, bool WaitAll,
+                                uint64_t TimeoutNs, ReadyFn Ready,
+                                ProgressFn Progress, WaitFn Wait) {
+  ProgressWatchdog Watchdog(TimeoutNs);
+  while (true) {
+    if (Dev.isLost())
+      return VK_ERROR_DEVICE_LOST;
+    bool Complete = true;
+    uint32_t FirstPending = 0;
+    uint64_t Remaining = WaitAll ? UINT64_MAX : 0;
+    for (uint32_t I = 0; I != Count; ++I) {
+      if (Ready(I)) {
+        if (!WaitAll)
+          return Dev.isLost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+        continue;
+      }
+      if (Complete)
+        FirstPending = I;
+      Complete = false;
+      uint64_t Budget = Watchdog.remaining(Progress(I));
+      Remaining =
+          WaitAll ? std::min(Remaining, Budget) : std::max(Remaining, Budget);
+    }
+    if (Complete)
+      return Dev.isLost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+    if (!Remaining)
+      return VK_TIMEOUT;
+    uint64_t Slice =
+        std::min(Remaining, WaitAll ? DeviceLostPollSliceNs : 1'000'000ULL);
+    Wait(FirstPending, Slice);
+  }
 }
 
 /// Consumes every wait in \p Waits, in order: both a timeline semaphore's
@@ -85,14 +127,20 @@ uint64_t applyWaitSafetyNet(uint64_t RequestedTimeoutNs) {
 /// thread that called `vkQueueSubmit` -- see `Sync.h`'s file comment):
 /// the semaphore being waited on may be signaled by a *different* queue's
 /// own worker thread, running concurrently with this one.
-VkResult consumeWaits(ArrayRef<SemaphoreOp> Waits) {
+VkResult consumeWaits(Device &Dev, ArrayRef<SemaphoreOp> Waits) {
   for (const SemaphoreOp &Op : Waits) {
-    uint64_t TimeoutNs = getSafetyNetTimeoutNs();
-    bool Reached = Op.Sem->isTimeline()
-                       ? Op.Sem->waitTimeline(Op.Value, TimeoutNs)
-                       : Op.Sem->waitAndConsumeBinary(TimeoutNs);
-    if (!Reached)
-      return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult Result = waitForSynchronization(
+        Dev, 1, true, UINT64_MAX,
+        [&](uint32_t) {
+          return Op.Sem->isTimeline() ? Op.Sem->waitTimeline(Op.Value, 0)
+                                      : Op.Sem->waitAndConsumeBinary(0);
+        },
+        [&](uint32_t) { return Op.Sem->lastProgressNs(Op.Value); },
+        [](uint32_t, uint64_t Slice) {
+          std::this_thread::sleep_for(std::chrono::nanoseconds(Slice));
+        });
+    if (Result != VK_SUCCESS)
+      return Result;
   }
   return VK_SUCCESS;
 }
@@ -109,9 +157,10 @@ void applySignals(ArrayRef<SemaphoreOp> Signals) {
 
 /// Executes every command buffer in \p CommandBuffers, in order, returning
 /// the first failure if any (shared by `vkQueueSubmit`/`vkQueueSubmit2`).
-VkResult executeCommandBuffers(Device &Dev, ArrayRef<CommandBuffer *> CmdBufs) {
+VkResult executeCommandBuffers(Device &Dev, ArrayRef<CommandBuffer *> CmdBufs,
+                               ExecutionProgress *Progress) {
   for (CommandBuffer *CmdBuf : CmdBufs) {
-    if (Error E = executeCommandBuffer(*CmdBuf, &Dev)) {
+    if (Error E = executeCommandBuffer(*CmdBuf, &Dev, Progress)) {
       logCreationFailure(std::move(E), "vkQueueSubmit");
       return VK_ERROR_INITIALIZATION_FAILED;
     }
@@ -470,18 +519,23 @@ void releaseExecutionRefs(const ExecutionRefs &Refs) {
 /// submission's own task) -- see `ExecutionRefs`'s own comment above for
 /// why -- and released again once the closure finishes running, on every
 /// exit path (including an early return for an already-lost device).
-std::function<void()> makeSubmissionTask(Device &Dev,
-                                         std::vector<SemaphoreOp> Waits,
-                                         std::vector<CommandBuffer *> CmdBufs,
-                                         std::vector<SemaphoreOp> Signals) {
+std::function<void()>
+makeSubmissionTask(Device &Dev, std::vector<SemaphoreOp> Waits,
+                   std::vector<CommandBuffer *> CmdBufs,
+                   std::vector<SemaphoreOp> Signals,
+                   std::shared_ptr<ExecutionProgress> QueueProgress) {
   ExecutionRefs Refs = collectExecutionRefs(CmdBufs);
   retainExecutionRefs(Refs);
+  auto Progress = std::make_shared<ExecutionProgress>(std::move(QueueProgress));
+  for (const SemaphoreOp &Op : Signals)
+    Op.Sem->retainSignalProgress(Op.Value, Progress);
   return [&Dev, Waits = std::move(Waits), CmdBufs = std::move(CmdBufs),
-          Signals = std::move(Signals), Refs = std::move(Refs)]() mutable {
+          Signals = std::move(Signals), Refs = std::move(Refs),
+          Progress = std::move(Progress)]() mutable {
     auto ReleaseGuard = llvm::scope_exit([&Refs] { releaseExecutionRefs(Refs); });
     if (Dev.isLost())
       return;
-    if (consumeWaits(Waits) != VK_SUCCESS) {
+    if (consumeWaits(Dev, Waits) != VK_SUCCESS) {
       Dev.markLost();
       return;
     }
@@ -493,7 +547,7 @@ std::function<void()> makeSubmissionTask(Device &Dev,
       // execution at all.
       feme::vulkan::ScopedPhaseTimer PhaseTimer(
           feme::vulkan::Phase::CommandBufferExec);
-      ExecResult = executeCommandBuffers(Dev, CmdBufs);
+      ExecResult = executeCommandBuffers(Dev, CmdBufs, Progress.get());
     }
     if (ExecResult != VK_SUCCESS) {
       Dev.markLost();
@@ -575,74 +629,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(VkDevice device,
                                                const VkFence *pFences,
                                                VkBool32 waitAll,
                                                uint64_t timeout) {
-  // (Roadmap L228(h)/(i)) Genuinely blocks: a fence's `QueueExecutor`
-  // task may not have run yet on its own queue's worker thread (see
-  // `Sync.h`'s file comment). `applyWaitSafetyNet` clamps even a literal
-  // `UINT64_MAX` ("wait forever") \p timeout, for the same reason
-  // `vkWaitSemaphores` below does.
-  // (Roadmap L418) Timed as its own phase: separates genuine blocked-on-
-  // another-thread wait time from this same call's own, much cheaper
-  // bookkeeping (the `isLost()`/deadline arithmetic below), for a slow
-  // CTS case's own profiling breakdown.
   feme::vulkan::ScopedPhaseTimer PhaseTimer(feme::vulkan::Phase::FenceWait);
-  timeout = applyWaitSafetyNet(timeout);
-  Device *Dev = fromHandle<Device>(device);
-
-  if (waitAll) {
-    auto Deadline =
-        std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
-    for (uint32_t I = 0; I != fenceCount; ++I) {
-      Fence *F = fromHandle<Fence>(pFences[I]);
-      // (Roadmap L234) Poll in `DeviceLostPollSliceNs` slices rather than
-      // one single wait for the whole remaining timeout: device loss can
-      // be latched by another queue's worker thread at any point during
-      // this wait (see `DeviceLostPollSliceNs`'s own comment,
-      // `Sync.h`), and checking `isLost()` only once, before the wait
-      // starts, would let that race report a misleading `VK_TIMEOUT`
-      // long after the device was actually already lost.
-      while (true) {
-        if (Dev->isLost())
-          return VK_ERROR_DEVICE_LOST;
-        uint64_t Remaining =
-            timeout == UINT64_MAX
-                ? UINT64_MAX
-                : static_cast<uint64_t>(std::max<int64_t>(
-                      0, std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             Deadline - std::chrono::steady_clock::now())
-                             .count()));
-        if (Remaining == 0)
-          return VK_TIMEOUT;
-        uint64_t Slice = std::min(Remaining, DeviceLostPollSliceNs);
-        if (F->wait(Slice))
-          break; // Signaled; move on to the next fence.
-        // That slice's own wait timed out (either a real, whole-remainder
-        // timeout, or just this poll granularity's own slice boundary) --
-        // loop back to the top either way, so a device lost *during* that
-        // slice is still caught by this loop's own `isLost()` check before
-        // concluding it was a genuine `VK_TIMEOUT` (the `Remaining == 0`
-        // check above, next iteration).
-      }
-    }
-    return Dev->isLost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
-  }
-
-  // `waitAll == VK_FALSE`: succeeds as soon as *any one* fence is
-  // signaled -- blocking on an arbitrary one first could wait long past a
-  // different one's own, earlier completion, so this polls all of them
-  // with a short retry interval instead (matching `vkWaitSemaphores`'s
-  // own `VK_SEMAPHORE_WAIT_ANY_BIT` handling below).
-  auto Deadline =
-      std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
-  while (true) {
-    if (Dev->isLost())
-      return VK_ERROR_DEVICE_LOST;
-    for (uint32_t I = 0; I != fenceCount; ++I)
-      if (fromHandle<Fence>(pFences[I])->wait(0))
-        return VK_SUCCESS;
-    if (timeout != UINT64_MAX && std::chrono::steady_clock::now() >= Deadline)
-      return VK_TIMEOUT;
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  return waitForSynchronization(
+      *fromHandle<Device>(device), fenceCount, waitAll != VK_FALSE, timeout,
+      [&](uint32_t I) { return fromHandle<Fence>(pFences[I])->isSignaled(); },
+      [&](uint32_t I) {
+        return fromHandle<Fence>(pFences[I])->lastProgressNs();
+      },
+      [&](uint32_t I, uint64_t Slice) {
+        if (waitAll)
+          fromHandle<Fence>(pFences[I])->wait(Slice);
+        else
+          std::this_thread::sleep_for(std::chrono::nanoseconds(Slice));
+      });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue,
@@ -705,8 +704,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue,
       Signals.push_back({Sem, NewValue});
     }
 
-    Q->getExecutor().enqueue(makeSubmissionTask(
-        Dev, std::move(Waits), std::move(CmdBufs), std::move(Signals)));
+    Q->getExecutor().enqueue(
+        makeSubmissionTask(Dev, std::move(Waits), std::move(CmdBufs),
+                           std::move(Signals), Q->getExecutor().getProgress()));
   }
   if (fence) {
     // (Roadmap L398) Retain before enqueuing, not after -- see
@@ -714,7 +714,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue,
     // this must happen on this calling host thread, synchronously,
     // before any other thread can possibly call `vkDestroyFence` on
     // this same fence.
-    fromHandle<Fence>(fence)->retainForPendingSignal();
+    fromHandle<Fence>(fence)->retainForPendingSignal(
+        Q->getExecutor().getProgress());
     Q->getExecutor().enqueue(makeFenceSignalTask(Dev, fence));
   }
   return VK_SUCCESS;
@@ -760,8 +761,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue,
       Signals.push_back({Sem, Sem->isTimeline() ? Info.value : 0});
     }
 
-    Q->getExecutor().enqueue(makeSubmissionTask(
-        Dev, std::move(Waits), std::move(CmdBufs), std::move(Signals)));
+    Q->getExecutor().enqueue(
+        makeSubmissionTask(Dev, std::move(Waits), std::move(CmdBufs),
+                           std::move(Signals), Q->getExecutor().getProgress()));
   }
   if (fence) {
     // (Roadmap L398) Retain before enqueuing, not after -- see
@@ -769,7 +771,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue,
     // this must happen on this calling host thread, synchronously,
     // before any other thread can possibly call `vkDestroyFence` on
     // this same fence.
-    fromHandle<Fence>(fence)->retainForPendingSignal();
+    fromHandle<Fence>(fence)->retainForPendingSignal(
+        Q->getExecutor().getProgress());
     Q->getExecutor().enqueue(makeFenceSignalTask(Dev, fence));
   }
   return VK_SUCCESS;
@@ -882,10 +885,11 @@ vkQueueBindSparse(VkQueue queue, uint32_t bindInfoCount,
 
     Q->getExecutor().enqueue(makeSubmissionTask(
         Dev, std::move(Waits), std::vector<vulkan::CommandBuffer *>(),
-        std::move(Signals)));
+        std::move(Signals), Q->getExecutor().getProgress()));
   }
   if (fence) {
-    fromHandle<Fence>(fence)->retainForPendingSignal();
+    fromHandle<Fence>(fence)->retainForPendingSignal(
+        Q->getExecutor().getProgress());
     Q->getExecutor().enqueue(makeFenceSignalTask(Dev, fence));
   }
   return VK_SUCCESS;
@@ -942,70 +946,25 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice,
 
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(
     VkDevice device, const VkSemaphoreWaitInfo *pWaitInfo, uint64_t timeout) {
-  Device &Dev = *fromHandle<Device>(device);
-  if (Dev.isLost())
-    return VK_ERROR_DEVICE_LOST;
-  // (Roadmap L228) Genuinely blocks: a real, concurrently running host
-  // thread's own `vkSignalSemaphore` call, or a different queue's own
-  // `QueueExecutor` worker thread's own signal (roadmap L228(h)/(i)), may
-  // not have happened yet (`dEQP-VK.synchronization.timeline_semaphore.
-  // host_host.*` exercises exactly this -- one host thread waiting here
-  // for another host thread's own later `vkSignalSemaphore` call, no
-  // device work involved at all).
-  //
-  // `applyWaitSafetyNet` clamps even a literal `UINT64_MAX` ("wait
-  // forever") \p timeout to a bounded internal ceiling: some other,
-  // unrelated FeMe bug that never actually signals the awaited value
-  // would otherwise hang this call (and the whole process) forever rather
-  // than surfacing as this call's own ordinary, spec-legal `VK_TIMEOUT`
-  // return.
-  timeout = applyWaitSafetyNet(timeout);
-
   bool WaitAll = pWaitInfo->semaphoreCount == 1 ||
                  (pWaitInfo->flags & VK_SEMAPHORE_WAIT_ANY_BIT) == 0;
-  if (WaitAll) {
-    // Blocking on each semaphore in turn is equivalent to waiting for all
-    // of them together (a signaled timeline counter never un-signals), so
-    // long as each one's own share of the overall \p timeout is tracked
-    // rather than re-applying the full budget to every semaphore in turn.
-    auto Deadline =
-        std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
-    for (uint32_t I = 0; I != pWaitInfo->semaphoreCount; ++I) {
-      auto *Sem = fromHandle<Semaphore>(pWaitInfo->pSemaphores[I]);
-      while (true) {
-        if (Dev.isLost())
-          return VK_ERROR_DEVICE_LOST;
-        if (Sem->waitTimeline(pWaitInfo->pValues[I], 0))
-          break;
-        auto Remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             Deadline - std::chrono::steady_clock::now())
-                             .count();
-        if (Remaining <= 0)
-          return VK_TIMEOUT;
-        Sem->waitTimeline(pWaitInfo->pValues[I],
-                          std::min<uint64_t>(Remaining, DeviceLostPollSliceNs));
-      }
-    }
-    return Dev.isLost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
-  }
-
-  // `VK_SEMAPHORE_WAIT_ANY_BIT`: succeeds as soon as *any one* semaphore
-  // reaches its target -- blocking on an arbitrary one first could wait
-  // long past a different one's own, earlier completion, so this polls
-  // all of them with a short retry interval instead.
-  auto Deadline =
-      std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout);
-  while (true) {
-    if (Dev.isLost())
-      return VK_ERROR_DEVICE_LOST;
-    for (uint32_t I = 0; I != pWaitInfo->semaphoreCount; ++I)
-      if (fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
-              ->waitTimeline(pWaitInfo->pValues[I], 0))
-        return VK_SUCCESS;
-    if (timeout != UINT64_MAX && std::chrono::steady_clock::now() >= Deadline)
-      return VK_TIMEOUT;
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  return waitForSynchronization(
+      *fromHandle<Device>(device), pWaitInfo->semaphoreCount, WaitAll, timeout,
+      [&](uint32_t I) {
+        return fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
+            ->waitTimeline(pWaitInfo->pValues[I], 0);
+      },
+      [&](uint32_t I) {
+        return fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
+            ->lastProgressNs(pWaitInfo->pValues[I]);
+      },
+      [&](uint32_t I, uint64_t Slice) {
+        if (WaitAll)
+          fromHandle<Semaphore>(pWaitInfo->pSemaphores[I])
+              ->waitTimeline(pWaitInfo->pValues[I], Slice);
+        else
+          std::this_thread::sleep_for(std::chrono::nanoseconds(Slice));
+      });
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL

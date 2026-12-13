@@ -1144,13 +1144,15 @@ void accumulatePipelineStats(
 }
 
 struct ComputeExecution {
+  static uint64_t reservePropagation(uint64_t Budget) {
+    return Budget - std::min(Budget / 2, 2 * DeviceLostPollSliceNs);
+  }
+
   explicit ComputeExecution(Device &Dev)
       : Dev(Dev),
         // Reserve two host poll slices, capped at half a short wait budget.
-        Deadline(std::chrono::steady_clock::now() +
-                 std::chrono::nanoseconds(getSafetyNetTimeoutNs() -
-                                          std::min(getSafetyNetTimeoutNs() / 2,
-                                                   2 * DeviceLostPollSliceNs))),
+        Watchdog(UINT64_MAX, reservePropagation(getSafetyNetTimeoutNs()),
+                 reservePropagation(getExecutionTimeoutNs())),
         Guard{validate, recordFailure, this} {}
 
   static int32_t validate(void *Context) {
@@ -1158,7 +1160,7 @@ struct ComputeExecution {
     if (Execution.Dev.isLost() ||
         Execution.Canceled.load(std::memory_order_relaxed))
       return VK_ERROR_DEVICE_LOST;
-    return std::chrono::steady_clock::now() >= Execution.Deadline
+    return !Execution.Watchdog.remaining(Execution.Progress.lastProgressNs())
                ? VK_ERROR_DEVICE_LOST
                : VK_SUCCESS;
   }
@@ -1170,7 +1172,8 @@ struct ComputeExecution {
 
   Device &Dev;
   std::atomic<bool> Canceled{false};
-  std::chrono::steady_clock::time_point Deadline;
+  ExecutionProgress Progress;
+  ProgressWatchdog Watchdog;
   feme::cpu::FemeExecutionGuard Guard;
 };
 
@@ -1181,7 +1184,8 @@ Error runDispatch(
     std::array<uint32_t, 3> Base, std::array<uint32_t, 3> Count,
     ThreadPoolInterface *ComputePool, llvm::ArrayRef<BoundSetState> BoundSets,
     llvm::ArrayRef<uint8_t> PushConstants,
-    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries = {}) {
+    llvm::ArrayRef<ActivePipelineStatsQuery> ActivePipelineStatsQueries = {},
+    ExecutionProgress *Progress = nullptr) {
   feme::cpu::CompiledStage &Stage = Pipeline.getStage();
   feme::cpu::StageArtifactInfo Artifact = Stage.getArtifactInfo();
 
@@ -1208,8 +1212,16 @@ Error runDispatch(
   feme::cpu::PreparedDispatch Prepared = feme::cpu::PreparedDispatch::create(
       Stage.getResourceInfo(), Resources, Count);
 
-  if (Error E =
-          feme::cpu::dispatchGroups(Stage, Prepared, Base, Count, ComputePool))
+  auto OnGroupComplete = [&] {
+    if (Execution && Execution->Canceled.load(std::memory_order_relaxed))
+      return;
+    if (Execution)
+      Execution->Progress.record();
+    if (Progress)
+      Progress->record();
+  };
+  if (Error E = feme::cpu::dispatchGroups(Stage, Prepared, Base, Count,
+                                          ComputePool, OnGroupComplete))
     return E;
   // Publish watchdog loss only after no workgroup can still access resources.
   if (Execution && Execution->Canceled.load(std::memory_order_relaxed))
@@ -3113,7 +3125,8 @@ Error executeCommandsInto(
     std::vector<uint8_t> &PushConstantsGraphics,
     std::vector<uint8_t> &PushConstantsCompute,
     std::vector<ActiveOcclusionQuery> &ActiveOcclusionQueries,
-    std::vector<ActivePipelineStatsQuery> &ActivePipelineStatsQueries) {
+    std::vector<ActivePipelineStatsQuery> &ActivePipelineStatsQueries,
+    ExecutionProgress *Progress) {
   // (Roadmap L418) Opt-in, per-command wall-clock diagnostic: set
   // `FEME_VULKAN_DEBUG_CMD_TIMING=1` to have any single recorded command
   // that takes longer than 1ms to execute reported to stderr by name --
@@ -3175,7 +3188,7 @@ Error executeCommandsInto(
       if (Error E =
               runDispatch(ExecutionDevice, *BoundPipeline, Cmd.Base, Cmd.Count,
                           ComputePool, BoundComputeSets, PushConstantsCompute,
-                          ActivePipelineStatsQueries))
+                          ActivePipelineStatsQueries, Progress))
         return E;
       break;
     }
@@ -3205,7 +3218,7 @@ Error executeCommandsInto(
       if (Error E =
               runDispatch(ExecutionDevice, *BoundPipeline, {0, 0, 0}, Count,
                           ComputePool, BoundComputeSets, PushConstantsCompute,
-                          ActivePipelineStatsQueries))
+                          ActivePipelineStatsQueries, Progress))
         return E;
       break;
     }
@@ -3353,7 +3366,7 @@ Error executeCommandsInto(
                 Secondary->commands(), DeviceInfo, ExecutionDevice, ComputePool,
                 BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
                 BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
-                ActiveOcclusionQueries, ActivePipelineStatsQueries))
+                ActiveOcclusionQueries, ActivePipelineStatsQueries, Progress))
           return E;
       break;
     case RecordedCommand::Kind::CopyBufferToImage: {
@@ -3977,6 +3990,8 @@ Error executeCommandsInto(
       break;
     }
     }
+    if (Progress)
+      Progress->record();
   }
   return Error::success();
 }
@@ -3984,7 +3999,8 @@ Error executeCommandsInto(
 } // namespace
 
 llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf,
-                                               Device *ExecutionDevice) {
+                                               Device *ExecutionDevice,
+                                               ExecutionProgress *Progress) {
   ComputePipeline *BoundPipeline = nullptr;
   GraphicsPipeline *BoundGraphicsPipeline = nullptr;
   GraphicsState Gfx;
@@ -4012,7 +4028,7 @@ llvm::Error feme::vulkan::executeCommandBuffer(const CommandBuffer &CmdBuf,
       CmdBuf.commands(), DeviceInfo, ExecutionDevice, CmdBuf.getComputePool(),
       BoundPipeline, BoundGraphicsPipeline, Gfx, BoundGraphicsSets,
       BoundComputeSets, PushConstantsGraphics, PushConstantsCompute,
-      ActiveOcclusionQueries, ActivePipelineStatsQueries);
+      ActiveOcclusionQueries, ActivePipelineStatsQueries, Progress);
 }
 
 namespace feme::vulkan {

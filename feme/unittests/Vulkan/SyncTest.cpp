@@ -1375,6 +1375,224 @@ TEST(SafetyNetTimeoutEnvTest, ValidOverrideIsHonoredAndConvertedToNs) {
   EXPECT_EQ(parseSafetyNetTimeoutMsEnv("30000"), 30'000'000'000ULL);
 }
 
+TEST(SafetyNetTimeoutEnvTest, OverflowDoesNotWrapTheBudget) {
+  EXPECT_EQ(parseSafetyNetTimeoutMsEnv("18446744073709551615"),
+            DefaultSafetyNetTimeoutNs);
+}
+
+TEST(ProgressWatchdogTest, WorkCompletionExtendsOnlyTheStallBudget) {
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 0, 100);
+  ExecutionProgress Progress;
+  for (uint64_t Now = 105; Now <= 200; Now += 5) {
+    Progress.record(Now);
+    EXPECT_EQ(Watchdog.remaining(Progress.lastProgressNs(), Now + 4), 6u);
+  }
+  EXPECT_EQ(Watchdog.remaining(Progress.lastProgressNs(), 210), 0u);
+}
+
+TEST(ProgressWatchdogTest, PollingAndOtherExecutionsDoNotCountAsProgress) {
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 0, 100);
+  ExecutionProgress Stalled;
+  ExecutionProgress Other;
+  for (uint64_t Now = 100; Now <= 120; ++Now) {
+    Other.record(Now);
+    EXPECT_EQ(Watchdog.remaining(Stalled.lastProgressNs(), Now),
+              Now < 110 ? 110 - Now : 0);
+  }
+}
+
+TEST(ProgressWatchdogTest, FiniteCallerDeadlineIgnoresWatchdogBudgets) {
+  ProgressWatchdog Watchdog(50, 10, 20, 100);
+  EXPECT_EQ(Watchdog.remaining(0, 125), 25u);
+  EXPECT_EQ(Watchdog.remaining(149, 149), 1u);
+  EXPECT_EQ(Watchdog.remaining(150, 150), 0u);
+}
+
+TEST(ProgressWatchdogTest, HardLimitExpiresDespiteProgress) {
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 50, 100);
+  EXPECT_EQ(Watchdog.remaining(149, 149), 1u);
+  EXPECT_EQ(Watchdog.remaining(150, 150), 0u);
+}
+
+TEST(ProgressWatchdogTest,
+     OlderConcurrentCompletionCannotMoveProgressBackwards) {
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 0, 100);
+  ExecutionProgress Progress;
+  Progress.record(120);
+  Progress.record(110);
+  EXPECT_EQ(Watchdog.remaining(Progress.lastProgressNs(), 125), 5u);
+  EXPECT_EQ(Watchdog.remaining(Progress.lastProgressNs(), 119), 10u);
+}
+
+TEST(ProgressWatchdogTest, SemaphoreTracksOnlyLiveRelevantSignals) {
+  Semaphore Sem(true, 0);
+  auto QueueProgress = std::make_shared<ExecutionProgress>();
+  auto SignalProgress = std::make_shared<ExecutionProgress>(QueueProgress);
+  Sem.retainSignalProgress(5, SignalProgress);
+  QueueProgress->record(120);
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 0, 100);
+  EXPECT_EQ(Watchdog.remaining(Sem.lastProgressNs(5), 125), 5u);
+  EXPECT_EQ(Watchdog.remaining(Sem.lastProgressNs(6), 125), 0u);
+  SignalProgress.reset();
+  QueueProgress->record(130);
+  EXPECT_EQ(Watchdog.remaining(Sem.lastProgressNs(5), 135), 0u);
+}
+
+TEST(ProgressWatchdogTest, ResetFenceDropsItsPreviousQueueProgress) {
+  Fence F(false);
+  auto Progress = std::make_shared<ExecutionProgress>();
+  F.retainForPendingSignal(Progress);
+  Progress->record(120);
+  ProgressWatchdog Watchdog(UINT64_MAX, 10, 0, 100);
+  EXPECT_EQ(Watchdog.remaining(F.lastProgressNs(), 125), 5u);
+  F.signal();
+  const VkAllocationCallbacks *Callbacks = nullptr;
+  EXPECT_FALSE(F.releasePendingSignalAndTakeDeferredDestroy(Callbacks));
+  F.reset();
+  Progress->record(130);
+  EXPECT_EQ(Watchdog.remaining(F.lastProgressNs(), 135), 0u);
+}
+
+TEST(ExecutionTimeoutEnvTest, OptionalBudgetAndInvalidValues) {
+  EXPECT_EQ(parseExecutionTimeoutMsEnv(nullptr), 0u);
+  EXPECT_EQ(parseExecutionTimeoutMsEnv("0"), 0u);
+  EXPECT_EQ(parseExecutionTimeoutMsEnv("-1"), 0u);
+  EXPECT_EQ(parseExecutionTimeoutMsEnv("invalid"), 0u);
+  EXPECT_EQ(parseExecutionTimeoutMsEnv("18446744073709551615"), 0u);
+  EXPECT_EQ(parseExecutionTimeoutMsEnv("120000"), 120'000'000'000ULL);
+}
+
+TEST_F(SyncTest,
+       ProgressingSubmissionOutlastsStallBudgetWithoutExtendingCallerTimeout) {
+  uint64_t Budget = getSafetyNetTimeoutNs();
+  VkFenceCreateInfo FenceInfo{};
+  VkFence Fence = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateFence(Device, &FenceInfo, nullptr, &Fence), VK_SUCCESS);
+  VkSemaphoreTypeCreateInfo TypeInfo{};
+  TypeInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+  TypeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo SemaphoreInfo{};
+  SemaphoreInfo.pNext = &TypeInfo;
+  VkSemaphore Semaphore = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateSemaphore(Device, &SemaphoreInfo, nullptr, &Semaphore),
+            VK_SUCCESS);
+
+  auto &Executor = fromHandle<feme::vulkan::Queue>(Queue)->getExecutor();
+  Executor.enqueue([Progress = Executor.getProgress(), Budget] {
+    auto End = std::chrono::steady_clock::now() +
+               std::chrono::nanoseconds(Budget + Budget / 4);
+    while (std::chrono::steady_clock::now() < End) {
+      std::this_thread::sleep_for(
+          std::chrono::nanoseconds(std::min<uint64_t>(5'000'000, Budget / 10)));
+      Progress->record();
+    }
+  });
+  uint64_t Value = 1;
+  VkTimelineSemaphoreSubmitInfo TimelineInfo{};
+  TimelineInfo.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+  TimelineInfo.signalSemaphoreValueCount = 1;
+  TimelineInfo.pSignalSemaphoreValues = &Value;
+  VkSubmitInfo Submit{};
+  Submit.pNext = &TimelineInfo;
+  Submit.signalSemaphoreCount = 1;
+  Submit.pSignalSemaphores = &Semaphore;
+  ASSERT_EQ(vkQueueSubmit(Queue, 1, &Submit, Fence), VK_SUCCESS);
+
+  uint64_t CallerTimeout = std::min<uint64_t>(20'000'000, Budget / 10);
+  EXPECT_EQ(vkWaitForFences(Device, 1, &Fence, VK_TRUE, CallerTimeout),
+            VK_TIMEOUT);
+  VkSemaphoreWaitInfo WaitInfo{};
+  WaitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+  WaitInfo.semaphoreCount = 1;
+  WaitInfo.pSemaphores = &Semaphore;
+  WaitInfo.pValues = &Value;
+  VkResult FiniteResult = VK_NOT_READY;
+  VkResult InfiniteResult = VK_NOT_READY;
+  std::thread FiniteWait([&] {
+    auto AnyInfo = WaitInfo;
+    AnyInfo.flags = VK_SEMAPHORE_WAIT_ANY_BIT;
+    FiniteResult = vkWaitSemaphores(Device, &AnyInfo, 2 * Budget);
+  });
+  std::thread InfiniteWait([&] {
+    InfiniteResult = vkWaitSemaphores(Device, &WaitInfo, UINT64_MAX);
+  });
+  VkResult FenceResult =
+      vkWaitForFences(Device, 1, &Fence, VK_TRUE, UINT64_MAX);
+  FiniteWait.join();
+  InfiniteWait.join();
+  EXPECT_EQ(FenceResult, VK_SUCCESS);
+  EXPECT_EQ(FiniteResult, VK_SUCCESS);
+  EXPECT_EQ(InfiniteResult, VK_SUCCESS);
+  EXPECT_EQ(vkQueueWaitIdle(Queue), VK_SUCCESS);
+  vkDestroySemaphore(Device, Semaphore, nullptr);
+  vkDestroyFence(Device, Fence, nullptr);
+}
+
+TEST_F(SyncTest, ResourceFreeInfiniteShaderStillLosesDeviceWithoutProgress) {
+  const char *Source = R"mlir(
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
+  spirv.func @main() -> () "None" {
+    %zero = spirv.Constant 0 : i32
+    %one = spirv.Constant 1 : i32
+    %four = spirv.Constant 4 : i32
+    spirv.mlir.loop {
+      spirv.Branch ^header(%four : i32)
+    ^header(%i : i32):
+      %more = spirv.INotEqual %i, %zero : i32
+      spirv.BranchConditional %more, ^body, ^merge
+    ^body:
+      spirv.Branch ^continue
+    ^continue:
+      %next = spirv.IAdd %i, %one : i32
+      %wrapped = spirv.IEqual %next, %zero : i32
+      %counter = spirv.Select %wrapped, %four, %next : i1, i32
+      spirv.Branch ^header(%counter : i32)
+    ^merge:
+      spirv.mlir.merge
+    }
+    spirv.Return
+  }
+  spirv.EntryPoint "GLCompute" @main
+  spirv.ExecutionMode @main "LocalSize", 1, 1, 1
+}
+)mlir";
+  auto Words = assembleSPIRV(Source);
+  ASSERT_FALSE(Words.empty());
+  VkShaderModuleCreateInfo ShaderInfo{};
+  ShaderInfo.codeSize = Words.size() * sizeof(uint32_t);
+  ShaderInfo.pCode = Words.data();
+  VkShaderModule InfiniteModule = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateShaderModule(Device, &ShaderInfo, nullptr, &InfiniteModule),
+            VK_SUCCESS);
+  VkComputePipelineCreateInfo PipelineInfo{};
+  PipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  PipelineInfo.stage.module = InfiniteModule;
+  PipelineInfo.stage.pName = "main";
+  PipelineInfo.layout = Layout;
+  VkPipeline InfinitePipeline = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateComputePipelines(Device, VK_NULL_HANDLE, 1, &PipelineInfo,
+                                     nullptr, &InfinitePipeline),
+            VK_SUCCESS);
+  ASSERT_EQ(vkResetCommandPool(Device, Pool, 0), VK_SUCCESS);
+  VkCommandBufferBeginInfo BeginInfo{};
+  ASSERT_EQ(vkBeginCommandBuffer(CmdBuf, &BeginInfo), VK_SUCCESS);
+  vkCmdBindPipeline(CmdBuf, VK_PIPELINE_BIND_POINT_COMPUTE, InfinitePipeline);
+  vkCmdDispatch(CmdBuf, 1, 1, 1);
+  ASSERT_EQ(vkEndCommandBuffer(CmdBuf), VK_SUCCESS);
+  VkFenceCreateInfo FenceInfo{};
+  VkFence Fence = VK_NULL_HANDLE;
+  ASSERT_EQ(vkCreateFence(Device, &FenceInfo, nullptr, &Fence), VK_SUCCESS);
+  VkSubmitInfo Submit{};
+  Submit.commandBufferCount = 1;
+  Submit.pCommandBuffers = &CmdBuf;
+  ASSERT_EQ(vkQueueSubmit(Queue, 1, &Submit, Fence), VK_SUCCESS);
+  EXPECT_EQ(vkWaitForFences(Device, 1, &Fence, VK_TRUE, UINT64_MAX),
+            VK_ERROR_DEVICE_LOST);
+  vkDestroyFence(Device, Fence, nullptr);
+  vkDestroyPipeline(Device, InfinitePipeline, nullptr);
+  vkDestroyShaderModule(Device, InfiniteModule, nullptr);
+}
+
 } // namespace
 
 // Roadmap L398: spec-valid repro attempt for the `QueueExecutor`/`Fence`
