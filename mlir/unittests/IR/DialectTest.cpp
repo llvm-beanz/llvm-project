@@ -15,6 +15,17 @@ using namespace mlir;
 using namespace mlir::detail;
 
 namespace {
+TEST(Dialect, NamespaceValidation) {
+  for (StringRef name : {"a", "Z", "_", "a9", "a_b$c0"})
+    EXPECT_TRUE(Dialect::isValidNamespace(name)) << name.str();
+  for (StringRef name :
+       {"", "0a", "$a", ".a", "a.b", "a-b", "a b", "a\n", "a\t", "a/b"})
+    EXPECT_FALSE(Dialect::isValidNamespace(name)) << name.str();
+  EXPECT_FALSE(Dialect::isValidNamespace(StringRef("a\0b", 3)));
+  EXPECT_FALSE(Dialect::isValidNamespace(StringRef("\x80", 1)));
+  EXPECT_FALSE(Dialect::isValidNamespace(StringRef("a\x80", 2)));
+}
+
 struct TestDialect : public Dialect {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TestDialect)
 

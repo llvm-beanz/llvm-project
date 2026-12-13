@@ -17,10 +17,11 @@
 #include "mlir/IR/Operation.h"
 #include "mlir/Support/TypeID.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVectorExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/DebugLog.h"
-#include "llvm/Support/Regex.h"
 #include <memory>
 
 #define DEBUG_TYPE "dialect"
@@ -93,8 +94,10 @@ Dialect::getOperationPrinter(Operation *op) const {
 /// Utility function that returns if the given string is a valid dialect
 /// namespace
 bool Dialect::isValidNamespace(StringRef str) {
-  llvm::Regex dialectNameRegex("^[a-zA-Z_][a-zA-Z_0-9\\$]*$");
-  return dialectNameRegex.match(str);
+  return !str.empty() && (llvm::isAlpha(str.front()) || str.front() == '_') &&
+         llvm::all_of(str.drop_front(), [](char c) {
+           return llvm::isAlnum(c) || c == '_' || c == '$';
+         });
 }
 
 /// Register a set of dialect interfaces with this dialect instance.
