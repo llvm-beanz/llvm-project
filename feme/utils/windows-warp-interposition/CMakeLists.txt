@@ -653,6 +653,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-budgeted-residency
     COMMAND warp-compiler-harness --budgeted-residency)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-memory-admission
+    TIMEOUT 180
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
       --required "FeMe WARP compiler: JIT mapped memory admission failed"

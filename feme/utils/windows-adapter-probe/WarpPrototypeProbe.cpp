@@ -13009,33 +13009,11 @@ RWByteAddressBuffer output : register(u0);
     return report("JIT mapping denial was not clean out-of-memory", E_FAIL);
   CodeWindow.Reset();
   QueryHeap.Reset();
-  // Calibrated timestamp payloads isolate reflection and control-block denial;
-  // the public test also requires each phase's compiler diagnostic.
-  Queries.Count = 8448;
-  Result = report("Align retained compiler quota storage",
-                  Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
-  if (FAILED(Result))
-    return Result;
-  Result =
-      report("Over-cap compiled shader storage",
-             Device->CreateComputePipelineState(
-                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
-  if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
-      Device->GetDeviceRemovedReason() != S_OK)
-    return report("Compiler denial was not clean out-of-memory", E_FAIL);
-  QueryHeap.Reset();
   Queries.Count = 8419;
-  Result = report("Rebalance compiler quota alignment query storage",
+  Result = report("Admit recording quota alignment query storage",
                   Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
   if (FAILED(Result))
     return Result;
-  Result =
-      report("Over-cap compiled shader control-block storage",
-             Device->CreateComputePipelineState(
-                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
-  if (Result != E_OUTOFMEMORY || AdmissionPipeline ||
-      Device->GetDeviceRemovedReason() != S_OK)
-    return report("Control-block denial was not clean out-of-memory", E_FAIL);
   for (UINT I = 0; I < 256; ++I)
     RecordingList->EndQuery(QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
   Result =
@@ -13188,6 +13166,67 @@ RWByteAddressBuffer output : register(u0);
       "Over-cap CPU dispatch heap recording Close");
   if (FAILED(Result))
     return Result;
+  // Calibrate compiler phases separately: generated mappings vary by target,
+  // and changing earlier holders would invalidate the workspace quota cases.
+  auto ProbeCompilerQuota = [&](UINT Count) -> HRESULT {
+    AdmissionPipeline.Reset();
+    QueryHeap.Reset();
+    Queries.Count = Count;
+    HRESULT Created =
+        report("Calibrate compiler quota query storage",
+               Device->CreateQueryHeap(&Queries, IID_PPV_ARGS(&QueryHeap)));
+    bool QueryCreated = Created == S_OK && QueryHeap;
+    if (QueryCreated)
+      Created =
+          report("Calibrate compiler quota pipeline storage",
+                 Device->CreateComputePipelineState(
+                     &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+    if (Device->GetDeviceRemovedReason() != S_OK)
+      return report("Compiler quota calibration removed the device", E_FAIL);
+    if (Created == S_OK && QueryCreated && AdmissionPipeline)
+      return S_OK;
+    if (Created == E_OUTOFMEMORY && !AdmissionPipeline &&
+        (QueryCreated || !QueryHeap))
+      return E_OUTOFMEMORY;
+    return report("Unexpected compiler quota calibration result",
+                  FAILED(Created) && Created != E_OUTOFMEMORY ? Created
+                                                              : E_UNEXPECTED);
+  };
+  Result = ProbeCompilerQuota(1);
+  if (Result != S_OK)
+    return report("Insufficient bounded compiler calibration allowance",
+                  Result == E_OUTOFMEMORY ? E_FAIL : Result);
+  constexpr UINT DenialWindow = 64;
+  UINT Low = 1, High = 4 * 1024 * 1024 / sizeof(UINT64) - DenialWindow;
+  while (Low < High) {
+    UINT Middle = Low + (High - Low + 1) / 2;
+    Result = ProbeCompilerQuota(Middle);
+    if (Result == S_OK)
+      Low = Middle;
+    else if (Result == E_OUTOFMEMORY)
+      High = Middle - 1;
+    else
+      return Result;
+  }
+  std::printf("Compiler quota calibration: last-success=%u denial-window=%u\n",
+              Low, DenialWindow);
+  for (UINT I = 1; I <= DenialWindow; I += 4) {
+    Result = ProbeCompilerQuota(Low + I);
+    if (Result != E_OUTOFMEMORY || !QueryHeap)
+      return report("Compiler denial window was not clean out-of-memory",
+                    E_FAIL);
+  }
+  QueryHeap.Reset();
+  Result =
+      report("Recover compiler admission after phase calibration",
+             Device->CreateComputePipelineState(
+                 &AdmissionPipelineDesc, IID_PPV_ARGS(&AdmissionPipeline)));
+  if (FAILED(Result))
+    return Result;
+  if (!AdmissionPipeline)
+    return report("Compiler calibration recovery returned an empty pipeline",
+                  E_UNEXPECTED);
+  AdmissionPipeline.Reset();
   Result = report("Admission recovery removal reason",
                   Other->GetDeviceRemovedReason());
   if (SUCCEEDED(Result))

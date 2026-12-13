@@ -12,26 +12,31 @@ function(feme_initialize_probe_tests)
   endif()
   set(test_dir "${CMAKE_CURRENT_BINARY_DIR}/lit")
   # Reconfiguring a matrix must not retain tests for removed versions/options.
-  file(GLOB stale_tests "${test_dir}/*/*.test")
+  file(GLOB_RECURSE stale_tests "${test_dir}/*.test")
   if(stale_tests)
     file(REMOVE ${stale_tests})
   endif()
+  set(FEME_PROBE_TIMEOUT 30)
   configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lit.cfg.py.in"
     "${test_dir}/lit.cfg.py" @ONLY)
   file(GENERATE OUTPUT "${test_dir}/$<CONFIG>/lit.cfg.py"
     INPUT "${test_dir}/lit.cfg.py")
   add_custom_target(check-feme-windows-probes
     COMMAND "${Python3_EXECUTABLE}" "${FEME_PROBE_LIT}"
-      -sv --timeout=30 "${test_dir}/$<CONFIG>"
+      -sv "${test_dir}/$<CONFIG>"
     COMMENT "Running ${PROJECT_NAME} tests through LIT"
     USES_TERMINAL
     VERBATIM)
 endfunction()
 
 function(feme_add_probe_test)
-  cmake_parse_arguments(TEST "WILL_FAIL" "NAME" "COMMAND" ${ARGN})
-  if(NOT TEST_NAME OR NOT TEST_COMMAND OR TEST_UNPARSED_ARGUMENTS)
+  cmake_parse_arguments(TEST "WILL_FAIL" "NAME;TIMEOUT" "COMMAND" ${ARGN})
+  if(NOT TEST_NAME OR NOT TEST_COMMAND OR TEST_UNPARSED_ARGUMENTS OR
+     TEST_KEYWORDS_MISSING_VALUES)
     message(FATAL_ERROR "Expected NAME and COMMAND for a Windows probe LIT test.")
+  endif()
+  if(DEFINED TEST_TIMEOUT AND NOT TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Windows probe TIMEOUT must be a positive number of seconds.")
   endif()
   list(POP_FRONT TEST_COMMAND program)
   if(TARGET "${program}")
@@ -53,7 +58,18 @@ function(feme_add_probe_test)
     string(REPLACE "\"" "\\\"" arg "${arg}")
     string(APPEND run " \"${arg}\"")
   endforeach()
+  set(test_dir "${CMAKE_CURRENT_BINARY_DIR}/lit/$<CONFIG>")
+  if(TEST_TIMEOUT)
+    string(APPEND test_dir "/timeout-${TEST_TIMEOUT}")
+    set(FEME_PROBE_TIMEOUT "${TEST_TIMEOUT}")
+    set(timeout_config
+      "${CMAKE_CURRENT_BINARY_DIR}/lit/timeout-${TEST_TIMEOUT}.cfg.py")
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lit.cfg.py.in"
+      "${timeout_config}" @ONLY)
+    file(GENERATE OUTPUT "${test_dir}/lit.cfg.py"
+      INPUT "${timeout_config}")
+  endif()
   file(GENERATE
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lit/$<CONFIG>/${TEST_NAME}.test"
+    OUTPUT "${test_dir}/${TEST_NAME}.test"
     CONTENT "${run}\n")
 endfunction()
