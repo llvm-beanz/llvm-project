@@ -1366,6 +1366,33 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 independent public compiler quota calibration (checkpoint300)
+
+Commit1afb4a58f37c repairs the x64 public memory-admission gate without
+changing production admission or the earlier holder sizes. After the existing
+recording, groupshared and dispatch-workspace cases retire, bounded public
+query-heap/pipeline attempts locate the shader's actual success boundary.
+A finite query-count window then requires genuine reflection and
+shared-control-block denials, null outputs, continued device health and a
+successful compiler recovery. No driver-ledger reads, synthetic failures,
+global pressure, relaxed diagnostics or target-specific JIT-size guesses.
+
+The registered gate now passes all eleven required phase diagnostics plus
+runtime-owned residency/fence operations. Its five adjacent owned/reference
+buffer, reserved-buffer/MSAA and invalid-budget controls also pass:6/76.41s
+on x64 (`build-rel\feme-w2-quota-final.log`). The longer gate alone has a
+180-second bound; all other standalone probes retain30seconds. Separate
+generated configurations preserve the existing public gate names, and
+reconfiguration removes old generated test copies. The initial prototype
+also passes3/77.30s; earlier failed experiments remain separate evidence.
+ARM64 execution is not rerun here.
+
+This closes the newly reproduced x64 phase-calibration failure, not complete
+compiler construction admission. Public ABI, profile242, capability reporting,
+production routing and sharing/refusal policy are unchanged. Compiler-free
+production packaging/routing, unknown-layout clean refusal and the remaining
+W2 operation matrices stay open.
+
 ### W2 Windows x64 regression repair and acceptance audit (2026-12-13)
 
 The Windows x64 baseline has 53 failing `check-feme` cases: 4564 pass,
@@ -1388,9 +1415,9 @@ and lit two; evidence is `build-rel\feme-suite-repaired.log` and
 
 Commit a28d59e64a4f also removes the obsolete `ShTest` constructor argument
 that prevented the standalone Windows public probes from starting.
-With the current compiler/worker package, five owned/reference buffer,
+In the initial compiler/worker package audit, five owned/reference buffer,
 reserved-buffer/MSAA-refusal and invalid-budget controls pass. The complete
-public memory-admission control still fails: x64 reaches mapped-JIT denial
+public memory-admission control fails before checkpoint300: x64 reaches mapped-JIT denial
 instead of the required reflection and shared-control-block denials. Missing
 phase diagnostics are not clean acceptance evidence for those phases.
 
@@ -1410,7 +1437,7 @@ The remaining closure work is not narrowed by these regression repairs:
 | Boundary | Required next implementation or acceptance evidence |
 |---|---|
 | Compiler admission and production routing | Finish strict serialized-container/runtime separation without weakening LLVMObject validation, route the actual frontend through the admitted worker service, and cover startup, parent transport, parser/LLVM/ORC construction and retained metadata lifetimes. Existing experimental transport is not production accounting. |
-| Public quota acceptance on x64 | Replace architecture-dependent phase calibration for the entire scenario, retaining all eleven actual denial diagnostics, null outputs, device health, recovery and runtime-owned residency/fence operations. Do not repair two phases by losing later groupshared or workspace denial. |
+| Public quota acceptance on x64 | Checkpoint300 satisfies the bounded eleven-phase scenario, including null outputs, device health, recovery and runtime-owned residency/fence operations, without perturbing later groupshared/workspace cases. Preserve those phase-specific controls during production compiler isolation; they do not establish full construction accounting. |
 | Unknown foreign layouts | Obtain a verified import or public clean-refusal contract, or an explicitly approved architecture/policy decision. Rechecked Microsoft open/size callback documentation still specifies neither unsupported-import HRESULT mapping nor a clean early-refusal signal; GUID layouts do not decode existing legacy UNKNOWN layouts. Do not substitute OOM, guessed HRESULTs or a new refusal exception. |
 | Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
 
