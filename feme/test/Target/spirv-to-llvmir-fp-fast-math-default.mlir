@@ -24,7 +24,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.6, [Shader, FloatControls2],
   }
   spirv.EntryPoint "Fragment" @fast_math_default
   spirv.ExecutionMode @fast_math_default "OriginUpperLeft"
-  spirv.ExecutionModeId @fast_math_default "FPFastMathDefault" f32, 3
+  spirv.ExecutionModeId @fast_math_default "FPFastMathDefault" f32, 3 : i32
 }
 
 // CHECK: define void @fast_math_default

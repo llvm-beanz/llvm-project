@@ -156329,3 +156329,29 @@ The focused lit test passes. The complete check-feme target then passes all
 unsupported, in 347.69 seconds. Validation used the existing sccache-enabled,
 assertions-enabled, PCH-disabled build and confirmed the FeMe Vulkan device.
 No further follow-up is required for this failure.
+
+# origin/main merge resolution
+
+Preserve FeMe's SPIR-V extensions and lowering fixes alongside upstream
+execution-mode, global-variable, constant, and conversion changes. Remove
+duplicate ArrayLength and CopyObject definitions and adapt their callers to
+upstream syntax. Follow the renamed fast-math enumerants and metadata header.
+
+Integration validation exposed stricter upstream array-layout checks, a new
+32-bit logical SPIR-V pointer layout, context-scoped backend options, and an
+InstCombine byte-array GEP shape. Keep non-square RowMajor resource handles
+using the physical matrix layout, propagate parsed library options through the
+LLVM context to the target machine, and recognize same-stride dynamic vertex
+GEPs without weakening the stage/storage-class gates. Add focused coverage for
+the dynamic vertex shape. Update stale syntax and layout checks; use a Vulkan
+triple for the Vulkan-only expect/assume extension.
+
+The incoming Clang OpenMP test checked a teams runtime call in the host
+offload-launch function instead of its outlined fallback. Capture that fallback
+and check the call in its actual definition; no Clang implementation changed.
+
+Full check-llvm, check-clang, check-feme, and check-lit pass. Relevant MLIR
+SPIR-V regression and unit suites also pass. FeMe validation confirmed the
+FeMe CPU Vulkan Device and used the existing assertions-enabled, cached,
+PCH-disabled build. The resolved merge is staged but left uncommitted for the
+user to finalize.

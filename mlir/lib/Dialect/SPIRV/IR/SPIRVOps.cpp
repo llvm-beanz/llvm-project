@@ -31,6 +31,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
@@ -431,7 +432,8 @@ LogicalResult spirv::CompositeConstructOp::verify() {
   SmallVector<unsigned> sizes;
   for (Value component : constituents) {
     if (!isa<VectorType>(component.getType()) &&
-        !component.getType().isIntOrFloat())
+        !component.getType().isIntOrFloat() &&
+        !isa<::mlir::MXI8Type>(component.getType()))
       return emitOpError("operand type mismatch: expected operand to have "
                          "a scalar or vector type, but provided ")
              << component.getType();
@@ -1155,26 +1157,13 @@ ParseResult spirv::ExecutionModeIdOp::parse(OpAsmParser &parser,
   }
 
   SmallVector<Attribute, 4> values;
-  if (execMode == ExecutionMode::FPFastMathDefault) {
-    // Target Type, then the (already-resolved, since it must not be a
-    // specialization constant -- see this op's own class comment) literal
-    // Fast-Math Mode value, rather than the symbol references every other
-    // <id>-operand execution mode uses.
-    Type targetType;
-    APInt fastMathMode;
-    if (parser.parseType(targetType) || parser.parseComma() ||
-        parser.parseInteger(fastMathMode))
-      return failure();
-    values.push_back(TypeAttr::get(targetType));
-    values.push_back(parser.getBuilder().getI32IntegerAttr(
-        static_cast<int32_t>(fastMathMode.getZExtValue())));
-  } else if (parser.parseCommaSeparatedList([&]() -> ParseResult {
-               FlatSymbolRefAttr attr;
-               if (parser.parseAttribute(attr))
-                 return failure();
-               values.push_back(attr);
-               return success();
-             })) {
+  if (parser.parseCommaSeparatedList([&]() -> ParseResult {
+        Attribute attr;
+        if (parser.parseAttribute(attr))
+          return failure();
+        values.push_back(attr);
+        return success();
+      })) {
     return failure();
   }
 
@@ -1189,16 +1178,7 @@ void spirv::ExecutionModeIdOp::print(OpAsmPrinter &printer) {
   printer.printSymbolName(getFn());
   printer << " \"" << stringifyExecutionMode(getExecutionMode()) << "\" ";
 
-  if (getExecutionMode() == ExecutionMode::FPFastMathDefault) {
-    ArrayRef<Attribute> values = getValues().getValue();
-    printer << cast<TypeAttr>(values[0]).getValue() << ", "
-            << cast<IntegerAttr>(values[1]).getValue().getZExtValue();
-    return;
-  }
-
-  llvm::interleaveComma(
-      getValues().getAsValueRange<FlatSymbolRefAttr>(), printer,
-      [&](StringRef value) { printer.printSymbolName(value); });
+  llvm::interleaveComma(getValues(), printer);
 }
 
 LogicalResult spirv::ExecutionModeIdOp::verify() {
@@ -1215,16 +1195,25 @@ LogicalResult spirv::ExecutionModeIdOp::verify() {
            << schema.numOperands << " value operand(s), got "
            << getValues().size();
 
-  // `FPFastMathDefault` (roadmap F15d) is a Target Type / literal
-  // Fast-Math Mode pair (see this op's own class comment), not a list of
-  // symbol references like every other <id>-operand execution mode.
   if (getExecutionMode() == ExecutionMode::FPFastMathDefault) {
-    if (!isa<TypeAttr>(getValues()[0]))
-      return emitOpError("expected FPFastMathDefault's first operand to be "
-                         "a target type");
-    if (!isa<IntegerAttr>(getValues()[1]))
-      return emitOpError("expected FPFastMathDefault's second operand to be "
-                         "a fast-math mode integer");
+    auto targetType = dyn_cast<TypeAttr>(getValues()[0]);
+    if (!targetType || !isa<FloatType>(targetType.getValue()) ||
+        !isa<ScalarType>(targetType.getValue()))
+      return emitOpError("expected Target Type to be a scalar float type");
+    auto fastMathMode = dyn_cast<IntegerAttr>(getValues()[1]);
+    if (!fastMathMode || !fastMathMode.getType().isInteger(32))
+      return emitOpError("expected Fast-Math Mode to be an i32 constant");
+    std::optional<FPFastMathMode> mode =
+        symbolizeFPFastMathMode(fastMathMode.getValue().getZExtValue());
+    if (!mode)
+      return emitOpError("expected Fast-Math Mode to be a valid bitmask");
+    if (bitEnumContainsAny(*mode, FPFastMathMode::Fast))
+      return emitOpError("expected Fast-Math Mode to not include Fast");
+    if (bitEnumContainsAny(*mode, FPFastMathMode::AllowTransform) &&
+        !bitEnumContainsAll(*mode, FPFastMathMode::AllowContract |
+                                       FPFastMathMode::AllowReassoc))
+      return emitOpError("expected Fast-Math Mode with AllowTransform to "
+                         "include AllowContract and AllowReassoc");
     return success();
   }
 
@@ -1236,9 +1225,10 @@ LogicalResult spirv::ExecutionModeIdOp::verify() {
 
 LogicalResult
 spirv::ExecutionModeIdOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  if (getExecutionMode() == ExecutionMode::FPFastMathDefault)
-    return success();
-  for (auto valueSymbol : getValues().getAsRange<FlatSymbolRefAttr>()) {
+  for (Attribute value : getValues()) {
+    auto valueSymbol = dyn_cast<FlatSymbolRefAttr>(value);
+    if (!valueSymbol)
+      continue;
     if (!symbolTable.lookupNearestSymbolFrom(*this, valueSymbol))
       return emitOpError("cannot find symbol referenced by value operand: ")
              << valueSymbol.getValue();
@@ -1568,6 +1558,17 @@ ParseResult spirv::GlobalVariableOp::parse(OpAsmParser &parser,
     return failure();
   }
 
+  // Parse optional data type
+  StringRef dataTypeAttrName =
+      spirv::GlobalVariableOp::getDataTypeAttrName(result.name);
+  if (succeeded(parser.parseOptionalKeyword(dataTypeAttrName))) {
+    Type dataType;
+    if (parser.parseLParen() || parser.parseType(dataType) ||
+        parser.parseRParen())
+      return failure();
+    result.addAttribute(dataTypeAttrName, TypeAttr::get(dataType));
+  }
+
   // Parse optional initializer
   if (succeeded(parser.parseOptionalKeyword(initializerAttrName))) {
     FlatSymbolRefAttr initSymbol;
@@ -1604,8 +1605,9 @@ ParseResult spirv::GlobalVariableOp::parse(OpAsmParser &parser,
   if (parser.parseColonType(type)) {
     return failure();
   }
-  if (!isa<spirv::PointerType>(type)) {
-    return parser.emitError(loc, "expected spirv.ptr type");
+  if (!isa<spirv::PointerType, spirv::UntypedPointerType>(type)) {
+    return parser.emitError(loc,
+                            "expected spirv.ptr or spirv.untyped_ptr type");
   }
   result.addAttribute(typeAttrName, TypeAttr::get(type));
 
@@ -1623,6 +1625,13 @@ void spirv::GlobalVariableOp::print(OpAsmPrinter &printer) {
   printer.printSymbolName(getSymName());
   elidedAttrs.push_back(getSymNameAttrName());
   elidedAttrs.push_back(getSymVisibilityAttrName());
+
+  // Print optional data type
+  if (std::optional<Type> dataType = getDataType()) {
+    StringRef dataTypeAttrName = getDataTypeAttrName();
+    printer << " " << dataTypeAttrName << '(' << *dataType << ')';
+    elidedAttrs.push_back(dataTypeAttrName);
+  }
 
   StringRef initializerAttrName = this->getInitializerAttrName();
   // Print optional initializer
@@ -1654,8 +1663,8 @@ void spirv::GlobalVariableOp::print(OpAsmPrinter &printer) {
 }
 
 LogicalResult spirv::GlobalVariableOp::verify() {
-  if (!isa<spirv::PointerType>(getType()))
-    return emitOpError("result must be of a !spv.ptr type");
+  if (!isa<spirv::PointerType, spirv::UntypedPointerType>(getType()))
+    return emitOpError("result must be of a !spv.ptr or !spv.untyped_ptr type");
 
   // SPIR-V spec: "Storage Class is the Storage Class of the memory holding the
   // object. It cannot be Generic. It must be the same as the Storage Class
@@ -1667,6 +1676,29 @@ LogicalResult spirv::GlobalVariableOp::verify() {
     return emitOpError("storage class cannot be '")
            << stringifyStorageClass(storageClass) << "'";
   }
+
+  std::optional<Type> dataType = getDataType();
+  if (dataType && isa<NoneType>(*dataType))
+    return emitOpError("data type cannot be void");
+  if (auto ptrType = dyn_cast<spirv::PointerType>(getType())) {
+    if (dataType)
+      return emitOpError("data type requires an untyped pointer type");
+    dataType = ptrType.getPointeeType();
+  } else if (!dataType) {
+    // SPIR-V spec: "Data Type must be specified if Storage Class is Function,
+    // Private, or Workgroup."
+    if (storageClass == spirv::StorageClass::Private ||
+        storageClass == spirv::StorageClass::Workgroup)
+      return emitOpError("with '") << stringifyStorageClass(storageClass)
+                                   << "' storage class requires a data type";
+    // SPIR-V spec: "Initializer must have the same type as Data Type."
+    if (getInitializer())
+      return emitOpError("with an initializer requires a data type");
+  }
+
+  if (dataType && storageClass != spirv::StorageClass::Private &&
+      containsMicroscalingType(*dataType, /*subByteOnly=*/true))
+    return emitOpError("FP4 and FP6 types require Function or Private storage");
 
   // SPIR-V spec: "A module-scope OpVariable with an Initializer operand must
   // not be decorated with the Import Linkage Type."
@@ -1709,7 +1741,9 @@ LogicalResult spirv::GlobalVariableOp::verify() {
   // attribute-side type to compare against for that case.
   if (Attribute initialValue = getInitialValueAttr()) {
     if (auto typedInitialValue = dyn_cast<TypedAttr>(initialValue)) {
-      Type pointeeType = cast<spirv::PointerType>(getType()).getPointeeType();
+      if (!dataType)
+        return emitOpError("with an initial value requires a data type");
+      Type pointeeType = *dataType;
       if (typedInitialValue.getType() != pointeeType) {
         return emitOpError("'initial_value' must have the same type as the "
                            "variable's pointee type, expected ")
@@ -1718,8 +1752,9 @@ LogicalResult spirv::GlobalVariableOp::verify() {
     }
   }
 
-  Type pointeeType = cast<spirv::PointerType>(getType()).getPointeeType();
-  return verifyPhysicalStorageBufferDecorations(getOperation(), pointeeType);
+  if (!dataType)
+    return success();
+  return verifyPhysicalStorageBufferDecorations(getOperation(), *dataType);
 }
 
 LogicalResult
@@ -1742,6 +1777,67 @@ spirv::GlobalVariableOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
                          "spirv.SpecConstant or "
                          "spirv.SpecConstantCompositeOp op");
     }
+  }
+
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// spirv.INTEL.ConstantFunctionPointer
+//===----------------------------------------------------------------------===//
+
+LogicalResult spirv::INTELConstantFunctionPointerOp::verifySymbolUses(
+    SymbolTableCollection &symbolTable) {
+  auto funcOp = symbolTable.lookupNearestSymbolFrom<spirv::FuncOp>(
+      *this, getFunctionAttr());
+  if (!funcOp) {
+    return emitOpError("function '")
+           << getFunction() << "' not found in nearest symbol table";
+  }
+  Type pointeeType = cast<spirv::PointerType>(getType()).getPointeeType();
+  if (pointeeType != funcOp.getFunctionType()) {
+    return emitOpError("result pointee type mismatch: expected ")
+           << funcOp.getFunctionType() << ", but provided " << pointeeType;
+  }
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// spirv.INTEL.FunctionPointerCall
+//===----------------------------------------------------------------------===//
+
+LogicalResult spirv::INTELFunctionPointerCallOp::verify() {
+  auto functionType = cast<FunctionType>(
+      cast<spirv::PointerType>(getFunctionPointer().getType())
+          .getPointeeType());
+
+  OperandRange arguments = getArguments();
+  if (functionType.getNumInputs() != arguments.size()) {
+    return emitOpError("has incorrect number of operands for callee: expected ")
+           << functionType.getNumInputs() << ", but provided "
+           << arguments.size();
+  }
+
+  for (auto [i, expected, argument] :
+       llvm::enumerate(functionType.getInputs(), arguments)) {
+    if (argument.getType() != expected) {
+      return emitOpError("operand type mismatch: expected operand type ")
+             << expected << ", but provided " << argument.getType()
+             << " for operand number " << i;
+    }
+  }
+
+  if (functionType.getNumResults() != getNumResults()) {
+    return emitOpError("has incorrect number of results for callee: expected ")
+           << functionType.getNumResults() << ", but provided "
+           << getNumResults();
+  }
+
+  if (getReturnValue() &&
+      getReturnValue().getType() != functionType.getResult(0)) {
+    return emitOpError("result type mismatch: expected ")
+           << functionType.getResult(0) << ", but provided "
+           << getReturnValue().getType();
   }
 
   return success();
@@ -2179,36 +2275,6 @@ LogicalResult spirv::VectorShuffleOp::verify() {
              << index << " out of range: expected to be in [0, "
              << totalSrcElements << ") or 0xffffffff";
   }
-  return success();
-}
-
-//===----------------------------------------------------------------------===//
-// spirv.ArrayLength
-//===----------------------------------------------------------------------===//
-
-LogicalResult spirv::ArrayLengthOp::verify() {
-  // The `structure` operand is already constrained to `SPIRV_AnyPtr` by ODS,
-  // so `cast` (rather than `dyn_cast`) is safe here.
-  auto ptrType = cast<spirv::PointerType>(getStructure().getType());
-
-  auto structType = dyn_cast<spirv::StructType>(ptrType.getPointeeType());
-  if (!structType)
-    return emitOpError(
-              "expected structure pointee type for structure, but provided ")
-           << ptrType.getPointeeType();
-
-  uint32_t memberIndex = getArrayMember();
-  if (memberIndex >= structType.getNumElements())
-    return emitOpError("array member must be a valid member of the "
-                       "structure, but ")
-           << memberIndex << " is out of bounds for a structure with "
-           << structType.getNumElements() << " member(s)";
-
-  if (!isa<spirv::RuntimeArrayType>(structType.getElementType(memberIndex)))
-    return emitOpError("array member ")
-           << memberIndex << " must be a run-time array, but has type "
-           << structType.getElementType(memberIndex);
-
   return success();
 }
 
@@ -2762,15 +2828,15 @@ LogicalResult spirv::GLDeterminantOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
-// spirv.GL.MatrixInverse
+// spirv.CL.frexp
 //===----------------------------------------------------------------------===//
 
-LogicalResult spirv::GLMatrixInverseOp::verify() {
-  auto matrixType = cast<spirv::MatrixType>(getMatrix().getType());
-  if (matrixType.getNumRows() != matrixType.getNumColumns())
-    return emitOpError("matrix must be square, but got ")
-          << matrixType.getNumRows() << "x" << matrixType.getNumColumns();
-
+LogicalResult spirv::CLFrexpOp::verify() {
+  Type expType = cast<spirv::PointerType>(getExp().getType()).getPointeeType();
+  if (!getElementTypeOrSelf(expType).isInteger(32) ||
+      failed(verifyCompatibleShape(expType, getX().getType())))
+    return emitOpError("exp must point to a 32-bit integer scalar or vector "
+                       "with the same number of components as x");
   return success();
 }
 
@@ -2799,22 +2865,6 @@ LogicalResult spirv::CLPownOp::verify() {
 LogicalResult spirv::CLRootnOp::verify() {
   return verifyFloatIntegerBuiltin(getOperation(), getX().getType(),
                                    getN().getType());
-}
-
-//===----------------------------------------------------------------------===//
-// spirv.CL.sincos
-//===----------------------------------------------------------------------===//
-
-LogicalResult spirv::CLSincosOp::verify() {
-  auto storageClass =
-      cast<spirv::PointerType>(getCosval().getType()).getStorageClass();
-  if (!llvm::is_contained(
-          {spirv::StorageClass::CrossWorkgroup, spirv::StorageClass::Workgroup,
-           spirv::StorageClass::Function, spirv::StorageClass::Generic},
-          storageClass))
-    return emitOpError("cosval must point to CrossWorkgroup, Workgroup, "
-                       "Function, or Generic storage");
-  return success();
 }
 
 //===----------------------------------------------------------------------===//

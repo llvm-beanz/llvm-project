@@ -2246,6 +2246,14 @@ getDynamicVertexIndexedAccess(Value *Ptr, const DataLayout &DL,
   if (!isDynamicIndexedArrayGlobal(GV, AddrSpace, Stage))
     return std::nullopt;
   auto *ArrTy = cast<ArrayType>(GV->getValueType());
+  // InstCombine can collapse an element GEP to one index over a byte array.
+  // It still selects a vertex if the source type has the same element stride.
+  if (GEP->getNumIndices() == 1 &&
+      DL.getTypeAllocSize(GEP->getSourceElementType()) ==
+          DL.getTypeAllocSize(ArrTy->getElementType()) &&
+      !isa<Constant>(GEP->getOperand(1)))
+    return DynamicVertexIndexedAccess{GV, GEP->getOperand(1), 0, nullptr, 0,
+                                      {}};
   if (GEP->getNumIndices() < 2)
     return std::nullopt;
 

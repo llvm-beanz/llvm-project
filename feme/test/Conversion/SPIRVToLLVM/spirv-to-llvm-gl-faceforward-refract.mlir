@@ -78,7 +78,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 // CHECK: llvm.return %[[RES]] : f32
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.func @refract_scalar(%i: f32, %n: f32, %eta: f32) -> (f32) "None" {
-    %0 = spirv.GL.Refract %i, %n, %eta : f32, f32
+    %0 = spirv.GL.Refract %i, %n, %eta : f32, f32, f32 -> f32
     spirv.ReturnValue %0 : f32
   }
   spirv.EntryPoint "GLCompute" @refract_scalar
@@ -113,7 +113,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 // CHECK: llvm.return %[[RES]] : vector<3xf32>
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.func @refract_vector(%i: vector<3xf32>, %n: vector<3xf32>, %eta: f32) -> (vector<3xf32>) "None" {
-    %0 = spirv.GL.Refract %i, %n, %eta : vector<3xf32>, f32
+    %0 = spirv.GL.Refract %i, %n, %eta : vector<3xf32>, vector<3xf32>, f32 -> vector<3xf32>
     spirv.ReturnValue %0 : vector<3xf32>
   }
   spirv.EntryPoint "GLCompute" @refract_vector

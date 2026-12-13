@@ -81,6 +81,44 @@ def SPIRV_AccessChainOp : SPIRV_Op<"AccessChain", [Pure]> {
 
 // -----
 
+def SPIRV_ArrayLengthOp : SPIRV_Op<"ArrayLength", [Pure]> {
+  let summary = "Result is the length of a run-time array.";
+
+  let description = [{
+    OpArrayLength requires a runtime array (OpTypeRuntimeArray), which is only
+    permitted as the final member of a Storage Buffer struct.
+
+    #### Example:
+
+    ```mlir
+    %0 = spirv.ArrayLength %ptr, 1 : !spirv.ptr<!spirv.struct<(f32, !spirv.rtarray<f32>)>, StorageBuffer> -> i32
+    ```
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_0>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[]>,
+    Capability<[SPIRV_C_Shader]>
+  ];
+
+  let arguments = (ins
+    Type<And<[SPIRV_IsPtrType,
+              CPred<"::llvm::isa<::mlir::spirv::StructType>("
+                    "::llvm::cast<::mlir::spirv::PointerType>($_self)"
+                    ".getPointeeType())">]>,
+         "pointer to struct type">:$structure,
+    I32Attr:$array_member
+  );
+
+  let results = (outs
+    SignlessOrUnsignedIntOfWidths<[32, 64]>:$result
+  );
+  let assemblyFormat = "$structure `,` $array_member attr-dict `:` type($structure) `->` type($result)";
+}
+
+// -----
+
 def SPIRV_InBoundsAccessChainOp : SPIRV_Op<"InBoundsAccessChain", [Pure]> {
   let summary = [{
     Create a pointer into a composite object that is known to stay within the
@@ -226,8 +264,9 @@ def SPIRV_LoadOp : SPIRV_Op<"Load", [DeclareOpInterfaceMethods<AlignmentAttrOpIn
     fixed size; i.e., it cannot be, nor include, any OpTypeRuntimeArray
     types.
 
-    Pointer is the pointer to load through.  Its type must be an
-    OpTypePointer whose Type operand is the same as Result Type.
+    Pointer is the pointer to load through. Its type must be a pointer type.
+    If its type is OpTypePointer, the Type operand must be the same as Result
+    Type.
 
     If present, any Memory Operands must begin with a memory operand
     literal. If not present, it is the same as specifying the memory operand
@@ -241,6 +280,8 @@ def SPIRV_LoadOp : SPIRV_Op<"Load", [DeclareOpInterfaceMethods<AlignmentAttrOpIn
 
     load-op ::= ssa-id ` = spirv.Load ` storage-class ssa-use
                 (`[` memory-access `]`)? ` : ` spirv-element-type
+              | ssa-id ` = spirv.Load ` ssa-use (`[` memory-access `]`)?
+                ` : ` spirv-untyped-pointer-type ` -> ` spirv-type
     ```
 
     #### Example:
@@ -250,11 +291,12 @@ def SPIRV_LoadOp : SPIRV_Op<"Load", [DeclareOpInterfaceMethods<AlignmentAttrOpIn
     %1 = spirv.Load "Function" %0 : f32
     %2 = spirv.Load "Function" %0 ["Volatile"] : f32
     %3 = spirv.Load "Function" %0 ["Aligned", 4] : f32
+    %4 = spirv.Load %5 : !spirv.untyped_ptr<Workgroup> -> f32
     ```
   }];
 
   let arguments = (ins
-    SPIRV_AnyPtr:$ptr,
+    SPIRV_AnyPtrOrUntypedPtr:$ptr,
     OptionalAttr<SPIRV_MemoryAccessAttr>:$memory_access,
     OptionalAttr<IntValidAlignment<I32Attr>>:$alignment
   );
@@ -346,7 +388,8 @@ def SPIRV_PtrAccessChainOp : SPIRV_Op<"PtrAccessChain", [Pure]> {
 
 // -----
 
-def SPIRV_PtrEqualOp : SPIRV_Op<"PtrEqual", [Pure, SameTypeOperands]> {
+def SPIRV_PtrEqualOp : SPIRV_Op<"PtrEqual", [
+    Pure, AllTypesMatch<["operand1", "operand2"]>]> {
   let summary = "Returns whether two pointers are equal.";
 
   let description = [{
@@ -392,7 +435,8 @@ def SPIRV_PtrEqualOp : SPIRV_Op<"PtrEqual", [Pure, SameTypeOperands]> {
 
 // -----
 
-def SPIRV_PtrNotEqualOp : SPIRV_Op<"PtrNotEqual", [Pure, SameTypeOperands]> {
+def SPIRV_PtrNotEqualOp : SPIRV_Op<"PtrNotEqual", [
+    Pure, AllTypesMatch<["operand1", "operand2"]>]> {
   let summary = "Returns whether two pointers are not equal.";
 
   let description = [{
@@ -436,7 +480,8 @@ def SPIRV_PtrNotEqualOp : SPIRV_Op<"PtrNotEqual", [Pure, SameTypeOperands]> {
 
 // -----
 
-def SPIRV_PtrDiffOp : SPIRV_Op<"PtrDiff", [Pure, SameTypeOperands]> {
+def SPIRV_PtrDiffOp : SPIRV_Op<"PtrDiff", [
+    NoMemoryEffect, AllTypesMatch<["operand1", "operand2"]>]> {
   let summary = [{
     Returns the difference, in elements, between two pointers into the
     same object.
@@ -453,14 +498,16 @@ def SPIRV_PtrDiffOp : SPIRV_Op<"PtrDiff", [Pure, SameTypeOperands]> {
     Results in the difference of Operand 1 minus Operand 2, as a signed
     integer value counted in units of the pointee type's element size
     (the same units `spirv.PtrAccessChain`'s own `Element` operand uses),
-    matching C's pointer-subtraction semantics.
+    matching C's pointer-subtraction semantics. The result equals the
+    low-order N bits of the signed difference, where N is the bitwidth
+    of Result Type. Either pointer may point one element past the array.
 
     <!-- End of AutoGen section -->
 
     #### Example:
 
     ```mlir
-    %2 = spirv.PtrDiff %0, %1 : !spirv.ptr<f32, StorageBuffer>
+    %0 = spirv.PtrDiff %arg0, %arg1 : !spirv.ptr<f32, CrossWorkgroup> -> i64
     ```
   }];
 
@@ -494,8 +541,9 @@ def SPIRV_StoreOp : SPIRV_Op<"Store", [DeclareOpInterfaceMethods<AlignmentAttrOp
   let summary = "Store through a pointer.";
 
   let description = [{
-    Pointer is the pointer to store through.  Its type must be an
-    OpTypePointer whose Type operand is the same as the type of Object.
+    Pointer is the pointer to store through. Its type must be a pointer type.
+    If its type is OpTypePointer, the Type operand must be the same as the
+    type of Object.
 
     Object is the object to store.
 
@@ -508,6 +556,8 @@ def SPIRV_StoreOp : SPIRV_Op<"Store", [DeclareOpInterfaceMethods<AlignmentAttrOp
     ```
     store-op ::= `spirv.Store ` storage-class ssa-use `, ` ssa-use `, `
                   (`[` memory-access `]`)? `:` spirv-element-type
+               | `spirv.Store ` ssa-use `, ` ssa-use (`[` memory-access `]`)?
+                  `:` spirv-untyped-pointer-type `, ` spirv-type
     ```
 
     #### Example:
@@ -518,11 +568,12 @@ def SPIRV_StoreOp : SPIRV_Op<"Store", [DeclareOpInterfaceMethods<AlignmentAttrOp
     spirv.Store "Function" %0, %1 : f32
     spirv.Store "Function" %0, %1 ["Volatile"] : f32
     spirv.Store "Function" %0, %1 ["Aligned", 4] : f32
+    spirv.Store %2, %1 : !spirv.untyped_ptr<Workgroup>, f32
     ```
   }];
 
   let arguments = (ins
-    SPIRV_AnyPtr:$ptr,
+    SPIRV_AnyPtrOrUntypedPtr:$ptr,
     SPIRV_Type:$value,
     OptionalAttr<SPIRV_MemoryAccessAttr>:$memory_access,
     OptionalAttr<IntValidAlignment<I32Attr>>:$alignment

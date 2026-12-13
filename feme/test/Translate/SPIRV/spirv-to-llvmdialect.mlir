@@ -16,7 +16,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
 }
 
 // CHECK: module attributes
-// CHECK-SAME: llvm.data_layout = "e-ve-i64:64-n8:16:32:64-G10"
+// CHECK-SAME: llvm.data_layout = "e-p:32:32-ve-i64:64-n8:16:32:64-G10"
 // CHECK-SAME: llvm.target_triple = "spirv-unknown-vulkan-vertex"
 // CHECK: llvm.func @foo()
 // CHECK-NEXT: llvm.return

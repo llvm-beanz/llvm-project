@@ -24,6 +24,7 @@ class VectorType;
 namespace spirv {
 class ArrayType;
 class RuntimeArrayType;
+class ScalarType;
 class StructType;
 class MatrixType;
 } // namespace spirv
@@ -86,7 +87,7 @@ private:
                                         Size &size, Size &alignment);
 
   /// Calculates the alignment for the given scalar type.
-  static Size getScalarTypeAlignment(Type scalarType);
+  static Size getScalarTypeAlignment(spirv::ScalarType scalarType);
 };
 
 } // namespace mlir

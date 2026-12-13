@@ -18,7 +18,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.GlobalVariable @Buf bind(0, 0) : !spirv.ptr<!spirv.struct<type.StructuredBuffer, (!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>
   spirv.func @array_length() -> i32 "None" {
     %addr = spirv.mlir.addressof @Buf : !spirv.ptr<!spirv.struct<type.StructuredBuffer, (!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>
-    %len = spirv.ArrayLength %addr[0] : !spirv.ptr<!spirv.struct<type.StructuredBuffer, (!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer>
+    %len = spirv.ArrayLength %addr, 0 : !spirv.ptr<!spirv.struct<type.StructuredBuffer, (!spirv.rtarray<i32, stride=4> [0]), Block>, StorageBuffer> -> i32
     spirv.ReturnValue %len : i32
   }
 }
@@ -41,7 +41,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.GlobalVariable @Buf bind(0, 0) : !spirv.ptr<!spirv.struct<type.SSBO_1, (vector<4xf32> [0], !spirv.rtarray<i32, stride=4> [16]), Block>, StorageBuffer>
   spirv.func @array_length_real_block() -> i32 "None" {
     %addr = spirv.mlir.addressof @Buf : !spirv.ptr<!spirv.struct<type.SSBO_1, (vector<4xf32> [0], !spirv.rtarray<i32, stride=4> [16]), Block>, StorageBuffer>
-    %len = spirv.ArrayLength %addr[1] : !spirv.ptr<!spirv.struct<type.SSBO_1, (vector<4xf32> [0], !spirv.rtarray<i32, stride=4> [16]), Block>, StorageBuffer>
+    %len = spirv.ArrayLength %addr, 1 : !spirv.ptr<!spirv.struct<type.SSBO_1, (vector<4xf32> [0], !spirv.rtarray<i32, stride=4> [16]), Block>, StorageBuffer> -> i32
     spirv.ReturnValue %len : i32
   }
 }

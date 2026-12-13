@@ -53,7 +53,7 @@ def SPIRV_AddressOfOp : SPIRV_Op<"mlir.addressof",
   );
 
   let results = (outs
-    SPIRV_AnyPtr:$pointer
+    SPIRV_AnyPtrOrUntypedPtr:$pointer
   );
 
   let hasOpcode = 0;
@@ -322,13 +322,15 @@ def SPIRV_ExecutionModeIdOp : SPIRV_Op<"ExecutionModeId", [
 
     <!-- End of AutoGen section -->
 
+    Specialization constant operands are symbol references. FPFastMathDefault
+    takes a scalar float type and an i32 constant.
+
     ```
     execution-mode ::= "Invocations" | "SpacingEqual" |
                            <and other SPIR-V execution modes...>
     execution-mode-id-op ::= `spirv.ExecutionMode ` ssa-use execution-mode
-                              symbol-reference (`, ` symbol-reference)*
-                            | `spirv.ExecutionMode ` ssa-use
-                              `"FPFastMathDefault"` type `, ` integer-literal
+                              id-operand (`, ` id-operand)*
+    id-operand ::= symbol-reference | type | integer-attribute
     ```
 
     #### Example:
@@ -336,7 +338,7 @@ def SPIRV_ExecutionModeIdOp : SPIRV_Op<"ExecutionModeId", [
     ```mlir
     spirv.ExecutionModeId @foo "LocalSizeId" @var0, @var1, @var2
     spirv.ExecutionModeId @bar "LocalSizeHintId" @x, @y, @z
-    spirv.ExecutionModeId @baz "FPFastMathDefault" f32, 65536
+    spirv.ExecutionModeId @baz "FPFastMathDefault" f32, 0 : i32
     ```
   }];
 
@@ -350,10 +352,6 @@ def SPIRV_ExecutionModeIdOp : SPIRV_Op<"ExecutionModeId", [
   let arguments = (ins
     FlatSymbolRefAttr:$fn,
     SPIRV_ExecutionModeAttr:$execution_mode,
-    // Not `SymbolRefArrayAttr`: `FPFastMathDefault` (see above) stores a
-    // `TypeAttr`/`IntegerAttr` pair rather than symbol references, so this
-    // has to accept either shape; `verify()` enforces the right one for
-    // the execution mode actually in use.
     ArrayAttr:$values
   );
 
@@ -495,8 +493,11 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
   }];
 
   let description = [{
-    The variable type must be an OpTypePointer. Its type operand is the type of
-    object in memory.
+    The variable type must be an OpTypePointer or an OpTypeUntypedPointerKHR.
+    For OpTypePointer, its type operand is the type of object in memory. For
+    OpTypeUntypedPointerKHR, the type of object in memory is given by the
+    optional `data_type`, which must be specified for the Private and
+    Workgroup storage classes.
 
     Storage Class is the Storage Class of the memory holding the object. It
     cannot be Generic. It must be the same as the Storage Class operand of
@@ -534,6 +535,7 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
 
     ```
     variable-op ::= `spirv.GlobalVariable` spirv-type symbol-ref-id
+                    (`data_type(` spirv-type `)`)?
                     (`initializer(` symbol-ref-id `)`)?
                     (`zero_initializer`)?
                     (`initial_value(` attribute-value `)`)?
@@ -542,7 +544,8 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
                     attribute-dict?
     ```
 
-    where `initializer` specifies initializer, `zero_initializer` specifies
+    where `data_type` specifies the object type of an untyped pointer
+    variable, `initializer` specifies initializer, `zero_initializer` specifies
     a null-constant initializer, `initial_value` specifies a literal-constant
     initializer, and `bind` specifies the descriptor set and binding
     number. `built_in` specifies SPIR-V BuiltIn decoration associated with
@@ -556,6 +559,7 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
     spirv.GlobalVariable @var2 bind(1, 2) : !spirv.ptr<f32, Uniform>
     spirv.GlobalVariable @var3 built_in("GlobalInvocationId") : !spirv.ptr<vector<3xi32>, Input>
     spirv.GlobalVariable @var4 zero_initializer : !spirv.ptr<f32, Workgroup>
+    spirv.GlobalVariable @var5 data_type(f32) : !spirv.untyped_ptr<Workgroup>
     ```
   }];
 
@@ -570,7 +574,8 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
     OptionalAttr<I32Attr>:$descriptor_set,
     OptionalAttr<StrAttr>:$built_in,
     OptionalAttr<SPIRV_LinkageAttributesAttr>:$linkage_attributes,
-    OptionalAttr<StrAttr>:$sym_visibility
+    OptionalAttr<StrAttr>:$sym_visibility,
+    OptionalAttr<TypeAttrOf<SPIRV_Type>>:$data_type
   );
 
   let results = (outs);
@@ -611,6 +616,8 @@ def SPIRV_GlobalVariableOp : SPIRV_Op<"GlobalVariable", [
 
   let extraClassDeclaration = [{
     ::mlir::spirv::StorageClass storageClass() {
+      if (auto ptrType = ::llvm::dyn_cast<::mlir::spirv::UntypedPointerType>(this->getType()))
+        return ptrType.getStorageClass();
       return ::llvm::cast<::mlir::spirv::PointerType>(this->getType()).getStorageClass();
     }
   }];

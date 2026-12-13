@@ -1,11 +1,11 @@
-// RUN: mlir-translate -no-implicit-module -test-spirv-roundtrip %s | FileCheck %s
+// RUN: mlir-translate --no-implicit-module --test-spirv-roundtrip %s | FileCheck %s
 
 // RUN: %if spirv-tools %{ rm -rf %t %}
 // RUN: %if spirv-tools %{ mkdir %t %}
 // RUN: %if spirv-tools %{ mlir-translate --no-implicit-module --serialize-spirv --split-input-file --spirv-save-validation-files-with-prefix=%t/module %s %}
 // RUN: %if spirv-tools %{ spirv-val %t %}
 
-spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, Int64], []> {
+spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, Int64, Float16, Float64], []> {
   spirv.func @math(%arg0 : f32, %arg1 : f32, %arg2 : i32, %arg3 : !spirv.ptr<f32, Function>, %arg4 : !spirv.ptr<i32, Function>) "None" {
     // CHECK: {{%.*}} = spirv.GL.Exp {{%.*}} : f32
     %0 = spirv.GL.Exp %arg0 : f32
@@ -65,6 +65,16 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, 
     %23 = spirv.GL.Radians %arg0 : f32
     // CHECK: {{%.*}} = spirv.GL.Degrees {{%.*}} : f32
     %24 = spirv.GL.Degrees %arg0 : f32
+    spirv.Return
+  }
+
+  spirv.func @matrix_inverse(%arg0 : !spirv.matrix<2 x vector<2xf32>>, %arg1 : !spirv.matrix<2 x vector<2xf16>>, %arg2 : !spirv.matrix<2 x vector<2xf64>>) "None" {
+    // CHECK: {{%.*}} = spirv.GL.MatrixInverse {{%.*}} : !spirv.matrix<2 x vector<2xf32>>
+    %0 = spirv.GL.MatrixInverse %arg0 : !spirv.matrix<2 x vector<2xf32>>
+    // CHECK: {{%.*}} = spirv.GL.MatrixInverse {{%.*}} : !spirv.matrix<2 x vector<2xf16>>
+    %1 = spirv.GL.MatrixInverse %arg1 : !spirv.matrix<2 x vector<2xf16>>
+    // CHECK: {{%.*}} = spirv.GL.MatrixInverse {{%.*}} : !spirv.matrix<2 x vector<2xf64>>
+    %2 = spirv.GL.MatrixInverse %arg2 : !spirv.matrix<2 x vector<2xf64>>
     spirv.Return
   }
 
@@ -171,10 +181,6 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, 
     %faceforward0 = spirv.GL.FaceForward %arg0, %arg0, %arg0 : f32
     // CHECK: {{%.*}} = spirv.GL.FaceForward {{%.*}}, {{%.*}}, {{%.*}} : vector<3xf32>
     %faceforward1 = spirv.GL.FaceForward %arg1, %arg2, %arg1 : vector<3xf32>
-    // CHECK: {{%.*}} = spirv.GL.Refract {{%.*}}, {{%.*}}, {{%.*}} : f32, f32
-    %refract0 = spirv.GL.Refract %arg0, %arg0, %arg0 : f32, f32
-    // CHECK: {{%.*}} = spirv.GL.Refract {{%.*}}, {{%.*}}, {{%.*}} : vector<3xf32>, f32
-    %refract1 = spirv.GL.Refract %arg1, %arg2, %arg0 : vector<3xf32>, f32
     // CHECK: {{%.*}} = spirv.GL.Distance {{%.*}}, {{%.*}} : f32, f32 -> f32
     %5 = spirv.GL.Distance %arg0, %arg0 : f32, f32 -> f32
     // CHECK: {{%.*}} = spirv.GL.Distance {{%.*}}, {{%.*}} : vector<3xf32>, vector<3xf32> -> f32
@@ -189,6 +195,10 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, 
     %10 = spirv.GL.Length %arg0 : f32 -> f32
     // CHECK: {{%.*}} = spirv.GL.Length {{%.*}} : vector<3xf32> -> f32
     %11 = spirv.GL.Length %arg1 : vector<3xf32> -> f32
+    // CHECK: {{%.*}} = spirv.GL.Refract {{%.*}}, {{%.*}}, {{%.*}} : f32, f32, f32 -> f32
+    %12 = spirv.GL.Refract %arg0, %arg0, %arg0 : f32, f32, f32 -> f32
+    // CHECK: {{%.*}} = spirv.GL.Refract {{%.*}}, {{%.*}}, {{%.*}} : vector<3xf32>, vector<3xf32>, f32 -> vector<3xf32>
+    %13 = spirv.GL.Refract %arg1, %arg2, %arg0 : vector<3xf32>, vector<3xf32>, f32 -> vector<3xf32>
     spirv.Return
   }
 
@@ -266,7 +276,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader, Linkage, Int16, 
     spirv.Return
   }
 
-  spirv.func @matrix_inverse(%arg0 : !spirv.matrix<3 x vector<3xf32>>) "None" {
+  spirv.func @matrix_inverse_3x3(%arg0 : !spirv.matrix<3 x vector<3xf32>>) "None" {
     // CHECK: {{%.*}} = spirv.GL.MatrixInverse {{%.*}} : !spirv.matrix<3 x vector<3xf32>>
     %0 = spirv.GL.MatrixInverse %arg0 : !spirv.matrix<3 x vector<3xf32>>
     spirv.Return

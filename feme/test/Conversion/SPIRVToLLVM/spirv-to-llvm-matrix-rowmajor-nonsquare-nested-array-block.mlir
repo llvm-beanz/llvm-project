@@ -46,7 +46,7 @@
 // CHECK-LABEL: llvm.func @read_whole
 // CHECK-SAME: (%[[OUTER:.*]]: i32, %[[INNER:.*]]: i32) -> !llvm.array<4 x vector<3xf32>>
 // CHECK: %[[HANDLE:.*]] = llvm.call_intrinsic "llvm.spv.resource.handlefrombinding"
-// CHECK-SAME: -> !llvm.target<"spirv.VulkanBuffer", !llvm.array<4 x array<3 x array<4 x vector<3xf32>>>>, 12, 1, 144>
+// CHECK-SAME: -> !llvm.target<"spirv.VulkanBuffer", !llvm.array<4 x array<3 x array<3 x array<4 x f32>>>>, 12, 1, 144>
 // CHECK: %[[PTR:.*]] = llvm.call_intrinsic "llvm.spv.resource.getpointer"(%[[HANDLE]], %[[OUTER]])
 // CHECK-SAME: -> !llvm.ptr<11>
 // CHECK: %[[ELEM:.*]] = llvm.getelementptr inbounds %[[PTR]][0, %[[INNER]]]

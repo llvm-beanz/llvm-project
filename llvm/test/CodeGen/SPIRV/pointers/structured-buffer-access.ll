@@ -28,21 +28,21 @@
 
 define void @main() local_unnamed_addr #0 {
 ; CHECK-LABEL: main
-; CHECK:       %27 = OpFunction %2 None %3 ; -- Begin function main
+; CHECK:       %26 = OpFunction %2 None %3 ; -- Begin function main
 ; CHECK-NEXT:    %1 = OpLabel
-; CHECK-NEXT:    %28 = OpCopyObject %19 %24
-; CHECK-NEXT:    %29 = OpCopyObject %16 %25
-; CHECK-NEXT:    %30 = OpLoad %4 %26
-; CHECK-NEXT:    %31 = OpAccessChain %13 %28 %21 %30
-; CHECK-NEXT:    %32 = OpInBoundsAccessChain %9 %31 %23
-; CHECK-NEXT:    %33 = OpLoad %8 %32
-; CHECK-NEXT:    %34 = OpAccessChain %11 %29 %21 %30
-; CHECK-NEXT:    %35 = OpInBoundsAccessChain %9 %34 %21
-; CHECK-NEXT:    OpStore %35 %33
-; CHECK-NEXT:    %36 = OpAccessChain %6 %31 %21
-; CHECK-NEXT:    %37 = OpLoad %5 %36
-; CHECK-NEXT:    %38 = OpInBoundsAccessChain %6 %34 %23
-; CHECK-NEXT:    OpStore %38 %37
+; CHECK-NEXT:    %27 = OpCopyObject %19 %23
+; CHECK-NEXT:    %28 = OpCopyObject %16 %24
+; CHECK-NEXT:    %29 = OpLoad %4 %25
+; CHECK-NEXT:    %30 = OpAccessChain %13 %27 %20 %29
+; CHECK-NEXT:    %31 = OpInBoundsAccessChain %9 %30 %22
+; CHECK-NEXT:    %32 = OpLoad %8 %31
+; CHECK-NEXT:    %33 = OpAccessChain %11 %28 %20 %29
+; CHECK-NEXT:    %34 = OpInBoundsAccessChain %9 %33 %20
+; CHECK-NEXT:    OpStore %34 %32
+; CHECK-NEXT:    %35 = OpAccessChain %6 %30 %20
+; CHECK-NEXT:    %36 = OpLoad %5 %35
+; CHECK-NEXT:    %37 = OpInBoundsAccessChain %6 %33 %22
+; CHECK-NEXT:    OpStore %37 %36
 ; CHECK-NEXT:    OpReturn
 ; CHECK-NEXT:    OpFunctionEnd
 entry:

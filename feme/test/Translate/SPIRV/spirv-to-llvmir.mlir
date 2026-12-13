@@ -13,7 +13,7 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.EntryPoint "Vertex" @foo
 }
 
-// CHECK: target datalayout = "e-ve-i64:64-n8:16:32:64-G10"
+// CHECK: target datalayout = "e-p:32:32-ve-i64:64-n8:16:32:64-G10"
 // CHECK: target triple = "spirv-unknown-vulkan-vertex"
 // CHECK: define void @foo()
 // CHECK-NEXT: ret void

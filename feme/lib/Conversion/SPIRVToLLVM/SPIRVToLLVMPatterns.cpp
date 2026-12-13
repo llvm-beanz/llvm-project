@@ -17274,17 +17274,10 @@ translateFastMathMode(mlir::spirv::FPFastMathMode Mode) {
     Flags = Flags | mlir::LLVM::FastmathFlags::nsz;
   if (Has(mlir::spirv::FPFastMathMode::AllowRecip))
     Flags = Flags | mlir::LLVM::FastmathFlags::arcp;
-  // `AllowContractFastINTEL`/`AllowReassocINTEL` map both the `INTEL`
-  // vendor pair and `VK_KHR_shader_float_controls2`'s own, non-vendor
-  // `AllowContract`/`AllowReassoc` bits (roadmap F15d): the two extensions
-  // share the same bit positions (see `SPIRVBase.td`'s own comment on
-  // these enumerants), so a Vulkan shader setting either bit -- it can
-  // only ever be this extension's own, since Vulkan shaders have no way
-  // to declare `FPFastMathModeINTEL` -- decodes to these same enumerant
-  // names.
-  if (Has(mlir::spirv::FPFastMathMode::AllowContractFastINTEL))
+  // The KHR and INTEL extensions share these bit positions.
+  if (Has(mlir::spirv::FPFastMathMode::AllowContract))
     Flags = Flags | mlir::LLVM::FastmathFlags::contract;
-  if (Has(mlir::spirv::FPFastMathMode::AllowReassocINTEL))
+  if (Has(mlir::spirv::FPFastMathMode::AllowReassoc))
     Flags = Flags | mlir::LLVM::FastmathFlags::reassoc;
   // `AllowTransform` (roadmap F15d) is a superset of `AllowContract`/
   // `AllowReassoc` (the SPIR-V spec requires both bits set alongside it),
@@ -18003,10 +17996,13 @@ convertBufferBlockType(mlir::spirv::PointerType Type,
   if (!Element)
     return nullptr;
   mlir::Type ContentType = TypeConverter.convertType(Element->Content);
+  auto Struct = mlir::cast<mlir::spirv::StructType>(Type.getPointeeType());
+  if (!ContentType && Element->HasWrapper)
+    ContentType = substituteArrayOfMatrixElementType(
+        Element->Content, ContentType, Struct, 0, TypeConverter);
   if (!ContentType)
     return nullptr;
 
-  auto Struct = mlir::cast<mlir::spirv::StructType>(Type.getPointeeType());
   bool Writable = true;
   if (Element->HasWrapper)
     Writable = isBufferBlockWritable(Struct, 0);

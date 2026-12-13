@@ -14,6 +14,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IRReader/IRReader.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/LibraryOptionsContext.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/TargetSelect.h"
 
@@ -40,6 +41,7 @@ runLLVMBackend(const std::shared_ptr<llvm::SourceMgr> &SourceMgr,
       SourceMgr->getMemoryBuffer(SourceMgr->getMainFileID());
 
   llvm::LLVMContext LLVMCtx;
+  LLVMCtx.getLibraryOptions().assign(mlir::getTranslationLibraryOptions());
   llvm::SMDiagnostic Err;
   std::unique_ptr<llvm::Module> M =
       llvm::parseIR(Input->getMemBufferRef(), Err, LLVMCtx);

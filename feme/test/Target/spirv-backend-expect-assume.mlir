@@ -1,7 +1,7 @@
 // RUN: feme-translate --no-implicit-module --serialize-spirv %s -o %t.spv
 // RUN: feme-translate --import-spirv %t.spv | \
 // RUN:   feme-translate --no-implicit-module --spirv-to-llvmir - -o %t.ll
-// RUN: feme-translate --llvm-backend --target-triple=spirv64-unknown-unknown \
+// RUN: feme-translate --llvm-backend --target-triple=spirv-unknown-vulkan-compute \
 // RUN:   -spirv-ext=+SPV_KHR_expect_assume \
 // RUN:   %t.ll -o %t.roundtrip.spv
 // RUN: feme-translate --import-spirv %t.roundtrip.spv | FileCheck %s

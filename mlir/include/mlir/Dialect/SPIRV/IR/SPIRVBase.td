@@ -47,6 +47,9 @@ def SPIRV_Dialect : Dialect {
   }];
 
   let cppNamespace = "::mlir::spirv";
+  let useDefaultOperationRegistration = 1;
+  let hasAttributes = 1;
+  let useDefaultAttributePrinterParser = 0;
   let useDefaultTypePrinterParser = 1;
   let hasConstantMaterializer = 1;
   let hasOperationAttrVerify = 1;
@@ -341,8 +344,10 @@ def SPV_KHR_non_semantic_info                : I32EnumAttrCase<"SPV_KHR_non_sema
 def SPV_KHR_terminate_invocation             : I32EnumAttrCase<"SPV_KHR_terminate_invocation", 30>;
 def SPV_KHR_cooperative_matrix               : I32EnumAttrCase<"SPV_KHR_cooperative_matrix", 31>;
 def SPV_KHR_bfloat16                         : I32EnumAttrCase<"SPV_KHR_bfloat16", 32>;
-def SPV_KHR_float_controls2                  : I32EnumAttrCase<"SPV_KHR_float_controls2", 33>;
-def SPV_KHR_compute_shader_derivatives       : I32EnumAttrCase<"SPV_KHR_compute_shader_derivatives", 34>;
+def SPV_KHR_untyped_pointers                 : I32EnumAttrCase<"SPV_KHR_untyped_pointers", 33>;
+def SPV_KHR_abort                            : I32EnumAttrCase<"SPV_KHR_abort", 34>;
+def SPV_KHR_float_controls2                  : I32EnumAttrCase<"SPV_KHR_float_controls2", 35>;
+def SPV_KHR_compute_shader_derivatives       : I32EnumAttrCase<"SPV_KHR_compute_shader_derivatives", 36>;
 
 def SPV_EXT_demote_to_helper_invocation  : I32EnumAttrCase<"SPV_EXT_demote_to_helper_invocation", 1000>;
 def SPV_EXT_descriptor_indexing          : I32EnumAttrCase<"SPV_EXT_descriptor_indexing", 1001>;
@@ -359,6 +364,7 @@ def SPV_EXT_shader_atomic_float16_add    : I32EnumAttrCase<"SPV_EXT_shader_atomi
 def SPV_EXT_mesh_shader                  : I32EnumAttrCase<"SPV_EXT_mesh_shader", 1012>;
 def SPV_EXT_replicated_composites        : I32EnumAttrCase<"SPV_EXT_replicated_composites", 1013>;
 def SPV_EXT_float8                       : I32EnumAttrCase<"SPV_EXT_float8", 1014>;
+def SPV_EXT_ocp_microscaling_types      : I32EnumAttrCase<"SPV_EXT_ocp_microscaling_types", 1015>;
 
 def SPV_AMD_gpu_shader_half_float_fetch          : I32EnumAttrCase<"SPV_AMD_gpu_shader_half_float_fetch", 2000>;
 def SPV_AMD_shader_ballot                        : I32EnumAttrCase<"SPV_AMD_shader_ballot", 2001>;
@@ -443,7 +449,8 @@ def SPIRV_ExtensionAttr :
       SPV_KHR_fragment_shader_barycentric, SPV_KHR_ray_cull_mask,
       SPV_KHR_uniform_group_instructions, SPV_KHR_subgroup_rotate,
       SPV_KHR_non_semantic_info, SPV_KHR_terminate_invocation,
-      SPV_KHR_cooperative_matrix, SPV_KHR_bfloat16, SPV_KHR_float_controls2,
+      SPV_KHR_cooperative_matrix, SPV_KHR_bfloat16, SPV_KHR_untyped_pointers,
+      SPV_KHR_abort, SPV_KHR_float_controls2,
       SPV_KHR_compute_shader_derivatives,
       SPV_EXT_demote_to_helper_invocation, SPV_EXT_descriptor_indexing,
       SPV_EXT_fragment_fully_covered, SPV_EXT_fragment_invocation_density,
@@ -452,6 +459,7 @@ def SPIRV_ExtensionAttr :
       SPV_EXT_shader_atomic_float_add, SPV_EXT_shader_atomic_float_min_max,
       SPV_EXT_shader_image_int64, SPV_EXT_shader_atomic_float16_add,
       SPV_EXT_mesh_shader, SPV_EXT_replicated_composites, SPV_EXT_float8,
+      SPV_EXT_ocp_microscaling_types,
       SPV_ARM_tensors, SPV_ARM_graph,
       SPV_AMD_gpu_shader_half_float_fetch, SPV_AMD_shader_ballot,
       SPV_AMD_shader_explicit_vertex_parameter, SPV_AMD_shader_fragment_mask,
@@ -598,6 +606,11 @@ def SPIRV_C_RoundingModeRTE                             : I32EnumAttrCase<"Round
 def SPIRV_C_RoundingModeRTZ                             : I32EnumAttrCase<"RoundingModeRTZ", 4468> {
   list<Availability> availability = [
     Extension<[SPV_KHR_float_controls]>
+  ];
+}
+def SPIRV_C_UntypedPointersKHR                          : I32EnumAttrCase<"UntypedPointersKHR", 4473> {
+  list<Availability> availability = [
+    Extension<[SPV_KHR_untyped_pointers]>
   ];
 }
 def SPIRV_C_ImageFootprintNV                            : I32EnumAttrCase<"ImageFootprintNV", 5282> {
@@ -1481,6 +1494,11 @@ def SPIRV_C_BFloat16CooperativeMatrixKHR                : I32EnumAttrCase<"BFloa
     Extension<[SPV_KHR_bfloat16]>
   ];
 }
+def SPIRV_C_AbortKHR                                    : I32EnumAttrCase<"AbortKHR", 5120> {
+  list<Availability> availability = [
+    Extension<[SPV_KHR_abort]>
+  ];
+}
 
 def SPIRV_C_Bfloat16ConversionINTEL                         : I32EnumAttrCase<"Bfloat16ConversionINTEL", 6115> {
   list<Availability> availability = [
@@ -1519,6 +1537,22 @@ def SPIRV_C_Float8CooperativeMatrixEXT                       : I32EnumAttrCase<"
   ];
 }
 
+def SPIRV_C_Float6EXT : I32EnumAttrCase<"Float6EXT", 4228> {
+  list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
+}
+def SPIRV_C_Float4EXT : I32EnumAttrCase<"Float4EXT", 4229> {
+  list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
+}
+def SPIRV_C_Float8UnsignedE8M0EXT : I32EnumAttrCase<"Float8UnsignedE8M0EXT", 4230> {
+  list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
+}
+def SPIRV_C_MXInt8EXT : I32EnumAttrCase<"MXInt8EXT", 4231> {
+  list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
+}
+def SPIRV_C_BitcastExtractEXT : I32EnumAttrCase<"BitcastExtractEXT", 4232> {
+  list<Availability> availability = [Extension<[SPV_EXT_ocp_microscaling_types]>];
+}
+
 def SPIRV_CapabilityAttr :
     SPIRV_I32EnumAttr<"Capability", "valid SPIR-V Capability", "capability", [
       SPIRV_C_Matrix, SPIRV_C_Addresses, SPIRV_C_Linkage, SPIRV_C_Kernel, SPIRV_C_Float16,
@@ -1530,7 +1564,8 @@ def SPIRV_CapabilityAttr :
       SPIRV_C_AtomicStorageOps, SPIRV_C_SampleMaskPostDepthCoverage,
       SPIRV_C_StorageBuffer8BitAccess, SPIRV_C_StoragePushConstant8,
       SPIRV_C_DenormPreserve, SPIRV_C_DenormFlushToZero, SPIRV_C_SignedZeroInfNanPreserve,
-      SPIRV_C_RoundingModeRTE, SPIRV_C_RoundingModeRTZ, SPIRV_C_ImageFootprintNV,
+      SPIRV_C_RoundingModeRTE, SPIRV_C_RoundingModeRTZ, SPIRV_C_UntypedPointersKHR,
+      SPIRV_C_ImageFootprintNV,
       SPIRV_C_FragmentBarycentricKHR, SPIRV_C_MeshShadingEXT, SPIRV_C_ComputeDerivativeGroupQuadsNV,
       SPIRV_C_GroupNonUniformPartitionedNV, SPIRV_C_VulkanMemoryModel,
       SPIRV_C_VulkanMemoryModelDeviceScope, SPIRV_C_ComputeDerivativeGroupLinearNV,
@@ -1556,8 +1591,8 @@ def SPIRV_CapabilityAttr :
       SPIRV_C_FPGARegINTEL, SPIRV_C_DotProductInputAll,
       SPIRV_C_DotProductInput4x8BitPacked, SPIRV_C_DotProduct, SPIRV_C_RayCullMaskKHR,
       SPIRV_C_CooperativeMatrixKHR, SPIRV_C_ReplicatedCompositesEXT,
-      SPIRV_C_BitInstructions, SPIRV_C_FloatControls2,
-      SPIRV_C_AtomicFloat32AddEXT, SPIRV_C_AtomicFloat64AddEXT,
+      SPIRV_C_BitInstructions, SPIRV_C_FloatControls2, SPIRV_C_AtomicFloat32AddEXT,
+      SPIRV_C_AtomicFloat64AddEXT,
       SPIRV_C_LongCompositesINTEL, SPIRV_C_OptNoneINTEL,
       SPIRV_C_AtomicFloat16AddEXT, SPIRV_C_DebugInfoModuleINTEL, SPIRV_C_SplitBarrierINTEL,
       SPIRV_C_GroupUniformArithmeticKHR, SPIRV_C_Shader, SPIRV_C_Vector16,
@@ -1618,8 +1653,10 @@ def SPIRV_CapabilityAttr :
       SPIRV_C_ShaderStereoViewNV, SPIRV_C_Bfloat16ConversionINTEL,
       SPIRV_C_CacheControlsINTEL, SPIRV_C_BFloat16TypeKHR,
       SPIRV_C_BFloat16DotProductKHR, SPIRV_C_BFloat16CooperativeMatrixKHR,
-      SPIRV_C_TensorFloat32RoundingINTEL, SPIRV_C_MaskedGatherScatterINTEL,
-      SPIRV_C_Float8EXT, SPIRV_C_Float8CooperativeMatrixEXT
+      SPIRV_C_AbortKHR, SPIRV_C_TensorFloat32RoundingINTEL, SPIRV_C_MaskedGatherScatterINTEL,
+      SPIRV_C_Float8EXT, SPIRV_C_Float8CooperativeMatrixEXT,
+      SPIRV_C_Float6EXT, SPIRV_C_Float4EXT, SPIRV_C_Float8UnsignedE8M0EXT,
+      SPIRV_C_MXInt8EXT, SPIRV_C_BitcastExtractEXT
     ]>;
 
 def SPIRV_AM_Logical                 : I32EnumAttrCase<"Logical", 0>;
@@ -2356,10 +2393,7 @@ def SPIRV_D_FuncParamAttr                      : I32EnumAttrCase<"FuncParamAttr"
 def SPIRV_D_FPRoundingMode                     : I32EnumAttrCase<"FPRoundingMode", 39>;
 def SPIRV_D_FPFastMathMode                     : I32EnumAttrCase<"FPFastMathMode", 40> {
   list<Availability> availability = [
-    // `VK_KHR_shader_float_controls2` lifts the `Kernel`-only restriction:
-    // its own `AllowContract`/`AllowReassoc`/`AllowTransform` bits (below)
-    // are enabled by `FloatControls2` instead (roadmap F15d).
-    Capability<[SPIRV_C_Kernel, SPIRV_C_FloatControls2]>
+    Capability<[SPIRV_C_FloatControls2, SPIRV_C_Kernel]>
   ];
 }
 def SPIRV_D_LinkageAttributes                  : I32EnumAttrCase<"LinkageAttributes", 41> {
@@ -3022,12 +3056,6 @@ def SPIRV_EM_RoundingModeRTZ                  : I32EnumAttrCase<"RoundingModeRTZ
     Capability<[SPIRV_C_RoundingModeRTZ]>
   ];
 }
-def SPIRV_EM_FPFastMathDefault                : I32EnumAttrCase<"FPFastMathDefault", 6028> {
-  list<Availability> availability = [
-    Extension<[SPV_KHR_float_controls2]>,
-    Capability<[SPIRV_C_FloatControls2]>
-  ];
-}
 def SPIRV_EM_EarlyAndLateFragmentTestsAMD     : I32EnumAttrCase<"EarlyAndLateFragmentTestsAMD", 5017> {
   list<Availability> availability = [
     Extension<[SPV_AMD_shader_early_and_late_fragment_tests]>,
@@ -3196,6 +3224,11 @@ def SPIRV_EM_SchedulerTargetFmaxMhzINTEL      : I32EnumAttrCase<"SchedulerTarget
     Capability<[SPIRV_C_FPGAKernelAttributesINTEL]>
   ];
 }
+def SPIRV_EM_FPFastMathDefault                : I32EnumAttrCase<"FPFastMathDefault", 6028> {
+  list<Availability> availability = [
+    Capability<[SPIRV_C_FloatControls2]>
+  ];
+}
 def SPIRV_EM_StreamingInterfaceINTEL          : I32EnumAttrCase<"StreamingInterfaceINTEL", 6154> {
   list<Availability> availability = [
     Capability<[SPIRV_C_FPGAKernelAttributesINTEL]>
@@ -3224,7 +3257,7 @@ def SPIRV_ExecutionModeAttr :
       SPIRV_EM_SubgroupUniformControlFlowKHR, SPIRV_EM_PostDepthCoverage,
       SPIRV_EM_DenormPreserve, SPIRV_EM_DenormFlushToZero,
       SPIRV_EM_SignedZeroInfNanPreserve, SPIRV_EM_RoundingModeRTE,
-      SPIRV_EM_RoundingModeRTZ, SPIRV_EM_FPFastMathDefault,
+      SPIRV_EM_RoundingModeRTZ,
       SPIRV_EM_EarlyAndLateFragmentTestsAMD,
       SPIRV_EM_StencilRefReplacingEXT, SPIRV_EM_StencilRefUnchangedFrontAMD,
       SPIRV_EM_StencilRefGreaterFrontAMD, SPIRV_EM_StencilRefLessFrontAMD,
@@ -3239,8 +3272,8 @@ def SPIRV_ExecutionModeAttr :
       SPIRV_EM_FloatingPointModeALTINTEL, SPIRV_EM_FloatingPointModeIEEEINTEL,
       SPIRV_EM_MaxWorkgroupSizeINTEL, SPIRV_EM_MaxWorkDimINTEL,
       SPIRV_EM_NoGlobalOffsetINTEL, SPIRV_EM_NumSIMDWorkitemsINTEL,
-      SPIRV_EM_SchedulerTargetFmaxMhzINTEL, SPIRV_EM_StreamingInterfaceINTEL,
-      SPIRV_EM_NamedBarrierCountINTEL
+      SPIRV_EM_SchedulerTargetFmaxMhzINTEL, SPIRV_EM_FPFastMathDefault,
+      SPIRV_EM_StreamingInterfaceINTEL, SPIRV_EM_NamedBarrierCountINTEL
     ]>;
 
 def SPIRV_EM_Vertex                 : I32EnumAttrCase<"Vertex", 0> {
@@ -3346,11 +3379,32 @@ def SPIRV_FPE_Float8E5M2EXT : I32EnumAttrCase<"Float8E5M2EXT", 4215> {
   ];
 }
 
+def SPIRV_FPE_Float6E2M3EXT : I32EnumAttrCase<"Float6E2M3EXT", 4223> {
+  list<Availability> availability = [Capability<[SPIRV_C_Float6EXT]>];
+}
+def SPIRV_FPE_Float6E3M2EXT : I32EnumAttrCase<"Float6E3M2EXT", 4224> {
+  list<Availability> availability = [Capability<[SPIRV_C_Float6EXT]>];
+}
+def SPIRV_FPE_Float4E2M1EXT : I32EnumAttrCase<"Float4E2M1EXT", 4225> {
+  list<Availability> availability = [Capability<[SPIRV_C_Float4EXT]>];
+}
+def SPIRV_FPE_Float8UnsignedE8M0EXT : I32EnumAttrCase<"Float8UnsignedE8M0EXT", 4226> {
+  list<Availability> availability = [Capability<[SPIRV_C_Float8UnsignedE8M0EXT]>];
+}
+def SPIRV_FPE_MXInt8EXT : I32EnumAttrCase<"MXInt8EXT", 4227> {
+  list<Availability> availability = [Capability<[SPIRV_C_MXInt8EXT]>];
+}
+
 def SPIRV_FPEncodingAttr :
     SPIRV_I32EnumAttr<"FPEncoding", "valid SPIR-V FPEncoding", "f_p_encoding", [
       SPIRV_FPE_BFloat16KHR,
       SPIRV_FPE_Float8E4M3EXT,
       SPIRV_FPE_Float8E5M2EXT,
+      SPIRV_FPE_Float6E2M3EXT,
+      SPIRV_FPE_Float6E3M2EXT,
+      SPIRV_FPE_Float4E2M1EXT,
+      SPIRV_FPE_Float8UnsignedE8M0EXT,
+      SPIRV_FPE_MXInt8EXT,
     ]>;
 
 def SPIRV_FC_None         : I32BitEnumAttrCaseNone<"None">;
@@ -4352,6 +4406,7 @@ def SPIRV_IsSamplerType : CPred<"::llvm::isa<::mlir::spirv::SamplerType>($_self)
 def SPIRV_IsNamedBarrierType : CPred<"::llvm::isa<::mlir::spirv::NamedBarrierType>($_self)">;
 def SPIRV_IsStructType : CPred<"::llvm::isa<::mlir::spirv::StructType>($_self)">;
 def SPIRV_IsTensorArmType : CPred<"::llvm::isa<::mlir::spirv::TensorArmType>($_self)">;
+def SPIRV_IsUntypedPtrType : CPred<"::llvm::isa<::mlir::spirv::UntypedPointerType>($_self)">;
 
 // See https://www.khronos.org/registry/spir-v/specs/unified1/SPIRV.html#_types
 // for the definition of the following types and type categories.
@@ -4367,20 +4422,34 @@ def SPIRV_Float32 : TypeAlias<F32, "Float32">;
 def SPIRV_BFloat16KHR : TypeAlias<BF16, "BFloat16">;
 def SPIRV_Float8E4M3EXT : TypeAlias<F8E4M3FN, "Float8E4M3">;
 def SPIRV_Float8E5M2EXT : TypeAlias<F8E5M2, "Float8E5M2">;
+def SPIRV_Float4E2M1EXT : TypeAlias<F4E2M1FN, "Float4E2M1">;
+def SPIRV_Float6E2M3EXT : TypeAlias<F6E2M3FN, "Float6E2M3">;
+def SPIRV_Float6E3M2EXT : TypeAlias<F6E3M2FN, "Float6E3M2">;
+def SPIRV_Float8UnsignedE8M0EXT : TypeAlias<F8E8M0FNU, "Float8UnsignedE8M0">;
+def SPIRV_MXInt8EXT : TypeAlias<MXI8, "MXInt8">;
 def SPIRV_Float : FloatOfWidths<[16, 32, 64]>;
 def SPIRV_Float16or32 : FloatOfWidths<[16, 32]>;
-def SPIRV_AnyFloat : AnyTypeOf<[SPIRV_Float, SPIRV_BFloat16KHR, SPIRV_Float8E4M3EXT, SPIRV_Float8E5M2EXT]>;
+def SPIRV_AnyFloat : AnyTypeOf<[SPIRV_Float, SPIRV_BFloat16KHR, SPIRV_Float8E4M3EXT, SPIRV_Float8E5M2EXT,
+                                 SPIRV_Float4E2M1EXT, SPIRV_Float6E2M3EXT,
+                                 SPIRV_Float6E3M2EXT, SPIRV_Float8UnsignedE8M0EXT]>;
+// SPIR-V represents MXINT8 through OpTypeFloat with an FP Encoding, although
+// the OCP format is fixed point rather than floating point.
+def SPIRV_FloatEncoded : AnyTypeOf<[SPIRV_AnyFloat, SPIRV_MXInt8EXT]>;
 def SPIRV_Vector : VectorOfRankAndLengthAndType<[1], [2, 3, 4, 8, 16],
                                        [SPIRV_Bool, SPIRV_Integer, SPIRV_Float]>;
 def SPIRV_FloatVector : VectorOfRankAndLengthAndType<[1], [2, 3, 4, 8, 16],
                                        [SPIRV_Float]>;
 def SPIRV_ExtendedFloatVector : VectorOfRankAndLengthAndType<[1], [2, 3, 4, 8, 16],
                                        [SPIRV_BFloat16KHR, SPIRV_Float8E4M3EXT,
-                                        SPIRV_Float8E5M2EXT]>;
+                                        SPIRV_Float8E5M2EXT, SPIRV_Float4E2M1EXT,
+                                        SPIRV_Float6E2M3EXT, SPIRV_Float6E3M2EXT,
+                                        SPIRV_Float8UnsignedE8M0EXT]>;
 def SPIRV_ExtendedVector : VectorOfRankAndLengthAndType<[1], [2, 3, 4, 8, 16],
                                        [SPIRV_Bool, SPIRV_Integer, SPIRV_Float,
                                         SPIRV_BFloat16KHR, SPIRV_Float8E4M3EXT,
-                                        SPIRV_Float8E5M2EXT]>;
+                                        SPIRV_Float8E5M2EXT, SPIRV_Float4E2M1EXT,
+                                        SPIRV_Float6E2M3EXT, SPIRV_Float6E3M2EXT,
+                                        SPIRV_Float8UnsignedE8M0EXT, SPIRV_MXInt8EXT]>;
 def SPIRV_AnyFloatVector : AnyTypeOf<[SPIRV_FloatVector, SPIRV_ExtendedFloatVector]>;
 // Component type check is done in the type parser for the following SPIR-V
 // dialect-specific types so we use "Any" here.
@@ -4409,22 +4478,25 @@ def SPIRV_AnyNamedBarrier : DialectType<SPIRV_Dialect, SPIRV_IsNamedBarrierType,
                                 "any SPIR-V named barrier type">;
 def SPIRV_AnyTensorArm : DialectType<SPIRV_Dialect, SPIRV_IsTensorArmType,
                                  "any SPIR-V tensorArm type">;
+def SPIRV_AnyUntypedPtr : DialectType<SPIRV_Dialect, SPIRV_IsUntypedPtrType,
+                                    "any SPIR-V untyped pointer type">;
 
 def SPIRV_Numerical : AnyTypeOf<[SPIRV_Integer, SPIRV_Float]>;
-def SPIRV_ExtendedNumerical : AnyTypeOf<[SPIRV_Integer, SPIRV_Float, SPIRV_BFloat16KHR, SPIRV_Float8E4M3EXT, SPIRV_Float8E5M2EXT]>;
+def SPIRV_ExtendedNumerical : AnyTypeOf<[SPIRV_Integer, SPIRV_FloatEncoded]>;
 def SPIRV_Scalar : AnyTypeOf<[SPIRV_Numerical, SPIRV_Bool]>;
 def SPIRV_ExtendedScalar : AnyTypeOf<[SPIRV_ExtendedNumerical, SPIRV_Bool]>;
 def SPIRV_Aggregate : AnyTypeOf<[SPIRV_AnyArray, SPIRV_AnyRTArray, SPIRV_AnyStruct]>;
 def SPIRV_Composite :
-    AnyTypeOf<[SPIRV_Vector, SPIRV_ExtendedFloatVector, SPIRV_AnyArray,
+    AnyTypeOf<[SPIRV_ExtendedVector, SPIRV_AnyArray,
                SPIRV_AnyRTArray, SPIRV_AnyStruct, SPIRV_AnyCooperativeMatrix,
                SPIRV_AnyMatrix, SPIRV_AnyTensorArm]>;
 def SPIRV_Type : AnyTypeOf<[
-    SPIRV_Void, SPIRV_Bool, SPIRV_Integer, SPIRV_AnyFloat, SPIRV_Vector,
+    SPIRV_Void, SPIRV_Bool, SPIRV_Integer, SPIRV_AnyFloat, SPIRV_MXInt8EXT,
+    SPIRV_ExtendedVector,
     SPIRV_AnyPtr, SPIRV_AnyArray, SPIRV_AnyRTArray, SPIRV_AnyStruct,
     SPIRV_AnyCooperativeMatrix, SPIRV_AnyMatrix, SPIRV_AnySampledImage,
     SPIRV_AnySampler, SPIRV_AnyImage, SPIRV_AnyTensorArm,
-    SPIRV_AnyFloatVector
+    SPIRV_AnyUntypedPtr
   ]>;
 
 def SPIRV_SignedInt : SignedIntOfWidths<[8, 16, 32, 64]>;
@@ -4459,6 +4531,7 @@ class SPIRV_MatrixOf<Type type> :
 
 def SPIRV_ScalarOrVector : AnyTypeOf<[SPIRV_Scalar, SPIRV_Vector]>;
 def SPIRV_ScalarOrVectorOrPtr : AnyTypeOf<[SPIRV_ScalarOrVector, SPIRV_AnyPtr]>;
+def SPIRV_AnyPtrOrUntypedPtr : AnyTypeOf<[SPIRV_AnyPtr, SPIRV_AnyUntypedPtr]>;
 def SPIRV_ScalarOrVectorOrPtrOrCoopMatrix :
     AnyTypeOf<[SPIRV_ScalarOrVectorOrPtr, SPIRV_AnyCooperativeMatrix]>;
 
@@ -4467,9 +4540,8 @@ def SPIRV_IntVec4 : SPIRV_Vec4<SPIRV_Integer>;
 def SPIRV_IOrUIVec4 : SPIRV_Vec4<SPIRV_SignlessOrUnsignedInt>;
 def SPIRV_Int32Vec4 : SPIRV_Vec4<AnyI32>;
 
-def SPIRV_SelectType : AnyTypeOf<[SPIRV_Scalar, SPIRV_Vector, SPIRV_AnyPtr,
-                                  SPIRV_AnyMatrix, SPIRV_AnyArray, SPIRV_AnyStruct,
-                                  SPIRV_AnyFloat, SPIRV_AnyFloatVector]>;
+def SPIRV_SelectType : AnyTypeOf<[SPIRV_ExtendedScalar, SPIRV_ExtendedVector, SPIRV_AnyPtr,
+                                  SPIRV_AnyMatrix, SPIRV_AnyArray, SPIRV_AnyStruct]>;
 
 //===----------------------------------------------------------------------===//
 // SPIR-V OpTrait definitions
@@ -4603,6 +4675,7 @@ def SPIRV_OC_OpPtrCastToGeneric               : I32EnumAttrCase<"OpPtrCastToGene
 def SPIRV_OC_OpGenericCastToPtr               : I32EnumAttrCase<"OpGenericCastToPtr", 122>;
 def SPIRV_OC_OpGenericCastToPtrExplicit       : I32EnumAttrCase<"OpGenericCastToPtrExplicit", 123>;
 def SPIRV_OC_OpBitcast                        : I32EnumAttrCase<"OpBitcast", 124>;
+def SPIRV_OC_OpBitcastExtractEXT              : I32EnumAttrCase<"OpBitcastExtractEXT", 4195>;
 def SPIRV_OC_OpSNegate                        : I32EnumAttrCase<"OpSNegate", 126>;
 def SPIRV_OC_OpFNegate                        : I32EnumAttrCase<"OpFNegate", 127>;
 def SPIRV_OC_OpIAdd                           : I32EnumAttrCase<"OpIAdd", 128>;
@@ -4784,6 +4857,8 @@ def SPIRV_OC_OpGraphSetOutputARM              : I32EnumAttrCase<"OpGraphSetOutpu
 def SPIRV_OC_OpGraphEndARM                    : I32EnumAttrCase<"OpGraphEndARM", 4186>;
 def SPIRV_OC_OpTypeGraphARM                   : I32EnumAttrCase<"OpTypeGraphARM", 4190>;
 def SPIRV_OC_OpTerminateInvocation            : I32EnumAttrCase<"OpTerminateInvocation", 4416>;
+def SPIRV_OC_OpTypeUntypedPointerKHR          : I32EnumAttrCase<"OpTypeUntypedPointerKHR", 4417>;
+def SPIRV_OC_OpUntypedVariableKHR             : I32EnumAttrCase<"OpUntypedVariableKHR", 4418>;
 def SPIRV_OC_OpSubgroupBallotKHR              : I32EnumAttrCase<"OpSubgroupBallotKHR", 4421>;
 def SPIRV_OC_OpGroupNonUniformRotateKHR       : I32EnumAttrCase<"OpGroupNonUniformRotateKHR", 4431>;
 def SPIRV_OC_OpSDot                           : I32EnumAttrCase<"OpSDot", 4450>;
@@ -4799,12 +4874,15 @@ def SPIRV_OC_OpCooperativeMatrixMulAddKHR     : I32EnumAttrCase<"OpCooperativeMa
 def SPIRV_OC_OpCooperativeMatrixLengthKHR     : I32EnumAttrCase<"OpCooperativeMatrixLengthKHR", 4460>;
 def SPIRV_OC_OpConstantCompositeReplicateEXT : I32EnumAttrCase<"OpConstantCompositeReplicateEXT", 4461>;
 def SPIRV_OC_OpSpecConstantCompositeReplicateEXT : I32EnumAttrCase<"OpSpecConstantCompositeReplicateEXT", 4462>;
+def SPIRV_OC_OpAbortKHR                       : I32EnumAttrCase<"OpAbortKHR", 5121>;
 def SPIRV_OC_OpEmitMeshTasksEXT               : I32EnumAttrCase<"OpEmitMeshTasksEXT", 5294>;
 def SPIRV_OC_OpSetMeshOutputsEXT              : I32EnumAttrCase<"OpSetMeshOutputsEXT", 5295>;
 def SPIRV_OC_OpDemoteToHelperInvocation       : I32EnumAttrCase<"OpDemoteToHelperInvocation", 5380>;
 def SPIRV_OC_OpIsHelperInvocationEXT          : I32EnumAttrCase<"OpIsHelperInvocationEXT", 5381>;
 def SPIRV_OC_OpSubgroupBlockReadINTEL         : I32EnumAttrCase<"OpSubgroupBlockReadINTEL", 5575>;
 def SPIRV_OC_OpSubgroupBlockWriteINTEL        : I32EnumAttrCase<"OpSubgroupBlockWriteINTEL", 5576>;
+def SPIRV_OC_OpConstantFunctionPointerINTEL   : I32EnumAttrCase<"OpConstantFunctionPointerINTEL", 5600>;
+def SPIRV_OC_OpFunctionPointerCallINTEL       : I32EnumAttrCase<"OpFunctionPointerCallINTEL", 5601>;
 def SPIRV_OC_OpAssumeTrueKHR                  : I32EnumAttrCase<"OpAssumeTrueKHR", 5630>;
 def SPIRV_OC_OpExpectKHR                      : I32EnumAttrCase<"OpExpectKHR", 5631>;
 def SPIRV_OC_OpDecorateStringGOOGLE           : I32EnumAttrCase<"OpDecorateStringGOOGLE", 5632>;
@@ -4868,7 +4946,8 @@ def SPIRV_OpcodeAttr :
       SPIRV_OC_OpConvertPtrToU, SPIRV_OC_OpSatConvertSToU,
       SPIRV_OC_OpSatConvertUToS, SPIRV_OC_OpConvertUToPtr,
       SPIRV_OC_OpPtrCastToGeneric, SPIRV_OC_OpGenericCastToPtr,
-      SPIRV_OC_OpGenericCastToPtrExplicit, SPIRV_OC_OpBitcast, SPIRV_OC_OpSNegate,
+      SPIRV_OC_OpGenericCastToPtrExplicit, SPIRV_OC_OpBitcast,
+      SPIRV_OC_OpBitcastExtractEXT, SPIRV_OC_OpSNegate,
       SPIRV_OC_OpFNegate, SPIRV_OC_OpIAdd, SPIRV_OC_OpFAdd, SPIRV_OC_OpISub,
       SPIRV_OC_OpFSub, SPIRV_OC_OpIMul, SPIRV_OC_OpFMul, SPIRV_OC_OpUDiv,
       SPIRV_OC_OpSDiv, SPIRV_OC_OpFDiv, SPIRV_OC_OpUMod, SPIRV_OC_OpSRem,
@@ -4946,6 +5025,7 @@ def SPIRV_OpcodeAttr :
       SPIRV_OC_OpGraphInputARM, SPIRV_OC_OpGraphSetOutputARM, SPIRV_OC_OpGraphEndARM,
       SPIRV_OC_OpTypeGraphARM, SPIRV_OC_OpGraphConstantARM,
       SPIRV_OC_OpTerminateInvocation,
+      SPIRV_OC_OpTypeUntypedPointerKHR, SPIRV_OC_OpUntypedVariableKHR,
       SPIRV_OC_OpSubgroupBallotKHR,
       SPIRV_OC_OpGroupNonUniformRotateKHR, SPIRV_OC_OpSDot, SPIRV_OC_OpUDot,
       SPIRV_OC_OpSUDot, SPIRV_OC_OpSDotAccSat, SPIRV_OC_OpUDotAccSat,
@@ -4953,11 +5033,13 @@ def SPIRV_OpcodeAttr :
       SPIRV_OC_OpCooperativeMatrixLoadKHR, SPIRV_OC_OpCooperativeMatrixStoreKHR,
       SPIRV_OC_OpCooperativeMatrixMulAddKHR, SPIRV_OC_OpCooperativeMatrixLengthKHR,
       SPIRV_OC_OpConstantCompositeReplicateEXT,
-      SPIRV_OC_OpSpecConstantCompositeReplicateEXT,
+      SPIRV_OC_OpSpecConstantCompositeReplicateEXT, SPIRV_OC_OpAbortKHR,
       SPIRV_OC_OpEmitMeshTasksEXT, SPIRV_OC_OpSetMeshOutputsEXT,
       SPIRV_OC_OpDemoteToHelperInvocation,
       SPIRV_OC_OpIsHelperInvocationEXT,
       SPIRV_OC_OpSubgroupBlockReadINTEL, SPIRV_OC_OpSubgroupBlockWriteINTEL,
+      SPIRV_OC_OpConstantFunctionPointerINTEL,
+      SPIRV_OC_OpFunctionPointerCallINTEL,
       SPIRV_OC_OpAssumeTrueKHR, SPIRV_OC_OpExpectKHR,
       SPIRV_OC_OpDecorateStringGOOGLE, SPIRV_OC_OpMemberDecorateStringGOOGLE,
       SPIRV_OC_OpAtomicFAddEXT,
@@ -5138,32 +5220,16 @@ def SPIRV_FPFMM_NotInf       : I32BitEnumAttrCaseBit<"NotInf", 1>;
 def SPIRV_FPFMM_NSZ          : I32BitEnumAttrCaseBit<"NSZ", 2>;
 def SPIRV_FPFMM_AllowRecip   : I32BitEnumAttrCaseBit<"AllowRecip", 3>;
 def SPIRV_FPFMM_Fast         : I32BitEnumAttrCaseBit<"Fast", 4>;
-// `VK_KHR_shader_float_controls2` (roadmap F15d) reuses these same two bit
-// positions for its own, non-vendor `AllowContract`/`AllowReassoc` names
-// (confirmed against the SPIR-V registry's own extension text) rather than
-// adding new ones -- an MLIR bit-enum case is keyed by its underlying value
-// for switch-based codegen (`SPIRVEnumAvailability.cpp.inc`), so a second
-// enumerant at the same bit position is a duplicate-case compile error, not
-// a distinguishable name the way it is in the SPIR-V binary encoding itself.
-// Widening this one enumerant's own capability list (rather than adding a
-// same-valued sibling) is the only way to model that reuse: a module
-// setting this bit is accepted whether it declared `FPFastMathModeINTEL` or
-// `FloatControls2`, and the deserializer -- which only ever sees the raw
-// bit, never either capability's own name -- reads it as this enumerant
-// either way.
-def SPIRV_FPFMM_AllowContractFastINTEL : I32BitEnumAttrCaseBit<"AllowContractFastINTEL", 16> {
+def SPIRV_FPFMM_AllowContract : I32BitEnumAttrCaseBit<"AllowContract", 16> {
   list<Availability> availability = [
-    Capability<[SPIRV_C_FPFastMathModeINTEL, SPIRV_C_FloatControls2]>
+    Capability<[SPIRV_C_FloatControls2, SPIRV_C_FPFastMathModeINTEL]>
   ];
 }
-def SPIRV_FPFMM_AllowReassocINTEL : I32BitEnumAttrCaseBit<"AllowReassocINTEL", 17> {
+def SPIRV_FPFMM_AllowReassoc : I32BitEnumAttrCaseBit<"AllowReassoc", 17> {
   list<Availability> availability = [
-    Capability<[SPIRV_C_FPFastMathModeINTEL, SPIRV_C_FloatControls2]>
+    Capability<[SPIRV_C_FloatControls2, SPIRV_C_FPFastMathModeINTEL]>
   ];
 }
-// `AllowTransform`, unlike the pair above, has no `INTEL` vendor bit at all
-// to share a position with: it is genuinely new, added directly by
-// `VK_KHR_shader_float_controls2`.
 def SPIRV_FPFMM_AllowTransform : I32BitEnumAttrCaseBit<"AllowTransform", 18> {
   list<Availability> availability = [
     Capability<[SPIRV_C_FloatControls2]>
@@ -5173,8 +5239,8 @@ def SPIRV_FPFMM_AllowTransform : I32BitEnumAttrCaseBit<"AllowTransform", 18> {
 def SPIRV_FPFastMathModeAttr :
     SPIRV_BitEnumAttr<"FPFastMathMode", "Indicates a floating-point fast math flag", "fastmath_mode", [
       SPIRV_FPFMM_None, SPIRV_FPFMM_NotNaN, SPIRV_FPFMM_NotInf, SPIRV_FPFMM_NSZ,
-      SPIRV_FPFMM_AllowRecip, SPIRV_FPFMM_Fast, SPIRV_FPFMM_AllowContractFastINTEL,
-      SPIRV_FPFMM_AllowReassocINTEL, SPIRV_FPFMM_AllowTransform
+      SPIRV_FPFMM_AllowRecip, SPIRV_FPFMM_Fast, SPIRV_FPFMM_AllowContract,
+      SPIRV_FPFMM_AllowReassoc, SPIRV_FPFMM_AllowTransform
     ]>;
 
 //===----------------------------------------------------------------------===//

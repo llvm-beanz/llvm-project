@@ -2990,6 +2990,37 @@ TEST(CanonicalizeStageTest, ThreadsDynamicVertexIndexIntoOutputStore) {
     EXPECT_FALSE(isa<StoreInst>(&I));
 }
 
+TEST(CanonicalizeStageTest, ThreadsDynamicVertexIndexThroughByteArrayGEP) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    target datalayout = "e-p:32:32"
+    @out_verts = external addrspace(8) global [3 x <4 x float>], !spirv.Decorations !0
+    define void @main(i32 %i, <4 x float> %v) #0 {
+      %p = getelementptr [16 x i8], ptr addrspace(8) @out_verts, i32 %i
+      store <4 x float> %v, ptr addrspace(8) %p
+      ret void
+    }
+    attributes #0 = { "feme.shader.stage"="hull" }
+    !0 = !{!1}
+    !1 = !{i32 30, i32 0}
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_TRUE(run(*M));
+  Function *F = M->getFunction("main");
+  unsigned SeenStores = 0;
+  for (Instruction &I : instructions(F)) {
+    EXPECT_FALSE(isa<StoreInst>(&I));
+    auto *CI = dyn_cast<CallInst>(&I);
+    StageOpKind Kind;
+    if (!CI || !isStageOpCall(*CI, &Kind) || Kind != StageOpKind::OutputStore)
+      continue;
+    ++SeenStores;
+    EXPECT_EQ(getStageOpConstantOperand(*CI, /*Row=*/1), 0u);
+    EXPECT_EQ(CI->getArgOperand(4), F->getArg(0));
+  }
+  EXPECT_EQ(SeenStores, 4u);
+}
+
 /// (Roadmap L500) A Geometry entry's own *plain* user-defined `Output`
 /// array varying (unlike `ThreadsDynamicVertexIndexIntoOutputStore`'s
 /// mesh-only `gl_MeshVerticesEXT[]`-shaped per-vertex output slot) has no

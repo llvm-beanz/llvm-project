@@ -213,13 +213,36 @@ static LogicalResult verifyImageOperands(Operation *imageOp,
                                 spirv::ImageOperands::SignExtend |
                                     spirv::ImageOperands::ZeroExtend))
     return imageOp->emitError(
-        "it is invalid to set both the SignExtend and ZeroExtend bits");
+        "it is invalid to set both the sign extend and zero extend operands");
 
-  // SignExtend/ZeroExtend carry no accompanying <id> operand of their own
-  // (per the SPIR-V spec's own Image Operands table) -- they are pure
-  // result-conversion flags on the already-produced texel value, so
-  // `index` is deliberately left untouched here, unlike every other
-  // operand kind handled above.
+  if (spirv::bitEnumContainsAny(attr.getValue(),
+                                spirv::ImageOperands::SignExtend |
+                                    spirv::ImageOperands::ZeroExtend)) {
+    mlir::Type texelValueTy;
+    // TODO : Support sparse images when the relevant ops are added. Per spec
+    // "for sparse images, the texel value type is the second member of the
+    // result type."
+    if (auto imgWriteOp = dyn_cast<spirv::ImageWriteOp>(imageOp))
+      texelValueTy = imgWriteOp.getTexel().getType();
+    else
+      texelValueTy = imageOp->getResult(0).getType();
+
+    mlir::Type elemTy = texelValueTy;
+    if (auto vecTy = dyn_cast<mlir::VectorType>(texelValueTy))
+      elemTy = vecTy.getElementType();
+
+    if (auto intTy = dyn_cast<mlir::IntegerType>(elemTy)) {
+      // ZeroExtend has a single additional constraint over SignExtend
+      if (spirv::bitEnumContainsAny(attr.getValue(),
+                                    spirv::ImageOperands::ZeroExtend) &&
+          intTy.isSigned())
+        return imageOp->emitError("texel type must be unsigned or signless "
+                                  "when ZeroExtend is present");
+    } else {
+      return imageOp->emitError(
+          "texel type must be a scalar or vector of integer type");
+    }
+  }
 
   // TODO: Add the validation rules for the following Image Operands.
   spirv::ImageOperands noSupportOperands =

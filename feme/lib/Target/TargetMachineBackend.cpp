@@ -9,6 +9,7 @@
 #include "feme/Target/TargetMachineBackend.h"
 
 #include "llvm/IR/Function.h"
+#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/TargetRegistry.h"
@@ -34,8 +35,10 @@ llvm::Error TargetMachineBackend::run(llvm::Module &M,
   // retargeting use cases (see feme/docs/Design.md) don't need per-target
   // tuning yet, and BackendOptions is the place that would grow such knobs
   // if/when a concrete client needs them.
+  llvm::TargetOptions TargetOpts;
+  TargetOpts.MCOptions.LibraryOptions = &M.getContext().getLibraryOptions();
   std::unique_ptr<llvm::TargetMachine> Target(TheTarget->createTargetMachine(
-      TheTriple, /*CPU=*/"", /*Features=*/"", llvm::TargetOptions(),
+      TheTriple, /*CPU=*/"", /*Features=*/"", TargetOpts,
       /*RM=*/std::nullopt));
   if (!Target)
     return llvm::createStringError(

@@ -15,16 +15,16 @@
 
 define void @main() local_unnamed_addr #0 {
 ; CHECK-LABEL: main
-; CHECK:       %18 = OpFunction %2 None %3 ; -- Begin function main
+; CHECK:       %17 = OpFunction %2 None %3 ; -- Begin function main
 ; CHECK-NEXT:    %1 = OpLabel
-; CHECK-NEXT:    %19 = OpCopyObject %12 %16
-; CHECK-NEXT:    %20 = OpCopyObject %10 %17
-; CHECK-NEXT:    %21 = OpAccessChain %7 %19 %14 %14
-; CHECK-NEXT:    %22 = OpLoad %6 %21
-; CHECK-NEXT:    %23 = OpCompositeExtract %4 %22 1
-; CHECK-NEXT:    %24 = OpAccessChain %7 %20 %14 %14
-; CHECK-NEXT:    %25 = OpInBoundsAccessChain %5 %24 %15
-; CHECK-NEXT:    OpStore %25 %23
+; CHECK-NEXT:    %18 = OpCopyObject %12 %15
+; CHECK-NEXT:    %19 = OpCopyObject %10 %16
+; CHECK-NEXT:    %20 = OpAccessChain %7 %18 %13 %13
+; CHECK-NEXT:    %21 = OpLoad %6 %20
+; CHECK-NEXT:    %22 = OpCompositeExtract %4 %21 1
+; CHECK-NEXT:    %23 = OpAccessChain %7 %19 %13 %13
+; CHECK-NEXT:    %24 = OpInBoundsAccessChain %5 %23 %14
+; CHECK-NEXT:    OpStore %24 %22
 ; CHECK-NEXT:    OpReturn
 ; CHECK-NEXT:    OpFunctionEnd
 entry:
