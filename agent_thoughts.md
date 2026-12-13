@@ -156395,3 +156395,45 @@ identity before each Vulkan invocation.
 Keep the source fixes in small commits, with the MLIR addition isolated from
 FeMe and these notes committed separately. Upstream the isolated external test
 repairs when possible; until then reapply the documented patch series.
+
+# Replace the fixed FeMe timeout with a no-forward-progress watchdog
+
+Success requires long finite dispatches to continue while relevant workgroups
+complete, stalled shaders to cancel and drain safely, and explicit Vulkan
+caller deadlines to remain independent. Validate deterministic policy cases,
+actual cooperative cancellation, Mandelbrot without its workaround, and both
+complete regression targets against the rebuilt FeMe CPU Vulkan Device.
+
+Use monotonic completion timestamps, not watchdog polls or loop iterations.
+The CPU workgroup scheduler reports successful invocations through a borrowed
+concurrent callback. Vulkan records dispatch-local progress for cooperative
+guards and submission/queue progress for synchronization. Pending semaphore
+signals weakly reference their submission so completed or abandoned work does
+not retain objects or let later unrelated activity extend a wait. Producing
+queue progress includes FIFO prerequisites; reset fences drop the old queue.
+
+Finite Vulkan waits use only the caller's deadline. Unbounded/internal waits
+use the default five-second inactivity policy, with independent budgets for
+wait-all dependencies and a progressing candidate sufficient for wait-any.
+The optional FEME_VULKAN_EXECUTION_TIMEOUT_MS hard limit is disabled by default
+and cannot be extended by completion progress. Both stall and hard compute
+budgets reserve device-loss propagation time before host waits expire.
+
+Do not report canceled workgroups as progress. Stop scheduling further groups
+after cooperative cancellation rather than visiting the entire remaining grid.
+Join active workers before publishing device loss or releasing resources.
+Proven-finite kernels retain unguarded execution; arbitrary loop iteration
+counts cannot prove progress, so a single workgroup without observable
+completion can still require a larger inactivity budget.
+
+Removed Mandelbrot's 120-second environment override and saved that removal
+as replayable patch 0007. Its golden-image comparison passes at the default
+policy in about 9.9 seconds. Full check-hlsl-feme-vk: 583 passed, 39 expected
+failures, 308 unsupported, zero unexpected results. Full check-feme: 4606
+passed, 38 unsupported, zero failures. The progressing-submission test runs
+for about 6.25 seconds, past the default stall budget; resource-free infinite
+execution loses its device in about 4.92 seconds. Focused tests also pass with
+a 200-millisecond stall budget and 50-millisecond hard limit. Changed-range
+formatting and patch replay checks pass; assertions, sccache, and disabled PCH
+remain enabled in the existing build. Preserve unrelated worktree changes and
+upstream the isolated external patch when possible.
