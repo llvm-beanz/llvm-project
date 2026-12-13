@@ -8,7 +8,7 @@
 // dialect -> LLVM IR" section of feme/docs/Design.md.
 
 // CHECK-LABEL: module attributes
-// CHECK-SAME: llvm.data_layout = "e-p:32:32-ve-i64:64-n8:16:32:64-G10"
+// CHECK-SAME: llvm.data_layout = "e-p:32:32-i64:64-n8:16:32:64-G10"
 // CHECK-SAME: llvm.target_triple = "spirv-unknown-vulkan-compute"
 spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [Shader], []> {
   spirv.func @compute_entry() -> () "None" {

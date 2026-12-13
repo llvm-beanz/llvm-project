@@ -72,17 +72,20 @@ getStageForExecutionModel(mlir::spirv::ExecutionModel Model) {
 }
 
 /// Sets \p Module's `llvm.target_triple` and `llvm.data_layout` attributes to
-/// \p TargetTriple and the data layout that triple implies, which
+/// \p TargetTriple and its data layout with native LLVM vector alignment, which
 /// `mlir::translateModuleToLLVMIR` copies onto the `llvm::Module` it
 /// produces.
 void setTargetAttributes(mlir::ModuleOp Module, llvm::StringRef TargetTriple) {
   mlir::MLIRContext *Ctx = Module.getContext();
   Module->setAttr(mlir::LLVM::LLVMDialect::getTargetTripleAttrName(),
                   mlir::StringAttr::get(Ctx, TargetTriple));
-  Module->setAttr(
-      mlir::LLVM::LLVMDialect::getDataLayoutAttrName(),
-      mlir::StringAttr::get(
-          Ctx, llvm::Triple(TargetTriple.str()).computeDataLayout()));
+  std::string DataLayout = llvm::Triple(TargetTriple.str()).computeDataLayout();
+  // Match the LLVM type converter's native vector alignment. Element-aligned
+  // vectors bake different byte offsets into GEPs before CPU retargeting.
+  if (size_t Pos = DataLayout.find("-ve"); Pos != std::string::npos)
+    DataLayout.erase(Pos, 3);
+  Module->setAttr(mlir::LLVM::LLVMDialect::getDataLayoutAttrName(),
+                  mlir::StringAttr::get(Ctx, DataLayout));
 }
 
 /// What a `spirv.module` says about one of its entry points, in the spelling
