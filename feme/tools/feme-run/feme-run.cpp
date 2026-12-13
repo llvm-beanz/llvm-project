@@ -114,6 +114,7 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
+#include "llvm/ExecutionEngine/Orc/Mangling.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
@@ -138,6 +139,12 @@
 
 using namespace llvm;
 using namespace feme::cpu;
+
+#ifdef FEME_RUN_HAS_FP16_BUILTINS
+// Only their addresses are used here; compiler-rt supplies the half ABI.
+extern "C" void __extendhfsf2();
+extern "C" void __truncsfhf2();
+#endif
 
 namespace {
 
@@ -1494,6 +1501,21 @@ Error runObjectMode(StringRef Filename, StringRef EntryPoint,
   Expected<std::unique_ptr<orc::LLJIT>> JIT = orc::LLJITBuilder().create();
   if (!JIT)
     return JIT.takeError();
+#ifdef FEME_RUN_HAS_FP16_BUILTINS
+  // Generic x64 AOT code cannot assume F16C, and the Windows CRT does not
+  // export these compiler runtime helpers.
+  orc::MangleAndInterner Mangle((*JIT)->getExecutionSession(),
+                                (*JIT)->getDataLayout());
+  orc::SymbolMap Builtins;
+  auto Flags = JITSymbolFlags::Exported | JITSymbolFlags::Callable;
+  Builtins[Mangle("__extendhfsf2")] = {
+      orc::ExecutorAddr::fromPtr(&__extendhfsf2), Flags};
+  Builtins[Mangle("__truncsfhf2")] = {orc::ExecutorAddr::fromPtr(&__truncsfhf2),
+                                      Flags};
+  if (Error E =
+          (*JIT)->getMainJITDylib().define(orc::absoluteSymbols(Builtins)))
+    return E;
+#endif
   if (Error E = (*JIT)->addObjectFile(std::move(*BufOrErr)))
     return E;
 
