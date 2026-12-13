@@ -156548,3 +156548,42 @@ changed. This fixes a real acceptance-harness portability defect, not the
 underlying unaccounted compiler construction. Continue with compiler-free
 production packaging and admitted frontend routing, while keeping strict
 serialized-container validation and all remaining W2 public gates intact.
+
+# W2 compiler-free service DLL (checkpoint301)
+
+Implemented26a7e82ec129: the existing admitted service and runtime leaves now
+form an actual1.5MiB runtime DLL rather than only a static-link experiment.
+The compatibility compiler DLL remains available with identical21 export
+names and ordinals. Share revision reporting as a small compiler-independent
+source file, also compiled directly into the worker. Do not duplicate backend
+code in the parent or add a silent direct-compiler fallback.
+
+The additive service request is version1, leaving bridge24 and its callback
+record unchanged. Carry the actual atomic transfer adapter explicitly.
+Capture request/callback values before admission; preserve non-OOM errors,
+Info and cleanup precedence. Resolve the worker relative to the runtime DLL.
+Reject Win32 INFINITE before any admission: the new regression demonstrably
+compiles in the worker and fails its untouched/unadmitted contract without
+that guard, then passes when restored.
+
+Actual final DLL link inspection excludes compiler/IR/ORC/Object libraries;
+PE imports or DLL size alone would not prove this for static dependencies.
+The new import-linked process keeps the compatibility DLL absent, survives
+descriptor poisoning, recovers from native non-OOM refusal, executes real
+raw-UAV payload/guard oracles after compiled-wrapper destruction and returns
+the whole ledger to baseline. Initial focused controls pass3/9.91s.
+Actual full check-feme passes4620/927.71s,15 skipped/11 unsupported; the final
+deadline edge is then covered by the actual target's three-case5.10s run.
+Following the code commit, all three revision exports match26a7e82ec129 and
+main/package compiler/worker hashes match. The refreshed public compatibility
+package passes all six controls, including the complete eleven-phase quota
+gate, in69.01s. No failures or new exclusions are hidden.
+
+The new DLL intentionally does not export the compatibility serialized-root
+reader. Its strict validation is unchanged. This is not default production
+frontend routing, final worker policy, complete allocation accounting or W2
+closure. Continue with a bounded native-DDI integration target that imports
+only the runtime DLL and actually invokes the existing createShader entry;
+then integrate the standalone public package with truthful quota adaptation.
+Do not silently enable experimental worker limits as final product policy,
+repeat rejected unknown-layout HRESULT guesses or waive remaining operations.
