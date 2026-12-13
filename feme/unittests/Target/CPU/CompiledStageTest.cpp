@@ -32,11 +32,13 @@
 #include "llvm/Support/Memory.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/ThreadPool.h"
 #include "llvm/Testing/Support/Error.h"
 #include "gtest/gtest.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -141,6 +143,34 @@ TEST(CompiledStageTest, MovedStagesRebindBorrowedRuntimeReflection) {
   EXPECT_EQ(ArrayRef(Output), ArrayRef<uint32_t>({0, 1, 2}));
 }
 
+TEST(CompiledStageTest, DispatchRecordsCompletedWorkgroupsWithAndWithoutPool) {
+  Context Ctx;
+  auto Stage = compile(Ctx);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  llvm::DefaultThreadPool Pool(llvm::hardware_concurrency(2));
+  for (llvm::ThreadPoolInterface *Workers :
+       std::array<llvm::ThreadPoolInterface *, 2>{nullptr, &Pool}) {
+    uint32_t Output[8];
+    std::fill_n(Output, 8, 99);
+    FemeDescriptor Descriptor{};
+    Descriptor.Data = Output;
+    Descriptor.SizeInBytes = sizeof(Output);
+    Descriptor.Kind = uint32_t(ResourceKind::Raw);
+    Descriptor.Flags = FEME_DESCRIPTOR_UAV;
+    DispatchResources Resources;
+    Resources.ResourceHeap = {&Descriptor, 1};
+    auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                             Resources, {8, 1, 1});
+    std::atomic<unsigned> Completions{0};
+    ASSERT_THAT_ERROR(dispatchGroups(**Stage, Prepared, {0, 0, 0}, {8, 1, 1},
+                                     Workers,
+                                     [&] { Completions.fetch_add(1); }),
+                      Succeeded());
+    EXPECT_EQ(Completions.load(), 8u);
+    EXPECT_EQ(ArrayRef(Output), ArrayRef<uint32_t>({0, 1, 2, 3, 4, 5, 6, 7}));
+  }
+}
+
 struct CooperativePolicy {
   unsigned Calls = 0;
   unsigned CancelAt = 64;
@@ -162,6 +192,40 @@ struct CooperativePolicy {
     }
   }
 };
+
+TEST(CompiledStageTest, DispatchStopsSchedulingAfterCooperativeCancellation) {
+  Context Ctx;
+  auto Stage = compile(Ctx, 4, true);
+  ASSERT_THAT_EXPECTED(Stage, Succeeded());
+  ASSERT_TRUE((*Stage)->SupportsExecutionGuard);
+  uint32_t Output[8];
+  std::fill_n(Output, 8, 99);
+  FemeDescriptor Descriptor{};
+  Descriptor.Data = Output;
+  Descriptor.SizeInBytes = sizeof(Output);
+  Descriptor.Kind = uint32_t(ResourceKind::Raw);
+  Descriptor.Flags = FEME_DESCRIPTOR_UAV;
+  CooperativePolicy Policy;
+  FemeExecutionGuard Guard{CooperativePolicy::validate,
+                           CooperativePolicy::record, &Policy};
+  DispatchResources Resources;
+  Resources.ResourceHeap = {&Descriptor, 1};
+  Resources.ExecutionGuard = &Guard;
+  auto Prepared = PreparedDispatch::create((*Stage)->getResourceInfo(),
+                                           Resources, {8, 1, 1});
+  unsigned Completions = 0;
+  ASSERT_THAT_ERROR(dispatchGroups(**Stage, Prepared, {0, 0, 0}, {8, 1, 1},
+                                   nullptr,
+                                   [&] {
+                                     ++Completions;
+                                     CooperativePolicy::record(&Policy, -7);
+                                   }),
+                    Succeeded());
+  EXPECT_EQ(Completions, 1u);
+  EXPECT_EQ(Policy.Recorded, 1u);
+  EXPECT_EQ(ArrayRef(Output),
+            ArrayRef<uint32_t>({0, 99, 99, 99, 99, 99, 99, 99}));
+}
 
 struct DescriptorPolicy : CooperativePolicy {
   std::array<std::array<unsigned, 8>, 3> Accesses{};

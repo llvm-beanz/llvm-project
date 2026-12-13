@@ -38,6 +38,7 @@
 #include "feme/Target/CPU/ResourceHeap.h"
 #include "feme/Target/CPU/ResourceInfo.h"
 #include "feme/Target/CPU/RuntimeABI.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/CodeGen.h"
@@ -124,11 +125,14 @@ struct JITOptions {
 /// Runs a prepared grid, joining only its own tasks when a pool is supplied.
 /// Each worker owns its groupshared scratch; Base offsets invocation IDs,
 /// while Prepared retains the dispatch's original group counts.
+/// OnGroupComplete is borrowed through the join and may run concurrently on
+/// workers after successful group invocations.
 llvm::Error dispatchGroups(const CompiledStage &Stage,
                            const PreparedDispatch &Prepared,
                            std::array<uint32_t, 3> Base,
                            std::array<uint32_t, 3> GroupCount,
-                           llvm::ThreadPoolInterface *Pool);
+                           llvm::ThreadPoolInterface *Pool,
+                           llvm::function_ref<void()> OnGroupComplete = {});
 
 /// A convenience wrapper around `CompiledStage` (CompiledStage.h) that adds
 /// dispatch-wide group scheduling: compiling a shader and running whole

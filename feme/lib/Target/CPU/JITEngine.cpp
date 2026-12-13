@@ -67,7 +67,8 @@ Error feme::cpu::dispatchGroups(const CompiledStage &Stage,
                                 const PreparedDispatch &Prepared,
                                 std::array<uint32_t, 3> Base,
                                 std::array<uint32_t, 3> GroupCount,
-                                ThreadPoolInterface *Pool) {
+                                ThreadPoolInterface *Pool,
+                                llvm::function_ref<void()> OnGroupComplete) {
   if (!GroupCount[0] || !GroupCount[1] || !GroupCount[2])
     return Error::success();
   auto Total = checkedMulUnsigned(uint64_t(GroupCount[0]) * GroupCount[1],
@@ -75,15 +76,31 @@ Error feme::cpu::dispatchGroups(const CompiledStage &Stage,
   if (!Total)
     return createStringError(inconvertibleErrorCode(),
                              "dispatch group count product overflows");
+  auto IsCanceled = [&] {
+    const FemeExecutionGuard *Guard = Prepared.getExecutionGuard();
+    if (!Stage.SupportsExecutionGuard || !Guard || !Guard->Validate ||
+        !Guard->RecordFailure)
+      return false;
+    int32_t Result = Guard->Validate(Guard->Context);
+    if (!Result)
+      return false;
+    Guard->RecordFailure(Guard->Context, Result);
+    return true;
+  };
   uint32_t SharedSize = Stage.getArtifactInfo().GroupSharedSize;
   if (!Pool || *Total == 1) {
     std::vector<uint8_t> Shared(SharedSize);
     for (uint32_t Z = 0; Z != GroupCount[2]; ++Z)
       for (uint32_t Y = 0; Y != GroupCount[1]; ++Y)
-        for (uint32_t X = 0; X != GroupCount[0]; ++X)
+        for (uint32_t X = 0; X != GroupCount[0]; ++X) {
+          if (IsCanceled())
+            return Error::success();
           if (Error E = Stage.invokeGroup(
                   Prepared, {Base[0] + X, Base[1] + Y, Base[2] + Z}, Shared))
             return E;
+          if (OnGroupComplete)
+            OnGroupComplete();
+        }
     return Error::success();
   }
 
@@ -104,6 +121,8 @@ Error feme::cpu::dispatchGroups(const CompiledStage &Stage,
           (*Total / Tasks) * Task + std::min<uint64_t>(Task, *Total % Tasks);
       uint64_t End = Begin + *Total / Tasks + (Task < *Total % Tasks);
       for (uint64_t I = Begin; I != End; ++I) {
+        if (IsCanceled())
+          return;
         uint32_t X = I % GroupCount[0];
         uint32_t Y = I / GroupCount[0] % GroupCount[1];
         uint32_t Z = I / (uint64_t(GroupCount[0]) * GroupCount[1]);
@@ -117,6 +136,8 @@ Error feme::cpu::dispatchGroups(const CompiledStage &Stage,
           }
           return;
         }
+        if (OnGroupComplete)
+          OnGroupComplete();
       }
     });
   Group.wait();
