@@ -18,6 +18,7 @@
 #include "WarpShaderRuntime.h"
 #include "WarpTestImports.h"
 #include "WarpTestJobs.h"
+#include "WarpTestShaderInput.h"
 #include "WarpTransportStorage.h"
 #include "feme/Core/Signature.h"
 #include "feme/Target/CPU/ExecutableStage.h"
@@ -5346,32 +5347,8 @@ bool readInput(const wchar_t *Path, bool DXIL, Handle &File, Handle &Mapping,
   Mapped.Data = MapViewOfFile(Mapping.Value, FILE_MAP_READ, 0, 0, 0);
   if (!Mapped.Data)
     return error("Map fixture view");
-  auto *Container = static_cast<const std::uint32_t *>(Mapped.Data);
-  auto Bytes = std::uint32_t(Size.QuadPart);
-  if (!DXIL && std::memcmp(Container, "DXBC", 4)) {
-    Words = Container;
-    Count = Bytes / 4;
-    return Container[1] == Count;
-  }
-  if (Bytes < 32 || std::memcmp(Container, "DXBC", 4) ||
-      Container[7] > Bytes / 4 - 8)
-    return false;
-  for (std::uint32_t I = 0; I < Container[7]; ++I) {
-    auto Offset = Container[8 + I];
-    if (Offset % 4 || Offset > Bytes - 8)
-      return false;
-    auto *Chunk = Container + Offset / 4;
-    bool Match = DXIL ? !std::memcmp(Chunk, "DXIL", 4)
-                      : (!std::memcmp(Chunk, "SHDR", 4) ||
-                         !std::memcmp(Chunk, "SHEX", 4));
-    if (!Match)
-      continue;
-    if (Words || !Chunk[1] || Chunk[1] % 4 || Chunk[1] > Bytes - Offset - 8)
-      return false;
-    Words = Chunk + 2;
-    Count = Chunk[1] / 4;
-  }
-  return Words && Count >= 2 && Count <= MaxWords;
+  return feme::warp::test::selectShaderProgram(
+      Mapped.Data, static_cast<std::size_t>(Size.QuadPart), DXIL, Words, Count);
 }
 } // namespace
 

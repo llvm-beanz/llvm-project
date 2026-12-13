@@ -171,3 +171,15 @@ target_compile_definitions(feme-warp-runtime-test PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(feme-warp-runtime-test PRIVATE feme_warp_runtime)
 add_dependencies(feme-warp-runtime-test feme-warp-compiler-worker)
+
+add_llvm_executable(feme-warp-native-service-test PARTIAL_SOURCES_INTENDED
+  WarpCompilerNativeFrontendTest.cpp
+  ../../utils/windows-adapter-bootstrap/WarpTables.cpp
+  ../../utils/windows-adapter-bootstrap/WarpHeap.cpp
+  ../../utils/windows-adapter-bootstrap/WarpMemoryBudget.cpp)
+target_compile_definitions(feme-warp-native-service-test PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN FEME_BOOTSTRAP_WARP_COMPILER=1
+  FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
+target_link_libraries(feme-warp-native-service-test PRIVATE
+  feme_warp_runtime FeMeImage d3d12)
+add_dependencies(feme-warp-native-service-test feme-warp-compiler-worker)

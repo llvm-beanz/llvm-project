@@ -1807,6 +1807,34 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint302 adds an opt-in native createShader service route. The
+FEME_BOOTSTRAP_WARP_COMPILER_SERVICE definition is selected only by the
+runtime-only native integration target, not the existing public compiler
+profile. Preserve stage validation and publication/ownership rules; route both
+legacy words and DXIL programs through the generic admitted-stage service,
+not the compute-only wrapper. Use the actual native ledger's matching atomic
+transfer adapter.
+
+Admit the maximum-length wide worker-path buffer before heap allocation and
+keep its charge through deallocation. Discover the worker relative to the
+runtime DLL and keep borrowed path/word storage alive through service return.
+Path allocation, discovery and service errors use the existing native error
+path; never retry through the direct compiler. The original direct-backend
+configuration remains independently built and tested.
+
+The native integration host imports only the runtime DLL and runtime/image/
+LLVM-Support dependencies, not the compatibility DLL or compiler/IR/ORC/Object
+libraries. Its deliberate ledger holds are unit admission controls, not public
+memory-pressure evidence. Separately preserve the existing public quota gate.
+Fixture program selection is shared with the existing isolation test to admit
+original DXIL inputs without adding LLVMObject to the native host; this is
+test-only borrowed input selection, not production strict-container or root
+validation. No existing strict root reader is replaced.
+
+Selecting a test route does not select final worker limits, establish full
+construction/stack/address/loader accounting, change capability reporting or
+integrate the production public package. Those W2 requirements remain open.
+
 Checkpoint301 packages the existing admitted shader service and runtime leaves
 as feme_warp_runtime.dll, with no compiler/IR/ORC/Object dependency. Keep the
 legacy feme_warp_compiler.dll and its existing exports for direct-backend

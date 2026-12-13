@@ -15,6 +15,9 @@
 
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
 #include "WarpShaderCompilerABI.h"
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+#include "WarpCompilerServiceABI.h"
+#endif
 #include "feme/Image/CopyWalk.h"
 #include <d3d12.h>
 #endif
@@ -1072,11 +1075,41 @@ void APIENTRY createShader(D3D12DDI_HDEVICE Device,
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   if (Args->pShaderCode) {
     Input.Info.Memory = &feme::probe::getWarpCompilerMemoryCallbacks();
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+    feme::probe::WarpMemoryReservation PathCharge;
+    FeMeWarpBindingStorage<wchar_t> WorkerPath;
+    constexpr UINT PathCapacity = 32768;
+    if (!WorkerPath.allocate(PathCapacity, [&](SIZE_T Bytes) {
+          Result = PathCharge.reserve(Bytes);
+          return SUCCEEDED(Result);
+        })) {
+      if (SUCCEEDED(Result))
+        Result = E_OUTOFMEMORY;
+      std::fprintf(stderr,
+                   "FeMe WARP compiler worker path allocation failed: 0x%08x\n",
+                   unsigned(Result));
+    } else {
+      Result = FeMeWarpGetCompilerWorkerPath(WorkerPath.data(), PathCapacity);
+      if (SUCCEEDED(Result)) {
+        FeMeWarpCompilerRequest Request;
+        Request.Words = Args->pShaderCode;
+        Request.Count = Args->pShaderCode[1];
+        Request.Flags = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
+                            ? FeMeWarpCompilerInputDXIL
+                            : 0;
+        Request.WorkerPath = WorkerPath.data();
+        Request.Transfer = feme::probe::transferWarpMemory;
+        Result =
+            FeMeWarpCompileShaderWorker(&Request, &Input.Compiled, &Input.Info);
+      }
+    }
+#else
     auto Compile = ((Args->pShaderCode[0] >> 4) & 0xf) == 6
                        ? FeMeWarpCompileDXILProgram
                        : FeMeWarpCompileRawDXBC;
     Result = Compile(Args->pShaderCode, Args->pShaderCode[1], &Input.Compiled,
                      &Input.Info);
+#endif
     if (FAILED(Result)) {
       LastUnsupported.store("pfnCreateShader: FeMe compilation failed");
       reportError(Device, Result);
