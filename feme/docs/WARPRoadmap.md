@@ -1366,6 +1366,58 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 Windows x64 regression repair and acceptance audit (2026-12-13)
+
+The Windows x64 baseline has 53 failing `check-feme` cases: 4564 pass,
+15 skip and 11 are unsupported. Isolated LLVM commit5dbd4ab816da repairs
+signed x64 COFF REL32 addends without changing unsigned ADDR32NB handling.
+FeMe commit63491482359b replaces imported shader triples before native JIT
+optimization, restoring floor/round libcalls. Commit2e3b327d7006 registers
+compiler-rt's correctly ABI-compiled half conversions for generic Win64 AOT
+objects without requiring F16C. The new half edge/partial-wave/replay fixture
+and four original AOT failures pass; all12 JITEngine cases pass. The new
+math regression fails without native retargeting and passes with it.
+
+The actual assertions-enabled, sccache-backed, PCH-disabled `check-feme`
+target now passes4619 expanded cases in950.82s:4645 discovered,15 skipped,
+11 unsupported and no failures. This is the original baseline plus the two
+new regressions, without adding skips. The launching shell verifies the FeMe
+CPU Vulkan Device through its explicit build-tree ICD. Ninja uses four workers
+and lit two; evidence is `build-rel\feme-suite-repaired.log` and
+`build-rel\feme-suite-vulkan-preflight.log`.
+
+Commit a28d59e64a4f also removes the obsolete `ShTest` constructor argument
+that prevented the standalone Windows public probes from starting.
+With the current compiler/worker package, five owned/reference buffer,
+reserved-buffer/MSAA-refusal and invalid-budget controls pass. The complete
+public memory-admission control still fails: x64 reaches mapped-JIT denial
+instead of the required reflection and shared-control-block denials. Missing
+phase diagnostics are not clean acceptance evidence for those phases.
+
+A bounded public-success-boundary calibration experiment reaches those
+compiler phases, but exceeds the existing timeout and changes later
+groupshared headroom enough to admit the intended over-cap pipeline.
+It is fully removed, including rebuilding the packaged harness. Keep the
+failed/time-out evidence separate from the current six-control result:
+five pass and one fails in10.22s. Main/package compiler and worker hashes
+match; the compiler reports implementation revision2e3b327d7006.
+Evidence is in `build-rel\feme-w2-public-current.log`,
+`build-rel\feme-w2-package-provenance.log` and the separate
+`build-rel\feme-w2-quota-*` experiment logs. No new native quota gate passes.
+
+The remaining closure work is not narrowed by these regression repairs:
+
+| Boundary | Required next implementation or acceptance evidence |
+|---|---|
+| Compiler admission and production routing | Finish strict serialized-container/runtime separation without weakening LLVMObject validation, route the actual frontend through the admitted worker service, and cover startup, parent transport, parser/LLVM/ORC construction and retained metadata lifetimes. Existing experimental transport is not production accounting. |
+| Public quota acceptance on x64 | Replace architecture-dependent phase calibration for the entire scenario, retaining all eleven actual denial diagnostics, null outputs, device health, recovery and runtime-owned residency/fence operations. Do not repair two phases by losing later groupshared or workspace denial. |
+| Unknown foreign layouts | Obtain a verified import or public clean-refusal contract, or an explicitly approved architecture/policy decision. Rechecked Microsoft open/size callback documentation still specifies neither unsupported-import HRESULT mapping nor a clean early-refusal signal; GUID layouts do not decode existing legacy UNKNOWN layouts. Do not substitute OOM, guessed HRESULTs or a new refusal exception. |
+| Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
+
+W2 remains incomplete. The static-sampler filter-mode decision remains the
+only approved clean-refusal exception; no capability, admission, sharing,
+residency or production-routing policy changes are made.
+
 ### W2 shared borrowed serialized-root validation (checkpoint299)
 
 RootSignatureView decodes raw RTS0 payloads without allocating records,
