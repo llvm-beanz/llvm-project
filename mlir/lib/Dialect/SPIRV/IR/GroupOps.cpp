@@ -48,21 +48,27 @@ LogicalResult GroupBroadcastOp::verify() {
 // spirv.GroupNonUniformBroadcast
 //===----------------------------------------------------------------------===//
 
-LogicalResult GroupNonUniformBroadcastOp::verify() {
+static LogicalResult verifyBroadcastIndex(Operation *op, Value index,
+                                          StringRef name) {
   // SPIR-V spec: "Before version 1.5, Id must come from a
   // constant instruction.
-  auto targetEnv = spirv::getDefaultTargetEnv(getContext());
-  if (auto spirvModule = (*this)->getParentOfType<spirv::ModuleOp>())
+  auto targetEnv = spirv::getDefaultTargetEnv(op->getContext());
+  if (auto spirvModule = op->getParentOfType<spirv::ModuleOp>())
     targetEnv = spirv::lookupTargetEnvOrDefault(spirvModule);
 
   if (targetEnv.getVersion() < spirv::Version::V_1_5) {
-    auto *idOp = getId().getDefiningOp();
+    auto *idOp = index.getDefiningOp();
     if (!idOp || !isa<spirv::ConstantOp,           // for normal constant
                       spirv::ReferenceOfOp>(idOp)) // for spec constant
-      return emitOpError("id must be the result of a constant op");
+      return op->emitOpError()
+             << name << " must be the result of a constant op";
   }
 
   return success();
+}
+
+LogicalResult GroupNonUniformBroadcastOp::verify() {
+  return verifyBroadcastIndex(getOperation(), getId(), "id");
 }
 
 //===----------------------------------------------------------------------===//
@@ -88,6 +94,12 @@ LogicalResult GroupNonUniformShuffleUpOp::verify() {
 }
 LogicalResult GroupNonUniformShuffleXorOp::verify() {
   return verifyGroupNonUniformShuffleOp(*this);
+}
+
+LogicalResult GroupNonUniformQuadBroadcastOp::verify() {
+  if (failed(verifyGroupNonUniformShuffleOp(*this)))
+    return failure();
+  return verifyBroadcastIndex(getOperation(), getIndex(), "index");
 }
 
 //===----------------------------------------------------------------------===//

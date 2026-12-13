@@ -180,4 +180,12 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.3, [Shader, Linkage, GroupNo
     %0 = spirv.GroupNonUniformQuadSwap <Subgroup> <Horizontal> %val : f32
     spirv.ReturnValue %0: f32
   }
+
+  // CHECK-LABEL: @group_non_uniform_quad_broadcast
+  spirv.func @group_non_uniform_quad_broadcast(%val: vector<2xf32>) -> vector<2xf32> "None" {
+    %index = spirv.Constant 2 : i32
+    // CHECK: spirv.GroupNonUniformQuadBroadcast <Subgroup> %{{.*}}, %{{.*}} : vector<2xf32>, i32
+    %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %val, %index : vector<2xf32>, i32
+    spirv.ReturnValue %0: vector<2xf32>
+  }
 }

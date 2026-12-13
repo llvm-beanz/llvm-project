@@ -1,5 +1,41 @@
 // RUN: mlir-opt --split-input-file --verify-diagnostics %s | FileCheck %s
 
+// CHECK-LABEL: @quad_broadcast
+func.func @quad_broadcast(%value: f32) -> f32 {
+  %index = spirv.Constant 2 : i32
+  // CHECK: spirv.GroupNonUniformQuadBroadcast <Subgroup> %{{.*}}, %{{.*}} : f32, i32
+  %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : f32, i32
+  return %0 : f32
+}
+
+// -----
+
+func.func @quad_broadcast_scope(%value: f32, %index: i32) -> f32 {
+  // expected-error @+1 {{execution_scope must be 'Subgroup'}}
+  %0 = spirv.GroupNonUniformQuadBroadcast <Workgroup> %value, %index : f32, i32
+  return %0 : f32
+}
+
+// -----
+
+func.func @quad_broadcast_index(%value: f32, %index: si32) -> f32 {
+  // expected-error @+1 {{second operand must be a singless/unsigned integer}}
+  %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : f32, si32
+  return %0 : f32
+}
+
+// -----
+
+spirv.module Logical GLSL450 requires #spirv.vce<v1.3, [Shader, GroupNonUniformQuad], []> {
+  spirv.func @quad_broadcast_dynamic_index(%value: f32, %index: i32) -> f32 "None" {
+    // expected-error @+1 {{index must be the result of a constant op}}
+    %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : f32, i32
+    spirv.ReturnValue %0 : f32
+  }
+}
+
+// -----
+
 //===----------------------------------------------------------------------===//
 // spirv.GroupNonUniformBallot
 //===----------------------------------------------------------------------===//

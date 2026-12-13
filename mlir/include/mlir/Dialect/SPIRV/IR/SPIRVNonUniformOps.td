@@ -1802,6 +1802,44 @@ def SPIRV_GroupNonUniformAllEqualOp : SPIRV_Op<"GroupNonUniformAllEqual", [
 
 // -----
 
+def SPIRV_GroupNonUniformQuadBroadcastOp : SPIRV_Op<"GroupNonUniformQuadBroadcast", [
+  Pure, AllTypesMatch<["value", "result"]>,
+  SPIRV_ExecutionScopeAttrIs<"execution_scope", ["Subgroup"]>]> {
+  let summary = "Broadcast a value from an invocation in the same quad";
+
+  let description = [{
+    Returns Value from the invocation with quad index Index in the current
+    invocation's quad. Execution must be Subgroup. Index must be an unsigned
+    scalar integer between 0 and 3. Before SPIR-V 1.5 it must come from a
+    constant instruction; starting with 1.5 it must be dynamically uniform.
+    The result is undefined if the selected invocation
+    is inactive or not tangled with the current invocation.
+
+    ```mlir
+    %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : f32, i32
+    ```
+  }];
+
+  let availability = [
+    MinVersion<SPIRV_V_1_3>,
+    MaxVersion<SPIRV_V_1_6>,
+    Extension<[]>,
+    Capability<[SPIRV_C_GroupNonUniformQuad]>
+  ];
+
+  let arguments = (ins
+    SPIRV_ScopeAttr:$execution_scope,
+    SPIRV_ScalarOrVector:$value,
+    SPIRV_Integer:$index
+  );
+  let results = (outs SPIRV_ScalarOrVector:$result);
+  let assemblyFormat = [{
+    $execution_scope operands attr-dict `:` type($value) `,` type($index)
+  }];
+}
+
+// -----
+
 def SPIRV_GroupNonUniformQuadSwapOp : SPIRV_Op<"GroupNonUniformQuadSwap", [
   SPIRV_ExecutionScopeAttrIs<"execution_scope", ["Subgroup"]>, AllTypesMatch<["value", "result"]>]> {
 

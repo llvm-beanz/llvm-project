@@ -4843,6 +4843,7 @@ def SPIRV_OC_OpGroupNonUniformBitwiseXor      : I32EnumAttrCase<"OpGroupNonUnifo
 def SPIRV_OC_OpGroupNonUniformLogicalAnd      : I32EnumAttrCase<"OpGroupNonUniformLogicalAnd", 362>;
 def SPIRV_OC_OpGroupNonUniformLogicalOr       : I32EnumAttrCase<"OpGroupNonUniformLogicalOr", 363>;
 def SPIRV_OC_OpGroupNonUniformLogicalXor      : I32EnumAttrCase<"OpGroupNonUniformLogicalXor", 364>;
+def SPIRV_OC_OpGroupNonUniformQuadBroadcast  : I32EnumAttrCase<"OpGroupNonUniformQuadBroadcast", 365>;
 def SPIRV_OC_OpGroupNonUniformQuadSwap        : I32EnumAttrCase<"OpGroupNonUniformQuadSwap", 366>;
 def SPIRV_OC_OpCopyLogical                    : I32EnumAttrCase<"OpCopyLogical", 400>;
 def SPIRV_OC_OpPtrEqual                       : I32EnumAttrCase<"OpPtrEqual", 401>;
@@ -5017,7 +5018,8 @@ def SPIRV_OpcodeAttr :
       SPIRV_OC_OpGroupNonUniformFMax, SPIRV_OC_OpGroupNonUniformBitwiseAnd,
       SPIRV_OC_OpGroupNonUniformBitwiseOr, SPIRV_OC_OpGroupNonUniformBitwiseXor,
       SPIRV_OC_OpGroupNonUniformLogicalAnd, SPIRV_OC_OpGroupNonUniformLogicalOr,
-      SPIRV_OC_OpGroupNonUniformLogicalXor, SPIRV_OC_OpGroupNonUniformQuadSwap,
+      SPIRV_OC_OpGroupNonUniformLogicalXor,
+      SPIRV_OC_OpGroupNonUniformQuadBroadcast, SPIRV_OC_OpGroupNonUniformQuadSwap,
       SPIRV_OC_OpCopyLogical,
       SPIRV_OC_OpPtrEqual, SPIRV_OC_OpPtrNotEqual, SPIRV_OC_OpPtrDiff,
       SPIRV_OC_OpTypeTensorARM,
