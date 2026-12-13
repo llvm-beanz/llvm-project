@@ -1,0 +1,93 @@
+From fdf3f0871ed7b537521f478e7da299314523f1bb Mon Sep 17 00:00:00 2001
+From: Chris Bieneman <chris.bieneman@me.com>
+Date: Sat, 12 Dec 2026 19:42:20 -0600
+Subject: [PATCH] Correct byte-address storage, FeMe frac expectation and
+ finite Mandelbrot budget
+
+Pad 16-bit byte-address fixtures to complete words as required by DXC load/store lowering. Exclude FeMe from the stale SPIRV-Cross frac XFAIL and explicitly budget the finite CPU Mandelbrot dispatch without changing driver defaults.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+Copilot-Session: 6423b68e-6742-438e-8777-0a2c6ac241a1
+---
+ test/Basic/Mandelbrot.test                  |  4 +++-
+ test/Feature/HLSLLib/frac.16.test           |  2 +-
+ test/Tools/Offloader/ByteAddress-16bit.test | 15 +++++++++------
+ 3 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/test/Basic/Mandelbrot.test b/test/Basic/Mandelbrot.test
+index 0654addb..88f5a84a 100644
+--- a/test/Basic/Mandelbrot.test
++++ b/test/Basic/Mandelbrot.test
+@@ -102,5 +102,7 @@ DescriptorSets:
+ # REQUIRES: goldenimage
+ # RUN: split-file %s %t
+ # RUN: %dxc_target -T cs_6_0 -Fo %t.o %t/source.hlsl
+-# RUN: %offloader %t/pipeline.yaml %t.o -r Tex -o %t/output.png
++# This finite 16-million-pixel workload needs more than the CPU ICD's default
++# host-wait budget; do not increase the driver's default for ordinary tests.
++# RUN: env FEME_VULKAN_SAFETY_NET_TIMEOUT_MS=120000 %offloader %t/pipeline.yaml %t.o -r Tex -o %t/output.png
+ # RUN: imgdiff %t/output.png %goldenimage_dir/hlsl/Basic/Mandelbrot.png -rules %t/rules.yaml
+diff --git a/test/Feature/HLSLLib/frac.16.test b/test/Feature/HLSLLib/frac.16.test
+index ac7a55e9..fe05ce23 100644
+--- a/test/Feature/HLSLLib/frac.16.test
++++ b/test/Feature/HLSLLib/frac.16.test
+@@ -61,7 +61,7 @@ DescriptorSets:
+ #--- end
+ 
+ # Bug https://github.com/KhronosGroup/SPIRV-Cross/issues/2525
+-# XFAIL: Vulkan && Darwin
++# XFAIL: Vulkan && Darwin && !FeMe
+ 
+ # REQUIRES: Half
+ # RUN: split-file %s %t
+diff --git a/test/Tools/Offloader/ByteAddress-16bit.test b/test/Tools/Offloader/ByteAddress-16bit.test
+index 77bed45e..4f3df9f0 100644
+--- a/test/Tools/Offloader/ByteAddress-16bit.test
++++ b/test/Tools/Offloader/ByteAddress-16bit.test
+@@ -21,27 +21,27 @@ Buffers:
+   - Name: In0
+     Format: UInt16
+     Stride: 2
+-    Data: [0x1234]
++    Data: [0x1234, 0]
+   - Name: In1
+     Format: UInt16
+     Stride: 2
+-    Data: [0, 0, 0, 0, 0x1234]
++    Data: [0, 0, 0, 0, 0x1234, 0]
+   - Name: Out0
+     Format: UInt16
+     Stride: 2
+-    FillSize: 2
++    FillSize: 4
+   - Name: Out1
+     Format: UInt16
+     Stride: 2
+-    FillSize: 10
++    FillSize: 12
+   - Name: ExpectedOut0
+     Format: UInt16
+     Stride: 2
+-    Data: [0x1234]
++    Data: [0x1234, 0]
+   - Name: ExpectedOut1
+     Format: UInt16
+     Stride: 2
+-    Data: [0, 0, 0, 0, 0x1234]
++    Data: [0, 0, 0, 0, 0x1234, 0]
+ Results:
+   - Result: Test
+     Rule: BufferExact
+@@ -86,6 +86,9 @@ DescriptorSets:
+ 
+ # REQUIRES: Int16
+ 
++# Byte-address storage is word-sized even when the shader accesses 16 bits.
++# Keep each descriptor range large enough for DXC's 32-bit load/store lowering.
++
+ # Bug: https://github.com/llvm/offload-test-suite/issues/1554
+ # XFAIL: Lavapipe && DXC
+ 
+-- 
+2.54.0 (Apple Git-157)
+

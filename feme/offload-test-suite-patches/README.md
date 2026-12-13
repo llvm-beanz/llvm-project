@@ -58,3 +58,9 @@ Then re-run `cmake .` in the `llvm-project` build directory so the new
    DXC matrix-array expected failure, without changing expectations for
    Clang or other drivers. The isolated FeMe DXC test passes; the Clang
    configuration remains an expected failure.
+6. `0006-...-byte-address-...patch` -- pads 16-bit byte-address fixtures to
+   whole words so DXC's 32-bit loads and read/modify/write stores remain within
+   descriptor bounds. Excludes FeMe from the stale Darwin SPIRV-Cross `frac`
+   expected failure and budgets the finite Mandelbrot dispatch explicitly,
+   without changing the driver's ordinary safety-net timeout. The complete
+   DXC FeMe Vulkan target passes with patches 0004 through 0006 applied.
