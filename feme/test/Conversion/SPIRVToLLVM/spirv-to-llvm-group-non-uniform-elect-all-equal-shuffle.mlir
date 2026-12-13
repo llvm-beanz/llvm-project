@@ -166,3 +166,50 @@ spirv.module Logical GLSL450 requires #spirv.vce<v1.3, [Shader, GroupNonUniform,
     spirv.ReturnValue %0 : i32
   }
 }
+
+// -----
+
+// CHECK-LABEL: llvm.func @quad_broadcast
+// CHECK: %[[ID:.*]] = llvm.call_intrinsic "llvm.spv.subgroup.local.invocation.id"() : () -> i32
+// CHECK: %[[MASK:.*]] = llvm.mlir.constant(-4 : i32) : i32
+// CHECK: %[[BASE:.*]] = llvm.and %[[ID]], %[[MASK]] : i32
+// CHECK: %[[TARGET:.*]] = llvm.add %[[BASE]], %arg1 : i32
+// CHECK: llvm.call_intrinsic "llvm.spv.wave.readlane"(%arg0, %[[TARGET]]) : (vector<2xf16>, i32) -> vector<2xf16>
+module attributes {spirv.target_env = #spirv.target_env<#spirv.vce<v1.5, [Shader, Float16, GroupNonUniform, GroupNonUniformQuad], []>, #spirv.resource_limits<>>} {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.5, [Shader, Float16, GroupNonUniform, GroupNonUniformQuad], []> {
+    spirv.func @quad_broadcast(%value : vector<2xf16>, %index : i32) -> vector<2xf16> "None" {
+      %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : vector<2xf16>, i32
+      spirv.ReturnValue %0 : vector<2xf16>
+    }
+  }
+}
+
+// -----
+
+// CHECK-LABEL: llvm.func @quad_broadcast_wide_index
+// CHECK: %[[INDEX:.*]] = llvm.trunc %arg1 : i64 to i32
+// CHECK: %[[TARGET:.*]] = llvm.add %{{.*}}, %[[INDEX]] : i32
+// CHECK: llvm.call_intrinsic "llvm.spv.wave.readlane"(%arg0, %[[TARGET]]) : (i32, i32) -> i32
+module attributes {spirv.target_env = #spirv.target_env<#spirv.vce<v1.5, [Shader, Int64, GroupNonUniform, GroupNonUniformQuad], []>, #spirv.resource_limits<>>} {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.5, [Shader, Int64, GroupNonUniform, GroupNonUniformQuad], []> {
+    spirv.func @quad_broadcast_wide_index(%value: i32, %index: i64) -> i32 "None" {
+      %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : i32, i64
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}
+
+// -----
+
+// CHECK-LABEL: llvm.func @quad_broadcast_narrow_index
+// CHECK: %[[INDEX:.*]] = llvm.zext %arg1 : i16 to i32
+// CHECK: %[[TARGET:.*]] = llvm.add %{{.*}}, %[[INDEX]] : i32
+// CHECK: llvm.call_intrinsic "llvm.spv.wave.readlane"(%arg0, %[[TARGET]]) : (i32, i32) -> i32
+module attributes {spirv.target_env = #spirv.target_env<#spirv.vce<v1.5, [Shader, Int16, GroupNonUniform, GroupNonUniformQuad], []>, #spirv.resource_limits<>>} {
+  spirv.module Logical GLSL450 requires #spirv.vce<v1.5, [Shader, Int16, GroupNonUniform, GroupNonUniformQuad], []> {
+    spirv.func @quad_broadcast_narrow_index(%value: i32, %index: i16) -> i32 "None" {
+      %0 = spirv.GroupNonUniformQuadBroadcast <Subgroup> %value, %index : i32, i16
+      spirv.ReturnValue %0 : i32
+    }
+  }
+}

@@ -1235,6 +1235,48 @@ using ShuffleUpConversionPattern = ShuffleRelativeConversionPattern<
 using ShuffleDownConversionPattern = ShuffleRelativeConversionPattern<
     mlir::spirv::GroupNonUniformShuffleDownOp, /*IsUp=*/false>;
 
+class QuadBroadcastConversionPattern
+    : public mlir::SPIRVToLLVMConversion<
+          mlir::spirv::GroupNonUniformQuadBroadcastOp> {
+public:
+  using mlir::SPIRVToLLVMConversion<
+      mlir::spirv::GroupNonUniformQuadBroadcastOp>::SPIRVToLLVMConversion;
+
+  mlir::LogicalResult
+  matchAndRewrite(mlir::spirv::GroupNonUniformQuadBroadcastOp Op,
+                  OpAdaptor Adaptor,
+                  mlir::ConversionPatternRewriter &Rewriter) const override {
+    if (Op.getExecutionScope() != mlir::spirv::Scope::Subgroup)
+      return Rewriter.notifyMatchFailure(
+          Op, "workgroup-scope quad-broadcast is not supported");
+    mlir::Type ResultType = getTypeConverter()->convertType(Op.getType());
+    if (!ResultType)
+      return Rewriter.notifyMatchFailure(Op, "type conversion failed");
+
+    mlir::Location Loc = Op.getLoc();
+    mlir::Type I32 = Rewriter.getI32Type();
+    mlir::Value LocalId = createIntrinsicCall(
+        Rewriter, Loc, "llvm.spv.subgroup.local.invocation.id", I32, {});
+    mlir::Value QuadMask =
+        mlir::LLVM::ConstantOp::create(Rewriter, Loc, I32, -4);
+    mlir::Value QuadBase =
+        mlir::LLVM::AndOp::create(Rewriter, Loc, LocalId, QuadMask);
+    mlir::Value Index = Adaptor.getIndex();
+    unsigned IndexWidth =
+        mlir::cast<mlir::IntegerType>(Index.getType()).getWidth();
+    if (IndexWidth < 32)
+      Index = mlir::LLVM::ZExtOp::create(Rewriter, Loc, I32, Index);
+    else if (IndexWidth > 32)
+      Index = mlir::LLVM::TruncOp::create(Rewriter, Loc, I32, Index);
+    mlir::Value TargetId =
+        mlir::LLVM::AddOp::create(Rewriter, Loc, QuadBase, Index);
+    Rewriter.replaceOp(
+        Op, createIntrinsicCall(Rewriter, Loc, "llvm.spv.wave.readlane",
+                                ResultType, {Adaptor.getValue(), TargetId}));
+    return mlir::success();
+  }
+};
+
 /// Converts `spirv.GroupNonUniformQuadSwap` (roadmap H124l, `WaveOps/
 /// QuadReadAcross{X,Y,Diagonal}.32.test`/`.convergence.test`) into the same
 /// "compute a target id, then `llvm.spv.wave.readlane` shuffle to it" shape
@@ -18824,7 +18866,7 @@ void feme::spirv::populateSPIRVToLLVMTargetPatterns(
       BroadcastConversionPattern, BroadcastFirstConversionPattern,
       ShuffleConversionPattern, ShuffleXorConversionPattern,
       ShuffleUpConversionPattern, ShuffleDownConversionPattern,
-      QuadSwapConversionPattern,
+      QuadBroadcastConversionPattern, QuadSwapConversionPattern,
       BallotConversionPattern, InverseBallotConversionPattern,
       BallotBitExtractConversionPattern, BallotBitCountConversionPattern,
       BallotFindLSBConversionPattern, BallotFindMSBConversionPattern,
