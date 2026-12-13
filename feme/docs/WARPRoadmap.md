@@ -1366,6 +1366,79 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 opt-in runtime-only public package (checkpoint303)
+
+Commit5d45477a539a adds FEME_WARP_COMPILER_SERVICE to the standalone
+interposition build, default OFF. An explicitly selected separate build uses
+the true runtime DLL/import library and sibling worker, not a renamed legacy
+DLL. Wrong-module and mixed-directory configurations reject before building.
+The public harness verifies the exact seventeen runtime exports, module path,
+revision and absence of the in-process FeMe compiler DLL; legacy mode retains
+its twenty-one-export audit. Schema243 identifies the experimental backend
+and actual module, with compiler_policy_final=false; default schema242 and
+its legacy route remain unchanged.
+
+Twenty-two distinct public controls pass: five owned/reference/refusal
+controls in1.67s, seven raw/DXIL command/root/fence controls in20.45s and ten
+image/sampler/counter/indirect controls in10.14s. These include wide transported
+image metadata, comparison and large static samplers, FP16 cube arrays,
+guarded replay and held ownership. Actual shim, runtime-DLL and native-host
+links exclude compiler/IR/ORC/Object and the compatibility import library.
+The harness can intentionally load independent D3DCompiler/DXC or Vulkan;
+no claim excludes those separate compilers from the application process.
+
+After rebuilding committed provenance, all three revision exports match
+5d45477a539ad75bf319649a547aa3290b0bdf77. Runtime/worker and legacy/worker
+package SHA256s match their main-build binaries. Four affected service
+execution/metadata controls pass5.52s, and all six default public controls,
+including every eleven-phase quota requirement, pass77.14s. The actual
+check-feme target's final six integration controls pass18.27s after revision
+refresh. Evidence is in `build-rel\feme-w2-service-{public-smoke,
+public-execution,public-metadata,committed-public,provenance}.log`,
+`feme-w2-legacy-committed-public.log` and
+`feme-w2-native-committed-final.log`.
+
+The experimental package's unchanged four-MiB quota fixture fails before
+device creation: the initialization shader cannot admit the enforced
+256MiB worker private window. This actual failure is preserved in
+`build-rel\feme-w2-service-quota-baseline.log`, not counted as passing
+admission or waived by the successful default gate. Finish selected worker
+policy, complete loader/thread/address/construction lifetime accounting and
+equivalent phase-specific public denial/recovery before default production
+selection. Unknown-layout import/refusal and the remaining W2 operation
+matrices remain open; W2 is not complete.
+
+### W2 native admitted shader creation (checkpoint302)
+
+Commit6182af8ce4a2 routes the actual native createShader entry through the
+runtime service under an opt-in definition. Pre-admit the heap-backed wide
+worker path, discover beside the runtime DLL, pass the actual native ledger's
+atomic transfer callback and use the generic stage service without fallback.
+The runtime-only native host covers raw/original-DXIL compute and vertex,
+path/first-artifact denial, untouched unpublished caller storage, original
+non-OOM compiler errors, healthy recovery/recreation and exact retirement.
+A shared test-only borrowed fixture selector introduces no LLVMObject or
+replacement for strict production container/root validation.
+
+An actual full run exposed an existing tight-worker OOM assertion: allocating
+a regex in MLIR's namespace validator could turn allocation failure into a
+false invalid-namespace assertion. Outside-only commitbf010fbd4969 replaces
+it with the identical allocation-free ASCII grammar. An isolated MLIRIR-linked
+probe preserves twelve grammar results while reducing C++ allocations12 to0;
+all five Dialect units pass. Three real low-limit worker runs then require
+tagged E_OUTOFMEMORY, allocation-failure=1 and zero active children, without
+changing limits, slack or exit classification.
+
+After that fix, actual full `ninja check-feme` passes4620 expanded cases in
+970.77s:4646 discovered,15 skipped,11 unsupported and no failures.
+Six focused native/runtime/dispatch fixtures pass17.57s. The earlier failed
+full run remains separate evidence rather than a passing classification.
+See `build-rel\feme-w2-native-service-suite-fixed.log`,
+`feme-w2-native-dxil-focused.log`, `feme-namespace-{before,after,units}.log`
+and `feme-namespace-worker-direct-{1,2,3}.log`.
+This completes the bounded native route, not final worker policy/accounting,
+default production selection or the other W2 contracts.
+
 ### W2 compiler-free service DLL (checkpoint301)
 
 Commit26a7e82ec129 links the admitted service/runtime leaves into a distinct
