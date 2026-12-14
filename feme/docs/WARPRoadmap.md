@@ -1366,6 +1366,14 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 pageable creation after removal
+
+Query and descriptor heap creation return the retained device-removal
+cause before quota reservation or object publication, as resource heap
+creation already does. Native tests verify unchanged private storage,
+registries, and quota after rejection. Other object creation and general
+removal wakeup coverage remain open.
+
 ### W2 resource state-history admission
 
 Committed and placed creation and shared import now allocate split and

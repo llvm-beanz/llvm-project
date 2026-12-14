@@ -1823,6 +1823,59 @@ void APIENTRY setRangeListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
   Errors->Result = Result;
 }
 
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+bool removedPageableCreation() {
+  Fixture F;
+  D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
+  if (!check(
+          feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
+                                              &Core, sizeof(Core), 0) == S_OK,
+          "load pageable creation callbacks"))
+    return false;
+  auto Probe = [&](const auto &Args, auto Size, auto Create, auto Destroy,
+                   auto Handle) {
+    size_t Bytes = Size(F.Device, &Args);
+    if (!Bytes)
+      return false;
+    std::vector<std::max_align_t> Storage(
+        (Bytes + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+    Handle.pDrvPrivate = Storage.data();
+    std::memset(Storage.data(), 0x5a, Bytes);
+    UINT64 Budget = 0, Before = 0, After = 0;
+    if (feme::probe::getWarpMemoryBudget(Budget, Before) != S_OK)
+      return false;
+    HRESULT Result = Create(F.Device, &Args, Handle);
+    const auto *Begin = reinterpret_cast<const unsigned char *>(Storage.data());
+    bool Valid = Result == DXGI_ERROR_DEVICE_RESET &&
+                 !F.State.LiveImmutableStates && !F.State.CpuPageableList &&
+                 std::all_of(Begin, Begin + Bytes,
+                             [](auto Byte) { return Byte == 0x5a; }) &&
+                 feme::probe::getWarpMemoryBudget(Budget, After) == S_OK &&
+                 Before == After;
+    if (Result == S_OK)
+      Destroy(F.Device, Handle);
+    return Valid;
+  };
+  F.State.QueueRemovalResult = DXGI_ERROR_DEVICE_RESET;
+  D3D12DDIARG_CREATE_QUERY_HEAP_0001 Query{};
+  Query.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
+  Query.Count = Query.NodeMask = 1;
+  bool Valid = check(
+      Probe(Query, Core.pfnCalcPrivateQueryHeapSize, Core.pfnCreateQueryHeap,
+            Core.pfnDestroyQueryHeap, D3D12DDI_HQUERYHEAP{}),
+      "removed query heap creation preserves storage, registry and quota");
+  D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 Descriptor{};
+  Descriptor.Type = D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  Descriptor.NumDescriptors = Descriptor.NodeMask = 1;
+  Valid &= check(
+      Probe(Descriptor, Core.pfnCalcPrivateDescriptorHeapSize,
+            Core.pfnCreateDescriptorHeap, Core.pfnDestroyDescriptorHeap,
+            D3D12DDI_HDESCRIPTORHEAP{}),
+      "removed descriptor heap creation preserves storage, registry and quota");
+  return Valid;
+}
+#endif
+
 template <typename Record>
 bool withRecordingList(Fixture &F, Record RecordCommands) {
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
@@ -3182,7 +3235,7 @@ bool testWarpHeapRangeBounds() {
                                    DXGI_FORMAT_P016) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
-         removedResourceOperations();
+         removedResourceOperations() && removedPageableCreation();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {

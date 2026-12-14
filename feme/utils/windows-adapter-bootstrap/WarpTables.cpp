@@ -1264,6 +1264,9 @@ HRESULT APIENTRY createQueryHeap(D3D12DDI_HDEVICE Device,
     return Result;
   if (!Owner || !Handle.pDrvPrivate)
     return E_INVALIDARG;
+  Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
   feme::probe::WarpMemoryReservation Charge;
   Result = Charge.reserve(sizeof(QueryHeap) + sizeof(QueryData) +
                           UINT64(Args->Count) * sizeof(QuerySlot));
@@ -1593,6 +1596,9 @@ createDescriptorHeap(D3D12DDI_HDEVICE Device,
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Heap.pDrvPrivate)
     return E_INVALIDARG;
+  Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
   DescriptorAccess Access;
   if (*findDescriptorHeap(Heap))
     return E_INVALIDARG;
