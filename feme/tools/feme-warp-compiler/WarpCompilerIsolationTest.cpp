@@ -568,6 +568,8 @@ bool testStartupResults() {
     return false;
   struct Admission {
     unsigned Calls = 0, Releases = 0, Deny = 0, Transfers = 0;
+    std::uint64_t FirstBytes = 0;
+    HRESULT Failure = E_ABORT;
     bool DenyTransfer = false;
     FeMeWarpMemoryCallbacks *Source = nullptr;
     FeMeWarpMemoryCallbacks callbacks() {
@@ -577,12 +579,14 @@ bool testStartupResults() {
                           void **Token) -> std::int32_t {
         auto &S = *static_cast<Admission *>(Context);
         ++S.Calls;
+        if (S.Calls == 1)
+          S.FirstBytes = Bytes;
         S.Source->Context = nullptr;
         S.Source->Reserve = nullptr;
         S.Source->Release = nullptr;
         *Token = nullptr;
         if (S.Calls == S.Deny)
-          return E_ABORT;
+          return S.Failure;
         const auto &Native = feme::probe::getWarpMemoryCallbacks();
         return Native.Reserve(Native.Context, Bytes, Token);
       };
@@ -606,15 +610,17 @@ bool testStartupResults() {
   bool Good = true;
   unsigned FinalAdmission = 0;
   SIZE_T Capacity = 0;
-  for (unsigned Case : {0, 1, 2}) {
+  for (unsigned Case : {0, 1, 2, 3, 0}) {
     Admission State;
-    State.Deny = Case == 2 ? FinalAdmission : Case;
+    State.Deny = Case == 2 ? FinalAdmission : unsigned(Case != 0);
+    State.Failure = Case == 3 ? E_OUTOFMEMORY : E_ABORT;
     auto Memory = State.callbacks();
     State.Source = &Memory;
     {
       StartupImage Image(Memory, Admission::transfer);
       auto Result = Image.initialize(Path);
-      Good &= Result == (Case ? E_ABORT : S_OK) && State.Calls &&
+      Good &= Result == (Case ? State.Failure : S_OK) && State.Calls &&
+              State.FirstBytes == allocationBytes(32768 * sizeof(wchar_t)) &&
               !Memory.Context && !Memory.Reserve && !Memory.Release;
       if (!Case && !Result) {
         FinalAdmission = State.Calls;
@@ -624,7 +630,9 @@ bool testStartupResults() {
                 After == Before + Image.bytes() +
                              sizeof(feme::probe::WarpMemoryReservation);
       } else
-        Good &= State.Calls == State.Deny;
+        Good &= State.Calls == State.Deny &&
+                Image.File == INVALID_HANDLE_VALUE && !Image.DLLCount &&
+                !Image.bytes();
     }
     Good &= State.Releases == State.Calls - unsigned(Case != 0) &&
             feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
@@ -663,9 +671,10 @@ bool testStartupResults() {
               HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE) &&
           StartupImage::read(INVALID_HANDLE_VALUE, 0, 1, &Word, sizeof(Word)) ==
               HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-  std::printf("Worker startup results admission=1 extension=1 transfer=1 "
-              "native=1 malformed=1 snapshot=1 retired=1: %s\n",
-              Good ? "PASS" : "FAIL");
+  std::printf(
+      "Worker startup results admission=1 path=2 extension=1 transfer=1 "
+      "native=1 malformed=1 snapshot=1 retired=1: %s\n",
+      Good ? "PASS" : "FAIL");
   return Good;
 }
 
@@ -804,6 +813,11 @@ bool testInspectionMemory() {
         Bytes -= System.dwAllocationGranularity;
       auto Available = Bytes + sizeof(feme::probe::WarpMemoryReservation) -
                        (Case == 0 ? 1 : 0);
+      auto PathCharge = Case >= 2
+                            ? allocationBytes(32768 * sizeof(wchar_t)) +
+                                  sizeof(feme::probe::WarpMemoryReservation)
+                            : 0;
+      Available += PathCharge;
       auto RetainedBytes =
           Capacity + sizeof(feme::probe::WarpMemoryReservation);
       if (Before >= Limit || Available >= Limit - Before) {
@@ -812,7 +826,7 @@ bool testInspectionMemory() {
         Good = false;
         break;
       }
-      Inspection = {OriginalMap, OriginalUnmap, Limit, Bytes};
+      Inspection = {OriginalMap, OriginalUnmap, Limit - PathCharge, Bytes};
       Inspection.FailUnmap = Case == 3;
       auto Failures = CleanupFailures;
       bool Passed = false;
@@ -4244,7 +4258,7 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
     bool Good = true;
     FeMeWarpMemoryCallbacks *Source = nullptr;
     void *Window = nullptr;
-    std::array<std::uint64_t, 5> Bytes{};
+    std::array<std::uint64_t, 6> Bytes{};
     FeMeWarpMemoryCallbacks callbacks() {
       FeMeWarpMemoryCallbacks Memory;
       Memory.Context = this;
@@ -4296,8 +4310,8 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
       !Unpaired.Calls && !Unpaired.Releases && !Creation.Calls;
   Creation.Active = false;
   unsigned StartupAdmission = 0;
-  for (unsigned Case : {0, 2, 3, 4, 5, 6, 7, 1}) {
-    auto Deny = Case == 1 ? StartupAdmission : (Case == 7 ? 1 : Case);
+  for (unsigned Case : {0, 2, 3, 4, 5, 6, 7, 8, 1}) {
+    auto Deny = Case == 1 ? StartupAdmission : (Case == 8 ? 1 : Case);
     Admission State;
     State.Deny = Deny;
     auto Memory = State.callbacks();
@@ -4322,14 +4336,15 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
             Creation.Created == unsigned(!Deny) &&
             feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
             After == Before;
-    std::array<std::uint64_t, 5> Expected{
-        artifactOwnerBytes(), supervisorScratchBytes(), WorkerLimit,
-        transportBytes(Count), attributeBytes()};
+    std::array<std::uint64_t, 6> Expected{
+        artifactOwnerBytes(), supervisorScratchBytes(),
+        WorkerLimit,          transportBytes(Count),
+        attributeBytes(),     supervisorScratchBytes()};
     for (unsigned I = 0; I < Calls && I < Expected.size(); ++I)
       Good &= State.Bytes[I] == Expected[I];
     if (!Deny) {
       StartupAdmission = State.Calls;
-      Good &= State.Calls > 6 && State.LastBytes == startupBytes() &&
+      Good &= State.Calls > 7 && State.LastBytes == startupBytes() &&
               Creation.Charged ==
                   Before + artifactOwnerChargeBytes() +
                       supervisorScratchChargeBytes() + WorkerChargeBytes +
@@ -4337,11 +4352,11 @@ bool testWorkerCallbacks(const std::uint32_t *Words, std::uint32_t Count,
                       startupChargeBytes();
     }
     if (Case == 1)
-      Good &= StartupAdmission > 6 && State.LastBytes == startupBytes();
+      Good &= StartupAdmission > 7 && State.LastBytes == startupBytes();
   }
   std::printf("Worker caller-callbacks=1 non-oom=1 snapshot=1 window=1 "
-              "transport=1 attributes=1 startup=1 inspection=1 adapter=1 "
-              "joined=1 retired=1: %s\n",
+              "transport=1 attributes=1 dependency-path=1 startup=1 "
+              "inspection=1 adapter=1 joined=1 retired=1: %s\n",
               Good ? "PASS" : "FAIL");
   return Good;
 }

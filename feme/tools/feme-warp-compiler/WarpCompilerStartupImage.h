@@ -12,6 +12,7 @@
 
 #include "WarpCompilerMemory.h"
 #include "WarpCompilerNative.h"
+#include "WarpTransportStorage.h"
 
 #include <algorithm>
 #include <array>
@@ -148,27 +149,30 @@ struct CompilerStartupImage {
         }
       }
     } Module{CleanupCounter};
-    wchar_t Path[32768]{};
+    constexpr SIZE_T PathCapacity = 32768;
+    transport::TransportStorage PathStorage(CleanupCounter);
+    auto Result = PathStorage.reserve(&Memory, PathCapacity * sizeof(wchar_t));
+    if (Result)
+      return Result;
+    auto *Path = reinterpret_cast<wchar_t *>(PathStorage.Data);
     if (GetModuleHandleExA(0, Name, &Module.Value)) {
       for (unsigned I = 0; I < DLLCount; ++I)
         if (DLLs[I].Module == Module.Value)
           return S_OK;
-      auto Length =
-          GetModuleFileNameW(Module.Value, Path, DWORD(std::size(Path)));
+      auto Length = GetModuleFileNameW(Module.Value, Path, DWORD(PathCapacity));
       if (!Length)
         return detail::nativeFailure("Locate loaded worker dependency");
-      if (Length == std::size(Path))
+      if (Length == PathCapacity)
         return detail::imageFailure("Truncated loaded worker dependency path");
     } else {
       if (GetLastError() != ERROR_MOD_NOT_FOUND)
         return detail::nativeFailure("Resolve loaded worker dependency");
-      auto Length = GetSystemDirectoryW(Path, DWORD(std::size(Path)));
+      auto Length = GetSystemDirectoryW(Path, DWORD(PathCapacity));
       if (!Length)
         return detail::nativeFailure(
             "Locate worker system dependency directory");
       auto NameBytes = std::strlen(Name);
-      if (Length >= std::size(Path) ||
-          NameBytes >= std::size(Path) - Length - 1 ||
+      if (Length >= PathCapacity || NameBytes >= PathCapacity - Length - 1 ||
           std::strpbrk(Name, "\\/:")) {
         return detail::imageFailure(
             "Invalid unresolved worker dependency name");
@@ -196,7 +200,7 @@ struct CompilerStartupImage {
     if (DLLCount == DLLs.size())
       return detail::imageFailure("Worker dependency capacity exceeded");
     SIZE_T Bytes = 0, UnusedStack = 0;
-    auto Result = extents(Candidate.Value, Bytes, UnusedStack, true);
+    Result = extents(Candidate.Value, Bytes, UnusedStack, true);
     if (Result)
       return Result;
     if (Bytes > std::numeric_limits<SIZE_T>::max() - DLLBytes)

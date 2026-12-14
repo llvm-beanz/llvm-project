@@ -1807,6 +1807,27 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint305 also admits the startup dependency resolver's maximum-length
+wide path through TransportStorage, using the startup image's captured
+callbacks. Admit before resolving or constructing that path and release after
+the dependency has been pinned and identified. Preserve the existing
+dependency closure, file-identity deduplication, loader references, error
+ordering and bounded inspection mapping/transfer rules.
+
+This temporary is separate from the supervisor's shared command/path scratch:
+the formatted command remains live while startup inspection resolves imports.
+Do not overwrite it or change command-validation precedence to reuse that
+storage. The temporary does not become part of the retained child image
+allowance. Storage cleanup follows the existing free-before-retire and
+retained-charge-on-failure rules.
+
+The direct startup controls require the exact rounded path admission,
+unchanged OOM/non-OOM denial results, unpublished failed image state, captured
+callbacks despite descriptor poisoning, complete retirement and a subsequent
+successful initialization. This removes the dependency-path array, not all
+parent stack objects or the open worker loader/thread/address and policy
+obligations.
+
 Checkpoint304 moves the generic supervisor's command-line, suspended-image
 path and loaded-module path buffers into one caller-admitted TransportStorage
 allocation with capacity32768 wide characters. These uses are sequential;
