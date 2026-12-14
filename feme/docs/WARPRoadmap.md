@@ -1366,6 +1366,45 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted dependency paths (checkpoint305)
+
+Commita112f1ab0ecc replaces the startup dependency resolver's remaining
+32768-wchar path array with captured-callback TransportStorage. Its65536-byte
+rounded backing is admitted before path resolution; the65544-byte charge
+retires after pinning/identity processing, not as retained child backing.
+Keep this temporary separate from the already formatted worker command,
+preserving command contents and original error ordering.
+
+Direct startup controls verify the exact first request, actual OOM/non-OOM
+denials, untouched unpublished image state, callback snapshots despite source
+descriptor poisoning, full rollback and subsequent successful initialization.
+The generic callback fixture now denies dependency-path and inspection
+admissions independently. Existing real mapping/growth/failed-unmap controls
+retain their exact charge assertions while allowing the additional live path
+during import parsing; final pre-create and retained-child totals do not gain
+this already retired temporary.
+
+The actual focused check-feme target passes6/22.22s; after the functional
+commit, the same six startup/native/raw-DXIL/vertex/runtime fixtures pass22.59s.
+Four refreshed service execution/metadata controls pass5.26s and the default
+compatibility export/provenance control passes1.04s. All three source-revision
+exports matcha112f1ab0ecc99750fbf46a54e1958a5e72b81c4; both packages' DLL and
+worker hashes match the main binaries. Actual final runtime/native/shim links
+remain compiler/IR/ORC/Object-free.
+
+A direct public service command control also executes successfully with
+three actual worker launches and no in-process FeMe compiler DLL. Measured
+startup extents are87621632 image bytes,10027008 stack bytes and107216896
+root/dependency image allowance. These are this build's evidence, not fixed
+product limits or final worker policy.
+
+Logs are `build-rel\feme-w2-dependency-scratch-{focused,committed-focused,
+public,legacy-public,provenance,final-links,public-trace}.log`. The most recent
+complete suite remains checkpoint304's4620/906.47s; do not describe the
+six-fixture305 selection as another complete run. Final worker policy,
+loader/thread/address lifetimes, equivalent service public quota phases and
+the other W2 operation/import/refusal gates remain open.
+
 ### W2 caller-admitted supervisor scratch (checkpoint304)
 
 Commit81f5754c956c replaces three independent maximum-length wide stack
