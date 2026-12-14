@@ -157252,3 +157252,15 @@ Admission/quota gates pass on both packages
 compiler routing done and records the stock-parity import decision and its
 remaining variants. Remaining W2: stock-parity import variants, W2(a-d)
 operation matrices and isolated-host residency/priority evidence.
+
+# W2 interleaved depth-stencil share imports
+
+Implementation commit bb20471e4ab2. D24S8/D32S8X24 stock shares import with
+the padded output geometry; both planes share one texel (stencil at byte 3/4)
+and copies walk texels by stride, zero-filling D24 depth's X8 byte into R32
+footprints as stock WARP does (WARP ResourceCopy.cpp planar copy table, read
+only). 16 new reference and reference-to-owned process gates pass; 1341
+shared/copy/footprint package gates pass; full check-feme passes (4620,
+build-rel\check-feme-s6.log). Remaining W2: CPU-visible custom heaps,
+cross-adapter, MSAA, tiled/tile pools, P208/V208/V408, W2(a-d) matrices and
+isolated-host residency/priority evidence.
