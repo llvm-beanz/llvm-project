@@ -157054,6 +157054,19 @@ tests passed, with matching runtime hashes. Logs:
 `build-rel\feme-w2-stack-recheck-native.log` and
 `build-rel\feme-w2-stack-recheck-public.log`.
 
+# W2 worker reflection staging checkpoint
+
+Worker reflection now sizes the full wire payload first and builds it in
+one fallible allocation instead of growing separate range, requirement,
+and byte buffers. The layout, requirement ordering, and parent transport
+and admission contracts remain unchanged.
+
+Nine focused `check-feme` fixtures and four packaged service admission
+tests passed, with matching worker hashes. Logs:
+`build-rel\feme-w2-reflection-storage-native.log` and
+`build-rel\feme-w2-reflection-storage-public.log`. This does not account
+for earlier compiler construction or complete worker address lifetimes.
+
 # W2 recording-object creation after removal checkpoint
 
 The native removal fixture reproduced successful creation of command pools,
