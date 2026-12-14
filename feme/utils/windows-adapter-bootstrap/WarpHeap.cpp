@@ -1800,7 +1800,7 @@ void APIENTRY getDebugAllocationInfo(
     return;
   *NumKMTInfos = 1;
   if (CanWriteKMTInfo)
-    KMTInfos[0] = {0, Heap.Allocation, 0, Heap.ByteSize};
+    KMTInfos[0] = {0, Heap.Allocation, 0, Heap.AllocationByteSize};
 }
 
 HRESULT validateObjects(const PageableAccess &Access, UINT Count,

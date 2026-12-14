@@ -2750,6 +2750,20 @@ enum class SharedTextureLayoutKind {
   Canonical
 };
 
+bool checkSharedTextureDebugSpan(Fixture &F, UINT64 AllocationSize) {
+  D3D12DDI_HANDLE_AND_TYPE Object{};
+  Object.Type = D3D12DDI_HT_HEAP;
+  Object.Handle = F.Heap.pDrvPrivate;
+  UINT VAInfos = 0, KMTInfos = 1;
+  D3D12DDI_DEBUG_KMT_ALLOCATION_INFO_0014 KMT{};
+  F.Table.pfnGetDebugAllocationInfo(F.Device, Object, &VAInfos, nullptr,
+                                    &KMTInfos, &KMT);
+  return check(!VAInfos && KMTInfos == 1 &&
+                   KMT.hAllocation == F.Errors.AllocationHandle &&
+                   !KMT.Offset && KMT.Size == AllocationSize,
+               "shared texture debug span matches the KMD allocation");
+}
+
 bool sharedTextureLayoutImport(
     D3D10DDIRESOURCE_TYPE Dimension, DXGI_FORMAT Format = DXGI_FORMAT_R32_UINT,
     bool Array = true,
@@ -2784,6 +2798,7 @@ bool sharedTextureLayoutImport(
   if (!check(Producer.create() == S_OK, "create versioned layout producer"))
     return false;
   auto Info = Producer.Errors.AllocatedInfo;
+  bool Valid = checkSharedTextureDebugSpan(Producer, Info.TotalSize);
   std::vector<unsigned char> Bytes(Info.TotalSize);
   std::memset(Producer.Errors.Memory, 0x5a, Producer.Errors.ExpectedSize);
   std::memcpy(Bytes.data(), Producer.Errors.Memory, Bytes.size());
@@ -2854,8 +2869,8 @@ bool sharedTextureLayoutImport(
   };
   const UINT32 ArraySize = Info.ArraySize;
   Info.ArraySize = 65537;
-  bool Valid = check(Open() == E_INVALIDARG && !Errors.Locks,
-                     "oversized imported dimensions never narrow into range");
+  Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                 "oversized imported dimensions never narrow into range");
   Info.ArraySize = ArraySize;
   if (Kind == SharedTextureLayoutKind::Canonical) {
     const UINT32 Pitch = Info.Pitch;
@@ -2952,6 +2967,7 @@ bool sharedTextureLayoutImport(
     VirtualFree(Errors.Memory, 0, MEM_RELEASE);
     return false;
   }
+  Valid &= checkSharedTextureDebugSpan(F, Info.TotalSize);
   {
     feme::probe::WarpBufferAccess Access(&F.State);
     if (SampledOnly) {

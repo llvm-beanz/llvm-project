@@ -1366,6 +1366,14 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 shared-texture allocation reporting
+
+The KMT debug allocation query reports the full backing extent, including
+the private layout trailer for versioned shared textures. Resource access
+still excludes that trailer. Native coverage compares the reported extent
+with the KMD allocation size on creation and import, including imports
+without a trailer. This does not resolve the unknown foreign-layout contract.
+
 ### W2 planar cache-barrier ranges
 
 Finite cache-barrier ranges targeting a single row-major NV12, P010 or P016
