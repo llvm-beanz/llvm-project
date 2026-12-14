@@ -1381,6 +1381,14 @@ compiled pipeline. The compiler-backed DDI regression checks the exact error,
 untouched private storage, live pipeline/shader counts and exact quota.
 Shader creation and broader queue-removal coverage remain open.
 
+### W2 shader creation after device removal
+
+The native shader creation callbacks report the retained removal cause
+before registry lookup, quota reservation or compiler-worker launch. The
+compiler-backed DDI regression checks the reported error, untouched private
+storage, the live compiled-shader count and exact quota. Broader
+queue-removal coverage remains open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

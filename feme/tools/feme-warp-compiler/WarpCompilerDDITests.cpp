@@ -2669,6 +2669,31 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
   bool Good = LastError == E_INVALIDARG && Owner.LiveCompiledShaders == 0;
   for (SIZE_T I = 0; I < Size; ++I)
     Good &= static_cast<unsigned char *>(ShaderStorage.data())[I] == 0x5a;
+  {
+    UINT64 Limit = 0, Before = 0, After = 0;
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    LastError = S_OK;
+    Owner.QueueRemovalResult = DXGI_ERROR_DEVICE_RESET;
+    Create(Device, &ShaderArgs, Shader);
+    Owner.QueueRemovalResult = S_OK;
+    const auto *Begin =
+        static_cast<const unsigned char *>(ShaderStorage.data());
+    bool Rejected = LastError == DXGI_ERROR_DEVICE_RESET &&
+                    !Owner.LiveCompiledShaders &&
+                    std::all_of(Begin, Begin + Size,
+                                [](auto Byte) { return Byte == 0x5a; }) &&
+                    feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    Before == After;
+    if (Owner.LiveCompiledShaders)
+      Core.pfnDestroyShader(Device, Shader);
+    if (!Rejected) {
+      std::fprintf(stderr, "Removed-device shader creation: 0x%08lx\n",
+                   LastError.load());
+      return false;
+    }
+    LastError = S_OK;
+  }
   Good &= testObjectMemoryAdmission(
       Size, Size + 1,
       [&](void *Data) {

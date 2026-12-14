@@ -1062,6 +1062,11 @@ void APIENTRY createShader(D3D12DDI_HDEVICE Device,
     reportError(Device, E_INVALIDARG);
     return;
   }
+  Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result)) {
+    reportError(Device, Result);
+    return;
+  }
   AcquireSRWLockShared(&ShaderLock);
   bool Exists = *findShader(Shader) != nullptr;
   ReleaseSRWLockShared(&ShaderLock);
