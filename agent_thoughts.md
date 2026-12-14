@@ -157164,3 +157164,21 @@ pipeline and shader controls passed. Logs:
 `build-rel\feme-w2-shader-removed-public.log`.
 
 - W2 wide-binding regression: bisected warp-compiler-images.hlsl --dxil-wide-bindings failure to bb2c7649b63a (root-signature removal guard). Faulted runs retained removal then recreated roots on same device. Fixed test to expect retained removal after fault. LIT_FILTER=warp: 24/24 pass.
+
+# W2 stock render-target/depth-stencil share import checkpoint
+
+Stock-exported RT/DS textures removed the FeMe importer device
+(0x887a0005) because their RT/DS bind bits and resource flags were refused.
+Mipped and arrayed shares also failed canonical matching: stock pads each
+mip to even texel extents (pitch 32 for a width-7 RGBA8). Commit
+80b45ded50e6 accepts the bind bits, strips output flags before sizing,
+adds D16/D32 storage families, and derives the padded geometry. All 32
+stock-to-stock and stock-to-FeMe gates pass (RGBA8/R8 RT, D32/D16 DS ×
+single/mips/array/mips-array). r8-rt-mips-array exercises the 16-byte
+array-slice rounding. The native DDI fixture caught a wrong hand-derived
+mip-1 height before the final values were used. The focused native
+`check-feme` run passes (3), and the packaged shared-texture LIT filter
+passes 1280. Logs: `build-rel\rtds-native.log` (pre-fix test values),
+`build-rel\rtds-focused.log`, and `build-rel\rtds-lit.log`. The unrelated
+`reference-shim` link of the stock forwarder failed in the full
+warp-w2 build; the gates used the built harness and FeMe DLL.
