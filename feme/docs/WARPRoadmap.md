@@ -1366,6 +1366,13 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 root-signature creation after device removal
+
+The native creation callback returns the retained removal cause before
+reserving metadata or publishing a root signature. The regression checks
+untouched private storage, the root registry, and exact quota recovery.
+Shader and pipeline creation and broader queue-removal coverage remain open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

@@ -842,6 +842,9 @@ HRESULT APIENTRY createRoot(D3D12DDI_HDEVICE Device,
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Root.pDrvPrivate)
     return E_INVALIDARG;
+  Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
   feme::probe::WarpMemoryReservation Charge;
   UINT64 MetadataBytes = sizeof(RootSignature);
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER

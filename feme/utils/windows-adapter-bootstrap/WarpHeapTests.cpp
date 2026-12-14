@@ -1847,9 +1847,9 @@ bool removedObjectCreation() {
     HRESULT Result = Create(F.Device, &Args, Handle);
     const auto *Begin = reinterpret_cast<const unsigned char *>(Storage.data());
     bool Valid = Result == DXGI_ERROR_DEVICE_RESET &&
-                 !F.State.LiveImmutableStates && !F.State.CpuPageableList &&
-                 !F.State.LiveCommandPools && !F.State.LiveCommandRecorders &&
-                 !F.State.LiveCommandLists &&
+                 !F.State.RootSignatureList && !F.State.LiveImmutableStates &&
+                 !F.State.CpuPageableList && !F.State.LiveCommandPools &&
+                 !F.State.LiveCommandRecorders && !F.State.LiveCommandLists &&
                  std::all_of(Begin, Begin + Bytes,
                              [](auto Byte) { return Byte == 0x5a; }) &&
                  feme::probe::getWarpMemoryBudget(Budget, After) == S_OK &&
@@ -1859,10 +1859,20 @@ bool removedObjectCreation() {
     return Valid;
   };
   F.State.QueueRemovalResult = DXGI_ERROR_DEVICE_RESET;
+  D3D12DDI_ROOT_SIGNATURE_0013 RootDesc{};
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 Root{};
+  Root.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  Root.pRootSignature_1_1 = &RootDesc;
+  Root.NodeMask = 1;
+  bool Valid =
+      check(Probe(Root, Core.pfnCalcPrivateRootSignatureSize,
+                  Core.pfnCreateRootSignature, Core.pfnDestroyRootSignature,
+                  D3D12DDI_HROOTSIGNATURE{}),
+            "removed root creation preserves storage, registry and quota");
   D3D12DDIARG_CREATE_QUERY_HEAP_0001 Query{};
   Query.Type = D3D12DDI_QUERY_HEAP_TYPE_TIMESTAMP;
   Query.Count = Query.NodeMask = 1;
-  bool Valid = check(
+  Valid &= check(
       Probe(Query, Core.pfnCalcPrivateQueryHeapSize, Core.pfnCreateQueryHeap,
             Core.pfnDestroyQueryHeap, D3D12DDI_HQUERYHEAP{}),
       "removed query heap creation preserves storage, registry and quota");
