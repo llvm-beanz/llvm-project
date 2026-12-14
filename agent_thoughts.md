@@ -156735,3 +156735,55 @@ fences and meaningful source diagnostics. Do not fabricate the legacy JIT
 markers, bypass admission, assume worker/image allowance retires before
 adoption, or enable the experimental256MiB policy by default. Complete the
 loader/thread/address policy and remaining W2 operations/import contracts.
+
+# W2 public shared quota holders (checkpoint306)
+
+Verified the305 candidate rather than assuming repeated opens were useful
+or allocating hundreds of MiB of distinct physical backing. An SDK-only
+session probe loads the actual packaged shim and uses public D3D12 calls.
+The16MiB compatibility run admits two4MiB imports with private usage unchanged
+at8212480 bytes; the1GiB service run admits254 imports with private usage
+4939776 to5480448, a528KiB increase. Both require real E_OUTOFMEMORY, null
+output, a healthy device, one-owner replacement, actual shared payload/guards,
+bounded fence completion and subsequent recovery. The first alias-barrier
+setup failed Close; preserve it separately, then use the existing public
+copy-queue promotion/decay pattern and explicit producer fence.
+
+Implemented5183a0a094b8 by extending the existing shared-buffer oracle,
+not duplicating its copy/guard/fence logic or changing the native allocator.
+Use one4MiB shared buffer and at most512 public imports; staging remains4097
+bytes. Explicit fixture caps are16MiB for compatibility and1GiB for service,
+allowing service initialization before filling. The new named gate is in
+profiles244/245 with final-policy=false. Keep the existing eleven-phase
+memory-admission fixture, its13 required strings and timeout180 unchanged.
+
+The first integrated service run completed quota denial/replacement and
+payload/recovery but hit the old fixed heap-count audit. Do not waive that
+audit or set expected counts from private observations. Propagate successful
+public import count; require exactly count+7 heap creates/destroys and
+count+8 residency callbacks, plus original map/unmap, paging queue, shader/
+pipeline, command and clean-destruction checks. Preserve the failed log.
+Service then passes8/2.12s; compatibility9/65.58s includes all old sharing
+controls and complete eleven-phase quota acceptance.
+
+Committed provenance is refreshed in both packages: all three revisions
+5183a0a094b89250e7017f242ce2a8ddbeb605f6, matching main/package hashes, exact
+module/export audits and compiler-free final service shim link. Final service
+quota/commands passes2/1.56s, compatibility quota/export2/1.29s. Both generated
+profiles contain10956 unique required names, all with generated tests; the
+new gate appears once. Do not call that a complete public suite execution.
+WARPRoadmap.md names logs; the last complete check-feme remains304's4620,
+since306 only changes the standalone public fixture.
+
+Next extract the proven borrowed-handle/import-owner holder for a genuinely
+service-specific compiler quota control. With one small shared backing, vary
+live imported owners coarsely, then public query/small-resource holders
+finely, to reach actual worker-window, inspection, startup and parent-adoption
+denials and recovery without large distinct-backing pressure. Add meaningful
+source diagnostics at real failures as needed; never fabricate the legacy
+JIT/reflection markers. Keep public-device health, retained payload, runtime
+residency/fences and source/module provenance. The existing4MiB service
+compiler fixture still fails initialization and is not replaced or accepted
+by this alias-only success. Continue final loader/thread/address/worker policy
+and every remaining W2 operation/import/refusal gate before default routing
+or milestone completion.
