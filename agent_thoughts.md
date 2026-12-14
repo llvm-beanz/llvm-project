@@ -157027,3 +157027,15 @@ Three focused `check-feme` fixtures and all 36 selected packaged binding
 and counter tests passed. Logs: `build-rel\feme-w2-descriptor-copy-before.log`,
 `build-rel\feme-w2-descriptor-copy-final.log`, and
 `build-rel\feme-w2-descriptor-copy-public.log`.
+
+# W2 recording-object creation after removal checkpoint
+
+The native removal fixture reproduced successful creation of command pools,
+recorders, and lists after a retained reset. The callbacks now return the
+retained cause before reserving quota or publishing private state. The same
+fixture verifies unchanged storage, live counts, and quota. Three focused
+`check-feme` fixtures and four packaged removal and admission tests passed.
+Logs: `build-rel\feme-w2-recording-removed-before.log`,
+`build-rel\feme-w2-recording-removed-final.log`, and
+`build-rel\feme-w2-recording-removed-public.log`. This does not establish
+removal behavior for other object types or additional queue waits.
