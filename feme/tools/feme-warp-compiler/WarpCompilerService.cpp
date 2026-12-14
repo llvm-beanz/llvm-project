@@ -53,6 +53,13 @@ std::int32_t feme::warp::compilerWorkerPath(const void *ModuleAddress,
   return S_OK;
 }
 
+static std::int32_t compileOnce(const CompilerStageRequest &Input,
+                                const FeMeWarpMemoryCallbacks &Callbacks,
+                                const FeMeWarpCompiledShaderInfo &InitialInfo,
+                                void **Compiled,
+                                FeMeWarpCompiledShaderInfo *Info, bool &Fresh,
+                                bool &WorkerOOM);
+
 std::int32_t
 feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
                                 void **Compiled,
@@ -70,6 +77,27 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
   }
   const auto InitialInfo = *Info;
   const auto Callbacks = *InitialInfo.Memory;
+  // A worker with earlier jobs' history may exhaust its job limit where a
+  // fresh one would not; such a worker is retired, so retry once on a fresh
+  // worker before reporting a worker out-of-memory result.
+  for (unsigned Attempt = 0;; ++Attempt) {
+    bool Fresh = true, WorkerOOM = false;
+    auto Result = compileOnce(Input, Callbacks, InitialInfo, Compiled, Info,
+                              Fresh, WorkerOOM);
+    if (Result != E_OUTOFMEMORY || !WorkerOOM || Fresh || Attempt)
+      return Result;
+    std::fputs("FeMe WARP compiler: retrying on a fresh worker after "
+               "out-of-memory\n",
+               stderr);
+  }
+}
+
+static std::int32_t compileOnce(const CompilerStageRequest &Input,
+                                const FeMeWarpMemoryCallbacks &Callbacks,
+                                const FeMeWarpCompiledShaderInfo &InitialInfo,
+                                void **Compiled,
+                                FeMeWarpCompiledShaderInfo *Info, bool &Fresh,
+                                bool &WorkerOOM) {
   CompilerArtifactOwner Owner;
   auto Result = createCompilerArtifact(Owner, Callbacks);
   if (Result)
@@ -80,7 +108,7 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
     const FeMeWarpMemoryCallbacks &Memory;
     FeMeWarpCompiledShaderInfo Info;
     ShaderOwner Shader{nullptr, FeMeWarpDestroyCompiledShader};
-    bool Called = false;
+    bool Called = false, WorkerOOM = false;
     HRESULT CompileResult = E_PENDING, AdoptResult = E_PENDING;
   } State{Owner, Callbacks, InitialInfo};
   CompilerJobRequest Job;
@@ -90,15 +118,19 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
   Job.Path = Input.WorkerPath;
   Job.Transfer = Input.Transfer;
   Job.TimeoutMs = Input.TimeoutMs;
+  Job.FreshWorker = &Fresh;
   Job.Context = &State;
   Job.Observe = [](const CompilerJobCompletion &C, void *Context) {
     auto &S = *static_cast<Completion *>(Context);
     S.Called = true;
     S.CompileResult = C.Result;
+    S.WorkerOOM = C.Result == E_OUTOFMEMORY && C.TransportResult == S_OK &&
+                  (C.Reply.MemoryFailure ||
+                   (C.Reply.Returned && C.Reply.Result == E_OUTOFMEMORY));
     if (C.Result != S_OK)
       return;
     auto Desc = C.Artifact.describeStage(
-        C.Reply, cpu::ExecutableStage::StorageOwner(
+        C.Reply, feme::cpu::ExecutableStage::StorageOwner(
                      S.Owner.release(), [](void *Storage) {
                        CompilerArtifactDeleter{}(
                            static_cast<CompilerArtifact *>(Storage));
@@ -110,7 +142,8 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
       std::fputs("FeMe WARP compiler: parent shader adoption failed\n", stderr);
     S.Shader.reset(Shader);
   };
-  Result = runCompilerWorker(*Owner, Job);
+  Result = runPersistentCompilerWorker(*Owner, Job);
+  WorkerOOM = State.Called && State.WorkerOOM;
   if (State.Called && State.CompileResult == S_OK && State.AdoptResult != S_OK)
     return State.AdoptResult;
   if (Result)

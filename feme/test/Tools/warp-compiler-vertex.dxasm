@@ -24,4 +24,5 @@ ret
 // SERVICE: Compiler vertex service case=2 result=0x80004005 retired=1: PASS
 // SERVICE: Compiler vertex service case=3 result=0x80004004 retired=1: PASS
 // SERVICE: Compiler vertex service case=4 result=0x80070005 retired=1: PASS
+// SERVICE: Compiler vertex service persistent reused=1 relaunched=1 retired=1: PASS
 // SERVICE: Compiler vertex service transported=1 native=1 signature=1 retained=1 guards=1 snapshot=1 refusal=1 late-cleanup=1 primary=1 restored=1: PASS

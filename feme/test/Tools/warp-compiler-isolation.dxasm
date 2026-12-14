@@ -31,6 +31,7 @@ ret
 // SERVICE: Compiler compute service case=2 result=0x80004005 retired=1: PASS
 // SERVICE: Compiler compute service case=3 result=0x80004004 retired=1: PASS
 // SERVICE: Compiler compute service case=4 result=0x80070005 retired=1: PASS
+// SERVICE: Compiler compute service persistent reused=1 relaunched=1 retired=1: PASS
 // SERVICE: Compiler compute service generic-owner=1 snapshot=1 workspace-only=1 cancelled=1 recovery=1 adoption=1 late-cleanup=1 primary=1 restored=1: PASS
 
 // RESULT: Generic compiler supervisor input=6 scratch=2 cleanup=1 primary=1 counter-free=1 positive=1 restored=1: PASS
@@ -89,7 +90,7 @@ ret
 // CHECK: Transport failed-unmap retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Transport failed-close retained={{[0-9]+}} recovery=1: PASS
 // CHECK: Transport allocation imports restored=1: PASS
-// CHECK: Worker job window cap=268435456 uncharged=1 created=1 rollback=1: PASS
+// CHECK: Worker job window cap=1073741824 uncharged=1 created=1 rollback=1: PASS
 // CHECK: Worker native creation failure rollback=1: PASS
 // CHECK: Worker caller-callbacks=1 non-oom=1 snapshot=1 window-uncharged=1 transport=1 attributes=1 dependency-path=1 startup-uncharged=1 inspection=1 adapter=1 joined=1 retired=1: PASS
 // CHECK: Worker startup admission bytes={{[0-9]+}} denied-pinned=0 immutable-file=1 worker-extents-uncharged=1 rollback=1: PASS

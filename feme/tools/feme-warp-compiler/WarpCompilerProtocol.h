@@ -21,13 +21,13 @@
 
 namespace feme::warp::transport {
 
-constexpr SIZE_T WorkerLimit = 256 * 1024 * 1024;
+constexpr SIZE_T WorkerLimit = 1024ull * 1024 * 1024;
 constexpr DWORD WorkerOOM = 0xe0460001;
 constexpr DWORD WorkerFailure = 37;
 constexpr std::uint32_t Magic = 0x464a4f42;
 constexpr std::uint32_t MaxWords = 4 * 1024 * 1024;
 constexpr std::uint32_t PacketSize = 65536;
-constexpr std::uint32_t ProtocolVersion = 14;
+constexpr std::uint32_t ProtocolVersion = 15;
 
 enum class Control : std::uint32_t {
   Calibrate,
@@ -107,6 +107,17 @@ struct Message {
   RemoteReflection Reflection;
   Packet Transfer;
   std::array<unsigned char, PacketSize> Payload{};
+};
+
+/// Process-lifetime channel of a persistent worker. Each job's transport
+/// mapping is duplicated into the worker and its handle value published here
+/// before Go is signaled; the worker closes that handle after the job.
+struct PersistentControl {
+  std::uint32_t Signature = Magic;
+  std::uint32_t Version = ProtocolVersion;
+  std::uint64_t Transport = 0;
+  LONG Started = 0;
+  LONG Jobs = 0;
 };
 
 /// Classify a joined worker without treating an unrelated exit as OOM.

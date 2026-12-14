@@ -49,6 +49,9 @@ struct CompilerJobRequest {
   CompilerJobObserver Observe = nullptr;
   void *Context = nullptr;
   unsigned *CleanupCounter = nullptr;
+  /// Persistent route only: set to whether the job ran on a newly launched
+  /// worker rather than one with earlier jobs' history.
+  bool *FreshWorker = nullptr;
 };
 
 /// The caller admits/owns Artifact. Inputs/path remain unchanged and
@@ -62,6 +65,18 @@ struct CompilerJobRequest {
 /// This retains the experimental worker limits, not product shader limits.
 std::int32_t runCompilerWorker(transport::CompilerArtifact &Artifact,
                                const CompilerJobRequest &Request);
+
+/// Production route: run the job on this process's single persistent worker,
+/// launching or relaunching it as needed. Jobs are serialized. Any job that
+/// does not leave the worker cleanly parked retires it; the next job launches
+/// a fresh worker. OnReady and WaitForResult=false are not supported. The
+/// worker's own memory is bounded by its job limit; only transported storage
+/// and transient launch scratch are charged to the request's callbacks.
+std::int32_t runPersistentCompilerWorker(transport::CompilerArtifact &Artifact,
+                                         const CompilerJobRequest &Request);
+
+/// Process id of the live persistent worker, or zero when none is running.
+DWORD compilerWorkerProcessId();
 } // namespace feme::warp
 
 #endif

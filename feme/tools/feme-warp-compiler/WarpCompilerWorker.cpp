@@ -67,7 +67,8 @@ struct View {
 
 Message *WorkerMessage = nullptr;
 [[noreturn]] void allocationFailure() {
-  InterlockedExchange(&WorkerMessage->MemoryFailure, 1);
+  if (WorkerMessage)
+    InterlockedExchange(&WorkerMessage->MemoryFailure, 1);
   TerminateProcess(GetCurrentProcess(), WorkerOOM);
   __fastfail(FAST_FAIL_FATAL_APP_EXIT);
 }
@@ -469,14 +470,8 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
   return S_OK;
 }
 
-int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
-  View Shared;
-  Shared.Data = MapViewOfFile(Mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-  if (!Shared.Data)
-    return 2;
-  auto &M = *static_cast<Message *>(Shared.Data);
+int serve(Message &M, HANDLE Ready, HANDLE Go, HANDLE Done) {
   WorkerMessage = &M;
-  WorkerHandlers Handlers;
   if (M.Signature != Magic || M.Version != ProtocolVersion || M.Words < 2 ||
       M.Words > MaxWords || M.DXIL > 1 || M.Bindings > 5 || M.Externals > 1)
     return 2;
@@ -586,6 +581,61 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
   }
   return 0;
 }
+
+int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
+  View Shared;
+  Shared.Data = MapViewOfFile(Mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+  if (!Shared.Data)
+    return 2;
+  WorkerMessage = static_cast<Message *>(Shared.Data);
+  WorkerHandlers Handlers;
+  return serve(*static_cast<Message *>(Shared.Data), Ready, Go, Done);
+}
+
+/// Serve jobs until the parent's job object is closed. Any failed or unclean
+/// job exits the process, so a parked worker always completed its last job.
+int persistentWorker(HANDLE ControlMapping, HANDLE Ready, HANDLE Go,
+                     HANDLE Done) {
+  View ControlView;
+  ControlView.Data = MapViewOfFile(ControlMapping, FILE_MAP_ALL_ACCESS, 0, 0,
+                                   sizeof(PersistentControl));
+  if (!ControlView.Data)
+    return 2;
+  auto &C = *static_cast<PersistentControl *>(ControlView.Data);
+  if (C.Signature != Magic || C.Version != ProtocolVersion || C.Started)
+    return 2;
+  WorkerHandlers Handlers;
+  InterlockedExchange(&C.Started, 1);
+  if (!SetEvent(Ready))
+    return 2;
+  for (;;) {
+    if (WaitForSingleObject(Go, INFINITE) != WAIT_OBJECT_0)
+      return 2;
+    auto Transport = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(
+        InterlockedExchange64(reinterpret_cast<LONG64 *>(&C.Transport), 0)));
+    if (!Transport)
+      return 2;
+    int Result = 2;
+    {
+      View Shared;
+      Shared.Data = MapViewOfFile(Transport, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+      if (Shared.Data)
+        Result = serve(*static_cast<Message *>(Shared.Data), Ready, Go, Done);
+      WorkerMessage = nullptr;
+    }
+    if (!CloseHandle(Transport)) {
+      error("Close persistent job transport");
+      ++CleanupFailures;
+    }
+    if (Result)
+      return Result;
+    if (CleanupFailures)
+      return 2;
+    InterlockedIncrement(&C.Jobs);
+    if (!SetEvent(Ready))
+      return 2;
+  }
+}
 } // namespace
 
 int wmain(int Argc, wchar_t **Argv) {
@@ -598,7 +648,8 @@ int wmain(int Argc, wchar_t **Argv) {
     std::printf("Compiler worker source revision: %s\n", Revision);
     return 0;
   }
-  if (Argc == 6 && !std::wcscmp(Argv[1], L"--worker")) {
+  bool Persistent = Argc == 6 && !std::wcscmp(Argv[1], L"--persistent");
+  if (Argc == 6 && (Persistent || !std::wcscmp(Argv[1], L"--worker"))) {
     HANDLE Handles[4]{};
     for (unsigned I = 0; I != 4; ++I) {
       wchar_t *End = nullptr;
@@ -608,7 +659,10 @@ int wmain(int Argc, wchar_t **Argv) {
         return 2;
       Handles[I] = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(Value));
     }
-    auto Result = worker(Handles[0], Handles[1], Handles[2], Handles[3]);
+    auto Result =
+        Persistent
+            ? persistentWorker(Handles[0], Handles[1], Handles[2], Handles[3])
+            : worker(Handles[0], Handles[1], Handles[2], Handles[3]);
     return Result ? Result : (CleanupFailures ? 2 : 0);
   }
   return 2;

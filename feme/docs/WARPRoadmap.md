@@ -1450,6 +1450,35 @@ extents uncharged and that charged denial and rollback are exact. The service
 package passes all five admission/quota gates. Service groupshared quota proof,
 the persistent per-process worker, and default routing remain open.
 
+### W2 persistent serialized worker (routing A)
+
+The runtime service now compiles through one persistent worker per process.
+Protocol version 15 adds a `PersistentControl` mapping. The worker started
+with `--persistent` waits for each job's transport handle, serves it, closes
+it, and acknowledges idle. The supervisor serializes jobs under a process
+lock. For each job it charges and duplicates the transport, re-verifies the
+loaded image, stack and job membership, and then requires an idle
+acknowledgement with one active process and an advanced job count. The
+control mapping, events, job object and session state are fixed per-process
+overhead and are not charged. Job kill-on-close ends the worker at process
+exit.
+
+Any unclean result retires the worker: exit, failed verification, timeout,
+or worker out-of-memory. If retirement cannot be verified, the session is
+leaked and its image pins are retained. A worker out-of-memory on a reused
+worker is retried once on a fresh worker, so earlier jobs' heap growth cannot
+fail a later compile. A transport close failure after an idle acknowledgement
+retains that transport's charge, as the one-shot route does.
+
+The worker job limit is now 1 GiB rather than the earlier experimental
+256 MiB. The maximum-stride (2048) record-counter compute shader is a
+7,375-word program whose compile peaks at 444 MB of private commit, so it
+failed with `E_OUTOFMEMORY` on both one-shot and persistent routes. Both
+stride-2048 record-counter service gates now pass. Isolation tests cover
+reuse (same process id), relaunch after an external kill with an unchanged
+budget, and retirement. Default service routing and the service groupshared
+quota proof remain open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

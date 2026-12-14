@@ -5444,14 +5444,52 @@ bool testCompilerService(const std::uint32_t *Words, std::uint32_t Count,
       } else
         Passed &= Invoke();
     }
+    // The late close failure now hits this job's transport mapping, whose
+    // charge (plus the ledger's per-reservation token) is conservatively
+    // retained for the process lifetime.
+    auto Retained =
+        InjectClose ? UINT64(feme::warp::compilerTransportBytes(Count)) : 0;
     Passed &= feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
-              After == Before;
+              After >= Before + Retained &&
+              After - Before - Retained <= (InjectClose ? 64u : 0u);
+    Before = After;
     std::printf("Compiler %s service case=%u result=0x%08x "
                 "retired=1: %s\n",
                 Vertex ? "vertex" : "compute", Case, unsigned(Result),
                 Passed ? "PASS" : "FAIL");
     Good &= Passed;
   }
+  auto CompileOnce = [&] {
+    CompilerComputeRequest Request{Words, Count, DXIL, Path, Transfer};
+    auto Memory = feme::probe::getWarpMemoryCallbacks();
+    FeMeWarpCompiledShaderInfo Info;
+    Info.Memory = &Memory;
+    void *Shader = nullptr;
+    auto Result = compileShaderWorker(Request, &Shader, &Info);
+    bool Compiled = Result == S_OK && Shader;
+    FeMeWarpDestroyCompiledShader(Shader);
+    return Compiled;
+  };
+  auto First = compilerWorkerProcessId();
+  bool Reused = First && CompileOnce() && compilerWorkerProcessId() == First;
+  bool Killed = false;
+  if (HANDLE Victim =
+          OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, First)) {
+    Killed = TerminateProcess(Victim, 1) &&
+             WaitForSingleObject(Victim, 5000) == WAIT_OBJECT_0;
+    CloseHandle(Victim);
+  }
+  bool Relaunched = Killed && !compilerWorkerProcessId() && CompileOnce();
+  auto Second = compilerWorkerProcessId();
+  Relaunched &= Second && Second != First;
+  bool Persistent = Reused && Relaunched &&
+                    feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    After == Before;
+  std::printf("Compiler %s service persistent reused=%u relaunched=%u "
+              "retired=1: %s\n",
+              Vertex ? "vertex" : "compute", unsigned(Reused),
+              unsigned(Relaunched), Persistent ? "PASS" : "FAIL");
+  Good &= Persistent;
   if (Vertex) {
     std::printf("Compiler vertex service transported=1 native=1 signature=1 "
                 "retained=1 guards=1 snapshot=1 refusal=1 late-cleanup=1 "
