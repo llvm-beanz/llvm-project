@@ -16,7 +16,7 @@
 // CHECK:    [[SUB4_I:%.*]] = fsub fast half 1.000000e+00, [[MUL3_I]]
 // CHECK:    [[MUL5_I:%.*]] = fmul fast half %{{.*}}, %{{.*}}
 // CHECK:    [[MUL6_I:%.*]] = fmul fast half %{{.*}}, %{{.*}}
-// CHECK:    [[TMP0:%.*]] = call fast half @llvm.sqrt.f16(half %{{.*}})
+// CHECK:    [[TMP0:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}half @llvm.sqrt.f16(half %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast half [[MUL6_I]], %{{.*}}
 // CHECK:    [[MUL7_I:%.*]] = fmul fast half [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB8_I:%.*]] = fsub fast half %{{.*}}, [[MUL7_I]]
@@ -37,7 +37,7 @@ half test_refract_half(half I, half N, half ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <2 x half> @_Z18test_refract_half2Dv2_DhS_Dh(
 // CHECK-SAME: <2 x half> noundef nofpclass(nan inf) [[I:%.*]], <2 x half> noundef nofpclass(nan inf) [[N:%.*]], half noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast half @llvm.dx.fdot.v2f16(<2 x half> %{{.*}}, <2 x half> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}half @llvm.dx.fdot.v2f16(<2 x half> %{{.*}}, <2 x half> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast half %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <2 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <2 x half> splat (half 1.000000e+00), [[MUL3_I]]
@@ -45,7 +45,7 @@ half test_refract_half(half I, half N, half ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <2 x half> splat (half 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <2 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <2 x half> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <2 x half> @llvm.sqrt.v2f16(<2 x half> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<2 x half> @llvm.sqrt.v2f16(<2 x half> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <2 x half> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <2 x half> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <2 x half> [[MUL8_I]], [[MUL12_I]]
@@ -67,7 +67,7 @@ half2 test_refract_half2(half2 I, half2 N, half ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <3 x half> @_Z18test_refract_half3Dv3_DhS_Dh(
 // CHECK-SAME: <3 x half> noundef nofpclass(nan inf) [[I:%.*]], <3 x half> noundef nofpclass(nan inf) [[N:%.*]], half noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast half @llvm.dx.fdot.v3f16(<3 x half> %{{.*}}, <3 x half> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}half @llvm.dx.fdot.v3f16(<3 x half> %{{.*}}, <3 x half> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast half %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <3 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <3 x half> splat (half 1.000000e+00), [[MUL3_I]]
@@ -75,7 +75,7 @@ half2 test_refract_half2(half2 I, half2 N, half ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <3 x half> splat (half 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <3 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <3 x half> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <3 x half> @llvm.sqrt.v3f16(<3 x half> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<3 x half> @llvm.sqrt.v3f16(<3 x half> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <3 x half> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <3 x half> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <3 x half> [[MUL8_I]], [[MUL12_I]]
@@ -97,7 +97,7 @@ half3 test_refract_half3(half3 I, half3 N, half ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <4 x half> @_Z18test_refract_half4Dv4_DhS_Dh(
 // CHECK-SAME: <4 x half> noundef nofpclass(nan inf) [[I:%.*]], <4 x half> noundef nofpclass(nan inf) [[N:%.*]], half noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast half @llvm.dx.fdot.v4f16(<4 x half> %{{.*}}, <4 x half> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}half @llvm.dx.fdot.v4f16(<4 x half> %{{.*}}, <4 x half> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast half %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <4 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <4 x half> splat (half 1.000000e+00), [[MUL3_I]]
@@ -105,7 +105,7 @@ half3 test_refract_half3(half3 I, half3 N, half ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <4 x half> splat (half 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <4 x half> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <4 x half> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <4 x half> @llvm.sqrt.v4f16(<4 x half> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<4 x half> @llvm.sqrt.v4f16(<4 x half> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <4 x half> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <4 x half> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <4 x half> [[MUL8_I]], [[MUL12_I]]
@@ -135,7 +135,7 @@ half4 test_refract_half4(half4 I, half4 N, half ETA) {
 // CHECK:    [[SUB4_I:%.*]] = fsub fast float 1.000000e+00, [[MUL3_I]]
 // CHECK:    [[MUL5_I:%.*]] = fmul fast float %{{.*}}, %{{.*}}
 // CHECK:    [[MUL6_I:%.*]] = fmul fast float %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast float @llvm.sqrt.f32(float %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}float @llvm.sqrt.f32(float %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast float [[MUL6_I]], %{{.*}}
 // CHECK:    [[MUL7_I:%.*]] = fmul fast float [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB8_I:%.*]] = fsub fast float %{{.*}}, [[MUL7_I]]
@@ -156,7 +156,7 @@ float test_refract_float(float I, float N, float ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <2 x float> @_Z19test_refract_float2Dv2_fS_f(
 // CHECK-SAME: <2 x float> noundef nofpclass(nan inf) [[I:%.*]], <2 x float> noundef nofpclass(nan inf) [[N:%.*]], float noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast float @llvm.dx.fdot.v2f32(<2 x float> %{{.*}}, <2 x float> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}float @llvm.dx.fdot.v2f32(<2 x float> %{{.*}}, <2 x float> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast float %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <2 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <2 x float> splat (float 1.000000e+00), [[MUL3_I]]
@@ -164,7 +164,7 @@ float test_refract_float(float I, float N, float ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <2 x float> splat (float 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <2 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <2 x float> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <2 x float> @llvm.sqrt.v2f32(<2 x float> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<2 x float> @llvm.sqrt.v2f32(<2 x float> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <2 x float> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <2 x float> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <2 x float> [[MUL8_I]], [[MUL12_I]]
@@ -186,7 +186,7 @@ float2 test_refract_float2(float2 I, float2 N, float ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <3 x float> @_Z19test_refract_float3Dv3_fS_f(
 // CHECK-SAME: <3 x float> noundef nofpclass(nan inf) [[I:%.*]], <3 x float> noundef nofpclass(nan inf) [[N:%.*]], float noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast float @llvm.dx.fdot.v3f32(<3 x float> %{{.*}}, <3 x float> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}float @llvm.dx.fdot.v3f32(<3 x float> %{{.*}}, <3 x float> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast float %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <3 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <3 x float> splat (float 1.000000e+00), [[MUL3_I]]
@@ -194,7 +194,7 @@ float2 test_refract_float2(float2 I, float2 N, float ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <3 x float> splat (float 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <3 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <3 x float> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <3 x float> @llvm.sqrt.v3f32(<3 x float> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<3 x float> @llvm.sqrt.v3f32(<3 x float> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <3 x float> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <3 x float> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <3 x float> [[MUL8_I]], [[MUL12_I]]
@@ -216,7 +216,7 @@ float3 test_refract_float3(float3 I, float3 N, float ETA) {
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) <4 x float> @_Z19test_refract_float4Dv4_fS_f
 // CHECK-SAME: <4 x float> noundef nofpclass(nan inf) [[I:%.*]], <4 x float> noundef nofpclass(nan inf) [[N:%.*]], float noundef nofpclass(nan inf) [[ETA:%.*]]) #[[ATTR0:[0-9]+]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK:    [[HLSL_DOT_I:%.*]] = call fast float @llvm.dx.fdot.v4f32(<4 x float> %{{.*}}, <4 x float> %{{.*}})
+// CHECK:    [[HLSL_DOT_I:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}float @llvm.dx.fdot.v4f32(<4 x float> %{{.*}}, <4 x float> %{{.*}})
 // CHECK:    [[MUL_I:%.*]] = fmul fast float %{{.*}}, %{{.*}}
 // CHECK:    [[MUL3_I:%.*]] = fmul fast <4 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[SUB_I:%.*]] = fsub fast <4 x float> splat (float 1.000000e+00), [[MUL3_I]]
@@ -224,7 +224,7 @@ float3 test_refract_float3(float3 I, float3 N, float ETA) {
 // CHECK:    [[SUB5_I:%.*]] = fsub fast <4 x float> splat (float 1.000000e+00), [[MUL4_I]]
 // CHECK:    [[MUL8_I:%.*]] = fmul fast <4 x float> %{{.*}}, %{{.*}}
 // CHECK:    [[MUL11_I:%.*]] = fmul fast <4 x float> %{{.*}}, %{{.*}}
-// CHECK:    [[TMP17:%.*]] = call fast <4 x float> @llvm.sqrt.v4f32(<4 x float> %{{.*}})
+// CHECK:    [[TMP17:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<4 x float> @llvm.sqrt.v4f32(<4 x float> %{{.*}})
 // CHECK:    [[ADD_I:%.*]] = fadd fast <4 x float> [[MUL11_I]], [[TMP17]]
 // CHECK:    [[MUL12_I:%.*]] = fmul fast <4 x float> [[ADD_I]], %{{.*}}
 // CHECK:    [[SUB13_I:%.*]] = fsub fast <4 x float> [[MUL8_I]], [[MUL12_I]]

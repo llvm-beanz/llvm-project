@@ -26,8 +26,8 @@ half test_distance_half(half X, half Y) { return distance(X, Y); }
 // CHECK-SAME: <2 x half> noundef nofpclass(nan inf) [[X:%.*]], <2 x half> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <2 x half> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v2f16(<2 x half> nofpclass(nan inf) [[SUB_I]], <2 x half> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v2f16(<2 x half> nofpclass(nan inf) [[SUB_I]], <2 x half> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z19test_distance_half2Dv2_DhS_(
@@ -43,8 +43,8 @@ half test_distance_half2(half2 X, half2 Y) { return distance(X, Y); }
 // CHECK-SAME: <3 x half> noundef nofpclass(nan inf) [[X:%.*]], <3 x half> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <3 x half> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v3f16(<3 x half> nofpclass(nan inf) [[SUB_I]], <3 x half> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v3f16(<3 x half> nofpclass(nan inf) [[SUB_I]], <3 x half> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z19test_distance_half3Dv3_DhS_(
@@ -60,8 +60,8 @@ half test_distance_half3(half3 X, half3 Y) { return distance(X, Y); }
 // CHECK-SAME: <4 x half> noundef nofpclass(nan inf) [[X:%.*]], <4 x half> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <4 x half> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v4f16(<4 x half> nofpclass(nan inf) [[SUB_I]], <4 x half> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v4f16(<4 x half> nofpclass(nan inf) [[SUB_I]], <4 x half> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z19test_distance_half4Dv4_DhS_(
@@ -77,8 +77,8 @@ half test_distance_half4(half4 X, half4 Y) { return distance(X, Y); }
 // CHECK-SAME: <5 x half> noundef nofpclass(nan inf) [[X:%.*]], <5 x half> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <5 x half> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v5f16(<5 x half> nofpclass(nan inf) [[SUB_I]], <5 x half> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v5f16(<5 x half> nofpclass(nan inf) [[SUB_I]], <5 x half> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z19test_distance_half5Dv5_DhS_(
@@ -110,8 +110,8 @@ float test_distance_float(float X, float Y) { return distance(X, Y); }
 // CHECK-SAME: <2 x float> noundef nofpclass(nan inf) [[X:%.*]], <2 x float> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <2 x float> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v2f32(<2 x float> nofpclass(nan inf) [[SUB_I]], <2 x float> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v2f32(<2 x float> nofpclass(nan inf) [[SUB_I]], <2 x float> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z20test_distance_float2Dv2_fS_(
@@ -127,8 +127,8 @@ float test_distance_float2(float2 X, float2 Y) { return distance(X, Y); }
 // CHECK-SAME: <3 x float> noundef nofpclass(nan inf) [[X:%.*]], <3 x float> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <3 x float> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v3f32(<3 x float> nofpclass(nan inf) [[SUB_I]], <3 x float> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v3f32(<3 x float> nofpclass(nan inf) [[SUB_I]], <3 x float> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z20test_distance_float3Dv3_fS_(
@@ -144,8 +144,8 @@ float test_distance_float3(float3 X, float3 Y) { return distance(X, Y); }
 // CHECK-SAME: <4 x float> noundef nofpclass(nan inf) [[X:%.*]], <4 x float> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <4 x float> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v4f32(<4 x float> nofpclass(nan inf) [[SUB_I]], <4 x float> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v4f32(<4 x float> nofpclass(nan inf) [[SUB_I]], <4 x float> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z20test_distance_float4Dv4_fS_(
@@ -161,8 +161,8 @@ float test_distance_float4(float4 X, float4 Y) { return distance(X, Y); }
 // CHECK-SAME: <5 x float> noundef nofpclass(nan inf) [[X:%.*]], <5 x float> noundef nofpclass(nan inf) [[Y:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <5 x float> [[X]], [[Y]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v5f32(<5 x float> nofpclass(nan inf) [[SUB_I]], <5 x float> nofpclass(nan inf) [[SUB_I]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v5f32(<5 x float> nofpclass(nan inf) [[SUB_I]], <5 x float> nofpclass(nan inf) [[SUB_I]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z20test_distance_float5Dv5_fS_(

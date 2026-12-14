@@ -308,11 +308,11 @@ template <typename T, int N> constexpr vector<T, N> mul(vector<T, N> x, T y) {
 template <int N>
 _HLSL_16BIT_AVAILABILITY(shadermodel, 6.2)
 half mul(vector<half, N> x, vector<half, N> y) {
-  return __detail::mul_vec_impl(x, y);
+  return __detail::dot_impl(x, y);
 }
 
 template <typename T, int N> T mul(vector<T, N> x, vector<T, N> y) {
-  return __detail::mul_vec_impl(x, y);
+  return __detail::dot_impl(x, y);
 }
 
 // Case 7: matrix * scalar -> matrix

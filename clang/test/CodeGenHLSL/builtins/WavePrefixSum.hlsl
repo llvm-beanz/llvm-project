@@ -15,9 +15,6 @@ int test_int(int expr) {
   return WavePrefixSum(expr);
 }
 
-// CHECK-DXIL: declare [[TY]] @llvm.dx.wave.prefix.sum.i32([[TY]]) #[[#attr:]]
-// CHECK-SPIRV: declare [[TY]] @llvm.spv.wave.prefix.sum.i32([[TY]]) #[[#attr:]]
-
 // CHECK-LABEL: test_uint64_t
 uint64_t test_uint64_t(uint64_t expr) {
   // CHECK-SPIRV:  %[[RET:.*]] = call [[TY:.*]] @llvm.spv.wave.prefix.sum.i64([[TY]] %[[#]])
@@ -25,9 +22,6 @@ uint64_t test_uint64_t(uint64_t expr) {
   // CHECK:  ret [[TY]] %[[RET]]
   return WavePrefixSum(expr);
 }
-
-// CHECK-DXIL: declare [[TY]] @llvm.dx.wave.prefix.usum.i64([[TY]]) #[[#attr:]]
-// CHECK-SPIRV: declare [[TY]] @llvm.spv.wave.prefix.sum.i64([[TY]]) #[[#attr:]]
 
 // Test basic lowering to runtime function call with array and float value.
 
@@ -39,8 +33,11 @@ float4 test_floatv4(float4 expr) {
   return WavePrefixSum(expr);
 }
 
-// CHECK-DXIL: declare [[TY1]] @llvm.dx.wave.prefix.sum.v4f32([[TY1]]) #[[#attr]]
-// CHECK-SPIRV: declare [[TY1]] @llvm.spv.wave.prefix.sum.v4f32([[TY1]]) #[[#attr]]
+// CHECK-DXIL: declare i32 @llvm.dx.wave.prefix.sum.i32(i32) #[[#attr:]]
+// CHECK-DXIL: declare i64 @llvm.dx.wave.prefix.usum.i64(i64) #[[#attr]]
+// CHECK-DXIL: declare <4 x float> @llvm.dx.wave.prefix.sum.v4f32(<4 x float>) #[[#attr]]
+// CHECK-SPIRV: declare i32 @llvm.spv.wave.prefix.sum.i32(i32) #[[#attr:]]
+// CHECK-SPIRV: declare i64 @llvm.spv.wave.prefix.sum.i64(i64) #[[#attr]]
+// CHECK-SPIRV: declare <4 x float> @llvm.spv.wave.prefix.sum.v4f32(<4 x float>) #[[#attr]]
 
 // CHECK: attributes #[[#attr]] = {{{.*}} convergent {{.*}}}
-

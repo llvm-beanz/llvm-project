@@ -14,7 +14,7 @@ using namespace hlsl;
 // CHECK:    ret float [[SELECT]]
 float test_step_double(double p0, double p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_double2
@@ -25,7 +25,7 @@ float test_step_double(double p0, double p1)
 // CHECK:    ret <2 x float> [[SELECT]]
 float2 test_step_double2(double2 p0, double2 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_double3
@@ -36,7 +36,7 @@ float2 test_step_double2(double2 p0, double2 p1)
 // CHECK:    ret <3 x float> [[SELECT]]
 float3 test_step_double3(double3 p0, double3 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_double4
@@ -47,7 +47,7 @@ float3 test_step_double3(double3 p0, double3 p1)
 // CHECK:    ret <4 x float> [[SELECT]]
 float4 test_step_double4(double4 p0, double4 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for step is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
     return step(p0, p1);
 }
 
@@ -59,7 +59,7 @@ float4 test_step_double4(double4 p0, double4 p1)
 // CHECK:    ret float [[SELECT]]
 float test_step_int(int p0, int p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int2
@@ -70,7 +70,7 @@ float test_step_int(int p0, int p1)
 // CHECK:    ret <2 x float> [[SELECT]]
 float2 test_step_int2(int2 p0, int2 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int3
@@ -81,7 +81,7 @@ float2 test_step_int2(int2 p0, int2 p1)
 // CHECK:    ret <3 x float> [[SELECT]]
 float3 test_step_int3(int3 p0, int3 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int4
@@ -92,7 +92,7 @@ float3 test_step_int3(int3 p0, int3 p1)
 // CHECK:    ret <4 x float> [[SELECT]]
 float4 test_step_int4(int4 p0, int4 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 
@@ -104,7 +104,7 @@ float4 test_step_int4(int4 p0, int4 p1)
 // CHECK:    ret float [[SELECT]]
 float test_step_uint(uint p0, uint p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint2
@@ -115,7 +115,7 @@ float test_step_uint(uint p0, uint p1)
 // CHECK:    ret <2 x float> [[SELECT]]
 float2 test_step_uint2(uint2 p0, uint2 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint3
@@ -126,7 +126,7 @@ float2 test_step_uint2(uint2 p0, uint2 p1)
 // CHECK:    ret <3 x float> [[SELECT]]
 float3 test_step_uint3(uint3 p0, uint3 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint4
@@ -137,7 +137,7 @@ float3 test_step_uint3(uint3 p0, uint3 p1)
 // CHECK:    ret <4 x float> [[SELECT]]
 float4 test_step_uint4(uint4 p0, uint4 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 
@@ -149,7 +149,7 @@ float4 test_step_uint4(uint4 p0, uint4 p1)
 // CHECK:    ret float [[SELECT]]
 float test_step_int64_t(int64_t p0, int64_t p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int64_t2
@@ -160,7 +160,7 @@ float test_step_int64_t(int64_t p0, int64_t p1)
 // CHECK:    ret <2 x float> [[SELECT]]
 float2 test_step_int64_t2(int64_t2 p0, int64_t2 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int64_t3
@@ -171,7 +171,7 @@ float2 test_step_int64_t2(int64_t2 p0, int64_t2 p1)
 // CHECK:    ret <3 x float> [[SELECT]]
 float3 test_step_int64_t3(int64_t3 p0, int64_t3 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_int64_t4
@@ -182,7 +182,7 @@ float3 test_step_int64_t3(int64_t3 p0, int64_t3 p1)
 // CHECK:    ret <4 x float> [[SELECT]]
 float4 test_step_int64_t4(int64_t4 p0, int64_t4 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 
@@ -194,7 +194,7 @@ float4 test_step_int64_t4(int64_t4 p0, int64_t4 p1)
 // CHECK:    ret float [[SELECT]]
 float test_step_uint64_t(uint64_t p0, uint64_t p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint64_t2
@@ -205,7 +205,7 @@ float test_step_uint64_t(uint64_t p0, uint64_t p1)
 // CHECK:    ret <2 x float> [[SELECT]]
 float2 test_step_uint64_t2(uint64_t2 p0, uint64_t2 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint64_t3
@@ -216,7 +216,7 @@ float2 test_step_uint64_t2(uint64_t2 p0, uint64_t2 p1)
 // CHECK:    ret <3 x float> [[SELECT]]
 float3 test_step_uint64_t3(uint64_t3 p0, uint64_t3 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }
 // CHECK-LABEL: test_step_uint64_t4
@@ -227,6 +227,6 @@ float3 test_step_uint64_t3(uint64_t3 p0, uint64_t3 p1)
 // CHECK:    ret <4 x float> [[SELECT]]
 float4 test_step_uint64_t4(uint64_t4 p0, uint64_t4 p1)
 {
-// expected-warning@+1 {{'step' is deprecated: In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for step is deprecated. Explicitly cast parameters to float types.}}
     return step(p0, p1);
 }

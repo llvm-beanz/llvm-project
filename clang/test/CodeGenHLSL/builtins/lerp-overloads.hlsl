@@ -14,7 +14,7 @@ using namespace hlsl;
 // CHECK:    [[MUL:%.*]] = fmul fast float %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast float %{{.*}}, [[MUL]]
 // CHECK:    ret float [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
 float test_lerp_double(double x, double y, double s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_double2
@@ -25,7 +25,7 @@ float test_lerp_double(double x, double y, double s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <2 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <2 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <2 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
 float2 test_lerp_double2(double2 x, double2 y, double2 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_double3
@@ -36,7 +36,7 @@ float2 test_lerp_double2(double2 x, double2 y, double2 s) { return lerp(x, y, s)
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
 float3 test_lerp_double3(double3 x, double3 y, double3 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_double4
@@ -47,7 +47,7 @@ float3 test_lerp_double3(double3 x, double3 y, double3 s) { return lerp(x, y, s)
 // CHECK:    [[MUL:%.*]] = fmul fast <4 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <4 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <4 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for lerp is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
 float4 test_lerp_double4(double4 x, double4 y, double4 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int
@@ -58,7 +58,7 @@ float4 test_lerp_double4(double4 x, double4 y, double4 s) { return lerp(x, y, s)
 // CHECK:    [[MUL:%.*]] = fmul fast float %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast float %{{.*}}, [[MUL]]
 // CHECK:    ret float [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float test_lerp_int(int x, int y, int s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int2
@@ -69,7 +69,7 @@ float test_lerp_int(int x, int y, int s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <2 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <2 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <2 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float2 test_lerp_int2(int2 x, int2 y, int2 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int3
@@ -80,7 +80,7 @@ float2 test_lerp_int2(int2 x, int2 y, int2 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float3 test_lerp_int3(int3 x, int3 y, int3 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int4
@@ -91,7 +91,7 @@ float3 test_lerp_int3(int3 x, int3 y, int3 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <4 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <4 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <4 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float4 test_lerp_int4(int4 x, int4 y, int4 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint
@@ -102,7 +102,7 @@ float4 test_lerp_int4(int4 x, int4 y, int4 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast float %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast float %{{.*}}, [[MUL]]
 // CHECK:    ret float [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float test_lerp_uint(uint x, uint y, uint s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint2
@@ -113,7 +113,7 @@ float test_lerp_uint(uint x, uint y, uint s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <2 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <2 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <2 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float2 test_lerp_uint2(uint2 x, uint2 y, uint2 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint3
@@ -124,7 +124,7 @@ float2 test_lerp_uint2(uint2 x, uint2 y, uint2 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float3 test_lerp_uint3(uint3 x, uint3 y, uint3 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint4
@@ -135,7 +135,7 @@ float3 test_lerp_uint3(uint3 x, uint3 y, uint3 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <4 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <4 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <4 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float4 test_lerp_uint4(uint4 x, uint4 y, uint4 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int64_t
@@ -146,7 +146,7 @@ float4 test_lerp_uint4(uint4 x, uint4 y, uint4 s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast float %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast float %{{.*}}, [[MUL]]
 // CHECK:    ret float [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float test_lerp_int64_t(int64_t x, int64_t y, int64_t s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int64_t2
@@ -157,7 +157,7 @@ float test_lerp_int64_t(int64_t x, int64_t y, int64_t s) { return lerp(x, y, s);
 // CHECK:    [[MUL:%.*]] = fmul fast <2 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <2 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <2 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float2 test_lerp_int64_t2(int64_t2 x, int64_t2 y, int64_t2 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int64_t3
@@ -168,7 +168,7 @@ float2 test_lerp_int64_t2(int64_t2 x, int64_t2 y, int64_t2 s) { return lerp(x, y
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float3 test_lerp_int64_t3(int64_t3 x, int64_t3 y, int64_t3 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_int64_t4
@@ -179,7 +179,7 @@ float3 test_lerp_int64_t3(int64_t3 x, int64_t3 y, int64_t3 s) { return lerp(x, y
 // CHECK:    [[MUL:%.*]] = fmul fast <4 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <4 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <4 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float4 test_lerp_int64_t4(int64_t4 x, int64_t4 y, int64_t4 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint64_t
@@ -190,7 +190,7 @@ float4 test_lerp_int64_t4(int64_t4 x, int64_t4 y, int64_t4 s) { return lerp(x, y
 // CHECK:    [[MUL:%.*]] = fmul fast float %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast float %{{.*}}, [[MUL]]
 // CHECK:    ret float [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float test_lerp_uint64_t(uint64_t x, uint64_t y, uint64_t s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint64_t2
@@ -201,7 +201,7 @@ float test_lerp_uint64_t(uint64_t x, uint64_t y, uint64_t s) { return lerp(x, y,
 // CHECK:    [[MUL:%.*]] = fmul fast <2 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <2 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <2 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float2 test_lerp_uint64_t2(uint64_t2 x, uint64_t2 y, uint64_t2 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint64_t3
@@ -212,7 +212,7 @@ float2 test_lerp_uint64_t2(uint64_t2 x, uint64_t2 y, uint64_t2 s) { return lerp(
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float3 test_lerp_uint64_t3(uint64_t3 x, uint64_t3 y, uint64_t3 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_uint64_t4
@@ -223,7 +223,7 @@ float3 test_lerp_uint64_t3(uint64_t3 x, uint64_t3 y, uint64_t3 s) { return lerp(
 // CHECK:    [[MUL:%.*]] = fmul fast <4 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <4 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <4 x float> [[ADD]]
-// expected-warning@+1 {{'lerp' is deprecated: In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for lerp is deprecated. Explicitly cast parameters to float types.}}
 float4 test_lerp_uint64_t4(uint64_t4 x, uint64_t4 y, uint64_t4 s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_half_scalar
@@ -233,7 +233,7 @@ float4 test_lerp_uint64_t4(uint64_t4 x, uint64_t4 y, uint64_t4 s) { return lerp(
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x half> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x half> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x half> [[ADD]]
-// expected-warning@+1 {{'lerp<half, 3U>' is deprecated: In 202x mismatched vector/scalar lowering for lerp is deprecated. Explicitly cast parameters.}}
+// expected-warning@+1 {{In 202x mismatched vector/scalar lowering for lerp is deprecated. Explicitly cast parameters.}}
 half3 test_lerp_half_scalar(half3 x, half3 y, half s) { return lerp(x, y, s); }
 
 // CHECK-LABEL: test_lerp_float_scalar
@@ -243,5 +243,5 @@ half3 test_lerp_half_scalar(half3 x, half3 y, half s) { return lerp(x, y, s); }
 // CHECK:    [[MUL:%.*]] = fmul fast <3 x float> %{{.*}}, [[SUB]]
 // CHECK:    [[ADD:%.*]] = fadd fast <3 x float> %{{.*}}, [[MUL]]
 // CHECK:    ret <3 x float> [[ADD]]
-// expected-warning@+1 {{'lerp<float, 3U>' is deprecated: In 202x mismatched vector/scalar lowering for lerp is deprecated. Explicitly cast parameters.}}
+// expected-warning@+1 {{In 202x mismatched vector/scalar lowering for lerp is deprecated. Explicitly cast parameters.}}
 float3 test_lerp_float_scalar(float3 x, float3 y, float s) { return lerp(x, y, s); }
