@@ -1389,6 +1389,14 @@ compiler-backed DDI regression checks the reported error, untouched private
 storage, the live compiled-shader count and exact quota. Broader
 queue-removal coverage remains open.
 
+### W2 wide-binding fault runs after device removal
+
+Root-signature removal guarding broke the count-sized wide-binding fixture,
+whose deliberate execution faults retain a removal and then reused the device
+for creation validation. Faulted runs now assert that root-signature creation
+reports the retained cause with untouched storage and no published root;
+creation validation stays in the non-faulting runs.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

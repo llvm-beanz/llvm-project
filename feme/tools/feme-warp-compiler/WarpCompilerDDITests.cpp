@@ -2456,6 +2456,20 @@ static bool testWarpCompilerRootDDIs(
     Core.pfnDestroyPipelineState(Device, Pipeline);
   if (Owner.LiveRootSignatures)
     Core.pfnDestroyRootSignature(Device, Root);
+  if (HRESULT Removal = Owner.QueueRemovalResult.load(); FAILED(Removal)) {
+    // A deliberate execution fault removed the device, so later creation must
+    // report the retained removal instead of validating new objects.
+    std::memset(RootStorage.data(), 0x5a, RootBytes);
+    const auto *RootBegin =
+        static_cast<const unsigned char *>(RootStorage.data());
+    Good &= InvalidClass != UINT_MAX &&
+            Core.pfnCreateRootSignature(Device, &RootArgs, Root) == Removal &&
+            !Owner.LiveRootSignatures &&
+            std::all_of(RootBegin, RootBegin + RootBytes,
+                        [](auto Byte) { return Byte == 0x5a; });
+    Core.pfnDestroyShader(Device, Shader);
+    return Good && !Owner.LivePipelines && !Owner.LiveCompiledShaders;
+  }
   if (RangeCount == UINT_MAX) {
     // A one-element table still covers the base of an unbounded declaration.
     auto &MissingRange = ManyRanges ? TableRanges[0] : Ranges[0];
