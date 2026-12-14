@@ -156835,3 +156835,41 @@ make quotas pass. Consider a second small shared backing for64KiB import
 steps, then tiny public metadata holders if genuinely needed. Continue final
 loader/construction/thread/address policy, default routing, unknown-layout
 contract and the remaining operation matrices. W2 remains incomplete.
+
+# W2 checkpoint308: one public owner separates parent failure and recovery
+
+The second SDK-only experiment uses one additional64KiB shared backing.
+Twenty-six imports reach actual parent MetadataReserve OOM(request65544);
+twenty-five recover. At that boundary, at most1024 tiny public timestamp
+query heaps binary-search genuine compiler failure at321 vs success320.
+Observed small712/104/72-byte admissions correspond to parent ownership/
+adoption, not synthetic allocation callbacks or the old legacy markers.
+All actual public OOMs preserve null output, device health and original
+shared payload/guards/fence/recovery.
+
+Functional61d72409a502 integrates that bounded refinement into the existing
+service-only gate. Context at actual parent reflection/arena admission and
+the failed adoption result preserves HRESULTs and cleanup. The integrated
+control reaches296 denied/295 recovered query owners, with five parent
+reflection and three parent adoption failures; do not hardcode these counts.
+Retiring exactly one query owner restores a real compiled program, which
+dispatches/fences while the fine holders remain live. Common shared-buffer
+oracle runs afterward. The original process window/startup allowances stay
+held through adoption inside the supervisor observer.
+
+Service247/default244 remain final-policy=false. Initial public quotas2/4.08s,
+raw/DXIL3/1.35s and compatibility3/1.43s pass. Actual committed check-feme six
+affected fixtures23.29s and service quota/raw-DXIL5/5.08s pass. All3 revision
+exports61d72409a50219339fb1614d79c15a9efe5ad4a4, main/package hashes and
+actual compiler-free final runtime/native links are verified. Both inventories
+have generated tests for every unique required name10956/10957; not a full
+public run. Last full check-feme remains304's4620/906.47s.
+
+Next extend the same fine boundary slightly farther to reach real parent
+executable-arena OOM, currently diagnosed but not required by the public gate.
+Then precompile valid programs before filling low-backing holders to reach
+remaining service groupshared/control/queued-operation quotas and actual
+runtime recovery; never substitute old compiler marker text. Separate these
+bounded proofs from complete loader/construction/thread/address policy and
+default routing. Unknown-layout refusal/import and remaining W2 operations
+also remain open. No milestone-completion claim.
