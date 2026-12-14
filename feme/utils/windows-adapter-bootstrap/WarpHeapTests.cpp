@@ -2111,6 +2111,39 @@ bool textureBarrierRanges() {
                      !AdapterDependent.State.LiveHeaps &&
                      AdapterDependent.Errors.Deallocations == 1,
                  "adapter-dependent texture control balances lifetimes");
+  for (auto Format : {DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_P016}) {
+    Fixture F;
+    F.HeapArgs.Flags = D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES;
+    F.ResourceArgs.ResourceType = D3D12DDI_RT_TEXTURE2D;
+    F.ResourceArgs.Width = 8;
+    F.ResourceArgs.Height = 6;
+    F.ResourceArgs.DepthOrArraySize = 2;
+    F.ResourceArgs.Format = Format;
+    F.ResourceArgs.Layout = D3D12DDI_TL_ROW_MAJOR;
+    F.Errors.ExpectedDimension = D3D10DDIRESOURCE_TEXTURE2D;
+    F.Errors.ExpectedHeight = 6;
+    F.Errors.ExpectedArraySize = 2;
+    if (!check(F.create() == S_OK, "create planar range fixture"))
+      return false;
+    {
+      feme::probe::WarpBufferAccess Access(&F.State);
+      // Luma and chroma share the array stride, but have 6 and 3 rows.
+      const UINT64 RowBytes = Format == DXGI_FORMAT_NV12 ? 8 : 16;
+      for (UINT Layer = 0; Layer < 2; ++Layer)
+        for (auto [Index, End] : {std::pair{Layer, 6 * RowBytes},
+                                  std::pair{Layer + 2, 3 * RowBytes}})
+          Valid &= check(
+              Access.validateBarrierRange(F.Resource, Index, {End - 1, End}) ==
+                      S_OK &&
+                  Access.validateBarrierRange(F.Resource, Index,
+                                              {End, End + 1}) == E_INVALIDARG,
+              "selected planar barrier range stops at that plane boundary");
+    }
+    F.destroy();
+    Valid &= check(F.Errors.ValidCallbacks && !F.State.LiveResources &&
+                       !F.State.LiveHeaps && F.Errors.Deallocations == 1,
+                   "planar range validation balances allocation lifetimes");
+  }
   return Valid;
 }
 #endif

@@ -1366,6 +1366,15 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 planar cache-barrier ranges
+
+Finite cache-barrier ranges targeting a single row-major NV12, P010 or P016
+subresource now stop at its selected plane's padded rows. The array-layer
+stride includes both planes and cannot bound either one. Native tests cover
+both planes across two layers, accepting the last byte and rejecting the
+first byte past the plane. Whole-resource ranges and non-planar bounds are
+unchanged.
+
 ### W2 query resolve byte offsets
 
 The native query resolve uses a 64-bit byte offset for each result, matching

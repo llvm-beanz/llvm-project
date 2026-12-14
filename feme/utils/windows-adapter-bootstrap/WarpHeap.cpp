@@ -2162,7 +2162,10 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
         HRESULT Result = subresource(Resource, Subresource, Info, &Layout);
         if (FAILED(Result))
           return Result;
-        Extent = UINT64{Layout.PhysicalDepth} * Layout.SlicePitch;
+        // Planar slice pitch advances between array layers, not planes.
+        Extent = planeStorageFormat(Entry->Desc.Format, 0) != DXGI_FORMAT_UNKNOWN
+                     ? UINT64{Layout.Pitch} * Layout.PhysicalHeight
+                     : UINT64{Layout.PhysicalDepth} * Layout.SlicePitch;
       }
       if (FullRange)
         return S_OK;
