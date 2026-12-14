@@ -5148,7 +5148,8 @@ formats/dimensions/operations or the measured compiler-admission prerequisite.
 Before striking through W2, close these remaining acceptance gates with
 owned stock-runtime execution, independent reference/scalar controls where
 applicable, and explicit rejection tests. Existing portable-plan, compiler-only
-or DDI-only tests do not close a public gate:
+or DDI-only tests do not close a public gate. The finite list in "W2 finite
+acceptance list (from stock WARP)" below bounds each row:
 
 | Step | Remaining acceptance gate |
 |---|---|
@@ -5156,6 +5157,86 @@ or DDI-only tests do not close a public gate:
 | W2(b) | Complete descriptor/view and counter/atomic matrices for admitted buffer and image formats, including null/OOB/default values, alias bounds, update-after-recording, heap rebinding, replay and retention. Keep optional formats and unsupported operations rejected rather than advertising partial coverage. |
 | W2(c) | Complete dimension, format, plane, MSAA, filter/address and footprint coverage for admitted resources. Committed and placed-array NV12, P010 and P016 pass plane copies, normalized/integer SRVs, independent plane/layer state histories, fresh replay and queue-held teardown; other admitted plane/state/lifetime combinations still need coverage. Sharing covers committed default-heap buffers, buffer-only default heaps, single-mip nonarray 1D/2D textures and FeMe-created mip chains, arrays, volumes and NV12/P010/P016 planes with versioned private layout storage. Profile229 adds both cross-UMD directions for R32_UINT mip chains, 1D/2D arrays and volumes to the five prior single-subresource shapes; all four owned/stock combinations pass guarded replay after exporter retirement. Owned planar imports pass in the same and separate processes; stock source-copy oracles do not establish stock planar import parity. Finish other format/plane cross-UMD acceptance; unknown foreign layouts need a verified contract or rejection without device removal. Reserved buffers, reserved RGBA8 textures and 4x MSAA RGBA8 textures reject cleanly. Implement and validate the selected conservative residency admission contract above; passing budgeted upload-buffer and bounded reservation controls alone do not establish its accounting, public denial or KMD protocol acceptance. Extend live-registry handle validation to remaining callbacks. Check placed/committed lifetimes, subresource padding, copies and independent stock-WARP results. |
 | W2(d) | Validate complete legacy state history and split/alias/UAV transition pairing across lists and queues; finish compatible query/predication/indirect signatures, fence/event progress and timeout/removal wakeups beyond explicit device removal and the descriptor-fault paths. Cover queue handoffs, zero work, failure paths and replay without assuming reference behavior where the stock runtime deviates. |
+
+### W2 finite acceptance list (from stock WARP)
+
+The open-ended "complete matrix" wording in the table above is bounded by
+the following list. It was derived from the stock WARP user-mode driver
+source (`src\warp\warp10\UMDriver`, `HW\misc.cpp`, `ShaderBinary\FormatDesc.cpp`;
+citations are file:line in that tree) under the accepted rule that FeMe
+matches stock WARP behavior. W2 closes when every **Gap** row passes owned
+stock-runtime execution with reference/scalar controls and the residency
+row's isolated-host evidence exists. **Covered** rows cite existing gates;
+**Deferred** rows move to the named milestone and FeMe keeps rejecting them
+without device removal until then. Anything stock WARP neither implements
+nor reports is out of W2 scope.
+
+Scoping rules applied:
+
+- Graphics stages, render/depth targets, MSAA, resolve, occlusion,
+  pipeline/stream-output statistics and draw/mesh indirect arguments are W3/W4.
+- Tiled/reserved resources, 64KB swizzle layouts, `CopyTiles` and
+  `UpdateTileMappings` are W4.
+- Acceleration-structure SRVs, `LOCAL_ROOT_SIGNATURE` and ray dispatch are W5.
+- Enhanced barriers, SM 6.1+ shader options (wave ops, 64-bit atomics,
+  directly indexed heaps from SM 6.6, native 16-bit) and work graphs are W6.
+  Stock WARP reports these, so W7 must still reconcile them.
+- Video queues, video operations and video-decode statistics are outside
+  W2. The video formats WARP exposes to shaders through SRVs/UAVs are in
+  W2 (row b9).
+- Stock WARP does not validate legacy resource states. `ResourceBarrier`
+  only maps transitions/aliasing/UAV barriers to flush scopes
+  (CommandList.cpp:680-780; Context.cpp:12111-12134). State-history
+  validation is a debug-layer concern; W2 requires correct ordering and
+  visibility, not state validation.
+
+| Id | Item (stock WARP evidence) | FeMe status |
+|---|---|---|
+| a1 | Root signature 1.0 and 1.1 creation, all parameter types (tables, 32-bit constants, root CBV/SRV/UAV), register spaces, compute `ALL` visibility (DeviceFunctions.cpp:6394-6413; misc.cpp:1360-1488) | Covered (W2(a) boundary row) |
+| a2 | Root signature 1.2: static-sampler `NON_NORMALIZED_COORDINATES` flag and `OPAQUE_BLACK_UINT`/`OPAQUE_WHITE_UINT` border colors (misc.cpp:1162-1218) | **Gap**: creation accepts only 1.1 (WarpTables.cpp:604) |
+| a3 | Range flags `DESCRIPTORS_VOLATILE`, `DATA_VOLATILE`, `DATA_STATIC`, `DATA_STATIC_WHILE_SET_AT_EXECUTE`, `DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS` and root-descriptor data flags, 1.0 volatile defaults (misc.cpp:1224-1249, 1401-1480) | **Gap**: each flag against CBV, buffer SRV, texture SRV, buffer UAV, texture UAV and sampler tables; CBV/raw-SRV and image-table subsets already pass |
+| a4 | Unbounded ranges pass `NumDescriptors` through unchanged (misc.cpp:1401-1417) | Covered (public tier3 unbounded tables) |
+| a5 | Static samplers: filter, comparison, address U/V/W, LOD bias/min/max, max anisotropy, transparent/opaque border colors (misc.cpp:1158-1207) | Covered (`sampler_scope`, `native_comparison_sampler_scope`, `native_anisotropic_sampler_scope`, mirrored scopes, profile242); the option-2 filter-mode exception remains |
+| a6 | Shader-visible CBV/SRV/UAV and sampler heaps; at most two bound (misc.cpp:1907-1948; CommandList.cpp:1285-1308) | Covered |
+| a7 | Heap size limits: view and sampler heaps are each 128 MiB / 64-byte descriptors = 2,097,152, and the static-sampler sampler limit equals the sampler limit (Adapter.cpp:3433-3439; PixelJit.h:1567) | **Gap**: FeMe reports 1,000,000 view and 2048 sampler descriptors |
+| a8 | `CopyDescriptors`, `CopyDescriptorsSimple` (Device.cpp:10131-10234) | Covered |
+| a9 | Compute root-signature, table, partial 32-bit constant, and root CBV/SRV/UAV setters (CommandList.cpp:1312-1639) | Covered |
+| b1 | CBV creation and null CBV (DeviceDDITables12.cpp:1566-1570) | Covered |
+| b2 | SRV: typed/raw/structured buffer; 1D, 1D array, 2D, 2D array, 3D, cube, cube array; `MostDetailedMip`, `MipLevels`, `ResourceMinLODClamp`, array range, `PlaneSlice`, component mapping; range validation (ResourceViews.cpp:517-746) | Covered for admitted formats; extends with b5/b6 |
+| b3 | UAV: typed/raw/structured buffer with counter resource and `CounterOffsetInBytes` (Device.cpp:5824-5842); 1D, 1D array, 2D, 2D array, 3D textures with `FirstWSlice`/`WSize`/`PlaneSlice`; out-of-range buffer views rejected (ResourceViews.cpp:1905-2081) | **Gap**: append/consume on structured payloads beyond bounded uint |
+| b4 | Null SRV/UAV descriptors (Device.cpp:2460-2484) | Covered |
+| b5 | Typed UAV formats: every table row with `TypedUnorderedAccessView` other than N/A (Device.cpp:4228-4234; FormatDesc.cpp table). Beyond FeMe's 26: R8/RG8/RGBA8/R16/RG16/RGBA16 SNORM, RG8/R16/RG16/RGBA16 UNORM, R10G10B10A2 UNORM/UINT, R11G11B10 FLOAT, A8 UNORM, B10G10R10A2 UNORM, B5G5R5X1/B4G4R4X4 UNORM, and the optional R9G9B9E5_SHAREDEXP, B5G6R5, B5G5R5A1, B8G8R8A8, B4G4R4A4, A4B4G4R4 UNORM | **Gap**: 26 of these formats execute |
+| b6 | `CheckFormatSupport` reports sample, gather, buffer, typed-UAV read/write and display bits from the format table (Device.cpp:4169-4250) | **Gap**: FeMe reports only buffer and UAV bits for 26 formats (WarpTables.cpp:206) |
+| b7 | 32-bit integer atomics (add, and/or/xor, min/max signed/unsigned, exchange, compare-exchange/store) on raw, structured and typed R32 resources and groupshared (JIT ShaderInstructions.cpp:4196-4317, 13664-13766) | Covered (`native_buffer_atomic_scope`, `buffer_atomic_contention_scope`, `native_image_atomic_scope`); 64-bit forms are W6 |
+| b8 | Out-of-range source-mip loads return zero; view ranges validated (ResourceViews.cpp:590-695, 1979-2008; ShaderInstructions.cpp:2531) | Covered |
+| b9 | Video formats with typed SRV/UAV rows: packed AYUV, Y410, Y416, YUY2, Y210, Y216 and planar P208, V208, V408 (FormatDesc.cpp table) | **Gap**: FeMe rejects P208/V208/V408 (`unsupported_planar_format_scope`) and has no packed-YUV views |
+| c1 | Committed and placed buffers and 1D/2D/3D textures with mips/arrays; buffers require UNKNOWN format, one sample/mip/element (resource.cpp:1418-1469, 1688-1693) | Covered |
+| c2 | Resource heap tier 2: buffers and textures share heaps (Adapter.cpp:3703-3738) | **Gap**: FeMe reports tier 1 (BootstrapStub.cpp:1370) |
+| c3 | Heap CPU page property (not available/write-combine/write-back) maps to WARP allocation flags (TilePool.cpp:259-270) | Covered (slice 7 CPU-visible imports) |
+| c4 | Row-major buffers and linear textures; cross-adapter 64KB alignment (resource.cpp:833-895) | Covered (slice 8) |
+| c5 | `CopyBufferRegion`, `CopyTextureRegion`, `CopyResource` including block alignment, typeless-family reinterpretation and depth/stencil planes (ResourceCopy.cpp:1381-1584, 2040-2045, 2566-2609) | Covered for admitted formats; extends with b5 |
+| c6 | `WriteBufferImmediate` with default mode when none given (CommandList.cpp:909-934) | Covered |
+| c7 | `DiscardResource` is a no-op (CommandList.cpp:365-380) | **Gap**: add a public no-op test |
+| c8 | `ClearUnorderedAccessViewUint`/`Float` with optional rects (CommandList.cpp:805-864) | **Covered** (`image_uav_clear_scope`, `raw_uav_clear_scope`, `structured_uav_clear_scope`: rects and predication); extends with b5 |
+| c9 | Sampler: point/linear min/mag/mip, anisotropic, comparison, min/max reduction, all address modes, border colors, LOD bias/clamp, Gather (point mip, mip 0) (SamplerJIT.cpp:488-871) | **Gap**: Gather/GatherCmp. Point/linear, anisotropic, comparison, all address modes, borders and LOD pass. Min/max reduction is deferred to W4: the runtime admits MIN/MAX samplers only with tiled-resources tier 2 (`native_anisotropic_sampler_scope`) |
+| c10 | Planar NV12/P010/P016 (ResourceClear.cpp:1122-1205; ResourceShape.cpp:1279) | Covered |
+| c11 | Shared resources: stock-created exports open per the slice 7/8 contract | Covered |
+| c12 | `MakeResident` returns the paging-fence value (Device.cpp:9258-9290); evict/priority | **Gap (blocked)**: isolated-host pressure evidence |
+| c13 | MSAA resources, `ResolveSubresource(Region)` | Deferred: W3 |
+| c14 | 64KB swizzle, reserved resources, `CopyTiles`, tile mappings | Deferred: W4 |
+| d1 | Transition, aliasing and UAV barriers, plus split begin/end pairs, order and flush work; ranged barriers order everything (CommandList.cpp:680-780) | Covered (ordered copies/dispatch, ranged cache barriers) |
+| d2 | Enhanced barriers (CommandList.cpp:2980-3033) | Deferred: W6 |
+| d3 | DIRECT, COMPUTE, COPY and compute-only BUNDLE lists; Reset/Close (Device.cpp:7560-7606; CommandList.cpp:12-48) | Covered |
+| d4 | Timestamp query heaps and resolves on direct/compute/copy (Query.cpp:928-1254) | Covered |
+| d5 | Predication `EQUAL_ZERO`/`NOT_EQUAL_ZERO` on a 64-bit value (Context.cpp:8995-9022), applied to Dispatch, DispatchIndirect, ExecuteIndirect, copies, UAV clears, GPU descriptor copies and `ResolveQueryData` (Context.cpp:3011-3122, 5089-5826, 6530-6565, 6911-6943, 8930-8979, 9990) | **Gap**: texture copies and `ResolveQueryData`; FeMe currently leaves query resolves unpredicated, which differs from stock. Dispatch, indirect, buffer copies and UAV clears pass (`predication_scope`, `image_uav_clear_scope`) |
+| d6 | `ExecuteIndirect` with DISPATCH, CONSTANT and root CBV/SRV/UAV arguments plus count buffer (Device.cpp:10390-10428; CommandList.cpp:1916-1937) | Covered |
+| d7 | Fence create/signal/wait on queues and CPU; shared and native fences (Device.cpp:7704-7925; CommandQueue.cpp:1587-1605) | **Gap**: cross-process shared fences and wait timeout/removal wakeups beyond the descriptor-fault path. CPU/queue waits, ANY/ALL and same-process shared fences pass (`public_fence_event_scope`, `public_shared_fence_scope`) |
+| d8 | Graphics queries/statistics and draw indirect arguments | Deferred: W3 |
+
+**Size of the remaining work:** a2, a3, a7, b3, b5, b6, b9, c2, c7, c9, d5
+and d7 are implementation and test work. c12 is blocked on an isolated host.
+The largest items are b5 (17 required and 6 optional typed-UAV formats), b6
+(format-support reporting) and b9 (video formats).
 
 Root-signature lifecycle, pipeline admission, indirect signature admission
 and compute root binding check the live root registry. Shader creation and
