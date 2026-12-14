@@ -1366,6 +1366,20 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 worker completion image admission
+
+The admitted worker supervisor now checks identity and full mapping extent
+again at a successful result, while the worker is parked and its startup
+allowances are still held. Without an inventory change this check found
+`bcryptPrimitives.dll` loaded after startup on Windows x64, and correctly
+rejected the result before adoption. The launcher now pins and measures
+that dependency and inspects its import closure before creating the worker.
+The successful-result check is covered by the worker isolation test.
+
+The startup and completion checks are snapshots. They do not account for
+transient image mappings between those checks, additional stacks or other
+address lifetimes, or finalize production compiler routing.
+
 ### W2 native service groupshared admission
 
 The compiler-free native DDI fixture now compiles a groupshared DXIL shader

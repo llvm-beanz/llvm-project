@@ -88,7 +88,8 @@ HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
 
 HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
                      unsigned *CleanupCounter,
-                     llvm::MutableArrayRef<wchar_t> PathBuffer) {
+                     llvm::MutableArrayRef<wchar_t> PathBuffer,
+                     const char *Phase) {
   HMODULE Modules[65]{};
   DWORD Needed = 0;
   if (!EnumProcessModules(Process, Modules, sizeof(Modules), &Needed))
@@ -143,9 +144,9 @@ HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
     MappedBytes += Bytes;
   }
   Good &= SeenRoot && MappedBytes <= Image.ImageBytes + Image.DLLBytes;
-  std::printf("Worker loaded images count=%u admitted-dlls=%u "
+  std::printf("Worker %s images count=%u admitted-dlls=%u "
               "mapped-image-bytes=%zu allowance=%zu pinned=1: %s\n",
-              Count, Image.DLLCount, MappedBytes,
+              Phase, Count, Image.DLLCount, MappedBytes,
               Image.ImageBytes + Image.DLLBytes, Good ? "PASS" : "FAIL");
   return Good ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 }
@@ -353,7 +354,8 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   if (M.Started != 1 || M.Initialized != 1)
     return imageFailure("Invalid initialized compiler reply");
   Result =
-      verifyLoader(Process.Process.Value, Image, CleanupCounter, PathBuffer);
+      verifyLoader(Process.Process.Value, Image, CleanupCounter, PathBuffer,
+                   "loaded");
   if (Result)
     return Result;
   struct {
@@ -460,6 +462,14 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
       if (Config.TransportCode && M.Result == S_OK && TransportResult == S_OK &&
           !Artifact.valid(M))
         TransportResult = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+      // The worker is parked with the compiled stage still live. Recheck
+      // before releasing it and before the completion observer can adopt code.
+      if (M.Result == S_OK && TransportResult == S_OK) {
+        Result = verifyLoader(Process.Process.Value, Image, CleanupCounter,
+                              PathBuffer, "completion");
+        if (Result != S_OK)
+          return Result;
+      }
       if (!SetEvent(Go.Value))
         return nativeFailure("Release retained compiled stage");
     } else if (Wait == WAIT_TIMEOUT) {

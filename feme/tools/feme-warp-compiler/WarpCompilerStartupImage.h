@@ -414,6 +414,9 @@ struct CompilerStartupImage {
     // Windows compatibility handling can add this image without a PE import.
     // Admit its measured closure even when the current child does not load it.
     auto Result = Next.addDependency("apphelp.dll");
+    // The Windows crypto provider can appear only after compilation begins.
+    if (!Result)
+      Result = Next.addDependency("bcryptPrimitives.dll");
     if (!Result)
       Result = extents(Next.File, Next.ImageBytes, Next.StackBytes);
     if (!Result)

@@ -2806,6 +2806,11 @@ retain it on cleanup failure. No mapped code or DLL initialization is invoked.
 The eventual full startup reservation precedes child creation and pins every
 admitted file through verified retirement. After readiness, compare each actual
 loaded image's file identity and entire mapping extent against that inventory.
+Repeat the check while the worker is parked with a successful result, before
+releasing the worker or adopting the artifact. Pre-admit the Windows
+`bcryptPrimitives.dll` dependency through the same measured, pinned inventory:
+the compilation path can load it after readiness. These two observations do
+not account for a module loaded and unloaded between them.
 
 An isolated native regression fills only the software admission ledger, not
 system memory: one-byte-short denial makes no mapping call, constrained native
