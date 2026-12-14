@@ -1366,6 +1366,57 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public service compiler quota phases (checkpoint307)
+
+Commit2eede7c634fe adds a separate service-only compiler-admission gate,
+reusing checkpoint306's public shared-buffer oracle and low-backing owners.
+The explicit1GiB fixture cap permits initialization; imported owners then
+retain quota and the real payload across actual public pipeline failures.
+Require E_OUTOFMEMORY, null pipeline and healthy device before/after eviction
+and residency. Retire owners in bounded4MiB steps until compilation succeeds,
+then require native dispatch, bounded fence, no in-process FeMe compiler DLL,
+retained193-byte payload/3904-byte guards and backing recovery.
+
+The initial SDK-only experiment observes91 clean compiler denials:
+63 private-window,21 inspection and7 final startup-image requests, recovering
+with162 owners. The integrated trace observes94 denials (66/21/7), retires92
+owners and passes all execution/payload/recovery assertions. Diagnostics are
+emitted only at the three actual failed admissions, preserving original
+results, callback snapshots and cleanup; no legacy JIT/reflection markers
+are synthesized.
+
+Service profile246 adds exactly the separate gate; default profile244 and
+compiler_policy_final=false remain. Both retain the old eleven-phase gate,
+its13 required strings and180-second timeout. Registering a second180-second
+fixture exposed duplicate generation of its shared lit configuration; generate
+that configuration once per directory/timeout, preserving both tests.
+Compatibility sharing/quota controls pass4/71.51s, including the complete
+eleven-phase gate; service quota controls pass2/1.89s and raw/DXIL execution
+passes3/1.31s.
+
+After rebuilding committed source and refreshing both packages, actual
+check-feme passes all six affected startup/native/raw-DXIL/vertex/runtime
+fixtures in23.41s. Committed service quota/raw-DXIL controls pass5/2.84s.
+All three revision exports match2eede7c634fe8e4e3b69661718d0b1df6b3de059;
+packaged DLL/worker hashes match main. Actual final runtime/native frontend
+links exclude compiler/IR/ORC/Object and the compatibility import library.
+Inventories contain10956 default and10957 service unique required names,
+all backed by generated tests; this is not complete public-suite execution.
+
+Evidence: `build-rel\feme-w2-service-compiler-coarse-probe.log` and
+`build-rel\feme-w2-service-phase-{focused,package-build,
+package-build-fixed,public,public-trace,legacy-public,smoke,
+committed-focused,committed-packages,committed-public,provenance,
+worker-revision,final-links}.log`. Preserve the initial duplicate-generation
+failure separately. Latest complete check-feme remains checkpoint304's
+4620/906.47s;307 adds focused evidence, not another complete run.
+
+Parent-adoption denials need finer public holders around the coarse recovery
+boundary; do not assume window/startup allowances retire before adoption.
+Other equivalent service quota phases, final loader/thread/address/default
+worker policy, unknown-layout import/refusal and remaining operation matrices
+still block W2. The old four-MiB service fixture remains unaccepted.
+
 ### W2 public shared-import quota holders (checkpoint306)
 
 Commit5183a0a094b8 adds the independently named
