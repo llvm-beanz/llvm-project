@@ -157143,3 +157143,22 @@ memory, submission and pipeline controls passed. Logs:
 `build-rel\feme-w2-pipeline-removed-final.log`, and
 `build-rel\feme-w2-pipeline-removed-public.log`. Shader creation after
 removal remains open.
+
+# W2 shader creation after removal checkpoint
+
+The compiler-backed DDI fixture reproduced a compiled shader published after
+a retained reset (`Removed-device shader creation: 0x00000000`). The void
+callback now reports the retained HRESULT before registry lookup, quota or
+compiler launch. The fixture checks the error, storage, compiled-shader
+count and quota.
+
+The retained `warp-prototype-harness` variant had not built since a5d686dd2043:
+the non-compiler `readSharedTextureLayout` left its parameters unreferenced
+under /W4 /WX. Its rejection control passes after the fix.
+
+Four focused `check-feme` fixtures and fourteen packaged removal, admission,
+pipeline and shader controls passed. Logs:
+`build-rel\feme-w2-shader-removed-repro.log`,
+`build-rel\feme-w2-shader-removed-final.log`,
+`build-rel\feme-w2-prototype-build.log`, and
+`build-rel\feme-w2-shader-removed-public.log`.
