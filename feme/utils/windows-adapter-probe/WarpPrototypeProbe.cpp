@@ -1185,15 +1185,35 @@ DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
     return DXGI_FORMAT_P016;
   if (std::wcsncmp(Shape, L"rgba8", 5) == 0)
     return DXGI_FORMAT_R8G8B8A8_UNORM;
+  if (std::wcsncmp(Shape, L"r8-", 3) == 0)
+    return DXGI_FORMAT_R8_UNORM;
+  if (std::wcsncmp(Shape, L"d32", 3) == 0)
+    return DXGI_FORMAT_D32_FLOAT;
+  if (std::wcsncmp(Shape, L"d16", 3) == 0)
+    return DXGI_FORMAT_D16_UNORM;
   if (std::wcscmp(Shape, L"bc1") == 0)
     return DXGI_FORMAT_BC1_UNORM;
   return DXGI_FORMAT_R32_UINT;
 }
 
+// Stock-exported render-target/depth-stencil shares, optionally mipmapped,
+// arrayed, or both.
+bool isSharedBindShape(const wchar_t *Shape) {
+  for (auto *Prefix : {L"rgba8-rt", L"r8-rt", L"d32-ds", L"d16-ds"}) {
+    auto Length = std::wcslen(Prefix);
+    if (std::wcsncmp(Shape, Prefix, Length) == 0)
+      return !Shape[Length] || std::wcscmp(Shape + Length, L"-mips") == 0 ||
+             std::wcscmp(Shape + Length, L"-array") == 0 ||
+             std::wcscmp(Shape + Length, L"-mips-array") == 0;
+  }
+  return false;
+}
+
 HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                               bool OneD, const wchar_t *Shape = nullptr,
                               SharedTextureProcess *Process = nullptr,
-                              bool ReadExporter = false) {
+                              bool ReadExporter = false,
+                              bool RenderTarget = false) {
   constexpr UINT Bytes = 16384;
   bool ExtendedTyped = Shape && sharedTextureShape(Shape) != Shape;
   if (Shape)
@@ -1212,10 +1232,18 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.Format = Format;
   Desc.SampleDesc.Count = 1;
+  // Stock WARP exports render-target and depth-stencil permission in the
+  // allocation bind flags.
+  if (RenderTarget)
+    Desc.Flags =
+        Format == DXGI_FORMAT_D32_FLOAT || Format == DXGI_FORMAT_D16_UNORM
+            ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+            : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
   if (Shape) {
-    if (std::wcscmp(Shape, L"mips") == 0)
+    if (std::wcscmp(Shape, L"mips") == 0 ||
+        (RenderTarget && std::wcsstr(Shape, L"-mips")))
       Desc.MipLevels = 2;
-    else if (std::wcscmp(Shape, L"volume") == 0) {
+    if (std::wcscmp(Shape, L"volume") == 0) {
       Desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
       Desc.DepthOrArraySize = 4;
     } else if (std::wcsstr(Shape, L"array")) {
@@ -15276,8 +15304,8 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"rgba8") == 0 ||
        std::wcscmp(Argv[2], L"bc1") == 0 ||
        std::wcscmp(Argv[2], L"uint-1d") == 0 ||
-       std::wcscmp(Argv[2], L"rgba8-1d") == 0 || SharedPlanarShape ||
-       SharedTypedShape);
+       std::wcscmp(Argv[2], L"rgba8-1d") == 0 || isSharedBindShape(Argv[2]) ||
+       SharedPlanarShape || SharedTypedShape);
   bool ReferenceSharedProcess =
       SharedProcess && std::wcsncmp(Argv[1], L"--reference-", 12) == 0;
   SharedTextureProcess TextureProcess;
@@ -15293,7 +15321,9 @@ int wmain(int Argc, wchar_t **Argv) {
   UINT SharedTextureSubresources = 1;
   if (SharedTextureLayout || SharedProcess) {
     if (std::wcscmp(SharedShape, L"mips") == 0 ||
-        std::wcsstr(SharedShape, L"array"))
+        std::wcsstr(SharedShape, L"-mips"))
+      SharedTextureSubresources *= 2;
+    if (std::wcsstr(SharedShape, L"array"))
       SharedTextureSubresources *= 2;
     if (SharedPlanarShape)
       SharedTextureSubresources *= 2;
@@ -15472,6 +15502,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]shared-texture-process "
         "{mips,array,volume,1d-array,uint,rgba8,bc1,uint-1d,rgba8-1d,"
         "nv12[-array],p010[-array],p016[-array]}|"
+        "--reference-shared-texture-process "
+        "{rgba8-rt,r8-rt,d32-ds,d16-ds}[-mips][-array]|"
         "--shared-texture-to-reference SHAPE|"
         "--reference-shared-texture-to-owned SHAPE|"
         "--[reference-]placed-buffers|"
@@ -15777,9 +15809,11 @@ int wmain(int Argc, wchar_t **Argv) {
                   std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape ||
                   SharedTypedShape;
     DXGI_FORMAT Format = sharedTextureFormat(Argv[2]);
+    bool BindShape = isSharedBindShape(Argv[2]);
     Result = exerciseSharedTexture(Device.Get(), Format,
                                    std::wcsstr(Argv[2], L"1d") != nullptr,
-                                   Layout ? Argv[2] : nullptr, &TextureProcess);
+                                   Layout || BindShape ? Argv[2] : nullptr,
+                                   &TextureProcess, false, BindShape);
   }
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);

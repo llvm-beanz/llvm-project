@@ -112,6 +112,7 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R16_FLOAT:
   case DXGI_FORMAT_R16_UINT:
   case DXGI_FORMAT_R16_SINT:
+  case DXGI_FORMAT_D16_UNORM:
     return DXGI_FORMAT_R16_TYPELESS;
   case DXGI_FORMAT_R8G8B8A8_TYPELESS:
   case DXGI_FORMAT_R8G8B8A8_UNORM:
@@ -129,6 +130,7 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R32_FLOAT:
   case DXGI_FORMAT_R32_UINT:
   case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_D32_FLOAT:
     return DXGI_FORMAT_R32_TYPELESS;
   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
   case DXGI_FORMAT_R16G16B16A16_FLOAT:
@@ -1221,6 +1223,40 @@ HRESULT APIENTRY createHeapAndResource(
   return S_OK;
 }
 
+// Stock render-target/depth-stencil storage rounds every mip's texel width and
+// height up to even values before applying its usual linear pitch and 16-byte
+// subresource alignment. Block and planar formats keep their normal geometry.
+void padOutputGeometry(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
+                       ResourceGeometry &Geometry) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER
+  if (Desc.ResourceType == D3D12DDI_RT_BUFFER ||
+      warpTextureBlockExtent(Desc.Format) > 1 ||
+      planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN)
+    return;
+  bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
+  UINT64 Element = warpTextureElementSize(Desc.Format);
+  UINT64 Offset = 0;
+  for (UINT Level = 0; Level < Geometry.MipCount; ++Level) {
+    UINT64 Width = std::max<UINT64>(1, Desc.Width >> Level);
+    UINT64 Height = std::max(1u, Desc.Height >> Level);
+    UINT64 Slices = Is3D ? std::max(1u, UINT(Desc.DepthOrArraySize) >> Level)
+                         : Desc.DepthOrArraySize;
+    auto &Mip = Geometry.Mips[Level];
+    Offset = (Offset + 15) & ~UINT64(15);
+    Mip.Offset = Offset;
+    Mip.RowPitch = (((Width + 1) & ~UINT64(1)) * Element + 3) & ~UINT64(3);
+    Mip.SlicePitch = Mip.RowPitch * ((Height + 1) & ~UINT64(1));
+    if (!Is3D && Desc.DepthOrArraySize > 1)
+      Mip.SlicePitch = (Mip.SlicePitch + 15) & ~UINT64(15);
+    Offset += Mip.SlicePitch * Slices;
+  }
+  Geometry.ByteSize = Offset;
+#else
+  (void)Desc;
+  (void)Geometry;
+#endif
+}
+
 bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
                               const WarpKmdAllocationInfo &Info,
                               const ResourceGeometry &Geometry) {
@@ -1273,6 +1309,7 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   case DXGI_FORMAT_R16_UINT:
   case DXGI_FORMAT_R16_SINT:
   case DXGI_FORMAT_R16_FLOAT:
+  case DXGI_FORMAT_D16_UNORM:
   case DXGI_FORMAT_R16G16_TYPELESS:
   case DXGI_FORMAT_R16G16_UNORM:
   case DXGI_FORMAT_R16G16_UINT:
@@ -1286,6 +1323,7 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   case DXGI_FORMAT_R32_FLOAT:
   case DXGI_FORMAT_R32_UINT:
   case DXGI_FORMAT_R32_SINT:
+  case DXGI_FORMAT_D32_FLOAT:
   case DXGI_FORMAT_R32G32_TYPELESS:
   case DXGI_FORMAT_R32G32_FLOAT:
   case DXGI_FORMAT_R32G32_UINT:
@@ -1325,8 +1363,11 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   std::memcpy(&Info, Allocation.pPrivateDriverData, sizeof(Info));
   constexpr UINT32 RequiredFlags =
       WarpAllocationFlagInAperture | WarpAllocationFlagShared;
+  // Stock D3D12 exports record only render-target/depth-stencil permission.
+  // FeMe has no output-merger views, so those bits grant nothing here.
   constexpr UINT32 AllowedBindings =
-      D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
+      D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
+      D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL;
   if (Info.Flags != RequiredFlags || !Info.TotalSize ||
       Info.TotalSize % BufferAlignment || Info.Usage || Info.Depth > 2048 ||
       Info.ArraySize > 2048 ||
@@ -1393,6 +1434,9 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   HRESULT Result = validateResource(&Desc, Size, &Geometry);
   if (FAILED(Result))
     return Result;
+  if (Info.BindFlags &
+      (D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL))
+    padOutputGeometry(Desc, Geometry);
   if (needsSharedTextureLayout(Desc))
     return isCanonicalSharedTexture(Desc, Info, Geometry) ||
                    (Info.TotalSize >= BufferAlignment &&
@@ -1700,8 +1744,19 @@ void APIENTRY checkAllocationInfo(
     UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
   UINT64 Size = 0;
   ResourceGeometry Geometry;
+  // Opening a stock render-target/depth-stencil share queries its runtime
+  // description first. Single-sample storage does not depend on those bits;
+  // owned creation still refuses them.
+  D3D12DDIARG_CREATERESOURCE_0003 Storage{};
+  if (Args) {
+    Storage = *Args;
+    Storage.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
+        Storage.Flags & ~(D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
+                          D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL));
+  }
   HRESULT Result = validateResource(
-      Args, Size, Alignment == SmallTextureAlignment ? &Geometry : nullptr);
+      Args ? &Storage : nullptr, Size,
+      Alignment == SmallTextureAlignment ? &Geometry : nullptr);
   if (SUCCEEDED(Result) && Alignment == SmallTextureAlignment) {
     Size = Args->Layout == D3D12DDI_TL_UNDEFINED
                ? smallTextureSize(*Args, Geometry)

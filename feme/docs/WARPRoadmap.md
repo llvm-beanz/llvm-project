@@ -1397,6 +1397,31 @@ for creation validation. Faulted runs now assert that root-signature creation
 reports the retained cause with untouched storage and no published root;
 creation validation stays in the non-faulting runs.
 
+### W2 stock render-target and depth-stencil share imports
+
+Stock WARP exports render-target and depth-stencil textures with those bind
+permissions and pads each mip's texel width and height up to even values.
+Rows are then aligned to four bytes, slices of arrayed textures to 16 bytes,
+and subresources to 16 bytes. FeMe now imports these shares without a FeMe
+trailer:
+
+- Render-target and depth-stencil bind permissions are accepted but grant
+  nothing.
+- Allocation-info sizing ignores the resource's output flags.
+- D16_UNORM and D32_FLOAT map to their R16 and R32 storage families.
+
+FeMe-owned creation of output resources stays unsupported.
+
+The new gates exercise RGBA8 and R8 render targets and D32 and D16 depth
+textures, each single, mipped, arrayed, and mipped-arrayed. They run both
+stock-to-stock and stock-to-FeMe, 32 gates in total. Native DDI tests check
+the hand-derived padded strides, including R8 array-slice rounding, as well
+as pitch refusal, allocation info, and owned-creation refusal. The
+shared-texture-process route is used because FeMe cannot export these
+resources. Two-plane depth formats and the other stock-only
+descriptor variants (CPU-visible custom heaps, cross-adapter, MSAA, tiled,
+heap-only tile pools) remain open import-parity work.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

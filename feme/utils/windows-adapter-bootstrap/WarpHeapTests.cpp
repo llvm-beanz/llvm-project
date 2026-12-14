@@ -3147,7 +3147,129 @@ bool sharedTextureLayoutImport(
          Errors.Locks == Errors.Unlocks && Errors.Deallocations == 1;
 }
 
+// Stock render-target and depth-stencil exports round each mip to even texel
+// extents. Offsets, row pitches and slice pitches below are hand-derived.
+bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
+  struct MipLayout {
+    UINT64 Offset, RowPitch, SlicePitch;
+  };
+  bool Depth = Format == DXGI_FORMAT_D16_UNORM;
+  bool Byte = Format == DXGI_FORMAT_R8_UNORM;
+  UINT Layers = Array ? 2 : 1;
+  // R8 arrays round the 8-byte mip 1 slice up to 16 bytes.
+  MipLayout Mips[2] = {{0,
+                        Byte    ? 8u
+                        : Depth ? 16u
+                                : 32u,
+                        Byte    ? 48u
+                        : Depth ? 96u
+                                : 192u},
+                       {0,
+                        Byte    ? 4u
+                        : Depth ? 8u
+                                : 16u,
+                        Byte    ? (Array ? 16u : 8u)
+                        : Depth ? 16u
+                                : 32u}};
+  Mips[1].Offset = Mips[0].SlicePitch * Layers;
+  UINT64 DataSize = Mips[1].Offset + Mips[1].SlicePitch * Layers;
+
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  bool Valid = true;
+  D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 Allocated{};
+  auto Output = F.ResourceArgs;
+  Output.ResourceType = D3D12DDI_RT_TEXTURE2D;
+  Output.Width = 7;
+  Output.Height = 5;
+  Output.DepthOrArraySize = static_cast<UINT16>(Layers);
+  Output.MipLevels = 2;
+  Output.Format = Format;
+  Output.Flags = Depth ? D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL
+                       : D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET;
+  UINT Calls = Errors.Calls;
+  F.Table.pfnCheckResourceAllocationInfo(
+      F.Device, &Output, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1,
+      &Allocated);
+  Valid &= check(Errors.Calls == Calls && Allocated.ResourceDataSize,
+                 "opened output resources report allocation info");
+  F.ResourceArgs = Output;
+  Valid &= check(FAILED(F.create()) && !F.State.LiveResources,
+                 "owned output resources remain unsupported");
+
+  feme::probe::WarpKmdAllocationInfo Info{};
+  Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  Info.Width = 7;
+  Info.Height = 5;
+  Info.Depth = Info.SampleDesc.Count = 1;
+  Info.ArraySize = Layers;
+  Info.MipLevels = 2;
+  Info.Format = Format;
+  Info.Pitch = static_cast<UINT>(Mips[0].RowPitch);
+  Info.TotalSize = 65536;
+  Info.BindFlags =
+      D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
+      (Depth ? D3D10_DDI_BIND_DEPTH_STENCIL : D3D10_DDI_BIND_RENDER_TARGET);
+  Info.Flags = feme::probe::WarpAllocationFlagInAperture |
+               feme::probe::WarpAllocationFlagShared;
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide stock output texture storage"))
+    return false;
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Open = [&] {
+    HRESULT Result = F.Table.pfnOpenHeapAndResource(
+        F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+    F.Created |= Result == S_OK;
+    return Result;
+  };
+  Info.Pitch += 4;
+  Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                 "output imports require the padded stock pitch");
+  Info.Pitch -= 4;
+  if (!check(Open() == S_OK, "import stock padded output texture")) {
+    VirtualFree(Errors.Memory, 0, MEM_RELEASE);
+    return false;
+  }
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    for (UINT Layer = 0; Layer < Layers; ++Layer)
+      for (UINT Mip = 0; Mip < 2; ++Mip) {
+        D3D12DDI_SUBRESOURCE_INFO Layout{};
+        const auto &Expected = Mips[Mip];
+        Valid &= check(
+            Access.subresource(F.Resource, Layer * 2 + Mip, Layout) == S_OK &&
+                Layout.Offset ==
+                    Expected.Offset + Layer * Expected.SlicePitch &&
+                Layout.RowStride == Expected.RowPitch &&
+                Layout.DepthStride == Expected.SlicePitch,
+            "output import uses padded mip, row and layer strides");
+      }
+    void *Data = nullptr;
+    Valid &=
+        check(Access.resourceRange(F.Resource, 0, DataSize, Data) == S_OK &&
+                  Data == Errors.Memory,
+              "output import exposes the padded payload");
+  }
+  F.destroy();
+  return Valid && Errors.ValidCallbacks && Errors.Locks == Errors.Unlocks &&
+         Errors.Deallocations == 1;
+}
+
 bool canonicalSharedTextureImports() {
+  for (auto Format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM,
+                      DXGI_FORMAT_D16_UNORM})
+    for (bool Array : {false, true})
+      if (!outputSharedTextureImport(Format, Array))
+        return false;
   for (auto Format : {DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_P016})
     for (bool Array : {false, true})
       for (auto Extent : {std::pair{8u, 6u}, std::pair{6u, 4u},

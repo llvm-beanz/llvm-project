@@ -862,6 +862,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
       list(APPEND WARP_TYPED_SHARED_SHAPES "${format}-${shape}")
     endforeach()
   endforeach()
+  # Stock exports carrying render-target or depth-stencil bind permission.
+  # FeMe cannot create these, so they only run from stock exporters.
+  set(WARP_OUTPUT_SHARED_SHAPES "")
+  foreach(format IN ITEMS rgba8-rt r8-rt d32-ds d16-ds)
+    foreach(suffix IN ITEMS "" -mips -array -mips-array)
+      list(APPEND WARP_OUTPUT_SHARED_SHAPES "${format}${suffix}")
+    endforeach()
+  endforeach()
   foreach(ownership IN ITEMS owned reference)
     set(shared_texture_flag "--shared-texture")
     if(ownership STREQUAL "reference")
@@ -902,9 +910,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
     if(ownership STREQUAL "reference")
       set(process_flag "--reference-shared-texture-process")
     endif()
-    foreach(shape IN ITEMS mips array volume 1d-array uint rgba8 bc1
+    set(process_shapes mips array volume 1d-array uint rgba8 bc1
         uint-1d rgba8-1d nv12 nv12-array p010 p010-array p016 p016-array
         ${WARP_TYPED_SHARED_SHAPES})
+    if(ownership STREQUAL "reference")
+      list(APPEND process_shapes ${WARP_OUTPUT_SHARED_SHAPES})
+    endif()
+    foreach(shape IN LISTS process_shapes)
       if(ownership STREQUAL "reference" AND shape MATCHES "^(nv12|p010|p016)")
         continue()
       endif()
@@ -920,9 +932,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
     else()
       set(process_flag "--reference-shared-texture-to-owned")
     endif()
-    foreach(shape IN ITEMS uint rgba8 bc1 uint-1d rgba8-1d
+    set(route_shapes uint rgba8 bc1 uint-1d rgba8-1d
         mips array 1d-array volume nv12 nv12-array p010 p010-array p016 p016-array
         ${WARP_TYPED_SHARED_SHAPES})
+    if(route STREQUAL "reference-to-owned")
+      list(APPEND route_shapes ${WARP_OUTPUT_SHARED_SHAPES})
+    endif()
+    foreach(shape IN LISTS route_shapes)
       set(gate "os-routed-warp-compiler-${route}-shared-texture-process-${shape}")
       feme_add_probe_test(NAME "${gate}"
         COMMAND warp-compiler-harness "${process_flag}" "${shape}")
