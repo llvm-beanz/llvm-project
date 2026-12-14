@@ -1901,12 +1901,14 @@ policy or service-specific public quota obligation.
 
 Checkpoint303 exposes that native route in a separate experimental
 stock-runtime interposition package. The standalone
-windows-warp-interposition CMake option FEME_WARP_COMPILER_SERVICE defaults
-OFF. With it ON, supply the real feme_warp_runtime.dll and its import library
-through FEME_WARP_COMPILER_DLL and FEME_WARP_COMPILER_LIBRARY, and use a
-separate build directory. The worker must already exist beside the input DLL.
-Do not rename the compatibility DLL or mix it into a runtime-only package.
-The existing default compiler package remains available independently.
+windows-warp-interposition CMake option FEME_WARP_COMPILER_SERVICE now
+defaults ON (routing decision A); set it OFF for the legacy in-process
+compiler package. With it ON, supply the real feme_warp_runtime.dll and its
+import library through FEME_WARP_COMPILER_DLL and FEME_WARP_COMPILER_LIBRARY,
+and use a separate build directory. The worker must already exist beside the
+input DLL. Do not rename the compatibility DLL or mix it into a runtime-only
+package. The service package reports compiler_backend admitted-worker and
+compiler_policy_final true; the legacy package reports false.
 
 Both the shim and public harness select the service mode consistently. The
 shim imports only the runtime DLL; its actual link has no compiler/IR/ORC/

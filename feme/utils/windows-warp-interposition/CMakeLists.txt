@@ -482,15 +482,18 @@ feme_add_probe_test(NAME os-routed-warp-prototype-reference-buffer
 set(FEME_WARP_COMPILER_DLL "" CACHE FILEPATH "Owned FeMe compiler bridge DLL")
 set(FEME_WARP_COMPILER_LIBRARY "" CACHE FILEPATH "Compiler bridge import library")
 option(FEME_WARP_COMPILER_SERVICE
-  "Experimentally use the admitted worker service and runtime-only DLL" OFF)
+  "Compile through the admitted worker service and runtime-only DLL; OFF selects the legacy in-process compiler"
+  ON)
 set(FEME_WARP_COMPILER_MODULE_NAME "feme_warp_compiler.dll")
 set(FEME_WARP_COMPILER_BACKEND "legacy-in-process")
+# Routing decision A: the job-limited worker service is the selected policy.
+set(FEME_WARP_COMPILER_POLICY_FINAL false)
 if(FEME_WARP_COMPILER_SERVICE)
+  set(FEME_WARP_COMPILER_POLICY_FINAL true)
   set(FEME_WARP_COMPILER_MODULE_NAME "feme_warp_runtime.dll")
-  set(FEME_WARP_COMPILER_BACKEND "admitted-worker-experimental")
+  set(FEME_WARP_COMPILER_BACKEND "admitted-worker")
 endif()
-if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
-   FEME_WARP_COMPILER_SERVICE)
+if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   if(NOT EXISTS "${FEME_WARP_COMPILER_DLL}" OR
      NOT EXISTS "${FEME_WARP_COMPILER_LIBRARY}")
     message(FATAL_ERROR "Both FeMe compiler DLL and import library are required")
@@ -500,7 +503,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
     string(TOLOWER "${COMPILER_MODULE_NAME}" COMPILER_MODULE_NAME)
     if(NOT COMPILER_MODULE_NAME STREQUAL FEME_WARP_COMPILER_MODULE_NAME)
       message(FATAL_ERROR
-        "The compiler service requires feme_warp_runtime.dll, not a renamed compiler DLL")
+        "The compiler service requires feme_warp_runtime.dll, not a renamed compiler DLL; set FEME_WARP_COMPILER_SERVICE=OFF for the legacy in-process compiler")
     endif()
   endif()
   get_filename_component(FEME_WARP_COMPILER_DIRECTORY

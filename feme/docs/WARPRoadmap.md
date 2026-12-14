@@ -1495,6 +1495,20 @@ transients drop below that margin. The existing exact one-byte pipeline-phase
 denial and recovery check remains. This closes the service groupshared quota
 proof; default service routing remains open.
 
+### W2 default service compiler routing
+
+The standalone interposition package now defaults `FEME_WARP_COMPILER_SERVICE`
+ON. A package built with a compiler DLL uses the runtime-only DLL and the
+persistent job-limited worker unless the legacy in-process compiler is
+requested explicitly with OFF. The capability profile reports
+`compiler_backend` `admitted-worker` and `compiler_policy_final` true for the
+service, and false for the legacy package. Supplying the compatibility DLL
+under the default fails configuration with a pointer to the OFF setting.
+Configuring without a compiler DLL still builds only the prototype harness.
+The selected worker policy, job-bounded memory, persistent worker and
+groupshared dominance slices above are the prerequisites. The full
+service sweep passed 11,011 of 11,011 gates.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead
@@ -2049,9 +2063,9 @@ The remaining closure work is not narrowed by these regression repairs:
 
 | Boundary | Required next implementation or acceptance evidence |
 |---|---|
-| Compiler admission and production routing | Finish strict serialized-container/runtime separation without weakening LLVMObject validation, route the actual frontend through the admitted worker service, and cover startup, parent transport, parser/LLVM/ORC construction and retained metadata lifetimes. Existing experimental transport is not production accounting. |
+| Compiler admission and production routing | Done under routing decision A: the standalone package defaults to the runtime-only DLL and one persistent job-limited worker per process, with the worker's memory bounded by its job limit and parent transport/results charged. See [default service compiler routing](#w2-default-service-compiler-routing). |
 | Public quota acceptance on x64 | Checkpoint300 satisfies the bounded eleven-phase scenario, including null outputs, device health, recovery and runtime-owned residency/fence operations, without perturbing later groupshared/workspace cases. Preserve those phase-specific controls during production compiler isolation; they do not establish full construction accounting. |
-| Unknown foreign layouts | Obtain a verified import or public clean-refusal contract, or an explicitly approved architecture/policy decision. Rechecked Microsoft open/size callback documentation still specifies neither unsupported-import HRESULT mapping nor a clean early-refusal signal; GUID layouts do not decode existing legacy UNKNOWN layouts. Do not substitute OOM, guessed HRESULTs or a new refusal exception. |
+| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures are done ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)). Remaining stock-accepted variants: two-plane depth (D24S8, D32S8X24), CPU-visible custom heaps, cross-adapter, MSAA swizzled, tiled layouts, heap-only tile pools and P208/V208/V408. |
 | Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
 
 W2 remains incomplete. The static-sampler filter-mode decision remains the

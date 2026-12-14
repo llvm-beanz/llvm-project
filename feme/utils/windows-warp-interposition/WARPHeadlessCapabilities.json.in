@@ -3,7 +3,7 @@
   "profile": "internal-headless-w2-in-progress",
   "compiler_backend": "@FEME_WARP_COMPILER_BACKEND@",
   "compiler_module": "@FEME_WARP_COMPILER_MODULE_NAME@",
-  "compiler_policy_final": false,
+  "compiler_policy_final": @FEME_WARP_COMPILER_POLICY_FINAL@,
   "service_compiler_quota_scope": [
     "profile248 extends the separate service-only public compiler-admission gate with an explicit1GiB fixture cap, without changing default worker policy or replacing the legacy eleven-phase gate",
     "while known-layout shared-import owners retain quota and a real payload, require clean pipeline E_OUTOFMEMORY, null output and a healthy device before and after runtime eviction/residency",
