@@ -156953,3 +156953,18 @@ All 84 focused owned/reference public query and predication tests passed,
 as did three affected native `check-feme` fixtures. No multi-GiB backing was
 allocated on the shared host. Logs: `build-rel\feme-w2-query-offset-public.log`
 and `build-rel\feme-w2-query-offset-check-feme.log`.
+
+# W2 planar cache-barrier range checkpoint
+
+The selected-subresource range check used the planar array stride for both
+planes. The new native probes reproduced acceptance of the first invalid
+byte for both planes and layers of NV12, P010 and P016. Use selected plane
+height times row pitch; keep the existing volume, whole-resource and
+undefined-layout paths.
+
+The native regression failed before the fix and passed afterward with the
+three affected `check-feme` fixtures. All 102 focused packaged planar
+state-history, copy-handoff and atomic-copy controls passed. Logs:
+`build-rel\feme-w2-plane-range-before.log`,
+`build-rel\feme-w2-plane-range-final.log` and
+`build-rel\feme-w2-plane-range-public.log`.
