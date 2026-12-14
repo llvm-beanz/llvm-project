@@ -8,8 +8,8 @@
 //
 // This file defines HLSL intrinsic functions in tablegen. The HLSLEmitter
 // backend processes these definitions and generates two .inc files:
-//   - hlsl_alias_intrinsics_gen.inc: builtin alias declarations using
-//     _HLSL_BUILTIN_ALIAS, included by hlsl_alias_intrinsics.h.
+//   - hlsl_alias_intrinsics_gen.inc: builtin alias declarations and normalizing
+//     templates, included by hlsl_alias_intrinsics.h.
 //   - hlsl_inline_intrinsics_gen.inc: inline function definitions (detail
 //     helper calls and literal bodies), included by hlsl_intrinsics.h.
 //
@@ -39,13 +39,13 @@ class HLSLType<string name> : HLSLArgType, HLSLReturnType {
   string Name = name;
   string TypeName = name;
 
-  // When set, overloads using this type are guarded by
+  // When set, references to this type are guarded by
   // #ifdef __HLSL_ENABLE_16_BIT and emitted with
   // _HLSL_AVAILABILITY(shadermodel, 6.2), or the intrinsic's Availability
   // if it is greater.
   bit Is16Bit = 0;
 
-  // When set, overloads using this type are emitted with
+  // When set, fixed signatures using this type are emitted with
   // _HLSL_16BIT_AVAILABILITY(shadermodel, 6.2) instead of _HLSL_AVAILABILITY.
   // This macro expands to an availability attribute only when
   // __HLSL_ENABLE_16_BIT is defined (i.e. half is a true 16-bit float);
@@ -77,15 +77,11 @@ defvar SignedIntTypes = [Int16Ty, IntTy, Int64Ty];
 defvar UnsignedIntTypes = [UInt16Ty, UIntTy, UInt64Ty];
 defvar AllIntTypes = [Int16Ty, UInt16Ty, IntTy, UIntTy,
                       Int64Ty, UInt64Ty];
-defvar SignedTypes = [Int16Ty, HalfTy, IntTy, FloatTy,
-                      Int64Ty, DoubleTy];
 defvar AllNumericTypes = [Int16Ty, UInt16Ty, HalfTy, IntTy, UIntTy,
                           FloatTy, Int64Ty, UInt64Ty, DoubleTy];
 defvar AllTypesWithBool = [BoolTy, Int16Ty, UInt16Ty, HalfTy,
                            IntTy, UIntTy, FloatTy, Int64Ty,
                            UInt64Ty, DoubleTy];
-defvar NumericTypesNoDbl = [Int16Ty, UInt16Ty, HalfTy, IntTy, UIntTy,
-                            FloatTy, Int64Ty, UInt64Ty];
 
 //===----------------------------------------------------------------------===//
 // Argument/return types
@@ -93,22 +89,27 @@ defvar NumericTypesNoDbl = [Int16Ty, UInt16Ty, HalfTy, IntTy, UIntTy,
 // These classes are usable in both argument and return type positions.
 //===----------------------------------------------------------------------===//
 
-// The varying type - expanded per VaryingTypes.
-// As an argument: the arg type varies with each overload.
-// As a return type: returns the same type as the varying arg.
+// The common normalized type, using VaryingTypes and the supported shapes.
+// As an argument: independently deduced and converted to the common type.
+// As a return type: returns the common type.
 def Varying : HLSLArgType, HLSLReturnType;
 
 // The scalar element of the varying type.
-// As an argument: always the scalar element type regardless of overload shape.
+// As an argument: contributes an element, but not a shape, to normalization.
 // As a return type: returns the scalar element type (e.g., float dot(float3, float3)).
 def VaryingElemType : HLSLArgType, HLSLReturnType;
 
 // The varying shape with a fixed element type.
-// As an argument: same shape as Varying but with the given element type.
+// As an argument: contributes a shape, but not an element, to normalization.
 // As a return type: same shape as the varying arg but with the given element type.
 // For example, VaryingShape<UIntTy> with a float3 overload produces uint3.
 class VaryingShape<HLSLType ty> : HLSLArgType, HLSLReturnType {
   HLSLType ElementType = ty;
+}
+
+// A fixed-width vector whose element matches the varying arguments.
+class VaryingVector<int size> : HLSLReturnType {
+  int Size = size;
 }
 
 // A concrete vector type (e.g., VectorType<UIntTy, 4> -> uint4).
@@ -173,8 +174,8 @@ foreach r = 1...4 in
   foreach c = 1...4 in
     def Mat#r#"x"#c : MatDim<r, c>;
 
-// All non-1x1 matrix dimensions (1x2 through 4x4).
-defvar AllMatDims = [Mat1x2, Mat1x3, Mat1x4,
+// All matrix dimensions supported by HLSL.
+defvar AllMatDims = [Mat1x1, Mat1x2, Mat1x3, Mat1x4,
                      Mat2x1, Mat2x2, Mat2x3, Mat2x4,
                      Mat3x1, Mat3x2, Mat3x3, Mat3x4,
                      Mat4x1, Mat4x2, Mat4x3, Mat4x4];
@@ -190,6 +191,13 @@ class HLSLBuiltin<string name, string builtin = ""> {
   // aliases the named Clang builtin. Mutually exclusive with DetailFunc
   // and Body.
   string Builtin = builtin;
+
+  // Reject elements outside VaryingTypes instead of converting to its default.
+  bit StrictTypes = 0;
+
+  // For binary templates, diagnose distinct scalar argument types from this
+  // list as deprecated. This does not change element or shape normalization.
+  list<HLSLType> DeprecatedScalarTypes = [];
 
   // Doxygen documentation comment emitted before overloads in generated code.
   string Doc = "";
@@ -211,13 +219,15 @@ class HLSLBuiltin<string name, string builtin = ""> {
   HLSLReturnType ReturnType = VoidTy;
 
   // Argument list. Each entry is either:
-  //   Varying     - type varies with VaryingTypes (expanded per type)
+  //   Varying     - participates in element and shape normalization
+  //   VaryingElemType - participates in element normalization only
+  //   VaryingShape - participates in shape normalization only
   //   HLSLType    - a fixed scalar type at that position (e.g., UIntTy)
   //   VectorType  - a fixed vector type at that position
   // The number of arguments is deduced from the length of this list.
   // Examples:
   //   [Varying]                              -> func(T)
-  //   [Varying, Varying, Varying]            -> func(T, T, T)
+  //   [Varying, Varying, Varying]            -> func(T, U, V)
   //   [Varying, UIntTy]                      -> func(T, uint)
   //   [UIntTy, UIntTy, IntTy]                -> func(uint, uint, int)
   //   []                                     -> func()
@@ -235,22 +245,22 @@ class HLSLBuiltin<string name, string builtin = ""> {
   // Whether the function has the convergent attribute
   bit IsConvergent = 0;
 
-  // Argument element types - drives overload expansion.
-  // One overload set is generated per type (scalar + vectors + matrices).
-  // Only used when Args contains Varying entries.
+  // Allowed elements of the normalized signature. Nonempty lists generate a
+  // template with independently deduced arguments instead of builtin aliases.
+  // Unsupported numeric elements convert to float, int, or uint, in that order
+  // when present, otherwise to the first element. StrictTypes disables fallback.
   list<HLSLType> VaryingTypes = [];
 
-  // Whether to generate scalar overloads for Varying typed arguments.
+  // Whether the normalized signature accepts scalar arguments.
   bit VaryingScalar = 0;
 
-  // Vector sizes to generate for Varying typed arguments (e.g., [2,3,4]).
+  // Supported normalized vector sizes (e.g., [2,3,4]).
   list<int> VaryingVecSizes = [];
 
-  // Whether to generate a dependent-size vector template overload for N > 4.
-  // Sizes 1 through 4 use scalar and concrete vector overloads.
+  // Whether the normalized signature supports vectors with more than 4 lanes.
   bit VaryingLongVector = 0;
 
-  // Matrix dimensions to generate for Varying typed arguments.
+  // Supported normalized matrix dimensions.
   list<MatDim> VaryingMatDims = [];
 
   // Default shader model availability version for all types.
@@ -347,30 +357,14 @@ class HLSLOneArgInlineBuiltin<string name> : HLSLBuiltin<name> {
 //===----------------------------------------------------------------------===//
 
 // Returns the absolute value of the input value, Val.
-def hlsl_abs : HLSLOneArgBuiltin<"abs", "__builtin_elementwise_abs"> {
+def hlsl_abs : HLSLOneArgDetail<"abs", "abs_impl"> {
   let Doc = [{
 \fn T abs(T Val)
 \brief Returns the absolute value of the input value, \a Val.
 \param Val The input value.
 }];
-  let VaryingTypes = SignedTypes;
-  let VaryingLongVector = 1;
-}
-
-// Unsigned abs is a constexpr identity - unsigned values are already non-negative.
-def hlsl_abs_unsigned : HLSLOneArgInlineBuiltin<"abs"> {
-  let Doc = [{
-\fn T abs(T Val)
-\brief Returns the absolute value of the input value, \a Val.
-\param Val The input value.
-
-Unsigned overload - unsigned values are already non-negative, so this
-function returns its input unchanged.
-}];
-  let ParamNames = ["V"];
-  let Body = "return V;";
   let IsConstexpr = 1;
-  let VaryingTypes = UnsignedIntTypes;
+  let VaryingTypes = AllNumericTypes;
   let VaryingLongVector = 1;
 }
 
@@ -429,7 +423,7 @@ def hlsl_all_aggregate : HLSLBuiltin<"all"> {
   let Args = [Varying];
   let ReturnType = BoolTy;
   let VaryingTypes = AllTypesWithBool;
-  let VaryingVecSizes = [2, 3, 4];
+  let VaryingVecSizes = [1, 2, 3, 4];
   let VaryingLongVector = 1;
   let VaryingMatDims = AllMatDims;
 }
@@ -468,7 +462,7 @@ def hlsl_any_aggregate : HLSLBuiltin<"any"> {
   let Args = [Varying];
   let ReturnType = BoolTy;
   let VaryingTypes = AllTypesWithBool;
-  let VaryingVecSizes = [2, 3, 4];
+  let VaryingVecSizes = [1, 2, 3, 4];
   let VaryingLongVector = 1;
   let VaryingMatDims = AllMatDims;
 }
@@ -552,6 +546,7 @@ def hlsl_check_access_fully_mapped : HLSLBuiltin<"CheckAccessFullyMapped"> {
 // Clamps the specified value X to the specified minimum (Min) and maximum (Max)
 // range.
 def hlsl_clamp : HLSLThreeArgBuiltin<"clamp", "__builtin_hlsl_elementwise_clamp"> {
+  let VaryingTypes = AllNumericTypes;
   let Doc = [{
 \fn T clamp(T X, T Min, T Max)
 \brief Clamps the specified value \a X to the specified
@@ -564,7 +559,6 @@ Returns The clamped value for the \a X parameter.
 For values of -INF or INF, clamp will behave as expected.
 However for values of NaN, the results are undefined.
 }];
-  let VaryingTypes = AllNumericTypes;
   let VaryingLongVector = 1;
 }
 
@@ -795,7 +789,7 @@ def hlsl_distance : HLSLBuiltin<"distance"> {
 }
 
 // Returns the dot product (a scalar value) of X and Y.
-def hlsl_dot : HLSLTwoArgBuiltin<"dot", "__builtin_hlsl_dot"> {
+def hlsl_dot : HLSLTwoArgDetail<"dot", "dot_impl"> {
   let Doc = [{
 \fn K dot(T X, T Y)
 \brief Return the dot product (a scalar value) of \a X and \a Y.
@@ -803,17 +797,9 @@ def hlsl_dot : HLSLTwoArgBuiltin<"dot", "__builtin_hlsl_dot"> {
 \param Y The Y input value.
 }];
   let ReturnType = VaryingElemType;
-  let VaryingTypes = NumericTypesNoDbl;
+  let VaryingTypes = AllNumericTypes;
   let VaryingLongVector = 1;
   let VaryingMatDims = [];
-}
-
-// double dot only has scalar overload (no vectors).
-def hlsl_dot_double : HLSLBuiltin<"dot", "__builtin_hlsl_dot"> {
-  let Args = [Varying, Varying];
-  let ReturnType = VaryingElemType;
-  let VaryingTypes = [DoubleTy];
-  let VaryingScalar = 1;
 }
 
 // Dot product of 2 half vectors plus a float scalar.
@@ -878,7 +864,7 @@ Return the computed distance vector.
   let Body = "return {1, Src0[1] * Src1[1], Src0[2], Src1[3]};";
   let Args = [Varying, Varying];
   let ReturnType = Varying;
-  let VaryingTypes = AllFloatTypes;
+  let VaryingTypes = AllNumericTypes;
   let VaryingVecSizes = [4];
   let VaryingMatDims = [];
 }
@@ -976,6 +962,7 @@ def hlsl_fma : HLSLThreeArgBuiltin<"fma", "__builtin_elementwise_fma"> {
 \param c The third value in the fused multiply-addition.
 }];
   let VaryingTypes = [DoubleTy];
+  let StrictTypes = 1;
   let VaryingLongVector = 1;
 }
 
@@ -1257,15 +1244,8 @@ can equivalently be written as x + s(y-x).
   let VaryingLongVector = 1;
 }
 
-def hlsl_lit_float : HLSLBuiltin<"lit"> {
-  let DetailFunc = "lit_impl";
-  let ParamNames = ["NDotL", "NDotH", "M"];
-  let Args = [FloatTy, FloatTy, FloatTy];
-  let ReturnType = VectorType<FloatTy, 4>;
-}
-
 // Returns a lighting coefficient vector.
-def hlsl_lit_half : HLSLBuiltin<"lit"> {
+def hlsl_lit : HLSLBuiltin<"lit"> {
   let Doc = [{
 \fn vector<T, 4> lit(T NDotL, T NDotH, T M)
 \brief Returns a lighting coefficient vector.
@@ -1280,8 +1260,10 @@ specular, 1).
 }];
   let DetailFunc = "lit_impl";
   let ParamNames = ["NDotL", "NDotH", "M"];
-  let Args = [HalfTy, HalfTy, HalfTy];
-  let ReturnType = VectorType<HalfTy, 4>;
+  let Args = [VaryingElemType, VaryingElemType, VaryingElemType];
+  let ReturnType = VaryingVector<4>;
+  let VaryingTypes = [HalfTy, FloatTy];
+  let VaryingScalar = 1;
 }
 
 // Returns the base-e logarithm of the input value, Val.
@@ -1341,25 +1323,27 @@ def hlsl_mad : HLSLThreeArgBuiltin<"mad", "__builtin_hlsl_mad"> {
 
 // Returns the greater of X and Y.
 def hlsl_max : HLSLTwoArgBuiltin<"max", "__builtin_elementwise_max"> {
+  let VaryingTypes = AllNumericTypes;
+  let DeprecatedScalarTypes = [FloatTy, IntTy];
   let Doc = [{
 \fn T max(T X, T Y)
 \brief Return the greater of \a X and \a Y.
 \param X The X input value.
 \param Y The Y input value.
 }];
-  let VaryingTypes = AllNumericTypes;
   let VaryingLongVector = 1;
 }
 
 // Returns the lesser of X and Y.
 def hlsl_min : HLSLTwoArgBuiltin<"min", "__builtin_elementwise_min"> {
+  let VaryingTypes = AllNumericTypes;
+  let DeprecatedScalarTypes = [FloatTy, IntTy];
   let Doc = [{
 \fn T min(T X, T Y)
 \brief Return the lesser of \a X and \a Y.
 \param X The X input value.
 \param Y The Y input value.
 }];
-  let VaryingTypes = AllNumericTypes;
   let VaryingLongVector = 1;
 }
 
@@ -1755,10 +1739,8 @@ current wave.
 \param Val The boolean expression to evaluate.
 \return True if the expression is true in all lanes.
 }];
-  let Args = [Varying];
-  let ReturnType = Varying;
-  let VaryingTypes = [BoolTy];
-  let VaryingScalar = 1;
+  let Args = [BoolTy];
+  let ReturnType = BoolTy;
   let IsConvergent = 1;
   let Availability = SM6_0;
 }
@@ -1773,10 +1755,8 @@ current wave.
 \param Val The boolean expression to evaluate.
 \return True if the expression is true in any lane.
 }];
-  let Args = [Varying];
-  let ReturnType = Varying;
-  let VaryingTypes = [BoolTy];
-  let VaryingScalar = 1;
+  let Args = [BoolTy];
+  let ReturnType = BoolTy;
   let IsConvergent = 1;
   let Availability = SM6_0;
 }
@@ -1794,10 +1774,8 @@ are greater than or equal to WaveGetLaneCount will be zero.
 \param Val The boolean expression to evaluate.
 \return uint4 bitmask
 }];
-  let Args = [Varying];
+  let Args = [BoolTy];
   let ReturnType = VectorType<UIntTy, 4>;
-  let VaryingTypes = [BoolTy];
-  let VaryingScalar = 1;
   let IsConvergent = 1;
   let Availability = SM6_0;
 }
@@ -1807,6 +1785,7 @@ def hlsl_wave_active_bit_and :
     HLSLOneArgBuiltin<"WaveActiveBitAnd",
                       "__builtin_hlsl_wave_active_bit_and"> {
   let VaryingTypes = [UIntTy, UInt64Ty];
+  let StrictTypes = 1;
   let IsConvergent = 1;
   let Availability = SM6_0;
   let VaryingMatDims = [];
@@ -1822,6 +1801,7 @@ non-helper lanes in the current wave, and replicates it back to
 all active non-helper lanes.
 }];
   let VaryingTypes = [UIntTy, UInt64Ty];
+  let StrictTypes = 1;
   let IsConvergent = 1;
   let Availability = SM6_0;
   let VaryingMatDims = [];
@@ -1832,6 +1812,7 @@ def hlsl_wave_active_bit_xor :
     HLSLOneArgBuiltin<"WaveActiveBitXor",
                       "__builtin_hlsl_wave_active_bit_xor"> {
   let VaryingTypes = [UIntTy, UInt64Ty];
+  let StrictTypes = 1;
   let IsConvergent = 1;
   let Availability = SM6_0;
   let VaryingMatDims = [];
@@ -1849,10 +1830,8 @@ all active lanes in the current wave.
 \return The number of lanes for which the boolean variable evaluates to
 true, across all active lanes in the current wave.
 }];
-  let Args = [Varying];
-  let ReturnType = VaryingShape<UIntTy>;
-  let VaryingTypes = [BoolTy];
-  let VaryingScalar = 1;
+  let Args = [BoolTy];
+  let ReturnType = UIntTy;
   let IsConvergent = 1;
   let Availability = SM6_0;
 }
@@ -2011,10 +1990,8 @@ def hlsl_wave_prefix_count_bits :
 \param Expr The boolean expression to evaluate.
 \return the count of bits set to 1 on prior lanes.
 }];
-  let Args = [Varying];
-  let ReturnType = VaryingShape<UIntTy>;
-  let VaryingTypes = [BoolTy];
-  let VaryingScalar = 1;
+  let Args = [BoolTy];
+  let ReturnType = UIntTy;
   let IsConvergent = 1;
   let Availability = SM6_0;
 }
@@ -2035,11 +2012,11 @@ def hlsl_wave_prefix_product :
 // Returns the sum of values across lanes with smaller indices in the wave.
 def hlsl_wave_prefix_sum :
     HLSLOneArgBuiltin<"WavePrefixSum", "__builtin_hlsl_wave_prefix_sum"> {
+  let VaryingTypes = AllNumericTypes;
   let Doc = [{
 \brief Returns the sum of values across lanes with smaller indices in the wave.
 \param Val The input value.
 }];
-  let VaryingTypes = AllNumericTypes;
   let IsConvergent = 1;
   let Availability = SM6_0;
   let VaryingMatDims = [];

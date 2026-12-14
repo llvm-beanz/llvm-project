@@ -5,7 +5,9 @@
 // DXCHECK: [[SUB:%.*]] = fsub fast <6 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <6 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <6 x half> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <6 x half> @llvm.dx.saturate.v6f16(<6 x half> [[DIV]])
+// DXCHECK: store <6 x half> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <6 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x half> @llvm.dx.saturate.v6f16(<6 x half> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <6 x half> splat (half 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <6 x half> splat (half 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <6 x half> [[SUB2]], %{{.*}}
@@ -17,7 +19,9 @@ half2x3 test_smoothstep_half2x3(half2x3 p0, half2x3 p1, half2x3 p2) { return smo
 // DXCHECK: [[SUB:%.*]] = fsub fast <12 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <12 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <12 x half> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <12 x half> @llvm.dx.saturate.v12f16(<12 x half> [[DIV]])
+// DXCHECK: store <12 x half> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <12 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x half> @llvm.dx.saturate.v12f16(<12 x half> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <12 x half> splat (half 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <12 x half> splat (half 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <12 x half> [[SUB2]], %{{.*}}
@@ -29,7 +33,9 @@ half3x4 test_smoothstep_half3x4(half3x4 p0, half3x4 p1, half3x4 p2) { return smo
 // DXCHECK: [[SUB:%.*]] = fsub fast <16 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <16 x half> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <16 x half> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <16 x half> @llvm.dx.saturate.v16f16(<16 x half> [[DIV]])
+// DXCHECK: store <16 x half> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <16 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x half> @llvm.dx.saturate.v16f16(<16 x half> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <16 x half> splat (half 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <16 x half> splat (half 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <16 x half> [[SUB2]], %{{.*}}
@@ -41,7 +47,9 @@ half4x4 test_smoothstep_half4x4(half4x4 p0, half4x4 p1, half4x4 p2) { return smo
 // DXCHECK: [[SUB:%.*]] = fsub fast <6 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <6 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <6 x float> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <6 x float> @llvm.dx.saturate.v6f32(<6 x float> [[DIV]])
+// DXCHECK: store <6 x float> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <6 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x float> @llvm.dx.saturate.v6f32(<6 x float> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <6 x float> splat (float 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <6 x float> splat (float 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <6 x float> [[SUB2]], %{{.*}}
@@ -53,7 +61,9 @@ float2x3 test_smoothstep_float2x3(float2x3 p0, float2x3 p1, float2x3 p2) { retur
 // DXCHECK: [[SUB:%.*]] = fsub fast <12 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <12 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <12 x float> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <12 x float> @llvm.dx.saturate.v12f32(<12 x float> [[DIV]])
+// DXCHECK: store <12 x float> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <12 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x float> @llvm.dx.saturate.v12f32(<12 x float> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <12 x float> splat (float 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <12 x float> splat (float 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <12 x float> [[SUB2]], %{{.*}}
@@ -65,7 +75,9 @@ float3x4 test_smoothstep_float3x4(float3x4 p0, float3x4 p1, float3x4 p2) { retur
 // DXCHECK: [[SUB:%.*]] = fsub fast <16 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[SUB1:%.*]] = fsub fast <16 x float> %{{.*}}, %{{.*}}
 // DXCHECK: [[DIV:%.*]] = fdiv fast <16 x float> [[SUB]], [[SUB1]]
-// DXCHECK: call fast <16 x float> @llvm.dx.saturate.v16f32(<16 x float> [[DIV]])
+// DXCHECK: store <16 x float> [[DIV]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <16 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x float> @llvm.dx.saturate.v16f32(<16 x float> [[NORMAL]])
 // DXCHECK: [[MUL:%.*]] = fmul fast <16 x float> splat (float 2.000000e+00), %{{.*}}
 // DXCHECK: [[SUB2:%.*]] = fsub fast <16 x float> splat (float 3.000000e+00), [[MUL]]
 // DXCHECK: [[MUL1:%.*]] = fmul fast <16 x float> [[SUB2]], %{{.*}}

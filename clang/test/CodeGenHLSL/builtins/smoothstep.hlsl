@@ -12,7 +12,7 @@
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast half [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast half [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast half [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast half @llvm.dx.saturate.f16(half [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.saturate.f16(half nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast half [[HLSL_SATURATE_I]], 2.000000e+00
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast half 3.000000e+00, [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast half [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -33,7 +33,7 @@ half test_smoothstep_half(half Min, half Max, half X) { return smoothstep(Min, M
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <2 x half> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <2 x half> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <2 x half> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <2 x half> @llvm.dx.saturate.v2f16(<2 x half> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <2 x half> @llvm.dx.saturate.v2f16(<2 x half> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <2 x half> [[HLSL_SATURATE_I]], splat (half 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <2 x half> splat (half 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <2 x half> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -54,7 +54,7 @@ half2 test_smoothstep_half2(half2 Min, half2 Max, half2 X) { return smoothstep(M
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <3 x half> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <3 x half> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <3 x half> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <3 x half> @llvm.dx.saturate.v3f16(<3 x half> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <3 x half> @llvm.dx.saturate.v3f16(<3 x half> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <3 x half> [[HLSL_SATURATE_I]], splat (half 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <3 x half> splat (half 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <3 x half> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -75,7 +75,7 @@ half3 test_smoothstep_half3(half3 Min, half3 Max, half3 X) { return smoothstep(M
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <4 x half> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <4 x half> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <4 x half> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <4 x half> @llvm.dx.saturate.v4f16(<4 x half> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <4 x half> @llvm.dx.saturate.v4f16(<4 x half> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <4 x half> [[HLSL_SATURATE_I]], splat (half 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <4 x half> splat (half 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <4 x half> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -96,7 +96,7 @@ half4 test_smoothstep_half4(half4 Min, half4 Max, half4 X) { return smoothstep(M
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast float [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast float [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast float [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast float @llvm.dx.saturate.f32(float [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.saturate.f32(float nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast float [[HLSL_SATURATE_I]], 2.000000e+00
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast float 3.000000e+00, [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast float [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -117,7 +117,7 @@ float test_smoothstep_float(float Min, float Max, float X) { return smoothstep(M
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <2 x float> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <2 x float> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <2 x float> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <2 x float> @llvm.dx.saturate.v2f32(<2 x float> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <2 x float> @llvm.dx.saturate.v2f32(<2 x float> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <2 x float> [[HLSL_SATURATE_I]], splat (float 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <2 x float> splat (float 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <2 x float> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -138,7 +138,7 @@ float2 test_smoothstep_float2(float2 Min, float2 Max, float2 X) { return smooths
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <3 x float> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <3 x float> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <3 x float> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <3 x float> @llvm.dx.saturate.v3f32(<3 x float> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <3 x float> @llvm.dx.saturate.v3f32(<3 x float> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <3 x float> [[HLSL_SATURATE_I]], splat (float 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <3 x float> splat (float 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <3 x float> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -159,7 +159,7 @@ float3 test_smoothstep_float3(float3 Min, float3 Max, float3 X) { return smooths
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <4 x float> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <4 x float> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <4 x float> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <4 x float> @llvm.dx.saturate.v4f32(<4 x float> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <4 x float> @llvm.dx.saturate.v4f32(<4 x float> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <4 x float> [[HLSL_SATURATE_I]], splat (float 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <4 x float> splat (float 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <4 x float> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]
@@ -180,7 +180,7 @@ float4 test_smoothstep_float4(float4 Min, float4 Max, float4 X) { return smooths
 // CHECK-NEXT:    [[SUB_I:%.*]] = fsub fast <5 x float> [[X]], [[MIN]]
 // CHECK-NEXT:    [[SUB1_I:%.*]] = fsub fast <5 x float> [[MAX]], [[MIN]]
 // CHECK-NEXT:    [[DIV_I:%.*]] = fdiv fast <5 x float> [[SUB_I]], [[SUB1_I]]
-// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast <5 x float> @llvm.dx.saturate.v5f32(<5 x float> [[DIV_I]])
+// CHECK-NEXT:    [[HLSL_SATURATE_I:%.*]] = tail call fast noundef nofpclass(nan inf) <5 x float> @llvm.dx.saturate.v5f32(<5 x float> nofpclass(nan inf) [[DIV_I]])
 // CHECK-NEXT:    [[MUL_I:%.*]] = fmul fast <5 x float> [[HLSL_SATURATE_I]], splat (float 2.000000e+00)
 // CHECK-NEXT:    [[SUB2_I:%.*]] = fsub fast <5 x float> splat (float 3.000000e+00), [[MUL_I]]
 // CHECK-NEXT:    [[TMP0:%.*]] = fmul fast <5 x float> [[HLSL_SATURATE_I]], [[HLSL_SATURATE_I]]

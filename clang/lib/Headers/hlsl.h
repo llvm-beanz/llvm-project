@@ -33,9 +33,6 @@
 // HLSL standard library function declarations/definitions.
 #include "hlsl/hlsl_alias_intrinsics.h"
 #include "hlsl/hlsl_intrinsics.h"
-#if __HLSL_VERSION <= __HLSL_202x
-#include "hlsl/hlsl_compat_overloads.h"
-#endif
 #include "hlsl/hlsl_debugging.h"
 #include "hlsl/hlsl_resources.h"
 

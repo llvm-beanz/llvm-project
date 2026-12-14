@@ -3,8 +3,10 @@
 
 // CHECK-LABEL: test_fmod_half2x3
 // DXCHECK: fdiv fast <6 x half> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <6 x half> @llvm.fabs.v6f16(<6 x half> %{{.*}})
-// DXCHECK: call fast <6 x half> @llvm.dx.frac.v6f16(<6 x half> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x half> @llvm.fabs.v6f16(<6 x half> %{{.*}})
+// DXCHECK: store <6 x half> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <6 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x half> @llvm.dx.frac.v6f16(<6 x half> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <6 x half> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <6 x half> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <6 x i1> [[CMP]], <6 x half> %{{.*}}, <6 x half> [[NEG]]
@@ -14,8 +16,10 @@ half2x3 test_fmod_half2x3(half2x3 p0, half2x3 p1) { return fmod(p0, p1); }
 
 // CHECK-LABEL: test_fmod_half3x4
 // DXCHECK: fdiv fast <12 x half> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <12 x half> @llvm.fabs.v12f16(<12 x half> %{{.*}})
-// DXCHECK: call fast <12 x half> @llvm.dx.frac.v12f16(<12 x half> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x half> @llvm.fabs.v12f16(<12 x half> %{{.*}})
+// DXCHECK: store <12 x half> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <12 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x half> @llvm.dx.frac.v12f16(<12 x half> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <12 x half> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <12 x half> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <12 x i1> [[CMP]], <12 x half> %{{.*}}, <12 x half> [[NEG]]
@@ -25,8 +29,10 @@ half3x4 test_fmod_half3x4(half3x4 p0, half3x4 p1) { return fmod(p0, p1); }
 
 // CHECK-LABEL: test_fmod_half4x4
 // DXCHECK: fdiv fast <16 x half> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <16 x half> @llvm.fabs.v16f16(<16 x half> %{{.*}})
-// DXCHECK: call fast <16 x half> @llvm.dx.frac.v16f16(<16 x half> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x half> @llvm.fabs.v16f16(<16 x half> %{{.*}})
+// DXCHECK: store <16 x half> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <16 x half>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x half> @llvm.dx.frac.v16f16(<16 x half> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <16 x half> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <16 x half> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <16 x i1> [[CMP]], <16 x half> %{{.*}}, <16 x half> [[NEG]]
@@ -36,8 +42,10 @@ half4x4 test_fmod_half4x4(half4x4 p0, half4x4 p1) { return fmod(p0, p1); }
 
 // CHECK-LABEL: test_fmod_float2x3
 // DXCHECK: fdiv fast <6 x float> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <6 x float> @llvm.fabs.v6f32(<6 x float> %{{.*}})
-// DXCHECK: call fast <6 x float> @llvm.dx.frac.v6f32(<6 x float> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x float> @llvm.fabs.v6f32(<6 x float> %{{.*}})
+// DXCHECK: store <6 x float> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <6 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<6 x float> @llvm.dx.frac.v6f32(<6 x float> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <6 x float> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <6 x float> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <6 x i1> [[CMP]], <6 x float> %{{.*}}, <6 x float> [[NEG]]
@@ -47,8 +55,10 @@ float2x3 test_fmod_float2x3(float2x3 p0, float2x3 p1) { return fmod(p0, p1); }
 
 // CHECK-LABEL: test_fmod_float3x4
 // DXCHECK: fdiv fast <12 x float> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <12 x float> @llvm.fabs.v12f32(<12 x float> %{{.*}})
-// DXCHECK: call fast <12 x float> @llvm.dx.frac.v12f32(<12 x float> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x float> @llvm.fabs.v12f32(<12 x float> %{{.*}})
+// DXCHECK: store <12 x float> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <12 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<12 x float> @llvm.dx.frac.v12f32(<12 x float> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <12 x float> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <12 x float> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <12 x i1> [[CMP]], <12 x float> %{{.*}}, <12 x float> [[NEG]]
@@ -58,8 +68,10 @@ float3x4 test_fmod_float3x4(float3x4 p0, float3x4 p1) { return fmod(p0, p1); }
 
 // CHECK-LABEL: test_fmod_float4x4
 // DXCHECK: fdiv fast <16 x float> %{{.*}}, %{{.*}}
-// DXCHECK: [[ABS:%.*]] = call fast <16 x float> @llvm.fabs.v16f32(<16 x float> %{{.*}})
-// DXCHECK: call fast <16 x float> @llvm.dx.frac.v16f32(<16 x float> [[ABS]])
+// DXCHECK: [[ABS:%.*]] = call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x float> @llvm.fabs.v16f32(<16 x float> %{{.*}})
+// DXCHECK: store <16 x float> [[ABS]], ptr [[NORMAL_ADDR:%.*]]
+// DXCHECK-NEXT: [[NORMAL:%.*]] = load <16 x float>, ptr [[NORMAL_ADDR]]
+// DXCHECK: call fast {{(noundef )?(nofpclass\(nan inf\) )?}}<16 x float> @llvm.dx.frac.v16f32(<16 x float> [[NORMAL]])
 // DXCHECK: [[CMP:%.*]] = fcmp fast oge <16 x float> %{{.*}}, zeroinitializer
 // DXCHECK: [[NEG:%.*]] = fneg fast <16 x float> %{{.*}}
 // DXCHECK: [[SEL:%.*]] = select fast <16 x i1> [[CMP]], <16 x float> %{{.*}}, <16 x float> [[NEG]]

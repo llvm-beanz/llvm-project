@@ -11,7 +11,7 @@ using namespace hlsl;
 // CHECK:    [[V2:%.*]] = call {{.*}} float @llvm.sinh.f32(float [[CONVI]])
 // CHECK:    ret float [[V2]]
 float test_sinh_double ( double p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return sinh ( p0 );
 }
 
@@ -20,7 +20,7 @@ float test_sinh_double ( double p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <2 x float> @llvm.sinh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V2]]
 float2 test_sinh_double2 ( double2 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return sinh ( p0 );
 }
 
@@ -29,7 +29,7 @@ float2 test_sinh_double2 ( double2 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <3 x float> @llvm.sinh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V2]]
 float3 test_sinh_double3 ( double3 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return sinh ( p0 );
 }
 
@@ -38,7 +38,7 @@ float3 test_sinh_double3 ( double3 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <4 x float> @llvm.sinh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V2]]
 float4 test_sinh_double4 ( double4 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for sinh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return sinh ( p0 );
 }
 
@@ -47,7 +47,7 @@ float4 test_sinh_double4 ( double4 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} float @llvm.sinh.f32(float [[CONVI]])
 // CHECK:    ret float [[V2]]
 float test_sinh_int ( int p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -56,7 +56,7 @@ float test_sinh_int ( int p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <2 x float> @llvm.sinh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V2]]
 float2 test_sinh_int2 ( int2 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -65,7 +65,7 @@ float2 test_sinh_int2 ( int2 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <3 x float> @llvm.sinh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V2]]
 float3 test_sinh_int3 ( int3 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -74,7 +74,7 @@ float3 test_sinh_int3 ( int3 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <4 x float> @llvm.sinh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V2]]
 float4 test_sinh_int4 ( int4 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -83,7 +83,7 @@ float4 test_sinh_int4 ( int4 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} float @llvm.sinh.f32(float [[CONVI]])
 // CHECK:    ret float [[V2]]
 float test_sinh_uint ( uint p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -92,7 +92,7 @@ float test_sinh_uint ( uint p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <2 x float> @llvm.sinh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V2]]
 float2 test_sinh_uint2 ( uint2 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -101,7 +101,7 @@ float2 test_sinh_uint2 ( uint2 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <3 x float> @llvm.sinh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V2]]
 float3 test_sinh_uint3 ( uint3 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -110,7 +110,7 @@ float3 test_sinh_uint3 ( uint3 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <4 x float> @llvm.sinh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V2]]
 float4 test_sinh_uint4 ( uint4 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -119,7 +119,7 @@ float4 test_sinh_uint4 ( uint4 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} float @llvm.sinh.f32(float [[CONVI]])
 // CHECK:    ret float [[V2]]
 float test_sinh_int64_t ( int64_t p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -128,7 +128,7 @@ float test_sinh_int64_t ( int64_t p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <2 x float> @llvm.sinh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V2]]
 float2 test_sinh_int64_t2 ( int64_t2 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -137,7 +137,7 @@ float2 test_sinh_int64_t2 ( int64_t2 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <3 x float> @llvm.sinh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V2]]
 float3 test_sinh_int64_t3 ( int64_t3 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -146,7 +146,7 @@ float3 test_sinh_int64_t3 ( int64_t3 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <4 x float> @llvm.sinh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V2]]
 float4 test_sinh_int64_t4 ( int64_t4 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -155,7 +155,7 @@ float4 test_sinh_int64_t4 ( int64_t4 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} float @llvm.sinh.f32(float [[CONVI]])
 // CHECK:    ret float [[V2]]
 float test_sinh_uint64_t ( uint64_t p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -164,7 +164,7 @@ float test_sinh_uint64_t ( uint64_t p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <2 x float> @llvm.sinh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V2]]
 float2 test_sinh_uint64_t2 ( uint64_t2 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -173,7 +173,7 @@ float2 test_sinh_uint64_t2 ( uint64_t2 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <3 x float> @llvm.sinh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V2]]
 float3 test_sinh_uint64_t3 ( uint64_t3 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }
 
@@ -182,6 +182,6 @@ float3 test_sinh_uint64_t3 ( uint64_t3 p0 ) {
 // CHECK:    [[V2:%.*]] = call {{.*}} <4 x float> @llvm.sinh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V2]]
 float4 test_sinh_uint64_t4 ( uint64_t4 p0 ) {
-// expected-warning@+1 {{'sinh' is deprecated: In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for sinh is deprecated. Explicitly cast parameters to float types.}}
   return sinh ( p0 );
 }

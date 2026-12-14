@@ -20,31 +20,30 @@ float2 test_clamp_no_second_arg(float2 p0) {
   // expected-error@-1 {{no matching function for call to 'clamp'}}
 }
 
-float test_scalar_first_arg(float p0, float2 p1) {
+float2 test_scalar_first_arg(float p0, float2 p1) {
   return clamp(p0, p1, p1);
-  // expected-error@-1 {{call to 'clamp' is ambiguous}}
+  // expected-warning@-1 {{mismatched vector/scalar lowering for clamp is deprecated}}
 }
 
-float test_scalar_first_arg2(float p0, float2 p1) {
+float2 test_scalar_first_arg2(float p0, float2 p1) {
   return clamp(p0, p0, p1);
-  // expected-error@-1 {{call to 'clamp' is ambiguous}}
+  // expected-warning@-1 {{mismatched vector/scalar lowering for clamp is deprecated}}
 }
 
 float2 test_scalar_first_arg3(float p0, float2 p1) {
   return clamp(p0, p0, p1);
-  // expected-error@-1 {{call to 'clamp' is ambiguous}}
+  // expected-warning@-1 {{mismatched vector/scalar lowering for clamp is deprecated}}
 }
 
-// With implicit conversions, the float2 overload is selected and float3 args
-// are truncated to float2.
+// Normalization selects float2 and diagnoses each truncated argument.
 float2 test_clamp_vector_size_last_arg_mismatch(float3 p0, float2 p1) {
   return clamp(p0, p0, p1);
-  // expected-warning@-1 2{{implicit conversion truncates vector: 'float3' (aka 'vector<float, 3>') to 'vector<float, 2>' (vector of 2 'float' values)}}
+  // expected-warning@-1 2{{implicit conversion truncates vector argument}}
 }
 
 float2 test_clamp_vector_size_ret_mismatch(float3 p0, float3 p1) {
   return clamp(p0, p0, p1);
-  // expected-warning@-1 {{implicit conversion truncates vector: 'float3' (aka 'vector<float, 3>') to 'vector<float, 2>' (vector of 2 'float' values)}}
+  // expected-warning@-1 {{implicit conversion truncates vector:}}
 }
 
 float2 test_clamp_builtin_vector_size_first_arg_mismatch(float3 p0, float2 p1) {
@@ -54,12 +53,10 @@ float2 test_clamp_builtin_vector_size_first_arg_mismatch(float3 p0, float2 p1) {
 
 float test_clamp_scalar_mismatch(float p0, half p1) {
   return clamp(p1, p0, p1);
-  // expected-error@-1 {{call to 'clamp' is ambiguous}}
 }
 
 float2 test_clamp_element_type_mismatch(half2 p0, float2 p1) {
   return clamp(p1, p0, p1);
-  // expected-error@-1 {{call to 'clamp' is ambiguous}}
 }
 
 float2 test_builtin_clamp_float2_splat(float p0, float2 p1) {

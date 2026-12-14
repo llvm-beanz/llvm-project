@@ -28,8 +28,8 @@ half test_length_half(half p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) half @_Z17test_length_half2Dv2_Dh(
 // CHECK-SAME: <2 x half> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v2f16(<2 x half> nofpclass(nan inf) [[P0]], <2 x half> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v2f16(<2 x half> nofpclass(nan inf) [[P0]], <2 x half> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z17test_length_half2Dv2_Dh(
@@ -46,8 +46,8 @@ half test_length_half2(half2 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) half @_Z17test_length_half3Dv3_Dh(
 // CHECK-SAME: <3 x half> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v3f16(<3 x half> nofpclass(nan inf) [[P0]], <3 x half> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v3f16(<3 x half> nofpclass(nan inf) [[P0]], <3 x half> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z17test_length_half3Dv3_Dh(
@@ -64,8 +64,8 @@ half test_length_half3(half3 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) half @_Z17test_length_half4Dv4_Dh(
 // CHECK-SAME: <4 x half> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v4f16(<4 x half> nofpclass(nan inf) [[P0]], <4 x half> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v4f16(<4 x half> nofpclass(nan inf) [[P0]], <4 x half> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z17test_length_half4Dv4_Dh(
@@ -82,8 +82,8 @@ half test_length_half4(half4 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) half @_Z17test_length_half5Dv5_Dh(
 // CHECK-SAME: <5 x half> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast half @llvm.dx.fdot.v5f16(<5 x half> nofpclass(nan inf) [[P0]], <5 x half> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.dx.fdot.v5f16(<5 x half> nofpclass(nan inf) [[P0]], <5 x half> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) half @llvm.sqrt.f16(half nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret half [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) half @_Z17test_length_half5Dv5_Dh(
@@ -117,8 +117,8 @@ float test_length_float(float p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) float @_Z18test_length_float2Dv2_f(
 // CHECK-SAME: <2 x float> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v2f32(<2 x float> nofpclass(nan inf) [[P0]], <2 x float> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v2f32(<2 x float> nofpclass(nan inf) [[P0]], <2 x float> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z18test_length_float2Dv2_f(
@@ -135,8 +135,8 @@ float test_length_float2(float2 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) float @_Z18test_length_float3Dv3_f(
 // CHECK-SAME: <3 x float> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v3f32(<3 x float> nofpclass(nan inf) [[P0]], <3 x float> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v3f32(<3 x float> nofpclass(nan inf) [[P0]], <3 x float> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z18test_length_float3Dv3_f(
@@ -153,8 +153,8 @@ float test_length_float3(float3 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) float @_Z18test_length_float4Dv4_f(
 // CHECK-SAME: <4 x float> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v4f32(<4 x float> nofpclass(nan inf) [[P0]], <4 x float> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v4f32(<4 x float> nofpclass(nan inf) [[P0]], <4 x float> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z18test_length_float4Dv4_f(
@@ -171,8 +171,8 @@ float test_length_float4(float4 p0)
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) float @_Z18test_length_float5Dv5_f(
 // CHECK-SAME: <5 x float> noundef nofpclass(nan inf) [[P0:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // CHECK-NEXT:  [[ENTRY:.*:]]
-// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast float @llvm.dx.fdot.v5f32(<5 x float> nofpclass(nan inf) [[P0]], <5 x float> nofpclass(nan inf) [[P0]])
-// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float [[HLSL_DOT_I]])
+// CHECK-NEXT:    [[HLSL_DOT_I:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.dx.fdot.v5f32(<5 x float> nofpclass(nan inf) [[P0]], <5 x float> nofpclass(nan inf) [[P0]])
+// CHECK-NEXT:    [[TMP0:%.*]] = tail call fast noundef nofpclass(nan inf) float @llvm.sqrt.f32(float nofpclass(nan inf) [[HLSL_DOT_I]])
 // CHECK-NEXT:    ret float [[TMP0]]
 //
 // SPVCHECK-LABEL: define hidden spir_func noundef nofpclass(nan inf) float @_Z18test_length_float5Dv5_f(

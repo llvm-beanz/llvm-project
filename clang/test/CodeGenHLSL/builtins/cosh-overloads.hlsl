@@ -12,7 +12,7 @@ using namespace hlsl;
 // CHECK:    [[V3:%.*]] = call {{.*}} float @llvm.cosh.f32(float [[CONVI]])
 // CHECK:    ret float [[V3]]
 float test_cosh_double ( double p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return cosh ( p0 );
 }
 
@@ -21,7 +21,7 @@ float test_cosh_double ( double p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <2 x float> @llvm.cosh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V3]]
 float2 test_cosh_double2 ( double2 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return cosh ( p0 );
 }
 
@@ -30,7 +30,7 @@ float2 test_cosh_double2 ( double2 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <3 x float> @llvm.cosh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V3]]
 float3 test_cosh_double3 ( double3 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return cosh ( p0 );
 }
 
@@ -39,7 +39,7 @@ float3 test_cosh_double3 ( double3 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <4 x float> @llvm.cosh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V3]]
 float4 test_cosh_double4 ( double4 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
+// expected-warning@+1 {{In 202x 64 bit API lowering for cosh is deprecated. Explicitly cast parameters to 32 or 16 bit types.}}
   return cosh ( p0 );
 }
 
@@ -48,7 +48,7 @@ float4 test_cosh_double4 ( double4 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} float @llvm.cosh.f32(float [[CONVI]])
 // CHECK:    ret float [[V3]]
 float test_cosh_int ( int p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -57,7 +57,7 @@ float test_cosh_int ( int p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <2 x float> @llvm.cosh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V3]]
 float2 test_cosh_int2 ( int2 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -66,7 +66,7 @@ float2 test_cosh_int2 ( int2 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <3 x float> @llvm.cosh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V3]]
 float3 test_cosh_int3 ( int3 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -75,7 +75,7 @@ float3 test_cosh_int3 ( int3 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <4 x float> @llvm.cosh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V3]]
 float4 test_cosh_int4 ( int4 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -84,7 +84,7 @@ float4 test_cosh_int4 ( int4 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} float @llvm.cosh.f32(float [[CONVI]])
 // CHECK:    ret float [[V3]]
 float test_cosh_uint ( uint p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -93,7 +93,7 @@ float test_cosh_uint ( uint p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <2 x float> @llvm.cosh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V3]]
 float2 test_cosh_uint2 ( uint2 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -102,7 +102,7 @@ float2 test_cosh_uint2 ( uint2 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <3 x float> @llvm.cosh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V3]]
 float3 test_cosh_uint3 ( uint3 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -111,7 +111,7 @@ float3 test_cosh_uint3 ( uint3 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <4 x float> @llvm.cosh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V3]]
 float4 test_cosh_uint4 ( uint4 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -120,7 +120,7 @@ float4 test_cosh_uint4 ( uint4 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} float @llvm.cosh.f32(float [[CONVI]])
 // CHECK:    ret float [[V3]]
 float test_cosh_int64_t ( int64_t p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -129,7 +129,7 @@ float test_cosh_int64_t ( int64_t p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <2 x float> @llvm.cosh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V3]]
 float2 test_cosh_int64_t2 ( int64_t2 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -138,7 +138,7 @@ float2 test_cosh_int64_t2 ( int64_t2 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <3 x float> @llvm.cosh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V3]]
 float3 test_cosh_int64_t3 ( int64_t3 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -147,7 +147,7 @@ float3 test_cosh_int64_t3 ( int64_t3 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <4 x float> @llvm.cosh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V3]]
 float4 test_cosh_int64_t4 ( int64_t4 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -156,7 +156,7 @@ float4 test_cosh_int64_t4 ( int64_t4 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} float @llvm.cosh.f32(float [[CONVI]])
 // CHECK:    ret float [[V3]]
 float test_cosh_uint64_t ( uint64_t p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -165,7 +165,7 @@ float test_cosh_uint64_t ( uint64_t p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <2 x float> @llvm.cosh.v2f32(<2 x float> [[CONVI]])
 // CHECK:    ret <2 x float> [[V3]]
 float2 test_cosh_uint64_t2 ( uint64_t2 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -174,7 +174,7 @@ float2 test_cosh_uint64_t2 ( uint64_t2 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <3 x float> @llvm.cosh.v3f32(<3 x float> [[CONVI]])
 // CHECK:    ret <3 x float> [[V3]]
 float3 test_cosh_uint64_t3 ( uint64_t3 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
 
@@ -183,6 +183,6 @@ float3 test_cosh_uint64_t3 ( uint64_t3 p0 ) {
 // CHECK:    [[V3:%.*]] = call {{.*}} <4 x float> @llvm.cosh.v4f32(<4 x float> [[CONVI]])
 // CHECK:    ret <4 x float> [[V3]]
 float4 test_cosh_uint64_t4 ( uint64_t4 p0 ) {
-// expected-warning@+1 {{'cosh' is deprecated: In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
+// expected-warning@+1 {{In 202x int lowering for cosh is deprecated. Explicitly cast parameters to float types.}}
   return cosh ( p0 );
 }
