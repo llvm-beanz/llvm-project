@@ -1366,6 +1366,13 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 worker relocation bookkeeping
+
+The worker allocates its COFF section table from the measured section count
+before requesting the parent arena or mapping relocation storage. Recording
+a mapped section no longer grows a vector. Other compiler allocations and
+worker address lifetimes remain open.
+
 ### W2 worker reflection staging
 
 The compiler worker sizes the complete reflection payload before allocating

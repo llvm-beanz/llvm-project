@@ -124,10 +124,15 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
   };
   Message &M;
   HANDLE Go, Done;
-  std::vector<Section> Sections;
+  std::unique_ptr<Section[]> Sections;
   std::shared_ptr<RemoteLinkState> State;
   std::uint32_t SectionCapacity = 0;
+  std::uint32_t SectionCount = 0;
   bool Failed = false;
+
+  llvm::MutableArrayRef<Section> mappedSections() {
+    return {Sections.get(), SectionCount};
+  }
 
   bool request(Packet P) {
     M.Transfer = P;
@@ -143,7 +148,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
     P.Operation = Kind;
     P.Size = Size;
     P.Alignment = Alignment;
-    if (Failed || !Size || Sections.size() == SectionCapacity || !request(P))
+    if (Failed || !Size || SectionCount == SectionCapacity || !request(P))
       return nullptr;
     auto *Local =
         VirtualAlloc(nullptr, Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -156,7 +161,8 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
       error("Allocate local relocation storage");
       return nullptr;
     }
-    Sections.push_back({Local, M.Transfer.Address, M.Transfer.Section, Size});
+    Sections[SectionCount++] = {Local, M.Transfer.Address, M.Transfer.Section,
+                                Size};
     return static_cast<std::uint8_t *>(Local);
   }
 
@@ -183,13 +189,16 @@ public:
                       std::uint32_t SectionCapacity)
       : M(M), Go(Go), Done(Done), State(std::move(State)),
         SectionCapacity(SectionCapacity) {
+    Sections.reset(new (std::nothrow) Section[SectionCapacity]);
+    if (!Sections)
+      allocationFailure();
     this->State->Managers.push_back(this);
   }
   ~RemoteMemoryManager() override {
     auto &Managers = State->Managers;
     Managers.erase(std::remove(Managers.begin(), Managers.end(), this),
                    Managers.end());
-    for (auto &S : Sections)
+    for (const auto &S : mappedSections())
       if (!VirtualFree(S.Local, 0, MEM_RELEASE)) {
         error("Free local relocation storage");
         ++CleanupFailures;
@@ -212,7 +221,7 @@ public:
 
   void notifyObjectLoaded(llvm::RuntimeDyld &Dyld,
                           const llvm::object::ObjectFile &) override {
-    for (const auto &S : Sections)
+    for (const auto &S : mappedSections())
       Dyld.mapSectionAddress(S.Local, S.Remote);
   }
 
@@ -222,7 +231,7 @@ public:
       auto Address = Info.getSectionLoadAddress(Source);
       if (!Address)
         continue;
-      for (auto &S : Sections) {
+      for (auto &S : mappedSections()) {
         if (S.Remote != Address || S.Described)
           continue;
         Packet P;
@@ -251,7 +260,7 @@ public:
     if (Failed)
       return Fail();
     std::uint64_t Base = UINT64_MAX;
-    for (const auto &S : Sections) {
+    for (const auto &S : mappedSections()) {
       if (!S.Described)
         return Fail();
       Base = std::min(Base, S.Remote);
