@@ -12,8 +12,8 @@
 [numthreads(1, 1, 1)]
 void main() {
   (void)WaveMultiPrefixBitAnd(1u, uint4(1, 2, 4, 8));
-  // availability-error@-1 {{'WaveMultiPrefixBitAnd' is only available on Shader Model 6.5 or newer}}
-  // availability-note@hlsl/hlsl_alias_intrinsics_gen.inc:* {{'WaveMultiPrefixBitAnd' has been marked as being introduced in Shader Model 6.5 here}}
+  // availability-error@-1 {{'WaveMultiPrefixBitAnd<unsigned int>' is only available on Shader Model 6.5 or newer}}
+  // availability-note@hlsl/hlsl_alias_intrinsics_gen.inc:* {{'WaveMultiPrefixBitAnd<unsigned int>' has been marked as being introduced in Shader Model 6.5 here}}
 }
 #else
 void test_arg_count(uint value, uint4 mask) {

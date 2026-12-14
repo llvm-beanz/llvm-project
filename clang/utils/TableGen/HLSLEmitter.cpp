@@ -7,8 +7,8 @@
 //===----------------------------------------------------------------------===//
 //
 // This tablegen backend generates hlsl_alias_intrinsics_gen.inc (alias
-// overloads) and hlsl_inline_intrinsics_gen.inc (inline/detail overloads) for
-// HLSL intrinsic functions.
+// overloads and normalizing templates) and hlsl_inline_intrinsics_gen.inc
+// (inline/detail overloads) for HLSL intrinsic functions.
 //
 //===----------------------------------------------------------------------===//
 
@@ -17,9 +17,9 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/TableGen/Error.h"
 #include "llvm/TableGen/Record.h"
 
 using namespace llvm;
@@ -34,12 +34,6 @@ static constexpr StringLiteral SM6_2 = "6.2";
 static std::string getVectorTypeName(StringRef ElemType, unsigned N) {
   return (ElemType + Twine(N)).str();
 }
-
-static std::string getMatrixTypeName(StringRef ElemType, unsigned Rows,
-                                     unsigned Cols) {
-  return (ElemType + Twine(Rows) + "x" + Twine(Cols)).str();
-}
-
 /// Get the fixed type name string for a VectorType or HLSLType record.
 static std::string getFixedTypeName(const Record *R) {
   if (R->isSubClassOf("VectorType"))
@@ -71,7 +65,8 @@ enum TypeKindEnum {
   TK_ElemType = 1,     ///< Type is the scalar element type (e.g. float).
   TK_VaryingShape = 2, ///< Type uses the varying shape with a fixed element.
   TK_FixedType = 3,    ///< Type is a fixed concrete type (e.g. "half2").
-  TK_Void = 4          ///< Type is void (only valid for return types).
+  TK_Void = 4,         ///< Type is void (only valid for return types).
+  TK_VaryingVector = 5 ///< Fixed vector width with a varying element.
 };
 
 /// Metadata describing how a type (argument or return) varies across overloads.
@@ -91,6 +86,8 @@ struct TypeInfo {
   /// "p1", ... naming. Only meaningful for argument types.
   StringRef Name;
 
+  unsigned VectorSize = 0;
+
   /// Construct a TypeInfo from a TableGen record.
   static TypeInfo resolve(const Record *Rec) {
     TypeInfo TI;
@@ -100,6 +97,9 @@ struct TypeInfo {
       TI.Kind = TK_Varying;
     } else if (Rec->getName() == "VaryingElemType") {
       TI.Kind = TK_ElemType;
+    } else if (Rec->isSubClassOf("VaryingVector")) {
+      TI.Kind = TK_VaryingVector;
+      TI.VectorSize = Rec->getValueAsInt("Size");
     } else if (Rec->isSubClassOf("VaryingShape")) {
       TI.Kind = TK_VaryingShape;
       TI.ShapeElemType =
@@ -113,28 +113,6 @@ struct TypeInfo {
     }
     return TI;
   }
-
-  /// Resolve this type to a concrete type name string.
-  /// \p ElemType is the scalar element type for the current overload.
-  /// \p FormatVarying formats a scalar element type into the shaped type name.
-  std::string
-  toTypeString(StringRef ElemType,
-               function_ref<std::string(StringRef)> FormatVarying) const {
-    switch (Kind) {
-    case TK_Void:
-      return "void";
-    case TK_Varying:
-      return FormatVarying(ElemType);
-    case TK_ElemType:
-      return ElemType.str();
-    case TK_VaryingShape:
-      return FormatVarying(ShapeElemType);
-    case TK_FixedType:
-      assert(!FixedType.empty() && "TK_FixedType requires non-empty FixedType");
-      return FixedType;
-    }
-    llvm_unreachable("unhandled TypeKindEnum");
-  }
 };
 
 } // anonymous namespace
@@ -145,6 +123,8 @@ struct TypeInfo {
 
 static void emitAvailability(raw_ostream &OS, StringRef Version, bool Use16Bit,
                              ArrayRef<StringRef> Stages) {
+  if (Version.empty() && !Stages.empty())
+    Version = "0.0";
   if (!Stages.empty()) {
     for (StringRef Stage : Stages) {
       OS << (Use16Bit ? "_HLSL_16BIT_AVAILABILITY_STAGE"
@@ -172,52 +152,6 @@ static std::string getVersionString(const Record *SM) {
   if (Major == 0 && Minor == 0)
     return "";
   return (Twine(Major) + "." + Twine(Minor)).str();
-}
-
-//===----------------------------------------------------------------------===//
-// Type work item — describes one element type to emit overloads for
-//===----------------------------------------------------------------------===//
-
-namespace {
-
-/// A single entry in the worklist of types to process for an intrinsic.
-struct TypeWorkItem {
-  /// Element type name (e.g. "half", "float"). Empty for fixed-arg-only
-  /// intrinsics with no type expansion.
-  StringRef ElemType;
-
-  /// Version string for the availability attribute (e.g. "6.2"). Empty if
-  /// no availability annotation is needed.
-  std::string Availability;
-
-  /// If true, emit _HLSL_16BIT_AVAILABILITY instead of _HLSL_AVAILABILITY.
-  bool Use16BitAvail = false;
-
-  /// If true, wrap overloads in #ifdef __HLSL_ENABLE_16_BIT / #endif.
-  bool NeedsIfdefGuard = false;
-};
-
-} // anonymous namespace
-
-/// Fixed canonical ordering for overload types. Types are grouped as:
-///   0: conditionally-16-bit (half)
-///   1-2: 16-bit integers (int16_t, uint16_t) — ifdef-guarded
-///   3+: regular types (bool, int, uint, int64_t, uint64_t, float, double)
-/// Within each group, signed precedes unsigned, smaller precedes larger,
-/// and integer types precede floating-point types.
-static int getTypeSortPriority(const Record *ET) {
-  return StringSwitch<int>(ET->getValueAsString("Name"))
-      .Case("half", 0)
-      .Case("int16_t", 1)
-      .Case("uint16_t", 2)
-      .Case("bool", 3)
-      .Case("int", 4)
-      .Case("uint", 5)
-      .Case("int64_t", 7)
-      .Case("uint64_t", 8)
-      .Case("float", 9)
-      .Case("double", 10)
-      .Default(11);
 }
 
 //===----------------------------------------------------------------------===//
@@ -317,46 +251,6 @@ static void emitDeclaration(const OverloadContext &Ctx, StringRef RetType,
   }
 }
 
-/// Emit a single overload declaration by resolving all types through
-/// \p FormatVarying, which maps element types to their shaped form.
-static void emitOverload(const OverloadContext &Ctx, StringRef ElemType,
-                         function_ref<std::string(StringRef)> FormatVarying) {
-  std::string RetType = Ctx.RetType.toTypeString(ElemType, FormatVarying);
-  SmallVector<std::string> ArgTypes;
-  for (const TypeInfo &TI : Ctx.Args)
-    ArgTypes.push_back(TI.toTypeString(ElemType, FormatVarying));
-  emitDeclaration(Ctx, RetType, ArgTypes);
-}
-
-/// Emit a scalar overload for the given element type.
-static void emitScalarOverload(const OverloadContext &Ctx, StringRef ElemType) {
-  emitOverload(Ctx, ElemType, [](StringRef ET) { return ET.str(); });
-}
-
-/// Emit a vector overload for the given element type and vector size.
-static void emitVectorOverload(const OverloadContext &Ctx, StringRef ElemType,
-                               unsigned VecSize) {
-  emitOverload(Ctx, ElemType, [VecSize](StringRef ET) {
-    return getVectorTypeName(ET, VecSize);
-  });
-}
-
-/// Emit a dependent-size vector template overload for the given element type.
-static void emitLongVectorOverload(const OverloadContext &Ctx,
-                                   StringRef ElemType) {
-  emitOverload(Ctx, ElemType, [](StringRef ET) {
-    return ("vector<__detail::enable_if_t<(N > 4), " + ET + ">, N>").str();
-  });
-}
-
-/// Emit a matrix overload for the given element type and matrix dimensions.
-static void emitMatrixOverload(const OverloadContext &Ctx, StringRef ElemType,
-                               unsigned Rows, unsigned Cols) {
-  emitOverload(Ctx, ElemType, [Rows, Cols](StringRef ET) {
-    return getMatrixTypeName(ET, Rows, Cols);
-  });
-}
-
 //===----------------------------------------------------------------------===//
 // Main emission logic
 //===----------------------------------------------------------------------===//
@@ -395,66 +289,14 @@ static void buildOverloadContext(const Record *R, OverloadContext &Ctx) {
       Update16BitFlags(Arg);
     Ctx.Args.push_back(TI);
   }
-}
 
-/// Build the worklist of element types to emit overloads for, sorted in
-/// canonical order (see getTypeSortPriority).
-static void buildWorklist(const Record *R,
-                          SmallVectorImpl<TypeWorkItem> &Worklist,
-                          const OverloadContext &Ctx) {
-  const Record *AvailRec = R->getValueAsDef("Availability");
-  std::string Availability = getVersionString(AvailRec);
-  bool AvailabilityIsAtLeastSM6_2 = AvailRec->getValueAsInt("Major") > 6 ||
-                                    (AvailRec->getValueAsInt("Major") == 6 &&
-                                     AvailRec->getValueAsInt("Minor") >= 2);
-
-  std::vector<const Record *> VaryingTypeRecords =
-      R->getValueAsListOfDefs("VaryingTypes");
-
-  // Populate the availability and guard fields of a TypeWorkItem based on
-  // whether the type is 16-bit, conditionally 16-bit, or a regular type.
-  auto SetAvailability = [&](TypeWorkItem &Item, bool Is16Bit,
-                             bool IsCond16Bit) {
-    Item.NeedsIfdefGuard = Is16Bit;
-    if (Is16Bit || IsCond16Bit) {
-      if (AvailabilityIsAtLeastSM6_2) {
-        Item.Availability = Availability;
-      } else {
-        Item.Use16BitAvail = IsCond16Bit;
-        if (IsCond16Bit)
-          Item.Availability = Availability;
-        else
-          Item.Availability = SM6_2;
-      }
-    } else {
-      Item.Availability = Availability;
-    }
-  };
-
-  // If no Varying types are specified, just add a single work item.
-  // This is for HLSLBuiltin records that don't use Varying types.
-  if (VaryingTypeRecords.empty()) {
-    TypeWorkItem Item;
-    SetAvailability(Item, Ctx.Uses16BitType, Ctx.UsesConditionally16BitType);
-    Worklist.push_back(Item);
-    return;
-  }
-
-  // Sort Varying types so that overloads are always emitted in canonical order.
-  llvm::sort(VaryingTypeRecords, [](const Record *A, const Record *B) {
-    return getTypeSortPriority(A) < getTypeSortPriority(B);
-  });
-
-  // Add a work item for each Varying element type.
-  for (const Record *ElemTy : VaryingTypeRecords) {
-    TypeWorkItem Item;
-    Item.ElemType = ElemTy->getValueAsString("Name");
-    bool Is16Bit = Ctx.Uses16BitType || ElemTy->getValueAsBit("Is16Bit");
-    bool IsCond16Bit = Ctx.UsesConditionally16BitType ||
-                       ElemTy->getValueAsBit("IsConditionally16Bit");
-    SetAvailability(Item, Is16Bit, IsCond16Bit);
-    Worklist.push_back(Item);
-  }
+  if (!R->getValueAsListOfDefs("DeprecatedScalarTypes").empty() &&
+      (R->getValueAsListOfDefs("VaryingTypes").empty() ||
+       Ctx.Args.size() != 2 || llvm::any_of(Ctx.Args, [](const TypeInfo &A) {
+         return A.Kind != TK_Varying;
+       })))
+    PrintFatalError(R,
+                    "mixed-scalar diagnostics require two varying arguments");
 }
 
 /// Emit a Doxygen documentation comment from the Doc field.
@@ -473,104 +315,330 @@ static void emitDocComment(raw_ostream &OS, const Record *R) {
   }
 }
 
-/// Process the worklist: emit all shape variants for each type with
-/// availability annotations and #ifdef guards.
-static void emitWorklistOverloads(raw_ostream &OS, const OverloadContext &Ctx,
-                                  ArrayRef<TypeWorkItem> Worklist,
-                                  ArrayRef<StringRef> Stages,
-                                  bool EmitScalarOverload,
-                                  ArrayRef<int64_t> VectorSizes,
-                                  bool EmitLongVectorOverload,
-                                  ArrayRef<const Record *> MatrixDimensions) {
-  bool InIfdef = false;
-  for (size_t I = 0, E = Worklist.size(); I != E; ++I) {
-    const TypeWorkItem &Item = Worklist[I];
-    if (Item.NeedsIfdefGuard && !InIfdef) {
-      OS << "#ifdef __HLSL_ENABLE_16_BIT\n";
-      InIfdef = true;
-    }
-
-    auto EmitAvail = [&]() {
-      if (!Item.Availability.empty() || Item.Use16BitAvail)
-        emitAvailability(OS, Item.Availability, Item.Use16BitAvail, Stages);
-    };
-
-    if (EmitScalarOverload) {
-      EmitAvail();
-      emitScalarOverload(Ctx, Item.ElemType);
-    }
-    for (int64_t N : VectorSizes) {
-      EmitAvail();
-      emitVectorOverload(Ctx, Item.ElemType, N);
-    }
-    if (EmitLongVectorOverload) {
-      OS << "template <int N>\n";
-      EmitAvail();
-      emitLongVectorOverload(Ctx, Item.ElemType);
-    }
-    for (const Record *MD : MatrixDimensions) {
-      EmitAvail();
-      emitMatrixOverload(Ctx, Item.ElemType, MD->getValueAsInt("Rows"),
-                         MD->getValueAsInt("Cols"));
-    }
-
-    if (InIfdef) {
-      bool NextIsUnguarded = (I + 1 == E) || !Worklist[I + 1].NeedsIfdefGuard;
-      if (NextIsUnguarded) {
-        OS << "#endif\n";
-        InIfdef = false;
-      }
-    }
-
-    OS << "\n";
-  }
-}
-
-/// Emit all overloads for a single HLSLBuiltin record.
-static void emitBuiltinOverloads(raw_ostream &OS, const Record *R) {
+static void emitFixedSignature(raw_ostream &OS, const Record *R) {
   OverloadContext Ctx(OS);
   buildOverloadContext(R, Ctx);
-
-  SmallVector<TypeWorkItem> Worklist;
-  buildWorklist(R, Worklist, Ctx);
-
+  if ((Ctx.RetType.Kind != TK_FixedType && Ctx.RetType.Kind != TK_Void) ||
+      llvm::any_of(Ctx.Args,
+                   [](const TypeInfo &A) { return A.Kind != TK_FixedType; }))
+    PrintFatalError(R, "a varying signature requires an element type set");
   emitDocComment(OS, R);
   OS << "// " << Ctx.FuncName << " overloads\n";
-
-  // Emit a scalar overload if a scalar Varying overload was requested.
-  // If no Varying types are used at all, emit a scalar overload to handle
-  // emitting a single overload for fixed-typed args or arg-less functions.
-  bool EmitScalarOverload = R->getValueAsBit("VaryingScalar") ||
-                            R->getValueAsListOfDefs("VaryingTypes").empty();
-
-  std::vector<int64_t> VectorSizes = R->getValueAsListOfInts("VaryingVecSizes");
-  bool EmitLongVectorOverload = R->getValueAsBit("VaryingLongVector");
-  std::vector<const Record *> MatrixDimensions =
-      R->getValueAsListOfDefs("VaryingMatDims");
+  if (Ctx.Uses16BitType)
+    OS << "#ifdef __HLSL_ENABLE_16_BIT\n";
+  const Record *Availability = R->getValueAsDef("Availability");
+  std::string Version = getVersionString(Availability);
+  bool AtLeast62 = Availability->getValueAsInt("Major") > 6 ||
+                   (Availability->getValueAsInt("Major") == 6 &&
+                    Availability->getValueAsInt("Minor") >= 2);
+  bool Use16Bit = Ctx.UsesConditionally16BitType && !AtLeast62;
+  if (Ctx.Uses16BitType && !AtLeast62)
+    Version = SM6_2;
   SmallVector<StringRef> Stages;
   for (const Record *Stage : R->getValueAsListOfDefs("Stages"))
     Stages.push_back(Stage->getValueAsString("Name"));
-
-  // Sort vector sizes and matrix dimensions for consistent output order.
-  llvm::sort(VectorSizes);
-  llvm::sort(MatrixDimensions, [](const Record *A, const Record *B) {
-    int RowA = A->getValueAsInt("Rows"), RowB = B->getValueAsInt("Rows");
-    if (RowA != RowB)
-      return RowA < RowB;
-    return A->getValueAsInt("Cols") < B->getValueAsInt("Cols");
-  });
-
-  emitWorklistOverloads(OS, Ctx, Worklist, Stages, EmitScalarOverload,
-                        VectorSizes, EmitLongVectorOverload, MatrixDimensions);
+  if (!Version.empty() || Use16Bit || !Stages.empty())
+    emitAvailability(OS, Version, Use16Bit, Stages);
+  SmallVector<std::string> ArgTypes;
+  for (const TypeInfo &A : Ctx.Args)
+    ArgTypes.push_back(A.FixedType);
+  emitDeclaration(Ctx,
+                  Ctx.RetType.Kind == TK_Void ? "void" : Ctx.RetType.FixedType,
+                  ArgTypes);
+  if (Ctx.Uses16BitType)
+    OS << "#endif\n";
+  OS << "\n";
 }
 
-/// Emit alias overloads for a single HLSLBuiltin record.
-/// Skips records that have inline bodies (DetailFunc or Body).
+static bool usesTemplate(const Record *R) {
+  return !R->getValueAsListOfDefs("VaryingTypes").empty();
+}
+
+static void emitNumericTemplate(raw_ostream &OS, const Record *R,
+                                bool Definition) {
+  OverloadContext Ctx(OS);
+  buildOverloadContext(R, Ctx);
+  std::vector<const Record *> Types = R->getValueAsListOfDefs("VaryingTypes");
+  if (llvm::none_of(Ctx.Args, [](const TypeInfo &A) {
+        return A.Kind == TK_Varying || A.Kind == TK_ElemType;
+      }))
+    PrintFatalError(R, "a numeric template requires varying arguments");
+
+  bool Guard = Ctx.Uses16BitType ||
+               (!Types.empty() && llvm::all_of(Types, [](const Record *T) {
+                 return T->getValueAsBit("Is16Bit");
+               }));
+  if (Guard)
+    OS << "#ifdef __HLSL_ENABLE_16_BIT\n";
+  std::string Domain = ("__detail::" + R->getName() + "_types").str();
+  if (!Definition) {
+    OS << "namespace __detail {\nusing " << R->getName() << "_types = ";
+    {
+      auto Default = llvm::find_if(Types, [](const Record *T) {
+        return T->getValueAsString("Name") == "float";
+      });
+      if (Default == Types.end())
+        Default = llvm::find_if(Types, [](const Record *T) {
+          return T->getValueAsString("Name") == "int";
+        });
+      if (Default == Types.end())
+        Default = llvm::find_if(Types, [](const Record *T) {
+          return T->getValueAsString("Name") == "uint";
+        });
+      if (Default != Types.end())
+        std::iter_swap(Types.begin(), Default);
+      OS << (R->getValueAsBit("StrictTypes") ? "strict_element_type_set"
+                                             : "element_type_set")
+         << "<" << Types.front()->getValueAsString("Name");
+      for (const Record *T : ArrayRef(Types).drop_front()) {
+        if (T->getValueAsBit("Is16Bit") && !Guard)
+          OS << "\n#ifdef __HLSL_ENABLE_16_BIT\n";
+        OS << ", " << T->getValueAsString("Name");
+        if (T->getValueAsBit("Is16Bit") && !Guard)
+          OS << "\n#endif\n";
+      }
+      OS << ">";
+    }
+    OS << ";\n} // namespace __detail\n";
+  }
+
+  unsigned Vectors = 0, Matrices = 0;
+  for (int64_t N : R->getValueAsListOfInts("VaryingVecSizes")) {
+    if (N < 1 || N > 4)
+      PrintFatalError(R,
+                      "numeric template vector sizes must be between 1 and 4");
+    Vectors |= 1U << N;
+  }
+  for (const Record *MD : R->getValueAsListOfDefs("VaryingMatDims")) {
+    int64_t Rows = MD->getValueAsInt("Rows"), Cols = MD->getValueAsInt("Cols");
+    if (Rows < 1 || Rows > 4 || Cols < 1 || Cols > 4)
+      PrintFatalError(R,
+                      "numeric template matrix sizes must be between 1 and 4");
+    Matrices |= 1U << ((Rows - 1) * 4 + Cols - 1);
+  }
+  std::string Shapes =
+      ("__detail::intrinsic_shapes<" +
+       Twine(R->getValueAsBit("VaryingScalar") ? "true" : "false") + ", " +
+       Twine(Vectors) + ", " + Twine(Matrices) + ", " +
+       (R->getValueAsBit("VaryingLongVector") ? "true" : "false") + ">")
+          .str();
+  std::string Args, VaryingArgs;
+  SmallVector<unsigned> Deduced;
+  for (const auto &[I, A] : llvm::enumerate(Ctx.Args)) {
+    std::string T = ("T" + Twine(I)).str();
+    switch (A.Kind) {
+    case TK_Varying:
+      Args += ", " + T;
+      VaryingArgs += ", " + T;
+      break;
+    case TK_ElemType:
+      Args += ", __detail::elem_type_t<" + T + ">";
+      break;
+    case TK_VaryingShape:
+      Args += ", __detail::shape_argument<" + T + ">";
+      VaryingArgs += ", " + T;
+      break;
+    default:
+      continue;
+    }
+    Deduced.push_back(I);
+  }
+  std::string Result =
+      "__detail::intrinsic_result_t<" + Domain + ", " + Shapes + Args + ">";
+  auto ResolveType = [&](const TypeInfo &TI, const std::string &T) {
+    switch (TI.Kind) {
+    case TK_Varying:
+      return T;
+    case TK_ElemType:
+      return "__detail::elem_type_t<" + T + ">";
+    case TK_VaryingShape:
+      return ("__detail::rebind_t<" + T + ", " + TI.ShapeElemType + ">").str();
+    case TK_VaryingVector:
+      return ("vector<__detail::elem_type_t<" + T + ">, " +
+              Twine(TI.VectorSize) + ">")
+          .str();
+    case TK_Void:
+      return std::string("void");
+    default:
+      return TI.FixedType;
+    }
+  };
+  auto Resolve = [&](const TypeInfo &TI) { return ResolveType(TI, Result); };
+  if (!Definition && !Ctx.Builtin.empty()) {
+    OS << "namespace __detail {\ntemplate <typename T>\n"
+       << "_HLSL_BUILTIN_ALIAS(" << Ctx.Builtin << ")\n"
+       << ResolveType(Ctx.RetType, "T") << " " << R->getName() << "_builtin(";
+    ListSeparator LS;
+    for (const TypeInfo &A : Ctx.Args)
+      OS << LS << ResolveType(A, "T");
+    OS << ");\n} // namespace __detail\n";
+  }
+  std::string ReturnType = Resolve(Ctx.RetType);
+  if (Ctx.RetType.Kind == TK_FixedType || Ctx.RetType.Kind == TK_Void)
+    ReturnType = "__detail::fixed_type_t<" + Result + ", " +
+                 (Ctx.RetType.Kind == TK_Void ? "void" : ReturnType) + ">";
+  auto GetParamName = [&](unsigned I) {
+    if (!Ctx.Body.empty())
+      return ("__arg" + Twine(I)).str();
+    return Ctx.Args[I].Name.empty() ? ("p" + Twine(I)).str()
+                                    : Ctx.Args[I].Name.str();
+  };
+
+  if (!Definition) {
+    emitDocComment(OS, R);
+    OS << "// " << Ctx.FuncName << " overloads\n";
+  }
+  OS << "template <";
+  ListSeparator LS;
+  for (unsigned I : Deduced)
+    OS << LS << "typename T" << I;
+  OS << ">\n";
+  SmallVector<StringRef> Stages;
+  for (const Record *Stage : R->getValueAsListOfDefs("Stages"))
+    Stages.push_back(Stage->getValueAsString("Name"));
+  std::string Version = getVersionString(R->getValueAsDef("Availability"));
+  if (!Definition && (!Version.empty() || !Stages.empty()))
+    emitAvailability(OS, Version, false, Stages);
+  if (!Definition) {
+    std::vector<const Record *> DeprecatedTypes =
+        R->getValueAsListOfDefs("DeprecatedScalarTypes");
+    for (const Record *First : DeprecatedTypes) {
+      for (const Record *Second : DeprecatedTypes) {
+        if (First == Second)
+          continue;
+        bool GuardPair = !Guard && (First->getValueAsBit("Is16Bit") ||
+                                    Second->getValueAsBit("Is16Bit"));
+        if (GuardPair)
+          OS << "#ifdef __HLSL_ENABLE_16_BIT\n";
+        StringRef FirstName = First->getValueAsString("Name");
+        StringRef SecondName = Second->getValueAsString("Name");
+        OS << "__attribute__((diagnose_if(__detail::is_same<T0, " << FirstName
+           << ">::value && __detail::is_same<T1, " << SecondName
+           << ">::value, \"In 202x mismatched " << FirstName << "/"
+           << SecondName << " lowering for " << Ctx.FuncName
+           << " is deprecated. Explicitly cast parameters.\", \"warning\", "
+              "\"deprecated-declarations\")))\n";
+        if (GuardPair)
+          OS << "#endif\n";
+      }
+    }
+  }
+  if (!Definition && llvm::count_if(Ctx.Args, [](const TypeInfo &A) {
+                       return A.Kind == TK_Varying;
+                     }) > 1)
+    OS << "__attribute__((diagnose_if("
+          "__detail::intrinsic_args<"
+       << "true, true" << VaryingArgs
+       << ">::HasScalar && __detail::intrinsic_args<true, true" << VaryingArgs
+       << ">::HasVector, \"In 202x mismatched vector/scalar lowering for "
+       << Ctx.FuncName
+       << " is deprecated. Explicitly cast parameters.\", \"warning\", "
+          "\"deprecated-declarations\")))\n";
+  for (unsigned I : Deduced) {
+    if (Definition)
+      break;
+    std::string To = Resolve(Ctx.Args[I]);
+    if (Ctx.Args[I].Kind == TK_ElemType) {
+      OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << To
+         << ", T" << I
+         << ">::VectorToScalar, \"implicit conversion turns "
+            "vector to scalar\", \"warning\", \"vector-conversion\")))\n";
+      OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << To
+         << ", T" << I
+         << ">::MatrixToScalar, \"implicit conversion turns "
+            "matrix to scalar\", \"warning\", \"matrix-conversion\")))\n";
+    }
+    OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << To
+       << ", T" << I
+       << ">::TruncatesVector, \"implicit conversion truncates vector "
+          "argument\", "
+          "\"warning\", \"vector-conversion\")))\n";
+    if (Matrices)
+      OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << To
+         << ", T" << I
+         << ">::TruncatesMatrix, \"implicit conversion truncates matrix "
+            "argument\", \"warning\", \"matrix-conversion\")))\n";
+  }
+  if (!Definition &&
+      llvm::any_of(Types,
+                   [](const Record *T) {
+                     return T->getValueAsString("Name") == "float";
+                   }) &&
+      llvm::none_of(Types, [](const Record *T) {
+        return T->getValueAsString("Name") == "double" ||
+               T->getValueAsString("Name") == "int";
+      })) {
+    std::string Common =
+        "typename __detail::common_type<" + Args.substr(2) + ">::Type";
+    OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << Result
+       << ", " << Common
+       << ">::ConvertsDouble, \"In 202x 64 bit API lowering for "
+       << Ctx.FuncName
+       << " is deprecated. Explicitly cast parameters to 32 or 16 bit "
+          "types.\", \"warning\", \"deprecated-declarations\")))\n";
+    OS << "__attribute__((diagnose_if(__detail::intrinsic_conversion<" << Result
+       << ", " << Common << ">::ConvertsInteger, \"In 202x int lowering for "
+       << Ctx.FuncName
+       << " is deprecated. Explicitly cast parameters to float types.\", "
+          "\"warning\", \"deprecated-declarations\")))\n";
+  }
+  if (!Definition && Ctx.IsConvergent)
+    OS << "__attribute__((convergent)) ";
+  OS << ((Ctx.IsConstexpr || !Ctx.Builtin.empty()) &&
+                 Ctx.RetType.Kind != TK_Void
+             ? "constexpr "
+             : "inline ")
+     << ReturnType << " " << Ctx.FuncName << "(";
+  LS = ListSeparator();
+  for (const auto &[I, A] : llvm::enumerate(Ctx.Args)) {
+    OS << LS
+       << (is_contained(Deduced, I) ? ("T" + Twine(I)).str() : A.FixedType)
+       << " " << GetParamName(I);
+  }
+  if (!Definition && Ctx.Builtin.empty())
+    OS << ");\n\n";
+  else {
+    OS << ") {\n";
+    if (!Ctx.Body.empty()) {
+      for (const auto &[I, A] : llvm::enumerate(Ctx.Args))
+        OS << "  " << Resolve(A) << " "
+           << (A.Name.empty() ? ("p" + Twine(I)).str() : A.Name.str()) << " = ("
+           << Resolve(A) << ")__arg" << I << ";\n";
+      OS << "  " << Ctx.Body << "\n";
+    } else {
+      OS << "  return ";
+      if (!Ctx.DetailFunc.empty())
+        OS << "__detail::" << Ctx.DetailFunc;
+      else {
+        OS << "__detail::" << R->getName() << "_builtin";
+        if (llvm::none_of(Ctx.Args, [](const TypeInfo &A) {
+              return A.Kind == TK_Varying;
+            }))
+          OS << "<" << Result << ">";
+      }
+      OS << "(";
+      LS = ListSeparator();
+      for (const auto &[I, A] : llvm::enumerate(Ctx.Args))
+        OS << LS << "(" << Resolve(A) << ")" << GetParamName(I);
+      OS << ");\n";
+    }
+    OS << "}\n\n";
+  }
+  if (Guard)
+    OS << "#endif\n";
+}
+
+/// Emit builtin aliases, normalizing templates, and helper forward
+/// declarations.
 static void emitAliasBuiltin(raw_ostream &OS, const Record *R) {
+  if (usesTemplate(R)) {
+    emitNumericTemplate(OS, R, false);
+    return;
+  }
   if (!R->getValueAsString("DetailFunc").empty() ||
       !R->getValueAsString("Body").empty())
     return;
-  emitBuiltinOverloads(OS, R);
+  emitFixedSignature(OS, R);
 }
 
 /// Emit inline overloads for a single HLSLBuiltin record.
@@ -579,7 +647,11 @@ static void emitInlineBuiltin(raw_ostream &OS, const Record *R) {
   if (R->getValueAsString("DetailFunc").empty() &&
       R->getValueAsString("Body").empty())
     return;
-  emitBuiltinOverloads(OS, R);
+  if (usesTemplate(R)) {
+    emitNumericTemplate(OS, R, true);
+    return;
+  }
+  emitFixedSignature(OS, R);
 }
 
 void clang::EmitHLSLAliasIntrinsics(const RecordKeeper &Records,

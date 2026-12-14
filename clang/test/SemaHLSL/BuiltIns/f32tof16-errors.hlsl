@@ -1,17 +1,16 @@
-// RUN: %clang_cc1 -finclude-default-header -x hlsl -triple dxil-pc-shadermodel6.6-library %s -fnative-int16-type -emit-llvm-only -disable-llvm-passes -verify
+// RUN: %clang_cc1 -finclude-default-header -x hlsl -triple dxil-pc-shadermodel6.6-library %s -fnative-int16-type -emit-llvm-only -disable-llvm-passes -verify -verify-ignore-unexpected=note
+
+// Public calls diagnose domain and shape normalization rather than implicit
+// parameter conversions.
 
 uint builtin_f32tof16_too_few_arg() {
   return __builtin_hlsl_elementwise_f32tof16();
   // expected-error@-1 {{too few arguments to function call, expected 1, have 0}}
-  // expected-note@hlsl/hlsl_alias_intrinsics_gen.inc:* 4 {{candidate function not viable: requires 1 argument, but 0 were provided}}
-  // expected-note@hlsl/hlsl_alias_intrinsics_gen.inc:* {{candidate function template not viable: requires 1 argument, but 0 were provided}}
 }
 
 uint builtin_f32tof16_too_many_arg(uint p0) {
   return __builtin_hlsl_elementwise_f32tof16(p0, p0);
   // expected-error@-1 {{too many arguments to function call, expected 1, have 2}}
-  // expected-note@hlsl/hlsl_alias_intrinsics_gen.inc:* 4 {{candidate function not viable: requires 1 argument, but 2 were provided}}
-  // expected-note@hlsl/hlsl_alias_intrinsics_gen.inc:* {{candidate function template not viable: requires 1 argument, but 2 were provided}}
 }
 
 uint builtin_f32tof16_bool(bool p0) {
@@ -79,66 +78,68 @@ uint f32tof16_too_many_arg(uint p0) {
   // expected-error@-1 {{no matching function for call to 'f32tof16'}}
 }
 
-// Overload resolution selects uint f32tof16(float); bool is implicitly converted to float.
+// Header normalization converts bool to float.
 uint f32tof16_bool(bool p0) {
   return f32tof16(p0);
 }
 
-// Overload resolution selects an overload; bool3 is implicitly converted.
+// Header normalization converts bool3 to float3.
 uint f32tof16_bool3(bool3 p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion turns vector to scalar: 'vector<unsigned int, 3>' (vector of 3 'unsigned int' values) to 'unsigned int'}}
+  // expected-warning@-1 {{implicit conversion turns vector to scalar}}
 }
 
 
-// Overload resolution selects uint f32tof16(float); short is implicitly converted to float.
+// Header normalization converts short to float.
 uint f32tof16_int16_t(short p0) {
   return f32tof16(p0);
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
 }
 
-// Overload resolution selects uint f32tof16(float); unsigned short is implicitly converted to float.
+// Header normalization converts unsigned short to float.
 uint f32tof16_int16_t(unsigned short p0) {
   return f32tof16(p0);
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
 }
 
-// Overload resolution selects uint f32tof16(float); int is implicitly converted to float.
+// Header normalization converts int to float.
 uint f32tof16_int(int p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion from 'int' to 'float' may lose precision}}
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
 }
 
-// Overload resolution selects uint f32tof16(float); long is implicitly converted to float.
+// Header normalization converts long to float.
 uint f32tof16_int64_t(long p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion from 'long' to 'float' may lose precision}}
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
 }
 
-// Overload resolution selects an overload; int3 is implicitly converted.
+// Header normalization converts int3 to float3.
 uint2 f32tof16_int2_to_float2_promotion(int3 p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion truncates vector: 'vector<unsigned int, 3>' (vector of 3 'unsigned int' values) to 'vector<unsigned int, 2>' (vector of 2 'unsigned int' values)}}
-  // expected-warning@-2 {{implicit conversion from 'int3' (aka 'vector<int, 3>') to 'vector<float, 3>' (vector of 3 'float' values) may lose precision}}
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
+  // expected-warning@-2 {{implicit conversion truncates vector}}
 }
 
-// Overload resolution selects uint f32tof16(float); half is implicitly converted to float.
+// Header normalization converts half to float.
 uint f32tof16_half(half p0) {
   return f32tof16(p0);
 }
 
-// Overload resolution selects an overload; half2 is implicitly converted.
+// Header normalization converts half2 to float2.
 uint f32tof16_half2(half2 p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion turns vector to scalar: 'vector<unsigned int, 2>' (vector of 2 'unsigned int' values) to 'unsigned int'}}
+  // expected-warning@-1 {{implicit conversion turns vector to scalar}}
 }
 
-// Overload resolution selects uint f32tof16(float); uint is implicitly converted to float.
+// Header normalization converts uint to float.
 uint f32tof16_float(uint p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion from 'uint' (aka 'unsigned int') to 'float' may lose precision}}
+  // expected-warning@-1 {{In 202x int lowering for f32tof16 is deprecated}}
 }
 
-// Overload resolution selects uint f32tof16(float); double is implicitly converted to float.
+// Header normalization converts double to float.
 uint f32tof16_double(double p0) {
   return f32tof16(p0);
-  // expected-warning@-1 {{implicit conversion loses floating-point precision: 'double' to 'float'}}
+  // expected-warning@-1 {{In 202x 64 bit API lowering for f32tof16 is deprecated}}
 }

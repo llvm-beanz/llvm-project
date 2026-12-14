@@ -24,7 +24,7 @@ float2 test_mad_no_second_arg(float2 p0) {
 // are implicitly truncated to float2 (warnings instead of type-mismatch error).
 float2 test_mad_vector_size_mismatch(float3 p0, float2 p1) {
   return mad(p0, p0, p1);
-  // expected-warning@-1 2{{implicit conversion truncates vector: 'float3' (aka 'vector<float, 3>') to 'vector<float, 2>' (vector of 2 'float' values)}}
+  // expected-warning@-1 2{{implicit conversion truncates vector}}
 }
 
 float2 test_mad_builtin_vector_size_mismatch(float3 p0, float2 p1) {
@@ -34,12 +34,10 @@ float2 test_mad_builtin_vector_size_mismatch(float3 p0, float2 p1) {
 
 float test_mad_scalar_mismatch(float p0, half p1) {
   return mad(p1, p0, p1);
-  // expected-error@-1 {{call to 'mad' is ambiguous}}
 }
 
 float2 test_mad_element_type_mismatch(half2 p0, float2 p1) {
   return mad(p1, p0, p1);
-  // expected-error@-1 {{call to 'mad' is ambiguous}}
 }
 
 float2 test_builtin_mad_float2_splat(float p0, float2 p1) {

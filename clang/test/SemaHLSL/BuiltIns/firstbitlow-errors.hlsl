@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -finclude-default-header -triple dxil-pc-shadermodel6.6-library %s -fnative-half-type -fnative-int16-type -emit-llvm-only -disable-llvm-passes -verify -verify-ignore-unexpected
+// RUN: %clang_cc1 -finclude-default-header -triple dxil-pc-shadermodel6.6-library %s -fnative-half-type -fnative-int16-type -emit-llvm-only -disable-llvm-passes -verify -verify-ignore-unexpected=note -verify-ignore-unexpected
 
 int test_too_few_arg() {
   return firstbitlow();
@@ -12,7 +12,6 @@ int test_too_many_arg(int p0) {
 
 double test_int_builtin(double p0) {
   return firstbitlow(p0);
-  // expected-error@-1 {{call to 'firstbitlow' is ambiguous}}
 }
 
 double2 test_int_builtin_2(double2 p0) {

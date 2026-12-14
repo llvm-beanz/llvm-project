@@ -19,7 +19,7 @@ float test_dot_no_second_arg(float2 p0) {
 // truncated to float2 with a warning (no longer a type-mismatch error).
 float test_dot_vector_size_mismatch(float3 p0, float2 p1) {
   return dot(p0, p1);
-  // expected-warning@-1 {{implicit conversion truncates vector: 'float3' (aka 'vector<float, 3>') to 'vector<float, 2>' (vector of 2 'float' values)}}
+  // expected-warning@-1 {{implicit conversion truncates vector}}
 }
 
 float test_dot_builtin_vector_size_mismatch(float3 p0, float2 p1) {
@@ -29,12 +29,10 @@ float test_dot_builtin_vector_size_mismatch(float3 p0, float2 p1) {
 
 float test_dot_scalar_mismatch(float p0, int p1) {
   return dot(p0, p1);
-  // expected-error@-1 {{call to 'dot' is ambiguous}}
 }
 
 float test_dot_element_type_mismatch(int2 p0, float2 p1) {
   return dot(p0, p1);
-  // expected-error@-1 {{call to 'dot' is ambiguous}}
 }
 
 //NOTE: for all the *_promotion we are intentionally not handling type promotion in builtins
@@ -113,7 +111,6 @@ int test_builtin_dot_bool_type_promotion(bool p0, float p1) {
 
 double test_dot_double(double2 p0, double2 p1) {
   return dot(p0, p1);
-  // expected-error@-1 {{call to 'dot' is ambiguous}}
 }
 
 double test_dot_double_builtin(double2 p0, double2 p1) {

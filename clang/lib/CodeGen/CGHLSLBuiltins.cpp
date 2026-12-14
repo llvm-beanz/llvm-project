@@ -716,7 +716,7 @@ Value *CodeGenFunction::EmitHLSLBuiltinExpr(unsigned BuiltinID,
     Value *OpB = EmitScalarExpr(E->getArg(1));
     QualType Arg0Ty = E->getArg(0)->getType();
     uint64_t NumElements = Arg0Ty->castAs<VectorType>()->getNumElements();
-    assert(Arg0Ty == E->getArg(1)->getType() &&
+    assert(getContext().hasSameType(Arg0Ty, E->getArg(1)->getType()) &&
            "AddUint64 operand types must match");
     assert(Arg0Ty->hasIntegerRepresentation() &&
            "AddUint64 operands must have an integer representation");

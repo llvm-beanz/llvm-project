@@ -12,6 +12,38 @@
 namespace hlsl {
 namespace __detail {
 
+template <typename T>
+_HLSL_BUILTIN_ALIAS(__builtin_elementwise_abs)
+T abs_builtin(T);
+
+template <typename T>
+constexpr enable_if_t<__is_unsigned(elem_type_t<T>), T> abs_impl(T V) {
+  return V;
+}
+
+template <typename T>
+constexpr enable_if_t<!__is_unsigned(elem_type_t<T>), T> abs_impl(T V) {
+  return abs_builtin(V);
+}
+
+template <typename T>
+_HLSL_BUILTIN_ALIAS(__builtin_hlsl_dot)
+elem_type_t<T> dot_builtin(T, T);
+
+template <typename T> constexpr elem_type_t<T> dot_impl(T X, T Y) {
+  // One-element vectors need scalar multiplication, not a dot intrinsic.
+  using ArgT = conditional_t<is_same<T, vector<elem_type_t<T>, 1>>::value,
+                             elem_type_t<T>, T>;
+  return dot_builtin((ArgT)X, (ArgT)Y);
+}
+
+// Double vectors do not have a dot intrinsic.
+template <int N> double dot_impl(vector<double, N> X, vector<double, N> Y) {
+  double Sum = X[0] * Y[0];
+  [unroll] for (int I = 1; I < N; ++I) Sum = mad(X[I], Y[I], Sum);
+  return Sum;
+}
+
 template <typename T, int N> constexpr bool all_impl(vector<T, N> V) {
   return __builtin_reduce_and(
       __builtin_convertvector(V != static_cast<T>(0), vector<bool, N>));
@@ -52,21 +84,6 @@ constexpr float dot2add_impl(half2 a, half2 b, float c) {
 #else
   return dot(a, b) + c;
 #endif
-}
-
-template <typename T, int N>
-constexpr enable_if_t<!is_same<double, T>::value, T>
-mul_vec_impl(vector<T, N> x, vector<T, N> y) {
-  return dot(x, y);
-}
-
-// Double vectors do not have a dot intrinsic, so expand manually.
-template <typename T, int N>
-enable_if_t<is_same<double, T>::value, T> mul_vec_impl(vector<T, N> x,
-                                                       vector<T, N> y) {
-  T sum = x[0] * y[0];
-  [unroll] for (int i = 1; i < N; ++i) sum = mad(x[i], y[i], sum);
-  return sum;
 }
 
 template <typename T>
