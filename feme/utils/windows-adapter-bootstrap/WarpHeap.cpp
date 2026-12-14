@@ -1504,6 +1504,10 @@ HRESULT readSharedTextureLayout(HeapState &State,
   State.ByteSize = Layout.PayloadSize;
   return S_OK;
 #else
+  (void)State;
+  (void)Info;
+  (void)Desc;
+  (void)Geometry;
   return E_NOTIMPL;
 #endif
 }
