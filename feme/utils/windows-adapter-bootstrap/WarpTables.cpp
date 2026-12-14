@@ -5430,8 +5430,8 @@ HRESULT executeRecording(CommandQueue *State,
           }
         if (SUCCEEDED(Result))
           for (UINT I = 0; I < Command->QueryCount; ++I) {
-            auto *Target =
-                static_cast<char *>(Destination) + I * Data->resultSize();
+            auto *Target = static_cast<char *>(Destination) +
+                           UINT64(I) * Data->resultSize();
             if (Data->Statistics) {
               D3D12DDI_QUERY_DATA_PIPELINE_STATISTICS Statistics{};
               Statistics.CSInvocations =

@@ -1366,6 +1366,15 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 query resolve byte offsets
+
+The native query resolve uses a 64-bit byte offset for each result, matching
+the 64-bit range checked at recording and execution. This prevents a result
+past 4 GiB from wrapping back into the beginning of a valid destination
+range under an explicit large budget. The focused public query and
+predication suite exercises ordinary ranges; it does not allocate a 4 GiB
+fixture on the shared host.
+
 ### W2 worker completion image admission
 
 The admitted worker supervisor now checks identity and full mapping extent
