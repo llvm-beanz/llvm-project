@@ -157230,3 +157230,13 @@ Remaining W2: default service routing, service groupshared quota proof,
 remaining stock import parity (two-plane depth, CPU-visible custom heaps,
 cross-adapter, MSAA, tiled, tile pools, P208/V208/V408), residency and the
 W2(a)/(b)/(d) matrices.
+
+# W2 service groupshared quota dominance
+
+Implementation commit 1a1a63040611. The native service fixture calibrates the
+groupshared DXIL shader's minimum compile headroom (656,368 bytes) against the
+retained shader charge (394,208), the exact pipeline charge (387) and the
+32 KiB maximum groupshared extent. Public service pipeline creation is
+therefore denied at the compile phase before groupshared workspace. The
+warp-compiler-dxil lit test passes (build-rel\w2-gs-dominance.log). Next:
+default service routing.
