@@ -156909,3 +156909,21 @@ actual retirement; complete loader/thread/address/LLVM/ORC accounting and
 default routing. Unknown foreign layouts still need a verified Windows import
 or clean-refusal contract, or an approved architecture decision. The remaining
 public operation matrices and W2 closure are not satisfied.
+
+# W2 native service groupshared quota checkpoint
+
+Use the native frontend linked only to the service runtime to separate shader
+compilation and DDI PSO allocation. Compile the existing groupshared DXIL
+control through the real admitted worker before measuring the PSO delta.
+One byte less than the measured delta reaches the actual groupshared failure
+diagnostic without publishing a pipeline or modifying private storage.
+Exact headroom admits it and consumes the remainder; destruction restores
+the previous ledger charge. The original shader and device remain live and
+the process never loads the compatibility compiler.
+
+The assertion-enabled native build and four related DXIL/raw/vertex lit
+fixtures pass in 21.98s. Logs: `build-rel\feme-w2-native-groupshared-final-{build,lit}.log`.
+The preceding dispatch/control checkpoint also passed full check-feme:
+4620 passed, 15 skipped, 11 unsupported, no failures, in 672.40s.
+The new test is native DDI evidence, not proof of equivalent public PSO
+failure or justification to return worker quota before actual retirement.
