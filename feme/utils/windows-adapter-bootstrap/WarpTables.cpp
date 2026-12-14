@@ -2119,6 +2119,8 @@ HRESULT APIENTRY createPipeline(
   auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
   if (!Owner || !Pipeline.pDrvPrivate)
     return E_INVALIDARG;
+  if (HRESULT Result = Owner->QueueRemovalResult.load(); FAILED(Result))
+    return Result;
   {
     CommandObjectAccess Access;
     if (*findCommandObject(Pipelines, Pipeline.pDrvPrivate))

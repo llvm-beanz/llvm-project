@@ -1373,6 +1373,14 @@ reserving metadata or publishing a root signature. The regression checks
 untouched private storage, the root registry, and exact quota recovery.
 Shader and pipeline creation and broader queue-removal coverage remain open.
 
+### W2 pipeline creation after device removal
+
+The native pipeline creation callback returns the retained removal cause
+before checking the shader registry, reserving metadata or acquiring a
+compiled pipeline. The compiler-backed DDI regression checks the exact error,
+untouched private storage, live pipeline/shader counts and exact quota.
+Shader creation and broader queue-removal coverage remain open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead

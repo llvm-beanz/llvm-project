@@ -2733,6 +2733,31 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     return false;
   Storage PipelineStorage(PipelineSize);
   D3D12DDI_HPIPELINESTATE Pipeline{PipelineStorage.data()};
+  {
+    UINT64 Limit = 0, Before = 0, After = 0;
+    std::memset(PipelineStorage.data(), 0x5a, PipelineSize);
+    if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+      return false;
+    Owner.QueueRemovalResult = DXGI_ERROR_DEVICE_RESET;
+    HRESULT Result =
+        Core.pfnCreatePipelineState(Device, &PipelineArgs, Pipeline, {});
+    Owner.QueueRemovalResult = S_OK;
+    const auto *Begin =
+        static_cast<const unsigned char *>(PipelineStorage.data());
+    bool Rejected = Result == DXGI_ERROR_DEVICE_RESET && !Owner.LivePipelines &&
+                    Owner.LiveCompiledShaders == 1 &&
+                    std::all_of(Begin, Begin + PipelineSize,
+                                [](auto Byte) { return Byte == 0x5a; }) &&
+                    feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+                    Before == After;
+    if (Result == S_OK)
+      Core.pfnDestroyPipelineState(Device, Pipeline);
+    if (!Rejected) {
+      std::fprintf(stderr, "Removed-device pipeline creation: 0x%08lx\n",
+                   Result);
+      return false;
+    }
+  }
   Good &= testObjectMemoryAdmission(
       PipelineSize, PipelineSize,
       [&](void *Data) {
