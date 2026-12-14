@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint307 reuses that public shared-buffer oracle with a synchronous
+quota-held probe. The service-only compiler-admission fixture prepares a
+valid empty compute program/root, retains its shared payload while imported
+owners fill an explicit1GiB allowance, and requires clean public pipeline OOM
+with null output and device health before/after eviction and residency.
+Retire owners in bounded4MiB steps until a real compiler transaction succeeds.
+Source diagnostics identify actual denied worker-window, inspection-mapping
+and final startup-image admissions; preserve original errors and accounting.
+
+The recovered program must execute a dispatch and bounded fence without the
+in-process FeMe compiler DLL; the existing shared-buffer oracle then checks
+retained payload/guards and backing recovery. Profile246 adds this separate
+experimental service gate, not a replacement for the existing eleven-phase
+fixture or approval of default worker policy. Fine-grained parent-adoption
+and other equivalent quota phases plus complete loader/thread/address policy
+remain open.
+
 Checkpoint306 adds an explicit public shared-quota control, separate from the
 existing eleven-phase memory-admission fixture. Repeated known-layout imports
 of one4MiB shared buffer must create distinct resource owners, reach clean

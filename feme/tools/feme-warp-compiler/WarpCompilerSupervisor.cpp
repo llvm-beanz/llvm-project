@@ -225,8 +225,10 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
       reinterpret_cast<wchar_t *>(Scratch.Data), PathCapacity);
   feme::warp::CompilerMemoryLease WorkerCharge;
   Result = WorkerCharge.reserve(&Artifact.Memory, WorkerLimit);
-  if (Result)
+  if (Result) {
+    std::fputs("FeMe WARP compiler: worker window admission failed\n", stderr);
     return Result;
+  }
   CompilerHandle Job(CleanupCounter, CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return nativeFailure("CreateJobObjectW");

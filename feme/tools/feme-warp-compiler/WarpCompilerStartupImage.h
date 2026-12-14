@@ -295,8 +295,11 @@ struct CompilerStartupImage {
   HRESULT inspectFile(HANDLE File, SIZE_T &Bytes) {
     feme::warp::CompilerMemoryLease MappingCharge;
     auto Result = MappingCharge.reserve(&Memory, Bytes);
-    if (Result)
+    if (Result) {
+      std::fputs("FeMe WARP compiler: worker inspection admission failed\n",
+                 stderr);
       return Result;
+    }
     HANDLE Mapping = CreateFileMappingW(
         File, nullptr, PAGE_READONLY | SEC_IMAGE, 0, 0, nullptr);
     if (!Mapping)
@@ -424,8 +427,11 @@ struct CompilerStartupImage {
       return detail::imageFailure("Overflowed worker startup allowance");
     }
     Result = Next.Charge.reserve(&Next.Memory, Next.bytes());
-    if (Result)
+    if (Result) {
+      std::fputs("FeMe WARP compiler: worker startup image admission failed\n",
+                 stderr);
       return Result;
+    }
     Charge.swap(Next.Charge);
     std::swap(File, Next.File);
     std::swap(ImageBytes, Next.ImageBytes);

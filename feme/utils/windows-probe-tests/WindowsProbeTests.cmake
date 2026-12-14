@@ -61,13 +61,18 @@ function(feme_add_probe_test)
   set(test_dir "${CMAKE_CURRENT_BINARY_DIR}/lit/$<CONFIG>")
   if(TEST_TIMEOUT)
     string(APPEND test_dir "/timeout-${TEST_TIMEOUT}")
-    set(FEME_PROBE_TIMEOUT "${TEST_TIMEOUT}")
-    set(timeout_config
-      "${CMAKE_CURRENT_BINARY_DIR}/lit/timeout-${TEST_TIMEOUT}.cfg.py")
-    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lit.cfg.py.in"
-      "${timeout_config}" @ONLY)
-    file(GENERATE OUTPUT "${test_dir}/lit.cfg.py"
-      INPUT "${timeout_config}")
+    get_property(timeout_configured DIRECTORY
+      PROPERTY "FEME_PROBE_TIMEOUT_${TEST_TIMEOUT}")
+    if(NOT timeout_configured)
+      set(FEME_PROBE_TIMEOUT "${TEST_TIMEOUT}")
+      set(timeout_config
+        "${CMAKE_CURRENT_BINARY_DIR}/lit/timeout-${TEST_TIMEOUT}.cfg.py")
+      configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lit.cfg.py.in"
+        "${timeout_config}" @ONLY)
+      file(GENERATE OUTPUT "${test_dir}/lit.cfg.py"
+        INPUT "${timeout_config}")
+      set_property(DIRECTORY PROPERTY "FEME_PROBE_TIMEOUT_${TEST_TIMEOUT}" TRUE)
+    endif()
   endif()
   file(GENERATE
     OUTPUT "${test_dir}/${TEST_NAME}.test"

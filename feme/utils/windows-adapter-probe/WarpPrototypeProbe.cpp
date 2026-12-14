@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -532,8 +533,11 @@ HRESULT exerciseBuffer(ID3D12Device *Device,
   return report("GetDeviceRemovedReason", Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed,
-                             bool Quota, UINT &QuotaImportCount) {
+HRESULT exerciseSharedBuffer(
+    ID3D12Device *Device, bool Open, bool Placed, bool Quota,
+    UINT &QuotaImportCount,
+    const std::function<HRESULT(std::vector<ComPtr<ID3D12Resource>> &)> &Probe =
+        {}) {
   QuotaImportCount = 0;
   constexpr UINT Bytes = 4097, PayloadBytes = 193, SourceOffset = 19,
                  DestinationOffset = 33;
@@ -702,6 +706,8 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed,
       return report("Shared quota import bound reached without denial", E_FAIL);
     };
     Result = Fill();
+    if (SUCCEEDED(Result) && Probe)
+      Result = Probe(QuotaImports);
   } else if (Placed)
     Result =
         report("Open shared heap",
@@ -777,6 +783,120 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed,
   }
   return S_OK;
 }
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
+  constexpr char Code[] = "[numthreads(1,1,1)] void main() {}";
+  ComPtr<ID3DBlob> Shader, RootBlob, Errors;
+  HRESULT Result =
+      report("Compile service quota input",
+             D3DCompile(Code, sizeof(Code) - 1, "service-quota", nullptr,
+                        nullptr, "main", "cs_5_0", 0, 0, &Shader, &Errors));
+  if (FAILED(Result))
+    return Result;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  Result =
+      report("Serialize service quota root",
+             D3D12SerializeRootSignature(
+                 &RootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &RootBlob, &Errors));
+  if (FAILED(Result))
+    return Result;
+  ComPtr<ID3D12RootSignature> Root;
+  Result = report("Create service quota root",
+                  Device->CreateRootSignature(0, RootBlob->GetBufferPointer(),
+                                              RootBlob->GetBufferSize(),
+                                              IID_PPV_ARGS(&Root)));
+  if (FAILED(Result))
+    return Result;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC Desc{};
+  Desc.pRootSignature = Root.Get();
+  Desc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
+  auto Probe = [&](std::vector<ComPtr<ID3D12Resource>> &Owners) -> HRESULT {
+    ComPtr<ID3D12PipelineState> Pipeline;
+    auto Attempt = [&](const char *Label) -> HRESULT {
+      Pipeline.Reset();
+      HRESULT Created = report(Label, Device->CreateComputePipelineState(
+                                          &Desc, IID_PPV_ARGS(&Pipeline)));
+      if (Device->GetDeviceRemovedReason() != S_OK)
+        return report("Service compiler quota removed the device", E_FAIL);
+      if ((Created == S_OK && Pipeline) ||
+          (Created == E_OUTOFMEMORY && !Pipeline))
+        return Created;
+      return report("Unexpected service compiler quota result",
+                    FAILED(Created) ? Created : E_UNEXPECTED);
+    };
+    if (Attempt("Service compiler quota at shared limit") != E_OUTOFMEMORY ||
+        Owners.empty())
+      return report("Service compiler quota lacked initial denial", E_FAIL);
+    ID3D12Pageable *Pageable = Owners.front().Get();
+    HRESULT Status =
+        report("Evict service quota owner", Device->Evict(1, &Pageable));
+    if (FAILED(Status))
+      return Status;
+    if (Attempt("Service compiler quota after eviction") != E_OUTOFMEMORY)
+      return report("Eviction incorrectly credited service compiler quota",
+                    E_FAIL);
+    Status = report("Remake service quota owner resident",
+                    Device->MakeResident(1, &Pageable));
+    if (FAILED(Status))
+      return Status;
+    if (Attempt("Service compiler quota after residency") != E_OUTOFMEMORY)
+      return report("Residency incorrectly credited service compiler quota",
+                    E_FAIL);
+    unsigned Denials = 3;
+    auto Before = Owners.size();
+    for (;;) {
+      if (Owners.size() <= 1)
+        return report("Service compiler quota lacked bounded recovery", E_FAIL);
+      Owners.pop_back();
+      Status = Attempt("Probe service compiler quota after owner retirement");
+      if (Status == S_OK)
+        break;
+      if (Status != E_OUTOFMEMORY)
+        return Status;
+      ++Denials;
+    }
+    D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+    ComPtr<ID3D12CommandQueue> Queue;
+    ComPtr<ID3D12CommandAllocator> Allocator;
+    ComPtr<ID3D12GraphicsCommandList> List;
+    ComPtr<ID3D12Fence> Fence;
+    Status = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+    if (SUCCEEDED(Status))
+      Status = Device->CreateCommandAllocator(QueueDesc.Type,
+                                              IID_PPV_ARGS(&Allocator));
+    if (SUCCEEDED(Status))
+      Status = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                         Pipeline.Get(), IID_PPV_ARGS(&List));
+    if (SUCCEEDED(Status))
+      Status =
+          Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+    if (FAILED(Status))
+      return report("Create recovered service quota dispatch", Status);
+    List->SetComputeRootSignature(Root.Get());
+    List->Dispatch(1, 1, 1);
+    Status = report("Close recovered service quota dispatch", List->Close());
+    if (FAILED(Status))
+      return Status;
+    ID3D12CommandList *Submit = List.Get();
+    Queue->ExecuteCommandLists(1, &Submit);
+    Status = report("Recovered service quota dispatch fence",
+                    waitQueue(Queue.Get(), Fence.Get(), 1));
+    if (FAILED(Status))
+      return Status;
+    if (Device->GetDeviceRemovedReason() != S_OK ||
+        GetModuleHandleW(L"feme_warp_compiler.dll"))
+      return report("Recovered service quota health or compiler isolation",
+                    E_FAIL);
+    std::printf("Service compiler quota recovery denials=%u retired=%zu "
+                "dispatch=1 fence=1 healthy=1 compiler-free=1: PASS\n",
+                Denials, Before - Owners.size());
+    return S_OK;
+  };
+  UINT Imports = 0;
+  return exerciseSharedBuffer(Device, true, false, true, Imports, Probe);
+}
+#endif
 
 struct SharedTextureHandleCloser {
   void operator()(void *Handle) const {
@@ -13324,12 +13444,18 @@ int wmain(int Argc, wchar_t **Argv) {
       Argc == 2 && std::wcscmp(Argv[1], L"--memory-admission") == 0;
   bool SharedQuotaAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--shared-quota-admission") == 0;
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+  bool ServiceCompilerAdmission =
+      Argc == 2 && std::wcscmp(Argv[1], L"--service-compiler-admission") == 0;
+#else
+  bool ServiceCompilerAdmission = false;
+#endif
   bool RejectMemoryBudget =
       Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
   if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
-      SharedQuotaAdmission) {
+      SharedQuotaAdmission || ServiceCompilerAdmission) {
     const wchar_t *Budget = RejectMemoryBudget ? Argv[2] : L"4194304";
-    if (SharedQuotaAdmission) {
+    if (SharedQuotaAdmission || ServiceCompilerAdmission) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
       Budget = L"1073741824";
 #else
@@ -15120,8 +15246,8 @@ int wmain(int Argc, wchar_t **Argv) {
       !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
-      !UAVHistory && !MemoryAdmission && !RejectMemoryBudget &&
-      !DuplicateSubmissions && !SubmissionAdmission) {
+      !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
+      !RejectMemoryBudget && !DuplicateSubmissions && !SubmissionAdmission) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -15153,6 +15279,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "{nv12,p010,p016} {scalar,array} {direct,compute} {ordinary,split}|"
         "--[reference-]budgeted-residency|"
         "--memory-admission|"
+        "--service-compiler-admission|"
         "--reject-memory-budget VALUE|"
         "--shared-buffer-export|--shared-buffer-import|"
         "--shared-quota-admission|--reference-shared-"
@@ -15394,6 +15521,13 @@ int wmain(int Argc, wchar_t **Argv) {
       Result = exerciseMemoryAdmission(Device.Get(), Adapter.Get());
     return FAILED(Result) ? 1 : 0;
   }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+  if (ServiceCompilerAdmission) {
+    if (SUCCEEDED(Result))
+      Result = exerciseServiceCompilerAdmission(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+#endif
   if (SUCCEEDED(Result))
     Result = exerciseBuffer(Device.Get(),
                             BudgetedResidency ? Adapter.Get() : nullptr);
