@@ -157001,3 +157001,15 @@ four service-package admission controls passed. Logs:
 `build-rel\feme-w2-history-service-public.log`, and
 `build-rel\feme-w2-history-service-submission.log`. Continue the outstanding
 compiler admission and public resource/queue contracts.
+
+# W2 pageable creation after removal checkpoint
+
+The native probe reproduced successful query and descriptor heap creation
+after a retained device reset. Both callbacks now return that cause before
+reserving quota or touching private storage. The native regression checks
+the exact result, unchanged storage, and no new registration or quota.
+Three focused `check-feme` fixtures and all 67 selected compatibility
+removal, query and admission tests passed. Logs:
+`build-rel\feme-w2-pageable-before.log`, `build-rel\feme-w2-pageable-final.log`,
+and `build-rel\feme-w2-pageable-public.log`. This does not establish a
+general removal contract across object types or additional queue waits.
