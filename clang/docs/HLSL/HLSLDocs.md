@@ -18,5 +18,6 @@ DynamicResources
 EntryFunctions
 FunctionCalls
 AvailabilityDiagnostics
+HLSLIntrinsicTemplates
 ```
 
