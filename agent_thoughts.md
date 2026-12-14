@@ -157182,3 +157182,28 @@ passes 1280. Logs: `build-rel\rtds-native.log` (pre-fix test values),
 `build-rel\rtds-focused.log`, and `build-rel\rtds-lit.log`. The unrelated
 `reference-shim` link of the stock forwarder failed in the full
 warp-w2 build; the gates used the built harness and FeMe DLL.
+
+# W2 worker job-bounded memory (routing A) checkpoint
+
+Removing the 256 MiB worker window charge alone did not let a 4 MiB
+device admit a worker: the parent inspection mapping (~87 MiB) and the
+startup image/stack/DLL allowance (~108 MiB) were still charged. Commit
+d0a443c61c98 adds `CompilerStartupImage::ChargeExtents`, which the
+supervisor clears, and updates the isolation unit tests (metered denial,
+uncharged supervisor extents, exact rollback). With these changes, the
+4 MiB submission gate passes under the service without the 1 GiB
+override. The eleven-phase memory gate now requires the parent
+arena/reflection/adoption denials under the service. The service
+compiler gate first failed with "lacked initial denial", because a
+compile fit in the coarse-fill residue, and then failed with a
+queue-stack OOM on the recovered dispatch. Fine 64 KiB owners now
+calibrate the first denial, and those calibration owners are retired
+before the dispatch. Results:
+- Service admission/quota filter: 5/5 pass.
+- Non-service admission/quota filter: 3/3 pass.
+- check-feme on warp-compiler-(isolation|compute|vertex)|warp-worker:
+  6/6 pass.
+- Full service lit: 11009 passed, 17 failed. Of the 17, 11 were harnesses
+  that hadn't been built yet and pass after building. The other 6 need
+  the reference/public-exports/private-ordinal/prototype shims, which hit
+  the known reference-shim LNK2001 failure.
