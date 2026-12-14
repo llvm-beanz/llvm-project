@@ -157264,3 +157264,17 @@ shared/copy/footprint package gates pass; full check-feme passes (4620,
 build-rel\check-feme-s6.log). Remaining W2: CPU-visible custom heaps,
 cross-adapter, MSAA, tiled/tile pools, P208/V208/V408, W2(a-d) matrices and
 isolated-host residency/priority evidence.
+
+# W2 imported share mapping and refused variants
+
+Implementation commit c3dcc8964eb8. Two-process variant matrix (system WARP
+10.0.26100.9711 and reference 1.0.19 exporting): stock refuses
+P208/V208/V408, custom CPU-visible heaps and cross-adapter buffers/heaps, so
+they are not applicable. Opened FeMe heaps are now write-back CPU-visible;
+imported-buffer Map matches stock (stock refuses Map on unknown-layout
+imported textures, so the texture check was dropped). The import gate fails
+without the fix (887a0005). 1302 shared package gates pass; full check-feme
+passes (4620, build-rel\check-feme-s7.log). Remaining W2: cross-adapter
+row-major, MSAA and 64KB-swizzle texture imports, reserved resources on
+imported heaps, W2(a-d) matrices and isolated-host residency/priority
+evidence.
