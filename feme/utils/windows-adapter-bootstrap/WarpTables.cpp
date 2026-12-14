@@ -4985,6 +4985,10 @@ void APIENTRY setMarker(D3D12DDI_HCOMMANDLIST List, UINT64 Marker) {
     State->Marker = Marker;
 }
 
+// Stock WARP leaves discarded contents intact, so discard is a no-op.
+void APIENTRY discardResource(D3D12DDI_HCOMMANDLIST, D3D10DDI_HRESOURCE,
+                              const D3D12DDIARG_DISCARD_RESOURCE_0003 *) {}
+
 void APIENTRY clearRootArguments(D3D12DDI_HCOMMANDLIST List) {
   if (auto *State = recordingList(List)) {
     State->RootAddresses.fill(0);
@@ -6116,6 +6120,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCopyTextureRegion = copyTextureRegion;
     Table.pfnResourceBarrier = resourceBarrier;
     Table.pfnSetMarker = setMarker;
+    Table.pfnDiscardResource = discardResource;
     Table.pfnClearRootArguments = clearRootArguments;
     Table.pfnIaSetTopology = setTopology;
     Table.pfnSetDescriptorHeaps = setDescriptorHeaps;

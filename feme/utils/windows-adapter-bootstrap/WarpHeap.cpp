@@ -784,9 +784,12 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
 HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   if (!Args)
     return E_NOTIMPL;
+  // Tier 2 heaps arrive with every attribution flag; resource validation
+  // still rejects render-target and depth-stencil resources.
   constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-                                | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES
+                                | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES |
+                                D3D12DDI_HEAP_FLAG_RT_DS_TEXTURES
 #endif
       ;
   if (Args->MemoryPool != D3D12DDI_MEMORY_POOL_L0 ||

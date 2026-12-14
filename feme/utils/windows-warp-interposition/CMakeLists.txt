@@ -796,6 +796,14 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --small-placed-texture-copies)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-small-placed-texture-copies
     COMMAND warp-compiler-harness --reference-small-placed-texture-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-mixed-placed-texture-copies
+    COMMAND warp-compiler-harness --mixed-placed-texture-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-mixed-placed-texture-copies
+    COMMAND warp-compiler-harness --reference-mixed-placed-texture-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-predicated-texture-copies
+    COMMAND warp-compiler-harness --predicated-texture-copies)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-predicated-texture-copies
+    COMMAND warp-compiler-harness --reference-predicated-texture-copies)
   foreach(mode IN ITEMS "" ordered- reference- reference-ordered-)
     set(gate_mode "${mode}")
     if(NOT mode MATCHES "^reference")

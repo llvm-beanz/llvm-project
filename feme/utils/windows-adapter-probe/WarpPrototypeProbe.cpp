@@ -3713,7 +3713,8 @@ exerciseFootprintCopies(
     DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UINT,
     DXGI_FORMAT StorageFormat = DXGI_FORMAT_UNKNOWN, bool SmallPlaced = false,
     TextureCopyStateMode StateMode = TextureCopyStateMode::Baseline,
-    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT) {
+    D3D12_COMMAND_LIST_TYPE QueueType = D3D12_COMMAND_LIST_TYPE_DIRECT,
+    bool MixedHeap = false, bool PredicatedCopies = false) {
   constexpr UINT Bytes = 20480, SourceOffset = 512, DestinationOffset = 1024;
   constexpr UINT DestinationPitch = 512;
   const bool StateHistory = StateMode != TextureCopyStateMode::Baseline;
@@ -3772,7 +3773,18 @@ exerciseFootprintCopies(
   if (FAILED(Result))
     return Result;
   ComPtr<ID3D12Heap> Backing;
-  ComPtr<ID3D12Resource> Texture, TextureCopy;
+  ComPtr<ID3D12Resource> Texture, TextureCopy, Staging;
+  const D3D12_RESOURCE_DESC StagingDesc = Desc;
+  if (MixedHeap) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS Options{};
+    Result = report("Query resource heap tier",
+                    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+                                                &Options, sizeof(Options)));
+    if (FAILED(Result))
+      return Result;
+    if (Options.ResourceHeapTier < D3D12_RESOURCE_HEAP_TIER_2)
+      return report("Mixed resource heaps require heap tier 2", E_FAIL);
+  }
   if (TextureStorage) {
     Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     Desc.Dimension = ArrayTexture ? D3D12_RESOURCE_DIMENSION_TEXTURE2D
@@ -3794,10 +3806,16 @@ exerciseFootprintCopies(
       if (Info.Alignment != Desc.Alignment || !Info.SizeInBytes ||
           Info.SizeInBytes % Desc.Alignment || Info.SizeInBytes > HeapSize / 2)
         return report("Invalid small texture allocation footprint", E_FAIL);
+      // A tier-2 heap also holds the staging buffer in its second 64 KiB.
       D3D12_HEAP_DESC BackingDesc{
-          HeapSize, Heap, HeapSize,
-          D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
+          MixedHeap ? 2 * HeapSize : HeapSize, Heap, HeapSize,
+          MixedHeap ? D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES
+                    : D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
       Result = Device->CreateHeap(&BackingDesc, IID_PPV_ARGS(&Backing));
+      if (SUCCEEDED(Result) && MixedHeap)
+        Result = Device->CreatePlacedResource(
+            Backing.Get(), HeapSize, &StagingDesc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Staging));
       if (SUCCEEDED(Result))
         Result = Device->CreatePlacedResource(Backing.Get(), 0, &Desc,
                                               D3D12_RESOURCE_STATE_COPY_DEST,
@@ -3937,6 +3955,16 @@ exerciseFootprintCopies(
       Alias.Aliasing.pResourceAfter = TextureCopy.Get();
       List->ResourceBarrier(1, &Alias);
     }
+    if (Staging) {
+      List->CopyBufferRegion(Staging.Get(), 0, Upload.Get(), 0, Bytes);
+      D3D12_RESOURCE_BARRIER Barrier{};
+      Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Barrier.Transition = {
+          Staging.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+          D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+      List->ResourceBarrier(1, &Barrier);
+      Source.pResource = Staging.Get();
+    }
     D3D12_TEXTURE_COPY_LOCATION Target{};
     Target.pResource = Texture.Get();
     Target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -3963,6 +3991,36 @@ exerciseFootprintCopies(
       }
       Input = {};
     }
+    if (MixedHeap) {
+      // Stock WARP preserves discarded contents; the readback verifies it.
+      List->DiscardResource(Texture.Get(), nullptr);
+      const D3D12_DISCARD_REGION FirstMip{0, nullptr, 0, 1};
+      List->DiscardResource(Texture.Get(), &FirstMip);
+      List->DiscardResource(Staging.Get(), nullptr);
+    }
+    if (PredicatedCopies) {
+      // The upload prefix is nonzero, so NOT_EQUAL_ZERO suppresses copies
+      // that would overwrite the filled texture with the unfilled copy.
+      D3D12_RESOURCE_BARRIER Flip{};
+      Flip.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      Flip.Transition = {
+          TextureCopy.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+          D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE};
+      List->ResourceBarrier(1, &Flip);
+      List->SetPredication(Upload.Get(), 0,
+                           D3D12_PREDICATION_OP_NOT_EQUAL_ZERO);
+      List->CopyResource(Texture.Get(), TextureCopy.Get());
+      D3D12_TEXTURE_COPY_LOCATION Clobber{}, Unfilled{};
+      Clobber.pResource = Texture.Get();
+      Clobber.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+      Unfilled = Clobber;
+      Unfilled.pResource = TextureCopy.Get();
+      List->CopyTextureRegion(&Clobber, 0, 0, 0, &Unfilled, nullptr);
+      // EQUAL_ZERO is false here, so the whole copy below must still run.
+      List->SetPredication(Upload.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+      std::swap(Flip.Transition.StateBefore, Flip.Transition.StateAfter);
+      List->ResourceBarrier(1, &Flip);
+    }
     D3D12_RESOURCE_BARRIER Barrier{};
     Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     Barrier.Transition.pResource = Texture.Get();
@@ -3976,6 +4034,8 @@ exerciseFootprintCopies(
     } else
       List->ResourceBarrier(1, &Barrier);
     List->CopyResource(TextureCopy.Get(), Texture.Get());
+    if (PredicatedCopies)
+      List->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
     Barrier.Transition.pResource = TextureCopy.Get();
     if (StateHistory) {
       if (!Simultaneous)
@@ -14444,10 +14504,19 @@ int wmain(int Argc, wchar_t **Argv) {
       return 2;
     }
   }
-  bool SmallPlacedTextures =
+  bool MixedPlacedTextures =
       Argc == 2 &&
-      (!std::wcscmp(Argv[1], L"--small-placed-texture-copies") ||
-       !std::wcscmp(Argv[1], L"--reference-small-placed-texture-copies"));
+      (!std::wcscmp(Argv[1], L"--mixed-placed-texture-copies") ||
+       !std::wcscmp(Argv[1], L"--reference-mixed-placed-texture-copies"));
+  bool PredicatedTextureCopies =
+      Argc == 2 &&
+      (!std::wcscmp(Argv[1], L"--predicated-texture-copies") ||
+       !std::wcscmp(Argv[1], L"--reference-predicated-texture-copies"));
+  bool SmallPlacedTextures =
+      MixedPlacedTextures || PredicatedTextureCopies ||
+      Argc == 2 &&
+          (!std::wcscmp(Argv[1], L"--small-placed-texture-copies") ||
+           !std::wcscmp(Argv[1], L"--reference-small-placed-texture-copies"));
   bool StateHistoryCopies = false;
   if (Argc == 5)
     for (auto Prefix : {L"", L"ordered-", L"reference-", L"reference-ordered-"})
@@ -15708,6 +15777,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--reference-texture-array-copies|"
         "--reference-ordered-texture-array-copies|"
         "--small-placed-texture-copies|--reference-small-placed-texture-copies|"
+        "--mixed-placed-texture-copies|--reference-mixed-placed-texture-copies|"
+        "--predicated-texture-copies|--reference-predicated-texture-copies|"
         "--texture-views FILE|--ordered-texture-views FILE|"
         "--reference-texture-views FILE|"
         "--reference-ordered-texture-views FILE|"
@@ -15867,7 +15938,8 @@ int wmain(int Argc, wchar_t **Argv) {
     Result = exerciseFootprintCopies(
         Device.Get(), OrderedFootprints, TextureCopies, ArrayTexture,
         BCCopies ? BCFormat : DXGI_FORMAT_R8G8B8A8_UINT, BCStorage,
-        SmallPlacedTextures, CopyStateMode, CopyQueueType);
+        SmallPlacedTextures, CopyStateMode, CopyQueueType, MixedPlacedTextures,
+        PredicatedTextureCopies);
   if (SUCCEEDED(Result) && Fences)
     Result = exerciseFences(Device.Get());
   if (SUCCEEDED(Result) && Fences)
@@ -16390,7 +16462,9 @@ int wmain(int Argc, wchar_t **Argv) {
                : TextureViews     ? TextureCopiesExpected
                : BCCopies         ? 31u
                : ArrayTexture
-                   ? 19u * (StateHistoryCopies && !OrderedFootprints ? 3u : 1u)
+                   ? 19u * (StateHistoryCopies && !OrderedFootprints ? 3u
+                                                                     : 1u) +
+                         (MixedPlacedTextures ? 1u : 0u)
                : TextureCopies
                    ? 10u * (StateHistoryCopies && !OrderedFootprints ? 3u : 1u)
                : CounterDelta            ? 10u
