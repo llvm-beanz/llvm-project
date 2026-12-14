@@ -157043,6 +157043,17 @@ controls passed with a matching runtime DLL hash. Logs:
 `build-rel\feme-w2-reservation-public.log`. Additional-stack and
 address-reservation lifetime coverage remains open.
 
+# W2 initial worker stack recheck checkpoint
+
+The supervisor now remeasures the worker's original stack reservation at
+readiness and successful completion, comparing both the allocation base
+and extent before proceeding. This verifies the original reservation at
+the checkpoints, not the current stack pointer or additional stacks.
+Four focused `check-feme` fixtures and four packaged service admission
+tests passed, with matching runtime hashes. Logs:
+`build-rel\feme-w2-stack-recheck-native.log` and
+`build-rel\feme-w2-stack-recheck-public.log`.
+
 # W2 recording-object creation after removal checkpoint
 
 The native removal fixture reproduced successful creation of command pools,
