@@ -289,6 +289,7 @@ void main() {}
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
 // SHARED: pipeline groupshared admission, replay and concurrent reuse PASS
 // NATIVE-SHARED: FeMe WARP compiler: pipeline groupshared admission failed
+// NATIVE-SHARED: Native service groupshared phase compile-peak={{[0-9]+}} held={{[0-9]+}} pipeline={{[0-9]+}} dominated=1: PASS
 // NATIVE-SHARED: Native service groupshared pipeline rollback and exact quota recovery: PASS
 // SHARED-NEXT: compiler dispatch workspace admission and retained replay PASS
 // COUNTER: executed counter guard PASS

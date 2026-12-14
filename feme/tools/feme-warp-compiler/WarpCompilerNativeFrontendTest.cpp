@@ -27,7 +27,7 @@ void APIENTRY setError(D3D12DDI_HRTDEVICE, HRESULT Result) {
 
 bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
                              feme::probe::WarpDeviceState &Owner,
-                             D3D12DDI_HSHADER Shader) {
+                             D3D12DDI_HSHADER Shader, UINT64 &Required) {
   D3D12DDI_HDEVICE Device{&Owner};
   D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
   Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
@@ -77,7 +77,7 @@ bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
       return false;
     bool Good = Owner.LivePipelines == 1 && ReadCharge() && Charged > Before &&
                 Charged < Limit;
-    UINT64 Required = Good ? Charged - Before : 0;
+    Required = Good ? Charged - Before : 0;
     Core.pfnDestroyPipelineState(Device, Pipeline);
     if (!Good || !ReadCharge() || Charged != Before || Owner.LivePipelines)
       return false;
@@ -207,10 +207,49 @@ bool run(const std::uint32_t *Words, std::uint32_t Count, bool GroupShared) {
   if (!Good || !GroupShared)
     return Good;
 
+  // Public pipeline creation compiles before the pipeline phase. Find the
+  // compile's minimum headroom, which includes its released transients.
+  auto Compiles = [&](UINT64 Available, bool &Success) {
+    feme::probe::WarpMemoryReservation Pending;
+    if (Pending.reserve(Limit - Before - Available) != S_OK)
+      return false;
+    LastError = S_OK;
+    Create(Device, &Args, Shader);
+    Success = Owner.LiveCompiledShaders == 1;
+    if (Success)
+      Core.pfnDestroyShader(Device, Shader);
+    return (Success ? LastError == S_OK : LastError == E_OUTOFMEMORY) &&
+           !Owner.LiveCompiledShaders && !Owner.LiveNullShaders &&
+           Owner.QueueRemovalResult.load() == S_OK;
+  };
+  UINT64 Low = 0, High = std::min<UINT64>(Limit - Before, 64ull << 20);
+  bool Success = false;
+  if (!Compiles(High, Success) || !Success)
+    return false;
+  while (High - Low > 1) {
+    UINT64 Middle = Low + (High - Low) / 2;
+    if (!Compiles(Middle, Success))
+      return false;
+    (Success ? High : Low) = Middle;
+  }
   LastError = S_OK;
   Create(Device, &Args, Shader);
+  UINT64 Held = 0, Pipeline = 0;
   Good = LastError == S_OK && Owner.LiveCompiledShaders == 1 &&
-         testGroupSharedPipeline(Core, Owner, Shader);
+         feme::probe::getWarpMemoryBudget(Limit, Held) == S_OK &&
+         testGroupSharedPipeline(Core, Owner, Shader, Pipeline);
+  Held -= Before;
+  // Any budget admitting the public compile also admits the pipeline phase,
+  // so public over-cap creation is denied by the compile phase first. The
+  // released compile transients also cover the largest legal groupshared
+  // extent, not only this shader's.
+  constexpr UINT64 MaxGroupShared = D3D12_CS_TGSM_REGISTER_COUNT * 4;
+  bool Dominated =
+      Good && Held + Pipeline < High && High - Held > Pipeline + MaxGroupShared;
+  std::printf("Native service groupshared phase compile-peak=%llu held=%llu "
+              "pipeline=%llu dominated=%d: %s\n",
+              High, Held, Pipeline, Dominated, Dominated ? "PASS" : "FAIL");
+  Good &= Dominated;
   if (Owner.LiveCompiledShaders)
     Core.pfnDestroyShader(Device, Shader);
   Good &= LastError == S_OK && !Owner.LiveCompiledShaders &&

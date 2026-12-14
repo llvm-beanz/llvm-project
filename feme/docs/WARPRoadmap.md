@@ -1479,6 +1479,22 @@ reuse (same process id), relaunch after an external kill with an unchanged
 budget, and retirement. Default service routing and the service groupshared
 quota proof remain open.
 
+### W2 service groupshared quota dominance
+
+Public pipeline creation under the service compiles first and only then
+reserves pipeline groupshared workspace. The native service fixture now
+binary-searches the smallest headroom at which the groupshared shader
+compiles. It then measures the retained shader charge and the exact pipeline
+charge. The compile peak (656,368 bytes) exceeds the retained shader
+(394,208 bytes) plus the pipeline charge plus the largest legal groupshared
+extent (32 KiB). So for this fixture, any budget that admits the public compile
+also admits its groupshared workspace, and public over-cap creation is denied
+cleanly at the compile phase (covered by the service compiler admission
+gate). The fixture fails if a compiler change lets the released compile
+transients drop below that margin. The existing exact one-byte pipeline-phase
+denial and recovery check remains. This closes the service groupshared quota
+proof; default service routing remains open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead
