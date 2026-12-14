@@ -1366,6 +1366,48 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public parent reflection/adoption quotas (checkpoint308)
+
+Commit61d72409a502 extends the separate service compiler quota control,
+without private-ledger access or changing the old eleven-phase gate. After
+coarse recovery, imports of a second64KiB backing reach parent reflection
+denial. At most1024 public timestamp-query owners then binary-search the
+last successful compilation count; exactly one additional owner must cause
+clean OOM/null output, and retiring only that owner restores success.
+The recovered program dispatches with remaining fine owners live, followed
+by the existing retained-payload/guards/fence/backing-recovery oracle.
+
+The SDK experiment first reaches a genuine65544-byte MetadataReserve denial
+at26 fine imports and recovery at25. Query refinement independently finds
+321 denied/320 recovered; actual712/104/72-byte failures reach parent
+ownership/adoption. The integrated fixture finds296 denied/295 recovered,
+with five actual parent-reflection and three parent-adoption failures.
+These are observations, not hardcoded expected owner counts or policy limits.
+Worker/startup liabilities remain held through the supervisor completion
+observer; diagnostics preserve original errors, rollback and ownership.
+
+Service profile247 extends the same gate, retaining default profile244 and
+compiler_policy_final=false. Initial public quotas pass2/4.08s, ordinary
+service raw/DXIL3/1.35s and compatibility sharing/quota/commands3/1.43s.
+Actual committed check-feme passes six affected startup/native/raw-DXIL/
+vertex/runtime fixtures23.29s; committed service quota/raw-DXIL5/5.08s.
+All three source revisions match61d72409a50219339fb1614d79c15a9efe5ad4a4,
+packaged DLL/worker hashes match main, and actual final runtime/native
+frontend links remain compiler-free. Both inventories have all unique
+required gates backed by generated tests (10956 default/10957 service).
+
+Evidence: `build-rel\feme-w2-service-compiler-{fine,metadata}-probe.log`
+and `build-rel\feme-w2-parent-adoption-{focused,public,public-trace,smoke,
+legacy-public,committed-focused,committed-public,committed-trace,
+provenance,worker-revision,final-links}.log`. Latest complete check-feme
+remains checkpoint304's4620/906.47s; this is focused evidence.
+
+This closes the missing public parent-reflection/adoption denial proof,
+not every equivalent service quota phase or final worker policy. Continue
+executable-arena and operation quotas, all loader/construction/thread/address
+lifetimes, production routing, unknown-layout contract and remaining W2
+operation matrices before claiming milestone completion.
+
 ### W2 public service compiler quota phases (checkpoint307)
 
 Commit2eede7c634fe adds a separate service-only compiler-admission gate,
