@@ -1366,6 +1366,14 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 worker reflection staging
+
+The compiler worker sizes the complete reflection payload before allocating
+and constructs range records, sorted requirements, indices and metadata in
+one buffer inside the worker's existing committed-memory limit. The wire
+format and parent admission are unchanged. This removes staging growth, not
+the remaining compiler construction and lifetime accounting.
+
 ### W2 compiler reservation measurement
 
 The supervisor rechecks the original worker stack reservation at readiness

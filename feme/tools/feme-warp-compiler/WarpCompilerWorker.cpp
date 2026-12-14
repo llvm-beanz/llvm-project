@@ -288,11 +288,22 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
                stderr);
     return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
   }
-  std::vector<RemoteRange> Ranges;
-  std::vector<RemoteRequirement> Original;
   R.RangeCount = std::uint32_t(Info.BoundRanges.size());
   R.RequirementCount = std::uint32_t(Requirements.size());
   R.StaticHeapIndexCount = std::uint32_t(Info.StaticHeapIndices.size());
+  const auto Signature = Stage.getSignature();
+  R.MetadataSize = 0;
+  auto CountBytes = [&](size_t Bytes) {
+    if (Bytes > std::numeric_limits<size_t>::max() - R.MetadataSize)
+      return false;
+    R.MetadataSize += Bytes;
+    return true;
+  };
+  if (!CountBytes(Info.EntryName.size()) || !CountBytes(Signature.size()))
+    return E_OUTOFMEMORY;
+  for (const auto &Requirement : Requirements)
+    if (!CountBytes(Requirement.Function.size()))
+      return E_OUTOFMEMORY;
   ReflectionLayout Layout;
   auto Result = reflectionLayout(R, Layout);
   if (FAILED(Result))
@@ -308,17 +319,27 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
   R.UsesNativeImageOrSamplerHeap =
       feme::warp::usesNativeImageOrSamplerHeap(Shader);
   R.SideEffectFlags = Stage.SideEffectFlags;
-  std::vector<std::uint8_t> Metadata(Layout.Bytes);
+  std::unique_ptr<std::uint8_t[]> Metadata(new (std::nothrow)
+                                               std::uint8_t[Layout.Bytes]{});
+  if (!Metadata) {
+    std::fputs("Compiler worker reflection storage allocation failed\n",
+               stderr);
+    return E_OUTOFMEMORY;
+  }
+  llvm::MutableArrayRef<RemoteRange> Ranges(new (Metadata.get() + Layout.Ranges)
+                                                RemoteRange[R.RangeCount],
+                                            R.RangeCount);
+  llvm::MutableArrayRef<RemoteRequirement> Original(
+      new (Metadata.get() + Layout.Requirements)
+          RemoteRequirement[R.RequirementCount],
+      R.RequirementCount);
+  size_t Written = 0;
   auto Append = [&](const void *Data, size_t Size, MetadataSpan &Span) {
-    if (Size > Metadata.max_size() - Metadata.size())
-      return false;
-    Span = {Metadata.size() - Layout.Metadata, Size};
+    Span = {Written, Size};
     if (Size)
-      Metadata.insert(Metadata.end(), static_cast<const std::uint8_t *>(Data),
-                      static_cast<const std::uint8_t *>(Data) + Size);
-    return true;
+      std::memcpy(Metadata.get() + Layout.Metadata + Written, Data, Size);
+    Written += Size;
   };
-  const auto Signature = Stage.getSignature();
   feme::SignatureReader SignatureHeader(Signature);
   if (!SignatureHeader.valid()) {
     std::fputs("Compiler worker produced an invalid signature header\n",
@@ -330,28 +351,23 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
   auto Group = Stage.getGroupSize();
   std::copy(Group.begin(), Group.end(), R.GroupSize);
   R.RequiresInvocationMutex = bool(Stage.ReferenceInvocationMutex);
-  if (!Append(Info.EntryName.data(), Info.EntryName.size(), R.EntryName) ||
-      !Append(Signature.data(), Signature.size(), R.Signature)) {
-    std::fputs("Compiler worker metadata extent is not representable\n",
-               stderr);
-    return E_OUTOFMEMORY;
-  }
+  Append(Info.EntryName.data(), Info.EntryName.size(), R.EntryName);
+  Append(Signature.data(), Signature.size(), R.Signature);
   R.SharedSize = Stage.GroupSharedReqs.Size;
   R.SharedAlignment = Stage.GroupSharedReqs.Alignment;
+  size_t Index = 0;
   for (const auto &Range : Info.BoundRanges)
-    Ranges.push_back({Range.Space, Range.BaseRegister, Range.RangeSize,
-                      Range.HeapBase, std::uint32_t(Range.Class),
-                      std::uint32_t(Range.Namespace)});
+    Ranges[Index++] = {Range.Space,
+                       Range.BaseRegister,
+                       Range.RangeSize,
+                       Range.HeapBase,
+                       std::uint32_t(Range.Class),
+                       std::uint32_t(Range.Namespace)};
+  Index = 0;
   for (const auto &Requirement : Requirements) {
-    Original.emplace_back();
-    auto &Output = Original.back();
-    if (!Append(Requirement.Function.data(), Requirement.Function.size(),
-                Output.Function)) {
-      std::fputs(
-          "Compiler worker requirement name extent is not representable\n",
-          stderr);
-      return E_OUTOFMEMORY;
-    }
+    auto &Output = Original[Index++];
+    Append(Requirement.Function.data(), Requirement.Function.size(),
+           Output.Function);
     Output.Class = std::uint32_t(Requirement.Class);
     Output.Space = Requirement.Space;
     Output.Register = Requirement.Register;
@@ -366,7 +382,6 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
     Output.ComponentType = Requirement.ComponentType;
   }
   std::sort(Original.begin(), Original.end(), requirementLess);
-  R.MetadataSize = Metadata.size() - Layout.Metadata;
   if (M.Mode == Control::BadReflection) {
     if (M.Bindings == 2) {
       RemoteRange *First = nullptr;
@@ -399,14 +414,8 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
     Metadata[Layout.Metadata + R.Signature.Offset] ^= 1;
   if (M.Mode == Control::BadSignatureCount)
     Metadata[Layout.Metadata + R.Signature.Offset + 4] = 1;
-  if (!Ranges.empty())
-    std::memcpy(Metadata.data() + Layout.Ranges, Ranges.data(),
-                Ranges.size() * sizeof(RemoteRange));
-  if (!Original.empty())
-    std::memcpy(Metadata.data() + Layout.Requirements, Original.data(),
-                Original.size() * sizeof(RemoteRequirement));
   if (!Info.StaticHeapIndices.empty())
-    std::memcpy(Metadata.data() + Layout.Indices, Info.StaticHeapIndices.data(),
+    std::memcpy(Metadata.get() + Layout.Indices, Info.StaticHeapIndices.data(),
                 Info.StaticHeapIndices.size() * sizeof(std::uint32_t));
   auto Transfer = [&](Request Operation, SIZE_T Offset, SIZE_T Size) {
     M.Transfer = {};
@@ -431,12 +440,12 @@ HRESULT reflect(void *Shader, Message &M, HANDLE Go, HANDLE Done) {
     }
     return M.Transfer.Result;
   };
-  Result = Transfer(Request::MetadataReserve, 0, Metadata.size());
+  Result = Transfer(Request::MetadataReserve, 0, Layout.Bytes);
   if (FAILED(Result))
     return Result;
-  for (SIZE_T Offset = 0; Offset < Metadata.size();) {
-    auto Bytes = std::min(SIZE_T(PacketSize), Metadata.size() - Offset);
-    std::memcpy(M.Payload.data(), Metadata.data() + Offset, Bytes);
+  for (SIZE_T Offset = 0; Offset < Layout.Bytes;) {
+    auto Bytes = std::min(SIZE_T(PacketSize), Layout.Bytes - Offset);
+    std::memcpy(M.Payload.data(), Metadata.get() + Offset, Bytes);
     Result = Transfer(Request::MetadataCopy, Offset, Bytes);
     if (FAILED(Result))
       return Result;
