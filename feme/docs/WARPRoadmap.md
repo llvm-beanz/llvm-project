@@ -1366,6 +1366,60 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public shared-import quota holders (checkpoint306)
+
+Commit5183a0a094b8 adds the independently named
+os-routed-warp-compiler-owned-shared-quota-admission gate, reusing the actual
+shared-buffer copy/fence oracle. One4MiB known-layout backing supplies
+distinct opened owners until clean public E_OUTOFMEMORY, null output and a
+healthy device; retiring one import must admit a replacement before the
+original source retires. Actual execution then preserves193 payload bytes
+and3904 guard bytes, and retiring imported/recorded owners permits fresh
+backing admission.
+
+The fixture explicitly selects16MiB in the compatibility package and1GiB
+in the experimental service package, not a new product/default worker policy.
+Profiles244/245 add exactly this gate and keep compiler_policy_final=false.
+The existing eleven-phase memory-admission identity, all13 required strings
+and its generated180-second timeout remain unchanged in both packages.
+
+A separate SDK-only probe first verifies two legacy imports with unchanged
+8212480-byte private usage, and254 service imports with private usage rising
+4939776 to5480448 bytes, only528KiB. Both use the same small backing, real
+payload/guard copies, bounded fences, clean denial and retirement/recovery,
+without private-ledger access or large distinct-backing pressure. An earlier
+explicit-transition/alias-barrier setup failed Close and remains separate
+unclassified probe evidence, not a passing result or a diagnosed provider bug.
+
+The integrated service selection passes8/2.12s; compatibility passes9/65.58s,
+including the complete legacy quota gate and all existing shared-buffer/
+heap owned/reference controls. An earlier service run passed its actual
+quota/copy/recovery operations but failed the old fixed native-audit total.
+The final exact heap/residency expectations derive from successful public
+imports, not observed private counters; map/unmap balance, paging queue,
+clean destruction and execution checks remain strict.
+
+After rebuilding committed provenance, service quota/command controls pass
+2/1.56s and compatibility quota/export controls pass2/1.29s. All three source
+revisions match5183a0a094b89250e7017f242ce2a8ddbeb605f6; both package
+DLL/worker hashes match main and the actual service shim link remains
+compiler-free. Generated inventories have10956 unique required gates,
+including exactly one new alias gate, and every required name has a generated
+test. This is inventory validation and focused execution, not a full public
+suite pass.
+
+Evidence: `build-rel\feme-w2-shared-quota-{legacy-probe,service-probe,
+invalid-alias-barrier,before-audit-update,service-tests-fixed,
+legacy-tests-fixed,committed-service-tests,committed-legacy-tests,
+committed-provenance,final-link}.log`. The most recent complete check-feme
+remains checkpoint304's4620/906.47s; checkpoint306 changes the standalone
+public fixture, not the native compiler implementation.
+
+This establishes low-distinct-backing public quota holders. It does not
+replace the still-failing four-MiB service compiler quota, prove equivalent
+worker/inspection/startup/adoption denial phases, approve final worker
+policy or close the remaining W2 lifetime/operation/import/refusal gates.
+
 ### W2 caller-admitted dependency paths (checkpoint305)
 
 Commita112f1ab0ecc replaces the startup dependency resolver's remaining
