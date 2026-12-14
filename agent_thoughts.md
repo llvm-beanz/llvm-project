@@ -156787,3 +156787,51 @@ compiler fixture still fails initialization and is not replaced or accepted
 by this alias-only success. Continue final loader/thread/address/worker policy
 and every remaining W2 operation/import/refusal gate before default routing
 or milestone completion.
+
+# W2 checkpoint307: real public service compiler quota phases
+
+Continued the verified shared-import holder rather than allocating hundreds
+of MiB of distinct backing. The SDK-only coarse compiler experiment produces
+91 real public pipeline OOMs:63 window,21 inspection and7 final startup image,
+then recovers with162 owners while retaining payload/guards and bounded
+fences. Add context only at those actual failed reserves; preserve callback
+snapshots, original errors, rollback and retained-child accounting.
+
+Functional2eede7c634fe reuses the existing shared-buffer oracle through a
+synchronous typed quota-held callback. Prepare a valid empty root/compute
+program before filling, require null/healthy public OOM before and after
+eviction/residency, then retire owners in bounded4MiB steps. The integrated
+trace has94 denials (66/21/7),92 retired owners, recovered native dispatch/
+fence, no in-process FeMe compiler DLL,193 payload bytes/3904 guards and
+backing recovery. Service profile246 adds a separate gate; default244 and
+the old eleven-phase fixture/13 diagnostics/timeout180 remain unchanged.
+
+A second timeout180 registration exposes duplicate file(GENERATE) output.
+Fix the shared helper to configure/generate once per directory and timeout,
+not by giving the new fixture an arbitrary different deadline. Preserve the
+failed configure log and successful repeated configuration of both packages.
+
+Actual committed check-feme passes six affected startup/native/raw-DXIL/
+vertex/runtime fixtures23.41s. Service quota/raw-DXIL5/2.84s; compatibility
+sharing/quota4/71.51s includes the complete old eleven phases. All3 revision
+exports match2eede7c634fe8e4e3b69661718d0b1df6b3de059 and both packages'
+DLL/worker hashes match main. Audited actual final runtime/native links are
+compiler-free. Generated unique required names10956/10957 all have tests;
+not a full public-suite pass. Latest full check-feme remains304's4620/906.47s.
+
+An additional attempted public-exports-interception selection found its
+independent bootstrap harness was not built by warp-compiler-harness; retain
+that missing-executable selection failure, not a product regression or a
+passing export check. Actual selected compiler controls perform their module/
+export checks, and direct source/hash/link provenance is independently green.
+The inventory audit initially scanned the directory once per name; stop that
+bounded session and instead build one filename set per package.
+
+Next reach parent-transfer/adoption and remaining service quotas using finer
+public holders around the coarse recovery boundary, never private ledger
+mutation. Completion adoption executes inside the supervisor observer while
+window/image liabilities remain held; do not prematurely release them to
+make quotas pass. Consider a second small shared backing for64KiB import
+steps, then tiny public metadata holders if genuinely needed. Continue final
+loader/construction/thread/address policy, default routing, unknown-layout
+contract and the remaining operation matrices. W2 remains incomplete.
