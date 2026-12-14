@@ -1366,6 +1366,15 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 resource state-history admission
+
+Committed and placed creation and shared import now allocate split and
+execution history before publishing the resource. Native failure injection
+verifies that each path rolls back quota and that first access and first
+split execution still succeed when history allocation is denied. This
+removes those allocations from execution; it does not close the remaining
+resource-state or residency matrices.
+
 ### W2 shared-texture allocation reporting
 
 The KMT debug allocation query reports the full backing extent, including

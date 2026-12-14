@@ -312,18 +312,26 @@ struct ExecutionState {
   bool PromotedRead = false;
 };
 
+struct ResourceHistory {
+  std::unique_ptr<PendingTransition[]> Pending;
+  std::unique_ptr<ExecutionState[]> Execution;
+
+  HRESULT allocate(const D3D12DDIARG_CREATERESOURCE_0003 &Desc);
+};
+
 struct ResourceState {
   WarpDeviceState *Owner;
   HeapState *Heap;
   D3D12DDIARG_CREATERESOURCE_0003 Desc;
   WarpMemoryReservation Charge{};
   ResourceGeometry Geometry;
+  ResourceHistory History;
   ResourceState *Next = nullptr;
   UINT64 Offset = 0;
   bool PlacementBacking = false;
+  bool HasSplitHistory = false;
+  bool HasExecutionHistory = false;
   SRWLOCK TransitionLock = SRWLOCK_INIT;
-  std::unique_ptr<PendingTransition[]> PendingTransitions{};
-  std::unique_ptr<ExecutionState[]> ExecutionStates{};
 };
 
 UINT layerCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
@@ -342,16 +350,13 @@ DXGI_FORMAT planeStorageFormat(DXGI_FORMAT Format, UINT Plane) {
   }
 }
 
-UINT subresourceCount(const ResourceState &Resource) {
-  const auto &Desc = Resource.Desc;
+UINT subresourceCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
   return Desc.MipLevels * layerCount(Desc) *
          (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
 }
 
 UINT64 resourceMetadataBytes(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
-  UINT64 Count =
-      UINT64(Desc.MipLevels) * layerCount(Desc) *
-      (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
+  UINT64 Count = subresourceCount(Desc);
   return sizeof(ResourceState) +
          Count * (sizeof(PendingTransition) + sizeof(ExecutionState));
 }
@@ -454,15 +459,30 @@ bool promotableState(const ResourceState &Resource,
   return !(static_cast<UINT>(State) & ~TextureStates);
 }
 
-HRESULT ensureExecutionStates(ResourceState &Resource) {
-  if (Resource.ExecutionStates)
-    return S_OK;
-  UINT Count = subresourceCount(Resource);
-  Resource.ExecutionStates.reset(new (std::nothrow) ExecutionState[Count]);
-  if (!Resource.ExecutionStates)
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+thread_local bool FailHistoryAllocation = false;
+#endif
+
+template <typename T> T *allocateHistory(UINT Count) {
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+  if (FailHistoryAllocation)
+    return nullptr;
+#endif
+  return new (std::nothrow) T[Count];
+}
+
+HRESULT ResourceHistory::allocate(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  UINT Count = subresourceCount(Desc);
+  ResourceHistory History;
+  History.Pending.reset(allocateHistory<PendingTransition>(Count));
+  if (!History.Pending)
+    return E_OUTOFMEMORY;
+  History.Execution.reset(allocateHistory<ExecutionState>(Count));
+  if (!History.Execution)
     return E_OUTOFMEMORY;
   for (UINT I = 0; I < Count; ++I)
-    Resource.ExecutionStates[I].State = Resource.Desc.InitialResourceState;
+    History.Execution[I].State = Desc.InitialResourceState;
+  *this = std::move(History);
   return S_OK;
 }
 
@@ -475,47 +495,36 @@ applyTransition(ResourceState &Resource,
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY &&
       Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY)
     return E_INVALIDARG;
-  UINT Count = subresourceCount(Resource);
+  UINT Count = subresourceCount(Resource.Desc);
   bool All = Transition.Subresource == std::numeric_limits<UINT>::max();
   UINT First = All ? 0 : Transition.Subresource;
   UINT End = All ? Count : First + 1;
-  if (Batch) {
-    HRESULT Result = ensureExecutionStates(Resource);
-    if (FAILED(Result))
-      return Result;
-  }
   for (UINT I = First; I < End; ++I) {
-    auto *Pending =
-        Resource.PendingTransitions ? &Resource.PendingTransitions[I] : nullptr;
+    const auto &Pending = Resource.History.Pending[I];
     if (Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
-      if (!Pending || !Pending->Active ||
-          Pending->Before != Transition.StateBefore ||
-          Pending->After != Transition.StateAfter)
+      if (!Pending.Active || Pending.Before != Transition.StateBefore ||
+          Pending.After != Transition.StateAfter)
         return E_INVALIDARG;
-    } else if (Pending && Pending->Active)
+    } else if (Pending.Active)
       return E_INVALIDARG;
     if (Batch && Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_END_ONLY) {
-      auto State = Resource.ExecutionStates[I].State;
+      auto State = Resource.History.Execution[I].State;
       if (State != Transition.StateBefore &&
           !(State == D3D12DDI_RESOURCE_STATE_COMMON &&
             promotableState(Resource, Transition.StateBefore)))
         return E_INVALIDARG;
     }
   }
-  if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE &&
-      !Resource.PendingTransitions) {
-    Resource.PendingTransitions.reset(new (std::nothrow)
-                                          PendingTransition[Count]);
-    if (!Resource.PendingTransitions)
-      return E_OUTOFMEMORY;
-  }
+  Resource.HasSplitHistory |=
+      Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+  Resource.HasExecutionHistory |= Batch != 0;
   for (UINT I = First; I < End; ++I) {
     if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_NONE)
-      Resource.PendingTransitions[I] = {
+      Resource.History.Pending[I] = {
           Flags == D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY,
           Transition.StateBefore, Transition.StateAfter};
     if (Batch) {
-      auto &State = Resource.ExecutionStates[I];
+      auto &State = Resource.History.Execution[I];
       State.LastBatch = Batch;
       if (Flags != D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) {
         State.State = Transition.StateAfter;
@@ -563,29 +572,21 @@ HRESULT validateDataAccess(
     return S_OK;
   HRESULT Result = S_OK;
   AcquireSRWLockExclusive(&Resource.TransitionLock);
-  if (Resource.PendingTransitions) {
-    for (UINT I = 0, Count = subresourceCount(Resource); I < Count; ++I) {
-      if (!Resource.PendingTransitions[I].Active)
-        continue;
-      if (Resource.Desc.ResourceType == D3D12DDI_RT_BUFFER) {
-        Result = E_INVALIDARG;
-        break;
-      }
-      if (overlapsSubresource(Resource, I, Offset, Size)) {
+  UINT Count = subresourceCount(Resource.Desc);
+  if (Resource.HasSplitHistory)
+    for (UINT I = 0; I < Count; ++I) {
+      if (Resource.History.Pending[I].Active &&
+          overlapsSubresource(Resource, I, Offset, Size)) {
         Result = E_INVALIDARG;
         break;
       }
     }
-  }
   if (SUCCEEDED(Result) && Batch) {
     Result = Usage ? validateResourceState(Resource.Desc, Usage) : E_INVALIDARG;
-    if (SUCCEEDED(Result))
-      Result = ensureExecutionStates(Resource);
-    for (UINT I = 0, Count = subresourceCount(Resource);
-         I < Count && SUCCEEDED(Result); ++I) {
+    for (UINT I = 0; I < Count && SUCCEEDED(Result); ++I) {
       if (!overlapsSubresource(Resource, I, Offset, Size))
         continue;
-      const auto &State = Resource.ExecutionStates[I];
+      const auto &State = Resource.History.Execution[I];
       if ((State.State & Usage) == Usage ||
           (State.State == D3D12DDI_RESOURCE_STATE_COMMON &&
            promotableState(Resource, Usage)) ||
@@ -594,11 +595,12 @@ HRESULT validateDataAccess(
         continue;
       Result = E_INVALIDARG;
     }
-    if (SUCCEEDED(Result))
-      for (UINT I = 0, Count = subresourceCount(Resource); I < Count; ++I) {
+    if (SUCCEEDED(Result)) {
+      Resource.HasExecutionHistory = true;
+      for (UINT I = 0; I < Count; ++I) {
         if (!overlapsSubresource(Resource, I, Offset, Size))
           continue;
-        auto &State = Resource.ExecutionStates[I];
+        auto &State = Resource.History.Execution[I];
         if (State.State == D3D12DDI_RESOURCE_STATE_COMMON) {
           State.State = Usage;
           State.PromotedRead = readOnlyState(Usage);
@@ -607,6 +609,7 @@ HRESULT validateDataAccess(
               static_cast<D3D12DDI_RESOURCE_STATES>(State.State | Usage);
         State.LastBatch = Batch;
       }
+    }
   }
   ReleaseSRWLockExclusive(&Resource.TransitionLock);
   return Result;
@@ -957,7 +960,8 @@ HRESULT validateHeapMapping(const HeapState &State) {
 
 HRESULT allocateHeap(HeapState *State,
                      const D3D12DDIARG_CREATERESOURCE_0003 *Resource,
-                     const ResourceGeometry &Geometry) {
+                     const ResourceGeometry &Geometry,
+                     ResourceHistory &History) {
   WarpKmdAllocationInfo PrivateInfo{};
   PrivateInfo.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
   PrivateInfo.Width = Resource ? static_cast<UINT32>(Resource->Width)
@@ -1006,6 +1010,11 @@ HRESULT allocateHeap(HeapState *State,
                             (Resource ? resourceMetadataBytes(*Resource) : 0));
   if (FAILED(Result))
     return Result;
+  if (Resource) {
+    Result = History.allocate(*Resource);
+    if (FAILED(Result))
+      return Result;
+  }
   // This DDI does not expose the application's sharing choice.
   PrivateInfo.Flags = WarpAllocationFlagInAperture | WarpAllocationFlagShared;
   if (!Resource)
@@ -1076,14 +1085,20 @@ HRESULT allocateHeap(HeapState *State,
 
 void publishHeap(HeapState &State, D3D12DDI_HHEAP Heap,
                  const D3D12DDIARG_CREATERESOURCE_0003 *ResourceArgs,
-                 ResourceGeometry Geometry, D3D12DDI_HRESOURCE Resource) {
+                 ResourceGeometry Geometry, ResourceHistory History,
+                 D3D12DDI_HRESOURCE Resource) {
   auto *Owner = State.Owner;
   ++Owner->LiveHeaps;
   if (State.RTResource)
     ++AppCreated;
   if (ResourceArgs) {
-    auto *Buffer = ::new (Resource.pDrvPrivate)
-        ResourceState{Owner, &State, *ResourceArgs, {}, std::move(Geometry)};
+    auto *Buffer =
+        ::new (Resource.pDrvPrivate) ResourceState{Owner,
+                                                   &State,
+                                                   *ResourceArgs,
+                                                   {},
+                                                   std::move(Geometry),
+                                                   std::move(History)};
     Buffer->Desc.pRowMajorLayout = nullptr;
     AcquireSRWLockExclusive(&Owner->ResourceLock);
     Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
@@ -1154,12 +1169,19 @@ HRESULT APIENTRY createHeapAndResource(
     if (SUCCEEDED(Result) && findResource(*Owner, Resource.pDrvPrivate))
       Result = E_INVALIDARG;
     WarpMemoryReservation Charge;
+    ResourceHistory History;
     if (SUCCEEDED(Result))
       Result = Charge.reserve(resourceMetadataBytes(*ResourceArgs));
+    if (SUCCEEDED(Result))
+      Result = History.allocate(*ResourceArgs);
     if (SUCCEEDED(Result)) {
-      auto *Buffer = ::new (Resource.pDrvPrivate)
-          ResourceState{Owner, Backing->Heap, *ResourceArgs, std::move(Charge),
-                        std::move(Geometry)};
+      auto *Buffer =
+          ::new (Resource.pDrvPrivate) ResourceState{Owner,
+                                                     Backing->Heap,
+                                                     *ResourceArgs,
+                                                     std::move(Charge),
+                                                     std::move(Geometry),
+                                                     std::move(History)};
       Buffer->Desc.pRowMajorLayout = nullptr;
       Buffer->Offset = Offset;
       Buffer->Next = static_cast<ResourceState *>(Owner->ResourceList);
@@ -1181,7 +1203,8 @@ HRESULT APIENTRY createHeapAndResource(
   auto *State = ::new (Heap.pDrvPrivate) HeapState{
       Owner, RTResource.handle, static_cast<SIZE_T>(HeapArgs->ByteSize),
       HeapArgs->CPUPageProperty};
-  Result = allocateHeap(State, ResourceArgs, Geometry);
+  ResourceHistory History;
+  Result = allocateHeap(State, ResourceArgs, Geometry, History);
   if (FAILED(Result)) {
     HRESULT Cleanup = releaseAllocation(State);
     Owner->HeapCleanupResult = Cleanup;
@@ -1189,10 +1212,12 @@ HRESULT APIENTRY createHeapAndResource(
       reportError(Owner, Cleanup);
     if (State->Allocation)
       State->Charge.retainLeakedBacking();
+    History = {};
     State->~HeapState();
     return Result;
   }
-  publishHeap(*State, Heap, ResourceArgs, std::move(Geometry), Resource);
+  publishHeap(*State, Heap, ResourceArgs, std::move(Geometry),
+              std::move(History), Resource);
   return S_OK;
 }
 
@@ -1523,6 +1548,9 @@ HRESULT APIENTRY openHeapAndResource(
                 D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE};
   Result = State->Charge.reserve(UINT64(Info.TotalSize) + sizeof(HeapState) +
                                  resourceMetadataBytes(Desc));
+  ResourceHistory History;
+  if (SUCCEEDED(Result))
+    Result = History.allocate(Desc);
   if (FAILED(Result)) {
     State->~HeapState();
     return Result;
@@ -1540,10 +1568,12 @@ HRESULT APIENTRY openHeapAndResource(
     Owner->HeapCleanupResult = Cleanup;
     if (FAILED(Cleanup))
       reportError(Owner, Cleanup);
+    History = {};
     State->~HeapState();
     return Result;
   }
-  publishHeap(*State, Heap, &Desc, std::move(Geometry), Resource);
+  publishHeap(*State, Heap, &Desc, std::move(Geometry), std::move(History),
+              Resource);
   return S_OK;
 }
 
@@ -1949,6 +1979,12 @@ HRESULT APIENTRY evict(D3D12DDI_HDEVICE Device, const D3D12DDIARG_EVICT *Args) {
 }
 } // namespace
 
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+void failWarpHistoryAllocationForTest(bool Fail) {
+  FailHistoryAllocation = Fail;
+}
+#endif
+
 WarpExecutionBatch::WarpExecutionBatch(WarpDeviceState *Owner, bool CopyQueue)
     : Owner(Owner), CopyQueue(CopyQueue) {
   if (!Owner) {
@@ -1976,21 +2012,22 @@ WarpExecutionBatch::~WarpExecutionBatch() {
   for (auto *Resource = static_cast<ResourceState *>(Owner->ResourceList);
        Resource; Resource = Resource->Next) {
     AcquireSRWLockExclusive(&Resource->TransitionLock);
-    if (Resource->ExecutionStates)
-      for (UINT I = 0, Count = subresourceCount(*Resource); I < Count; ++I) {
-        auto &State = Resource->ExecutionStates[I];
-        if (State.LastBatch != Serial ||
-            (Resource->PendingTransitions &&
-             Resource->PendingTransitions[I].Active))
-          continue;
-        if (CopyQueue || Resource->Desc.ResourceType == D3D12DDI_RT_BUFFER ||
-            (Resource->Desc.Flags &
-             D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS) ||
-            State.PromotedRead) {
-          State.State = D3D12DDI_RESOURCE_STATE_COMMON;
-          State.PromotedRead = false;
-        }
+    if (!Resource->HasExecutionHistory) {
+      ReleaseSRWLockExclusive(&Resource->TransitionLock);
+      continue;
+    }
+    for (UINT I = 0, Count = subresourceCount(Resource->Desc); I < Count; ++I) {
+      auto &State = Resource->History.Execution[I];
+      if (State.LastBatch != Serial || Resource->History.Pending[I].Active)
+        continue;
+      if (CopyQueue || Resource->Desc.ResourceType == D3D12DDI_RT_BUFFER ||
+          (Resource->Desc.Flags &
+           D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS) ||
+          State.PromotedRead) {
+        State.State = D3D12DDI_RESOURCE_STATE_COMMON;
+        State.PromotedRead = false;
       }
+    }
     ReleaseSRWLockExclusive(&Resource->TransitionLock);
   }
   ReleaseSRWLockShared(&Owner->ResourceLock);
@@ -2059,7 +2096,7 @@ HRESULT WarpBufferAccess::wholeCopyGeometry(D3D12DDI_HRESOURCE Destination,
     if (Second->Offset - First->Offset < First->Geometry.ByteSize)
       return E_INVALIDARG;
   }
-  Subresources = subresourceCount(*Src);
+  Subresources = subresourceCount(Src->Desc);
   return S_OK;
 }
 
@@ -2201,7 +2238,7 @@ HRESULT WarpBufferAccess::subresource(
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
     const auto &Desc = Entry->Desc;
     bool Is3D = Desc.ResourceType == D3D12DDI_RT_TEXTURE3D;
-    if (Index >= subresourceCount(*Entry))
+    if (Index >= subresourceCount(Entry->Desc))
       return E_INVALIDARG;
     UINT Mip = Index % Desc.MipLevels;
     UINT Layers = layerCount(Desc);

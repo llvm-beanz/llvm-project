@@ -5035,6 +5035,9 @@ promote resources. Per-logical-resource/subresource history starts from the
 retained creation state and is synchronized by the transition lock. Normal
 barriers validate every selected before-state before changing any entry;
 matching split ends publish their after-state.
+Committed, placed, and imported resources allocate their already-charged
+split and execution history before publication. First access and first
+split use that storage without allocating on the execution path.
 
 COMMON promotes only to supported eligible states. Implicit read states may
 combine, but reads/writes do not silently interchange. Ordinary textures cannot

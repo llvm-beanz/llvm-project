@@ -12,6 +12,10 @@
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
 #include "WarpTables.h"
+
+namespace feme::probe {
+void failWarpHistoryAllocationForTest(bool Fail);
+}
 #endif
 
 #include <algorithm>
@@ -1356,6 +1360,16 @@ bool placement() {
   Valid &=
       check(feme::probe::getWarpMemoryBudget(Budget, BeforePlacement) == S_OK,
             "snapshot backing admission before adding an alias");
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+  feme::probe::failWarpHistoryAllocationForTest(true);
+  HRESULT Denied = Create(Args, F.Device);
+  feme::probe::failWarpHistoryAllocationForTest(false);
+  Valid &= check(
+      Denied == E_OUTOFMEMORY && F.State.LiveResources == 1 &&
+          feme::probe::getWarpMemoryBudget(Budget, AfterPlacement) == S_OK &&
+          AfterPlacement == BeforePlacement,
+      "failed placed history admission does not publish or retain quota");
+#endif
   bool Created = Create(Args, F.Device) == S_OK;
   Valid &= check(Created && F.Errors.Allocations == 1 &&
                      F.State.LiveHeaps == 1 && F.State.LiveResources == 2,
@@ -1538,9 +1552,22 @@ bool placement() {
 bool stateHistory() {
   Fixture F;
   F.ResourceArgs.Flags = D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS;
+  bool Valid = true;
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+  UINT64 Budget = 0, Before = 0, After = 0;
+  Valid &= feme::probe::getWarpMemoryBudget(Budget, Before) == S_OK;
+  feme::probe::failWarpHistoryAllocationForTest(true);
+  HRESULT Denied = F.create();
+  feme::probe::failWarpHistoryAllocationForTest(false);
+  Valid &= check(
+      Denied == E_OUTOFMEMORY && !F.Errors.Allocations && !F.State.LiveHeaps &&
+          !F.State.LiveResources &&
+          feme::probe::getWarpMemoryBudget(Budget, After) == S_OK &&
+          Before == After,
+      "failed committed history admission does not allocate or retain quota");
+#endif
   if (!check(F.create() == S_OK, "create state-history buffer"))
     return false;
-  bool Valid = true;
   void *Data = nullptr;
   constexpr auto Source = D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
   constexpr auto Destination = D3D12DDI_RESOURCE_STATE_COPY_DEST;
@@ -1549,6 +1576,9 @@ bool stateHistory() {
       static_cast<D3D12DDI_RESOURCE_STATES>(Source | ShaderRead);
   D3D12DDI_RESOURCE_TRANSITION_BARRIER_0003 Transition{};
   Transition.hResource = F.Resource;
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+  feme::probe::failWarpHistoryAllocationForTest(true);
+#endif
   {
     feme::probe::WarpExecutionBatch Batch(&F.State, false);
     {
@@ -1561,7 +1591,7 @@ bool stateHistory() {
                                       true, Source) == S_OK &&
                          Access.range(F.Resource, 0, sizeof(UINT), Data, false,
                                       true, ShaderRead) == S_OK,
-                     "metadata/empty spans do not promote; reads combine");
+                     "first reads combine without allocating history");
     }
     {
       feme::probe::WarpBufferAccess Access(&F.State, &Batch);
@@ -1593,7 +1623,7 @@ bool stateHistory() {
     Valid &= check(Access.executeTransition(
                        Transition, D3D12DDI_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ==
                        S_OK,
-                   "begin split from tracked state");
+                   "first split begins without allocating history");
   }
   {
     feme::probe::WarpExecutionBatch Batch(&F.State, false);
@@ -1607,6 +1637,9 @@ bool stateHistory() {
                          Destination) == S_OK,
         "pending splits survive batch decay and restore end state");
   }
+#ifdef FEME_WARP_HEAP_TEST_LIBRARY
+  feme::probe::failWarpHistoryAllocationForTest(false);
+#endif
   {
     feme::probe::WarpExecutionBatch Batch(&F.State, false);
     feme::probe::WarpBufferAccess Access(&F.State, &Batch);
@@ -2963,6 +2996,19 @@ bool sharedTextureLayoutImport(
       F.Table.pfnCalcPrivateOpenedHeapAndResourceSizes(F.Device, &Args, {});
   Valid &= check(Sizes.Heap && Sizes.Resource,
                  "valid texture geometry has nonzero private open sizes");
+  UINT64 Budget = 0, Before = 0, After = 0;
+  Valid &= feme::probe::getWarpMemoryBudget(Budget, Before) == S_OK;
+  UINT Locks = Errors.Locks;
+  feme::probe::failWarpHistoryAllocationForTest(true);
+  HRESULT Denied = Open();
+  feme::probe::failWarpHistoryAllocationForTest(false);
+  Valid &= check(
+      Denied == E_OUTOFMEMORY && Errors.Locks == Locks &&
+          !Errors.Deallocations && !F.State.LiveHeaps &&
+          !F.State.LiveResources &&
+          feme::probe::getWarpMemoryBudget(Budget, After) == S_OK &&
+          Before == After,
+      "failed import history admission preserves runtime ownership and quota");
   if (!check(Open() == S_OK, "import explicit mip and layer geometry")) {
     VirtualFree(Errors.Memory, 0, MEM_RELEASE);
     return false;
