@@ -157207,3 +157207,26 @@ before the dispatch. Results:
   that hadn't been built yet and pass after building. The other 6 need
   the reference/public-exports/private-ordinal/prototype shims, which hit
   the known reference-shim LNK2001 failure.
+
+# W2 persistent serialized worker (routing A)
+
+Implementation commit 8ef8ff8eb321. The runtime service compiles through one
+persistent job-limited worker per process (protocol v15). Fixed session
+overhead is uncharged, per-job transports are charged, unclean/OOM jobs retire
+the worker and a reused-worker OOM retries once on a fresh worker.
+
+Investigating two service stride-2048 record-counter timeouts showed the
+7,375-word compile peaks at 444 MB, exceeding the old experimental 256 MiB
+job limit on both one-shot and persistent routes (pre-existing). The worker
+job limit is now 1 GiB. Both gates pass (build-rel\w2-persistent-stride2048.log).
+
+Validation: focused check-feme 6/6 after formatting
+(build-rel\w2-persistent-focused3.log); full check-feme 4620 passed, 15
+skipped, 11 unsupported (build-rel\w2-persistent-check-feme.log); service
+package 'admission|quota|compiler' 11011/11011 in 2170.8 s, previously 54 min
+with two timeouts (build-rel\w2-persistent-service.log).
+
+Remaining W2: default service routing, service groupshared quota proof,
+remaining stock import parity (two-plane depth, CPU-visible custom heaps,
+cross-adapter, MSAA, tiled, tile pools, P208/V208/V408), residency and the
+W2(a)/(b)/(d) matrices.
