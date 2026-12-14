@@ -156683,3 +156683,55 @@ selected worker policy, loader/thread/address construction lifetimes and
 equivalent service public quota denial/recovery. The unchanged4MiB legacy
 quota still cannot initialize the experimental worker service; this successful
 legacy gate does not waive that measured service failure or other W2 gates.
+
+# W2 startup dependency path admission (checkpoint305)
+
+Implementeda112f1ab0ecc after the actual304 full suite and refreshed public
+gates completed. Replace the dependency resolver's remaining32768-wide path
+array with real captured-callback TransportStorage. Preserve its API, pinned
+file identity, module references, inspection mapping/transfer rules and
+error ordering. Use a distinct temporary: the supervisor's formatted command
+is still live across initialization, so borrowing that buffer would overwrite
+it or require changed validation precedence/repeated formatting.
+
+Require exactly65536 backing bytes at first admission; the native ledger
+includes its8-byte token. Startup tests now deny that first path with both
+E_ABORT and E_OUTOFMEMORY, verify unpublished unchanged image state and
+complete retirement despite callback-descriptor poisoning, then initialize
+successfully again. Preserve a separate generic callback denial for actual
+inspection mapping rather than relabeling the new earlier path denial.
+The exact mapping controls now leave the path's65544-byte headroom during
+import parsing, while checking the original mapping charge at map/unmap and
+retaining only the failed-unmap liability. Do not inflate final creation or
+failed-join totals with this temporary, which has already retired.
+
+Actual check-feme passes six affected fixtures22.22s before commit and22.59s
+after it. Refreshed service execution/metadata passes4/5.26s, default exact
+export/provenance audit1/1.04s. All three revision exports match the full
+a112f1ab0ecc99750fbf46a54e1958a5e72b81c4 and both package hashes match main.
+Actual final runtime/native/shim links remain compiler-free. The direct
+public --commands control executes three real worker launches without the
+FeMe compiler DLL. WARPRoadmap.md names the evidence. The latest full suite
+is still304's4620/906.47s; these six cases are not a second full run.
+
+Measured public startup currently uses87621632 root-image bytes,10027008
+stack bytes and107216896 combined image allowance, in addition to the
+experimental256MiB private window and parent transport/owners. Do not turn
+these measured values into guessed production limits. The4MiB legacy quota
+fixture fundamentally cannot compile in this service and is not accepted
+service evidence.
+
+Next design an explicitly service-specific public quota fixture, keeping the
+default eleven-phase gate and final-policy=false intact. One bounded
+investigation is repeated public shared-resource imports as conservative
+quota holders: if each import really owns/charges a separate mapped extent
+of the same small backing, it could consume ledger allowance without
+allocating hundreds of MiB of distinct physical backing. Verify actual import
+identity, payload, admission, retirement and recovery before relying on this;
+it is only an unverified candidate, not an accounting exception. Then use
+public-only coarse/fine holders to reach real worker-window, inspection,
+startup and parent-adoption denials, preserving healthy runtime residency and
+fences and meaningful source diagnostics. Do not fabricate the legacy JIT
+markers, bypass admission, assume worker/image allowance retires before
+adoption, or enable the experimental256MiB policy by default. Complete the
+loader/thread/address policy and remaining W2 operations/import contracts.
