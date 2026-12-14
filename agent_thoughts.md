@@ -157067,6 +157067,17 @@ tests passed, with matching worker hashes. Logs:
 `build-rel\feme-w2-reflection-storage-public.log`. This does not account
 for earlier compiler construction or complete worker address lifetimes.
 
+# W2 worker relocation bookkeeping checkpoint
+
+The worker now allocates its section table once, using the existing COFF
+section-count bound. Successful section mappings are recorded without
+allocating, and cleanup visits only the mapped prefix. Six focused
+`check-feme` fixtures and four packaged service admission tests passed;
+the packaged worker hash matched the main build. Logs:
+`build-rel\feme-w2-relocation-rows-final.log` and
+`build-rel\feme-w2-relocation-rows-public.log`. This does not account for
+the other LLVM and ORC allocations or worker address reservations.
+
 # W2 recording-object creation after removal checkpoint
 
 The native removal fixture reproduced successful creation of command pools,
