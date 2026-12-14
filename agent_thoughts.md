@@ -157098,3 +157098,18 @@ Logs: `build-rel\feme-w2-recording-removed-before.log`,
 `build-rel\feme-w2-recording-removed-final.log`, and
 `build-rel\feme-w2-recording-removed-public.log`. This does not establish
 removal behavior for other object types or additional queue waits.
+
+# W2 verified compiler worker retirement checkpoint
+
+The native fault observer rejected basic job-accounting queries only after
+the completion callback had observed successful retirement. Before the fix,
+the redundant destructor query failed and retained worker quota. Cleanup now
+reuses the verified retirement and still checks retirement on early exits.
+The regression requires a successful transaction and exact ledger recovery.
+
+The focused assertions-enabled `check-feme` isolation fixture and three
+packaged service admission tests passed; the package and main runtime hashes
+matched. Logs: `build-rel\feme-w2-retirement-repro.log`,
+`build-rel\feme-w2-retirement-native.log`, and
+`build-rel\feme-w2-retirement-public.log`. This does not verify address
+lifetime accounting or replace the negative initial-stack checkpoint.
