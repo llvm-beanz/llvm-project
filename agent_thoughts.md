@@ -157162,3 +157162,5 @@ pipeline and shader controls passed. Logs:
 `build-rel\feme-w2-shader-removed-final.log`,
 `build-rel\feme-w2-prototype-build.log`, and
 `build-rel\feme-w2-shader-removed-public.log`.
+
+- W2 wide-binding regression: bisected warp-compiler-images.hlsl --dxil-wide-bindings failure to bb2c7649b63a (root-signature removal guard). Faulted runs retained removal then recreated roots on same device. Fixed test to expect retained removal after fault. LIT_FILTER=warp: 24/24 pass.
