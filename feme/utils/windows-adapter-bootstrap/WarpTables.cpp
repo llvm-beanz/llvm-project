@@ -1394,11 +1394,14 @@ HRESULT APIENTRY createCommandPool(
   if (!Owner || !Pool.pDrvPrivate || !Args ||
       Args->PoolFlags != D3D12DDI_COMMAND_POOL_FLAG_NONE)
     return E_INVALIDARG;
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
   CommandObjectAccess Access;
   if (*findCommandObject(CommandPools, Pool.pDrvPrivate))
     return E_INVALIDARG;
   feme::probe::WarpMemoryReservation Charge, EpochCharge;
-  HRESULT Result = Charge.reserve(sizeof(CommandPool));
+  Result = Charge.reserve(sizeof(CommandPool));
   if (SUCCEEDED(Result))
     Result = EpochCharge.reserve(sizeof(PoolEpoch));
   if (FAILED(Result))
@@ -3445,11 +3448,14 @@ createRecorder(D3D12DDI_HDEVICE Device,
       !validQueueFlags(Args->QueueFlags) ||
       Args->RecorderFlags != D3D12DDI_COMMAND_RECORDER_FLAG_NONE)
     return E_INVALIDARG;
+  HRESULT Result = Owner->QueueRemovalResult.load();
+  if (FAILED(Result))
+    return Result;
   CommandObjectAccess Access;
   if (*findCommandObject(CommandRecorders, Recorder.pDrvPrivate))
     return E_INVALIDARG;
   feme::probe::WarpMemoryReservation Charge;
-  HRESULT Result = Charge.reserve(sizeof(CommandRecorder));
+  Result = Charge.reserve(sizeof(CommandRecorder));
   if (FAILED(Result))
     return Result;
   auto *State =
@@ -3525,6 +3531,8 @@ HRESULT APIENTRY createList(D3D12DDI_HDEVICE Device,
       ~(D3D12DDI_COMMAND_LIST_FLAG_ENABLE_MARKERS |
         D3D12DDI_COMMAND_LIST_FLAG_0010_ENABLE_FULLPIPELINE_MARKERS))
     return E_INVALIDARG;
+  if (HRESULT Result = Owner->QueueRemovalResult.load(); FAILED(Result))
+    return Result;
   if (!Runtime.handle || !Owner->UMCallbacks ||
       !Owner->UMCallbacks->pfnSetCommandListErrorCb ||
       !Owner->UMCallbacks->pfnSetCommandListDDITableCb ||

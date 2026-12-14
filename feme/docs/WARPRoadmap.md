@@ -1376,13 +1376,17 @@ split and gathered ranges, a zero-sized range, and rejection of an invalid
 later range without changing the destination. Other binding and residency
 acceptance remains open.
 
-### W2 pageable creation after removal
+### W2 object creation after removal
 
 Query and descriptor heap creation return the retained device-removal
 cause before quota reservation or object publication, as resource heap
 creation already does. Native tests verify unchanged private storage,
 registries, and quota after rejection. Other object creation and general
 removal wakeup coverage remain open.
+
+Command pool, recorder, and command list creation now also reject the
+retained removal cause before reserving quota or publishing an object.
+Native regression checks cover untouched private storage and live counts.
 
 ### W2 resource state-history admission
 

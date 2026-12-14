@@ -1824,13 +1824,13 @@ void APIENTRY setRangeListError(D3D12DDI_HRTCOMMANDLIST List, HRESULT Result) {
 }
 
 #ifdef FEME_WARP_HEAP_TEST_LIBRARY
-bool removedPageableCreation() {
+bool removedObjectCreation() {
   Fixture F;
   D3D12DDI_DEVICE_FUNCS_CORE_0072 Core{};
   if (!check(
           feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE_DEVICE_CORE,
                                               &Core, sizeof(Core), 0) == S_OK,
-          "load pageable creation callbacks"))
+          "load post-removal creation callbacks"))
     return false;
   auto Probe = [&](const auto &Args, auto Size, auto Create, auto Destroy,
                    auto Handle) {
@@ -1848,6 +1848,8 @@ bool removedPageableCreation() {
     const auto *Begin = reinterpret_cast<const unsigned char *>(Storage.data());
     bool Valid = Result == DXGI_ERROR_DEVICE_RESET &&
                  !F.State.LiveImmutableStates && !F.State.CpuPageableList &&
+                 !F.State.LiveCommandPools && !F.State.LiveCommandRecorders &&
+                 !F.State.LiveCommandLists &&
                  std::all_of(Begin, Begin + Bytes,
                              [](auto Byte) { return Byte == 0x5a; }) &&
                  feme::probe::getWarpMemoryBudget(Budget, After) == S_OK &&
@@ -1872,6 +1874,34 @@ bool removedPageableCreation() {
             Core.pfnCreateDescriptorHeap, Core.pfnDestroyDescriptorHeap,
             D3D12DDI_HDESCRIPTORHEAP{}),
       "removed descriptor heap creation preserves storage, registry and quota");
+  D3D12DDIARG_CREATE_COMMAND_POOL_0040 Pool{};
+  Valid &= check(Probe(Pool, Core.pfnCalcPrivateCommandPoolSize,
+                       Core.pfnCreateCommandPool, Core.pfnDestroyCommandPool,
+                       D3D12DDI_HCOMMANDPOOL_0040{}),
+                 "removed command pool creation preserves storage and quota");
+  D3D12DDIARG_CREATE_COMMAND_RECORDER_0040 Recorder{};
+  Recorder.QueueFlags = D3D12DDI_COMMAND_QUEUE_FLAG_3D |
+                        D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE |
+                        D3D12DDI_COMMAND_QUEUE_FLAG_COPY;
+  Valid &=
+      check(Probe(Recorder, Core.pfnCalcPrivateCommandRecorderSize,
+                  Core.pfnCreateCommandRecorder, Core.pfnDestroyCommandRecorder,
+                  D3D12DDI_HCOMMANDRECORDER_0040{}),
+            "removed command recorder creation preserves storage and quota");
+  D3D12DDI_HRTTABLE Tables[4]{};
+  Tables[D3D12DDI_COMMAND_LIST_TYPE_DIRECT].handle = &F.Errors;
+  F.State.CommandListTables = Tables;
+  F.Callbacks.pfnSetCommandListDDITableCb = setRangeListTable;
+  F.Callbacks.pfnSetCommandListErrorCb = setRangeListError;
+  D3D12DDIARG_CREATE_COMMAND_LIST_0040 List{};
+  List.NodeMask = 1;
+  List.QueueFlags = Recorder.QueueFlags;
+  auto CreateList = [&](auto Device, const auto *Args, auto Handle) {
+    return Core.pfnCreateCommandList(Device, Args, Handle, {&F.Errors});
+  };
+  Valid &= check(Probe(List, Core.pfnCalcPrivateCommandListSize, CreateList,
+                       Core.pfnDestroyCommandList, D3D12DDI_HCOMMANDLIST{}),
+                 "removed command list creation preserves storage and quota");
   return Valid;
 }
 #endif
@@ -3235,7 +3265,7 @@ bool testWarpHeapRangeBounds() {
                                    DXGI_FORMAT_P016) &&
          textureBarrierRanges() && atomicCopyBounds() && stateHistory() &&
          testWarpTextureStateHistory() && removalCallbacks() &&
-         removedResourceOperations() && removedPageableCreation();
+         removedResourceOperations() && removedObjectCreation();
 }
 #else
 int wmain(int Argc, wchar_t **Argv) {
