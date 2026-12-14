@@ -4685,9 +4685,71 @@ bool testGenericCompilerSupervisor(const std::uint32_t *Words,
   return Good;
 }
 
+decltype(&QueryInformationJobObject) RetirementQuery = nullptr;
+thread_local bool RetirementObserved = false;
+thread_local unsigned LateRetirementQueries = 0;
+
+BOOL WINAPI rejectLateRetirementQuery(HANDLE Job, JOBOBJECTINFOCLASS Kind,
+                                      LPVOID Info, DWORD Bytes,
+                                      LPDWORD Written) {
+  if (RetirementObserved && Kind == JobObjectBasicAccountingInformation) {
+    ++LateRetirementQueries;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+  }
+  return RetirementQuery(Job, Kind, Info, Bytes, Written);
+}
+
+bool testVerifiedWorkerRetirement(const std::uint32_t *Words,
+                                  std::uint32_t Count) {
+  wchar_t Path[32768];
+  if (workerPath(Path, DWORD(std::size(Path))))
+    return false;
+  auto **Slot = feme::warp::test::findImportSlot("QueryInformationJobObject");
+  if (!Slot)
+    return false;
+  auto *Saved = *Slot;
+  RetirementQuery = reinterpret_cast<decltype(RetirementQuery)>(Saved);
+  UINT64 Limit = 0, Before = 0, After = 0;
+  if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)
+    return false;
+  HRESULT Result = E_FAIL;
+  bool Restored = false;
+  {
+    ArtifactOwner Owner;
+    if (createArtifact(Owner, feme::probe::getWarpMemoryCallbacks()))
+      return false;
+    feme::warp::CompilerJobRequest Config;
+    Config.Words = Words;
+    Config.Count = Count;
+    Config.Path = Path;
+    Config.Transfer = feme::probe::transferWarpMemory;
+    Config.Mode = Control::Calibrate;
+    Config.WaitForResult = Config.TransportCode = false;
+    Config.Observe = [](const feme::warp::CompilerJobCompletion &C, void *) {
+      RetirementObserved = C.Result == S_OK && !C.Accounting.ActiveProcesses;
+    };
+    RetirementObserved = false;
+    LateRetirementQueries = 0;
+    bool Installed = feme::warp::test::setImportSlot(
+        Slot, reinterpret_cast<void *>(&rejectLateRetirementQuery));
+    if (Installed)
+      Result = feme::warp::runCompilerWorker(*Owner, Config);
+    Restored = feme::warp::test::setImportSlot(Slot, Saved) && *Slot == Saved;
+  }
+  bool Good = Restored && RetirementObserved && Result == S_OK &&
+              !LateRetirementQueries &&
+              feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+              Before == After;
+  std::printf("Verified worker retirement late-queries=%u: %s\n",
+              LateRetirementQueries, Good ? "PASS" : "FAIL");
+  return Good;
+}
+
 bool testCompilerTransactionResults(const std::uint32_t *Words,
                                     std::uint32_t Count) {
-  if (!testGenericCompilerSupervisor(Words, Count))
+  if (!testGenericCompilerSupervisor(Words, Count) ||
+      !testVerifiedWorkerRetirement(Words, Count))
     return false;
   SIZE_T FreeBytes = 1;
   bool FreeRejected =

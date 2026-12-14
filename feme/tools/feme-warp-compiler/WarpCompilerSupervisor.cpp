@@ -181,6 +181,7 @@ struct Child {
   HANDLE Job = nullptr;
   CompilerHandle Process, Thread;
   bool Joined = false;
+  bool Retired = false;
   explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
                  feme::warp::CompilerMemoryLease &&Charge,
                  CompilerSharedTransport &Shared, CompilerStartupImage &Image,
@@ -204,7 +205,8 @@ struct Child {
         Joined = true;
     }
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-    if (!Joined || waitForCompilerJobRetirement(Job, Accounting) != S_OK) {
+    if (!Retired &&
+        (!Joined || waitForCompilerJobRetirement(Job, Accounting) != S_OK)) {
       std::fputs("Retaining unretired worker private-commit allowance\n",
                  stderr);
       if (CleanupCounter)
@@ -532,6 +534,7 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   Result = waitForCompilerJobRetirement(Job.Value, Accounting);
   if (Result)
     return Result;
+  Process.Retired = true;
   bool Good =
       Accounting.TotalProcesses == 1 && !Accounting.ActiveProcesses &&
       Observed.ProcessMemoryLimit == EnforcedLimit &&

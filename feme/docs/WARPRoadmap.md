@@ -1366,6 +1366,14 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler worker retirement
+
+The supervisor reuses verified worker job retirement during cleanup instead
+of querying again and possibly retaining quota on a redundant query failure.
+Early exits still require join and retirement before releasing worker charges.
+Production compiler routing, public pipeline groupshared denial, and complete
+worker address and retained compiler lifetime accounting remain open.
+
 ### W2 worker relocation bookkeeping
 
 The worker allocates its COFF section table from the measured section count
