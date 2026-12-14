@@ -1418,9 +1418,8 @@ stock-to-stock and stock-to-FeMe, 32 gates in total. Native DDI tests check
 the hand-derived padded strides, including R8 array-slice rounding, as well
 as pitch refusal, allocation info, and owned-creation refusal. The
 shared-texture-process route is used because FeMe cannot export these
-resources. Two-plane depth formats (since done, see below) and the other
-stock-only descriptor variants (CPU-visible custom heaps, cross-adapter, MSAA, tiled,
-heap-only tile pools) remain open import-parity work.
+resources. Two-plane depth formats and the other stock-only descriptor
+variants are covered in the sections below.
 
 ### W2 interleaved depth-stencil share imports
 
@@ -1446,6 +1445,32 @@ mipped-arrayed, both stock-to-stock and stock-to-FeMe: 16 gates in total.
 The stock-to-stock runs establish the expected readback, including the zeroed
 D24 X8 byte. Native DDI tests check the padded strides, plane count and texel
 access.
+
+### W2 imported share mapping and refused variants
+
+A two-process variant matrix, with the system WARP 10.0.26100.9711 and the
+reference WARP 1.0.19 as exporters, settles which remaining variants apply:
+
+- Stock refuses P208, V208 and V408 in D3D12: feature support returns
+  E_FAIL and creation returns E_INVALIDARG. D3D11 WARP export of them fails
+  too, so there is nothing to import.
+- Stock refuses to export custom CPU-visible heaps (write-back or
+  write-combine, L0), shared heaps with custom properties, cross-adapter
+  buffers and cross-adapter heaps.
+- The runtime reports every opened share as a custom write-back L0 heap.
+  Stock maps opened buffers. Stock refuses `Map` on imported textures with an
+  unknown layout (E_INVALIDARG).
+
+FeMe refused to map opened heaps, so mapping an imported buffer removed the
+device. FeMe now creates opened heaps as CPU-visible write-back, matching
+stock. The shared-buffer gates now map the imported buffer and compare the
+payload. Against the previous package the FeMe import gate fails with
+DXGI_ERROR_DEVICE_REMOVED.
+
+Stock exports and imports cross-adapter row-major textures, MSAA render
+targets and depth buffers, and 64KB undefined/standard-swizzle textures. FeMe
+refuses to open all of these. They remain open import-parity work, along with
+reserved resources placed on imported heaps.
 
 ### W2 worker job-bounded memory (routing A)
 
@@ -2090,7 +2115,7 @@ The remaining closure work is not narrowed by these regression repairs:
 |---|---|
 | Compiler admission and production routing | Done under routing decision A: the standalone package defaults to the runtime-only DLL and one persistent job-limited worker per process, with the worker's memory bounded by its job limit and parent transport/results charged. See [default service compiler routing](#w2-default-service-compiler-routing). |
 | Public quota acceptance on x64 | Checkpoint300 satisfies the bounded eleven-phase scenario, including null outputs, device health, recovery and runtime-owned residency/fence operations, without perturbing later groupshared/workspace cases. Preserve those phase-specific controls during production compiler isolation; they do not establish full construction accounting. |
-| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)) and interleaved D24S8/D32S8X24 ([interleaved depth-stencil imports](#w2-interleaved-depth-stencil-share-imports)) are done. Remaining stock-accepted variants: CPU-visible custom heaps, cross-adapter, MSAA swizzled, tiled layouts, heap-only tile pools and P208/V208/V408. |
+| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)) and interleaved D24S8/D32S8X24 ([interleaved depth-stencil imports](#w2-interleaved-depth-stencil-share-imports)) are done. Opened heaps map like stock. Stock refuses P208/V208/V408, custom CPU-visible heaps and cross-adapter buffers/heaps ([refused variants](#w2-imported-share-mapping-and-refused-variants)). Remaining stock-accepted variants: cross-adapter row-major textures, MSAA, 64KB swizzled textures and reserved resources on imported heaps. |
 | Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
 
 W2 remains incomplete. The static-sampler filter-mode decision remains the

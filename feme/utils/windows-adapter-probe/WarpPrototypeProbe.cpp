@@ -763,6 +763,19 @@ HRESULT exerciseSharedBuffer(
   Readback->Unmap(0, &None);
   if (!Valid)
     return report("Shared buffer data or guard changed", E_FAIL);
+  if (Open && !Quota) {
+    // Stock WARP maps imported shares as custom write-back heaps.
+    Result = report("Map imported shared buffer", Opened->Map(0, &Full, &Data));
+    if (FAILED(Result))
+      return Result;
+    Valid = Data != nullptr;
+    for (UINT I = 0; Valid && I < PayloadBytes; ++I)
+      Valid = static_cast<const unsigned char *>(Data)[SourceOffset + I] ==
+              Pattern(I);
+    Opened->Unmap(0, &None);
+    if (!Valid || Device->GetDeviceRemovedReason() != S_OK)
+      return report("Mapped imported shared buffer data", E_FAIL);
+  }
   if (Quota) {
     QuotaImports.clear();
     Opened.Reset();

@@ -1636,9 +1636,11 @@ HRESULT APIENTRY openHeapAndResource(
       !Owner->KTCallbacks->pfnLockCb || !Owner->KTCallbacks->pfnUnlockCb ||
       !Owner->UMCallbacks || !Owner->UMCallbacks->pfnDeallocateCb)
     return E_NOINTERFACE;
+  // The runtime reports opened shares as custom write-back L0 heaps and
+  // stock WARP maps them, so imported storage is CPU-visible.
   auto *State = ::new (Heap.pDrvPrivate)
       HeapState{Owner, RTResource.handle, Info.TotalSize,
-                D3D12DDI_CPU_PAGE_PROPERTY_NOT_AVAILABLE};
+                D3D12DDI_CPU_PAGE_PROPERTY_WRITE_BACK};
   Result = State->Charge.reserve(UINT64(Info.TotalSize) + sizeof(HeapState) +
                                  resourceMetadataBytes(Desc));
   ResourceHistory History;
