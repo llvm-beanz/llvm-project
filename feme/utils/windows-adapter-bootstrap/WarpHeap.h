@@ -61,6 +61,14 @@ public:
   HRESULT status() const { return Result; }
 };
 
+/// Bytes one copy moves within each stored texel of a texture subresource.
+/// Interleaved depth-stencil planes select a byte range of a wider texel.
+struct WarpTexelAccess {
+  UINT Stride = 0;
+  UINT Offset = 0;
+  UINT Bytes = 0;
+};
+
 /// Keep live buffer mappings stable throughout a CPU command.
 class WarpBufferAccess {
   WarpDeviceState *Owner;
@@ -90,9 +98,11 @@ public:
                             D3D12DDI_HRESOURCE Source, UINT64 &BufferBytes,
                             UINT &Subresources);
   /// Translate D3D mip/array indexing into owned physical subresource metadata.
-  HRESULT subresource(
-      D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
-      D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Layout = nullptr);
+  HRESULT
+  subresource(D3D12DDI_HRESOURCE Resource, UINT Index,
+              D3D12DDI_SUBRESOURCE_INFO &Info,
+              D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Layout = nullptr,
+              WarpTexelAccess *Texel = nullptr);
   /// Check nonempty byte ranges against owned buffer or texture subresources.
   HRESULT validateBarrierRange(D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                const D3D12DDI_RANGE &Range);

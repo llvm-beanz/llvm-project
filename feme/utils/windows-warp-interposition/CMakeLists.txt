@@ -877,7 +877,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   # Stock exports carrying render-target or depth-stencil bind permission.
   # FeMe cannot create these, so they only run from stock exporters.
   set(WARP_OUTPUT_SHARED_SHAPES "")
-  foreach(format IN ITEMS rgba8-rt r8-rt d32-ds d16-ds)
+  foreach(format IN ITEMS rgba8-rt r8-rt d32-ds d16-ds d24s8-ds d32s8-ds)
     foreach(suffix IN ITEMS "" -mips -array -mips-array)
       list(APPEND WARP_OUTPUT_SHARED_SHAPES "${format}${suffix}")
     endforeach()

@@ -3153,24 +3153,17 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
   struct MipLayout {
     UINT64 Offset, RowPitch, SlicePitch;
   };
-  bool Depth = Format == DXGI_FORMAT_D16_UNORM;
-  bool Byte = Format == DXGI_FORMAT_R8_UNORM;
+  bool Interleaved = Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+                     Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+  bool Depth = Format == DXGI_FORMAT_D16_UNORM || Interleaved;
+  UINT Element = feme::probe::warpTextureElementSize(Format);
   UINT Layers = Array ? 2 : 1;
-  // R8 arrays round the 8-byte mip 1 slice up to 16 bytes.
-  MipLayout Mips[2] = {{0,
-                        Byte    ? 8u
-                        : Depth ? 16u
-                                : 32u,
-                        Byte    ? 48u
-                        : Depth ? 96u
-                                : 192u},
-                       {0,
-                        Byte    ? 4u
-                        : Depth ? 8u
-                                : 16u,
-                        Byte    ? (Array ? 16u : 8u)
-                        : Depth ? 16u
-                                : 32u}};
+  UINT Planes = Interleaved ? 2 : 1;
+  // 7x5 pads to 8x6 and mip 1 (3x2) pads to 4x2. R8 arrays round the 8-byte
+  // mip 1 slice up to 16 bytes.
+  MipLayout Mips[2] = {
+      {0, 8u * Element, 48u * Element},
+      {0, 4u * Element, Element == 1 && Array ? 16u : 8u * Element}};
   Mips[1].Offset = Mips[0].SlicePitch * Layers;
   UINT64 DataSize = Mips[1].Offset + Mips[1].SlicePitch * Layers;
 
@@ -3241,18 +3234,34 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
   }
   {
     feme::probe::WarpBufferAccess Access(&F.State);
-    for (UINT Layer = 0; Layer < Layers; ++Layer)
-      for (UINT Mip = 0; Mip < 2; ++Mip) {
-        D3D12DDI_SUBRESOURCE_INFO Layout{};
-        const auto &Expected = Mips[Mip];
-        Valid &= check(
-            Access.subresource(F.Resource, Layer * 2 + Mip, Layout) == S_OK &&
-                Layout.Offset ==
-                    Expected.Offset + Layer * Expected.SlicePitch &&
-                Layout.RowStride == Expected.RowPitch &&
-                Layout.DepthStride == Expected.SlicePitch,
-            "output import uses padded mip, row and layer strides");
-      }
+    for (UINT Plane = 0; Plane < Planes; ++Plane)
+      for (UINT Layer = 0; Layer < Layers; ++Layer)
+        for (UINT Mip = 0; Mip < 2; ++Mip) {
+          D3D12DDI_SUBRESOURCE_INFO Layout{};
+          feme::probe::WarpTexelAccess Texel{};
+          const auto &Expected = Mips[Mip];
+          // Interleaved depth-stencil planes share one texel: D24S8 keeps
+          // stencil in byte 3 and D32S8X24 keeps it in byte 4.
+          UINT Offset = Plane ? (Element == 4 ? 3u : 4u) : 0u;
+          UINT Bytes = !Interleaved   ? Element
+                       : Plane        ? 1u
+                       : Element == 4 ? 3u
+                                      : 4u;
+          Valid &= check(
+              Access.subresource(F.Resource, (Plane * Layers + Layer) * 2 + Mip,
+                                 Layout, nullptr, &Texel) == S_OK &&
+                  Layout.Offset ==
+                      Expected.Offset + Layer * Expected.SlicePitch &&
+                  Layout.RowStride == Expected.RowPitch &&
+                  Layout.DepthStride == Expected.SlicePitch &&
+                  Texel.Stride == Element && Texel.Offset == Offset &&
+                  Texel.Bytes == Bytes,
+              "output import uses padded mip, row, layer and texel strides");
+        }
+    D3D12DDI_SUBRESOURCE_INFO Layout{};
+    Valid &= check(Access.subresource(F.Resource, Planes * Layers * 2,
+                                      Layout) == E_INVALIDARG,
+                   "output import exposes one subresource set per plane");
     void *Data = nullptr;
     Valid &=
         check(Access.resourceRange(F.Resource, 0, DataSize, Data) == S_OK &&
@@ -3265,8 +3274,9 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
 }
 
 bool canonicalSharedTextureImports() {
-  for (auto Format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM,
-                      DXGI_FORMAT_D16_UNORM})
+  for (auto Format :
+       {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_D16_UNORM,
+        DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT})
     for (bool Array : {false, true})
       if (!outputSharedTextureImport(Format, Array))
         return false;

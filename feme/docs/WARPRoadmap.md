@@ -1418,9 +1418,34 @@ stock-to-stock and stock-to-FeMe, 32 gates in total. Native DDI tests check
 the hand-derived padded strides, including R8 array-slice rounding, as well
 as pitch refusal, allocation info, and owned-creation refusal. The
 shared-texture-process route is used because FeMe cannot export these
-resources. Two-plane depth formats and the other stock-only
-descriptor variants (CPU-visible custom heaps, cross-adapter, MSAA, tiled,
+resources. Two-plane depth formats (since done, see below) and the other
+stock-only descriptor variants (CPU-visible custom heaps, cross-adapter, MSAA, tiled,
 heap-only tile pools) remain open import-parity work.
+
+### W2 interleaved depth-stencil share imports
+
+Stock WARP stores D24_UNORM_S8_UINT and D32_FLOAT_S8X24_UINT as one
+interleaved texel: 4 bytes with stencil in byte 3, or 8 bytes with stencil in
+byte 4. Both D3D12 planes address that same padded output geometry. Stock
+plane copies move only the plane's bytes. Buffer footprints use R32_TYPELESS
+for depth and R8_TYPELESS for stencil, and a D24 depth read zero-fills the
+footprint's top byte. FeMe now matches this:
+
+- The formats join the R24G8 and R32G8X24 families with 4- and 8-byte
+  elements, two planes each, and stock-padded geometry without a FeMe trailer.
+- Subresource queries report the shared plane geometry plus a texel stride,
+  offset and byte count. Texture copies walk texels with those strides,
+  copying the overlapping bytes and zero-filling the rest of a wider
+  destination.
+- Footprints in the family's typeless format take the selected plane's texel.
+- Imports drop the UAV permission. Interleaved resources refuse Texture3D,
+  UAV flags and views, because FeMe has no view of either plane.
+
+The new gates exercise both formats, each single, mipped, arrayed, and
+mipped-arrayed, both stock-to-stock and stock-to-FeMe: 16 gates in total.
+The stock-to-stock runs establish the expected readback, including the zeroed
+D24 X8 byte. Native DDI tests check the padded strides, plane count and texel
+access.
 
 ### W2 worker job-bounded memory (routing A)
 
@@ -2065,7 +2090,7 @@ The remaining closure work is not narrowed by these regression repairs:
 |---|---|
 | Compiler admission and production routing | Done under routing decision A: the standalone package defaults to the runtime-only DLL and one persistent job-limited worker per process, with the worker's memory bounded by its job limit and parent transport/results charged. See [default service compiler routing](#w2-default-service-compiler-routing). |
 | Public quota acceptance on x64 | Checkpoint300 satisfies the bounded eleven-phase scenario, including null outputs, device health, recovery and runtime-owned residency/fence operations, without perturbing later groupshared/workspace cases. Preserve those phase-specific controls during production compiler isolation; they do not establish full construction accounting. |
-| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures are done ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)). Remaining stock-accepted variants: two-plane depth (D24S8, D32S8X24), CPU-visible custom heaps, cross-adapter, MSAA swizzled, tiled layouts, heap-only tile pools and P208/V208/V408. |
+| Unknown foreign layouts | Decided: match stock WARP import behavior. Single-plane RT/DS textures ([stock share-import parity](#w2-stock-render-target-and-depth-stencil-share-imports)) and interleaved D24S8/D32S8X24 ([interleaved depth-stencil imports](#w2-interleaved-depth-stencil-share-imports)) are done. Remaining stock-accepted variants: CPU-visible custom heaps, cross-adapter, MSAA swizzled, tiled layouts, heap-only tile pools and P208/V208/V408. |
 | Remaining admitted operations | Complete the W2(a-d) binding/view/counter, resource/format/plane/sampling/footprint, state/query/indirect and cross-queue/removal matrices listed in the closure tables below, with owned public execution and independent controls. |
 
 W2 remains incomplete. The static-sampler filter-mode decision remains the

@@ -132,6 +132,12 @@ DXGI_FORMAT warpTextureFormatFamily(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R32_SINT:
   case DXGI_FORMAT_D32_FLOAT:
     return DXGI_FORMAT_R32_TYPELESS;
+  case DXGI_FORMAT_R24G8_TYPELESS:
+  case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    return DXGI_FORMAT_R24G8_TYPELESS;
+  case DXGI_FORMAT_R32G8X24_TYPELESS:
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    return DXGI_FORMAT_R32G8X24_TYPELESS;
   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
   case DXGI_FORMAT_R16G16B16A16_FLOAT:
   case DXGI_FORMAT_R16G16B16A16_UINT:
@@ -171,9 +177,11 @@ UINT warpTextureElementSize(DXGI_FORMAT Format) {
   case DXGI_FORMAT_R8G8B8A8_TYPELESS:
   case DXGI_FORMAT_R16G16_TYPELESS:
   case DXGI_FORMAT_R32_TYPELESS:
+  case DXGI_FORMAT_R24G8_TYPELESS:
     return 4;
   case DXGI_FORMAT_R16G16B16A16_TYPELESS:
   case DXGI_FORMAT_R32G32_TYPELESS:
+  case DXGI_FORMAT_R32G8X24_TYPELESS:
     return 8;
   case DXGI_FORMAT_R32G32B32A32_TYPELESS:
     return 16;
@@ -352,9 +360,36 @@ DXGI_FORMAT planeStorageFormat(DXGI_FORMAT Format, UINT Plane) {
   }
 }
 
+// Stock WARP interleaves depth and stencil within each texel, so both D3D12
+// planes share one mip geometry: depth at byte 0 (three bytes for D24, four
+// for D32) and stencil at byte 3 (D24S8) or byte 4 (D32S8X24).
+bool isInterleavedDepthStencil(DXGI_FORMAT Format) {
+  auto Family = warpTextureFormatFamily(Format);
+  return Family == DXGI_FORMAT_R24G8_TYPELESS ||
+         Family == DXGI_FORMAT_R32G8X24_TYPELESS;
+}
+
+WarpTexelAccess depthStencilPlaneAccess(DXGI_FORMAT Format, UINT Plane) {
+  bool D24 = warpTextureFormatFamily(Format) == DXGI_FORMAT_R24G8_TYPELESS;
+  UINT Stride = D24 ? 4 : 8;
+  return Plane ? WarpTexelAccess{Stride, D24 ? 3u : 4u, 1}
+               : WarpTexelAccess{Stride, 0, D24 ? 3u : 4u};
+}
+
+UINT planeCount(DXGI_FORMAT Format) {
+  return planeStorageFormat(Format, 0) != DXGI_FORMAT_UNKNOWN ||
+                 isInterleavedDepthStencil(Format)
+             ? 2
+             : 1;
+}
+
+// Index of the stored mip geometry for one D3D12 plane.
+UINT geometryPlane(DXGI_FORMAT Format, UINT Plane) {
+  return planeStorageFormat(Format, 0) != DXGI_FORMAT_UNKNOWN ? Plane : 0;
+}
+
 UINT subresourceCount(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
-  return Desc.MipLevels * layerCount(Desc) *
-         (planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ? 2 : 1);
+  return Desc.MipLevels * layerCount(Desc) * planeCount(Desc.Format);
 }
 
 UINT64 resourceMetadataBytes(const D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
@@ -548,7 +583,9 @@ bool overlapsSubresource(const ResourceState &Resource, UINT I, UINT64 Offset,
   UINT Layer = (I / Resource.Desc.MipLevels) % Layers;
   UINT Plane = I / (Layers * Resource.Desc.MipLevels);
   const auto &MipLayout =
-      Resource.Geometry.Mips[Plane * Resource.Desc.MipLevels + Mip];
+      Resource.Geometry.Mips[geometryPlane(Resource.Desc.Format, Plane) *
+                                 Resource.Desc.MipLevels +
+                             Mip];
   auto Layout = feme::image::computeSubresourceLayout(
       Is3D, Is3D ? Resource.Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
   UINT Depth =
@@ -668,6 +705,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       return E_INVALIDARG;
     if (isSampledOnlyFormat(Args->Format) &&
         (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+      return E_INVALIDARG;
+    if (isInterleavedDepthStencil(Args->Format) &&
+        (Is3D || (Args->Flags & D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS)))
       return E_INVALIDARG;
     UINT DimensionLimit = Is3D ? 2048 : 16384;
     if (!Args->Height || !Args->DepthOrArraySize || !Args->MipLevels ||
@@ -1324,6 +1364,10 @@ bool isCanonicalSharedTexture(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   case DXGI_FORMAT_R32_UINT:
   case DXGI_FORMAT_R32_SINT:
   case DXGI_FORMAT_D32_FLOAT:
+  case DXGI_FORMAT_R24G8_TYPELESS:
+  case DXGI_FORMAT_D24_UNORM_S8_UINT:
+  case DXGI_FORMAT_R32G8X24_TYPELESS:
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
   case DXGI_FORMAT_R32G32_TYPELESS:
   case DXGI_FORMAT_R32G32_FLOAT:
   case DXGI_FORMAT_R32G32_UINT:
@@ -1398,6 +1442,7 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   // permission.
   if (warpTextureBlockExtent(Desc.Format) > 1 ||
       planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
+      isInterleavedDepthStencil(Desc.Format) ||
       isSampledOnlyFormat(Desc.Format))
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
@@ -2278,7 +2323,8 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
 
 HRESULT WarpBufferAccess::subresource(
     D3D12DDI_HRESOURCE Resource, UINT Index, D3D12DDI_SUBRESOURCE_INFO &Info,
-    D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Pitched) {
+    D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Pitched,
+    WarpTexelAccess *Texel) {
   if (!Owner || !Resource.pDrvPrivate)
     return E_INVALIDARG;
   for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
@@ -2303,19 +2349,32 @@ HRESULT WarpBufferAccess::subresource(
     UINT Layers = layerCount(Desc);
     UINT Layer = (Index / Desc.MipLevels) % Layers;
     UINT Plane = Index / (Layers * Desc.MipLevels);
-    const auto &MipLayout = Entry->Geometry.Mips[Plane * Desc.MipLevels + Mip];
+    const auto &MipLayout =
+        Entry->Geometry
+            .Mips[geometryPlane(Desc.Format, Plane) * Desc.MipLevels + Mip];
     auto Layout = feme::image::computeSubresourceLayout(
         Is3D, Is3D ? Desc.DepthOrArraySize : 1, MipLayout, Mip, Layer);
     Info.Offset = Layout.Offset;
     Info.RowStride = MipLayout.RowPitch;
     Info.DepthStride = MipLayout.SlicePitch;
+    bool Interleaved = isInterleavedDepthStencil(Desc.Format);
+    if (Texel) {
+      DXGI_FORMAT Storage = planeStorageFormat(Desc.Format, Plane);
+      UINT Element = warpTextureElementSize(
+          Storage == DXGI_FORMAT_UNKNOWN ? Desc.Format : Storage);
+      *Texel = Interleaved ? depthStencilPlaneAccess(Desc.Format, Plane)
+                           : WarpTexelAccess{Element, 0, Element};
+    }
     if (Pitched) {
       DXGI_FORMAT Format = planeStorageFormat(Desc.Format, Plane);
+      if (Interleaved)
+        Format = Plane ? DXGI_FORMAT_R8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
       if (Format == DXGI_FORMAT_UNKNOWN)
         Format = Desc.Format;
+      UINT Shift = Mip + geometryPlane(Desc.Format, Plane);
       UINT Block = warpTextureBlockExtent(Format);
-      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> (Mip + Plane));
-      UINT Height = std::max(1u, Desc.Height >> (Mip + Plane));
+      UINT Width = std::max(1u, static_cast<UINT>(Desc.Width) >> Shift);
+      UINT Height = std::max(1u, Desc.Height >> Shift);
       *Pitched = {Format,
                   (Width + Block - 1) / Block * Block,
                   (Height + Block - 1) / Block * Block,

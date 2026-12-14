@@ -1210,6 +1210,10 @@ DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
     return DXGI_FORMAT_R8G8B8A8_UNORM;
   if (std::wcsncmp(Shape, L"r8-", 3) == 0)
     return DXGI_FORMAT_R8_UNORM;
+  if (std::wcsncmp(Shape, L"d32s8", 5) == 0)
+    return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+  if (std::wcsncmp(Shape, L"d24s8", 5) == 0)
+    return DXGI_FORMAT_D24_UNORM_S8_UINT;
   if (std::wcsncmp(Shape, L"d32", 3) == 0)
     return DXGI_FORMAT_D32_FLOAT;
   if (std::wcsncmp(Shape, L"d16", 3) == 0)
@@ -1222,7 +1226,8 @@ DXGI_FORMAT sharedTextureFormat(const wchar_t *Shape) {
 // Stock-exported render-target/depth-stencil shares, optionally mipmapped,
 // arrayed, or both.
 bool isSharedBindShape(const wchar_t *Shape) {
-  for (auto *Prefix : {L"rgba8-rt", L"r8-rt", L"d32-ds", L"d16-ds"}) {
+  for (auto *Prefix : {L"rgba8-rt", L"r8-rt", L"d32-ds", L"d16-ds", L"d24s8-ds",
+                       L"d32s8-ds"}) {
     auto Length = std::wcslen(Prefix);
     if (std::wcsncmp(Shape, Prefix, Length) == 0)
       return !Shape[Length] || std::wcscmp(Shape + Length, L"-mips") == 0 ||
@@ -1244,6 +1249,9 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
                 Format == DXGI_FORMAT_P016;
   bool Compressed = isSharedBCFormat(Format);
+  // Stock WARP interleaves both depth-stencil planes in one texel.
+  bool Interleaved = Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+                     Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
   D3D12_HEAP_PROPERTIES Heap{};
   Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
@@ -1258,10 +1266,10 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   // Stock WARP exports render-target and depth-stencil permission in the
   // allocation bind flags.
   if (RenderTarget)
-    Desc.Flags =
-        Format == DXGI_FORMAT_D32_FLOAT || Format == DXGI_FORMAT_D16_UNORM
-            ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
-            : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    Desc.Flags = Format == DXGI_FORMAT_D32_FLOAT ||
+                         Format == DXGI_FORMAT_D16_UNORM || Interleaved
+                     ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+                     : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
   if (Shape) {
     if (std::wcscmp(Shape, L"mips") == 0 ||
         (RenderTarget && std::wcsstr(Shape, L"-mips")))
@@ -1284,7 +1292,7 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
       Desc.DepthOrArraySize = 3;
   }
   const UINT Subresources =
-      (Planar ? 2 : 1) * Desc.MipLevels *
+      (Planar || Interleaved ? 2 : 1) * Desc.MipLevels *
       (Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
            ? 1
            : Desc.DepthOrArraySize);
@@ -1342,7 +1350,13 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
       for (UINT Y = 0; Y < Rows[I]; ++Y)
         for (UINT64 X = 0; X < RowBytes[I]; ++X)
           Expected[Footprint.Offset + (Z * Rows[I] + Y) * Pitch + X] =
-              static_cast<unsigned char>(71 * I + 43 * Z + 17 * Y + 13 * X + 3);
+              static_cast<unsigned char>(
+                  // D24 depth reads back through R32 with X8 cleared, so
+                  // upload zero there too.
+                  Format == DXGI_FORMAT_D24_UNORM_S8_UINT &&
+                          I < Subresources / 2 && X % 4 == 3
+                      ? 0
+                      : 71 * I + 43 * Z + 17 * Y + 13 * X + 3);
   }
   D3D12_RANGE None{0, 0}, Full{0, Bytes};
   void *Data = nullptr;
@@ -15344,7 +15358,8 @@ int wmain(int Argc, wchar_t **Argv) {
       SharedTextureSubresources *= 2;
     if (std::wcsstr(SharedShape, L"array"))
       SharedTextureSubresources *= 2;
-    if (SharedPlanarShape)
+    if (SharedPlanarShape || std::wcsncmp(SharedShape, L"d24s8-", 6) == 0 ||
+        std::wcsncmp(SharedShape, L"d32s8-", 6) == 0)
       SharedTextureSubresources *= 2;
     if (SharedTypedShape)
       SharedTextureSubresources = std::wcsstr(SharedShape, L"array") ? 12 : 4;
@@ -15522,7 +15537,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "{mips,array,volume,1d-array,uint,rgba8,bc1,uint-1d,rgba8-1d,"
         "nv12[-array],p010[-array],p016[-array]}|"
         "--reference-shared-texture-process "
-        "{rgba8-rt,r8-rt,d32-ds,d16-ds}[-mips][-array]|"
+        "{rgba8-rt,r8-rt,d32-ds,d16-ds,d24s8-ds,d32s8-ds}[-mips][-array]|"
         "--shared-texture-to-reference SHAPE|"
         "--reference-shared-texture-to-owned SHAPE|"
         "--[reference-]placed-buffers|"

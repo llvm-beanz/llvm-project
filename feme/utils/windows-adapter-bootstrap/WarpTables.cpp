@@ -2579,6 +2579,14 @@ struct RecordedCommandData {
   D3D12DDIARG_BUFFER_PLACEMENT Destination{};
   D3D12DDIARG_BUFFER_PLACEMENT Source{};
   UINT64 Bytes = 0;
+  // Texture copies: source row bytes when they differ from Bytes, and an
+  // optional per-texel walk for interleaved depth-stencil planes.
+  UINT64 SourceBytes = 0;
+  UINT Texels = 0;
+  UINT SourceTexelStride = 0;
+  UINT DestinationTexelStride = 0;
+  UINT TexelBytes = 0;
+  UINT TexelZeroBytes = 0;
   UINT CopyRows = 1;
   UINT CopySlices = 1;
   UINT SourceRowPitch = 0;
@@ -4493,6 +4501,8 @@ void APIENTRY resolveQueries(D3D12DDI_HCOMMANDLIST List,
 struct PitchedCopyLayout {
   DXGI_FORMAT Format;
   UINT Width, Height, Depth, RowPitch, SlicePitch;
+  feme::probe::WarpTexelAccess Texel;
+  bool Selected;
 };
 
 HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
@@ -4500,14 +4510,17 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
                             feme::probe::WarpBufferAccess &Access,
                             D3D12DDIARG_BUFFER_PLACEMENT &Placement) {
   D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Selected{};
-  if (Placed.Layout == D3D12DDI_RL_SELECT_SUBRESOURCE) {
+  feme::probe::WarpTexelAccess Texel{};
+  bool IsSelected = Placed.Layout == D3D12DDI_RL_SELECT_SUBRESOURCE;
+  if (IsSelected) {
     // This placement carries a subresource index rather than a byte offset.
     if (Placement.BaseAddress.UMD.Offset > std::numeric_limits<UINT>::max())
       return E_INVALIDARG;
     D3D12DDI_SUBRESOURCE_INFO Info{};
-    HRESULT Result = Access.subresource(
-        Placement.BaseAddress.UMD.hResource,
-        static_cast<UINT>(Placement.BaseAddress.UMD.Offset), Info, &Selected);
+    HRESULT Result =
+        Access.subresource(Placement.BaseAddress.UMD.hResource,
+                           static_cast<UINT>(Placement.BaseAddress.UMD.Offset),
+                           Info, &Selected, &Texel);
     if (FAILED(Result))
       return Result;
     Placement.BaseAddress.UMD.Offset = Info.Offset;
@@ -4537,6 +4550,14 @@ HRESULT normalizeCopyLayout(D3D12DDIARG_PLACED_RESOURCE Placed,
   UINT Block = warpTextureBlockExtent(Layout.Format);
   if (!ElementSize)
     return E_NOTIMPL;
+  Layout.Selected = IsSelected;
+  Layout.Texel =
+      IsSelected ? Texel
+                 : feme::probe::WarpTexelAccess{ElementSize, 0, ElementSize};
+  if (!Layout.Texel.Stride || !Layout.Texel.Bytes ||
+      Layout.Texel.Offset + Layout.Texel.Bytes > Layout.Texel.Stride)
+    return E_INVALIDARG;
+  ElementSize = Layout.Texel.Stride;
   if (!Layout.Width || !Layout.Height || !Layout.Depth ||
       Layout.Width > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
       Layout.Height > static_cast<UINT>(std::numeric_limits<LONG>::max()) ||
@@ -4562,6 +4583,22 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
     Result = normalizeCopyLayout(DestinationLayout, Dst, Access, DstPlacement);
   if (FAILED(Result))
     return Result;
+  // A footprint in an interleaved depth-stencil family addresses the other
+  // side's selected plane bytes within its own texels, as stock WARP does.
+  auto InheritPlane = [](PitchedCopyLayout &Footprint,
+                         const PitchedCopyLayout &Plane) {
+    auto Family = feme::probe::warpTextureFormatFamily(Footprint.Format);
+    if (!Footprint.Selected && Plane.Selected &&
+        (Family == DXGI_FORMAT_R24G8_TYPELESS ||
+         Family == DXGI_FORMAT_R32G8X24_TYPELESS) &&
+        Plane.Texel.Bytes != Plane.Texel.Stride &&
+        Plane.Texel.Stride == Footprint.Texel.Stride) {
+      Footprint.Format = Plane.Format;
+      Footprint.Texel = Plane.Texel;
+    }
+  };
+  InheritPlane(Src, Dst);
+  InheritPlane(Dst, Src);
   if (!feme::probe::warpTextureCopyFormatsCompatible(Src.Format, Dst.Format))
     return E_NOTIMPL;
   D3D12DDI_BOX Region = Box ? *Box
@@ -4593,8 +4630,8 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
                           Y + Height != Dst.Height)))
     return E_INVALIDARG;
   auto Walk = feme::image::computeImageCopyRegionWalk(
-      Block, Block, Block, Block, warpTextureElementSize(Src.Format), 1, true,
-      true, static_cast<UINT>(Region.Right - Region.Left),
+      Block, Block, Block, Block, Src.Texel.Stride, 1, true, true,
+      static_cast<UINT>(Region.Right - Region.Left),
       static_cast<UINT>(Region.Bottom - Region.Top),
       static_cast<UINT>(Region.Back - Region.Front),
       static_cast<UINT>(Region.Left), static_cast<UINT>(Region.Top), X, Y, 1);
@@ -4604,8 +4641,7 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
       SrcPlacement.BaseAddress.UMD.Offset,
       UINT64(Src.Depth - 1) * Src.SlicePitch +
           UINT64((Src.Height + Block - 1) / Block - 1) * Src.RowPitch +
-          UINT64((Src.Width + Block - 1) / Block) *
-              warpTextureElementSize(Src.Format),
+          UINT64((Src.Width + Block - 1) / Block) * Src.Texel.Stride,
       Data);
   if (SUCCEEDED(Result))
     Result = Access.resourceRange(
@@ -4613,24 +4649,35 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
         DstPlacement.BaseAddress.UMD.Offset,
         UINT64(Dst.Depth - 1) * Dst.SlicePitch +
             UINT64((Dst.Height + Block - 1) / Block - 1) * Dst.RowPitch +
-            UINT64((Dst.Width + Block - 1) / Block) *
-                warpTextureElementSize(Dst.Format),
+            UINT64((Dst.Width + Block - 1) / Block) * Dst.Texel.Stride,
         Data);
   if (FAILED(Result))
     return Result;
   if (!Walk.WidthUnits || !Walk.HeightUnits || !Walk.SliceCount)
     return S_OK;
-  UINT64 SrcOffset =
-      UINT64(Region.Front) * Src.SlicePitch +
-      UINT64(Walk.SrcOffsetYUnits) * Src.RowPitch +
-      UINT64(Walk.SrcOffsetXUnits) * warpTextureElementSize(Src.Format);
+  // Interleaved depth-stencil planes move a byte range of each texel. A
+  // narrower source plane zero-fills the rest of a wider destination texel.
+  bool Strided = Src.Texel.Stride != Src.Texel.Bytes ||
+                 Dst.Texel.Stride != Dst.Texel.Bytes ||
+                 Src.Texel.Bytes != Dst.Texel.Bytes;
+  UINT TexelBytes = std::min(Src.Texel.Bytes, Dst.Texel.Bytes);
+  UINT64 SrcRowBytes =
+      Strided ? UINT64(Walk.WidthUnits - 1) * Src.Texel.Stride + TexelBytes
+              : Walk.RowBytes;
+  UINT64 DstRowBytes =
+      Strided ? UINT64(Walk.WidthUnits - 1) * Dst.Texel.Stride + Dst.Texel.Bytes
+              : Walk.RowBytes;
+  UINT64 SrcOffset = UINT64(Region.Front) * Src.SlicePitch +
+                     UINT64(Walk.SrcOffsetYUnits) * Src.RowPitch +
+                     UINT64(Walk.SrcOffsetXUnits) * Src.Texel.Stride +
+                     Src.Texel.Offset;
   UINT64 DstOffset =
       UINT64(Z) * Dst.SlicePitch + UINT64(Walk.DstOffsetYUnits) * Dst.RowPitch +
-      UINT64(Walk.DstOffsetXUnits) * warpTextureElementSize(Dst.Format);
+      UINT64(Walk.DstOffsetXUnits) * Dst.Texel.Stride + Dst.Texel.Offset;
   UINT64 SrcBytes = UINT64(Walk.SliceCount - 1) * Src.SlicePitch +
-                    UINT64(Walk.HeightUnits - 1) * Src.RowPitch + Walk.RowBytes;
+                    UINT64(Walk.HeightUnits - 1) * Src.RowPitch + SrcRowBytes;
   UINT64 DstBytes = UINT64(Walk.SliceCount - 1) * Dst.SlicePitch +
-                    UINT64(Walk.HeightUnits - 1) * Dst.RowPitch + Walk.RowBytes;
+                    UINT64(Walk.HeightUnits - 1) * Dst.RowPitch + DstRowBytes;
   if (SrcOffset > std::numeric_limits<UINT64>::max() -
                       SrcPlacement.BaseAddress.UMD.Offset ||
       DstOffset > std::numeric_limits<UINT64>::max() -
@@ -4656,13 +4703,21 @@ HRESULT prepareTextureCopy(feme::probe::WarpBufferAccess &Access,
   Command->Destination = DstPlacement;
   Command->Source.BaseAddress.UMD.Offset = SrcOffset;
   Command->Destination.BaseAddress.UMD.Offset = DstOffset;
-  Command->Bytes = Walk.RowBytes;
+  Command->Bytes = DstRowBytes;
+  Command->SourceBytes = SrcRowBytes;
   Command->CopyRows = Walk.HeightUnits;
   Command->CopySlices = Walk.SliceCount;
   Command->SourceRowPitch = Src.RowPitch;
   Command->DestinationRowPitch = Dst.RowPitch;
   Command->SourceSlicePitch = Src.SlicePitch;
   Command->DestinationSlicePitch = Dst.SlicePitch;
+  if (Strided) {
+    Command->Texels = Walk.WidthUnits;
+    Command->SourceTexelStride = Src.Texel.Stride;
+    Command->DestinationTexelStride = Dst.Texel.Stride;
+    Command->TexelBytes = TexelBytes;
+    Command->TexelZeroBytes = Dst.Texel.Bytes - TexelBytes;
+  }
   Copy = Command.release();
   return S_OK;
 }
@@ -5613,7 +5668,7 @@ HRESULT executeRecording(CommandQueue *State,
           Command->Source.BaseAddress.UMD.Offset,
           UINT64(Command->CopySlices - 1) * Command->SourceSlicePitch +
               UINT64(Command->CopyRows - 1) * Command->SourceRowPitch +
-              Command->Bytes,
+              (Command->SourceBytes ? Command->SourceBytes : Command->Bytes),
           Source, true, D3D12DDI_RESOURCE_STATE_COPY_SOURCE);
     if (SUCCEEDED(Result)) {
       if (Command->Type == RecordedCommand::Kind::AtomicCopy) {
@@ -5637,14 +5692,25 @@ HRESULT executeRecording(CommandQueue *State,
         continue;
       }
       for (UINT Slice = 0; Slice < Command->CopySlices; ++Slice)
-        for (UINT Row = 0; Row < Command->CopyRows; ++Row)
-          std::memmove(static_cast<unsigned char *>(Destination) +
-                           UINT64(Slice) * Command->DestinationSlicePitch +
-                           UINT64(Row) * Command->DestinationRowPitch,
-                       static_cast<const unsigned char *>(Source) +
-                           UINT64(Slice) * Command->SourceSlicePitch +
-                           UINT64(Row) * Command->SourceRowPitch,
-                       static_cast<SIZE_T>(Command->Bytes));
+        for (UINT Row = 0; Row < Command->CopyRows; ++Row) {
+          auto *DstRow = static_cast<unsigned char *>(Destination) +
+                         UINT64(Slice) * Command->DestinationSlicePitch +
+                         UINT64(Row) * Command->DestinationRowPitch;
+          const auto *SrcRow = static_cast<const unsigned char *>(Source) +
+                               UINT64(Slice) * Command->SourceSlicePitch +
+                               UINT64(Row) * Command->SourceRowPitch;
+          if (!Command->Texels) {
+            std::memmove(DstRow, SrcRow, static_cast<SIZE_T>(Command->Bytes));
+            continue;
+          }
+          for (UINT Texel = 0; Texel < Command->Texels; ++Texel) {
+            auto *To = DstRow + UINT64(Texel) * Command->DestinationTexelStride;
+            std::memmove(To,
+                         SrcRow + UINT64(Texel) * Command->SourceTexelStride,
+                         Command->TexelBytes);
+            std::memset(To + Command->TexelBytes, 0, Command->TexelZeroBytes);
+          }
+        }
       ++CopiesExecuted;
     }
   }
