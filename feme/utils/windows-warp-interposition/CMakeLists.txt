@@ -882,6 +882,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       list(APPEND WARP_OUTPUT_SHARED_SHAPES "${format}${suffix}")
     endforeach()
   endforeach()
+  # Stock cross-adapter row-major exports.
+  list(APPEND WARP_OUTPUT_SHARED_SHAPES rgba8-xadapter)
   foreach(ownership IN ITEMS owned reference)
     set(shared_texture_flag "--shared-texture")
     if(ownership STREQUAL "reference")

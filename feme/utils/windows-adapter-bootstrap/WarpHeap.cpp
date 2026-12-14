@@ -757,7 +757,9 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
         Mip.RowPitch = Required.RowPitch;
       UINT64 Rows = (Args->Height + Block - 1) / Block;
       UINT64 RowBytes = ((Args->Width + Block - 1) / Block) * ElementSize;
-      if (Mip.RowPitch % 256 || Mip.RowPitch < RowBytes)
+      // The runtime describes cross-adapter row-major storage with 128-byte
+      // aligned rows.
+      if (Mip.RowPitch % 128 || Mip.RowPitch < RowBytes)
         return E_INVALIDARG;
       Mip.SlicePitch = Mip.RowPitch * Rows;
       if (Required.SlicePitch)
@@ -1407,12 +1409,19 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
   std::memcpy(&Info, Allocation.pPrivateDriverData, sizeof(Info));
   constexpr UINT32 RequiredFlags =
       WarpAllocationFlagInAperture | WarpAllocationFlagShared;
+  // Stock cross-adapter row-major textures are linear, write-combined and
+  // CPU-visible, with the allocation pitch. Stock does not set the
+  // cross-adapter allocation bit on these exports.
+  constexpr UINT32 CrossAdapterFlags = RequiredFlags |
+                                       WarpAllocationFlagWriteCombine |
+                                       WarpAllocationFlagCpuVisible;
+  const bool CrossAdapter = Info.Flags == CrossAdapterFlags;
   // Stock D3D12 exports record only render-target/depth-stencil permission.
   // FeMe has no output-merger views, so those bits grant nothing here.
   constexpr UINT32 AllowedBindings =
       D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS |
       D3D10_DDI_BIND_RENDER_TARGET | D3D10_DDI_BIND_DEPTH_STENCIL;
-  if (Info.Flags != RequiredFlags || !Info.TotalSize ||
+  if ((Info.Flags != RequiredFlags && !CrossAdapter) || !Info.TotalSize ||
       Info.TotalSize % BufferAlignment || Info.Usage || Info.Depth > 2048 ||
       Info.ArraySize > 2048 ||
       Info.MipLevels > WarpSharedTextureLayout::MaxMips ||
@@ -1447,7 +1456,12 @@ describeOpenedResource(const D3D12DDIARG_OPENHEAP_0003 *Args,
     Desc.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Desc.Flags & ~D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS);
   if ((Desc.ResourceType == D3D12DDI_RT_TEXTURE3D && Info.ArraySize != 1) ||
-      (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1))
+      (Desc.ResourceType != D3D12DDI_RT_TEXTURE3D && Info.Depth != 1) ||
+      (CrossAdapter &&
+       (Desc.ResourceType != D3D12DDI_RT_TEXTURE2D || Info.MipLevels != 1 ||
+        Info.ArraySize != 1 || warpTextureBlockExtent(Desc.Format) > 1 ||
+        planeStorageFormat(Desc.Format, 0) != DXGI_FORMAT_UNKNOWN ||
+        isInterleavedDepthStencil(Desc.Format))))
     return E_INVALIDARG;
   if (Desc.ResourceType == D3D12DDI_RT_BUFFER) {
     if (Info.Width > Info.Pitch || Info.Pitch > Info.TotalSize)
@@ -1791,15 +1805,16 @@ void APIENTRY checkAllocationInfo(
     UINT VisibleNodeMask, D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 *Info) {
   UINT64 Size = 0;
   ResourceGeometry Geometry;
-  // Opening a stock render-target/depth-stencil share queries its runtime
-  // description first. Single-sample storage does not depend on those bits;
+  // Opening a stock render-target/depth-stencil or cross-adapter share queries
+  // its runtime description first. Storage does not depend on those bits;
   // owned creation still refuses them.
   D3D12DDIARG_CREATERESOURCE_0003 Storage{};
   if (Args) {
     Storage = *Args;
     Storage.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
         Storage.Flags & ~(D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
-                          D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL));
+                          D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL |
+                          D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER));
   }
   HRESULT Result = validateResource(
       Args ? &Storage : nullptr, Size,

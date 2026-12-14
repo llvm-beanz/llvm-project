@@ -467,6 +467,25 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
   Core.pfnCheckResourceAllocationInfo(
       Device, &Narrow, D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, 0, 1, &Info);
   Good &= LastError == S_OK && Info.ResourceDataSize == 131072;
+  // Opening a stock cross-adapter export describes 128-byte aligned rows.
+  auto CrossAdapter = Narrow;
+  CrossAdapter.Width = 7;
+  CrossAdapter.Height = 5;
+  CrossAdapter.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  CrossAdapter.Flags = static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(
+      D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER |
+      D3D12DDI_RESOURCE_FLAG_0003_SHADER_RESOURCE);
+  D3D12DDIARG_ROW_MAJOR_RESOURCE_LAYOUT CrossAdapterPitch{128, 1024};
+  CrossAdapter.pRowMajorLayout = &CrossAdapterPitch;
+  Core.pfnCheckResourceAllocationInfo(Device, &CrossAdapter,
+                                      D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE,
+                                      0, 1, &Info);
+  Good &= LastError == S_OK && Info.ResourceDataSize == 65536;
+  CrossAdapterPitch.RowPitch = 64;
+  Core.pfnCheckResourceAllocationInfo(Device, &CrossAdapter,
+                                      D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE,
+                                      0, 1, &Info);
+  Good &= LastError == E_INVALIDARG;
   Desc.MipLevels = 9;
   LastError = S_OK;
   Core.pfnCheckResourceAllocationInfo(

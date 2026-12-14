@@ -3273,7 +3273,73 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
          Errors.Deallocations == 1;
 }
 
+// Stock cross-adapter row-major exports carry write-combine and CPU-visible
+// allocation flags plus a 128-byte aligned pitch, but no cross-adapter bit.
+bool crossAdapterSharedTextureImport() {
+  Fixture F;
+  auto &Errors = F.Errors;
+  F.RuntimeResource.handle = &Errors;
+  Errors.Resource = F.RuntimeResource.handle;
+  feme::probe::WarpKmdAllocationInfo Info{};
+  Info.ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
+  Info.Width = 7;
+  Info.Height = 5;
+  Info.Depth = Info.ArraySize = Info.MipLevels = Info.SampleDesc.Count = 1;
+  Info.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  Info.Pitch = 128;
+  Info.TotalSize = 65536;
+  Info.BindFlags =
+      D3D10_DDI_BIND_SHADER_RESOURCE | D3D11_DDI_BIND_UNORDERED_ACCESS;
+  constexpr UINT32 Flags = feme::probe::WarpAllocationFlagInAperture |
+                           feme::probe::WarpAllocationFlagShared |
+                           feme::probe::WarpAllocationFlagWriteCombine |
+                           feme::probe::WarpAllocationFlagCpuVisible;
+  Errors.Memory = VirtualAlloc(nullptr, Info.TotalSize,
+                               MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!check(Errors.Memory, "provide stock cross-adapter texture storage"))
+    return false;
+  D3DDDI_OPENALLOCATIONINFO Allocation{};
+  Allocation.hAllocation = Errors.AllocationHandle;
+  Allocation.pPrivateDriverData = &Info;
+  Allocation.PrivateDriverDataSize = sizeof(Info);
+  D3D12DDIARG_OPENHEAP_0003 Args{};
+  Args.NumAllocations = 1;
+  Args.pOpenAllocationInfo = &Allocation;
+  auto Open = [&] {
+    HRESULT Result = F.Table.pfnOpenHeapAndResource(
+        F.Device, &Args, F.Heap, F.RuntimeResource, {}, F.Resource);
+    F.Created |= Result == S_OK;
+    return Result;
+  };
+  bool Valid = true;
+  Info.Flags = Flags & ~feme::probe::WarpAllocationFlagWriteCombine;
+  Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                 "CPU-visible imports require the stock cross-adapter flags");
+  Info.Flags = Flags;
+  Info.MipLevels = 2;
+  Valid &= check(Open() == E_INVALIDARG && !Errors.Locks,
+                 "cross-adapter imports have one subresource");
+  Info.MipLevels = 1;
+  if (!check(Open() == S_OK, "import stock cross-adapter texture")) {
+    VirtualFree(Errors.Memory, 0, MEM_RELEASE);
+    return false;
+  }
+  {
+    feme::probe::WarpBufferAccess Access(&F.State);
+    D3D12DDI_SUBRESOURCE_INFO Layout{};
+    Valid &= check(Access.subresource(F.Resource, 0, Layout) == S_OK &&
+                       Layout.Offset == 0 && Layout.RowStride == 128 &&
+                       Layout.DepthStride == 640,
+                   "cross-adapter import uses the allocation pitch");
+  }
+  F.destroy();
+  return Valid && Errors.ValidCallbacks && Errors.Locks == Errors.Unlocks &&
+         Errors.Deallocations == 1;
+}
+
 bool canonicalSharedTextureImports() {
+  if (!crossAdapterSharedTextureImport())
+    return false;
   for (auto Format :
        {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_D16_UNORM,
         DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT})

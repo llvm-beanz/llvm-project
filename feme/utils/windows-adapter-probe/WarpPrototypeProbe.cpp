@@ -1250,6 +1250,19 @@ bool isSharedBindShape(const wchar_t *Shape) {
   return false;
 }
 
+// Stock-exported RGBA8 textures with a non-default layout.
+D3D12_TEXTURE_LAYOUT sharedLayoutVariant(const wchar_t *Shape) {
+  if (!Shape)
+    return D3D12_TEXTURE_LAYOUT_UNKNOWN;
+  if (std::wcscmp(Shape, L"rgba8-xadapter") == 0)
+    return D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  if (std::wcscmp(Shape, L"rgba8-64kb-undefined") == 0)
+    return D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+  if (std::wcscmp(Shape, L"rgba8-64kb-standard") == 0)
+    return D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE;
+  return D3D12_TEXTURE_LAYOUT_UNKNOWN;
+}
+
 HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                               bool OneD, const wchar_t *Shape = nullptr,
                               SharedTextureProcess *Process = nullptr,
@@ -1257,6 +1270,7 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
                               bool RenderTarget = false) {
   constexpr UINT Bytes = 16384;
   bool ExtendedTyped = Shape && sharedTextureShape(Shape) != Shape;
+  const D3D12_TEXTURE_LAYOUT LayoutVariant = sharedLayoutVariant(Shape);
   if (Shape)
     Shape = sharedTextureShape(Shape);
   bool Planar = Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_P010 ||
@@ -1304,6 +1318,12 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
     else if (std::wcsstr(Shape, L"array"))
       Desc.DepthOrArraySize = 3;
   }
+  D3D12_HEAP_FLAGS HeapFlags = D3D12_HEAP_FLAG_SHARED;
+  Desc.Layout = LayoutVariant;
+  if (LayoutVariant == D3D12_TEXTURE_LAYOUT_ROW_MAJOR) {
+    Desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
+    HeapFlags |= D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER;
+  }
   const UINT Subresources =
       (Planar || Interleaved ? 2 : 1) * Desc.MipLevels *
       (Desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
@@ -1312,11 +1332,10 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
   ComPtr<ID3D12Resource> Texture, Imported, Upload, Readback;
   HRESULT Result = S_OK;
   if (!Process || !Process->Child)
-    Result = report(
-        "Create shared texture",
-        Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_SHARED, &Desc,
-                                        D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                        IID_PPV_ARGS(&Texture)));
+    Result = report("Create shared texture",
+                    Device->CreateCommittedResource(
+                        &Heap, HeapFlags, &Desc, D3D12_RESOURCE_STATE_COMMON,
+                        nullptr, IID_PPV_ARGS(&Texture)));
   if (FAILED(Result))
     return Result;
   D3D12_RESOURCE_DESC Buffer{};
@@ -1487,6 +1506,37 @@ HRESULT exerciseSharedTexture(ID3D12Device *Device, DXGI_FORMAT Format,
       Imported->GetDesc().MipLevels != Desc.MipLevels ||
       Imported->GetDesc().Format != Format)
     return report("Incorrect imported texture description", E_FAIL);
+  if (!Planar && !Interleaved) {
+    // Stock WARP maps imported 2D shares, so CPU subresource reads see the
+    // uploaded texels through the driver's reported layout. The runtime
+    // refuses some layouts with E_INVALIDARG on both drivers.
+    HRESULT MapResult = Imported->Map(0, nullptr, nullptr);
+    std::printf("Map imported shared texture: 0x%08lx\n", MapResult);
+    if (FAILED(MapResult) && MapResult != E_INVALIDARG)
+      return MapResult;
+    bool Valid = Device->GetDeviceRemovedReason() == S_OK;
+    if (SUCCEEDED(MapResult)) {
+      std::vector<unsigned char> CPU(Bytes);
+      for (UINT I = 0; Valid && I < Subresources; ++I) {
+        const auto &Footprint = Footprints[I];
+        const UINT Pitch = Footprint.Footprint.RowPitch;
+        Result = Imported->ReadFromSubresource(CPU.data(), Pitch,
+                                               Pitch * Rows[I], I, nullptr);
+        Valid = SUCCEEDED(Result);
+        for (UINT Z = 0; Valid && Z < Footprint.Footprint.Depth; ++Z)
+          for (UINT Y = 0; Valid && Y < Rows[I]; ++Y)
+            Valid = std::memcmp(CPU.data() + (Z * Rows[I] + Y) * Pitch,
+                                Expected.data() + Footprint.Offset +
+                                    (Z * Rows[I] + Y) * Pitch,
+                                RowBytes[I]) == 0;
+      }
+      Imported->Unmap(0, nullptr);
+      Valid = Valid && Device->GetDeviceRemovedReason() == S_OK;
+    }
+    if (!Valid)
+      return report("Read imported shared texture on CPU",
+                    FAILED(Result) ? Result : E_FAIL);
+  }
   if (Process) {
     Result = Process->waitForExporterRelease();
     if (FAILED(Result))
@@ -15351,6 +15401,7 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[2], L"bc1") == 0 ||
        std::wcscmp(Argv[2], L"uint-1d") == 0 ||
        std::wcscmp(Argv[2], L"rgba8-1d") == 0 || isSharedBindShape(Argv[2]) ||
+       sharedLayoutVariant(Argv[2]) != D3D12_TEXTURE_LAYOUT_UNKNOWN ||
        SharedPlanarShape || SharedTypedShape);
   bool ReferenceSharedProcess =
       SharedProcess && std::wcsncmp(Argv[1], L"--reference-", 12) == 0;
@@ -15551,6 +15602,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "nv12[-array],p010[-array],p016[-array]}|"
         "--reference-shared-texture-process "
         "{rgba8-rt,r8-rt,d32-ds,d16-ds,d24s8-ds,d32s8-ds}[-mips][-array]|"
+        "--reference-shared-texture-process "
+        "{rgba8-xadapter,rgba8-64kb-undefined,rgba8-64kb-standard}|"
         "--shared-texture-to-reference SHAPE|"
         "--reference-shared-texture-to-owned SHAPE|"
         "--[reference-]placed-buffers|"
@@ -15842,7 +15895,8 @@ int wmain(int Argc, wchar_t **Argv) {
                   std::wcscmp(Argv[2], L"array") == 0 ||
                   std::wcscmp(Argv[2], L"volume") == 0 ||
                   std::wcscmp(Argv[2], L"1d-array") == 0 || SharedPlanarShape ||
-                  SharedTypedShape;
+                  SharedTypedShape ||
+                  sharedLayoutVariant(Argv[2]) != D3D12_TEXTURE_LAYOUT_UNKNOWN;
     DXGI_FORMAT Format = sharedTextureFormat(Argv[2]);
     bool BindShape = isSharedBindShape(Argv[2]);
     Result = exerciseSharedTexture(Device.Get(), Format,
