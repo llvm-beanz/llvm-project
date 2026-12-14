@@ -157113,3 +157113,17 @@ matched. Logs: `build-rel\feme-w2-retirement-repro.log`,
 `build-rel\feme-w2-retirement-native.log`, and
 `build-rel\feme-w2-retirement-public.log`. This does not verify address
 lifetime accounting or replace the negative initial-stack checkpoint.
+
+# W2 root-signature creation after removal checkpoint
+
+The native DDI fixture reproduced successful creation of an empty root
+signature after a retained reset. The callback now returns the retained
+HRESULT before reserving metadata or inserting the root in the registry.
+The fixture checks the exact error, private storage, registry, and quota.
+
+Four focused assertions-enabled `check-feme` fixtures and four packaged
+explicit-removal, memory, and submission controls passed. Logs:
+`build-rel\feme-w2-root-removed-repro.log`,
+`build-rel\feme-w2-root-removed-final.log`, and
+`build-rel\feme-w2-root-removed-public.log`. The public controls are
+compatibility regressions, not a direct test of the native callback guard.
