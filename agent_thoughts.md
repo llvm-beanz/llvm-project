@@ -156984,3 +156984,20 @@ sharing tests passed. Logs: `build-rel\feme-w2-kmt-span-before.log`,
 `build-rel\feme-w2-kmt-span-final.log` and
 `build-rel\feme-w2-kmt-span-public.log`. Continue with remaining admission
 and resource contracts; unknown foreign-layout refusal is still unverified.
+
+# W2 resource state-history admission checkpoint
+
+The resource charge already included per-subresource split and execution
+history, but the arrays were allocated on first use. Native injection made
+first access and first split fail before the change. Allocate both arrays
+after quota reservation and before publication for committed, placed, and
+imported resources. Injection at each creation path verifies clean failure,
+no owner publication, quota recovery, and a successful retry.
+
+Three focused `check-feme` fixtures, 618 compatibility-package controls, and
+four service-package admission controls passed. Logs:
+`build-rel\feme-w2-history-before.log`,
+`build-rel\feme-w2-history-final.log`, `build-rel\feme-w2-history-public.log`,
+`build-rel\feme-w2-history-service-public.log`, and
+`build-rel\feme-w2-history-service-submission.log`. Continue the outstanding
+compiler admission and public resource/queue contracts.
