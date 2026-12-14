@@ -157028,6 +157028,21 @@ and counter tests passed. Logs: `build-rel\feme-w2-descriptor-copy-before.log`,
 `build-rel\feme-w2-descriptor-copy-final.log`, and
 `build-rel\feme-w2-descriptor-copy-public.log`.
 
+# W2 compiler reservation measurement checkpoint
+
+The Windows reservation walker counted the first free region as an
+allocation when the queried address had no allocation base. It now rejects
+free memory, checks the contiguous region walk, and returns bytes only on
+success. The regression failed before the fix; the final fixture also
+measured a real two-page mixed committed/reserved range from its interior.
+
+Four focused `check-feme` fixtures and four packaged service admission
+controls passed with a matching runtime DLL hash. Logs:
+`build-rel\feme-w2-reservation-before.log`,
+`build-rel\feme-w2-reservation-final.log`, and
+`build-rel\feme-w2-reservation-public.log`. Additional-stack and
+address-reservation lifetime coverage remains open.
+
 # W2 recording-object creation after removal checkpoint
 
 The native removal fixture reproduced successful creation of command pools,
