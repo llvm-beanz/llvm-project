@@ -157013,3 +157013,17 @@ removal, query and admission tests passed. Logs:
 `build-rel\feme-w2-pageable-before.log`, `build-rel\feme-w2-pageable-final.log`,
 and `build-rel\feme-w2-pageable-public.log`. This does not establish a
 general removal contract across object types or additional queue waits.
+
+# W2 descriptor copy scratch checkpoint
+
+The native malloc observer caught temporary storage in a descriptor copy
+that split one source range across two destinations. D3D12 excludes
+overlapping source and destination ranges, so the callback can stream
+directly after complete range validation. Native coverage also checks
+gathering in a different order with a zero-sized range and verifies an
+invalid later destination does not cause a partial write.
+
+Three focused `check-feme` fixtures and all 36 selected packaged binding
+and counter tests passed. Logs: `build-rel\feme-w2-descriptor-copy-before.log`,
+`build-rel\feme-w2-descriptor-copy-final.log`, and
+`build-rel\feme-w2-descriptor-copy-public.log`.
