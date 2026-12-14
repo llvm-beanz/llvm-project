@@ -12312,11 +12312,12 @@ bool printCaps(HMODULE Module, bool OwnedDevice) {
 }
 } // namespace
 
-HRESULT queryAdmissionCapacity(ID3D12Device *Device, UINT &Count) {
+HRESULT queryAdmissionCapacity(ID3D12Device *Device, UINT &Count,
+                               UINT Limit = 262144) {
   D3D12_QUERY_HEAP_DESC Desc{};
   Desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-  UINT Low = 0, High = 262144;
-  for (UINT I = 0; I < 19 && Low < High; ++I) {
+  UINT Low = 0, High = Limit;
+  while (Low < High) {
     Desc.Count = Low + (High - Low + 1) / 2;
     ComPtr<ID3D12QueryHeap> Candidate;
     HRESULT Created = Device->CreateQueryHeap(&Desc, IID_PPV_ARGS(&Candidate));
@@ -12329,13 +12330,14 @@ HRESULT queryAdmissionCapacity(ID3D12Device *Device, UINT &Count) {
     else
       return report("Unexpected query quota result", E_UNEXPECTED);
   }
-  if (Low != High || !Low || Low == 262144)
+  if (!Low || Low == Limit)
     return report("Query quota calibration did not bound the budget", E_FAIL);
   Count = Low;
   return S_OK;
 }
 
-HRESULT exerciseSubmissionAdmission(ID3D12Device *Device) {
+HRESULT exerciseSubmissionAdmission(ID3D12Device *Device,
+                                    UINT QueryLimit = 262144) {
   constexpr UINT Bytes = 256, Guard = 64, ReadbackBytes = Bytes + 2 * Guard;
   ComPtr<ID3D12CommandQueue> Queue, OtherQueue;
   D3D12_COMMAND_QUEUE_DESC QueueDesc{};
@@ -12397,12 +12399,12 @@ HRESULT exerciseSubmissionAdmission(ID3D12Device *Device) {
   };
   Record();
   UINT OneQueueCount = 0, TwoQueueCount = 0;
-  Result = queryAdmissionCapacity(Device, OneQueueCount);
+  Result = queryAdmissionCapacity(Device, OneQueueCount, QueryLimit);
   if (SUCCEEDED(Result))
     Result = report("Measure fixed ownership queue admission",
                     CreateQueue(OtherQueue));
   if (SUCCEEDED(Result))
-    Result = queryAdmissionCapacity(Device, TwoQueueCount);
+    Result = queryAdmissionCapacity(Device, TwoQueueCount, QueryLimit);
   if (FAILED(Result))
     return Result;
   OtherQueue.Reset();
@@ -12437,7 +12439,7 @@ HRESULT exerciseSubmissionAdmission(ID3D12Device *Device) {
   if (FAILED(Result))
     return Result;
   UINT ClosedCount = 0;
-  Result = queryAdmissionCapacity(Device, ClosedCount);
+  Result = queryAdmissionCapacity(Device, ClosedCount, QueryLimit);
   if (FAILED(Result))
     return Result;
   if (ClosedCount <= QueueQueries + 1)
@@ -12512,7 +12514,8 @@ HRESULT exerciseSubmissionAdmission(ID3D12Device *Device) {
 HRESULT exerciseDispatchWorkspaceAdmission(ID3D12Device *Device,
                                            ID3D12RootSignature *Root,
                                            UINT QuerySlack,
-                                           const char *DenialLabel) {
+                                           const char *DenialLabel,
+                                           bool SharedPressure = false) {
   constexpr char Shader[] = R"(
 ByteAddressBuffer input : register(t0);
 RWByteAddressBuffer output : register(u0);
@@ -12550,7 +12553,7 @@ RWByteAddressBuffer output : register(u0);
                                                &Desc, State, nullptr,
                                                IID_PPV_ARGS(&Buffer));
       };
-  ComPtr<ID3D12Resource> Input, Output, Readback, Holder;
+  ComPtr<ID3D12Resource> Input, Output, Readback;
   Result = report("Create workspace input",
                   CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, 65536,
                                D3D12_RESOURCE_FLAG_NONE,
@@ -12633,52 +12636,70 @@ RWByteAddressBuffer output : register(u0);
   Result = report("Create workspace denial list", CreateList());
   if (FAILED(Result))
     return Result;
-  UINT64 Low = 0, High = 4 * 1024 * 1024;
-  for (UINT I = 0; I < 23 && Low < High; ++I) {
-    UINT64 Width = Low + (High - Low + 1) / 2;
-    ComPtr<ID3D12Resource> Candidate;
-    HRESULT Created =
-        CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Width, D3D12_RESOURCE_FLAG_NONE,
-                     D3D12_RESOURCE_STATE_GENERIC_READ, Candidate);
-    if (Device->GetDeviceRemovedReason() != S_OK)
-      return report("Workspace holder calibration removed device", E_FAIL);
-    if (Created == S_OK && Candidate)
-      Low = Width;
-    else if (Created == E_OUTOFMEMORY && !Candidate)
-      High = Width - 1;
-    else
-      return report("Unexpected workspace holder result", E_UNEXPECTED);
+  auto Deny = [&](UINT64 High) -> HRESULT {
+    UINT64 Low = 0;
+    while (Low < High) {
+      UINT64 Width = Low + (High - Low + 1) / 2;
+      ComPtr<ID3D12Resource> Candidate;
+      HRESULT Created =
+          CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Width, D3D12_RESOURCE_FLAG_NONE,
+                       D3D12_RESOURCE_STATE_GENERIC_READ, Candidate);
+      if (Device->GetDeviceRemovedReason() != S_OK)
+        return report("Workspace holder calibration removed device", E_FAIL);
+      if (Created == S_OK && Candidate)
+        Low = Width;
+      else if (Created == E_OUTOFMEMORY && !Candidate)
+        High = Width - 1;
+      else
+        return report("Unexpected workspace holder result", E_UNEXPECTED);
+    }
+    if (Low <= 65536)
+      return report("Insufficient bounded workspace holder allowance", E_FAIL);
+    ComPtr<ID3D12Resource> Holder;
+    HRESULT Status =
+        report("Admit dispatch workspace holder",
+               CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Low - 65536,
+                            D3D12_RESOURCE_FLAG_NONE,
+                            D3D12_RESOURCE_STATE_GENERIC_READ, Holder));
+    if (FAILED(Status))
+      return Status;
+    D3D12_QUERY_HEAP_DESC QueryDesc{};
+    QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    UINT QueryLow = 0;
+    Status = queryAdmissionCapacity(Device, QueryLow);
+    if (FAILED(Status))
+      return Status;
+    if (QueryLow <= QuerySlack)
+      return report("Insufficient bounded workspace query allowance", E_FAIL);
+    QueryDesc.Count = QueryLow - QuerySlack;
+    ComPtr<ID3D12QueryHeap> Window;
+    Status = report(
+        "Align dispatch workspace quota",
+        Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
+    if (FAILED(Status))
+      return Status;
+    List->Dispatch(1, 1, 1);
+    Status = report(DenialLabel, List->Close());
+    if (Status != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
+      return report("Dispatch workspace denial was not clean out-of-memory",
+                    E_FAIL);
+    List.Reset();
+    return S_OK;
+  };
+  if (SharedPressure) {
+    UINT ImportCount;
+    Result = exerciseSharedBuffer(
+        Device, true, false, true, ImportCount,
+        [&](std::vector<ComPtr<ID3D12Resource>> &Owners) -> HRESULT {
+          // Leave enough space for the fine-grained upload and query holders.
+          Owners.pop_back();
+          return Deny(8 * 1024 * 1024);
+        });
+  } else {
+    Result = Deny(4 * 1024 * 1024);
   }
-  if (Low != High || Low <= 65536)
-    return report("Workspace holder calibration did not converge", E_FAIL);
-  Result = report("Admit dispatch workspace holder",
-                  CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, Low - 65536,
-                               D3D12_RESOURCE_FLAG_NONE,
-                               D3D12_RESOURCE_STATE_GENERIC_READ, Holder));
   if (FAILED(Result))
     return Result;
-  D3D12_QUERY_HEAP_DESC QueryDesc{};
-  QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-  UINT QueryLow = 0;
-  Result = queryAdmissionCapacity(Device, QueryLow);
-  if (FAILED(Result))
-    return Result;
-  if (QueryLow <= QuerySlack)
-    return report("Workspace query calibration did not converge", E_FAIL);
-  QueryDesc.Count = QueryLow - QuerySlack;
-  ComPtr<ID3D12QueryHeap> Window;
-  Result = report("Align dispatch workspace quota",
-                  Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Window)));
-  if (FAILED(Result))
-    return Result;
-  List->Dispatch(1, 1, 1);
-  Result = report(DenialLabel, List->Close());
-  if (Result != E_OUTOFMEMORY || Device->GetDeviceRemovedReason() != S_OK)
-    return report("Dispatch workspace denial was not clean out-of-memory",
-                  E_FAIL);
-  List.Reset();
-  Window.Reset();
-  Holder.Reset();
   Result = report("Recover workspace allocator after failed list destruction",
                   Allocator->Reset());
   if (FAILED(Result))
@@ -12740,6 +12761,62 @@ RWByteAddressBuffer output : register(u0);
   return report("Dispatch workspace recovery and held replay",
                 Device->GetDeviceRemovedReason());
 }
+
+HRESULT createAdmissionRoot(ID3D12Device *Device,
+                            ComPtr<ID3D12RootSignature> &Root) {
+  D3D12_DESCRIPTOR_RANGE Ranges[6]{};
+  Ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+  Ranges[0].NumDescriptors = 128;
+  Ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+  Ranges[1].NumDescriptors = 1;
+  Ranges[1].OffsetInDescriptorsFromTableStart = 128;
+  for (UINT I = 0; I < 4; ++I) {
+    Ranges[I + 2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    Ranges[I + 2].NumDescriptors = 1;
+    Ranges[I + 2].RegisterSpace = I + 1;
+    Ranges[I + 2].OffsetInDescriptorsFromTableStart = 129 + I;
+  }
+  D3D12_ROOT_PARAMETER Table{};
+  Table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Table.DescriptorTable = {6, Ranges};
+  D3D12_ROOT_SIGNATURE_DESC Desc{};
+  Desc.NumParameters = 1;
+  Desc.pParameters = &Table;
+  ComPtr<ID3DBlob> Blob, Errors;
+  HRESULT Result = report(
+      "Serialize admission shader root",
+      D3D12SerializeRootSignature(&Desc, D3D_ROOT_SIGNATURE_VERSION_1, &Blob,
+                                 &Errors));
+  if (FAILED(Result))
+    return Result;
+  return report("Create admission shader root",
+                Device->CreateRootSignature(0, Blob->GetBufferPointer(),
+                                             Blob->GetBufferSize(),
+                                             IID_PPV_ARGS(&Root)));
+}
+
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+HRESULT exerciseServiceDispatchAdmission(ID3D12Device *Device) {
+  ComPtr<ID3D12RootSignature> Root;
+  HRESULT Result = createAdmissionRoot(Device, Root);
+  if (FAILED(Result))
+    return Result;
+  for (const auto &[Slack, Label] :
+       {std::pair{256u, "Over-cap service dispatch workspace Close"},
+        std::pair{320u, "Over-cap service compiler workspace Close"},
+        std::pair{335u, "Over-cap service CPU dispatch heap Close"}}) {
+    Result = exerciseDispatchWorkspaceAdmission(Device, Root.Get(), Slack,
+                                                Label, /*SharedPressure=*/true);
+    if (FAILED(Result))
+      return Result;
+  }
+  if (GetModuleHandleW(L"feme_warp_compiler.dll"))
+    return report("Unexpected in-process compiler after dispatch recovery",
+                  E_FAIL);
+  std::puts("Service dispatch admission: three denials and held replays PASS");
+  return S_OK;
+}
+#endif
 
 HRESULT exerciseResidencyAtLimit(ID3D12Device *Device, ID3D12Resource *Resource,
                                  HANDLE Event) {
@@ -13079,7 +13156,7 @@ RWByteAddressBuffer output : register(u0);
   output.Store(0, value);
 }
 )";
-  ComPtr<ID3DBlob> AdmissionBytecode, AdmissionRootBlob, AdmissionErrors;
+  ComPtr<ID3DBlob> AdmissionBytecode, AdmissionErrors;
   Result = report("Compile admission shader",
                   D3DCompile(AdmissionShader, sizeof(AdmissionShader) - 1,
                              "admission", nullptr, nullptr, "main", "cs_5_1", 0,
@@ -13105,36 +13182,8 @@ RWByteAddressBuffer output : register(u0);
                              &AdmissionErrors));
   if (FAILED(Result))
     return Result;
-  D3D12_ROOT_SIGNATURE_DESC AdmissionRootDesc{};
-  D3D12_DESCRIPTOR_RANGE AdmissionRanges[6]{};
-  AdmissionRanges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-  AdmissionRanges[0].NumDescriptors = 128;
-  AdmissionRanges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-  AdmissionRanges[1].NumDescriptors = 1;
-  AdmissionRanges[1].OffsetInDescriptorsFromTableStart = 128;
-  for (UINT I = 0; I < 4; ++I) {
-    AdmissionRanges[I + 2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    AdmissionRanges[I + 2].NumDescriptors = 1;
-    AdmissionRanges[I + 2].RegisterSpace = I + 1;
-    AdmissionRanges[I + 2].OffsetInDescriptorsFromTableStart = 129 + I;
-  }
-  D3D12_ROOT_PARAMETER AdmissionTable{};
-  AdmissionTable.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-  AdmissionTable.DescriptorTable = {6, AdmissionRanges};
-  AdmissionRootDesc.NumParameters = 1;
-  AdmissionRootDesc.pParameters = &AdmissionTable;
-  Result = report("Serialize admission shader root",
-                  D3D12SerializeRootSignature(
-                      &AdmissionRootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
-                      &AdmissionRootBlob, &AdmissionErrors));
-  if (FAILED(Result))
-    return Result;
   ComPtr<ID3D12RootSignature> AdmissionRoot;
-  Result = report(
-      "Create admission shader root",
-      Device->CreateRootSignature(0, AdmissionRootBlob->GetBufferPointer(),
-                                  AdmissionRootBlob->GetBufferSize(),
-                                  IID_PPV_ARGS(&AdmissionRoot)));
+  Result = createAdmissionRoot(Device, AdmissionRoot);
   if (FAILED(Result))
     return Result;
   D3D12_DESCRIPTOR_HEAP_DESC ShaderWindowDesc{};
@@ -13568,21 +13617,30 @@ int wmain(int Argc, wchar_t **Argv) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
   bool ServiceCompilerAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--service-compiler-admission") == 0;
+  bool ServiceDispatchAdmission =
+      Argc == 2 && std::wcscmp(Argv[1], L"--service-dispatch-admission") == 0;
 #else
   bool ServiceCompilerAdmission = false;
+  bool ServiceDispatchAdmission = false;
 #endif
   bool RejectMemoryBudget =
       Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
   if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
-      SharedQuotaAdmission || ServiceCompilerAdmission) {
+      SharedQuotaAdmission || ServiceCompilerAdmission ||
+      ServiceDispatchAdmission) {
     const wchar_t *Budget = RejectMemoryBudget ? Argv[2] : L"4194304";
-    if (SharedQuotaAdmission || ServiceCompilerAdmission) {
+    if (SharedQuotaAdmission || ServiceCompilerAdmission ||
+        ServiceDispatchAdmission) {
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
       Budget = L"1073741824";
 #else
       Budget = L"16777216";
 #endif
     }
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+    if (SubmissionAdmission)
+      Budget = L"1073741824";
+#endif
     if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", Budget)) {
       report("Configure bounded admission fixture",
              HRESULT_FROM_WIN32(GetLastError()));
@@ -15368,6 +15426,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !BudgetedResidency && !SharedBuffer && !SharedTexture &&
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
       !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
+      !ServiceDispatchAdmission &&
       !RejectMemoryBudget && !DuplicateSubmissions && !SubmissionAdmission) {
     std::fprintf(
         stderr,
@@ -15400,7 +15459,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "{nv12,p010,p016} {scalar,array} {direct,compute} {ordinary,split}|"
         "--[reference-]budgeted-residency|"
         "--memory-admission|"
-        "--service-compiler-admission|"
+        "--service-compiler-admission|--service-dispatch-admission|"
         "--reject-memory-budget VALUE|"
         "--shared-buffer-export|--shared-buffer-import|"
         "--shared-quota-admission|--reference-shared-"
@@ -15633,8 +15692,20 @@ int wmain(int Argc, wchar_t **Argv) {
 #endif
   }
   if (SubmissionAdmission) {
-    if (SUCCEEDED(Result))
+    if (SUCCEEDED(Result)) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+      UINT ImportCount;
+      Result = exerciseSharedBuffer(
+          Device.Get(), true, false, true, ImportCount,
+          [&](std::vector<ComPtr<ID3D12Resource>> &Owners) -> HRESULT {
+            // Leave room for both queue stacks but keep calibration bounded.
+            Owners.resize(Owners.size() - 2);
+            return exerciseSubmissionAdmission(Device.Get(), 2 * 1024 * 1024);
+          });
+#else
       Result = exerciseSubmissionAdmission(Device.Get());
+#endif
+    }
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {
@@ -15646,6 +15717,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (ServiceCompilerAdmission) {
     if (SUCCEEDED(Result))
       Result = exerciseServiceCompilerAdmission(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (ServiceDispatchAdmission) {
+    if (SUCCEEDED(Result))
+      Result = exerciseServiceDispatchAdmission(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
 #endif

@@ -13,6 +13,12 @@
     "eight additional fine shared owners sweep past the first parent failure to require actual executable-arena admission denial; restore the original fine boundary before one-owner recovery",
     "other equivalent service quota phases and complete loader/thread/address/final compiler policy remain open"
   ],
+  "service_dispatch_quota_scope": [
+    "profile249 adds a separate service-only dispatch admission gate using precompiled pipelines and the explicit 1 GiB fixture cap",
+    "public shared imports and calibrated upload/query holders force actual runtime workspace, compiler workspace and CPU heap admission denials at command-list Close, with E_OUTOFMEMORY and a healthy device",
+    "after retirement, each original pipeline replays four fenced dispatches with changed input and checked output; the final queued dispatch survives retirement of the public recording and pipeline objects",
+    "checks shared payload, guards and backing recovery for each denial and excludes the in-process compatibility compiler; the legacy gate and default routing are unchanged"
+  ],
   "shared_quota_admission_scope": [
     "profiles244/245 add a public known-layout shared-import quota gate, not a replacement for the eleven-phase memory-admission gate",
     "the fixture explicitly selects16MiB for compatibility or1GiB for the experimental service and imports one4MiB shared backing through distinct resource owners",

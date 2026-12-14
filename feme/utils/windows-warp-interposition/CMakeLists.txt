@@ -558,7 +558,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
   set(FEME_WARP_PROFILE_VERSION 244)
   set(FEME_WARP_SERVICE_QUOTA_GATES "")
   if(FEME_WARP_COMPILER_SERVICE)
-    set(FEME_WARP_PROFILE_VERSION 248)
+    set(FEME_WARP_PROFILE_VERSION 249)
   endif()
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
@@ -666,8 +666,22 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
         --required "dispatch=1 fence=1 healthy=1 compiler-free=1: PASS"
         --required "payload=193 guards=3904 fence=1 healthy=1 retirement-recovery=1: PASS"
         "$<TARGET_FILE:warp-compiler-harness>" --service-compiler-admission)
+    feme_add_probe_test(NAME os-routed-warp-compiler-owned-service-dispatch-admission
+      TIMEOUT 180
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+        --required "FeMe WARP dispatch workspace admission failed"
+        --required "FeMe WARP compiler: dispatch workspace admission failed"
+        --required "FeMe WARP compiler: CPU dispatch heap admission failed"
+        --required "Over-cap service dispatch workspace Close: 0x8007000e"
+        --required "Over-cap service compiler workspace Close: 0x8007000e"
+        --required "Over-cap service CPU dispatch heap Close: 0x8007000e"
+        --required "payload=193 guards=3904 fence=1 healthy=1 retirement-recovery=1: PASS"
+        --required "Service dispatch admission: three denials and held replays PASS"
+        "$<TARGET_FILE:warp-compiler-harness>" --service-dispatch-admission)
     string(APPEND FEME_WARP_SERVICE_QUOTA_GATES
-      "    \"os-routed-warp-compiler-owned-service-compiler-admission\",\n")
+      "    \"os-routed-warp-compiler-owned-service-compiler-admission\",\n"
+      "    \"os-routed-warp-compiler-owned-service-dispatch-admission\",\n")
   endif()
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-shared-buffer
     COMMAND warp-compiler-harness --reference-shared-buffer)

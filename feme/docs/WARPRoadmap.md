@@ -1366,6 +1366,31 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 public service dispatch and submission quotas
+
+Service profile249 adds a public dispatch gate that compiles each pipeline
+before applying memory pressure. At the explicit 1 GiB fixture cap, known-layout
+shared imports retain quota without allocating a new backing for each owner.
+Bounded upload and timestamp-query holders then reach the actual runtime
+workspace, compiler workspace, and CPU dispatch heap failure sites. Each
+command-list `Close` must return `E_OUTOFMEMORY` without removing the device.
+After retirement, the retained pipeline must execute four fenced replays with
+fresh data. The final replay is held while the public list, allocator, and
+pipeline references retire. Each case checks the separate shared payload,
+guards and backing recovery.
+
+The existing public submission gate also runs under the service. Its 4 MiB
+compatibility fixture cannot initialize an admitted worker, so the service
+uses the explicit 1 GiB fixture cap and bounded public shared-import pressure
+instead. The same immutable recording and queue-cell failure/recovery checks
+execute, including two guarded copies on separate queues.
+
+This adds acceptance evidence, not a policy change. Default routing and the
+compatibility eleven-phase gate are unchanged. Service groupshared and
+control-block quota proofs, complete construction/lifetime admission and
+production routing, unknown foreign layout handling, and the remaining W2
+operation matrices are still open.
+
 ### W2 public parent reflection/adoption quotas (checkpoint308)
 
 Commit61d72409a502 extends the separate service compiler quota control,
