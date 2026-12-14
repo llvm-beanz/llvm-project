@@ -659,6 +659,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
         --required "FeMe WARP compiler: parent executable arena admission failed"
         --required "FeMe WARP compiler: parent reflection admission failed"
         --required "FeMe WARP compiler: parent shader adoption failed"
+        --required "FeMe WARP compiler: control-block admission failed"
         --required "Service compiler quota at shared limit: 0x8007000e"
         --required "Service compiler quota after eviction: 0x8007000e"
         --required "Service compiler quota after residency: 0x8007000e"

@@ -1386,8 +1386,10 @@ instead. The same immutable recording and queue-cell failure/recovery checks
 execute, including two guarded copies on separate queues.
 
 This adds acceptance evidence, not a policy change. Default routing and the
-compatibility eleven-phase gate are unchanged. Service groupshared and
-control-block quota proofs, complete construction/lifetime admission and
+compatibility eleven-phase gate are unchanged. The service compiler sweep
+also requires the actual parent control-block admission diagnostic, already
+reproducible at the fine metadata boundary. Service groupshared quota proof,
+complete construction/lifetime admission and
 production routing, unknown foreign layout handling, and the remaining W2
 operation matrices are still open.
 
