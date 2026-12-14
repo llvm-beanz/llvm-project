@@ -157127,3 +157127,19 @@ explicit-removal, memory, and submission controls passed. Logs:
 `build-rel\feme-w2-root-removed-final.log`, and
 `build-rel\feme-w2-root-removed-public.log`. The public controls are
 compatibility regressions, not a direct test of the native callback guard.
+
+# W2 pipeline creation after removal checkpoint
+
+The compiler-backed DDI fixture reproduced successful pipeline creation
+after a retained reset (`Removed-device pipeline creation: 0x00000000` in
+the compute and vertex fixtures). The callback now returns the retained
+HRESULT before registry lookup, metadata reservation or compiled pipeline
+acquisition. The fixture checks the exact error, untouched private storage,
+live pipeline/shader counts and quota.
+
+Four focused `check-feme` fixtures and twelve packaged explicit-removal,
+memory, submission and pipeline controls passed. Logs:
+`build-rel\feme-w2-pipeline-removed-repro.log`,
+`build-rel\feme-w2-pipeline-removed-final.log`, and
+`build-rel\feme-w2-pipeline-removed-public.log`. Shader creation after
+removal remains open.
