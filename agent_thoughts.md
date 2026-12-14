@@ -157078,6 +157078,15 @@ the packaged worker hash matched the main build. Logs:
 `build-rel\feme-w2-relocation-rows-public.log`. This does not account for
 the other LLVM and ORC allocations or worker address reservations.
 
+# W2 worker relocation manager registry checkpoint
+
+The worker's live relocation manager list now uses links in the managers
+themselves, so registration needs no allocation. Registration order and
+unlinking before section cleanup are preserved. Three focused `check-feme`
+fixtures and four packaged service admission tests passed with a matching
+worker hash. Logs: `build-rel\feme-w2-manager-registry-native.log` and
+`build-rel\feme-w2-manager-registry-public.log`.
+
 # W2 recording-object creation after removal checkpoint
 
 The native removal fixture reproduced successful creation of command pools,
