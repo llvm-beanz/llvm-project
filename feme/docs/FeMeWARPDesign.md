@@ -2811,6 +2811,10 @@ releasing the worker or adopting the artifact. Pre-admit the Windows
 `bcryptPrimitives.dll` dependency through the same measured, pinned inventory:
 the compilation path can load it after readiness. These two observations do
 not account for a module loaded and unloaded between them.
+At both checkpoints, also remeasure the original stack reservation identified
+from the suspended initial thread context. Its allocation base and extent
+must still match the admitted reservation. This does not inspect the current
+stack pointer or account for additional stacks.
 
 An isolated native regression fills only the software admission ledger, not
 system memory: one-byte-short denial makes no mapping call, constrained native

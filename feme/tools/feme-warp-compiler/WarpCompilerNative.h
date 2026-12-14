@@ -49,8 +49,11 @@ struct CompilerHandle {
   }
 };
 inline HRESULT reservationBytes(HANDLE Process, const void *Address,
-                                SIZE_T &Bytes) {
+                                SIZE_T &Bytes,
+                                void **AllocationBase = nullptr) {
   Bytes = 0;
+  if (AllocationBase)
+    *AllocationBase = nullptr;
   MEMORY_BASIC_INFORMATION Memory{};
   if (VirtualQueryEx(Process, Address, &Memory, sizeof(Memory)) !=
       sizeof(Memory))
@@ -68,6 +71,8 @@ inline HRESULT reservationBytes(HANDLE Process, const void *Address,
       if (Next == Start)
         return imageFailure("Empty worker reservation");
       Bytes = Next - Start;
+      if (AllocationBase)
+        *AllocationBase = Base;
       return S_OK;
     }
     if (Memory.BaseAddress != reinterpret_cast<void *>(Next) ||

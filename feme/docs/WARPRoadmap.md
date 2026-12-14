@@ -1368,6 +1368,12 @@ sharing or residency policy changes; W2 remains incomplete.
 
 ### W2 compiler reservation measurement
 
+The supervisor rechecks the original worker stack reservation at readiness
+and successful compilation completion, while the worker is parked and before
+artifact adoption. Native coverage requires the same charged extent and
+allocation base at both checkpoints. Additional stacks and transitions
+between snapshots remain outside this check.
+
 Worker reservation measurement rejects free addresses instead of counting
 free pages as a live allocation. Native controls verify rejection of a free
 address and measurement from inside a reservation containing both reserved

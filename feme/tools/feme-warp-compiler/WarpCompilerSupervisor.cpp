@@ -27,10 +27,32 @@ using namespace feme::warp::transport;
 using namespace feme::warp::detail;
 
 namespace {
+struct WorkerStack {
+  const void *Address = nullptr;
+  void *Base = nullptr;
+
+  HRESULT verify(HANDLE Process, SIZE_T ExpectedBytes,
+                 const char *Phase) const {
+    SIZE_T Bytes = 0;
+    void *ObservedBase = nullptr;
+    HRESULT Result = reservationBytes(Process, Address, Bytes, &ObservedBase);
+    if (FAILED(Result))
+      return Result;
+    bool Good = ObservedBase == Base && Bytes == ExpectedBytes;
+    std::printf(
+        "Worker %s initial stack=%zu allowance=%zu stable-base=%u: %s\n", Phase,
+        Bytes, ExpectedBytes, unsigned(ObservedBase == Base),
+        Good ? "PASS" : "FAIL");
+    return Good ? S_OK
+                : imageFailure("Worker initial stack reservation changed");
+  }
+};
+
 HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
                       const CompilerStartupImage &Image,
                       const wchar_t *ExpectedName,
-                      llvm::MutableArrayRef<wchar_t> PathBuffer) {
+                      llvm::MutableArrayRef<wchar_t> PathBuffer,
+                      WorkerStack &InitialStack) {
   CONTEXT Context{};
   Context.ContextFlags = CONTEXT_FULL;
   if (!GetThreadContext(Process.hThread, &Context))
@@ -45,8 +67,9 @@ HRESULT verifyStartup(const PROCESS_INFORMATION &Process,
   SIZE_T Stack = 0, MappedImage = 0;
   if (!StackPointer)
     return imageFailure("Empty suspended worker stack pointer");
-  auto Result = reservationBytes(
-      Process.hProcess, reinterpret_cast<void *>(StackPointer - 1), Stack);
+  InitialStack.Address = reinterpret_cast<void *>(StackPointer - 1);
+  auto Result = reservationBytes(Process.hProcess, InitialStack.Address, Stack,
+                                 &InitialStack.Base);
   if (Result)
     return Result;
   for (ULONG_PTR Address = 0;;) {
@@ -321,7 +344,8 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
     return nativeFailure("CreateProcessW compiler worker");
   Child Process(Job.Value, Info, std::move(WorkerCharge), Shared, Image,
                 CleanupCounter);
-  Result = verifyStartup(Info, Image, ExpectedName, PathBuffer);
+  WorkerStack InitialStack;
+  Result = verifyStartup(Info, Image, ExpectedName, PathBuffer, InitialStack);
   if (Result)
     return Result;
   BOOL InJob = FALSE;
@@ -356,6 +380,10 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
   Result =
       verifyLoader(Process.Process.Value, Image, CleanupCounter, PathBuffer,
                    "loaded");
+  if (Result)
+    return Result;
+  Result =
+      InitialStack.verify(Process.Process.Value, Image.StackBytes, "loaded");
   if (Result)
     return Result;
   struct {
@@ -467,6 +495,10 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
       if (M.Result == S_OK && TransportResult == S_OK) {
         Result = verifyLoader(Process.Process.Value, Image, CleanupCounter,
                               PathBuffer, "completion");
+        if (Result != S_OK)
+          return Result;
+        Result = InitialStack.verify(Process.Process.Value, Image.StackBytes,
+                                     "completion");
         if (Result != S_OK)
           return Result;
       }
