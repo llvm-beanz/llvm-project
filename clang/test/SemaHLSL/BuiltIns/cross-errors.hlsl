@@ -18,8 +18,8 @@ float2 test_cross_float2(float2 p1, float2 p2)
   // expected-error@-1 {{no matching function for call to 'cross'}}
 }
 
-float3 test_integer_splat(int p0)
+void test_ambiguous(int p0)
 {
-  return cross(p0,p0);
+  cross(p0,p0);
   // expected-warning@-1 {{In 202x int lowering for cross is deprecated}}
 }

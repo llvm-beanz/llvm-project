@@ -12,9 +12,11 @@ void test_too_many_arg(float2 p0)
   // expected-error@-1 {{no matching function for call to 'step'}}
 }
 
-float test_bool_to_float_type_promotion(bool p1)
+bool test_bool_to_float_type_promotion(bool p1)
 {
   return step(p1, p1);
+  // expected-warning@-1 {{implicit conversion turns floating-point number into integer}}
+  // expected-warning@-2 {{implicit conversion turns floating-point number into bool}}
 }
 
 float1 test_vec1_inputs(float1 p0, float1 p1)
