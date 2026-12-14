@@ -5,11 +5,12 @@
   "compiler_module": "@FEME_WARP_COMPILER_MODULE_NAME@",
   "compiler_policy_final": false,
   "service_compiler_quota_scope": [
-    "profile246 adds a separate service-only public compiler-admission gate with an explicit1GiB fixture cap, without changing default worker policy or replacing the legacy eleven-phase gate",
+    "profile247 extends the separate service-only public compiler-admission gate with an explicit1GiB fixture cap, without changing default worker policy or replacing the legacy eleven-phase gate",
     "while known-layout shared-import owners retain quota and a real payload, require clean pipeline E_OUTOFMEMORY, null output and a healthy device before and after runtime eviction/residency",
     "retire imported owners in bounded4MiB steps until a real compiler transaction succeeds; require distinct source diagnostics from actual worker-window, inspection-mapping and startup-image admission failures",
     "recovered native code must execute a dispatch and bounded fence, preserve compiler isolation and the retained shared payload/guards, and permit subsequent backing recovery",
-    "fine-grained parent-adoption denials, other equivalent service quota phases and complete loader/thread/address/final compiler policy remain open"
+    "a second64KiB shared backing refines the compiler boundary; bounded public timestamp-query owners binary-search actual parent reflection/adoption denials and require recovery after exactly one metadata owner retires",
+    "other equivalent service quota phases and complete loader/thread/address/final compiler policy remain open"
   ],
   "shared_quota_admission_scope": [
     "profiles244/245 add a public known-layout shared-import quota gate, not a replacement for the eleven-phase memory-admission gate",

@@ -214,8 +214,11 @@ std::int32_t CompilerArtifact::allocateArena(SIZE_T Bytes) {
     return E_UNEXPECTED;
   }
   auto Result = CodeBacking.reserve(&Memory, Bytes);
-  if (FAILED(Result))
+  if (FAILED(Result)) {
+    std::fputs("FeMe WARP compiler: parent executable arena admission failed\n",
+               stderr);
     return Result;
+  }
   Base = CodeBacking.Data;
   Capacity = CodeBacking.Bytes;
   CodeCapacity = Capacity - ScratchCapacity;
@@ -316,8 +319,11 @@ std::int32_t CompilerArtifact::transfer(Message &M) {
                        alignof(std::uint32_t), IDsOffset))
       return E_OUTOFMEMORY;
     Result = Metadata.reserve(&Memory, Bytes);
-    if (FAILED(Result))
+    if (FAILED(Result)) {
+      std::fputs("FeMe WARP compiler: parent reflection admission failed\n",
+                 stderr);
       return Result;
+    }
     static_cast<RemoteReflection &>(Reflection) = Header;
     Reflection.Ranges = {
         reinterpret_cast<RemoteRange *>(Metadata.Data + Layout.Ranges),

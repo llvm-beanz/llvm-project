@@ -106,6 +106,8 @@ feme::warp::compileShaderWorker(const CompilerStageRequest &Request,
     S.Info.Memory = &S.Memory;
     void *Shader = nullptr;
     S.AdoptResult = adoptShader(std::move(Desc), &Shader, &S.Info);
+    if (S.AdoptResult)
+      std::fputs("FeMe WARP compiler: parent shader adoption failed\n", stderr);
     S.Shader.reset(Shader);
   };
   Result = runCompilerWorker(*Owner, Job);

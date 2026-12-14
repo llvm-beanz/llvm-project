@@ -1807,6 +1807,17 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint308 refines the coarse recovery boundary using imports of a second
+64KiB shared backing, then at most1024 public timestamp-query heaps. Binary
+search finds the last successful metadata-owner count; one additional live
+owner must deny compilation cleanly, and retiring exactly that owner must
+restore success. Actual parent reflection/adoption failures have distinct
+source diagnostics, without changing their result or liability lifetimes.
+The recovered program executes while the remaining fine owners stay live,
+followed by the existing retained-payload/fence/recovery oracle. Profile247
+extends the service-only gate; other service phases and final policy remain
+open.
+
 Checkpoint307 reuses that public shared-buffer oracle with a synchronous
 quota-held probe. The service-only compiler-admission fixture prepares a
 valid empty compute program/root, retains its shared payload while imported

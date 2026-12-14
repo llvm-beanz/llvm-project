@@ -856,6 +856,111 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
         return Status;
       ++Denials;
     }
+    Pipeline.Reset();
+    D3D12_HEAP_PROPERTIES Heap{};
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+    auto SmallDesc = Owners.front()->GetDesc();
+    SmallDesc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    ComPtr<ID3D12Resource> Small;
+    Status =
+        report("Create fine service quota backing",
+               Device->CreateCommittedResource(
+                   &Heap, D3D12_HEAP_FLAG_SHARED, &SmallDesc,
+                   D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&Small)));
+    if (FAILED(Status))
+      return Status;
+    HANDLE Shared = nullptr;
+    Status = report("Export fine service quota backing",
+                    Device->CreateSharedHandle(Small.Get(), nullptr,
+                                               GENERIC_ALL, nullptr, &Shared));
+    if (FAILED(Status))
+      return Status;
+    bool Closed = true;
+    auto Close = [&](void *Handle) {
+      if (!CloseHandle(Handle)) {
+        Closed = false;
+        report("Close fine service quota handle",
+               HRESULT_FROM_WIN32(GetLastError()));
+      }
+    };
+    std::unique_ptr<void, decltype(Close)> SharedOwner(Shared, Close);
+    std::vector<ComPtr<ID3D12Resource>> Fine;
+    for (unsigned I = 0; I < 128; ++I) {
+      ComPtr<ID3D12Resource> Imported;
+      Status =
+          report("Import fine service quota owner",
+                 Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
+      if (FAILED(Status))
+        return Status;
+      Fine.push_back(std::move(Imported));
+      Status = Attempt("Probe service compiler quota at fine shared limit");
+      if (Status == E_OUTOFMEMORY)
+        break;
+      if (FAILED(Status))
+        return Status;
+    }
+    if (Status != E_OUTOFMEMORY || Fine.empty())
+      return report("Service compiler quota lacked fine denial", E_FAIL);
+    Fine.pop_back();
+    if (Attempt("Recover service compiler after fine owner retirement") != S_OK)
+      return report("Service compiler quota lacked fine recovery", E_FAIL);
+    Pipeline.Reset();
+    std::vector<ComPtr<ID3D12QueryHeap>> Queries;
+    auto SetQueries = [&](size_t Count) -> HRESULT {
+      while (Queries.size() > Count)
+        Queries.pop_back();
+      while (Queries.size() < Count) {
+        D3D12_QUERY_HEAP_DESC QueryDesc{};
+        QueryDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+        QueryDesc.Count = QueryDesc.NodeMask = 1;
+        ComPtr<ID3D12QueryHeap> Query;
+        HRESULT Created =
+            report("Create fine service quota metadata owner",
+                   Device->CreateQueryHeap(&QueryDesc, IID_PPV_ARGS(&Query)));
+        if (FAILED(Created))
+          return Created;
+        Queries.push_back(std::move(Query));
+      }
+      return S_OK;
+    };
+    size_t Low = 0, High = 1024;
+    Status = SetQueries(High);
+    if (FAILED(Status))
+      return Status;
+    if (Attempt("Service compiler quota at metadata limit") != E_OUTOFMEMORY)
+      return report("Service compiler quota lacked metadata denial", E_FAIL);
+    while (High - Low > 1) {
+      size_t Middle = Low + (High - Low) / 2;
+      Status = SetQueries(Middle);
+      if (FAILED(Status))
+        return Status;
+      Status = Attempt("Probe service compiler metadata quota boundary");
+      if (Status == S_OK)
+        Low = Middle;
+      else if (Status == E_OUTOFMEMORY)
+        High = Middle;
+      else
+        return Status;
+    }
+    Status = SetQueries(High);
+    if (FAILED(Status))
+      return Status;
+    if (Attempt("Service compiler quota with last metadata owner") !=
+        E_OUTOFMEMORY)
+      return report("Service compiler quota lacked final metadata denial",
+                    E_FAIL);
+    Queries.pop_back();
+    if (Queries.size() != Low ||
+        Attempt("Recover service compiler after one metadata owner retires") !=
+            S_OK)
+      return report("Service compiler quota lacked metadata recovery", E_FAIL);
+    SharedOwner.reset();
+    if (!Closed)
+      return E_FAIL;
+    std::printf("Service compiler fine quota shared=%zu metadata-denied=%zu "
+                "metadata-recovered=%zu one-owner-recovery=1: PASS\n",
+                Fine.size(), High, Low);
     D3D12_COMMAND_QUEUE_DESC QueueDesc{};
     ComPtr<ID3D12CommandQueue> Queue;
     ComPtr<ID3D12CommandAllocator> Allocator;
