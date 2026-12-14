@@ -34,6 +34,7 @@ ret
 // SERVICE: Compiler compute service generic-owner=1 snapshot=1 workspace-only=1 cancelled=1 recovery=1 adoption=1 late-cleanup=1 primary=1 restored=1: PASS
 
 // RESULT: Generic compiler supervisor input=6 scratch=2 cleanup=1 primary=1 counter-free=1 positive=1 restored=1: PASS
+// RESULT: Compiler reservation free-rejected=1 mixed=1: PASS
 // RESULT: Compiler transaction input invalid=1 retired=1: PASS
 // RESULT: Compiler transaction mode=0 result=0x00000000 expected=0x00000000 retired=1: PASS
 // RESULT: Compiler transaction mode=1 result=0x00000000 expected=0x00000000 retired=1: PASS

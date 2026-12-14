@@ -1366,6 +1366,14 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 compiler reservation measurement
+
+Worker reservation measurement rejects free addresses instead of counting
+free pages as a live allocation. Native controls verify rejection of a free
+address and measurement from inside a reservation containing both reserved
+and committed regions. This hardens extent checks without closing broader
+worker thread and address lifetime accounting.
+
 ### W2 descriptor copy scratch
 
 CPU descriptor copies validate all ranges before writing, then copy directly

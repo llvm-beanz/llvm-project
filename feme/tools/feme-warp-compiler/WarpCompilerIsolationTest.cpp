@@ -4689,6 +4689,28 @@ bool testCompilerTransactionResults(const std::uint32_t *Words,
                                     std::uint32_t Count) {
   if (!testGenericCompilerSupervisor(Words, Count))
     return false;
+  SIZE_T FreeBytes = 1;
+  bool FreeRejected =
+      reservationBytes(GetCurrentProcess(), nullptr, FreeBytes) ==
+          HRESULT_FROM_WIN32(ERROR_INVALID_DATA) &&
+      !FreeBytes;
+  SYSTEM_INFO System{};
+  GetSystemInfo(&System);
+  SIZE_T Page = System.dwPageSize;
+  auto *Base = static_cast<unsigned char *>(
+      VirtualAlloc(nullptr, 2 * Page, MEM_RESERVE, PAGE_NOACCESS));
+  SIZE_T Actual = 0;
+  bool Mixed =
+      Base && VirtualAlloc(Base + Page, Page, MEM_COMMIT, PAGE_READWRITE) &&
+      reservationBytes(GetCurrentProcess(), Base + Page, Actual) == S_OK &&
+      Actual == 2 * Page;
+  if (Base)
+    Mixed &= VirtualFree(Base, 0, MEM_RELEASE) != FALSE;
+  std::printf("Compiler reservation free-rejected=%u mixed=%u: %s\n",
+              unsigned(FreeRejected), unsigned(Mixed),
+              FreeRejected && Mixed ? "PASS" : "FAIL");
+  if (!FreeRejected || !Mixed)
+    return false;
   const auto &Memory = feme::probe::getWarpMemoryCallbacks();
   UINT64 Limit = 0, Before = 0, After = 0;
   if (feme::probe::getWarpMemoryBudget(Limit, Before) != S_OK)

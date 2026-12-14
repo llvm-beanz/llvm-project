@@ -50,24 +50,32 @@ struct CompilerHandle {
 };
 inline HRESULT reservationBytes(HANDLE Process, const void *Address,
                                 SIZE_T &Bytes) {
+  Bytes = 0;
   MEMORY_BASIC_INFORMATION Memory{};
   if (VirtualQueryEx(Process, Address, &Memory, sizeof(Memory)) !=
       sizeof(Memory))
     return nativeFailure("Query worker reservation");
   auto Base = Memory.AllocationBase;
-  auto Next = reinterpret_cast<ULONG_PTR>(Base);
-  Bytes = 0;
+  if (!Base || (Memory.State != MEM_RESERVE && Memory.State != MEM_COMMIT))
+    return imageFailure("Address has no worker reservation");
+  auto Start = reinterpret_cast<ULONG_PTR>(Base);
+  auto Next = Start;
   for (;;) {
     if (VirtualQueryEx(Process, reinterpret_cast<void *>(Next), &Memory,
                        sizeof(Memory)) != sizeof(Memory))
       return nativeFailure("Query worker reservation region");
-    if (Memory.AllocationBase != Base)
-      return Bytes ? S_OK : imageFailure("Empty worker reservation");
-    if (!Memory.RegionSize ||
+    if (Memory.AllocationBase != Base) {
+      if (Next == Start)
+        return imageFailure("Empty worker reservation");
+      Bytes = Next - Start;
+      return S_OK;
+    }
+    if (Memory.BaseAddress != reinterpret_cast<void *>(Next) ||
+        (Memory.State != MEM_RESERVE && Memory.State != MEM_COMMIT) ||
+        !Memory.RegionSize ||
         Memory.RegionSize > std::numeric_limits<ULONG_PTR>::max() - Next) {
       return imageFailure("Invalid worker reservation region");
     }
-    Bytes += Memory.RegionSize;
     Next += Memory.RegionSize;
   }
 }
