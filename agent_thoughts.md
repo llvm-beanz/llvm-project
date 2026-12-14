@@ -156943,3 +156943,13 @@ With the admitted dependency, six focused assertion lit tests passed in
 runtime and worker hashes. Logs: `build-rel\feme-w2-loader-final-lit.log`
 and `build-rel\feme-w2-loader-public.log`. The snapshot pair does not establish
 transient loader, additional-stack or address-reservation lifetime accounting.
+
+# W2 query resolve byte offset checkpoint
+
+Query resolve checked the full 64-bit destination range but multiplied the
+per-result index and stride in UINT when writing it. Widen the index before
+the multiply so a valid large destination cannot wrap writes at 4 GiB.
+All 84 focused owned/reference public query and predication tests passed,
+as did three affected native `check-feme` fixtures. No multi-GiB backing was
+allocated on the shared host. Logs: `build-rel\feme-w2-query-offset-public.log`
+and `build-rel\feme-w2-query-offset-check-feme.log`.
