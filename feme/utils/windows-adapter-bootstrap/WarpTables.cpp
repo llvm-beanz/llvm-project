@@ -1919,28 +1919,33 @@ copyDescriptors(D3D12DDI_HDEVICE Device, UINT DestinationCount,
     reportError(Device, E_INVALIDARG);
     return;
   }
-  if (!SourceTotal)
-    return;
-  std::unique_ptr<DescriptorSlot[]> Values(
-      new (std::nothrow) DescriptorSlot[static_cast<SIZE_T>(SourceTotal)]);
-  if (!Values) {
-    reportError(Device, E_OUTOFMEMORY);
-    return;
-  }
-  SIZE_T Offset = 0;
-  for (UINT I = 0; I < SourceCount; ++I) {
-    UINT Count = SourceSizes ? SourceSizes[I] : 1;
-    std::memcpy(Values.get() + Offset,
-                descriptorRange(Owner, Sources[I].ptr, Count, true, Type),
-                SIZE_T(Count) * sizeof(DescriptorSlot));
-    Offset += Count;
-  }
-  Offset = 0;
-  for (UINT I = 0; I < DestinationCount; ++I) {
-    UINT Count = DestinationSizes ? DestinationSizes[I] : 1;
-    std::memcpy(descriptorRange(Owner, Destinations[I].ptr, Count, false, Type),
-                Values.get() + Offset, SIZE_T(Count) * sizeof(DescriptorSlot));
-    Offset += Count;
+  // The binding contract forbids overlapping source and destination ranges.
+  // Keep the registry lock across validation and copying so ranges stay live.
+  UINT SourceIndex = 0, DestinationIndex = 0;
+  UINT SourceLeft = 0, DestinationLeft = 0;
+  const DescriptorSlot *Source = nullptr;
+  DescriptorSlot *Destination = nullptr;
+  for (UINT64 Remaining = SourceTotal; Remaining;) {
+    while (!SourceLeft) {
+      UINT I = SourceIndex++;
+      SourceLeft = SourceSizes ? SourceSizes[I] : 1;
+      if (SourceLeft)
+        Source = descriptorRange(Owner, Sources[I].ptr, SourceLeft, true, Type);
+    }
+    while (!DestinationLeft) {
+      UINT I = DestinationIndex++;
+      DestinationLeft = DestinationSizes ? DestinationSizes[I] : 1;
+      if (DestinationLeft)
+        Destination = descriptorRange(Owner, Destinations[I].ptr,
+                                      DestinationLeft, false, Type);
+    }
+    UINT Count = std::min(SourceLeft, DestinationLeft);
+    std::memmove(Destination, Source, SIZE_T(Count) * sizeof(DescriptorSlot));
+    Source += Count;
+    Destination += Count;
+    SourceLeft -= Count;
+    DestinationLeft -= Count;
+    Remaining -= Count;
   }
 }
 

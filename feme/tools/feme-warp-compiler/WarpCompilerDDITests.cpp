@@ -11,6 +11,7 @@
 #include "..\..\utils\windows-adapter-bootstrap\WarpHeap.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpShaderCompilerABI.h"
 #include "..\..\utils\windows-adapter-bootstrap\WarpTables.h"
+#include "WarpTestImports.h"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,13 @@ extern "C" void FeMeWarpGetCommandAudit(UINT *Dispatches, UINT *Copies);
 
 namespace {
 std::atomic<HRESULT> LastError{S_OK};
+void *(__cdecl *OriginalMalloc)(size_t);
+thread_local UINT DescriptorCopyAllocations = 0;
+
+void *__cdecl countDescriptorCopyMalloc(size_t Bytes) {
+  ++DescriptorCopyAllocations;
+  return OriginalMalloc(Bytes);
+}
 std::atomic<HRESULT> LastRecordingError{S_OK};
 std::atomic<UINT> RecordingErrorCalls{0};
 std::atomic<UINT64> FenceValues[4]{};
@@ -3982,11 +3990,40 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
     D3D12DDI_CPU_DESCRIPTOR_HANDLE Destinations[] = {
         {GPUCPUBase.ptr + 2 * Stride}, {GPUCPUBase.ptr + 3 * Stride}};
     UINT Count = 2;
-    Core.pfnCopyDescriptors(Device, 2, Destinations, nullptr, 1, &CPUBase,
-                            &Count, HeapArgs.Type);
+    auto **Malloc = feme::warp::test::findImportSlot("malloc");
+    if (Malloc) {
+      OriginalMalloc = reinterpret_cast<decltype(OriginalMalloc)>(*Malloc);
+      DescriptorCopyAllocations = 0;
+      bool Installed = feme::warp::test::setImportSlot(
+          Malloc, reinterpret_cast<void *>(&countDescriptorCopyMalloc));
+      Core.pfnCopyDescriptors(Device, 2, Destinations, nullptr, 1, &CPUBase,
+                              &Count, HeapArgs.Type);
+      bool Restored = feme::warp::test::setImportSlot(
+          Malloc, reinterpret_cast<void *>(OriginalMalloc));
+      if (DescriptorCopyAllocations)
+        std::fprintf(stderr, "Descriptor copy allocated temporary storage\n");
+      Good &= Installed && Restored && !DescriptorCopyAllocations;
+    } else {
+      Good = false;
+    }
     Good &= std::memcmp(Expected.data(),
                         reinterpret_cast<void *>(Destinations[0].ptr),
                         Expected.size()) == 0;
+    const D3D12DDI_CPU_DESCRIPTOR_HANDLE Sources[] = {Second, CPUBase, CPUBase};
+    const UINT SourceSizes[] = {1, 0, 1};
+    Core.pfnCopyDescriptors(Device, 1, &GPUCPUBase, &Count, 3, Sources,
+                            SourceSizes, HeapArgs.Type);
+    auto *Copied = reinterpret_cast<const unsigned char *>(GPUCPUBase.ptr);
+    Good &= std::memcmp(Copied, Expected.data() + Stride, Stride) == 0 &&
+            std::memcmp(Copied + Stride, Expected.data(), Stride) == 0;
+    const D3D12DDI_CPU_DESCRIPTOR_HANDLE InvalidDestinations[] = {
+        GPUCPUBase, {GPUCPUBase.ptr + 1}};
+    LastError = S_OK;
+    Core.pfnCopyDescriptors(Device, 2, InvalidDestinations, nullptr, 1,
+                            &CPUBase, &Count, HeapArgs.Type);
+    Good &= LastError == E_INVALIDARG &&
+            std::memcmp(Copied, Expected.data() + Stride, Stride) == 0 &&
+            std::memcmp(Copied + Stride, Expected.data(), Stride) == 0;
     LastError = S_OK;
     Core.pfnCopyDescriptorsSimple(Device, 1, CPUBase, GPUCPUBase,
                                   HeapArgs.Type);

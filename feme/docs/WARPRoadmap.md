@@ -1366,6 +1366,16 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 descriptor copy scratch
+
+CPU descriptor copies validate all ranges before writing, then copy directly
+between the validated ranges without temporary descriptor storage. The
+[D3D12 binding specification](https://microsoft.github.io/DirectX-Specs/d3d/ResourceBinding.html)
+excludes overlapping source and destination ranges. Native tests cover
+split and gathered ranges, a zero-sized range, and rejection of an invalid
+later range without changing the destination. Other binding and residency
+acceptance remains open.
+
 ### W2 pageable creation after removal
 
 Query and descriptor heap creation return the retained device-removal
