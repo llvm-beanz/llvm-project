@@ -157278,3 +157278,18 @@ passes (4620, build-rel\check-feme-s7.log). Remaining W2: cross-adapter
 row-major, MSAA and 64KB-swizzle texture imports, reserved resources on
 imported heaps, W2(a-d) matrices and isolated-host residency/priority
 evidence.
+## W2 cross-adapter share import validation (slice 8)
+
+- Fix: 89541dad0aba. Stock cross-adapter row-major exports carry flags
+  0x280880 (in-aperture, write-combine, shared, CPU-visible; no bit 9) with a
+  128-byte pitch. The runtime's CheckResourceAllocationInfo call passes
+  CROSS_ADAPTER with a 128-aligned ROW_MAJOR pitch.
+- Package: all 1304 shared gates pass, including stock-to-stock and
+  stock-to-FeMe `rgba8-xadapter`. The texture Map/ReadFromSubresource check
+  returns the same HRESULT under stock and FeMe (S_OK for colour shapes,
+  E_INVALIDARG for depth-stencil).
+- Native: the warp-compiler lit tests pass (20). Requiring bit 9 again makes
+  `Tools/warp-compiler-compute.dxasm` fail.
+- check-feme: 4620 passed, 11 unsupported.
+- Scope: MSAA import moves to W3, and 64KB-layout and reserved-on-imported-heap
+  imports move to W4 (tiled resources), recorded in the closure row.
