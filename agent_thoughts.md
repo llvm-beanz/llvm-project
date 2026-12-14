@@ -156645,3 +156645,41 @@ remaining binding/resource/state/queue matrices. Do not quietly approve the
 experimental limit, bypass accounting, fake old phase diagnostics, add a
 refusal exception or mark W2 complete. Continue implementation from this
 measured boundary rather than treating the open gates as permission to stop.
+
+# W2 shared supervisor scratch (checkpoint304)
+
+Functional commit81f5754c956c admits one maximum-length command/path buffer
+before the worker window or native job/process work. Reuse it sequentially
+for command formatting, suspended-image verification and loaded-image
+verification. Keep the immutable caller worker path separate. The actual
+rounded backing is65536 bytes and the ledger charge65544 including its token.
+
+The new first-scratch OOM/non-OOM controls verify one exact request, unchanged
+error and complete rollback. Existing exact pre-create totals, callback
+positions and one-byte-short worker/startup quotas must include the new
+liability; they cannot merely accept an earlier generic OOM. The initial
+related sweep exposed those stale expectations and was cancelled after
+diagnosis. Preserve that partial log honestly. Parent-only scratch must retire
+even after a failed child join, while child transport/image/window charges
+and file pins remain retained. Do not inflate failed-join expected totals.
+
+The actual focused target passes5/17.64s; the complete committed check-feme
+passes4620/906.47s with15 skipped and11 unsupported. Both standalone packages
+were refreshed without mutating binaries used by the active full run.
+All three source-revision exports match81f5754c956c05074ee03cb9af77c99b5cfcb224
+and main/package DLL/worker hashes match. Actual final runtime/native/shim
+links remain compiler-free. Service execution/metadata passes4/5.04s and the
+default public controls pass6/74.27s, retaining every eleven-phase quota
+diagnostic and its generated timeout. WARPRoadmap.md names the evidence logs.
+
+Next remove the startup dependency resolver's remaining large path array
+using captured-callback admission. Its temporary overlaps the already
+formatted command, so separate admitted storage preserves both command
+contents and original formatting-error precedence without duplicated
+formatting. The implementation is in progress, not part of the304 binary
+evidence. Preserve direct inspection mapping/growth/retention controls while
+accounting for the extra live path during import parsing. Then continue
+selected worker policy, loader/thread/address construction lifetimes and
+equivalent service public quota denial/recovery. The unchanged4MiB legacy
+quota still cannot initialize the experimental worker service; this successful
+legacy gate does not waive that measured service failure or other W2 gates.
