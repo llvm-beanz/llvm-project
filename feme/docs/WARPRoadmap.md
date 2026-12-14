@@ -1366,6 +1366,43 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 caller-admitted supervisor scratch (checkpoint304)
+
+Commit81f5754c956c replaces three independent maximum-length wide stack
+buffers with one caller-admitted TransportStorage allocation. Command
+formatting and suspended/loaded image-path verification borrow its checked
+span sequentially. Admission occurs before the private worker window and
+native job/process resources. The rounded backing is65536 bytes, with a
+65544-byte ledger charge including its reservation token.
+
+Actual OOM/non-OOM first-scratch denials preserve the original error,
+make exactly one admission request and restore the whole ledger. Existing
+callback traces, exact pre-create totals and one-byte-short worker/startup
+controls now include that liability. Failed-join retained totals deliberately
+exclude the parent-only temporary, while keeping uncertain child backing,
+transport, startup allowance and pins retained.
+
+Five focused integration fixtures pass17.64s. The actual complete committed
+`ninja check-feme` passes4620 cases in906.47s:4646 discovered,15 skipped,
+11 unsupported, no failures. The earlier related sweep was cancelled after
+exposing outdated fixture totals, not counted as a completed failing run.
+Logs are `build-rel\feme-w2-supervisor-scratch-{focused,suite}.log` and
+`feme-w2-supervisor-scratch-before-fixture-update.log`.
+
+Both standalone packages were refreshed from that committed build. All three
+revision exports match81f5754c956c05074ee03cb9af77c99b5cfcb224, and packaged
+DLL/worker hashes match the main binaries. Actual final runtime DLL, native
+frontend and public shim links remain compiler/IR/ORC/Object-free. Four
+service execution/metadata controls pass5.04s; six default public controls,
+including the unchanged eleven-phase quota gate, pass74.27s without a timeout
+override. Evidence is in `build-rel\feme-w2-scratch-{provenance,final-links,
+service-public,legacy-public}.log`.
+
+This closes the bounded shared supervisor-scratch change, not PE dependency
+path storage, complete construction/loader/thread/address accounting, final
+worker policy, equivalent public service quotas or the remaining W2
+operation/import/refusal contracts. W2 remains incomplete.
+
 ### W2 opt-in runtime-only public package (checkpoint303)
 
 Commit5d45477a539a adds FEME_WARP_COMPILER_SERVICE to the standalone
