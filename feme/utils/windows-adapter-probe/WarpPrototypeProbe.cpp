@@ -886,14 +886,20 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
     };
     std::unique_ptr<void, decltype(Close)> SharedOwner(Shared, Close);
     std::vector<ComPtr<ID3D12Resource>> Fine;
-    for (unsigned I = 0; I < 128; ++I) {
+    auto AddFineOwner = [&]() -> HRESULT {
       ComPtr<ID3D12Resource> Imported;
-      Status =
+      HRESULT Created =
           report("Import fine service quota owner",
                  Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
+      if (FAILED(Created))
+        return Created;
+      Fine.push_back(std::move(Imported));
+      return S_OK;
+    };
+    for (unsigned I = 0; I < 128; ++I) {
+      Status = AddFineOwner();
       if (FAILED(Status))
         return Status;
-      Fine.push_back(std::move(Imported));
       Status = Attempt("Probe service compiler quota at fine shared limit");
       if (Status == E_OUTOFMEMORY)
         break;
@@ -902,6 +908,16 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
     }
     if (Status != E_OUTOFMEMORY || Fine.empty())
       return report("Service compiler quota lacked fine denial", E_FAIL);
+    auto FirstDenied = Fine.size();
+    for (unsigned I = 0; I < 8; ++I) {
+      Status = AddFineOwner();
+      if (FAILED(Status))
+        return Status;
+      if (Attempt("Probe service compiler with additional fine owner") !=
+          E_OUTOFMEMORY)
+        return report("Service compiler quota lost clean fine denial", E_FAIL);
+    }
+    Fine.resize(FirstDenied);
     Fine.pop_back();
     if (Attempt("Recover service compiler after fine owner retirement") != S_OK)
       return report("Service compiler quota lacked fine recovery", E_FAIL);

@@ -558,7 +558,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
   set(FEME_WARP_PROFILE_VERSION 244)
   set(FEME_WARP_SERVICE_QUOTA_GATES "")
   if(FEME_WARP_COMPILER_SERVICE)
-    set(FEME_WARP_PROFILE_VERSION 247)
+    set(FEME_WARP_PROFILE_VERSION 248)
   endif()
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
@@ -656,6 +656,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
         --required "FeMe WARP compiler: worker window admission failed"
         --required "FeMe WARP compiler: worker inspection admission failed"
         --required "FeMe WARP compiler: worker startup image admission failed"
+        --required "FeMe WARP compiler: parent executable arena admission failed"
         --required "FeMe WARP compiler: parent reflection admission failed"
         --required "FeMe WARP compiler: parent shader adoption failed"
         --required "Service compiler quota at shared limit: 0x8007000e"

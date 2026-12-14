@@ -1807,6 +1807,12 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint309 extends that fine sweep by eight public imported owners beyond
+the first parent denial. Require an actual executable-arena admission failure,
+then restore the original fine boundary before its retirement and metadata
+recovery checks. Profile248 extends the existing service-only gate without
+changing native accounting, policy, compatibility gates or deadlines.
+
 Checkpoint308 refines the coarse recovery boundary using imports of a second
 64KiB shared backing, then at most1024 public timestamp-query heaps. Binary
 search finds the last successful metadata-owner count; one additional live
