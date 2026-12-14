@@ -156927,3 +156927,19 @@ The preceding dispatch/control checkpoint also passed full check-feme:
 4620 passed, 15 skipped, 11 unsupported, no failures, in 672.40s.
 The new test is native DDI evidence, not proof of equivalent public PSO
 failure or justification to return worker quota before actual retirement.
+
+# W2 worker completion image admission checkpoint
+
+Run the same identity and actual mapping extent check at the successful
+worker result wait, before handing off executable ownership. The first
+Windows x64 run exposed bcryptPrimitives.dll, which was absent at readiness
+and loaded later. Add its measured, pinned import closure before process
+creation rather than widening the budget dynamically or skipping the DLL.
+Failed or timed-out jobs retain their existing error and retirement paths.
+
+The initial negative run is in `build-rel\feme-w2-loader-completion-lit.log`.
+With the admitted dependency, six focused assertion lit tests passed in
+21.51s, and four packaged public quota tests passed in 4.86s with matching
+runtime and worker hashes. Logs: `build-rel\feme-w2-loader-final-lit.log`
+and `build-rel\feme-w2-loader-public.log`. The snapshot pair does not establish
+transient loader, additional-stack or address-reservation lifetime accounting.
