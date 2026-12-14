@@ -156873,3 +156873,39 @@ runtime recovery; never substitute old compiler marker text. Separate these
 bounded proofs from complete loader/construction/thread/address policy and
 default routing. Unknown-layout refusal/import and remaining W2 operations
 also remain open. No milestone-completion claim.
+
+# W2 service dispatch and submission quota checkpoint
+
+Commit `e367ba785162` adds profile249 public dispatch quota evidence. Precompile
+each real shader before loading the process ledger with public imports of one
+4 MiB backing. Retire one import, use bounded upload/query calibration, and
+require distinct native admission failures for the runtime workspace, compiler
+workspace and CPU heap. Each public Close returns E_OUTOFMEMORY on a healthy
+device. After retiring the quota holders, four fenced replays of each pipeline
+verify changed input, including a queued replay that retains execution state
+after the list, allocator and PSO references retire. The shared-buffer oracle
+also checks 193 payload bytes, 3904 guard bytes and backing recovery.
+
+The existing service submission gate previously failed during device startup:
+its 4 MiB cap could not admit the worker window. Use the same explicit 1 GiB
+service fixture cap and bounded shared quota owners for that gate, preserving
+the compatibility cap and both original submission quota/recovery oracles.
+The packaged service controls pass 4/15.13s and compatibility controls pass
+3/92.56s. Profile249 has generated tests for all 10958 required OS gate names;
+this is an inventory audit, not a full public-suite pass. Evidence is in
+`build-rel\feme-w2-service-dispatch-trace.log`,
+`build-rel\feme-w2-service-submission-public.log` and
+`build-rel\feme-w2-service-dispatch-compat-public.log`.
+
+The current inbound stock mip-chain and NV12-array controls pass. The
+stock-to-stock NV12-array control independently fails at imported Map with
+DXGI_ERROR_DEVICE_REMOVED; do not treat that as a FeMe refusal result or a
+repro of the still-unresolved unknown-layout contract. Keep the distinction
+between validated layouts and unknown ones. The service compiler trace
+already reaches two genuine control-block denials in the parent adoption
+window; require that diagnostic in the existing public gate. Next prove
+service groupshared quota denial without crediting worker liabilities before
+actual retirement; complete loader/thread/address/LLVM/ORC accounting and
+default routing. Unknown foreign layouts still need a verified Windows import
+or clean-refusal contract, or an approved architecture decision. The remaining
+public operation matrices and W2 closure are not satisfied.
