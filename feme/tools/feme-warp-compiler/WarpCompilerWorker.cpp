@@ -16,7 +16,6 @@
 #include "llvm/Support/raw_ostream.h"
 #include <memory>
 #include <utility>
-#include <vector>
 
 #include <algorithm>
 #include <array>
@@ -88,7 +87,7 @@ struct WorkerHandlers {
 
 class RemoteMemoryManager;
 struct RemoteLinkState {
-  std::vector<RemoteMemoryManager *> Managers;
+  RemoteMemoryManager *Managers = nullptr;
 };
 
 llvm::Expected<std::uint64_t>
@@ -126,6 +125,7 @@ class RemoteMemoryManager final : public llvm::RTDyldMemoryManager {
   HANDLE Go, Done;
   std::unique_ptr<Section[]> Sections;
   std::shared_ptr<RemoteLinkState> State;
+  RemoteMemoryManager *Next = nullptr;
   std::uint32_t SectionCapacity = 0;
   std::uint32_t SectionCount = 0;
   bool Failed = false;
@@ -192,18 +192,24 @@ public:
     Sections.reset(new (std::nothrow) Section[SectionCapacity]);
     if (!Sections)
       allocationFailure();
-    this->State->Managers.push_back(this);
+    auto **Tail = &this->State->Managers;
+    while (*Tail)
+      Tail = &(*Tail)->Next;
+    *Tail = this;
   }
   ~RemoteMemoryManager() override {
-    auto &Managers = State->Managers;
-    Managers.erase(std::remove(Managers.begin(), Managers.end(), this),
-                   Managers.end());
+    auto **Entry = &State->Managers;
+    while (*Entry != this)
+      Entry = &(*Entry)->Next;
+    *Entry = Next;
     for (const auto &S : mappedSections())
       if (!VirtualFree(S.Local, 0, MEM_RELEASE)) {
         error("Free local relocation storage");
         ++CleanupFailures;
       }
   }
+
+  RemoteMemoryManager *next() const { return Next; }
 
   std::uint8_t *allocateCodeSection(uintptr_t Size, unsigned Alignment,
                                     unsigned, llvm::StringRef) override {
@@ -536,7 +542,8 @@ int worker(HANDLE Mapping, HANDLE Ready, HANDLE Go, HANDLE Done) {
       };
       auto Notify = [State](const llvm::object::ObjectFile &Object,
                             const llvm::RuntimeDyld::LoadedObjectInfo &Info) {
-        for (auto *Manager : State->Managers)
+        for (auto *Manager = State->Managers; Manager;
+             Manager = Manager->next())
           Manager->describe(Object, Info);
       };
       auto RemoteCompile =

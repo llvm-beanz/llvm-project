@@ -1370,8 +1370,9 @@ sharing or residency policy changes; W2 remains incomplete.
 
 The worker allocates its COFF section table from the measured section count
 before requesting the parent arena or mapping relocation storage. Recording
-a mapped section no longer grows a vector. Other compiler allocations and
-worker address lifetimes remain open.
+a mapped section no longer grows a vector. Live relocation managers link
+through their existing objects rather than a separately allocated registry.
+Other compiler allocations and worker address lifetimes remain open.
 
 ### W2 worker reflection staging
 
