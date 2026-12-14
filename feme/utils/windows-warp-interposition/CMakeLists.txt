@@ -653,9 +653,6 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
       TIMEOUT 180
       COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-        --required "FeMe WARP compiler: worker window admission failed"
-        --required "FeMe WARP compiler: worker inspection admission failed"
-        --required "FeMe WARP compiler: worker startup image admission failed"
         --required "FeMe WARP compiler: parent executable arena admission failed"
         --required "FeMe WARP compiler: parent reflection admission failed"
         --required "FeMe WARP compiler: parent shader adoption failed"
@@ -727,18 +724,30 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
   endforeach()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-budgeted-residency
     COMMAND warp-compiler-harness --budgeted-residency)
+  if(FEME_WARP_COMPILER_SERVICE)
+    # The worker route has no in-process JIT/reflection construction sites;
+    # the 4 MiB fixture reaches the transported parent-side sites instead.
+    set(FEME_WARP_MEMORY_ADMISSION_COMPILER_SITES
+      --required "FeMe WARP compiler: parent executable arena admission failed"
+      --required "FeMe WARP compiler: parent reflection admission failed"
+      --required "FeMe WARP compiler: parent shader adoption failed"
+      --required "W2 bounded memory admission PASS")
+  else()
+    set(FEME_WARP_MEMORY_ADMISSION_COMPILER_SITES
+      --required "FeMe WARP compiler: JIT mapped memory admission failed"
+      --required "FeMe WARP compiler: native reflection admission failed"
+      --required "FeMe WARP compiler: pipeline groupshared admission failed")
+  endif()
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-memory-admission
     TIMEOUT 180
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-      --required "FeMe WARP compiler: JIT mapped memory admission failed"
-      --required "FeMe WARP compiler: native reflection admission failed"
+      ${FEME_WARP_MEMORY_ADMISSION_COMPILER_SITES}
       --required "FeMe WARP compiler: control-block admission failed"
       --required "FeMe WARP queue worker stack admission failed"
       --required "FeMe WARP query recording admission failed"
       --required "FeMe WARP barrier recording admission failed"
       --required "FeMe WARP root snapshot admission failed"
-      --required "FeMe WARP compiler: pipeline groupshared admission failed"
       --required "FeMe WARP dispatch workspace admission failed"
       --required "FeMe WARP compiler: dispatch workspace admission failed"
       --required "FeMe WARP compiler: CPU dispatch heap admission failed"

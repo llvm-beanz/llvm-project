@@ -1422,6 +1422,34 @@ resources. Two-plane depth formats and the other stock-only
 descriptor variants (CPU-visible custom heaps, cross-adapter, MSAA, tiled,
 heap-only tile pools) remain open import-parity work.
 
+### W2 worker job-bounded memory (routing A)
+
+Under compiler routing decision A, the worker's job limit bounds the worker's
+own memory, so the device cap no longer charges for it. The supervisor stopped
+reserving the 256 MiB worker window. Startup-image pinning and inspection
+still verify and pin the worker image and its 16 dependency DLLs, but they no
+longer charge their extents: an 87.6 MiB image, a 10 MiB stack reserve, about
+108 MiB in total, plus the parent inspection mapping. `CompilerStartupImage`
+keeps metered mode (`ChargeExtents`) for its unit tests. The device cap still
+charges the artifact arena, supervisor scratch, shared transport, process
+attributes, and transported parent results.
+
+As a result, the 4 MiB public submission fixture and the eleven-phase memory
+fixture now run under the service:
+
+- The submission gate needs no 1 GiB override and no shared-import pre-fill.
+- Under the service, the memory gate requires the parent executable-arena,
+  reflection, and shader-adoption denials instead of in-process JIT mapping,
+  native reflection, and groupshared construction diagnostics.
+- The service compiler gate reaches its initial denial using 64 KiB shared
+  owners after the coarse fill. It retires those calibration owners before the
+  recovered dispatch.
+
+Isolation tests check that the supervisor leaves the worker window and startup
+extents uncharged and that charged denial and rollback are exact. The service
+package passes all five admission/quota gates. Service groupshared quota proof,
+the persistent per-process worker, and default routing remain open.
+
 ### W2 compiler worker retirement
 
 The supervisor reuses verified worker job retirement during cleanup instead
@@ -1556,10 +1584,11 @@ fresh data. The final replay is held while the public list, allocator, and
 pipeline references retire. Each case checks the separate shared payload,
 guards and backing recovery.
 
-The existing public submission gate also runs under the service. Its 4 MiB
-compatibility fixture cannot initialize an admitted worker, so the service
-uses the explicit 1 GiB fixture cap and bounded public shared-import pressure
-instead. The same immutable recording and queue-cell failure/recovery checks
+The existing public submission gate also runs under the service. Originally
+its 4 MiB fixture could not initialize an admitted worker, so the service used
+a 1 GiB cap with shared-import pressure. Since [job-bounded worker
+memory](#w2-worker-job-bounded-memory-routing-a), it runs at 4 MiB. The same
+immutable recording and queue-cell failure/recovery checks
 execute, including two guarded copies on separate queues.
 
 This adds acceptance evidence, not a policy change. Default routing and the

@@ -2414,7 +2414,9 @@ retain build-rel\w2-v284-*.
 
 Checkpoint283 applies captured caller admission to the actual compiler
 supervisor's enforced worker window, shared transport and process-attribute
-backing. The artifact factory snapshots callbacks before the first potentially
+backing. (Under routing decision A, the worker window and startup-image
+extents are no longer charged because the worker job limit bounds them. The
+transport and process-attribute charges remain.) The artifact factory snapshots callbacks before the first potentially
 reentrant admission. Reuse that captured identity for every subsequent launch
 allocation; mutating the caller's original callback struct must not redirect
 allocation or retirement. Process attributes reuse TransportStorage, deleting

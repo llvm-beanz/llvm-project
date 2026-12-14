@@ -811,6 +811,51 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
   D3D12_COMPUTE_PIPELINE_STATE_DESC Desc{};
   Desc.pRootSignature = Root.Get();
   Desc.CS = {Shader->GetBufferPointer(), Shader->GetBufferSize()};
+  // Coarse shared imports leave less than one coarse import of headroom, which
+  // a worker launch can fit. Fine owners then close the remaining headroom.
+  D3D12_HEAP_PROPERTIES FineHeap{};
+  FineHeap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  FineHeap.CreationNodeMask = FineHeap.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC SmallDesc{};
+  SmallDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  SmallDesc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  SmallDesc.Height = SmallDesc.DepthOrArraySize = SmallDesc.MipLevels = 1;
+  SmallDesc.SampleDesc.Count = 1;
+  SmallDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> Small;
+  Result =
+      report("Create fine service quota backing",
+             Device->CreateCommittedResource(
+                 &FineHeap, D3D12_HEAP_FLAG_SHARED, &SmallDesc,
+                 D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&Small)));
+  if (FAILED(Result))
+    return Result;
+  HANDLE Shared = nullptr;
+  Result = report("Export fine service quota backing",
+                  Device->CreateSharedHandle(Small.Get(), nullptr, GENERIC_ALL,
+                                             nullptr, &Shared));
+  if (FAILED(Result))
+    return Result;
+  bool Closed = true;
+  auto Close = [&](void *Handle) {
+    if (!CloseHandle(Handle)) {
+      Closed = false;
+      report("Close fine service quota handle",
+             HRESULT_FROM_WIN32(GetLastError()));
+    }
+  };
+  std::unique_ptr<void, decltype(Close)> SharedOwner(Shared, Close);
+  std::vector<ComPtr<ID3D12Resource>> Fine;
+  auto AddFineOwner = [&]() -> HRESULT {
+    ComPtr<ID3D12Resource> Imported;
+    HRESULT Created =
+        report("Import fine service quota owner",
+               Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
+    if (FAILED(Created))
+      return Created;
+    Fine.push_back(std::move(Imported));
+    return S_OK;
+  };
   auto Probe = [&](std::vector<ComPtr<ID3D12Resource>> &Owners) -> HRESULT {
     ComPtr<ID3D12PipelineState> Pipeline;
     auto Attempt = [&](const char *Label) -> HRESULT {
@@ -825,12 +870,25 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
       return report("Unexpected service compiler quota result",
                     FAILED(Created) ? Created : E_UNEXPECTED);
     };
-    if (Attempt("Service compiler quota at shared limit") != E_OUTOFMEMORY ||
+    HRESULT Status = S_OK;
+    for (unsigned I = 0; I < 256; ++I) {
+      Status = Attempt("Probe service compiler quota toward shared limit");
+      if (Status != S_OK)
+        break;
+      Pipeline.Reset();
+      Status = AddFineOwner();
+      if (Status == E_OUTOFMEMORY)
+        Status = Attempt("Probe service compiler quota at import limit");
+      if (FAILED(Status))
+        break;
+    }
+    if (Status != E_OUTOFMEMORY ||
+        Attempt("Service compiler quota at shared limit") != E_OUTOFMEMORY ||
         Owners.empty())
       return report("Service compiler quota lacked initial denial", E_FAIL);
+    auto InitialFine = Fine.size();
     ID3D12Pageable *Pageable = Owners.front().Get();
-    HRESULT Status =
-        report("Evict service quota owner", Device->Evict(1, &Pageable));
+    Status = report("Evict service quota owner", Device->Evict(1, &Pageable));
     if (FAILED(Status))
       return Status;
     if (Attempt("Service compiler quota after eviction") != E_OUTOFMEMORY)
@@ -857,45 +915,6 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
       ++Denials;
     }
     Pipeline.Reset();
-    D3D12_HEAP_PROPERTIES Heap{};
-    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-    Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
-    auto SmallDesc = Owners.front()->GetDesc();
-    SmallDesc.Width = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-    ComPtr<ID3D12Resource> Small;
-    Status =
-        report("Create fine service quota backing",
-               Device->CreateCommittedResource(
-                   &Heap, D3D12_HEAP_FLAG_SHARED, &SmallDesc,
-                   D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&Small)));
-    if (FAILED(Status))
-      return Status;
-    HANDLE Shared = nullptr;
-    Status = report("Export fine service quota backing",
-                    Device->CreateSharedHandle(Small.Get(), nullptr,
-                                               GENERIC_ALL, nullptr, &Shared));
-    if (FAILED(Status))
-      return Status;
-    bool Closed = true;
-    auto Close = [&](void *Handle) {
-      if (!CloseHandle(Handle)) {
-        Closed = false;
-        report("Close fine service quota handle",
-               HRESULT_FROM_WIN32(GetLastError()));
-      }
-    };
-    std::unique_ptr<void, decltype(Close)> SharedOwner(Shared, Close);
-    std::vector<ComPtr<ID3D12Resource>> Fine;
-    auto AddFineOwner = [&]() -> HRESULT {
-      ComPtr<ID3D12Resource> Imported;
-      HRESULT Created =
-          report("Import fine service quota owner",
-                 Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Imported)));
-      if (FAILED(Created))
-        return Created;
-      Fine.push_back(std::move(Imported));
-      return S_OK;
-    };
     for (unsigned I = 0; I < 128; ++I) {
       Status = AddFineOwner();
       if (FAILED(Status))
@@ -977,6 +996,9 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
     std::printf("Service compiler fine quota shared=%zu metadata-denied=%zu "
                 "metadata-recovered=%zu one-owner-recovery=1: PASS\n",
                 Fine.size(), High, Low);
+    // Retire the fine calibration owners so the queue worker stack fits.
+    Queries.clear();
+    Fine.clear();
     D3D12_COMMAND_QUEUE_DESC QueueDesc{};
     ComPtr<ID3D12CommandQueue> Queue;
     ComPtr<ID3D12CommandAllocator> Allocator;
@@ -1009,9 +1031,10 @@ HRESULT exerciseServiceCompilerAdmission(ID3D12Device *Device) {
         GetModuleHandleW(L"feme_warp_compiler.dll"))
       return report("Recovered service quota health or compiler isolation",
                     E_FAIL);
-    std::printf("Service compiler quota recovery denials=%u retired=%zu "
-                "dispatch=1 fence=1 healthy=1 compiler-free=1: PASS\n",
-                Denials, Before - Owners.size());
+    std::printf("Service compiler quota initial-fine=%zu recovery denials=%u "
+                "retired=%zu dispatch=1 fence=1 healthy=1 compiler-free=1: "
+                "PASS\n",
+                InitialFine, Denials, Before - Owners.size());
     return S_OK;
   };
   UINT Imports = 0;
@@ -13665,10 +13688,6 @@ int wmain(int Argc, wchar_t **Argv) {
       Budget = L"16777216";
 #endif
     }
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
-    if (SubmissionAdmission)
-      Budget = L"1073741824";
-#endif
     if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", Budget)) {
       report("Configure bounded admission fixture",
              HRESULT_FROM_WIN32(GetLastError()));
@@ -15724,20 +15743,8 @@ int wmain(int Argc, wchar_t **Argv) {
 #endif
   }
   if (SubmissionAdmission) {
-    if (SUCCEEDED(Result)) {
-#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
-      UINT ImportCount;
-      Result = exerciseSharedBuffer(
-          Device.Get(), true, false, true, ImportCount,
-          [&](std::vector<ComPtr<ID3D12Resource>> &Owners) -> HRESULT {
-            // Leave room for both queue stacks but keep calibration bounded.
-            Owners.resize(Owners.size() - 2);
-            return exerciseSubmissionAdmission(Device.Get(), 2 * 1024 * 1024);
-          });
-#else
+    if (SUCCEEDED(Result))
       Result = exerciseSubmissionAdmission(Device.Get());
-#endif
-    }
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

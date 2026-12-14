@@ -38,6 +38,9 @@ struct CompilerStartupImage {
   std::array<Dependency, 64> DLLs{};
   unsigned DLLCount = 0;
   bool KeepPins = false;
+  /// When false, image, stack and inspection extents are worker-side address
+  /// space bounded by the worker job, so they are not charged to Memory.
+  bool ChargeExtents = true;
   unsigned *CleanupCounter;
   CompilerStartupImage(const FeMeWarpMemoryCallbacks &Memory,
                        CompilerMemoryTransferCallback Transfer,
@@ -294,7 +297,7 @@ struct CompilerStartupImage {
 
   HRESULT inspectFile(HANDLE File, SIZE_T &Bytes) {
     feme::warp::CompilerMemoryLease MappingCharge;
-    auto Result = MappingCharge.reserve(&Memory, Bytes);
+    auto Result = ChargeExtents ? MappingCharge.reserve(&Memory, Bytes) : S_OK;
     if (Result) {
       std::fputs("FeMe WARP compiler: worker inspection admission failed\n",
                  stderr);
@@ -330,18 +333,20 @@ struct CompilerStartupImage {
       SYSTEM_INFO System{};
       GetSystemInfo(&System);
       auto Extra = SIZE_T(System.dwAllocationGranularity);
-      feme::warp::CompilerMemoryLease Extension;
       if (!Extra || Extra > std::numeric_limits<SIZE_T>::max() - Bytes) {
         std::fputs("Overflowed worker inspection extent\n", stderr);
         Result = E_OUTOFMEMORY;
         break;
       }
-      Result = Extension.reserve(&Memory, Extra);
-      if (Result)
-        break;
-      Result = Extension.transferTo(MappingCharge, Extra, Transfer);
-      if (Result)
-        break;
+      if (ChargeExtents) {
+        feme::warp::CompilerMemoryLease Extension;
+        Result = Extension.reserve(&Memory, Extra);
+        if (Result)
+          break;
+        Result = Extension.transferTo(MappingCharge, Extra, Transfer);
+        if (Result)
+          break;
+      }
       Bytes += Extra;
     }
     SIZE_T Actual = 0;
@@ -407,6 +412,7 @@ struct CompilerStartupImage {
       return E_INVALIDARG;
     }
     CompilerStartupImage Next(Memory, Transfer, CleanupCounter);
+    Next.ChargeExtents = ChargeExtents;
     Next.File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr,
                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (Next.File == INVALID_HANDLE_VALUE)
@@ -429,7 +435,9 @@ struct CompilerStartupImage {
                             Next.StackBytes) {
       return detail::imageFailure("Overflowed worker startup allowance");
     }
-    Result = Next.Charge.reserve(&Next.Memory, Next.bytes());
+    Result = Next.ChargeExtents
+                 ? Next.Charge.reserve(&Next.Memory, Next.bytes())
+                 : S_OK;
     if (Result) {
       std::fputs("FeMe WARP compiler: worker startup image admission failed\n",
                  stderr);

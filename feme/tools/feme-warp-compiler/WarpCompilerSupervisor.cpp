@@ -174,7 +174,6 @@ HRESULT verifyLoader(HANDLE Process, const CompilerStartupImage &Image,
   return Good ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 }
 struct Child {
-  feme::warp::CompilerMemoryLease Charge;
   CompilerSharedTransport &Shared;
   CompilerStartupImage &Image;
   unsigned *CleanupCounter;
@@ -183,11 +182,9 @@ struct Child {
   bool Joined = false;
   bool Retired = false;
   explicit Child(HANDLE Job, const PROCESS_INFORMATION &Info,
-                 feme::warp::CompilerMemoryLease &&Charge,
                  CompilerSharedTransport &Shared, CompilerStartupImage &Image,
                  unsigned *CleanupCounter)
-      : Charge(std::move(Charge)), Shared(Shared), Image(Image),
-        CleanupCounter(CleanupCounter), Job(Job),
+      : Shared(Shared), Image(Image), CleanupCounter(CleanupCounter), Job(Job),
         Process(CleanupCounter, Info.hProcess),
         Thread(CleanupCounter, Info.hThread) {}
   ~Child() {
@@ -207,11 +204,10 @@ struct Child {
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
     if (!Retired &&
         (!Joined || waitForCompilerJobRetirement(Job, Accounting) != S_OK)) {
-      std::fputs("Retaining unretired worker private-commit allowance\n",
+      std::fputs("Retaining unretired worker transport and startup allowance\n",
                  stderr);
       if (CleanupCounter)
         ++*CleanupCounter;
-      Charge.retainLeakedBacking();
       Shared.retainUnretired();
       Image.retainUnretired();
     }
@@ -249,12 +245,9 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
     return Result;
   llvm::MutableArrayRef<wchar_t> PathBuffer(
       reinterpret_cast<wchar_t *>(Scratch.Data), PathCapacity);
-  feme::warp::CompilerMemoryLease WorkerCharge;
-  Result = WorkerCharge.reserve(&Artifact.Memory, WorkerLimit);
-  if (Result) {
-    std::fputs("FeMe WARP compiler: worker window admission failed\n", stderr);
-    return Result;
-  }
+  // The worker's private commit and image/stack extents are bounded by its job
+  // limit, not charged to the device budget; only transported parent-side
+  // storage is admitted.
   CompilerHandle Job(CleanupCounter, CreateJobObjectW(nullptr, nullptr));
   if (!Job.Value)
     return nativeFailure("CreateJobObjectW");
@@ -328,6 +321,7 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
                      reinterpret_cast<ULONG_PTR>(Done.Value))) < 0)
     return imageFailure("Format worker command");
   CompilerStartupImage Image(Artifact.Memory, Transfer, CleanupCounter);
+  Image.ChargeExtents = false;
   Result = Image.initialize(Path);
   if (Result)
     return Result;
@@ -344,8 +338,7 @@ HRESULT runCompilerWorkerImpl(CompilerArtifact &Artifact,
                           CREATE_NO_WINDOW,
                       nullptr, nullptr, &Startup.StartupInfo, &Info))
     return nativeFailure("CreateProcessW compiler worker");
-  Child Process(Job.Value, Info, std::move(WorkerCharge), Shared, Image,
-                CleanupCounter);
+  Child Process(Job.Value, Info, Shared, Image, CleanupCounter);
   WorkerStack InitialStack;
   Result = verifyStartup(Info, Image, ExpectedName, PathBuffer, InitialStack);
   if (Result)
