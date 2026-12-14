@@ -18,6 +18,7 @@
 // RUN: feme-warp-compiler-test %t.buffer.dxil --dxil-dispatch | FileCheck %s --check-prefix=GROUPED
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.buffer.dxil --dxil --bindings | FileCheck %S/warp-compiler-dispatch.dxasm --check-prefix=TRANSPORT
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.buffer.dxil --dxil --bindings --owned | FileCheck %S/warp-compiler-isolation.dxasm --check-prefixes=OWNED,OWNED-BOUND
+// RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-native-service-test %t.buffer.dxil --dxil --groupshared 2>&1 | FileCheck %s --check-prefix=NATIVE-SHARED
 // RUN: %dxil_dxc -T cs_6_0 -E main -DBUFFER=1 -DTRANSPORT_EXTERNALS=1 -Fo %t.external.dxil %s
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.external.dxil --dxil --bindings --externals | FileCheck %S/warp-compiler-external.dxasm --check-prefix=TRANSPORT
 // RUN: env FEME_WARP_MEMORY_BUDGET_BYTES=1073741824 feme-warp-compiler-isolation-test %t.external.dxil --dxil --bindings --externals --owned | FileCheck %S/warp-compiler-isolation.dxasm --check-prefixes=OWNED,OWNED-BOUND
@@ -287,6 +288,8 @@ void main() {}
 // DDI: compiled DDI ownership PASS
 // GROUPED: native grouped dispatch and concurrent PSOs PASS
 // SHARED: pipeline groupshared admission, replay and concurrent reuse PASS
+// NATIVE-SHARED: FeMe WARP compiler: pipeline groupshared admission failed
+// NATIVE-SHARED: Native service groupshared pipeline rollback and exact quota recovery: PASS
 // SHARED-NEXT: compiler dispatch workspace admission and retained replay PASS
 // COUNTER: executed counter guard PASS
 // LOOP: cooperative compute loop cancellation PASS

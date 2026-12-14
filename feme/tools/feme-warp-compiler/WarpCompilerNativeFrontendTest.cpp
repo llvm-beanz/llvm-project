@@ -25,7 +25,95 @@ void APIENTRY setError(D3D12DDI_HRTDEVICE, HRESULT Result) {
   LastError = Result;
 }
 
-bool run(const std::uint32_t *Words, std::uint32_t Count) {
+bool testGroupSharedPipeline(const D3D12DDI_DEVICE_FUNCS_CORE_0072 &Core,
+                             feme::probe::WarpDeviceState &Owner,
+                             D3D12DDI_HSHADER Shader) {
+  D3D12DDI_HDEVICE Device{&Owner};
+  D3D12DDI_ROOT_PARAMETER_0013 Parameter{};
+  Parameter.ParameterType = D3D12DDI_ROOT_PARAMETER_TYPE_UAV;
+  Parameter.Descriptor.Flags = D3D12DDI_ROOT_DESCRIPTOR_FLAG_0013_DATA_VOLATILE;
+  D3D12DDI_ROOT_SIGNATURE_0013 Desc{};
+  Desc.NumParameters = 1;
+  Desc.pRootParameters = &Parameter;
+  D3D12DDIARG_CREATE_ROOT_SIGNATURE_0013 RootArgs{};
+  RootArgs.Version = D3D12DDI_ROOT_SIGNATURE_VERSION_1_1;
+  RootArgs.pRootSignature_1_1 = &Desc;
+  RootArgs.NodeMask = 1;
+  auto RootSize = Core.pfnCalcPrivateRootSignatureSize(Device, &RootArgs);
+  if (!RootSize)
+    return false;
+  auto MakeStorage = [](SIZE_T Size) {
+    return std::vector<std::max_align_t>(
+        (Size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+  };
+  auto RootStorage = MakeStorage(RootSize);
+  D3D12DDI_HROOTSIGNATURE Root{RootStorage.data()};
+  if (Core.pfnCreateRootSignature(Device, &RootArgs, Root) != S_OK)
+    return false;
+
+  auto CheckPipeline = [&] {
+    D3D12DDIARG_CREATE_PIPELINE_STATE_0033 Args{};
+    Args.NodeMask = 1;
+    Args.SampleDesc.Count = 1;
+    Args.hRootSignature = Root;
+    Args.hComputeShader = Shader;
+    auto Size = Core.pfnCalcPrivatePipelineStateSize(Device, &Args);
+    if (!Size || LastError != S_OK)
+      return false;
+    auto Storage = MakeStorage(Size);
+    D3D12DDI_HPIPELINESTATE Pipeline{Storage.data()};
+    auto *Bytes = reinterpret_cast<unsigned char *>(Storage.data());
+    UINT64 Limit = 0, Before = 0, Charged = 0;
+    auto ReadCharge = [&] {
+      return feme::probe::getWarpMemoryBudget(Limit, Charged) == S_OK;
+    };
+    auto Create = [&] {
+      return Core.pfnCreatePipelineState(Device, &Args, Pipeline, {});
+    };
+    if (!ReadCharge())
+      return false;
+    Before = Charged;
+    if (Create() != S_OK)
+      return false;
+    bool Good = Owner.LivePipelines == 1 && ReadCharge() && Charged > Before &&
+                Charged < Limit;
+    UINT64 Required = Good ? Charged - Before : 0;
+    Core.pfnDestroyPipelineState(Device, Pipeline);
+    if (!Good || !ReadCharge() || Charged != Before || Owner.LivePipelines)
+      return false;
+
+    // At one byte below the measured extent only the last reservation fails.
+    for (UINT64 Available : {Required - 1, Required}) {
+      feme::probe::WarpMemoryReservation Pending;
+      if (Pending.reserve(Limit - Before - Available) != S_OK)
+        return false;
+      bool Success = Available == Required;
+      std::memset(Bytes, 0x5a, Size);
+      auto Result = Create();
+      Good &= Result == (Success ? S_OK : E_OUTOFMEMORY) &&
+              Owner.LivePipelines == unsigned(Success) &&
+              Owner.LiveCompiledShaders == 1 && LastError == S_OK &&
+              Owner.QueueRemovalResult.load() == S_OK &&
+              ReadCharge() &&
+              Charged == (Success ? Limit : Limit - Available);
+      if (SUCCEEDED(Result))
+        Core.pfnDestroyPipelineState(Device, Pipeline);
+      else
+        Good &= std::all_of(Bytes, Bytes + Size,
+                            [](unsigned char V) { return V == 0x5a; });
+      Good &= !Owner.LivePipelines && ReadCharge() &&
+              Charged == Limit - Available;
+      if (!Good)
+        return false;
+    }
+    return ReadCharge() && Charged == Before;
+  };
+  bool Good = CheckPipeline();
+  Core.pfnDestroyRootSignature(Device, Root);
+  return Good && !Owner.LiveRootSignatures;
+}
+
+bool run(const std::uint32_t *Words, std::uint32_t Count, bool GroupShared) {
   feme::probe::WarpDeviceState Owner;
   D3D12DDI_CORELAYER_DEVICECALLBACKS_0022 Callbacks{};
   Callbacks.pfnSetErrorCb = setError;
@@ -116,15 +204,31 @@ bool run(const std::uint32_t *Words, std::uint32_t Count) {
   std::printf("Native service real worker recovery=1 recreation=1 "
               "compiler-free=1 retired=1: %s\n",
               Good ? "PASS" : "FAIL");
+  if (!Good || !GroupShared)
+    return Good;
+
+  LastError = S_OK;
+  Create(Device, &Args, Shader);
+  Good = LastError == S_OK && Owner.LiveCompiledShaders == 1 &&
+         testGroupSharedPipeline(Core, Owner, Shader);
+  if (Owner.LiveCompiledShaders)
+    Core.pfnDestroyShader(Device, Shader);
+  Good &= LastError == S_OK && !Owner.LiveCompiledShaders &&
+          feme::probe::getWarpMemoryBudget(Limit, After) == S_OK &&
+          After == Before && !GetModuleHandleW(L"feme_warp_compiler.dll");
+  std::printf("Native service groupshared pipeline rollback and exact "
+              "quota recovery: %s\n",
+              Good ? "PASS" : "FAIL");
   return Good;
 }
 } // namespace
 
 int main(int Argc, char **Argv) {
-  bool DXIL = Argc == 3 && !std::strcmp(Argv[2], "--dxil");
-  if (Argc != 2 && !DXIL) {
+  bool DXIL = Argc >= 3 && !std::strcmp(Argv[2], "--dxil");
+  bool GroupShared = Argc == 4 && DXIL && !std::strcmp(Argv[3], "--groupshared");
+  if (Argc != 2 && !(Argc == 3 && DXIL) && !GroupShared) {
     std::fputs(
-        "Expected one native-service shader fixture and optional --dxil\n",
+        "Expected one native-service shader fixture [--dxil [--groupshared]]\n",
         stderr);
     return 2;
   }
@@ -143,9 +247,9 @@ int main(int Argc, char **Argv) {
     std::fputs("Invalid native-service shader fixture\n", stderr);
     return 2;
   }
-  if ((Words[0] >> 16) != 5 && (Words[0] >> 16) != 1) {
+  if ((Words[0] >> 16) != 5 && (GroupShared || (Words[0] >> 16) != 1)) {
     std::fputs("Expected a compute or vertex native-service fixture\n", stderr);
     return 2;
   }
-  return run(Words, Count) ? 0 : 1;
+  return run(Words, Count, GroupShared) ? 0 : 1;
 }

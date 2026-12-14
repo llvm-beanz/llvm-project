@@ -1366,6 +1366,18 @@ anisotropy boundaries, cube seams and remaining admitted-operation
 matrices stay open. No profile, registration, production admission,
 sharing or residency policy changes; W2 remains incomplete.
 
+### W2 native service groupshared admission
+
+The compiler-free native DDI fixture now compiles a groupshared DXIL shader
+via the admitted worker, then measures the PSO charge after that worker has
+retired. One byte below the measured charge must fail at the actual
+groupshared workspace reservation, leaving private pipeline storage
+untouched, the shader live, and the ledger unchanged. Exact headroom admits
+the same PSO and fills the budget; retirement restores the pre-test charge.
+This isolates the native pipeline allocation phase without releasing any
+live worker liabilities. It does not replace the required public PSO quota
+test: public creation combines the transient compiler and PSO phases.
+
 ### W2 public service dispatch and submission quotas
 
 Service profile249 adds a public dispatch gate that compiles each pipeline
