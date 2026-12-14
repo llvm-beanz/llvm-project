@@ -157240,3 +157240,15 @@ retained shader charge (394,208), the exact pipeline charge (387) and the
 therefore denied at the compile phase before groupshared workspace. The
 warp-compiler-dxil lit test passes (build-rel\w2-gs-dominance.log). Next:
 default service routing.
+
+# W2 default service compiler routing
+
+Implementation commit (see git log). The package defaults
+FEME_WARP_COMPILER_SERVICE ON; profiles report admitted-worker/policy-final
+true (service) and legacy-in-process/false (legacy). Fresh configures: legacy
+DLL under the default fails with OFF guidance; no compiler DLL configures.
+Admission/quota gates pass on both packages
+(build-rel\w2-default-route-{service,legacy}.log). The closure table now marks
+compiler routing done and records the stock-parity import decision and its
+remaining variants. Remaining W2: stock-parity import variants, W2(a-d)
+operation matrices and isolated-host residency/priority evidence.
