@@ -156968,3 +156968,19 @@ state-history, copy-handoff and atomic-copy controls passed. Logs:
 `build-rel\feme-w2-plane-range-before.log`,
 `build-rel\feme-w2-plane-range-final.log` and
 `build-rel\feme-w2-plane-range-public.log`.
+
+# W2 shared-texture allocation reporting checkpoint
+
+Versioned import pitches fit the DDI's 32-bit fields: the validated allocation
+size is a UINT32, and the header checks bound row and slice pitches by the
+payload. There was no reason to add another limit or allocate a multi-GiB
+fixture. The KMT debug allocation query did underreport the actual backing
+by the trailer size on both creation and import. Report the full allocation
+extent there, while keeping the trailer outside resource data access.
+
+The new native checks failed on both paths before the fix. Afterward, both
+selected `check-feme` fixtures and all 1,251 compatibility-package public
+sharing tests passed. Logs: `build-rel\feme-w2-kmt-span-before.log`,
+`build-rel\feme-w2-kmt-span-final.log` and
+`build-rel\feme-w2-kmt-span-public.log`. Continue with remaining admission
+and resource contracts; unknown foreign-layout refusal is still unverified.
