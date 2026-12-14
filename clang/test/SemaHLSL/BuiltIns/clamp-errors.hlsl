@@ -20,14 +20,16 @@ float2 test_clamp_no_second_arg(float2 p0) {
   // expected-error@-1 {{no matching function for call to 'clamp'}}
 }
 
-float2 test_scalar_first_arg(float p0, float2 p1) {
+float test_scalar_first_arg(float p0, float2 p1) {
   return clamp(p0, p1, p1);
   // expected-warning@-1 {{mismatched vector/scalar lowering for clamp is deprecated}}
+  // expected-warning@-2 {{implicit conversion turns vector to scalar}}
 }
 
-float2 test_scalar_first_arg2(float p0, float2 p1) {
+float test_scalar_first_arg2(float p0, float2 p1) {
   return clamp(p0, p0, p1);
   // expected-warning@-1 {{mismatched vector/scalar lowering for clamp is deprecated}}
+  // expected-warning@-2 {{implicit conversion turns vector to scalar}}
 }
 
 float2 test_scalar_first_arg3(float p0, float2 p1) {

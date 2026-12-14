@@ -9,16 +9,16 @@ using hlsl::abs;
 
 #ifdef __HLSL_ENABLE_16_BIT
 // NATIVE_HALF-LABEL: define hidden noundef i16 @_Z16test_abs_int16_t
-// NATIVE_HALF: call {{(noundef )?(nofpclass\(nan inf\) )?}}i16 @llvm.abs.i16(
+// NATIVE_HALF: call {{(noundef )?}}i16 @llvm.abs.i16(
 int16_t test_abs_int16_t(int16_t p0) { return abs(p0); }
 // NATIVE_HALF-LABEL: define hidden noundef <2 x i16> @_Z17test_abs_int16_t2
-// NATIVE_HALF: call {{(noundef )?(nofpclass\(nan inf\) )?}}<2 x i16> @llvm.abs.v2i16(
+// NATIVE_HALF: call {{(noundef )?}}<2 x i16> @llvm.abs.v2i16(
 int16_t2 test_abs_int16_t2(int16_t2 p0) { return abs(p0); }
 // NATIVE_HALF-LABEL: define hidden noundef <3 x i16> @_Z17test_abs_int16_t3
-// NATIVE_HALF: call {{(noundef )?(nofpclass\(nan inf\) )?}}<3 x i16> @llvm.abs.v3i16(
+// NATIVE_HALF: call {{(noundef )?}}<3 x i16> @llvm.abs.v3i16(
 int16_t3 test_abs_int16_t3(int16_t3 p0) { return abs(p0); }
 // NATIVE_HALF-LABEL: define hidden noundef <4 x i16> @_Z17test_abs_int16_t4
-// NATIVE_HALF: call {{(noundef )?(nofpclass\(nan inf\) )?}}<4 x i16> @llvm.abs.v4i16(
+// NATIVE_HALF: call {{(noundef )?}}<4 x i16> @llvm.abs.v4i16(
 int16_t4 test_abs_int16_t4(int16_t4 p0) { return abs(p0); }
 
 // NATIVE_HALF-LABEL: define {{.*}}test_abs_uint64_t
@@ -64,19 +64,19 @@ half3 test_abs_half3(half3 p0) { return abs(p0); }
 half4 test_abs_half4(half4 p0) { return abs(p0); }
 
 // CHECK-LABEL: define hidden noundef i32 @_Z12test_abs_int
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}i32 @llvm.abs.i32(
+// CHECK: call {{(noundef )?}}i32 @llvm.abs.i32(
 int test_abs_int(int p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <2 x i32> @_Z13test_abs_int2
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<2 x i32> @llvm.abs.v2i32(
+// CHECK: call {{(noundef )?}}<2 x i32> @llvm.abs.v2i32(
 int2 test_abs_int2(int2 p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <3 x i32> @_Z13test_abs_int3
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<3 x i32> @llvm.abs.v3i32(
+// CHECK: call {{(noundef )?}}<3 x i32> @llvm.abs.v3i32(
 int3 test_abs_int3(int3 p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <4 x i32> @_Z13test_abs_int4
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<4 x i32> @llvm.abs.v4i32(
+// CHECK: call {{(noundef )?}}<4 x i32> @llvm.abs.v4i32(
 int4 test_abs_int4(int4 p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <5 x i32> @_Z13test_abs_int5
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<5 x i32> @llvm.abs.v5i32(
+// CHECK: call {{(noundef )?}}<5 x i32> @llvm.abs.v5i32(
 vector<int, 5> test_abs_int5(vector<int, 5> p0) { return abs(p0); }
 
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) float @_Z14test_abs_float
@@ -93,16 +93,16 @@ float3 test_abs_float3(float3 p0) { return abs(p0); }
 float4 test_abs_float4(float4 p0) { return abs(p0); }
 
 // CHECK-LABEL: define hidden noundef i64 @_Z16test_abs_int64_t
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}i64 @llvm.abs.i64(
+// CHECK: call {{(noundef )?}}i64 @llvm.abs.i64(
 int64_t test_abs_int64_t(int64_t p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <2 x i64> @_Z17test_abs_int64_t2
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<2 x i64> @llvm.abs.v2i64(
+// CHECK: call {{(noundef )?}}<2 x i64> @llvm.abs.v2i64(
 int64_t2 test_abs_int64_t2(int64_t2 p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <3 x i64> @_Z17test_abs_int64_t3
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<3 x i64> @llvm.abs.v3i64(
+// CHECK: call {{(noundef )?}}<3 x i64> @llvm.abs.v3i64(
 int64_t3 test_abs_int64_t3(int64_t3 p0) { return abs(p0); }
 // CHECK-LABEL: define hidden noundef <4 x i64> @_Z17test_abs_int64_t4
-// CHECK: call {{(noundef )?(nofpclass\(nan inf\) )?}}<4 x i64> @llvm.abs.v4i64(
+// CHECK: call {{(noundef )?}}<4 x i64> @llvm.abs.v4i64(
 int64_t4 test_abs_int64_t4(int64_t4 p0) { return abs(p0); }
 
 // CHECK-LABEL: define hidden noundef nofpclass(nan inf) double @_Z15test_abs_double

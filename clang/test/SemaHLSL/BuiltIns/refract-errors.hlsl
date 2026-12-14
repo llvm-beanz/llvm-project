@@ -37,10 +37,12 @@ float5 test_vec5_inputs(float5 p0, float5 p1, float p2) {
   // expected-error@-1  {{no matching function for call to 'refract'}}
 }
 
-float3 test_half_inputs_with_float(half3 p0, half3 p1, float p3) {
+half3 test_half_inputs_with_float(half3 p0, half3 p1, float p3) {
   return refract(p0, p1, p3);
+  // expected-warning@-1 {{implicit conversion loses floating-point precision}}
 }
 
-float3 test_half_inputs_with_float_literal(half3 p0, half3 p1) {
+half3 test_half_inputs_with_float_literal(half3 p0, half3 p1) {
   return refract(p0, p1, 0.5);
+  // expected-warning@-1 {{implicit conversion loses floating-point precision}}
 }
