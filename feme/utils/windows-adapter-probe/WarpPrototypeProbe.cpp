@@ -532,7 +532,9 @@ HRESULT exerciseBuffer(ID3D12Device *Device,
   return report("GetDeviceRemovedReason", Device->GetDeviceRemovedReason());
 }
 
-HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
+HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed,
+                             bool Quota, UINT &QuotaImportCount) {
+  QuotaImportCount = 0;
   constexpr UINT Bytes = 4097, PayloadBytes = 193, SourceOffset = 19,
                  DestinationOffset = 33;
   constexpr UINT64 Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -541,7 +543,8 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
   Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
   D3D12_RESOURCE_DESC Desc{};
   Desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-  Desc.Width = Bytes;
+  const UINT64 SharedBytes = Quota ? 4 * 1024 * 1024 : Bytes;
+  Desc.Width = SharedBytes;
   Desc.Height = Desc.DepthOrArraySize = Desc.MipLevels = 1;
   Desc.SampleDesc.Count = 1;
   Desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -590,6 +593,7 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
       Device->GetDeviceRemovedReason() != S_OK)
     return report("Unexpected unshared export result", E_FAIL);
   Opened.Reset();
+  Desc.Width = Bytes;
   Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
   Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
                                            D3D12_RESOURCE_STATE_GENERIC_READ,
@@ -661,7 +665,44 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
     return Result;
   if (!Shared)
     return report("Missing exported shared buffer handle", E_FAIL);
-  if (Placed)
+  std::vector<ComPtr<ID3D12Resource>> QuotaImports;
+  if (Quota) {
+    auto Fill = [&]() -> HRESULT {
+      for (UINT I = 0; I < 512; ++I) {
+        ComPtr<ID3D12Resource> Candidate;
+        HRESULT Created =
+            Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Candidate));
+        if (Created == E_OUTOFMEMORY && !Candidate) {
+          if (QuotaImports.size() < 2 ||
+              Device->GetDeviceRemovedReason() != S_OK)
+            return report("Shared quota denial lacked healthy retained imports",
+                          E_FAIL);
+          auto Count = QuotaImports.size();
+          QuotaImportCount = static_cast<UINT>(Count);
+          QuotaImports.pop_back();
+          Created = Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Opened));
+          if (Created != S_OK || !Opened ||
+              Device->GetDeviceRemovedReason() != S_OK)
+            return report("Shared quota slot retirement did not recover",
+                          FAILED(Created) ? Created : E_FAIL);
+          std::printf("Shared quota alias admission imports=%zu "
+                      "clean-denial=1 slot-recovery=1\n",
+                      Count);
+          return S_OK;
+        }
+        if (Created != S_OK || !Candidate ||
+            Candidate->GetDesc().Width != SharedBytes ||
+            Candidate.Get() == Buffer.Get() ||
+            (!QuotaImports.empty() &&
+             Candidate.Get() == QuotaImports.front().Get()))
+          return report("Unexpected shared quota import result",
+                        FAILED(Created) ? Created : E_UNEXPECTED);
+        QuotaImports.push_back(std::move(Candidate));
+      }
+      return report("Shared quota import bound reached without denial", E_FAIL);
+    };
+    Result = Fill();
+  } else if (Placed)
     Result =
         report("Open shared heap",
                Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&ImportedHeap)));
@@ -687,7 +728,7 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
       if (FAILED(Result))
         return Result;
     }
-    if (!Opened || Opened->GetDesc().Width != Desc.Width ||
+    if (!Opened || Opened->GetDesc().Width != SharedBytes ||
         !Opened->GetGPUVirtualAddress())
       return report("Invalid opened shared buffer", E_FAIL);
   }
@@ -714,7 +755,27 @@ HRESULT exerciseSharedBuffer(ID3D12Device *Device, bool Open, bool Placed) {
     Valid = static_cast<const unsigned char *>(Data)[I] == Expected;
   }
   Readback->Unmap(0, &None);
-  return Valid ? S_OK : report("Shared buffer data or guard changed", E_FAIL);
+  if (!Valid)
+    return report("Shared buffer data or guard changed", E_FAIL);
+  if (Quota) {
+    QuotaImports.clear();
+    Opened.Reset();
+    List.Reset();
+    Allocator.Reset();
+    Queue.Reset();
+    Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    Desc.Width = SharedBytes;
+    Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Desc,
+                                             D3D12_RESOURCE_STATE_COMMON,
+                                             nullptr, IID_PPV_ARGS(&Buffer));
+    if (Result != S_OK || !Buffer || Device->GetDeviceRemovedReason() != S_OK)
+      return report("Shared quota backing retirement did not recover",
+                    FAILED(Result) ? Result : E_FAIL);
+    std::printf("Shared quota alias payload=%u guards=%u fence=1 healthy=1 "
+                "retirement-recovery=1: PASS\n",
+                PayloadBytes, Bytes - PayloadBytes);
+  }
+  return S_OK;
 }
 
 struct SharedTextureHandleCloser {
@@ -13261,15 +13322,25 @@ int wmain(int Argc, wchar_t **Argv) {
       (Argc == 2 && std::wcscmp(Argv[1], L"--duplicate-submissions") == 0);
   bool MemoryAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--memory-admission") == 0;
+  bool SharedQuotaAdmission =
+      Argc == 2 && std::wcscmp(Argv[1], L"--shared-quota-admission") == 0;
   bool RejectMemoryBudget =
       Argc == 3 && std::wcscmp(Argv[1], L"--reject-memory-budget") == 0;
-  if ((MemoryAdmission || SubmissionAdmission || RejectMemoryBudget) &&
-      !SetEnvironmentVariableW(
-          L"FEME_WARP_MEMORY_BUDGET_BYTES",
-          MemoryAdmission || SubmissionAdmission ? L"4194304" : Argv[2])) {
-    report("Configure bounded admission fixture",
-           HRESULT_FROM_WIN32(GetLastError()));
-    return 1;
+  if (MemoryAdmission || SubmissionAdmission || RejectMemoryBudget ||
+      SharedQuotaAdmission) {
+    const wchar_t *Budget = RejectMemoryBudget ? Argv[2] : L"4194304";
+    if (SharedQuotaAdmission) {
+#ifdef FEME_BOOTSTRAP_WARP_COMPILER_SERVICE
+      Budget = L"1073741824";
+#else
+      Budget = L"16777216";
+#endif
+    }
+    if (!SetEnvironmentVariableW(L"FEME_WARP_MEMORY_BUDGET_BYTES", Budget)) {
+      report("Configure bounded admission fixture",
+             HRESULT_FROM_WIN32(GetLastError()));
+      return 1;
+    }
   }
   bool UAVHistory = false, TextureUAVHistory = false, LegacyUAVHistory = false;
   bool TextureAliasUAVHistory = false;
@@ -14840,11 +14911,12 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceSharedHeap ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference-shared-buffer") == 0);
   bool OwnedSharedBufferImport =
-      OwnedSharedHeap ||
+      OwnedSharedHeap || SharedQuotaAdmission ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-import") == 0);
   bool SharedBuffer =
       ReferenceSharedBuffer || OwnedSharedBufferImport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--shared-buffer-export") == 0);
+  UINT SharedQuotaImportCount = 0;
   bool SharedTexture =
       (Argc == 3 || Argc == 4) &&
       (std::wcscmp(Argv[1], L"--shared-texture") == 0 ||
@@ -15082,7 +15154,8 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]budgeted-residency|"
         "--memory-admission|"
         "--reject-memory-budget VALUE|"
-        "--shared-buffer-export|--shared-buffer-import|--reference-shared-"
+        "--shared-buffer-export|--shared-buffer-import|"
+        "--shared-quota-admission|--reference-shared-"
         "buffer|--shared-heap-import|--reference-shared-heap|"
         "--[reference-]shared-texture {uint,rgba8,bc1} [1d]|"
         "--[reference-]shared-texture-layout "
@@ -15353,7 +15426,8 @@ int wmain(int Argc, wchar_t **Argv) {
   if (SUCCEEDED(Result) && SharedBuffer)
     Result = exerciseSharedBuffer(
         Device.Get(), ReferenceSharedBuffer || OwnedSharedBufferImport,
-        ReferenceSharedHeap || OwnedSharedHeap);
+        ReferenceSharedHeap || OwnedSharedHeap, SharedQuotaAdmission,
+        SharedQuotaImportCount);
   if (SUCCEEDED(Result) && SharedTexture)
     Result = exerciseSharedTexture(
         Device.Get(),
@@ -15682,8 +15756,9 @@ int wmain(int Argc, wchar_t **Argv) {
                   Data.Created, Data.Destroyed, Data.Maps, Data.Unmaps,
                   Data.MakeResidentCallbacks, Data.EvictCallbacks,
                   Data.HasRuntimePagingQueue);
-      UINT ExpectedHeaps = DuplicateSubmissions                        ? 4
-                           : ImageUAVPromises                          ? 6
+      UINT ExpectedHeaps = SharedQuotaAdmission   ? SharedQuotaImportCount + 7
+                           : DuplicateSubmissions ? 4
+                           : ImageUAVPromises     ? 6
                            : UnboundedPromises || FiniteBufferPromises ? 5
                            : IndirectBuffers                           ? 6
                            : AtomicCopies || IndirectConstants         ? 5
@@ -15708,39 +15783,42 @@ int wmain(int Argc, wchar_t **Argv) {
                            : CrossQueuePlacedBuffers || Fences ? 4
                            : PlacedBuffers || Footprints       ? 3
                                                                : 1;
-      ValidOwned &= Data.Created == ExpectedHeaps &&
-                    Data.Destroyed == ExpectedHeaps && Data.Maps > 0 &&
-                    Data.Maps == Data.Unmaps &&
-                    Data.MakeResidentCallbacks ==
-                        (DuplicateSubmissions                        ? 5u
-                         : ImageUAVPromises                          ? 7u
-                         : UnboundedPromises || FiniteBufferPromises ? 6u
-                         : IndirectBuffers                           ? 7u
-                         : AtomicCopies || IndirectConstants         ? 6u
-                         : UAVHistory                                ? 6u
-                         : UAVClear                                  ? 5u
-                         : RecordCounters || BufferAtomics           ? 7u
-                         : PredicateSnapshots || ImmediateWrites ||
-                                 PipelineStatistics || RootPromises
-                             ? 5u
-                         : TimestampQueries ? 4u
-                         : TextureViews     ? 7u
-                         : TextureCopies    ? (SmallPlacedTextures ? 5u : 6u)
-                         : CounterDelta     ? 10u
-                         : CBV || Indirect || Predication ? 7u
-                         : BufferCommands                 ? 5u
-                         : OwnedSharedBufferImport        ? 7u
-                         : Planar              ? (PlacedPlanar ? 6u : 7u)
-                         : SharedProcess       ? 5u
-                         : SharedTextureLayout ? 6u
-                         : SharedBuffer || SharedTexture ? 6u
-                         : PlacedResidency               ? 7u
-                         : ExplicitRemoval               ? 3 + RemovalQueueCount
-                         : CrossQueuePlacedBuffers || Fences ? 5u
-                         : PlacedBuffers || Footprints       ? 4u
-                                                             : 2u) &&
-                    Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
-                    Data.HasRuntimePagingQueue;
+      ValidOwned &=
+          (!SharedQuotaAdmission ||
+           (SharedQuotaImportCount >= 2 && SharedQuotaImportCount <= 512)) &&
+          Data.Created == ExpectedHeaps && Data.Destroyed == ExpectedHeaps &&
+          Data.Maps > 0 && Data.Maps == Data.Unmaps &&
+          Data.MakeResidentCallbacks ==
+              (SharedQuotaAdmission                        ? ExpectedHeaps + 1
+               : DuplicateSubmissions                      ? 5u
+               : ImageUAVPromises                          ? 7u
+               : UnboundedPromises || FiniteBufferPromises ? 6u
+               : IndirectBuffers                           ? 7u
+               : AtomicCopies || IndirectConstants         ? 6u
+               : UAVHistory                                ? 6u
+               : UAVClear                                  ? 5u
+               : RecordCounters || BufferAtomics           ? 7u
+               : PredicateSnapshots || ImmediateWrites || PipelineStatistics ||
+                       RootPromises
+                   ? 5u
+               : TimestampQueries ? 4u
+               : TextureViews     ? 7u
+               : TextureCopies    ? (SmallPlacedTextures ? 5u : 6u)
+               : CounterDelta     ? 10u
+               : CBV || Indirect || Predication    ? 7u
+               : BufferCommands                    ? 5u
+               : OwnedSharedBufferImport           ? 7u
+               : Planar                            ? (PlacedPlanar ? 6u : 7u)
+               : SharedProcess                     ? 5u
+               : SharedTextureLayout               ? 6u
+               : SharedBuffer || SharedTexture     ? 6u
+               : PlacedResidency                   ? 7u
+               : ExplicitRemoval                   ? 3 + RemovalQueueCount
+               : CrossQueuePlacedBuffers || Fences ? 5u
+               : PlacedBuffers || Footprints       ? 4u
+                                                   : 2u) &&
+          Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
+          Data.HasRuntimePagingQueue;
     } else
       ValidOwned = false;
     if (DuplicateSubmissions || Commands || PlacedBuffers || Footprints ||

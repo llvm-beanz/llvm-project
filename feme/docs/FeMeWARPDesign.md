@@ -1807,6 +1807,23 @@ not validate arbitrary signature semantics, establish general shader coverage,
 make fixed test capacities production limits or admit the arena/worker lifetime.
 Fallible admitted ownership and production integration remain required.
 
+Checkpoint306 adds an explicit public shared-quota control, separate from the
+existing eleven-phase memory-admission fixture. Repeated known-layout imports
+of one4MiB shared buffer must create distinct resource owners, reach clean
+E_OUTOFMEMORY within512 attempts, preserve device health and recover one
+same-sized import after one owner retires. Reuse the shared-buffer copy/fence
+oracle to verify193 payload bytes and3904 guard bytes after that denial,
+then require fresh backing admission after imported/recorded owners retire.
+
+The fixture explicitly selects16MiB in the compatibility package and1GiB in
+the experimental service package, allowing its initialization worker before
+quota filling. It does not change automatic process-cap selection or approve
+the experimental worker policy. Profiles244/245 record the additional gate;
+compiler_policy_final remains false. Known-layout imports conservatively
+charge their actual owned extent even when physical backing is shared.
+No private ledger interface, synthetic charge, large distinct-backing filler
+or new foreign-layout exception is introduced.
+
 Checkpoint305 also admits the startup dependency resolver's maximum-length
 wide path through TransportStorage, using the startup image's captured
 callbacks. Admit before resolving or constructing that path and release after

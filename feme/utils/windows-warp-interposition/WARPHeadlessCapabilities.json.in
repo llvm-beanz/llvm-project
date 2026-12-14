@@ -4,6 +4,14 @@
   "compiler_backend": "@FEME_WARP_COMPILER_BACKEND@",
   "compiler_module": "@FEME_WARP_COMPILER_MODULE_NAME@",
   "compiler_policy_final": false,
+  "shared_quota_admission_scope": [
+    "profiles244/245 add a public known-layout shared-import quota gate, not a replacement for the eleven-phase memory-admission gate",
+    "the fixture explicitly selects16MiB for compatibility or1GiB for the experimental service and imports one4MiB shared backing through distinct resource owners",
+    "within512 attempts require actual E_OUTOFMEMORY, null output and a healthy device; retiring one import must admit a replacement before the source retires",
+    "copy/fence oracles preserve193 payload bytes and3904 guard bytes; retiring imported/recorded owners must permit fresh backing admission",
+    "exact native heap/residency audit totals derive from successful public imports, not observed private counters",
+    "automatic caps, final worker policy, equivalent service compiler-denial phases and unknown-layout refusal remain unchanged or incomplete"
+  ],
   "complete_product_feature_level": null,
   "resource_binding_tier": 3,
   "resource_heap_descriptor_limit": 1000000,
@@ -602,6 +610,7 @@
     "os-routed-warp-compiler-reference-copy-handoff-planar-p016-array",
     "os-routed-warp-compiler-owned-budgeted-residency",
     "os-routed-warp-compiler-owned-memory-admission",
+    "os-routed-warp-compiler-owned-shared-quota-admission",
     "os-routed-warp-compiler-owned-submission-admission",
     "os-routed-warp-compiler-owned-invalid-memory-budget",
     "os-routed-warp-compiler-reference-budgeted-residency",

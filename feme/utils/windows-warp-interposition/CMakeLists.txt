@@ -555,9 +555,9 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
       FEME_BOOTSTRAP_WARP_COMPILER_SERVICE=1)
   endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(FEME_WARP_PROFILE_VERSION 242)
+  set(FEME_WARP_PROFILE_VERSION 244)
   if(FEME_WARP_COMPILER_SERVICE)
-    set(FEME_WARP_PROFILE_VERSION 243)
+    set(FEME_WARP_PROFILE_VERSION 245)
   endif()
   set(FEME_WARP_STATE_HISTORY_GATES "")
   set(FEME_WARP_PLANAR_STATE_HISTORY_GATES "")
@@ -640,6 +640,13 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY OR
     COMMAND warp-compiler-harness --shared-buffer-export)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-buffer-import
     COMMAND warp-compiler-harness --shared-buffer-import)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-quota-admission
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
+      --required "FeMe WARP memory admission denied:"
+      --required "clean-denial=1 slot-recovery=1"
+      --required "payload=193 guards=3904 fence=1 healthy=1 retirement-recovery=1: PASS"
+      "$<TARGET_FILE:warp-compiler-harness>" --shared-quota-admission)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-shared-buffer
     COMMAND warp-compiler-harness --reference-shared-buffer)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-heap-import
