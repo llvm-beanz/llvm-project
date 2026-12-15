@@ -215,7 +215,7 @@ static bool testDispatch(const std::vector<std::uint32_t> &Tokens,
   Buffer.Kind = 2;
   Buffer.Format = DXGI_FORMAT_R32_TYPELESS;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
-  Buffer.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
+  Buffer.Format = DXGI_FORMAT_R8G8_B8G8_UNORM;
   Good &= FeMeWarpDispatchCompute(Pipeline, &Desc) < 0;
   Buffer.Kind = Buffer.Format = 0;
   Bad = Desc;

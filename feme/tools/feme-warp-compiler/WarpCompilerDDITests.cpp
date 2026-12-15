@@ -545,8 +545,15 @@ bool testTextureAllocationInfo(D3D12DDI_HDEVICE Device,
           DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT) &&
       !feme::probe::warpTextureCopyFormatsCompatible(
           DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R32_FLOAT) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_R32G32B32_TYPELESS, DXGI_FORMAT_R32G32B32_FLOAT) &&
+      feme::probe::warpTextureElementSize(DXGI_FORMAT_R32G32B32_UINT) == 12 &&
       !feme::probe::warpTextureViewFormatCompatible(
-          DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT);
+          DXGI_FORMAT_R32G32B32A32_TYPELESS, DXGI_FORMAT_R32G32B32_FLOAT) &&
+      feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_B8G8R8X8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB) &&
+      !feme::probe::warpTextureViewFormatCompatible(
+          DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8X8_UNORM);
   Desc.Format = DXGI_FORMAT_R8G8B8A8_UINT;
   Desc.pRowMajorLayout = &Required;
   Desc.Layout = D3D12DDI_TL_ROW_MAJOR;
@@ -4214,7 +4221,8 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_UAV_READS |
                          D3D12DDI_FORMAT_SUPPORT_UAV_WRITES;
       if (feme::probe::warpFormatComponentType(Format) == 1)
-        ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
+        ExpectedSupport |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
+                           D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
       Good &= Support == ExpectedSupport;
       SRV.Format = UAV.Format = Format;
       UAV.Buffer.Flags = D3D12DDI_BUFFER_UAV_FLAG_NONE;
@@ -4225,22 +4233,26 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
       Core.pfnCreateUnorderedAccessView(Device, &UAV, Fourth);
       Good &= LastError == S_OK;
     }
+    constexpr UINT Filtered = D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
+                              D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
     for (auto [Format, ExpectedSupport] :
          std::initializer_list<std::pair<DXGI_FORMAT, UINT>>{
              {DXGI_FORMAT_UNKNOWN, D3D12DDI_FORMAT_SUPPORT_BUFFER},
-             {DXGI_FORMAT_A8_UNORM, D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
+             {DXGI_FORMAT_A8_UNORM, Filtered |
                                         D3D12DDI_FORMAT_SUPPORT_UAV_READS |
                                         D3D12DDI_FORMAT_SUPPORT_UAV_WRITES},
-             {DXGI_FORMAT_R32G32B32_FLOAT, D3D12DDI_FORMAT_SUPPORT_BUFFER},
+             {DXGI_FORMAT_R32G32B32_FLOAT,
+              Filtered | D3D12DDI_FORMAT_SUPPORT_BUFFER},
              {DXGI_FORMAT_R32G32B32_UINT, D3D12DDI_FORMAT_SUPPORT_BUFFER},
-             {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-              D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
-             {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-              D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
-             {DXGI_FORMAT_BC7_UNORM, D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE},
+             {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, Filtered},
+             {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, Filtered},
+             {DXGI_FORMAT_BC7_UNORM, Filtered},
              {DXGI_FORMAT_R8G8B8A8_TYPELESS, 0u},
              {DXGI_FORMAT_D32_FLOAT, 0u},
-             {DXGI_FORMAT_B8G8R8X8_UNORM, 0u}}) {
+             {DXGI_FORMAT_B8G8R8X8_UNORM,
+              Filtered | D3D12DDI_FORMAT_SUPPORT_BUFFER},
+             {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, Filtered},
+             {DXGI_FORMAT_R8G8_B8G8_UNORM, 0u}}) {
       UINT Support = ~0u;
       Core.pfnCheckFormatSupport(Device, Format, &Support);
       Good &= Support == ExpectedSupport;
@@ -4285,7 +4297,7 @@ bool testWarpCompilerDDIs(const std::vector<std::uint32_t> &Tokens) {
                         Stride) == 0;
     SRV.Buffer.FirstElement = 0;
     std::memcpy(Before.data(), reinterpret_cast<void *>(Third.ptr), Stride);
-    SRV.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
+    SRV.Format = DXGI_FORMAT_R8G8_B8G8_UNORM;
     Core.pfnCreateShaderResourceView(Device, &SRV, Third);
     Good &= LastError == E_NOTIMPL &&
             std::memcmp(Before.data(), reinterpret_cast<void *>(Third.ptr),

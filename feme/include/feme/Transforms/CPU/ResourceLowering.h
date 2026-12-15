@@ -44,6 +44,9 @@
 // Fragment-only 1D/2D/cube (including array) SampleCmp threads
 // spatial/direction derivatives and an optional shader MinLod clamp through the
 // same comparison helper.
+// FP32/i32 2D/cube (including array) `gather` and FP32 `gather_cmp` lower to
+// the shared mip-zero gather helpers in any stage; 2D offsets may be
+// non-constant and keep only their low six bits, sign-extended.
 // Fragment-only FP32 1D/2D/3D/cube (including array) SampleBias threads real
 // spatial/direction derivatives, bias, supported offsets and optional MinLod
 // clamp to the shared sampling helpers.
@@ -160,6 +163,12 @@ bool isSupportedDXILSampleCmpLevelZero(const llvm::CallInst &CI);
 /// comparison in a fragment stage, with optional MinLod clamp and supported
 /// offsets.
 bool isSupportedDXILSampleCmp(const llvm::CallInst &CI);
+
+/// Tests heap-backed FP32/i32 2D/array or cube/array `gather` and FP32
+/// `gather_cmp` with a matching sampler kind, shape-matched coordinates, a
+/// four-wide result and XY offsets (any i32 values, so programmable offsets
+/// qualify) or, for cubes, an unused offset.
+bool isSupportedDXILGather(const llvm::CallInst &CI);
 
 /// Canonicalizes a raised shader's descriptor-heap resource access into
 /// `feme.cpu.resource.*` calls. See the file comment above for current

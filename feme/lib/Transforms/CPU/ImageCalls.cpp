@@ -298,6 +298,12 @@ StringRef feme::cpu::getImageCallName(ImageCallKind Kind) {
     return "feme.cpu.image.gather.array2d.v4i32";
   case ImageCallKind::GatherCubeI32:
     return "feme.cpu.image.gather.cube.v4i32";
+  case ImageCallKind::GatherCubeArray:
+    return "feme.cpu.image.gather.cubearray.v4f32";
+  case ImageCallKind::GatherCubeArrayI32:
+    return "feme.cpu.image.gather.cubearray.v4i32";
+  case ImageCallKind::GatherCmpCubeArray:
+    return "feme.cpu.image.gathercmp.cubearray.v4f32";
   case ImageCallKind::Gather2DOffsets:
     return "feme.cpu.image.gather.2d.offsets.v4f32";
   case ImageCallKind::GatherArray2DOffsets:
@@ -1233,6 +1239,26 @@ Function *feme::cpu::getOrInsertImageCall(Module &M, ImageCallKind Kind) {
                              F32Ty, F32Ty, I32Ty, I1Ty},
                             /*isVarArg=*/false);
     break;
+  case ImageCallKind::GatherCubeArray:
+  case ImageCallKind::GatherCubeArrayI32:
+    // (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
+    //  image_index, sampler_index, dir_x, dir_y, dir_z, array_layer,
+    //  component, mask) -> <4 x float>/<4 x i32>
+    FTy = FunctionType::get(Kind == ImageCallKind::GatherCubeArray ? V4F32Ty
+                                                                   : V4I32Ty,
+                            {PtrTy, I32Ty, PtrTy, I32Ty, I32Ty, I32Ty, F32Ty,
+                             F32Ty, F32Ty, F32Ty, I32Ty, I1Ty},
+                            /*isVarArg=*/false);
+    break;
+  case ImageCallKind::GatherCmpCubeArray:
+    // (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
+    //  image_index, sampler_index, dir_x, dir_y, dir_z, array_layer, dref,
+    //  mask) -> <4 x float>
+    FTy = FunctionType::get(V4F32Ty,
+                            {PtrTy, I32Ty, PtrTy, I32Ty, I32Ty, I32Ty, F32Ty,
+                             F32Ty, F32Ty, F32Ty, F32Ty, I1Ty},
+                            /*isVarArg=*/false);
+    break;
   case ImageCallKind::Gather2DOffsets:
     // (image_heap, image_heap_count, sampler_heap, sampler_heap_count,
     //  image_index, sampler_index, u, v, component, offset_x0, offset_y0,
@@ -1833,6 +1859,48 @@ CallInst *feme::cpu::createGatherCubeI32(IRBuilderBase &Builder,
                              Env.SamplerHeapCount, ImageIndex, SamplerIndex,
                              DirX, DirY, DirZ, Component, Mask},
                             Name);
+}
+
+static CallInst *
+createGatherCubeArrayCall(IRBuilderBase &Builder, ImageCallKind Kind,
+                          const ImageCallEnv &Env, Value *ImageIndex,
+                          Value *SamplerIndex, Value *DirX, Value *DirY,
+                          Value *DirZ, Value *ArrayLayer, Value *Extra,
+                          Value *Mask, const Twine &Name) {
+  Module *M = Builder.GetInsertBlock()->getModule();
+  Function *F = getOrInsertImageCall(*M, Kind);
+  return Builder.CreateCall(F,
+                            {Env.ImageHeap, Env.ImageHeapCount, Env.SamplerHeap,
+                             Env.SamplerHeapCount, ImageIndex, SamplerIndex,
+                             DirX, DirY, DirZ, ArrayLayer, Extra, Mask},
+                            Name);
+}
+
+CallInst *feme::cpu::createGatherCubeArray(
+    IRBuilderBase &Builder, const ImageCallEnv &Env, Value *ImageIndex,
+    Value *SamplerIndex, Value *DirX, Value *DirY, Value *DirZ,
+    Value *ArrayLayer, Value *Component, Value *Mask, const Twine &Name) {
+  return createGatherCubeArrayCall(Builder, ImageCallKind::GatherCubeArray, Env,
+                                   ImageIndex, SamplerIndex, DirX, DirY, DirZ,
+                                   ArrayLayer, Component, Mask, Name);
+}
+
+CallInst *feme::cpu::createGatherCubeArrayI32(
+    IRBuilderBase &Builder, const ImageCallEnv &Env, Value *ImageIndex,
+    Value *SamplerIndex, Value *DirX, Value *DirY, Value *DirZ,
+    Value *ArrayLayer, Value *Component, Value *Mask, const Twine &Name) {
+  return createGatherCubeArrayCall(Builder, ImageCallKind::GatherCubeArrayI32,
+                                   Env, ImageIndex, SamplerIndex, DirX, DirY,
+                                   DirZ, ArrayLayer, Component, Mask, Name);
+}
+
+CallInst *feme::cpu::createGatherCmpCubeArray(
+    IRBuilderBase &Builder, const ImageCallEnv &Env, Value *ImageIndex,
+    Value *SamplerIndex, Value *DirX, Value *DirY, Value *DirZ,
+    Value *ArrayLayer, Value *Dref, Value *Mask, const Twine &Name) {
+  return createGatherCubeArrayCall(Builder, ImageCallKind::GatherCmpCubeArray,
+                                   Env, ImageIndex, SamplerIndex, DirX, DirY,
+                                   DirZ, ArrayLayer, Dref, Mask, Name);
 }
 
 CallInst *feme::cpu::createGather2DOffsets(
@@ -3659,7 +3727,10 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
       ImageCallKind::Sample2DArrayI32,
       ImageCallKind::Sample3DI32,
       ImageCallKind::SampleCubeI32,
-      ImageCallKind::SampleCubeArrayI32};
+      ImageCallKind::SampleCubeArrayI32,
+      ImageCallKind::GatherCubeArray,
+      ImageCallKind::GatherCubeArrayI32,
+      ImageCallKind::GatherCmpCubeArray};
 
   ImageCallKind Kind;
   bool Found = false;
@@ -4980,6 +5051,27 @@ std::optional<MatchedImageCall> feme::cpu::matchImageCall(const CallInst &CI) {
     Result.Bias = CI.getArgOperand(18);
     Result.MinLodClamp = CI.getArgOperand(19);
     Result.Mask = CI.getArgOperand(20);
+    break;
+  case ImageCallKind::GatherCubeArray:
+  case ImageCallKind::GatherCubeArrayI32:
+  case ImageCallKind::GatherCmpCubeArray:
+    if (CI.arg_size() != 12)
+      return std::nullopt;
+    Result.Env.ImageHeap = CI.getArgOperand(0);
+    Result.Env.ImageHeapCount = CI.getArgOperand(1);
+    Result.Env.SamplerHeap = CI.getArgOperand(2);
+    Result.Env.SamplerHeapCount = CI.getArgOperand(3);
+    Result.ImageIndex = CI.getArgOperand(4);
+    Result.SamplerIndex = CI.getArgOperand(5);
+    Result.U = CI.getArgOperand(6);
+    Result.V = CI.getArgOperand(7);
+    Result.W = CI.getArgOperand(8);
+    Result.ArrayLayer = CI.getArgOperand(9);
+    if (Kind == ImageCallKind::GatherCmpCubeArray)
+      Result.Dref = CI.getArgOperand(10);
+    else
+      Result.Component = CI.getArgOperand(10);
+    Result.Mask = CI.getArgOperand(11);
     break;
   }
   return Result;

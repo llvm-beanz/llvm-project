@@ -220,12 +220,24 @@ std::uint32_t componentSwizzle(std::uint32_t Mapping) {
   return Swizzle;
 }
 
+// X8 formats store B8G8R8A8 texels whose alpha byte is undefined; views read
+// alpha as one regardless of the component mapping.
+std::uint32_t viewSwizzle(std::uint32_t Format, std::uint32_t Mapping) {
+  if (Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
+      Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
+    for (unsigned I = 0; I != 4; ++I)
+      if (((Mapping >> (I * 3)) & 7) == 3)
+        Mapping = (Mapping & ~(7u << (I * 3))) | 5u << (I * 3);
+  return componentSwizzle(Mapping);
+}
+
 feme::cpu::ResourceFormat sampledImageFormat(std::uint32_t Format) {
   using F = feme::cpu::ResourceFormat;
   switch (Format) {
   case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
     return F::R8G8B8A8_UNORM_SRGB;
   case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+  case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
     return F::B8G8R8A8_UNORM_SRGB;
   case DXGI_FORMAT_BC1_UNORM:
     return F::BC1_RGBA_UNORM;
@@ -399,7 +411,9 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
   bool Compressed = feme::cpu::isBCFormat(Format);
   bool SampledOnly = Compressed ||
                      Image.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
-                     Image.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+                     Image.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                     Image.Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
+                     Image.Format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
   auto ElementSize = SampledOnly ? feme::image::bytesPerBlock(Format)
                                  : typedBufferElementSize(Format);
   auto Block = Compressed ? 4u : 1u;
@@ -502,7 +516,7 @@ bool prepareImage(const FeMeWarpImageBinding &Image,
                         feme::cpu::FEME_IMAGE_OOB_FORMAT_DEFAULTS;
   Descriptor.MipLayouts = Layouts.data();
   Descriptor.MipLayoutCount = Image.MipLevels;
-  Descriptor.Swizzle = componentSwizzle(Image.Shader4ComponentMapping);
+  Descriptor.Swizzle = viewSwizzle(Image.Format, Image.Shader4ComponentMapping);
   return true;
 }
 
@@ -1091,6 +1105,7 @@ feme::cpu::ResourceFormat feme::warp::typedBufferFormat(std::uint32_t Format) {
   case DXGI_FORMAT_A8_UNORM:
     return feme::cpu::ResourceFormat::A8_UNORM;
   case DXGI_FORMAT_B8G8R8A8_UNORM:
+  case DXGI_FORMAT_B8G8R8X8_UNORM:
     return feme::cpu::ResourceFormat::B8G8R8A8_UNORM;
   // DXGI names packed fields from the least significant bit, the runtime's
   // Vulkan-style names from the most significant one.
@@ -1646,7 +1661,8 @@ static std::int32_t dispatchCompute(void *Pipeline,
                            : feme::cpu::ResourceKind::Raw);
     Descriptor.Stride = Buffer.Stride;
     Descriptor.Format = static_cast<std::uint32_t>(Format);
-    Descriptor.Swizzle = componentSwizzle(Buffer.Shader4ComponentMapping);
+    Descriptor.Swizzle =
+        viewSwizzle(Buffer.Format, Buffer.Shader4ComponentMapping);
     Descriptor.Flags =
         Buffer.Namespace == 2 ? feme::cpu::FEME_DESCRIPTOR_UAV : 0;
     if (Buffer.Namespace == 2 && Buffer.Kind == 2)

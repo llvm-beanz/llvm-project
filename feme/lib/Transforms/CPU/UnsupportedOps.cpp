@@ -273,6 +273,19 @@ Error checkSupportedRaisedOps(const Module &M) {
           "comparison sampling with heap handles, shape-matched coordinates "
           "and supported offsets",
           F.getName().str().c_str());
+    case Intrinsic::dx_resource_gather:
+    case Intrinsic::dx_resource_gather_cmp:
+      if (llvm::all_of(F.users(), [](const User *U) {
+            const auto *CI = dyn_cast<CallInst>(U);
+            return CI && isSupportedDXILGather(*CI);
+          }))
+        continue;
+      return createStringError(
+          inconvertibleErrorCode(),
+          "unsupported raised operation: '%s' requires heap-backed FP32/i32 "
+          "2D/cube (including array) gathering (FP32 for comparison) with a "
+          "matching sampler kind, shape-matched coordinates and XY offsets",
+          F.getName().str().c_str());
     case Intrinsic::dx_resource_handlefrombinding:
     case Intrinsic::dx_resource_handlefromimplicitbinding:
     case Intrinsic::spv_resource_handlefrombinding:

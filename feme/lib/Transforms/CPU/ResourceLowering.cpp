@@ -1346,6 +1346,85 @@ bool lowerImageAccesses(Function &F, const ImageCallEnv &Env,
       Changed = true;
       continue;
     }
+    if (isSupportedDXILGather(*CI)) {
+      IRBuilder<> Builder(CI);
+      bool IsCmp = ID == Intrinsic::dx_resource_gather_cmp;
+      auto *Image = cast<CallInst>(CI->getArgOperand(0));
+      auto Sampler = classifySamplerHandle(CI->getArgOperand(1));
+      auto Kind = cast<dxil::TextureExtType>(Image->getType())->getDimension();
+      Value *ImageIndex = Image->getArgOperand(0);
+      Value *SamplerIndex = (*Sampler)->getArgOperand(0);
+      Value *Coord = CI->getArgOperand(2);
+      Value *Extra = CI->getArgOperand(3); // Component, or the reference.
+      Value *Offset = CI->getArgOperand(IsCmp ? 5 : 4);
+      bool IsInteger = CI->getType()->getScalarType()->isIntegerTy(32);
+      Value *C[4];
+      for (unsigned
+               I = 0,
+               E = cast<FixedVectorType>(Coord->getType())->getNumElements();
+           I < E; ++I)
+        C[I] = Builder.CreateExtractElement(Coord, uint64_t{I});
+      Value *Mask = Builder.getTrue();
+      CallInst *NewCall;
+      if (Kind == dxil::ResourceKind::TextureCube) {
+        NewCall =
+            IsCmp ? createGatherCmpCube(Builder, Env, ImageIndex, SamplerIndex,
+                                        C[0], C[1], C[2], Extra, Mask,
+                                        CI->getName())
+            : IsInteger
+                ? createGatherCubeI32(Builder, Env, ImageIndex, SamplerIndex,
+                                      C[0], C[1], C[2], Extra, Mask,
+                                      CI->getName())
+                : createGatherCube(Builder, Env, ImageIndex, SamplerIndex, C[0],
+                                   C[1], C[2], Extra, Mask, CI->getName());
+      } else if (Kind == dxil::ResourceKind::TextureCubeArray) {
+        auto Create = IsCmp       ? createGatherCmpCubeArray
+                      : IsInteger ? createGatherCubeArrayI32
+                                  : createGatherCubeArray;
+        NewCall = Create(Builder, Env, ImageIndex, SamplerIndex, C[0], C[1],
+                         C[2], C[3], Extra, Mask, CI->getName());
+      } else {
+        // A programmable offset honors only its low six bits, sign-extended
+        // to [-32, 31]; an immediate one is already within [-8, 7].
+        auto Wrap = [&](uint64_t Axis) {
+          Value *V = Builder.CreateExtractElement(Offset, Axis);
+          return Builder.CreateAShr(Builder.CreateShl(V, 26), 26);
+        };
+        Value *OffsetX = Wrap(0);
+        Value *OffsetY = Wrap(1);
+        if (Kind == dxil::ResourceKind::Texture2DArray)
+          NewCall =
+              IsCmp ? createGatherCmpArray2D(
+                          Builder, Env, ImageIndex, SamplerIndex, C[0], C[1],
+                          C[2], Extra, OffsetX, OffsetY, Mask, CI->getName())
+              : IsInteger
+                  ? createGatherArray2DI32(
+                        Builder, Env, ImageIndex, SamplerIndex, C[0], C[1],
+                        C[2], Extra, OffsetX, OffsetY, Mask, CI->getName())
+                  : createGatherArray2D(Builder, Env, ImageIndex, SamplerIndex,
+                                        C[0], C[1], C[2], Extra, OffsetX,
+                                        OffsetY, Mask, CI->getName());
+        else
+          NewCall =
+              IsCmp ? createGatherCmp2D(Builder, Env, ImageIndex, SamplerIndex,
+                                        C[0], C[1], Extra, OffsetX, OffsetY,
+                                        Mask, CI->getName())
+              : IsInteger
+                  ? createGather2DI32(Builder, Env, ImageIndex, SamplerIndex,
+                                      C[0], C[1], Extra, OffsetX, OffsetY, Mask,
+                                      CI->getName())
+                  : createGather2D(Builder, Env, ImageIndex, SamplerIndex, C[0],
+                                   C[1], Extra, OffsetX, OffsetY, Mask,
+                                   CI->getName());
+      }
+      CI->replaceAllUsesWith(NewCall);
+      CI->eraseFromParent();
+      SampleHandles.insert(Image);
+      SampleHandles.insert(*Sampler);
+      UsesSamplerHeap = true;
+      Changed = true;
+      continue;
+    }
     bool IsComparisonImplicit = ID == Intrinsic::dx_resource_samplecmp ||
                                 ID == Intrinsic::dx_resource_samplecmp_clamp;
     if (ID == Intrinsic::dx_resource_samplecmplevelzero ||
@@ -1599,6 +1678,12 @@ bool hasImageAccesses(const Function &F) {
     }
     if (ID == Intrinsic::dx_resource_samplecmplevelzero) {
       if (isSupportedDXILSampleCmpLevelZero(*CI))
+        return true;
+      continue;
+    }
+    if (ID == Intrinsic::dx_resource_gather ||
+        ID == Intrinsic::dx_resource_gather_cmp) {
+      if (isSupportedDXILGather(*CI))
         return true;
       continue;
     }
@@ -2112,6 +2197,62 @@ bool feme::cpu::isSupportedDXILSampleCmp(const CallInst &CI) {
       feme::getShaderStage(*CI.getFunction()) != feme::ShaderStage::Fragment)
     return false;
   return isSupportedDXILComparisonSample(CI);
+}
+
+bool feme::cpu::isSupportedDXILGather(const CallInst &CI) {
+  Intrinsic::ID ID = getIntrinsicID(&CI);
+  bool IsCmp = ID == Intrinsic::dx_resource_gather_cmp;
+  if ((ID != Intrinsic::dx_resource_gather && !IsCmp) ||
+      CI.arg_size() != (IsCmp ? 6u : 5u) ||
+      getIntrinsicID(CI.getArgOperand(0)) !=
+          Intrinsic::dx_resource_handlefromheap ||
+      !classifySamplerHandle(CI.getArgOperand(1)))
+    return false;
+  auto *TextureTy =
+      dyn_cast<dxil::TextureExtType>(CI.getArgOperand(0)->getType());
+  auto *SamplerTy =
+      dyn_cast<dxil::SamplerExtType>(CI.getArgOperand(1)->getType());
+  auto *ResultTy = dyn_cast<FixedVectorType>(CI.getType());
+  if (!TextureTy || TextureTy->getNumTypeParameters() != 1 ||
+      TextureTy->getNumIntParameters() != 4 || !SamplerTy ||
+      SamplerTy->getNumIntParameters() != 1 ||
+      SamplerTy->getSamplerType() != (IsCmp ? dxil::SamplerType::Comparison
+                                            : dxil::SamplerType::Default) ||
+      !ResultTy || ResultTy->getNumElements() != 4)
+    return false;
+  Type *ScalarTy = ResultTy->getElementType();
+  if (TextureTy->getTypeParameter(0)->getScalarType() != ScalarTy ||
+      !(ScalarTy->isFloatTy() || (!IsCmp && ScalarTy->isIntegerTy(32))) ||
+      (IsCmp && !CI.getArgOperand(3)->getType()->isFloatTy()))
+    return false;
+  unsigned NumCoords;
+  switch (TextureTy->getDimension()) {
+  case dxil::ResourceKind::Texture2D:
+    NumCoords = 2;
+    break;
+  case dxil::ResourceKind::Texture2DArray:
+  case dxil::ResourceKind::TextureCube:
+    NumCoords = 3;
+    break;
+  case dxil::ResourceKind::TextureCubeArray:
+    NumCoords = 4;
+    break;
+  default:
+    return false;
+  }
+  LLVMContext &Ctx = CI.getContext();
+  bool IsCube =
+      TextureTy->getDimension() == dxil::ResourceKind::TextureCube ||
+      TextureTy->getDimension() == dxil::ResourceKind::TextureCubeArray;
+  Value *Offset = CI.getArgOperand(IsCmp ? 5 : 4);
+  if (CI.getArgOperand(2)->getType() !=
+      FixedVectorType::get(Type::getFloatTy(Ctx), NumCoords))
+    return false;
+  if (IsCube) {
+    auto *C = dyn_cast<Constant>(Offset);
+    return C && (isa<UndefValue>(C) || C->isNullValue());
+  }
+  return Offset->getType() == FixedVectorType::get(Type::getInt32Ty(Ctx), 2);
 }
 
 /// Replaces every `llvm.dx.resource.nonuniformindex` call with its own index

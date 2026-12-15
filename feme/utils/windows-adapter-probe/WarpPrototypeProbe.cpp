@@ -13839,7 +13839,7 @@ constexpr FormatCase FormatCases[] = {
      FormatKind::Float,
      12,
      {{0, 32}, {32, 32}, {64, 32}},
-     false,
+     true,
      true,
      false},
     {"R32G32B32_UINT",
@@ -13847,7 +13847,7 @@ constexpr FormatCase FormatCases[] = {
      FormatKind::Uint,
      12,
      {{0, 32}, {32, 32}, {64, 32}},
-     false,
+     true,
      true,
      false},
     {"R32G32B32_SINT",
@@ -13855,7 +13855,7 @@ constexpr FormatCase FormatCases[] = {
      FormatKind::Sint,
      12,
      {{0, 32}, {32, 32}, {64, 32}},
-     false,
+     true,
      true,
      false},
     {"R16G16B16A16_FLOAT",
@@ -14204,6 +14204,23 @@ constexpr FormatCase FormatCases[] = {
      true,
      false,
      false},
+    // X8 alpha bytes stay zero, so sampling must substitute one.
+    {"B8G8R8X8_UNORM",
+     DXGI_FORMAT_B8G8R8X8_UNORM,
+     FormatKind::Unorm,
+     4,
+     {C8x4[2], C8x4[1], C8x4[0]},
+     true,
+     true,
+     false},
+    {"B8G8R8X8_UNORM_SRGB",
+     DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
+     FormatKind::Srgb,
+     4,
+     {C8x4[2], C8x4[1], C8x4[0]},
+     true,
+     false,
+     false},
     {"B4G4R4A4_UNORM",
      DXGI_FORMAT_B4G4R4A4_UNORM,
      FormatKind::Unorm,
@@ -14397,7 +14414,7 @@ HRESULT exerciseFormatRoundTrip(ID3D12Device *Device, const FormatCase &Case,
                                 ID3D12GraphicsCommandList *List,
                                 ID3D12Fence *Fence, UINT64 &FenceValue) {
   constexpr UINT Texels = 4, BufferInOffset = 768, StoresOffset = 1024,
-                 OutBytes = 20 * 16, BufferOutOffset = 512,
+                 OutBytes = 24 * 16, BufferOutOffset = 512,
                  TextureOutOffset = 1024, StagingBytes = 2048;
   const bool Integer = isIntegerFormatKind(Case.Kind);
   const bool Sample = Case.Texture && !Integer;
@@ -14440,6 +14457,13 @@ void main(uint I : SV_GroupIndex) {
 #endif
 #if HAS_SAMPLE
   Out[16 + I] = TexIn.SampleLevel(Point, float2((I + 0.5) / 4.0, 0.5), 0);
+  // Lane I gathers channel I from the footprint of texels I and I + 1.
+  float2 Corner = float2((I + 1) / 4.0, 0.5);
+  float4 Red = TexIn.GatherRed(Point, Corner);
+  float4 Green = TexIn.GatherGreen(Point, Corner);
+  float4 Blue = TexIn.GatherBlue(Point, Corner);
+  float4 Alpha = TexIn.GatherAlpha(Point, Corner);
+  Out[20 + I] = I == 0 ? Red : I == 1 ? Green : I == 2 ? Blue : Alpha;
 #endif
 }
 )";
@@ -14767,8 +14791,13 @@ void main(uint I : SV_GroupIndex) {
             decodeFormatTexel(Case, Results + BufferOutOffset + I * Case.Bytes),
             Stored);
     }
-    if (Sample)
+    if (Sample) {
       Check("sample", I, OutValue(16 + I), Loaded);
+      double Left = Loaded[I];
+      double Right = decodeFormatTexel(
+          Case, Initial.data() + std::min(I + 1, Texels - 1) * Case.Bytes)[I];
+      Check("gather", I, OutValue(20 + I), {Left, Right, Right, Left});
+    }
   }
   D3D12_RANGE NoWrite{};
   Readback->Unmap(0, &NoWrite);
@@ -14855,6 +14884,563 @@ HRESULT exerciseFormatSupport(ID3D12Device *Device) {
   return Result;
 }
 
+// Gather and GatherCmp through every view shape the compute path admits,
+// checked against a CPU footprint model: mip zero, the D3D
+// (X0,Y1)/(X1,Y1)/(X1,Y0)/(X0,Y0) order, the sampler's address mode and
+// border color, immediate and programmable offsets (the latter keep only
+// their low six bits), absent format channels and seam-free cube faces.
+enum class GatherView {
+  F2D,
+  FArray,
+  FCube,
+  FCubeArray,
+  U2D,
+  D2D,
+  DArray,
+  DCube,
+  DCubeArray
+};
+enum class GatherAddress {
+  Wrap,
+  Clamp,
+  Border,
+  Mirror,
+  Compare,
+  CompareBorder
+};
+
+struct GatherCase {
+  GatherView View;
+  GatherAddress Address;
+  std::array<float, 4> Coord;
+  int Component;
+  // 0 = none, 1 = immediate, 2 = programmable (root constants).
+  int OffsetKind;
+  int OffsetX, OffsetY;
+  float Reference;
+};
+
+constexpr int GatherProgrammableX = 33, GatherProgrammableY = -2;
+constexpr float GatherBorder[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+constexpr float GatherCompareBorder[4] = {0.6f, 0.1f, 0.1f, 0.1f};
+
+// Texel (x, y) of layer L, channel C. Absent R32_FLOAT channels read 0 and
+// alpha reads 1.
+double gatherTexel(GatherView View, UINT Layer, int X, int Y, int C) {
+  switch (View) {
+  case GatherView::F2D:
+    return 0.5 + Y * 100 + X * 10 + C;
+  case GatherView::FArray:
+  case GatherView::FCube:
+  case GatherView::FCubeArray:
+    return Layer * 1000 + Y * 100 + X * 10 + C + 1;
+  case GatherView::U2D:
+    return Y * 100 + X * 10 + C + 7;
+  case GatherView::D2D:
+    return C == 0 ? (Y * 4 + X) / 16.0 + 1 / 32.0 : C == 3 ? 1.0 : 0.0;
+  default:
+    return C == 0 ? (Layer * 16 + Y * 4 + X) / 256.0 : C == 3 ? 1.0 : 0.0;
+  }
+}
+
+std::array<double, 4> expectedGather(const GatherCase &Case) {
+  constexpr int Size = 4;
+  bool Cube =
+      Case.View == GatherView::FCube || Case.View == GatherView::FCubeArray ||
+      Case.View == GatherView::DCube || Case.View == GatherView::DCubeArray;
+  bool Array =
+      Case.View == GatherView::FArray || Case.View == GatherView::DArray;
+  bool CubeArray = Case.View == GatherView::FCubeArray ||
+                   Case.View == GatherView::DCubeArray;
+  bool Compare = Case.Address == GatherAddress::Compare ||
+                 Case.Address == GatherAddress::CompareBorder;
+  double U = Case.Coord[0], V = Case.Coord[1];
+  UINT Layer = 0;
+  if (Array)
+    Layer = UINT(std::clamp(std::floor(Case.Coord[2] + 0.5), 0.0, 11.0));
+  if (Cube) {
+    double X = Case.Coord[0], Y = Case.Coord[1], Z = Case.Coord[2];
+    double AX = std::fabs(X), AY = std::fabs(Y), AZ = std::fabs(Z);
+    double SC, TC, MA;
+    UINT Face;
+    if (AX >= AY && AX >= AZ) {
+      Face = X >= 0 ? 0 : 1, SC = X >= 0 ? -Z : Z, TC = -Y, MA = AX;
+    } else if (AY >= AZ) {
+      Face = Y >= 0 ? 2 : 3, SC = X, TC = Y >= 0 ? Z : -Z, MA = AY;
+    } else {
+      Face = Z >= 0 ? 4 : 5, SC = Z >= 0 ? X : -X, TC = -Y, MA = AZ;
+    }
+    U = (SC / MA + 1) / 2, V = (TC / MA + 1) / 2;
+    UINT Element =
+        CubeArray ? UINT(std::clamp(std::floor(Case.Coord[3] + 0.5), 0.0, 1.0))
+                  : 0;
+    Layer = Element * 6 + Face;
+  }
+  int Offset[2] = {0, 0};
+  if (Case.OffsetKind) {
+    Offset[0] = Case.OffsetX, Offset[1] = Case.OffsetY;
+    for (int &Value : Offset)
+      Value = int(unsigned(Value) << 26) >> 26;
+  }
+  int X0 = int(std::floor(U * Size - 0.5)) + Offset[0];
+  int Y0 = int(std::floor(V * Size - 0.5)) + Offset[1];
+  int Component = Compare ? 0 : Case.Component;
+  const float *Border = Case.Address == GatherAddress::CompareBorder
+                            ? GatherCompareBorder
+                            : GatherBorder;
+  bool UseBorder = Case.Address == GatherAddress::Border ||
+                   Case.Address == GatherAddress::CompareBorder;
+  auto Tap = [&](int X, int Y) {
+    int Coords[2] = {X, Y};
+    for (int &Value : Coords) {
+      bool Outside = Value < 0 || Value >= Size;
+      if (Cube || Case.Address == GatherAddress::Clamp ||
+          Case.Address == GatherAddress::Compare)
+        Value = std::clamp(Value, 0, Size - 1);
+      else if (Case.Address == GatherAddress::Wrap)
+        Value = ((Value % Size) + Size) % Size;
+      else if (Case.Address == GatherAddress::Mirror) {
+        int M = ((Value % (2 * Size)) + 2 * Size) % (2 * Size);
+        Value = M < Size ? M : 2 * Size - 1 - M;
+      } else if (UseBorder && Outside)
+        return double(Border[Component]);
+    }
+    double Texel =
+        gatherTexel(Case.View, Layer, Coords[0], Coords[1], Component);
+    return Texel;
+  };
+  std::array<double, 4> Result = {Tap(X0, Y0 + 1), Tap(X0 + 1, Y0 + 1),
+                                  Tap(X0 + 1, Y0), Tap(X0, Y0)};
+  if (Compare)
+    for (double &Value : Result)
+      Value = Case.Reference <= float(Value) ? 1.0 : 0.0;
+  return Result;
+}
+
+// clang-format off
+const GatherCase GatherCases[] = {
+    {GatherView::F2D, GatherAddress::Wrap, {0.33f, 0.58f}, 0, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Wrap, {0.33f, 0.58f}, 1, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Wrap, {0.33f, 0.58f}, 2, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Wrap, {0.33f, 0.58f}, 3, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Wrap, {0.95f, 0.05f}, 1, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Clamp, {0.95f, 0.05f}, 2, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Border, {0.05f, 0.95f}, 1, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Mirror, {1.08f, -0.2f}, 3, 0, 0, 0, 0},
+    {GatherView::F2D, GatherAddress::Wrap, {0.33f, 0.58f}, 1, 1, -8, 7, 0},
+    {GatherView::F2D, GatherAddress::Clamp, {0.33f, 0.58f}, 0, 1, 2, -1, 0},
+    {GatherView::F2D, GatherAddress::Clamp, {0.33f, 0.58f}, 2, 2,
+     GatherProgrammableX, GatherProgrammableY, 0},
+    {GatherView::F2D, GatherAddress::Border, {0.33f, 0.58f}, 1, 2,
+     GatherProgrammableX, GatherProgrammableY, 0},
+    {GatherView::FArray, GatherAddress::Wrap, {0.58f, 0.33f, 2.2f}, 1, 0, 0, 0,
+     0},
+    {GatherView::FArray, GatherAddress::Clamp, {0.58f, 0.33f, 20.0f}, 3, 1, 3,
+     -2, 0},
+    {GatherView::FArray, GatherAddress::Clamp, {0.58f, 0.33f, -1.0f}, 0, 2,
+     GatherProgrammableX, GatherProgrammableY, 0},
+    {GatherView::FCube, GatherAddress::Wrap, {1.0f, 0.1f, -0.2f}, 0, 0, 0, 0,
+     0},
+    {GatherView::FCube, GatherAddress::Wrap, {0.15f, -1.0f, 0.2f}, 2, 0, 0, 0,
+     0},
+    {GatherView::FCube, GatherAddress::Wrap, {-0.2f, 0.15f, -1.0f}, 3, 0, 0, 0,
+     0},
+    {GatherView::FCubeArray, GatherAddress::Wrap, {-1.0f, 0.1f, 0.2f, 1.2f}, 1,
+     0, 0, 0, 0},
+    {GatherView::FCubeArray, GatherAddress::Wrap, {0.1f, 1.0f, -0.2f, 0.0f}, 0,
+     0, 0, 0, 0},
+    {GatherView::U2D, GatherAddress::Wrap, {0.33f, 0.58f}, 1, 0, 0, 0, 0},
+    {GatherView::U2D, GatherAddress::Wrap, {0.95f, 0.95f}, 3, 1, 1, 0, 0},
+    {GatherView::D2D, GatherAddress::Wrap, {0.33f, 0.58f}, 1, 0, 0, 0, 0},
+    {GatherView::D2D, GatherAddress::Wrap, {0.33f, 0.58f}, 3, 0, 0, 0, 0},
+    {GatherView::D2D, GatherAddress::Compare, {0.33f, 0.58f}, 0, 0, 0, 0,
+     0.5f},
+    {GatherView::D2D, GatherAddress::Compare, {0.33f, 0.58f}, 0, 1, 1, -1,
+     0.4f},
+    {GatherView::D2D, GatherAddress::CompareBorder, {0.05f, 0.58f}, 0, 0, 0, 0,
+     0.5f},
+    {GatherView::D2D, GatherAddress::Compare, {0.33f, 0.58f}, 0, 2,
+     GatherProgrammableX, GatherProgrammableY, 0.3f},
+    {GatherView::DArray, GatherAddress::Compare, {0.58f, 0.33f, 3.0f}, 0, 1,
+     -1, 1, 0.24f},
+    {GatherView::DCube, GatherAddress::Compare, {0.1f, -0.2f, 1.0f}, 0, 0, 0, 0,
+     0.3f},
+    {GatherView::DCubeArray, GatherAddress::Compare, {0.2f, -1.0f, 0.1f, 0.6f},
+     0, 0, 0, 0, 0.36f},
+};
+// clang-format on
+
+std::string gatherShaderSource() {
+  static const char *const Views[] = {"F2D",        "FArray", "FCube",
+                                      "FCubeArray", "U2D",    "D2D",
+                                      "DArray",     "DCube",  "DCubeArray"};
+  static const char *const Samplers[] = {"Wrap",   "Clamp",   "Border",
+                                         "Mirror", "Compare", "CompareBorder"};
+  static const char *const Methods[] = {"GatherRed", "GatherGreen",
+                                        "GatherBlue", "GatherAlpha"};
+  std::string Source = R"(
+Texture2D<float4> F2D : register(t0);
+Texture2DArray<float4> FArray : register(t1);
+TextureCube<float4> FCube : register(t2);
+TextureCubeArray<float4> FCubeArray : register(t3);
+Texture2D<uint4> U2D : register(t4);
+Texture2D<float> D2D : register(t5);
+Texture2DArray<float> DArray : register(t6);
+TextureCube<float> DCube : register(t7);
+TextureCubeArray<float> DCubeArray : register(t8);
+SamplerState Wrap : register(s0);
+SamplerState Clamp : register(s1);
+SamplerState Border : register(s2);
+SamplerState Mirror : register(s3);
+SamplerComparisonState Compare : register(s4);
+SamplerComparisonState CompareBorder : register(s5);
+cbuffer Offsets : register(b0) { int2 Programmable; };
+RWStructuredBuffer<uint4> Out : register(u0);
+[numthreads(1, 1, 1)]
+void main() {
+)";
+  char Line[512];
+  UINT Index = 0;
+  for (const GatherCase &Case : GatherCases) {
+    bool Compare = Case.Address == GatherAddress::Compare ||
+                   Case.Address == GatherAddress::CompareBorder;
+    UINT Dimensions =
+        Case.View == GatherView::FArray || Case.View == GatherView::DArray ||
+                Case.View == GatherView::FCube || Case.View == GatherView::DCube
+            ? 3
+        : Case.View == GatherView::FCubeArray ||
+                Case.View == GatherView::DCubeArray
+            ? 4
+            : 2;
+    std::string Coord = "float" + std::to_string(Dimensions) + "(";
+    for (UINT I = 0; I < Dimensions; ++I) {
+      std::snprintf(Line, sizeof(Line), "%s%.9g", I ? ", " : "", Case.Coord[I]);
+      Coord += Line;
+    }
+    Coord += ")";
+    std::string Args = std::string(Samplers[int(Case.Address)]) + ", " + Coord;
+    if (Compare) {
+      std::snprintf(Line, sizeof(Line), ", %.9g", Case.Reference);
+      Args += Line;
+    }
+    if (Case.OffsetKind == 1) {
+      std::snprintf(Line, sizeof(Line), ", int2(%d, %d)", Case.OffsetX,
+                    Case.OffsetY);
+      Args += Line;
+    } else if (Case.OffsetKind == 2) {
+      Args += ", Programmable";
+    }
+    // Alternate the red spellings so both encodings are exercised.
+    const char *Method = Compare ? (Index & 1 ? "GatherCmpRed" : "GatherCmp")
+                         : Case.Component == 0 && (Index & 1)
+                             ? "Gather"
+                             : Methods[Case.Component];
+    std::snprintf(Line, sizeof(Line), "  Out[%u] = asuint(%s.%s(%s));\n",
+                  Index++, Views[int(Case.View)], Method, Args.c_str());
+    Source += Line;
+  }
+  return Source + "}\n";
+}
+
+HRESULT exerciseGather(ID3D12Device *Device) {
+  constexpr UINT Size = 4, Pitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
+                 SubresourceBytes = Size * Pitch;
+  constexpr UINT CaseCount = UINT(std::size(GatherCases));
+  constexpr UINT OutBytes = CaseCount * 16;
+  D3D12_DESCRIPTOR_RANGE Ranges[] = {
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 9, 0, 0, 0}};
+  D3D12_DESCRIPTOR_RANGE SamplerRanges[] = {
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 6, 0, 0, 0}};
+  D3D12_ROOT_PARAMETER Parameters[4]{};
+  Parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[0].DescriptorTable = {1, Ranges};
+  Parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  Parameters[1].DescriptorTable = {1, SamplerRanges};
+  Parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+  Parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+  Parameters[3].Constants.Num32BitValues = 2;
+  D3D12_ROOT_SIGNATURE_DESC RootDesc{};
+  RootDesc.NumParameters = UINT(std::size(Parameters));
+  RootDesc.pParameters = Parameters;
+  std::string Source = gatherShaderSource();
+  ComPtr<ID3D12RootSignature> Root;
+  ComPtr<ID3D12PipelineState> Pipeline;
+  HRESULT Result = createComputePipeline(Device, Source.data(), Source.size(),
+                                         RootDesc, Root, Pipeline);
+  if (FAILED(Result))
+    return Result;
+
+  struct TextureSpec {
+    DXGI_FORMAT Format;
+    UINT Layers;
+    GatherView Values;
+  };
+  const TextureSpec Specs[] = {
+      {DXGI_FORMAT_R32G32B32A32_FLOAT, 1, GatherView::F2D},
+      {DXGI_FORMAT_R32G32B32A32_FLOAT, 12, GatherView::FArray},
+      {DXGI_FORMAT_R32G32B32A32_UINT, 1, GatherView::U2D},
+      {DXGI_FORMAT_R32_FLOAT, 1, GatherView::D2D},
+      {DXGI_FORMAT_R32_FLOAT, 12, GatherView::DArray}};
+  UINT Subresources = 0;
+  for (const TextureSpec &Spec : Specs)
+    Subresources += Spec.Layers;
+  const UINT UploadBytes = Subresources * SubresourceBytes;
+
+  D3D12_HEAP_PROPERTIES Heap{};
+  D3D12_RESOURCE_DESC BufferDesc{};
+  BufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  BufferDesc.Width = UploadBytes;
+  BufferDesc.Height = BufferDesc.DepthOrArraySize = BufferDesc.MipLevels = 1;
+  BufferDesc.SampleDesc.Count = 1;
+  BufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> Upload, Readback, Out, Textures[std::size(Specs)];
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Result = Device->CreateCommittedResource(
+      &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&Upload));
+  BufferDesc.Width = OutBytes;
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Readback));
+  Heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+  BufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &BufferDesc,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&Out));
+  for (UINT I = 0; I < std::size(Specs) && SUCCEEDED(Result); ++I) {
+    D3D12_RESOURCE_DESC TextureDesc{};
+    TextureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    TextureDesc.Width = TextureDesc.Height = Size;
+    TextureDesc.DepthOrArraySize = UINT16(Specs[I].Layers);
+    TextureDesc.MipLevels = 1;
+    TextureDesc.Format = Specs[I].Format;
+    TextureDesc.SampleDesc.Count = 1;
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &TextureDesc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&Textures[I]));
+  }
+  if (FAILED(Result))
+    return report("Create gather resources", Result);
+
+  void *Mapped = nullptr;
+  D3D12_RANGE NoRead{};
+  Result = report("Map gather upload", Upload->Map(0, &NoRead, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  auto *Staging = static_cast<unsigned char *>(Mapped);
+  std::memset(Staging, 0, UploadBytes);
+  UINT Subresource = 0;
+  for (const TextureSpec &Spec : Specs)
+    for (UINT Layer = 0; Layer < Spec.Layers; ++Layer, ++Subresource)
+      for (int Y = 0; Y < int(Size); ++Y)
+        for (int X = 0; X < int(Size); ++X) {
+          unsigned char *Texel =
+              Staging + Subresource * SubresourceBytes + Y * Pitch +
+              X * (Spec.Format == DXGI_FORMAT_R32_FLOAT ? 4 : 16);
+          UINT Channels = Spec.Format == DXGI_FORMAT_R32_FLOAT ? 1 : 4;
+          for (UINT C = 0; C < Channels; ++C) {
+            double Value = gatherTexel(Spec.Values, Layer, X, Y, int(C));
+            UINT32 Bits;
+            if (Spec.Format == DXGI_FORMAT_R32G32B32A32_UINT) {
+              Bits = UINT32(Value);
+            } else {
+              float Float = float(Value);
+              std::memcpy(&Bits, &Float, sizeof(Bits));
+            }
+            std::memcpy(Texel + C * 4, &Bits, sizeof(Bits));
+          }
+        }
+  Upload->Unmap(0, nullptr);
+
+  D3D12_DESCRIPTOR_HEAP_DESC HeapDesc{};
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  HeapDesc.NumDescriptors = 9;
+  HeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  ComPtr<ID3D12DescriptorHeap> Views, SamplerHeap;
+  Result =
+      report("Create gather view heap",
+             Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&Views)));
+  HeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+  HeapDesc.NumDescriptors = 6;
+  if (SUCCEEDED(Result))
+    Result = report(
+        "Create gather sampler heap",
+        Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(&SamplerHeap)));
+  if (FAILED(Result))
+    return Result;
+  auto ViewSlot = [&](UINT Index) {
+    return D3D12_CPU_DESCRIPTOR_HANDLE{
+        Views->GetCPUDescriptorHandleForHeapStart().ptr +
+        Index * Device->GetDescriptorHandleIncrementSize(
+                    D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)};
+  };
+  auto CreateView = [&](UINT Slot, ID3D12Resource *Texture, DXGI_FORMAT Format,
+                        D3D12_SRV_DIMENSION Dimension, UINT Elements) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC SRV{};
+    SRV.Format = Format;
+    SRV.ViewDimension = Dimension;
+    SRV.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    switch (Dimension) {
+    case D3D12_SRV_DIMENSION_TEXTURE2D:
+      SRV.Texture2D.MipLevels = 1;
+      break;
+    case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+      SRV.Texture2DArray.MipLevels = 1;
+      SRV.Texture2DArray.ArraySize = Elements;
+      break;
+    case D3D12_SRV_DIMENSION_TEXTURECUBE:
+      SRV.TextureCube.MipLevels = 1;
+      break;
+    default:
+      SRV.TextureCubeArray.MipLevels = 1;
+      SRV.TextureCubeArray.NumCubes = Elements;
+      break;
+    }
+    Device->CreateShaderResourceView(Texture, &SRV, ViewSlot(Slot));
+  };
+  constexpr auto Float4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
+  constexpr auto Float1 = DXGI_FORMAT_R32_FLOAT;
+  CreateView(0, Textures[0].Get(), Float4, D3D12_SRV_DIMENSION_TEXTURE2D, 1);
+  CreateView(1, Textures[1].Get(), Float4, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+             12);
+  CreateView(2, Textures[1].Get(), Float4, D3D12_SRV_DIMENSION_TEXTURECUBE, 1);
+  CreateView(3, Textures[1].Get(), Float4, D3D12_SRV_DIMENSION_TEXTURECUBEARRAY,
+             2);
+  CreateView(4, Textures[2].Get(), DXGI_FORMAT_R32G32B32A32_UINT,
+             D3D12_SRV_DIMENSION_TEXTURE2D, 1);
+  CreateView(5, Textures[3].Get(), Float1, D3D12_SRV_DIMENSION_TEXTURE2D, 1);
+  CreateView(6, Textures[4].Get(), Float1, D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+             12);
+  CreateView(7, Textures[4].Get(), Float1, D3D12_SRV_DIMENSION_TEXTURECUBE, 1);
+  CreateView(8, Textures[4].Get(), Float1, D3D12_SRV_DIMENSION_TEXTURECUBEARRAY,
+             2);
+  const D3D12_TEXTURE_ADDRESS_MODE Modes[] = {
+      D3D12_TEXTURE_ADDRESS_MODE_WRAP,   D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+      D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
+      D3D12_TEXTURE_ADDRESS_MODE_CLAMP,  D3D12_TEXTURE_ADDRESS_MODE_BORDER};
+  for (UINT I = 0; I < std::size(Modes); ++I) {
+    D3D12_SAMPLER_DESC Sampler{};
+    bool Compare = I >= 4;
+    Sampler.Filter = Compare ? D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT
+                             : D3D12_FILTER_MIN_MAG_MIP_POINT;
+    Sampler.AddressU = Sampler.AddressV = Sampler.AddressW = Modes[I];
+    Sampler.ComparisonFunc = Compare ? D3D12_COMPARISON_FUNC_LESS_EQUAL
+                                     : D3D12_COMPARISON_FUNC_NEVER;
+    Sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    std::memcpy(Sampler.BorderColor,
+                I == 5 ? GatherCompareBorder : GatherBorder,
+                sizeof(Sampler.BorderColor));
+    Device->CreateSampler(
+        &Sampler, D3D12_CPU_DESCRIPTOR_HANDLE{
+                      SamplerHeap->GetCPUDescriptorHandleForHeapStart().ptr +
+                      I * Device->GetDescriptorHandleIncrementSize(
+                              D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)});
+  }
+
+  D3D12_COMMAND_QUEUE_DESC QueueDesc{};
+  QueueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  ComPtr<ID3D12CommandQueue> Queue;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  ComPtr<ID3D12Fence> Fence;
+  Result = Device->CreateCommandQueue(&QueueDesc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandAllocator(QueueDesc.Type,
+                                            IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, QueueDesc.Type, Allocator.Get(),
+                                       nullptr, IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create gather command objects", Result);
+
+  D3D12_TEXTURE_COPY_LOCATION From{}, To{};
+  From.pResource = Upload.Get();
+  From.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  To.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  std::vector<D3D12_RESOURCE_BARRIER> Barriers;
+  Subresource = 0;
+  for (UINT I = 0; I < std::size(Specs); ++I) {
+    for (UINT Layer = 0; Layer < Specs[I].Layers; ++Layer, ++Subresource) {
+      From.PlacedFootprint.Offset = UINT64(Subresource) * SubresourceBytes;
+      From.PlacedFootprint.Footprint = {Specs[I].Format, Size, Size, 1, Pitch};
+      To.pResource = Textures[I].Get();
+      To.SubresourceIndex = Layer;
+      List->CopyTextureRegion(&To, 0, 0, 0, &From, nullptr);
+    }
+    D3D12_RESOURCE_BARRIER Barrier{};
+    Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    Barrier.Transition = {Textures[I].Get(),
+                          D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                          D3D12_RESOURCE_STATE_COPY_DEST,
+                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+    Barriers.push_back(Barrier);
+  }
+  List->ResourceBarrier(UINT(Barriers.size()), Barriers.data());
+  ID3D12DescriptorHeap *Heaps[] = {Views.Get(), SamplerHeap.Get()};
+  List->SetDescriptorHeaps(2, Heaps);
+  List->SetComputeRootSignature(Root.Get());
+  List->SetPipelineState(Pipeline.Get());
+  List->SetComputeRootDescriptorTable(
+      0, Views->GetGPUDescriptorHandleForHeapStart());
+  List->SetComputeRootDescriptorTable(
+      1, SamplerHeap->GetGPUDescriptorHandleForHeapStart());
+  List->SetComputeRootUnorderedAccessView(2, Out->GetGPUVirtualAddress());
+  const INT32 Programmable[] = {GatherProgrammableX, GatherProgrammableY};
+  List->SetComputeRoot32BitConstants(3, 2, Programmable, 0);
+  List->Dispatch(1, 1, 1);
+  D3D12_RESOURCE_BARRIER Barrier{};
+  Barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  Barrier.Transition = {Out.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE};
+  List->ResourceBarrier(1, &Barrier);
+  List->CopyBufferRegion(Readback.Get(), 0, Out.Get(), 0, OutBytes);
+  Result = report("Close gather list", List->Close());
+  if (FAILED(Result))
+    return Result;
+  ID3D12CommandList *Lists[] = {List.Get()};
+  Queue->ExecuteCommandLists(1, Lists);
+  Result = waitQueue(Queue.Get(), Fence.Get(), 1);
+  if (FAILED(Result))
+    return Result;
+
+  D3D12_RANGE Read{0, OutBytes};
+  Result = report("Map gather readback", Readback->Map(0, &Read, &Mapped));
+  if (FAILED(Result))
+    return Result;
+  const auto *Results = static_cast<const UINT32 *>(Mapped);
+  bool Good = true;
+  for (UINT Index = 0; Index < CaseCount; ++Index) {
+    const GatherCase &Case = GatherCases[Index];
+    std::array<double, 4> Expected = expectedGather(Case), Got;
+    for (UINT C = 0; C < 4; ++C) {
+      UINT32 Bits = Results[Index * 4 + C];
+      float Float;
+      std::memcpy(&Float, &Bits, sizeof(Float));
+      Got[C] = Case.View == GatherView::U2D ? double(Bits) : double(Float);
+    }
+    if (Got == Expected)
+      continue;
+    Good = false;
+    std::fprintf(stderr,
+                 "Gather case %u: got (%.9g, %.9g, %.9g, %.9g), expected "
+                 "(%.9g, %.9g, %.9g, %.9g)\n",
+                 Index, Got[0], Got[1], Got[2], Got[3], Expected[0],
+                 Expected[1], Expected[2], Expected[3]);
+  }
+  D3D12_RANGE NoWrite{};
+  Readback->Unmap(0, &NoWrite);
+  Result = report("Gather results", Good ? S_OK : E_FAIL);
+  if (SUCCEEDED(Result))
+    std::printf("Gather: %u cases PASS\n", CaseCount);
+  return Result;
+}
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
       Argc == 2 && std::wcscmp(Argv[1], L"--submission-admission") == 0;
@@ -14863,6 +15449,10 @@ int wmain(int Argc, wchar_t **Argv) {
   bool FormatSupport =
       ReferenceFormatSupport ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--format-support") == 0);
+  bool ReferenceGather =
+      Argc == 2 && std::wcscmp(Argv[1], L"--reference-gather") == 0;
+  bool Gather =
+      ReferenceGather || (Argc == 2 && std::wcscmp(Argv[1], L"--gather") == 0);
   bool ReferenceDuplicates =
       Argc == 2 &&
       std::wcscmp(Argv[1], L"--reference-duplicate-submissions") == 0;
@@ -16663,7 +17253,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceFences || ReferenceExplicitRemoval ||
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
-      ReferenceSharedProcess || ReferenceFormatSupport ||
+      ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
       (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
@@ -16696,13 +17286,14 @@ int wmain(int Argc, wchar_t **Argv) {
       !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
       !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
-      !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport) {
+      !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
+      !Gather) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
         "[--reference|--expect-shader-rejection|--commands|"
         "--[reference-]duplicate-submissions|--submission-admission|"
-        "--[reference-]format-support|"
+        "--[reference-]format-support|--[reference-]gather|"
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
@@ -16975,6 +17566,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (FormatSupport) {
     if (SUCCEEDED(Result))
       Result = exerciseFormatSupport(Device.Get());
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (Gather) {
+    if (SUCCEEDED(Result))
+      Result = exerciseGather(Device.Get());
     return FAILED(Result) ? 1 : 0;
   }
   if (MemoryAdmission) {

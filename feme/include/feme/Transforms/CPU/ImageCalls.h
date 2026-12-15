@@ -1099,6 +1099,17 @@ enum class ImageCallKind : uint8_t {
   /// offset operand exists, for the same reasons `SampleCubeI32` has
   /// none.
   SampleCubeArrayI32,
+  /// `feme.cpu.image.gather.cubearray.v4f32`: the `TextureCubeArray`
+  /// counterpart of `GatherCube`, adding a float `ArrayLayer` operand after
+  /// the direction vector that selects a six-layer cube element (rounded to
+  /// nearest and clamped, as `SampleCubeArray` does).
+  GatherCubeArray,
+  /// `feme.cpu.image.gather.cubearray.v4i32`: the `<4 x i32>` counterpart
+  /// of `GatherCubeArray`, mirroring `GatherCubeI32`.
+  GatherCubeArrayI32,
+  /// `feme.cpu.image.gathercmp.cubearray.v4f32`: the `TextureCubeArray`
+  /// counterpart of `GatherCmpCube`, with `GatherCubeArray`'s `ArrayLayer`.
+  GatherCmpCubeArray,
 };
 
 /// The image/sampler heap operands every `feme.cpu.image.*` call carries.
@@ -1622,6 +1633,31 @@ createGatherCubeI32(llvm::IRBuilderBase &Builder, const ImageCallEnv &Env,
                     llvm::Value *DirX, llvm::Value *DirY, llvm::Value *DirZ,
                     llvm::Value *Component, llvm::Value *Mask,
                     const llvm::Twine &Name = "");
+
+/// Builds a `feme.cpu.image.gather.cubearray.v4f32` call: `createGatherCube`
+/// plus a float \p ArrayLayer selecting the cube element.
+llvm::CallInst *createGatherCubeArray(
+    llvm::IRBuilderBase &Builder, const ImageCallEnv &Env,
+    llvm::Value *ImageIndex, llvm::Value *SamplerIndex, llvm::Value *DirX,
+    llvm::Value *DirY, llvm::Value *DirZ, llvm::Value *ArrayLayer,
+    llvm::Value *Component, llvm::Value *Mask, const llvm::Twine &Name = "");
+
+/// Builds a `feme.cpu.image.gather.cubearray.v4i32` call: the `<4 x i32>`
+/// counterpart of `createGatherCubeArray`.
+llvm::CallInst *createGatherCubeArrayI32(
+    llvm::IRBuilderBase &Builder, const ImageCallEnv &Env,
+    llvm::Value *ImageIndex, llvm::Value *SamplerIndex, llvm::Value *DirX,
+    llvm::Value *DirY, llvm::Value *DirZ, llvm::Value *ArrayLayer,
+    llvm::Value *Component, llvm::Value *Mask, const llvm::Twine &Name = "");
+
+/// Builds a `feme.cpu.image.gathercmp.cubearray.v4f32` call:
+/// `createGatherCmpCube` plus a float \p ArrayLayer selecting the cube
+/// element.
+llvm::CallInst *createGatherCmpCubeArray(
+    llvm::IRBuilderBase &Builder, const ImageCallEnv &Env,
+    llvm::Value *ImageIndex, llvm::Value *SamplerIndex, llvm::Value *DirX,
+    llvm::Value *DirY, llvm::Value *DirZ, llvm::Value *ArrayLayer,
+    llvm::Value *Dref, llvm::Value *Mask, const llvm::Twine &Name = "");
 
 /// Builds a `feme.cpu.image.gather.2d.offsets.v4f32` call (roadmap
 /// L125(n)): the `ConstOffsets` (plural) counterpart of `createGather2D`

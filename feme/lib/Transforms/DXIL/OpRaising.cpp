@@ -1355,14 +1355,16 @@ bool raiseTypedBufferLoad(CallInst &CI) {
 // (64)/`SampleCmpLevelZero` (65), `TextureLoad` (66) and
 // `GetDimensions`' width/height fields (72, via
 // `int_dx_resource_getdimensions_x`/`_xy`), plus sampled 1D/array, 2D or cube
-// explicit mips/counts via `_levels_x`/`_levels_xy`. Gather is outside this
-// raiser's scope. Gradient sampling preserves spatial/direction
-// derivatives/clamp; heap-backed FP32 1D/2D/3D/cube (including arrays) executes
-// on CPU. Biased sampling preserves bias/clamp; CPU lowering is
-// stage/shape-limited. Implicit comparison preserves the wire clamp but
-// requires derivative-aware CPU lowering. Heap-backed scalar FP32 1D/2D/cube
-// (and array) comparison executes in fragment stages; level zero also supports
-// compute.
+// explicit mips/counts via `_levels_x`/`_levels_xy`. `TextureGather` (73)
+// and `TextureGatherCmp` (74) raise to `int_dx_resource_gather`/
+// `_gather_cmp`, whose forward lowering LLVM's DirectX backend does not yet
+// implement; FeMe defines the inverse mapping itself. Gradient sampling
+// preserves spatial/direction derivatives/clamp; heap-backed FP32 1D/2D/3D/cube
+// (including arrays) executes on CPU. Biased sampling preserves bias/clamp; CPU
+// lowering is stage/shape-limited. Implicit comparison preserves the wire clamp
+// but requires derivative-aware CPU lowering. Heap-backed scalar FP32
+// 1D/2D/cube (and array) comparison executes in fragment stages; level zero
+// also supports compute.
 //===----------------------------------------------------------------------===//
 
 /// The number of texture coordinate components DXIL's sample/load ops
@@ -1745,6 +1747,89 @@ bool raiseSampleCmp(CallInst &CI, bool IsLevelZero) {
   Value *Loaded = Builder.CreateCall(SampleFn, Args);
   if (!replaceResRetExtracts(CI, 1, Loaded, Builder))
     llvm_unreachable("comparison result uses were validated before mutation");
+  CI.eraseFromParent();
+  return true;
+}
+
+/// Raises `TextureGather` (73) or `TextureGatherCmp` (74) into
+/// `llvm.dx.resource.gather`/`gather_cmp`. A gather always returns four
+/// values -- one per footprint texel -- whatever the texture's own width, so
+/// every value field is accepted; a status read leaves the call unraised.
+/// Offsets are kept as-is, including non-constant (programmable) ones.
+bool raiseTextureGather(CallInst &CI, bool IsCmp) {
+  // opcode, Handle, Sampler, Coord0-3, Offset0-1, Channel[, CompareValue]
+  if (CI.arg_size() != (IsCmp ? 11u : 10u))
+    return false;
+  auto *RetTy = dyn_cast<StructType>(CI.getType());
+  if (!RetTy || RetTy->getNumElements() != 5 ||
+      !RetTy->getElementType(4)->isIntegerTy(32))
+    return false;
+  Type *ScalarTy = RetTy->getElementType(0);
+  if (!ScalarTy->isFloatTy() && !ScalarTy->isIntegerTy(32))
+    return false;
+  for (unsigned I = 1; I < 4; ++I)
+    if (RetTy->getElementType(I) != ScalarTy)
+      return false;
+  if (IsCmp && !ScalarTy->isFloatTy())
+    return false;
+
+  Value *Handle = lookThroughCastHandle(CI.getArgOperand(1));
+  auto *HandleTy =
+      Handle ? dyn_cast<dxil::TextureExtType>(Handle->getType()) : nullptr;
+  Value *Sampler = lookThroughCastHandle(CI.getArgOperand(2));
+  auto *SamplerTy =
+      Sampler ? dyn_cast<dxil::SamplerExtType>(Sampler->getType()) : nullptr;
+  if (!HandleTy || HandleTy->getNumTypeParameters() != 1 ||
+      HandleTy->getNumIntParameters() < 4 || !SamplerTy ||
+      !SamplerTy->getNumIntParameters() ||
+      (IsCmp && SamplerTy->getIntParameter(0) !=
+                    static_cast<unsigned>(dxil::SamplerType::Comparison)) ||
+      HandleTy->getResourceType()->getScalarType() != ScalarTy)
+    return false;
+  auto Dim = HandleTy->getDimension();
+  if (Dim != dxil::ResourceKind::Texture2D &&
+      Dim != dxil::ResourceKind::Texture2DArray &&
+      Dim != dxil::ResourceKind::TextureCube &&
+      Dim != dxil::ResourceKind::TextureCubeArray)
+    return false;
+  unsigned NumCoords = getTextureCoordComponents(Dim);
+  unsigned NumOffsets = getTextureOffsetComponents(Dim);
+  for (unsigned I = 0; I != NumCoords; ++I)
+    if (!CI.getArgOperand(3 + I)->getType()->isFloatTy())
+      return false;
+  for (unsigned I = 0; I != NumOffsets; ++I)
+    if (!CI.getArgOperand(7 + I)->getType()->isIntegerTy(32))
+      return false;
+  auto *Channel = dyn_cast<ConstantInt>(CI.getArgOperand(9));
+  if (!Channel || Channel->getZExtValue() > 3 ||
+      (IsCmp && !CI.getArgOperand(10)->getType()->isFloatTy()) ||
+      !getResRetExtracts(CI, 4))
+    return false;
+
+  IRBuilder<> Builder(&CI);
+  SmallVector<Value *, 4> Coords;
+  for (unsigned I = 0; I != NumCoords; ++I)
+    Coords.push_back(CI.getArgOperand(3 + I));
+  SmallVector<Value *, 2> Offsets;
+  for (unsigned I = 0; I != NumOffsets; ++I)
+    Offsets.push_back(CI.getArgOperand(7 + I));
+  Value *Coord = packTextureVector(Builder, Coords);
+  Value *Offset = packTextureVector(Builder, Offsets);
+  if (!Offset)
+    Offset = PoisonValue::get(Builder.getInt32Ty());
+  Type *ResultTy = FixedVectorType::get(ScalarTy, 4);
+  auto *GatherFn = Intrinsic::getOrInsertDeclaration(
+      CI.getModule(),
+      IsCmp ? Intrinsic::dx_resource_gather_cmp : Intrinsic::dx_resource_gather,
+      {ResultTy, HandleTy, SamplerTy, Coord->getType(), Offset->getType()});
+  SmallVector<Value *, 6> Args = {Handle, Sampler, Coord};
+  if (IsCmp)
+    Args.push_back(CI.getArgOperand(10));
+  Args.push_back(Channel);
+  Args.push_back(Offset);
+  Value *Gathered = Builder.CreateCall(GatherFn, Args);
+  if (!replaceResRetExtracts(CI, 4, Gathered, Builder))
+    llvm_unreachable("gather result uses were validated before mutation");
   CI.eraseFromParent();
   return true;
 }
@@ -2452,6 +2537,12 @@ bool raiseResourceOps(Module &M) {
   });
   Changed |= forEachDXOpCall(65, [](CallInst &CI) { // SampleCmpLevelZero
     return raiseSampleCmp(CI, /*IsLevelZero=*/true);
+  });
+  Changed |= forEachDXOpCall(73, [](CallInst &CI) { // TextureGather
+    return raiseTextureGather(CI, /*IsCmp=*/false);
+  });
+  Changed |= forEachDXOpCall(74, [](CallInst &CI) { // TextureGatherCmp
+    return raiseTextureGather(CI, /*IsCmp=*/true);
   });
   Changed |= forEachDXOpCall(66, [](CallInst &CI) { // TextureLoad
     return raiseTextureLoad(CI);

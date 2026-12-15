@@ -11974,6 +11974,52 @@ FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
     float DirZ, float Dref,
     _Bool Mask) asm("feme.cpu.image.gathercmp.cube.v4f32");
 
+// The shared body of the `TextureCube`/`TextureCubeArray` depth-comparison
+// gathers: \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTGatherCmpCubeAt(const FemeRTImageDescriptor *Img,
+                      const FemeRTSamplerDescriptor *Samp, uint32_t LayerBase,
+                      float DirX, float DirY, float DirZ, float Dref) {
+  FemeRTCubeFace CF = femeRTSelectCubeFace(DirX, DirY, DirZ);
+  _Bool IsFixedPointDepth = femeRTIsFixedPointDepthFormat(Img->Format);
+  int32_t Size;
+  FemeRTCubeBilinearSupport S =
+      femeRTComputeCubeBilinearSupport(Img, CF.U, CF.V, /*Level=*/0, &Size);
+  _Bool Amb00 = 0, Amb10 = 0, Amb01 = 0, Amb11 = 0;
+  FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
+      /*ApplySwizzle=*/0);
+  FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
+      /*ApplySwizzle=*/0);
+  FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
+      /*ApplySwizzle=*/0);
+  FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
+      /*ApplySwizzle=*/0);
+  // At most one of the four taps can ever be the doubly-out-of-bounds
+  // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
+  if (Amb00)
+    T00 = (T10 + T01 + T11) * (1.0f / 3.0f);
+  else if (Amb10)
+    T10 = (T00 + T01 + T11) * (1.0f / 3.0f);
+  else if (Amb01)
+    T01 = (T00 + T10 + T11) * (1.0f / 3.0f);
+  else if (Amb11)
+    T11 = (T00 + T10 + T01) * (1.0f / 3.0f);
+  FemeRTv4f32 Result;
+  Result[0] =
+      femeRTApplyCompare(Samp->CompareFunc, Dref, T01[0], IsFixedPointDepth);
+  Result[1] =
+      femeRTApplyCompare(Samp->CompareFunc, Dref, T11[0], IsFixedPointDepth);
+  Result[2] =
+      femeRTApplyCompare(Samp->CompareFunc, Dref, T10[0], IsFixedPointDepth);
+  Result[3] =
+      femeRTApplyCompare(Samp->CompareFunc, Dref, T00[0], IsFixedPointDepth);
+  return Result;
+}
+
 __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
     const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
     const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
@@ -11989,44 +12035,40 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeV4F32(
     return Zero;
   FemeRTSamplerDescriptor Samp =
       femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
-  FemeRTCubeFace CF = femeRTSelectCubeFace(DirX, DirY, DirZ);
-  _Bool IsFixedPointDepth = femeRTIsFixedPointDepthFormat(Img.Format);
-  int32_t Size;
-  FemeRTCubeBilinearSupport S =
-      femeRTComputeCubeBilinearSupport(&Img, CF.U, CF.V, /*Level=*/0, &Size);
-  _Bool Amb00 = 0, Amb10 = 0, Amb01 = 0, Amb11 = 0;
-  FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y0, Size, &Amb00,
-      /*ApplySwizzle=*/0);
-  FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y0, Size, &Amb10,
-      /*ApplySwizzle=*/0);
-  FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y1, Size, &Amb01,
-      /*ApplySwizzle=*/0);
-  FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y1, Size, &Amb11,
-      /*ApplySwizzle=*/0);
-  // At most one of the four taps can ever be the doubly-out-of-bounds
-  // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
-  if (Amb00)
-    T00 = (T10 + T01 + T11) * (1.0f / 3.0f);
-  else if (Amb10)
-    T10 = (T00 + T01 + T11) * (1.0f / 3.0f);
-  else if (Amb01)
-    T01 = (T00 + T10 + T11) * (1.0f / 3.0f);
-  else if (Amb11)
-    T11 = (T00 + T10 + T01) * (1.0f / 3.0f);
-  FemeRTv4f32 Result;
-  Result[0] =
-      femeRTApplyCompare(Samp.CompareFunc, Dref, T01[0], IsFixedPointDepth);
-  Result[1] =
-      femeRTApplyCompare(Samp.CompareFunc, Dref, T11[0], IsFixedPointDepth);
-  Result[2] =
-      femeRTApplyCompare(Samp.CompareFunc, Dref, T10[0], IsFixedPointDepth);
-  Result[3] =
-      femeRTApplyCompare(Samp.CompareFunc, Dref, T00[0], IsFixedPointDepth);
-  return Result;
+  return femeRTGatherCmpCubeAt(&Img, &Samp, /*LayerBase=*/0, DirX, DirY, DirZ,
+                               Dref);
+}
+
+// `feme.cpu.image.gathercmp.cubearray.v4f32`: the `TextureCubeArray`
+// counterpart of `femeCpuImageGatherCmpCubeV4F32` above. `ArrayLayer`
+// selects a cube element (rounded to nearest and clamped, as
+// `femeCpuImageSampleCubeArrayV4F32` does) whose six faces the footprint
+// then remaps across seamlessly.
+FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, float Dref,
+    _Bool Mask) asm("feme.cpu.image.gathercmp.cubearray.v4f32");
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCmpCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, float Dref, _Bool Mask) {
+  FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
+  if (!Mask)
+    return Zero;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  if (!Img.Data || !(Img.Flags & 1u) ||
+      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
+    return Zero;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
+  return femeRTGatherCmpCubeAt(&Img, &Samp, /*LayerBase=*/CubeIndex * 6, DirX,
+                               DirY, DirZ, Dref);
 }
 
 // `feme.cpu.image.gather.cube.v4f32` (roadmap H124r): `TextureCube`
@@ -12051,42 +12093,32 @@ FemeRTv4f32 femeCpuImageGatherCubeV4F32(
     float DirZ, int32_t Component,
     _Bool Mask) asm("feme.cpu.image.gather.cube.v4f32");
 
-__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, int32_t Component, _Bool Mask) {
-  FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
-  if (!Mask)
-    return Zero;
-  FemeRTImageDescriptor Img =
-      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
-  if (!Img.Data || !(Img.Flags & 1u) ||
-      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
-    return Zero;
-  FemeRTSamplerDescriptor Samp =
-      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
-  (void)Samp; // See doc comment above.
+// The shared body of the `TextureCube`/`TextureCubeArray` floating-point
+// gathers:
+// \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4f32
+femeRTGatherCubeV4F32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
+                        float DirX, float DirY, float DirZ, int32_t Component) {
   FemeRTCubeFace CF = femeRTSelectCubeFace(DirX, DirY, DirZ);
   uint32_t Chan = (uint32_t)Component > 3u ? 3u : (uint32_t)Component;
   int32_t Size;
   FemeRTCubeBilinearSupport S =
-      femeRTComputeCubeBilinearSupport(&Img, CF.U, CF.V, /*Level=*/0, &Size);
+      femeRTComputeCubeBilinearSupport(Img, CF.U, CF.V, /*Level=*/0, &Size);
   _Bool Amb00 = 0, Amb10 = 0, Amb01 = 0, Amb11 = 0;
   // Roadmap L125(g)/L125(j): each gathered neighbor is swizzled before
   // `Chan` selects from it, and its footprint is remapped seamlessly
   // across a cube face edge instead of being clamped in place.
   FemeRTv4f32 T00 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y0, Size, &Amb00,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
       /*ApplySwizzle=*/1);
   FemeRTv4f32 T10 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y0, Size, &Amb10,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
       /*ApplySwizzle=*/1);
   FemeRTv4f32 T01 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y1, Size, &Amb01,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
       /*ApplySwizzle=*/1);
   FemeRTv4f32 T11 = femeRTFetchCubeSeamlessTexel(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y1, Size, &Amb11,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
       /*ApplySwizzle=*/1);
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
@@ -12106,6 +12138,58 @@ __attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
   return Result;
 }
 
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
+  if (!Mask)
+    return Zero;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  if (!Img.Data || !(Img.Flags & 1u) ||
+      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
+    return Zero;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  (void)Samp; // See doc comment above.
+  return femeRTGatherCubeV4F32At(&Img, /*LayerBase=*/0, DirX, DirY, DirZ,
+                                 Component);
+}
+
+// `feme.cpu.image.gather.cubearray.v4f32`: the `TextureCubeArray` counterpart
+// of `femeCpuImageGatherCubeV4F32` above. `ArrayLayer` selects a cube element
+// (rounded to nearest and clamped) whose six faces the footprint then remaps
+// across seamlessly.
+FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4f32");
+
+__attribute__((always_inline)) FemeRTv4f32 femeCpuImageGatherCubeArrayV4F32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  FemeRTv4f32 Zero = {0.0f, 0.0f, 0.0f, 0.0f};
+  if (!Mask)
+    return Zero;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  if (!Img.Data || !(Img.Flags & 1u) ||
+      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
+    return Zero;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  (void)Samp;
+  uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
+  return femeRTGatherCubeV4F32At(&Img, /*LayerBase=*/CubeIndex * 6, DirX, DirY,
+                                 DirZ, Component);
+}
+
 // `feme.cpu.image.gather.cube.v4i32` (roadmap L125(k)): the
 // integer-channel counterpart of `femeCpuImageGatherCubeV4F32` above --
 // identical seamless-cross-face footprint/result-ordering structure (see
@@ -12121,39 +12205,28 @@ FemeRTv4i32 femeCpuImageGatherCubeV4I32(
     float DirZ, int32_t Component,
     _Bool Mask) asm("feme.cpu.image.gather.cube.v4i32");
 
-__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
-    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
-    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
-    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
-    float DirZ, int32_t Component, _Bool Mask) {
-  FemeRTv4i32 Zero = {0, 0, 0, 0};
-  if (!Mask)
-    return Zero;
-  FemeRTImageDescriptor Img =
-      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
-  if (!Img.Data || !(Img.Flags & 1u) ||
-      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
-    return Zero;
-  FemeRTSamplerDescriptor Samp =
-      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
-  (void)Samp; // See femeCpuImageGatherCubeV4F32's own doc comment.
+// The shared body of the `TextureCube`/`TextureCubeArray` integer gathers:
+// \p LayerBase is the first of the six faces of the selected cube.
+__attribute__((always_inline)) static FemeRTv4i32
+femeRTGatherCubeV4I32At(const FemeRTImageDescriptor *Img, uint32_t LayerBase,
+                        float DirX, float DirY, float DirZ, int32_t Component) {
   FemeRTCubeFace CF = femeRTSelectCubeFace(DirX, DirY, DirZ);
   uint32_t Chan = (uint32_t)Component > 3u ? 3u : (uint32_t)Component;
   int32_t Size;
   FemeRTCubeBilinearSupport S =
-      femeRTComputeCubeBilinearSupport(&Img, CF.U, CF.V, /*Level=*/0, &Size);
+      femeRTComputeCubeBilinearSupport(Img, CF.U, CF.V, /*Level=*/0, &Size);
   _Bool Amb00 = 0, Amb10 = 0, Amb01 = 0, Amb11 = 0;
   FemeRTv4i32 T00 = femeRTFetchCubeSeamlessTexelI32(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y0, Size, &Amb00,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y0, Size, &Amb00,
       /*ApplySwizzle=*/1);
   FemeRTv4i32 T10 = femeRTFetchCubeSeamlessTexelI32(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y0, Size, &Amb10,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y0, Size, &Amb10,
       /*ApplySwizzle=*/1);
   FemeRTv4i32 T01 = femeRTFetchCubeSeamlessTexelI32(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X0, S.Y1, Size, &Amb01,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X0, S.Y1, Size, &Amb01,
       /*ApplySwizzle=*/1);
   FemeRTv4i32 T11 = femeRTFetchCubeSeamlessTexelI32(
-      &Img, /*Level=*/0, /*LayerBase=*/0, CF.Face, S.X1, S.Y1, Size, &Amb11,
+      Img, /*Level=*/0, LayerBase, CF.Face, S.X1, S.Y1, Size, &Amb11,
       /*ApplySwizzle=*/1);
   // At most one of the four taps can ever be the doubly-out-of-bounds
   // corner -- see femeRTSampleCubeLinearAtLevel's own identical comment.
@@ -12171,6 +12244,58 @@ __attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
   Result[2] = T10[Chan];
   Result[3] = T00[Chan];
   return Result;
+}
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, int32_t Component, _Bool Mask) {
+  FemeRTv4i32 Zero = {0, 0, 0, 0};
+  if (!Mask)
+    return Zero;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  if (!Img.Data || !(Img.Flags & 1u) ||
+      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
+    return Zero;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  (void)Samp; // See femeCpuImageGatherCubeV4F32's own doc comment.
+  return femeRTGatherCubeV4I32At(&Img, /*LayerBase=*/0, DirX, DirY, DirZ,
+                                 Component);
+}
+
+// `feme.cpu.image.gather.cubearray.v4i32`: the `TextureCubeArray` counterpart
+// of `femeCpuImageGatherCubeV4I32` above. `ArrayLayer` selects a cube element
+// (rounded to nearest and clamped) whose six faces the footprint then remaps
+// across seamlessly.
+FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component,
+    _Bool Mask) asm("feme.cpu.image.gather.cubearray.v4i32");
+
+__attribute__((always_inline)) FemeRTv4i32 femeCpuImageGatherCubeArrayV4I32(
+    const FemeRTImageDescriptor *ImageHeap, uint32_t ImageHeapCount,
+    const FemeRTSamplerDescriptor *SamplerHeap, uint32_t SamplerHeapCount,
+    uint32_t ImageIndex, uint32_t SamplerIndex, float DirX, float DirY,
+    float DirZ, float ArrayLayer, int32_t Component, _Bool Mask) {
+  FemeRTv4i32 Zero = {0, 0, 0, 0};
+  if (!Mask)
+    return Zero;
+  FemeRTImageDescriptor Img =
+      femeRTLoadImageDescriptor(ImageHeap, ImageHeapCount, ImageIndex);
+  if (!Img.Data || !(Img.Flags & 1u) ||
+      Img.ArrayLayers < 6) // FEME_IMAGE_SAMPLED.
+    return Zero;
+  FemeRTSamplerDescriptor Samp =
+      femeRTLoadSamplerDescriptor(SamplerHeap, SamplerHeapCount, SamplerIndex);
+  (void)Samp;
+  uint32_t CubeIndex = femeRTRoundClampLayer(Img.ArrayLayers / 6, ArrayLayer);
+  return femeRTGatherCubeV4I32At(&Img, /*LayerBase=*/CubeIndex * 6, DirX, DirY,
+                                 DirZ, Component);
 }
 
 // `feme.cpu.image.sample.cubearray.v4f32` (roadmap H7b-a): the

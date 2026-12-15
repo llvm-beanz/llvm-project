@@ -1705,6 +1705,50 @@ TEST_F(ImageCallsTest, MatchesGatherCubeCall) {
       cast<FixedVectorType>(CI->getType())->getElementType()->isFloatTy());
 }
 
+// The `TextureCubeArray` gathers add a cube-element `ArrayLayer` to the
+// `Cube` gathers' direction vector.
+TEST_F(ImageCallsTest, MatchesGatherCubeArrayCalls) {
+  IRBuilder<> Builder(BB);
+  ImageCallEnv Env = makeEnv(Builder);
+  Value *X = ConstantFP::get(Builder.getFloatTy(), 1.0);
+  Value *Y = ConstantFP::get(Builder.getFloatTy(), 0.5);
+  Value *Z = ConstantFP::get(Builder.getFloatTy(), -0.5);
+  Value *Layer = ConstantFP::get(Builder.getFloatTy(), 2.0);
+  Value *Dref = ConstantFP::get(Builder.getFloatTy(), 0.25);
+  CallInst *Float = createGatherCubeArray(
+      Builder, Env, Builder.getInt32(3), Builder.getInt32(4), X, Y, Z, Layer,
+      Builder.getInt32(2), Builder.getInt1(true));
+  CallInst *Int = createGatherCubeArrayI32(
+      Builder, Env, Builder.getInt32(3), Builder.getInt32(4), X, Y, Z, Layer,
+      Builder.getInt32(3), Builder.getInt1(true));
+  CallInst *Cmp = createGatherCmpCubeArray(Builder, Env, Builder.getInt32(3),
+                                           Builder.getInt32(4), X, Y, Z, Layer,
+                                           Dref, Builder.getInt1(false));
+  Builder.CreateRetVoid();
+
+  for (auto [CI, Kind] : {std::pair{Float, ImageCallKind::GatherCubeArray},
+                          std::pair{Int, ImageCallKind::GatherCubeArrayI32},
+                          std::pair{Cmp, ImageCallKind::GatherCmpCubeArray}}) {
+    std::optional<MatchedImageCall> Matched = matchImageCall(*CI);
+    ASSERT_TRUE(Matched);
+    EXPECT_EQ(Matched->Kind, Kind);
+    EXPECT_EQ(Matched->Call, CI);
+    EXPECT_EQ(Matched->Env.SamplerHeap, Env.SamplerHeap);
+    EXPECT_EQ(Matched->ImageIndex, Builder.getInt32(3));
+    EXPECT_EQ(Matched->SamplerIndex, Builder.getInt32(4));
+    EXPECT_EQ(Matched->U, X);
+    EXPECT_EQ(Matched->V, Y);
+    EXPECT_EQ(Matched->W, Z);
+    EXPECT_EQ(Matched->ArrayLayer, Layer);
+  }
+  EXPECT_EQ(matchImageCall(*Float)->Component, Builder.getInt32(2));
+  EXPECT_EQ(matchImageCall(*Int)->Component, Builder.getInt32(3));
+  EXPECT_TRUE(
+      cast<FixedVectorType>(Int->getType())->getElementType()->isIntegerTy(32));
+  EXPECT_EQ(matchImageCall(*Cmp)->Dref, Dref);
+  EXPECT_EQ(matchImageCall(*Cmp)->Mask, Builder.getInt1(false));
+}
+
 // `createGather2DI32`'s own `feme.cpu.image.gather.2d.v4i32` call
 // (roadmap L125(k)): the integer-channel counterpart of `ImageCallKind::
 // Gather2D`, identical operand shape, but returning `<4 x i32>`.

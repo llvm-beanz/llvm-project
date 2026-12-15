@@ -212,7 +212,8 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
   *Support = 0;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
   // Report only capabilities this driver executes; render-target, blend,
-  // multisample, vertex-buffer, gather and display bits stay clear.
+  // multisample, vertex-buffer and display bits stay clear. Like stock, gather
+  // follows filtered sampling: integer formats keep it clear.
   if (Format == DXGI_FORMAT_UNKNOWN || warpFormatElementSize(Format))
     *Support = D3D12DDI_FORMAT_SUPPORT_BUFFER;
   if (typedBufferUAVSupported(Format))
@@ -220,7 +221,8 @@ void APIENTRY checkFormat(D3D12DDI_HDEVICE Device, DXGI_FORMAT Format,
         D3D12DDI_FORMAT_SUPPORT_UAV_READS | D3D12DDI_FORMAT_SUPPORT_UAV_WRITES;
   if (feme::probe::warpTextureViewFormatCompatible(Format, Format) &&
       feme::probe::warpFormatComponentType(Format) == 1)
-    *Support |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE;
+    *Support |= D3D12DDI_FORMAT_SUPPORT_SHADER_SAMPLE |
+                D3D12DDI_FORMAT_SUPPORT_SHADER_GATHER;
 #else
   (void)Format;
 #endif

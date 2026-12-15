@@ -207,6 +207,18 @@ using GatherCubeI32Fn = void (*)(const FemeImageDescriptor *, uint32_t,
                                  const FemeSamplerDescriptor *, uint32_t,
                                  uint32_t, uint32_t, float, float, float,
                                  int32_t, bool, void *);
+/// `feme.cpu.image.gather.cubearray.v4f32`: `GatherCubeFn` plus a cube-element
+/// `ArrayLayer` after the direction.
+using GatherCubeArrayFn = void (*)(const FemeImageDescriptor *, uint32_t,
+                                   const FemeSamplerDescriptor *, uint32_t,
+                                   uint32_t, uint32_t, float, float, float,
+                                   float, int32_t, bool, void *);
+/// `feme.cpu.image.gathercmp.cubearray.v4f32`: `GatherCmpCubeFn` plus a
+/// cube-element `ArrayLayer` before `Dref`.
+using GatherCmpCubeArrayFn = void (*)(const FemeImageDescriptor *, uint32_t,
+                                      const FemeSamplerDescriptor *, uint32_t,
+                                      uint32_t, uint32_t, float, float, float,
+                                      float, float, bool, void *);
 /// Roadmap L52a: the ordinary (non-comparison) `Texture1D` counterpart of
 /// `SampleFn` -- a single `U` coordinate, no `ConstOffset` (mirroring
 /// `SampleArrayFn`'s own simpler scope, see `ImageCallKind::Sample1D`'s
@@ -3691,6 +3703,73 @@ TEST_F(ImageSamplingTest, GatherCubeI32IsolatesNamedFace) {
   EXPECT_EQ(Face1[1], 8); // T(X1,Y1)
   EXPECT_EQ(Face1[2], 9); // T(X1,Y0)
   EXPECT_EQ(Face1[3], 1); // T(X0,Y0)
+}
+
+// Cube-array gathers select a whole cube by the rounded, clamped element
+// index, then the face by direction.
+TEST_F(ImageSamplingTest, GatherCubeArrayIsolatesNamedCube) {
+  float Storage[12][2][2][4] = {};
+  for (unsigned Cube = 0; Cube < 2; ++Cube)
+    for (unsigned Y = 0; Y < 2; ++Y)
+      for (unsigned X = 0; X < 2; ++X) {
+        float Value = static_cast<float>(Cube * 10 + Y * 2 + X + 1);
+        Storage[Cube * 6][Y][X][1] = Value;
+      }
+  FemeImageSubresourceLayout Layout;
+  FemeImageDescriptor Img =
+      makeImage2DArray(Storage, sizeof(Storage), 2, 2, 12,
+                       ResourceFormat::R32G32B32A32_FLOAT, Layout);
+  FemeImageDescriptor ImageHeap[1] = {Img};
+  FemeSamplerDescriptor SamplerHeap[1] = {
+      makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge)};
+
+  GatherCubeArrayFn Gather = resolve<GatherCubeArrayFn>(
+      addWrapper("gather_cube_array", "feme.cpu.image.gather.cubearray.v4f32"));
+  float Out[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+  // Element 0.7 rounds to cube 1; its +X face holds 11..14 in green.
+  Gather(ImageHeap, 1, SamplerHeap, 1, 0, 0, 1.0f, 0.0f, 0.0f, 0.7f,
+         /*Component=*/1, true, Out);
+  EXPECT_FLOAT_EQ(Out[0], 13.0f); // T(X0,Y1)
+  EXPECT_FLOAT_EQ(Out[1], 14.0f); // T(X1,Y1)
+  EXPECT_FLOAT_EQ(Out[2], 12.0f); // T(X1,Y0)
+  EXPECT_FLOAT_EQ(Out[3], 11.0f); // T(X0,Y0)
+  // Element 5 clamps to cube 1 too; element -3 clamps to cube 0.
+  Gather(ImageHeap, 1, SamplerHeap, 1, 0, 0, 1.0f, 0.0f, 0.0f, 5.0f, 1, true,
+         Out);
+  EXPECT_FLOAT_EQ(Out[3], 11.0f);
+  Gather(ImageHeap, 1, SamplerHeap, 1, 0, 0, 1.0f, 0.0f, 0.0f, -3.0f, 1, true,
+         Out);
+  EXPECT_FLOAT_EQ(Out[3], 1.0f);
+}
+
+TEST_F(ImageSamplingTest, GatherCmpCubeArrayIsolatesNamedCube) {
+  float Storage[12][2][2][4] = {};
+  for (unsigned Y = 0; Y < 2; ++Y)
+    for (unsigned X = 0; X < 2; ++X) {
+      Storage[0][Y][X][0] = 1.0f;
+      Storage[6][Y][X][0] = 0.1f * (Y * 2 + X);
+    }
+  FemeImageSubresourceLayout Layout;
+  FemeImageDescriptor Img =
+      makeImage2DArray(Storage, sizeof(Storage), 2, 2, 12,
+                       ResourceFormat::R32G32B32A32_FLOAT, Layout);
+  FemeImageDescriptor ImageHeap[1] = {Img};
+  FemeSamplerDescriptor Samp =
+      makeSampler(SamplerFilter::Linear, SamplerAddressMode::ClampToEdge);
+  Samp.Flags |= FEME_SAMPLER_COMPARE_ENABLE;
+  Samp.CompareFunc = static_cast<uint32_t>(SamplerCompareFunc::LessEqual);
+  FemeSamplerDescriptor SamplerHeap[1] = {Samp};
+  float Out[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+
+  GatherCmpCubeArrayFn GatherCmp = resolve<GatherCmpCubeArrayFn>(addWrapper(
+      "gathercmp_cube_array", "feme.cpu.image.gathercmp.cubearray.v4f32"));
+  // Cube 1's red holds 0.0, 0.1, 0.2, 0.3: only the last two pass 0.15 <= T.
+  GatherCmp(ImageHeap, 1, SamplerHeap, 1, 0, 0, 1.0f, 0.0f, 0.0f, 1.0f, 0.15f,
+            true, Out);
+  EXPECT_FLOAT_EQ(Out[0], 1.0f); // C(X0,Y1)
+  EXPECT_FLOAT_EQ(Out[1], 1.0f); // C(X1,Y1)
+  EXPECT_FLOAT_EQ(Out[2], 0.0f); // C(X1,Y0)
+  EXPECT_FLOAT_EQ(Out[3], 0.0f); // C(X0,Y0)
 }
 
 // Roadmap L125(j): `TextureCube::Gather`'s own 2x2 footprint must remap
