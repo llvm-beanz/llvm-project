@@ -591,11 +591,14 @@ RasterVertex lerpVertex(const RasterVertex &A, const RasterVertex &B, float T,
         A.ClipDistances[I] + (B.ClipDistances[I] - A.ClipDistances[I]) * T;
   Out.CullDistances = A.CullDistances;
   Out.Varyings.resize(A.Varyings.size());
+  // A `Flat` varying keeps \p A's value: line callers pass the provoking
+  // vertex as \p A, and `clipTriangle` restores the provoking value itself.
   unsigned Idx = 0;
   for (const LinkedVarying &V : Varyings) {
     for (unsigned Row = 0; Row != V.RowCount; ++Row) {
       for (unsigned C = 0; C != V.ComponentCount; ++C, ++Idx) {
-        if (V.ComponentType == SignatureComponentType::Float) {
+        if (V.ComponentType == SignatureComponentType::Float &&
+            V.Interpolation != SignatureInterpolationMode::Flat) {
           float Av, Bv;
           memcpy(&Av, &A.Varyings[Idx], 4);
           memcpy(&Bv, &B.Varyings[Idx], 4);
@@ -3378,7 +3381,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         return ArcAccum;
       float ArcEnd = ArcAccum + Len;
 
-      if (Raster.LineMode == LineRasterizationMode::Bresenham) {
+      if (Raster.LineMode == LineRasterizationMode::Bresenham ||
+          Raster.LineMode == LineRasterizationMode::D3DAliased) {
         // `Bresenham` mode walks the integer pixel grid directly
         // (`LineRasterizationMode`'s comment). Per the spec's "Bresenham
         // Line Segment Rasterization" section (roadmap L312), a width-1
@@ -3392,8 +3396,11 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // fragment -- the spec's "preferred method" of attribute
         // interpolation for wide Bresenham lines.
         bool XMajor = std::abs(Dx) >= std::abs(Dy);
-        int32_t W = std::clamp(
-            static_cast<int32_t>(std::lround(Raster.LineWidth)), 1, 64);
+        int32_t W = Raster.LineMode == LineRasterizationMode::D3DAliased
+                        ? 1
+                        : std::clamp(static_cast<int32_t>(
+                                         std::lround(Raster.LineWidth)),
+                                     1, 64);
         float MinorOffset = (W - 1) * 0.5f;
         std::array<float, 2> P0a = P0, P1a = P1;
         if (XMajor) {
@@ -3487,6 +3494,99 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
           }
           StippleCounter += 1.0f;
         };
+        if (Raster.LineMode == LineRasterizationMode::D3DAliased) {
+          // See `LineRasterizationMode::D3DAliased` for the rule.
+          auto InDiamond = [XMajor](float X, float Y, float CX, float CY) {
+            float Dist = std::abs(X - CX) + std::abs(Y - CY);
+            bool Inclusive = Y > CY || (Y == CY && !XMajor && X > CX);
+            return Inclusive ? Dist <= 0.5f : Dist < 0.5f;
+          };
+          float C0X = std::ceil(P0[0]) - 0.5f, C0Y = std::ceil(P0[1]) - 0.5f;
+          float C1X = std::ceil(P1[0]) - 0.5f, C1Y = std::ceil(P1[1]) - 0.5f;
+          bool StartIn = InDiamond(P0[0], P0[1], C0X, C0Y);
+          bool EndIn = InDiamond(P1[0], P1[1], C1X, C1Y);
+          if (StartIn && EndIn && C0X == C1X && C0Y == C1Y)
+            return ArcAccum;
+          float SX = P0[0], SY = P0[1], LDx = Dx, LDy = Dy;
+          constexpr float Nudge = 1.0f / 256.0f;
+          // Moves the start (\p MoveStart) or the end of the segment so its
+          // major coordinate lands \p Nudge before the center (\p CX, \p CY)
+          // in the direction of travel, keeping the segment's slope.
+          auto Pull = [&](float CX, float CY, bool MoveStart) {
+            float PX = MoveStart ? SX : SX + LDx;
+            float PY = MoveStart ? SY : SY + LDy;
+            float AX, AY;
+            if (XMajor) {
+              AX = (PX - CX) + (LDx > 0 ? Nudge : -Nudge);
+              AY = (LDy / LDx) * AX;
+            } else {
+              AY = (PY - CY) + (LDy > 0 ? Nudge : -Nudge);
+              AX = (LDx / LDy) * AY;
+            }
+            if (MoveStart) {
+              SX -= AX;
+              SY -= AY;
+              LDx += AX;
+              LDy += AY;
+            } else {
+              LDx -= AX;
+              LDy -= AY;
+            }
+          };
+          if (StartIn)
+            Pull(C0X, C0Y, /*MoveStart=*/true);
+          if (EndIn)
+            Pull(C1X, C1Y, /*MoveStart=*/false);
+          const float Half = 0.5f;
+          const float HalfInclusive = std::nextafter(0.5f, 1.0f);
+          float RightLimit = XMajor ? Half : HalfInclusive;
+          float NegInvDx = -1.0f / LDx, NegInvDy = -1.0f / LDy;
+          auto Covered = [&](int32_t Px, int32_t Py) {
+            float CX = Px + 0.5f, CY = Py + 0.5f;
+            float TX = (SX - CX) * NegInvDx;
+            if (TX >= 0.0f && TX <= 1.0f) {
+              float YD = SY - CY + LDy * TX;
+              if (YD > -Half && YD < HalfInclusive)
+                return true;
+            }
+            float TY = (SY - CY) * NegInvDy;
+            if (TY >= 0.0f && TY <= 1.0f) {
+              float XD = SX - CX + LDx * TY;
+              if (XD > -Half && XD < RightLimit)
+                return true;
+            }
+            return false;
+          };
+          // Walk the major axis one pixel column (row) at a time, testing a
+          // few minor-axis candidates around the segment's crossing.
+          float MajorStart = XMajor ? SX : SY, MinorStart = XMajor ? SY : SX;
+          float MajorDelta = XMajor ? LDx : LDy,
+                MinorDelta = XMajor ? LDy : LDx;
+          if (MajorDelta == 0.0f)
+            return StippleCounter;
+          int32_t MajorExtent = XMajor ? ExtentWidth : ExtentHeight;
+          int32_t MajorLo =
+              std::max<int32_t>(-1, static_cast<int32_t>(std::floor(std::min(
+                                        MajorStart, MajorStart + MajorDelta))) -
+                                        1);
+          int32_t MajorHi = std::min<int32_t>(
+              MajorExtent, static_cast<int32_t>(std::floor(
+                               std::max(MajorStart, MajorStart + MajorDelta))) +
+                               1);
+          for (int32_t M = MajorLo; M <= MajorHi; ++M) {
+            float T =
+                std::clamp((M + 0.5f - MajorStart) / MajorDelta, 0.0f, 1.0f);
+            int32_t Minor =
+                static_cast<int32_t>(std::floor(MinorStart + MinorDelta * T));
+            for (int32_t D = -CandidateWindow; D <= CandidateWindow; ++D) {
+              int32_t Px = XMajor ? M : Minor + D;
+              int32_t Py = XMajor ? Minor + D : M;
+              if (Covered(Px, Py))
+                EmitPixel(Px, Py);
+            }
+          }
+          return StippleCounter;
+        }
         auto TryCandidate = [&](int32_t Px, int32_t Py) {
           uint64_t Key =
               (static_cast<uint64_t>(static_cast<uint32_t>(Px)) << 32) |
@@ -4676,13 +4776,15 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         std::vector<cpu::FemeFragmentResult> Results(QuadCount);
 
         cpu::FragmentResources FRes;
-        FRes.ResourceHeap = Draw.Resources.ResourceHeap;
-        FRes.BoundResources = Draw.Resources.BoundResources;
-        FRes.BoundImages = Draw.Resources.BoundImages;
-        FRes.BoundSamplers = Draw.Resources.BoundSamplers;
-        FRes.ImageHeap = Draw.Resources.ImageHeap;
-        FRes.SamplerHeap = Draw.Resources.SamplerHeap;
-        FRes.RootConstants = Draw.Resources.RootConstants;
+        const cpu::DispatchResources &FragmentBindings =
+            Draw.FragmentResources ? *Draw.FragmentResources : Draw.Resources;
+        FRes.ResourceHeap = FragmentBindings.ResourceHeap;
+        FRes.BoundResources = FragmentBindings.BoundResources;
+        FRes.BoundImages = FragmentBindings.BoundImages;
+        FRes.BoundSamplers = FragmentBindings.BoundSamplers;
+        FRes.ImageHeap = FragmentBindings.ImageHeap;
+        FRes.SamplerHeap = FragmentBindings.SamplerHeap;
+        FRes.RootConstants = FragmentBindings.RootConstants;
         FRes.SubpassInputHeap = Draw.SubpassInputHeap;
         FRes.InputLayout = &FSInLayout;
         FRes.Inputs = FSInput->Data.data();
@@ -5419,12 +5521,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // would begin fresh. `topologySupportsPrimitiveRestart` is the single
     // source of truth for which topologies that covers, shared with
     // `GraphicsPipeline.cpp`'s own creation-time acceptance check.
+    // Direct3D's strip cut (`PreparedDraw::CutIndex`) instead applies to
+    // every topology of an indexed draw at its own configured value.
+    bool D3DCut = Cmd.Indexed && Draw.CutIndex.has_value();
     bool RestartEnabled =
-        Cmd.Indexed && Pipeline.getPrimitiveRestartEnable() &&
-        topologySupportsPrimitiveRestart(Pipeline.getTopology());
+        D3DCut || (Cmd.Indexed && Pipeline.getPrimitiveRestartEnable() &&
+                   topologySupportsPrimitiveRestart(Pipeline.getTopology()));
     // The primitive-restart marker is the index type's own all-1-bits value
     // (`0xFF`/`0xFFFF`/`0xFFFFFFFF`), matching the raw index's own width.
-    uint32_t RestartValue = Draw.IndexBuffer.Type == IndexType::UInt8 ? 0xFFu
+    uint32_t RestartValue = D3DCut ? *Draw.CutIndex
+                            : Draw.IndexBuffer.Type == IndexType::UInt8 ? 0xFFu
                             : Draw.IndexBuffer.Type == IndexType::UInt16
                                 ? 0xFFFFu
                                 : 0xFFFFFFFFu;
@@ -5437,6 +5543,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       for (uint32_t J = 0; J != PerInstance; ++J) {
         uint32_t Flat = Inst * PerInstance + J;
         uint32_t VertexIndex;
+        uint32_t VertexID;
         if (Cmd.Indexed) {
           uint32_t IndexPos = Cmd.FirstIndex + J;
           size_t ElemSize = Draw.IndexBuffer.Type == IndexType::UInt8    ? 1
@@ -5469,12 +5576,14 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
             IsRestart[J] = true;
           VertexIndex = static_cast<uint32_t>(static_cast<int64_t>(RawIndex) +
                                               Cmd.VertexOffset);
+          VertexID = Cmd.VertexIDExcludesVertexOffset ? RawIndex : VertexIndex;
         } else {
           VertexIndex = Cmd.FirstVertex + J;
+          VertexID = VertexIndex;
         }
         VertexIndices[Flat] = VertexIndex;
         cpu::FemeVertexInvocation &Inv = Invocations[Flat];
-        Inv.VertexID = VertexIndex;
+        Inv.VertexID = VertexID;
         Inv.InstanceID = Cmd.FirstInstance + Inst;
         Inv.BaseVertex = Cmd.Indexed ? Cmd.VertexOffset
                                      : static_cast<int32_t>(Cmd.FirstVertex);
@@ -5532,10 +5641,26 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         Out.push_back({T, T + 1, Start});
     };
 
+    // Visits each restart-delimited segment [Start, End) of the draw's own
+    // per-instance vertex positions (the whole range without restart).
+    auto forEachSegment = [&](auto Emit) {
+      uint32_t SegStart = 0;
+      if (RestartEnabled)
+        for (uint32_t J = 0; J != PerInstance; ++J)
+          if (IsRestart[J]) {
+            Emit(SegStart, J);
+            SegStart = J + 1;
+          }
+      Emit(SegStart, PerInstance);
+    };
+
     SmallVector<std::array<uint32_t, 3>, 8> TriIndices;
     if (Pipeline.getTopology() == PrimitiveTopology::TriangleList) {
-      for (uint32_t T = 0; T + 3 <= PerInstance; T += 3)
-        TriIndices.push_back({T, T + 1, T + 2});
+      // Only a Direct3D cut restarts a list (see `D3DCut`).
+      forEachSegment([&](uint32_t Start, uint32_t End) {
+        for (uint32_t T = Start; T + 3 <= End; T += 3)
+          TriIndices.push_back({T, T + 1, T + 2});
+      });
     } else if (Pipeline.getTopology() == PrimitiveTopology::TriangleFan) {
       if (RestartEnabled) {
         uint32_t SegStart = 0;
@@ -5573,16 +5698,17 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // `TriangleList`/`stripAdjacency(Topology)` would be.
       uint32_t VertsPerPrim = getListPrimitiveVertexCount(
           PrimitiveTopology::TriangleListWithAdjacency);
-      for (uint32_t P = 0; P + VertsPerPrim <= PerInstance;
-           P += VertsPerPrim) {
-        SmallVector<uint32_t, 6> Window;
-        for (uint32_t K = 0; K != VertsPerPrim; ++K)
-          Window.push_back(P + K);
-        SplitPrimitiveAdjacency Split = splitListPrimitiveAdjacency(
-            PrimitiveTopology::TriangleListWithAdjacency, Window);
-        TriIndices.push_back(
-            {Split.Primitive[0], Split.Primitive[1], Split.Primitive[2]});
-      }
+      forEachSegment([&](uint32_t Start, uint32_t End) {
+        for (uint32_t P = Start; P + VertsPerPrim <= End; P += VertsPerPrim) {
+          SmallVector<uint32_t, 6> Window;
+          for (uint32_t K = 0; K != VertsPerPrim; ++K)
+            Window.push_back(P + K);
+          SplitPrimitiveAdjacency Split = splitListPrimitiveAdjacency(
+              PrimitiveTopology::TriangleListWithAdjacency, Window);
+          TriIndices.push_back(
+              {Split.Primitive[0], Split.Primitive[1], Split.Primitive[2]});
+        }
+      });
     } else if (Pipeline.getTopology() ==
                    PrimitiveTopology::TriangleStripWithAdjacency &&
               !GSSig) {
@@ -5624,8 +5750,10 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
     // triangle assembly above does.
     SmallVector<std::array<uint32_t, 2>, 8> LineIndices;
     if (Pipeline.getTopology() == PrimitiveTopology::LineList) {
-      for (uint32_t T = 0; T + 2 <= PerInstance; T += 2)
-        LineIndices.push_back({T, T + 1});
+      forEachSegment([&](uint32_t Start, uint32_t End) {
+        for (uint32_t T = Start; T + 2 <= End; T += 2)
+          LineIndices.push_back({T, T + 1});
+      });
     } else if (Pipeline.getTopology() == PrimitiveTopology::LineStrip) {
       auto emitLineStripSegment =
           [](uint32_t Start, uint32_t End,
@@ -5652,15 +5780,16 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       // for `LineList`'s own 2 core vertices out of each 4-vertex window.
       uint32_t VertsPerPrim = getListPrimitiveVertexCount(
           PrimitiveTopology::LineListWithAdjacency);
-      for (uint32_t P = 0; P + VertsPerPrim <= PerInstance;
-           P += VertsPerPrim) {
-        SmallVector<uint32_t, 4> Window;
-        for (uint32_t K = 0; K != VertsPerPrim; ++K)
-          Window.push_back(P + K);
-        SplitPrimitiveAdjacency Split = splitListPrimitiveAdjacency(
-            PrimitiveTopology::LineListWithAdjacency, Window);
-        LineIndices.push_back({Split.Primitive[0], Split.Primitive[1]});
-      }
+      forEachSegment([&](uint32_t Start, uint32_t End) {
+        for (uint32_t P = Start; P + VertsPerPrim <= End; P += VertsPerPrim) {
+          SmallVector<uint32_t, 4> Window;
+          for (uint32_t K = 0; K != VertsPerPrim; ++K)
+            Window.push_back(P + K);
+          SplitPrimitiveAdjacency Split = splitListPrimitiveAdjacency(
+              PrimitiveTopology::LineListWithAdjacency, Window);
+          LineIndices.push_back({Split.Primitive[0], Split.Primitive[1]});
+        }
+      });
     } else if (Pipeline.getTopology() ==
                    PrimitiveTopology::LineStripWithAdjacency &&
               !GSSig) {
@@ -6631,9 +6760,19 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       else
         FallbackPrimitiveIDPeriod = static_cast<uint32_t>(TriIndices.size());
     }
-    if (Error E = RasterizePrimitives(
-            *RasterOut, AbsTriIndices, AbsLineIndices, RasterClass,
-            /*AbsPointIndices=*/{}, FallbackPrimitiveIDPeriod))
+    // A Direct3D cut index in a point list drops just that point.
+    SmallVector<uint32_t, 8> CutPointIndices;
+    if (D3DCut && !TessLink && !GSSig &&
+        RasterClass == RasterPrimitiveClass::Point) {
+      for (uint32_t Flat = 0; Flat != Total; ++Flat)
+        if (!IsRestart[Flat % PerInstance])
+          CutPointIndices.push_back(Flat);
+      if (CutPointIndices.empty())
+        continue;
+    }
+    if (Error E = RasterizePrimitives(*RasterOut, AbsTriIndices, AbsLineIndices,
+                                      RasterClass, CutPointIndices,
+                                      FallbackPrimitiveIDPeriod))
       return E;
   }
 

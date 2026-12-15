@@ -34,6 +34,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace feme::graphics {
@@ -173,6 +174,10 @@ struct DrawCommand {
   bool Indexed = false;
   uint32_t FirstIndex = 0;
   int32_t VertexOffset = 0;
+  /// Direct3D numbers an indexed draw's `SV_VertexID` by the raw index read
+  /// from the index buffer, excluding `BaseVertexLocation`; Vulkan's
+  /// `VertexIndex` includes `vertexOffset`. Set for the Direct3D numbering.
+  bool VertexIDExcludesVertexOffset = false;
   /// SPIR-V's `DrawIndex` builtin (`gl_DrawID`, roadmap K6c): zero for a
   /// direct (`vkCmdDraw`/`vkCmdDrawIndexed`) draw, or the draw's own
   /// zero-based position within its `vkCmdDrawIndirect`/
@@ -232,7 +237,17 @@ struct PreparedDraw {
   llvm::SmallVector<ScissorRect, 1> Scissors;
   llvm::ArrayRef<VertexBufferBinding> VertexBuffers;
   IndexBufferBinding IndexBuffer;
+  /// Direct3D 12's strip-cut index (`IBStripCutValue`). When set, an indexed
+  /// draw ends the current primitive at every raw index equal to this value
+  /// for every topology, not just strips and fans: a list primitive that
+  /// would contain the cut index is dropped and list assembly resumes after
+  /// it. Takes precedence over the pipeline's primitive-restart state.
+  std::optional<uint32_t> CutIndex;
   cpu::DispatchResources Resources;
+  /// The fragment stage's resources when they differ from the vertex
+  /// stage's (Direct3D binds each stage through its own root-signature
+  /// visibility). Null means the fragment stage also reads `Resources`.
+  const cpu::DispatchResources *FragmentResources = nullptr;
   llvm::ArrayRef<DrawCommand> Draws;
   /// (roadmap H6e) The mesh-pipeline draw commands to execute, used
   /// instead of `Draws` when the bound pipeline runs a mesh stage

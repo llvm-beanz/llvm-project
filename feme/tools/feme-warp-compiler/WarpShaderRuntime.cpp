@@ -1512,8 +1512,10 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
       Object.Elements[Count++] = Object.Elements[I];
   Object.ElementCount = Count;
 
-  // D3D links by semantic; the shared executor links by register row, so
-  // the two must agree for this subset.
+  // D3D links by semantic; the shared executor links by register and column.
+  // The D3D12 runtime only accepts pixel inputs at the same register and
+  // columns as their vertex outputs, so the two agree. Rasterizer-generated
+  // system values need no vertex output.
   for (const auto &Input : PixelSignature->Elements) {
     if (Input.Direction != SignatureDirection::Input ||
         Input.SystemValue != SignatureSystemValue::None)
@@ -1533,6 +1535,7 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
       return InvalidArgument;
     }
     if (Producer->Location != Input.Location ||
+        Producer->FirstComponent != Input.FirstComponent ||
         Producer->RowCount != Input.RowCount) {
       llvm::errs() << "FeMe WARP graphics pipeline: repacked stage linkage "
                       "is not implemented\n";
@@ -1554,6 +1557,7 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
       Desc->Raster.Size != sizeof(Desc->Raster) || Desc->Raster.Cull > 2 ||
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
       Desc->Raster.DepthClamp > 1 || Desc->StripCut > 2 ||
+
       Desc->ElementCount > FeMeWarpMaxInputElements ||
       (Desc->ElementCount && !Desc->Elements)) {
     llvm::errs() << "FeMe WARP compiler: invalid graphics pipeline "
@@ -1627,6 +1631,8 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
                              ? FrontFace::CounterClockwise
                              : FrontFace::Clockwise;
   Object->Raster.DepthClampEnable = Desc->Raster.DepthClamp != 0;
+  // D3D rasterizes aliased lines with the diamond-exit rule.
+  Object->Raster.LineMode = LineRasterizationMode::D3DAliased;
   Object->SampleMask = Desc->Raster.SampleMask;
   Object->TargetFormat = Desc->RenderTargetFormat;
   Object->StripCut = Desc->StripCut;
@@ -1672,11 +1678,35 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     return 0;
   using namespace feme::graphics;
   PrimitiveTopology Topology;
-  if (Desc->Topology == 4)
+  switch (Desc->Topology) {
+  case 1: // D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+    Topology = PrimitiveTopology::PointList;
+    break;
+  case 2: // D3D_PRIMITIVE_TOPOLOGY_LINELIST
+    Topology = PrimitiveTopology::LineList;
+    break;
+  case 3: // D3D_PRIMITIVE_TOPOLOGY_LINESTRIP
+    Topology = PrimitiveTopology::LineStrip;
+    break;
+  case 4: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
     Topology = PrimitiveTopology::TriangleList;
-  else if (Desc->Topology == 5)
+    break;
+  case 5: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
     Topology = PrimitiveTopology::TriangleStrip;
-  else {
+    break;
+  case 10: // D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ
+    Topology = PrimitiveTopology::LineListWithAdjacency;
+    break;
+  case 11: // D3D_PRIMITIVE_TOPOLOGY_LINESTRIP_ADJ
+    Topology = PrimitiveTopology::LineStripWithAdjacency;
+    break;
+  case 12: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST_ADJ
+    Topology = PrimitiveTopology::TriangleListWithAdjacency;
+    break;
+  case 13: // D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ
+    Topology = PrimitiveTopology::TriangleStripWithAdjacency;
+    break;
+  default:
     llvm::errs() << "FeMe WARP graphics draw: topology is not implemented\n";
     return NotImplemented;
   }
@@ -1693,7 +1723,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     return InvalidArgument;
   }
   IndexBufferBinding Index;
-  bool Restart = false;
+  std::optional<std::uint32_t> CutIndex;
   if (Desc->Indexed) {
     if (Desc->IndexFormat == DXGI_FORMAT_R16_UINT)
       Index.Type = IndexType::UInt16;
@@ -1707,28 +1737,19 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       Index.Data =
           llvm::ArrayRef(static_cast<const std::uint8_t *>(Desc->IndexData),
                          static_cast<std::size_t>(Desc->IndexSizeInBytes));
-    if (Topology == PrimitiveTopology::TriangleStrip && Object.StripCut) {
-      // The shared executor cuts strips at the all-ones index of the bound
-      // width only.
-      if ((Object.StripCut == 1) != (Index.Type == IndexType::UInt16)) {
-        llvm::errs() << "FeMe WARP graphics draw: strip cut width mismatch "
-                        "is not implemented\n";
-        return NotImplemented;
-      }
-      Restart = true;
-    }
+    // D3D cuts every topology at the pipeline's cut value, compared against
+    // the fetched index: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF,
+    // and a 0xFFFFFFFF cut never matches a 16-bit index.
+    if (Object.StripCut == 1)
+      CutIndex = 0xffffu;
+    else if (Object.StripCut == 2 && Index.Type == IndexType::UInt32)
+      CutIndex = 0xffffffffu;
   }
   // D3D's SV_VertexID excludes StartVertexLocation and BaseVertexLocation,
-  // and SV_InstanceID excludes StartInstanceLocation, so the draw starts
-  // fetching at zero and the bound data is offset instead.
-  if (Desc->Indexed && Desc->BaseVertex < 0) {
-    llvm::errs() << "FeMe WARP graphics draw: negative base vertex is not "
-                    "implemented\n";
-    return NotImplemented;
-  }
-  std::uint64_t VertexSkip = Desc->Indexed
-                                 ? static_cast<std::uint64_t>(Desc->BaseVertex)
-                                 : Desc->StartVertexOrIndex;
+  // and SV_InstanceID excludes StartInstanceLocation. Non-indexed draws
+  // offset the bound data and fetch from zero; indexed draws add the
+  // (possibly negative) base vertex at fetch time.
+  std::uint64_t VertexSkip = Desc->Indexed ? 0 : Desc->StartVertexOrIndex;
   std::array<VertexAttribute, FeMeWarpMaxInputElements> Attributes;
   std::array<VertexBufferBinding, FeMeWarpMaxVertexBuffers> Bindings;
   std::uint32_t AttributeCount = 0, BindingCount = 0;
@@ -1769,7 +1790,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
           {Target, Desc->RenderTargetWidth, Desc->RenderTargetHeight}},
       StencilState{}, std::vector<BlendState>{BlendState{}},
       /*LogicOpEnable=*/false, LogicOp::Copy, {0.0f, 0.0f, 0.0f, 0.0f},
-      Restart);
+      /*PrimitiveRestartEnable=*/false);
   Graphics.setSampleMask(Object.SampleMask);
   AttachmentView Attachment;
   Attachment.Data = llvm::MutableArrayRef(
@@ -1783,8 +1804,11 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
   Command.VertexCount = Desc->CountPerInstance;
   Command.InstanceCount = Desc->InstanceCount;
   Command.Indexed = Desc->Indexed != 0;
-  if (Command.Indexed)
+  if (Command.Indexed) {
     Command.FirstIndex = Desc->StartVertexOrIndex;
+    Command.VertexOffset = Desc->BaseVertex;
+    Command.VertexIDExcludesVertexOffset = true;
+  }
   PreparedDraw Draw;
   Draw.Attachments = llvm::MutableArrayRef(Attachment);
   // D3D viewports grow downward from TopLeftY; the executor follows
@@ -1800,6 +1824,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
           0, std::int64_t(Desc->Scissor[3]) - Desc->Scissor[1]))};
   Draw.VertexBuffers = llvm::ArrayRef(Bindings).take_front(BindingCount);
   Draw.IndexBuffer = Index;
+  Draw.CutIndex = CutIndex;
   Draw.Draws = llvm::ArrayRef(Command);
   if (auto Error = executeDraws(Graphics, Draw)) {
     llvm::logAllUnhandledErrors(std::move(Error), llvm::errs(),

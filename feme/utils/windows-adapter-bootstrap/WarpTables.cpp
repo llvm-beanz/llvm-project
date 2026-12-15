@@ -2312,7 +2312,11 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       Raster->Desc.SlopeScaledDepthBias || Raster->Desc.ForcedSampleCount ||
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF ||
-      Raster->Desc.AntialiasedLineEnable)
+      Raster->Desc.AntialiasedLineEnable ||
+      // Multisample lines are 1.4-pixel-wide quadrilaterals; only aliased
+      // lines are implemented.
+      (Args->PrimitiveTopologyType == D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_LINE &&
+       Raster->Desc.MultisampleEnable))
     return E_NOTIMPL;
   switch (Args->PrimitiveTopologyType) {
   case D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_POINT:
@@ -2353,11 +2357,8 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     return S_OK;
   // Blending, logic ops and partial write masks are later W3 slices.
   const auto &Target = Blend->Desc.RenderTarget[0];
-  if (Desc.Wireframe ||
-      Args->PrimitiveTopologyType !=
-          D3D12DDI_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE ||
-      !renderTargetFormat(Args->RTVFormats[0]) || Target.BlendEnable ||
-      Target.LogicOpEnable ||
+  if (Desc.Wireframe || !renderTargetFormat(Args->RTVFormats[0]) ||
+      Target.BlendEnable || Target.LogicOpEnable ||
       (Target.RenderTargetWriteMask & 0xf) != D3D12DDI_COLOR_WRITE_ENABLE_ALL)
     return E_NOTIMPL;
   if (Graphics) {
@@ -2365,6 +2366,7 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
     Graphics->Desc.Raster = Desc;
     Graphics->Desc.RenderTargetFormat = Args->RTVFormats[0];
     Graphics->Desc.StripCut = Args->IBStripCutValue;
+
     Graphics->Desc.ElementCount = Layout ? Layout->Count : 0;
     if (Layout)
       Graphics->Elements = Layout->Elements;
@@ -5604,11 +5606,19 @@ void recordDraw(D3D12DDI_HCOMMANDLIST List, bool Indexed, UINT Count,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  // Point, line, adjacency and patch topologies and negative base vertices
-  // are later W3 slices.
-  if ((State->Graphics.Topology != D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
-       State->Graphics.Topology != D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) ||
-      BaseVertex < 0) {
+  // Patch topologies need tessellation, a later W3 slice.
+  switch (State->Graphics.Topology) {
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_POINTLIST:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_LINELIST:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_LINESTRIP:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLELIST:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_LINELIST_ADJ:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_LINESTRIP_ADJ:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLELIST_ADJ:
+  case D3D12DDI_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ:
+    break;
+  default:
     reportObjectError(List, E_NOTIMPL);
     return;
   }

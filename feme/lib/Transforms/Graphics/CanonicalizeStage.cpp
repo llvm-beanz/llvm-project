@@ -79,6 +79,20 @@ std::optional<uint32_t> resolveElementID(ArrayRef<uint32_t> IDsByDirection,
   return IDsByDirection[DXILID];
 }
 
+/// DXIL's column operand is relative to its element's start column, while a
+/// `feme.stage.*` component operand is absolute within the register (the
+/// range ValidateStage.cpp's `validateComponent` checks), so this adds
+/// \p ElementID's `FirstComponent` to \p Col.
+Value *absoluteColumn(IRBuilderBase &B, Value *Col, const EntrySignature &Sig,
+                      uint32_t ElementID) {
+  for (const SignatureElement &Elt : Sig.Elements)
+    if (Elt.ElementID == ElementID)
+      return Elt.FirstComponent
+                 ? B.CreateAdd(Col, B.getInt32(Elt.FirstComponent))
+                 : Col;
+  return Col;
+}
+
 std::optional<uint64_t> getConstInt(const Value *V) {
   if (const auto *CI = dyn_cast<ConstantInt>(V))
     return CI->getZExtValue();
@@ -165,7 +179,8 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
       return false;
     IRBuilder<> B(&CI);
     Value *Row = toI32(B, CI.getArgOperand(2));
-    Value *Col = toI32(B, CI.getArgOperand(3));
+    Value *Col =
+        absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
     // DXIL leaves this ignored VS/PS operand undefined; our stage ABI uses 0.
     Value *Vertex = isa<UndefValue>(CI.getArgOperand(4))
                         ? B.getInt32(0)
@@ -188,7 +203,8 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
       return false;
     IRBuilder<> B(&CI);
     Value *Row = toI32(B, CI.getArgOperand(2));
-    Value *Col = toI32(B, CI.getArgOperand(3));
+    Value *Col =
+        absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
     Value *Val = CI.getArgOperand(4);
     Value *Vertex = B.getInt32(0);
     createStageOutputStore(B, *ElementID, Row, Col, Val, Vertex);
@@ -222,7 +238,8 @@ bool canonicalizeDXILStage(Function &F, const EntrySignature &Sig) {
     // element still needs its row selected the same way an ordinary load
     // does.
     Value *Row = toI32(B, CI.getArgOperand(2));
-    Value *Col = toI32(B, CI.getArgOperand(3));
+    Value *Col =
+        absoluteColumn(B, toI32(B, CI.getArgOperand(3)), Sig, *ElementID);
     CallInst *New = nullptr;
     switch (Kind) {
     case StageOpKind::InterpolateAtCentroid:

@@ -400,10 +400,25 @@ struct DepthState {
 /// coverage (`ScreenTriangle::EdgeDistance`) instead of a binary in/out
 /// test, and that coverage multiplies into the written alpha (see
 /// "Smooth line antialiasing" in feme/docs/FeMeGraphicsDesign.md).
+///
+/// `D3DAliased` is the Direct3D 10+ aliased (non-MSAA) 1-pixel line rule
+/// used by the WARP frontend. Each endpoint snaps to the pixel whose
+/// center is at `ceil(v) - 0.5`. If both endpoints share one pixel's
+/// diamond, nothing is drawn. A start point inside its diamond is pulled
+/// back just behind that pixel's center along the major axis, and an end
+/// point inside its diamond is pulled in just short of that pixel's center.
+/// A pixel is then covered when the adjusted
+/// segment crosses either of the diamond's axes (the horizontal and
+/// vertical half-pixel spans through the center) strictly inside the
+/// diamond. The bottom corner is inclusive, and so is the right corner for
+/// y-major lines. That differs from Vulkan's diamond-exit rule: a pulled-in
+/// end pixel is still lit when the segment crosses the diamond's span that
+/// is parallel to the line's major axis.
 enum class LineRasterizationMode : uint8_t {
   Rectangular,
   Bresenham,
   RectangularSmooth,
+  D3DAliased,
 };
 
 /// Fixed-function rasterization state that does not vary per draw.

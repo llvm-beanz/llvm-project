@@ -17904,6 +17904,8 @@ HRESULT
 compileGraphicsFirstTriangleDXBC(const wchar_t *Path,
                                  std::vector<unsigned char> (&Storage)[4],
                                  D3D12_SHADER_BYTECODE (&Shaders)[4]);
+HRESULT exerciseGraphicsPipeline(ID3D12Device *Device, const wchar_t *Mode,
+                                 const wchar_t *Prefix);
 
 int wmain(int Argc, wchar_t **Argv) {
   bool SubmissionAdmission =
@@ -17930,6 +17932,12 @@ int wmain(int Argc, wchar_t **Argv) {
        std::wcscmp(Argv[1], L"--graphics-first-triangle") == 0);
   if (FirstTriangle && Argc == 4 && std::wcscmp(Argv[3], L"legacy") != 0)
     FirstTriangle = ReferenceFirstTriangle = false;
+  // --[reference-]graphics-pipeline MODE PREFIX.
+  bool ReferenceGraphicsPipeline =
+      Argc == 4 && std::wcscmp(Argv[1], L"--reference-graphics-pipeline") == 0;
+  bool GraphicsPipeline =
+      ReferenceGraphicsPipeline ||
+      (Argc == 4 && std::wcscmp(Argv[1], L"--graphics-pipeline") == 0);
   bool ReferenceGather =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-gather") == 0;
   bool Gather =
@@ -19771,7 +19779,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
       ReferenceVideoDepth || ReferenceRangeFlags || ReferenceStructuredAppend ||
       ReferenceGraphicsFormats || ReferenceFirstTriangle ||
-      (ReferenceUAVClear && UAVClear) ||
+      ReferenceGraphicsPipeline || (ReferenceUAVClear && UAVClear) ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--reference") == 0);
   bool OrderedBufferCommands =
       OrderedViews || OrderedTables || OrderedConstants || OrderedCBV ||
@@ -19806,7 +19814,7 @@ int wmain(int Argc, wchar_t **Argv) {
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
       !Gather && !VideoDepth && !RangeFlags && !StructuredAppend &&
-      !GraphicsFormats && !FirstTriangle) {
+      !GraphicsFormats && !FirstTriangle && !GraphicsPipeline) {
     std::fprintf(
         stderr,
         "Usage: warp-prototype-harness "
@@ -19814,6 +19822,7 @@ int wmain(int Argc, wchar_t **Argv) {
         "--[reference-]graphics-format-support|"
         "--[reference-]graphics-first-triangle {VS PS IDSVS IDSPS|"
         "SOURCE legacy}|"
+        "--[reference-]graphics-pipeline {topologies|linkage} PREFIX|"
         "--[reference-]duplicate-submissions|--submission-admission|"
         "--[reference-]format-support|--[reference-]gather|"
         "--[reference-]video-depth-formats|--[reference-]range-flags|"
@@ -20112,6 +20121,11 @@ int wmain(int Argc, wchar_t **Argv) {
   if (FirstTriangle) {
     if (SUCCEEDED(Result))
       Result = exerciseGraphicsFirstTriangle(Device.Get(), GraphicsShaders);
+    return FAILED(Result) ? 1 : 0;
+  }
+  if (GraphicsPipeline) {
+    if (SUCCEEDED(Result))
+      Result = exerciseGraphicsPipeline(Device.Get(), Argv[2], Argv[3]);
     return FAILED(Result) ? 1 : 0;
   }
   if (FormatSupport) {

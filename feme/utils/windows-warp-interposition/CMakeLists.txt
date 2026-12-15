@@ -464,7 +464,8 @@ configure_file(RecordCounterShader.h.in
   "${CMAKE_CURRENT_BINARY_DIR}/RecordCounterShader.h" @ONLY)
 add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsProbe.cpp)
+  ../windows-adapter-probe/WarpGraphicsProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(warp-prototype-harness PROPERTIES
@@ -547,7 +548,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       "${WARP_COMPILER_OUTPUT_DIR}/feme-warp-compiler-worker.exe")
   add_executable(warp-compiler-harness
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
-    ../windows-adapter-probe/WarpGraphicsProbe.cpp)
+    ../windows-adapter-probe/WarpGraphicsProbe.cpp
+    ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}")
   set_target_properties(warp-compiler-harness PROPERTIES
@@ -1536,6 +1538,44 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
         NAME os-routed-warp-compiler-${owner}-graphics-first-triangle-dxbc
         COMMAND warp-compiler-harness "--${mode}graphics-first-triangle"
           "${graphics_source}" legacy)
+    endforeach()
+    # --graphics-pipeline MODE PREFIX loads PREFIX-<Entry>.dxil per entry.
+    set(graphics_pipeline_topologies_source GraphicsTopologies.hlsl)
+    set(graphics_pipeline_topologies_entries ColorVS ColorPS IdsVS)
+    set(graphics_pipeline_linkage_source GraphicsLinkage.hlsl)
+    set(graphics_pipeline_linkage_entries SubsetVS SubsetPS PositionVS
+      SystemPS WideVS NarrowPS PackedVS PackedPS MissingPS)
+    foreach(pipeline_mode IN ITEMS topologies linkage)
+      set(source
+        "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
+      set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")
+      set(fixtures)
+      foreach(entry IN LISTS graphics_pipeline_${pipeline_mode}_entries)
+        set(profile vs_6_0)
+        if(entry MATCHES "PS$")
+          set(profile ps_6_0)
+        endif()
+        add_custom_command(OUTPUT "${prefix}-${entry}.dxil"
+          COMMAND "${FEME_DXC_EXECUTABLE}" -T ${profile} -E ${entry}
+            -Fo "${prefix}-${entry}.dxil" "${source}"
+          DEPENDS "${source}"
+          VERBATIM)
+        list(APPEND fixtures "${prefix}-${entry}.dxil")
+      endforeach()
+      add_custom_target(warp-graphics-${pipeline_mode}-fixtures
+        DEPENDS ${fixtures})
+      add_dependencies(warp-compiler-harness
+        warp-graphics-${pipeline_mode}-fixtures)
+      foreach(owner IN ITEMS owned reference)
+        set(mode "")
+        if(owner STREQUAL "reference")
+          set(mode "reference-")
+        endif()
+        feme_add_probe_test(
+          NAME os-routed-warp-compiler-${owner}-graphics-${pipeline_mode}
+          COMMAND warp-compiler-harness "--${mode}graphics-pipeline"
+            ${pipeline_mode} "${prefix}")
+      endforeach()
     endforeach()
     set(uav_history_source "${CMAKE_CURRENT_SOURCE_DIR}/UAVAliasHistory.hlsl")
     set(uav_history_fixture "${WARP_COMPILER_OUTPUT_DIR}/uav-alias-history.dxil")

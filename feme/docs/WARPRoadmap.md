@@ -5318,6 +5318,49 @@ already drives; it adds no new rasterizer.
   resources, bundles with graphics state, and all other rows' features
   remain rejected.
 
+### W3 graphics bindings and linkage
+
+Slice 1b widens the first-triangle path to every non-patch topology and to
+the VS/PS linkage the D3D12 runtime accepts. Tests:
+`os-routed-warp-compiler-owned-graphics-topologies` and
+`os-routed-warp-compiler-owned-graphics-linkage`, each with a `-reference-`
+control that runs the same analytic oracles against stock WARP
+(`--[reference-]graphics-pipeline MODE PREFIX`).
+
+- **Topologies.** Draws accept point, line and triangle lists and strips and
+  the four adjacency topologies. Without a GS, adjacency vertices are
+  ignored, like stock. PATCH topologies and MSAA lines (stock draws these as
+  1.4-pixel quads) are rejected with E_NOTIMPL.
+- **Aliased lines.** The shared core gains
+  `LineRasterizationMode::D3DAliased`, which the WARP runtime selects. Like
+  stock, each endpoint belongs to the pixel whose center is at
+  `ceil(v) - 0.5`. An endpoint inside that pixel's diamond is moved just
+  behind (start) or just short of (end) the center along the major axis. A
+  pixel is lit when the moved segment crosses its horizontal or vertical
+  center span inside the diamond. This lights some end pixels that Vulkan's
+  diamond-exit rule leaves out. Flat (nointerpolation) attributes on lines
+  now keep the provoking vertex's value instead of being interpolated.
+- **Strip cuts (A9).** The PSO's `IBStripCutValue` becomes the executor's
+  cut index. As on stock, a 0xFFFF cut also cuts 32-bit 0xFFFF indices, a
+  0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut
+  index. Line and triangle strips restart at a cut. Lists drop the partial
+  primitive before a cut.
+- **Vertex numbering (B6).** Negative `BaseVertexLocation` is supported.
+  Indexed draws apply the base vertex as an executor vertex offset that
+  SV_VertexID excludes, so SV_VertexID is the fetched index. Non-indexed
+  draws still offset the vertex-buffer data, so SV_VertexID excludes the
+  start vertex. SV_InstanceID excludes the start instance.
+- **Linkage.** The D3D12 runtime rejects a PS whose inputs do not sit at the
+  same registers and columns as the VS outputs of the same semantic.
+  Accepted pairings that are covered: trailing VS outputs the PS omits, PS
+  inputs that read only some components, packed elements read from upper
+  columns, and PS inputs that are only system values (SV_Position,
+  SV_IsFrontFace and SV_PrimitiveID). A PS input with no VS output is
+  rejected by the runtime. DXIL `loadInput`/`storeOutput` columns are
+  relative to the element, so the shared canonicalizer now adds the
+  element's start column. Before this, any element starting past column 0
+  failed stage validation.
+
 ### W3 finite acceptance list (from stock WARP)
 
 Like the W2 list, this bounds W3 by what the stock WARP user-mode driver
@@ -5341,14 +5384,14 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | A6 | Line rasterization modes and forced sample count (Device.cpp:3323-3330) | Gap |
 | A7 | Depth-stencil state: depth functions and write mask, front/back stencil ops, masks and functions (DeviceFunctions.cpp:4265-4280) | Gap |
 | A8 | Up to eight RTV formats, DSV format and sample description in the PSO (DeviceFunctions.cpp:4265-4275) | Gap. Partially covered (slice 1, same tests): one RTV format (R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT or R32G32B32A32_FLOAT), no DSV, sample count 1. Remaining: MRT, DSV formats, MSAA (C5) and other render-target formats (D4) |
-| A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Gap. Partially covered (slice 1, same tests): TRIANGLE topology type with triangle-list and triangle-strip draws; strip-cut values are accepted when the cut width matches the bound index format but are not yet exercised. Remaining: point, line and patch types, adjacency, exercised strip cuts and mismatched cut widths |
+| A9 | Primitive topology types and index-buffer strip-cut values (Device.cpp:235-244; CommandList.cpp:1677-1690) | Gap. Partially covered (slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): POINT, LINE and TRIANGLE topology types, and index-buffer strip cuts of 0xFFFF and 0xFFFFFFFF in both index widths, matching stock: a 0xFFFF cut also cuts 32-bit indices of 0xFFFF, a 0xFFFFFFFF cut never matches a 16-bit index, and point lists drop the cut index, with point, line-strip and triangle-strip restarts (`os-routed-warp-compiler-owned-graphics-topologies`, with a `-reference-` control). Remaining: the PATCH type and MSAA (quadrilateral) lines, which are rejected with E_NOTIMPL |
 | A10 | Pipeline libraries and cached PSO blobs (CalcPrivateSize.cpp:796-802; Device.cpp:7381-7479; DeviceDDITables12.cpp:1991-1993) | Gap |
-| B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Gap. Partially covered (slice 1, same tests): vertex buffers in slots 0-2, 16- and 32-bit index buffers, triangle-list and triangle-strip topologies. Remaining: point, line, adjacency and patch-list topologies (draws reject them with E_NOTIMPL) |
+| B1 | `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetPrimitiveTopology`, including adjacency and patch-list topologies (CommandList.cpp:1630-1690) | Gap. Partially covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): vertex buffers in slots 0-2, 16- and 32-bit index buffers, and point-list, line-list, line-strip, triangle-list and triangle-strip topologies plus their adjacency variants, whose adjacency vertices are ignored without a GS like stock (`os-routed-warp-compiler-owned-graphics-topologies`). Remaining: patch-list topologies (draws reject them with E_NOTIMPL) |
 | B2 | Viewport and scissor arrays (DeviceDDITables12.cpp:15-38; CommandList.cpp:427-450) | Gap. Partially covered (slice 1, same tests): the first viewport (full and offset) and first scissor rectangle; arrays of up to 16 are stored but only entry 0 is used. Remaining: viewport and scissor arrays selected by SV_ViewportArrayIndex (C6, C9) |
 | B3 | `OMSetRenderTargets` with MRT, null RTVs and a DSV (CommandList.cpp:1765-1774) | Gap. Partially covered (slice 1, same tests): one RTV on a 2D texture with a null or explicit view description for R8G8B8A8_UNORM, B8G8R8A8_UNORM, R16G16B16A16_FLOAT and R32G32B32A32_FLOAT. Remaining: MRT, null RTVs, DSVs and array, 3D or multisample views (E_NOTIMPL) |
 | B4 | `OMSetBlendFactor` and `OMSetStencilRef` (DeviceDDITables12.cpp:96-100, 332-336) | Gap |
 | B5 | `ClearRenderTargetView` and `ClearDepthStencilView` with flags and rectangles (CommandList.cpp:132-181) | Gap. Partially covered (slice 1, same tests): `ClearRenderTargetView` of the whole view and with rectangles on all four render-target formats. Remaining: `ClearDepthStencilView` |
-| B6 | `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, base vertex and start instance (CommandList.cpp:75-128) | Gap. Partially covered (slice 1, same tests): `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, non-negative base vertex and start instance, matching stock SV_VertexID/SV_InstanceID numbering. Remaining: negative `BaseVertexLocation` (E_NOTIMPL at recording) |
+| B6 | `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, base vertex and start instance (CommandList.cpp:75-128) | Covered (slice 1 and slice 1b, [W3 graphics bindings and linkage](#w3-graphics-bindings-and-linkage)): `DrawInstanced` and `DrawIndexedInstanced` with start vertex/index, negative and non-negative base vertex and start instance, matching stock SV_VertexID/SV_InstanceID numbering for both draw kinds (`os-routed-warp-compiler-owned-graphics-topologies` and `-first-triangle`, with `-reference-` controls) |
 | B7 | `ExecuteIndirect` DRAW, DRAW_INDEXED, VERTEX_BUFFER_VIEW and INDEX_BUFFER_VIEW arguments with count buffers (CommandList.cpp:1916-1929; Draw.cpp:3406-3421) | Gap |
 | B8 | Bundles that record and inherit graphics state (CommandQueue.cpp:309-510) | Gap |
 | B9 | Draws and indirect draws honor predication (Draw.cpp:2487, 3174, 3420-3421) | Gap |
@@ -5357,7 +5400,7 @@ support bits deferred from b6 land here as C5, B7, E1-E3 and D1-D3.
 | C1 | Rasterization: viewport transform, clipping, top-left fill rules, culling and depth clip/clamp (DeviceFunctions.cpp:552-555, 755-765) | Gap. Partially covered (slice 1, same tests): viewport transform including an offset viewport, clipping of triangles extending past the viewport, scissor, top-left rule on top and left edges and default back-face culling; the oracle is analytic and passes on stock WARP. A deliberately swapped front-face winding fails the owned test. Remaining: depth clip/clamp, other cull and front-face settings, wireframe and precision/NaN edge cases |
 | C2 | Pixel inputs: linear, centroid, sample, noperspective and nointerpolation interpolation; SV_Position, SV_IsFrontFace, SV_PrimitiveID (DeviceFunctions.cpp:967-997) | Gap |
 | C3 | Pixel derivatives, helper lanes and discard | Gap |
-| C4 | SV_Depth and conservative depth outputs; SV_VertexID and SV_InstanceID; SV_ClipDistance and SV_CullDistance | Gap. Partially covered (slice 1): basic SV_VertexID and SV_InstanceID in the first-triangle tests. Remaining: SV_Depth, conservative depth and clip/cull distances |
+| C4 | SV_Depth and conservative depth outputs; SV_VertexID and SV_InstanceID; SV_ClipDistance and SV_CullDistance | Gap. Partially covered (slice 1 and slice 1b): SV_VertexID and SV_InstanceID for non-indexed and indexed draws, including negative base vertex, and SV_Position, SV_IsFrontFace and SV_PrimitiveID as pixel inputs (`os-routed-warp-compiler-owned-graphics-topologies` and `-linkage`). Remaining: SV_Depth, conservative depth and clip/cull distances |
 | C5 | MSAA: 2x/4x/8x/16x render targets, sample-rate shading, SV_SampleIndex, SV_Coverage, `ResolveSubresource` and `ResolveSubresourceRegion` (DeviceFunctions.cpp:967-997, 4265-4269; CommandList.cpp:867-884, 930-955) | Gap |
 | C6 | Geometry shaders: instancing, adjacency inputs, SV_RenderTargetArrayIndex and SV_ViewportArrayIndex (DeviceFunctions.cpp:4330-4350) | Gap |
 | C7 | Stream output: PSO declarations, `SOSetTargets`, up to four streams, filled-size counters and the rasterized stream (DeviceUMShader.cpp:366-381; Device.cpp:3309-3329; CommandList.cpp:1730-1736) | Gap |
