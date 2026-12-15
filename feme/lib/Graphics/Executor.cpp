@@ -1019,14 +1019,28 @@ Expected<float> readDepth(const AttachmentView &Depth, uint32_t SampleCount,
 /// direction -- not because the surfaces actually differ in depth. Real
 /// fixed-point depth hardware avoids this by testing in the storage
 /// format's own quantized domain on both sides, which this mirrors.
-Expected<float> quantizeDepthForFormat(cpu::ResourceFormat Format,
-                                      float Value) {
+/// The depth value \p packDepthClear stores for \p Value. With
+/// \p SinglePrecisionUnorm, D24 formats round the single-precision product
+/// with 2^24 - 1 half to even, and the result is passed back as an exact
+/// quotient that the double-precision packing reproduces.
+double depthToPack(cpu::ResourceFormat Format, float Value,
+                   bool SinglePrecisionUnorm) {
+  if (!SinglePrecisionUnorm ||
+      (Format != cpu::ResourceFormat::X8_D24_UNORM &&
+       Format != cpu::ResourceFormat::D24_UNORM_S8_UINT))
+    return Value;
+  return std::nearbyint(std::clamp(Value, 0.0f, 1.0f) * 16777215.0f) /
+         16777215.0;
+}
+
+Expected<float> quantizeDepthForFormat(cpu::ResourceFormat Format, float Value,
+                                       bool SinglePrecisionUnorm) {
   switch (Format) {
   case cpu::ResourceFormat::D32_FLOAT:
     return Value;
   case cpu::ResourceFormat::D16_UNORM: {
     uint16_t V = static_cast<uint16_t>(
-        std::lround(std::clamp(Value, 0.0f, 1.0f) * 65535.0f));
+        std::nearbyint(std::clamp(Value, 0.0f, 1.0f) * 65535.0f));
     return V / 65535.0f;
   }
   case cpu::ResourceFormat::X8_D24_UNORM:
@@ -1036,7 +1050,8 @@ Expected<float> quantizeDepthForFormat(cpu::ResourceFormat Format,
         Format != cpu::ResourceFormat::D32_FLOAT_S8X24_UINT ? 4 : 8;
     std::array<uint8_t, 8> Scratch{};
     if (Error E = packDepthClear(
-            Format, Value, MutableArrayRef<uint8_t>(Scratch.data(), Size)))
+            Format, depthToPack(Format, Value, SinglePrecisionUnorm),
+            MutableArrayRef<uint8_t>(Scratch.data(), Size)))
       return std::move(E);
     double D;
     if (Error E = unpackDepth(
@@ -1052,7 +1067,8 @@ Expected<float> quantizeDepthForFormat(cpu::ResourceFormat Format,
 }
 
 Error writeDepth(AttachmentView &Depth, uint32_t SampleCount, int32_t PX,
-                 int32_t PY, uint32_t Sample, float Value) {
+                 int32_t PY, uint32_t Sample, float Value,
+                 bool SinglePrecisionUnorm = false) {
   size_t Idx = ((size_t)PY * Depth.Width + PX) * SampleCount + Sample;
   switch (Depth.Format) {
   case cpu::ResourceFormat::D32_FLOAT:
@@ -1060,7 +1076,7 @@ Error writeDepth(AttachmentView &Depth, uint32_t SampleCount, int32_t PX,
     return Error::success();
   case cpu::ResourceFormat::D16_UNORM: {
     uint16_t V = static_cast<uint16_t>(
-        std::lround(std::clamp(Value, 0.0f, 1.0f) * 65535.0f));
+        std::nearbyint(std::clamp(Value, 0.0f, 1.0f) * 65535.0f));
     memcpy(Depth.Data.data() + Idx * 2, &V, 2);
     return Error::success();
   }
@@ -1070,7 +1086,7 @@ Error writeDepth(AttachmentView &Depth, uint32_t SampleCount, int32_t PX,
     // (stencil) may be shared with `writeStencil` on the very same word
     // and must not be clobbered here.
     return packDepthClear(
-        Depth.Format, Value,
+        Depth.Format, depthToPack(Depth.Format, Value, SinglePrecisionUnorm),
         MutableArrayRef<uint8_t>(Depth.Data.data() + Idx * 4, 4));
   case cpu::ResourceFormat::D32_FLOAT_S8X24_UINT:
     // (Roadmap L32) See `readDepth`'s own comment: an 8-byte-per-texel
@@ -1278,8 +1294,8 @@ testDepthStencil(const DepthState &Depth, const StencilState &Stencil,
     // attachment's storage domain before comparing -- see
     // `quantizeDepthForFormat`'s own comment for why comparing it
     // unquantized against the already-quantized `OldDepth` is wrong.
-    Expected<float> NewDepthQuantized =
-        quantizeDepthForFormat(DepthAttachment.Format, NewDepth);
+    Expected<float> NewDepthQuantized = quantizeDepthForFormat(
+        DepthAttachment.Format, NewDepth, Depth.SinglePrecisionUnorm);
     if (!NewDepthQuantized)
       return NewDepthQuantized.takeError();
     DepthPass = compareOp(Depth.Compare, *NewDepthQuantized, *OldDepth);
@@ -1303,8 +1319,8 @@ testDepthStencil(const DepthState &Depth, const StencilState &Stencil,
   // spec's documented way to get an always-passing test that still
   // writes).
   if (Depth.TestEnable && Depth.WriteEnable) {
-    if (Error E =
-            writeDepth(DepthAttachment, SampleCount, PX, PY, Sample, NewDepth))
+    if (Error E = writeDepth(DepthAttachment, SampleCount, PX, PY, Sample,
+                             NewDepth, Depth.SinglePrecisionUnorm))
       return std::move(E);
   }
   return true;
@@ -3684,7 +3700,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
       if (isCulledByCullDistance(V, CullDistanceCount))
         continue;
       std::vector<RasterVertex> Clipped = clipTriangle(
-          V, Varyings, Pipeline.getRasterState().DepthClampEnable,
+          V, Varyings, !Pipeline.getRasterState().depthClipEnabled(),
           ClipDistanceCount);
       // (roadmap H9) `CLIPPING_PRIMITIVES`: the clip stage's own fan
       // triangulation of `Clipped`'s polygon (`Clipped.size() - 2`
@@ -3878,7 +3894,8 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // the near/far Z range is discarded outright when depth clamp
         // is disabled (a point cannot be partially clipped like a
         // triangle or line -- see `pointPassesDepthClip`'s own comment).
-        if (!pointPassesDepthClip(V, Pipeline.getRasterState().DepthClampEnable))
+        if (!pointPassesDepthClip(
+                V, !Pipeline.getRasterState().depthClipEnabled()))
           continue;
         if (Draw.Stats)
           ++Draw.Stats->ClippingPrimitives;
@@ -3920,7 +3937,7 @@ Error executeDraws(const GraphicsPipeline &Pipeline, const PreparedDraw &Draw,
         // all-or-nothing -- see `clipLineDepthRange`'s own comment).
         std::optional<std::array<RasterVertex, 2>> ClippedLine =
             clipLineDepthRange(V0, V1, Varyings,
-                              Pipeline.getRasterState().DepthClampEnable);
+                               !Pipeline.getRasterState().depthClipEnabled());
         if (!ClippedLine)
           continue;
         if (Draw.Stats)

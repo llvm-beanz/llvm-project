@@ -2052,8 +2052,8 @@ bool recordTextureBarrierRanges(Fixture &F, UINT Count,
     Barrier.Transition.StateAfter = D3D12DDI_RESOURCE_STATE_DEPTH_WRITE;
     F.Errors.Result = S_OK;
     Lists.pfnResourceBarrier(List, 1, &Barrier);
-    Valid &= check(F.Errors.Result == E_NOTIMPL,
-                   "reject unsupported depth transition states explicitly");
+    Valid &= check(F.Errors.Result == E_INVALIDARG,
+                   "depth transition states require a depth-stencil resource");
     D3D12DDIARG_BUFFER_PLACEMENT Texture{};
     Texture.BaseAddress.UMD.hResource = F.Resource;
     F.Errors.Result = S_OK;
@@ -3188,9 +3188,8 @@ bool outputSharedTextureImport(DXGI_FORMAT Format, bool Array) {
                  "opened output resources report allocation info");
   F.ResourceArgs = Output;
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-  // Conventional draws own 2D color render targets; only depth-stencil output
-  // remains import-only.
-  bool OwnedRefused = Depth;
+  // Conventional draws own 2D color render targets and depth-stencil targets.
+  bool OwnedRefused = false;
 #else
   bool OwnedRefused = true;
 #endif

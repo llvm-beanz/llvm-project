@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdint>
 
-inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 27;
+inline constexpr std::uint32_t FeMeWarpCompilerBridgeVersion = 28;
 constexpr std::uint32_t FeMeWarpDispatchCooperativeExecution = 1;
 inline constexpr std::uint32_t FeMeWarpMaxImageMipLevels = 15;
 /// D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, 3), without SDK headers.
@@ -158,8 +158,20 @@ struct FeMeWarpInputElement {
 inline constexpr std::uint32_t FeMeWarpMaxInputElements = 32;
 inline constexpr std::uint32_t FeMeWarpMaxVertexBuffers = 32;
 
-/// Vertex plus pixel pipeline writing one render target. Raster.Topology is
-/// ignored: draws supply the D3D primitive topology.
+/// One stencil face; operations and the function are D3D12 enum values.
+struct FeMeWarpStencilFace {
+  std::uint32_t FailOp = 1;
+  std::uint32_t DepthFailOp = 1;
+  std::uint32_t PassOp = 1;
+  std::uint32_t Func = 8;
+};
+
+/// Vertex plus optional pixel pipeline writing at most one render target and
+/// an optional depth-stencil target. Raster.Topology is ignored: draws supply
+/// the D3D primitive topology. A zero RenderTargetFormat or
+/// DepthStencilFormat binds no such target; a pipeline without a pixel shader
+/// must write depth or stencil only. DepthFunc is a D3D12 comparison
+/// function; the bias fields follow D3D12_RASTERIZER_DESC.
 struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t Size = sizeof(FeMeWarpGraphicsPipelineDesc);
   FeMeWarpVertexPipelineDesc Raster;
@@ -167,6 +179,18 @@ struct FeMeWarpGraphicsPipelineDesc {
   std::uint32_t StripCut = 0; // D3D12_INDEX_BUFFER_STRIP_CUT_VALUE.
   std::uint32_t ElementCount = 0;
   const FeMeWarpInputElement *Elements = nullptr;
+  std::uint32_t DepthStencilFormat = 0;
+  std::uint32_t DepthEnable = 0;
+  std::uint32_t DepthWrite = 0;
+  std::uint32_t DepthFunc = 2;
+  std::uint32_t StencilEnable = 0;
+  std::uint32_t StencilReadMask = 0xff;
+  std::uint32_t StencilWriteMask = 0xff;
+  FeMeWarpStencilFace FrontFace;
+  FeMeWarpStencilFace BackFace;
+  std::int32_t DepthBias = 0;
+  float DepthBiasClamp = 0.0f;
+  float SlopeScaledDepthBias = 0.0f;
 };
 
 /// Borrowed vertex buffer storage, already clipped to the bound view size.
@@ -176,7 +200,12 @@ struct FeMeWarpVertexBufferView {
   std::uint32_t Stride = 0;
 };
 
-/// One conventional draw into a borrowed render target subresource.
+/// One conventional draw into a borrowed render target subresource and/or a
+/// borrowed depth-stencil subresource. Depth-stencil texels use the pipeline
+/// format's interleaved layout: D24S8 keeps stencil in the high byte and
+/// D32S8X24 keeps it in the low byte of the second word.
+/// DepthStencilReadOnly holds D3D12 DSV read-only flags (1 depth,
+/// 2 stencil).
 /// Topology is a D3D_PRIMITIVE_TOPOLOGY; Scissor is left, top, right, bottom;
 /// Viewport is TopLeftX, TopLeftY, Width, Height, MinDepth, MaxDepth.
 struct FeMeWarpDrawDesc {
@@ -207,6 +236,14 @@ struct FeMeWarpDrawDesc {
   /// callback null. Execution state is polled before and after the draw.
   const struct FeMeWarpDispatchDesc *VertexBindings = nullptr;
   const struct FeMeWarpDispatchDesc *PixelBindings = nullptr;
+  void *DepthStencil = nullptr;
+  std::uint64_t DepthStencilSizeInBytes = 0;
+  std::uint32_t DepthStencilFormat = 0;
+  std::uint32_t DepthStencilWidth = 0;
+  std::uint32_t DepthStencilHeight = 0;
+  std::uint32_t DepthStencilRowPitch = 0;
+  std::uint32_t DepthStencilReadOnly = 0;
+  std::uint32_t StencilRef = 0;
 };
 /// Borrowed buffer storage; namespaces 1/2/3 are SRV/UAV/CBV.
 /// Kind 0 is raw, kind 1 is structured and kind 2 is typed.

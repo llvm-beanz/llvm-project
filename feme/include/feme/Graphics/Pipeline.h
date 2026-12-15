@@ -37,6 +37,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace feme::graphics {
@@ -377,6 +378,10 @@ struct DepthState {
   /// two values when dynamic).
   float MinDepthBounds = 0.0f;
   float MaxDepthBounds = 1.0f;
+  /// Whether D24 depth is stored as the single-precision product with
+  /// 2^24 - 1 rounded half to even, like D3D12 WARP, instead of the exact
+  /// product rounded to nearest.
+  bool SinglePrecisionUnorm = false;
 };
 
 /// How a line primitive's width is turned into covered pixels, matching
@@ -462,6 +467,14 @@ struct RasterState {
   /// depthClampEnable`). See `clipTriangle`'s and `projectVertex`'s own
   /// comments in Executor.cpp for how each half of this is implemented.
   bool DepthClampEnable = false;
+  /// Whether primitives are clipped against the near/far planes when that
+  /// is chosen independently of clamping (VK_EXT_depth_clip_enable, or
+  /// D3D's DepthClipEnable, which always clamps to the viewport range).
+  /// Unset means clipping is the opposite of DepthClampEnable.
+  std::optional<bool> DepthClipEnable;
+  bool depthClipEnabled() const {
+    return DepthClipEnable ? *DepthClipEnable : !DepthClampEnable;
+  }
   /// (roadmap H7d) Whether a constant, slope-scaled depth bias is added to
   /// every fragment a triangle-class primitive generates
   /// (`VkPipelineRasterizationStateCreateInfo::depthBiasEnable`). Applies

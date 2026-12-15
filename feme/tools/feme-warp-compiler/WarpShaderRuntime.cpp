@@ -1432,6 +1432,37 @@ bool isGraphicsTargetFormat(std::uint32_t Format) {
          Format == DXGI_FORMAT_R32G32B32A32_FLOAT;
 }
 
+feme::cpu::ResourceFormat graphicsDepthFormat(std::uint32_t Format) {
+  switch (Format) {
+  case DXGI_FORMAT_D16_UNORM:
+    return feme::cpu::ResourceFormat::D16_UNORM;
+  case DXGI_FORMAT_D24_UNORM_S8_UINT:
+    return feme::cpu::ResourceFormat::D24_UNORM_S8_UINT;
+  case DXGI_FORMAT_D32_FLOAT:
+    return feme::cpu::ResourceFormat::D32_FLOAT;
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    return feme::cpu::ResourceFormat::D32_FLOAT_S8X24_UINT;
+  default:
+    return feme::cpu::ResourceFormat::Unknown;
+  }
+}
+
+std::uint32_t graphicsDepthTexelSize(std::uint32_t Format) {
+  switch (Format) {
+  case DXGI_FORMAT_D16_UNORM:
+    return 2;
+  case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    return 8;
+  default:
+    return 4;
+  }
+}
+
+bool graphicsDepthHasStencil(std::uint32_t Format) {
+  return Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+         Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+}
+
 bool isGraphicsVertexFormat(std::uint32_t Format) {
   return Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
          Format == DXGI_FORMAT_R32G32B32_FLOAT ||
@@ -1459,6 +1490,9 @@ struct GraphicsPipelineObject {
   feme::graphics::RasterState Raster;
   std::uint32_t SampleMask = 0xffffffffu;
   std::uint32_t TargetFormat = 0;
+  std::uint32_t DepthFormat = 0;
+  feme::graphics::DepthState Depth;
+  feme::graphics::StencilState Stencil;
   std::uint32_t StripCut = 0;
   std::uint32_t ElementCount = 0;
   std::array<GraphicsInputElement, FeMeWarpMaxInputElements> Elements{};
@@ -1472,10 +1506,8 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
                                 const FeMeWarpGraphicsPipelineDesc &Desc) {
   auto VertexSignature =
       feme::graphics::getStageSignature(*Object.Vertex->Stage);
-  auto PixelSignature = feme::graphics::getStageSignature(*Object.Pixel->Stage);
-  if (!VertexSignature || !PixelSignature) {
+  if (!VertexSignature) {
     llvm::consumeError(VertexSignature.takeError());
-    llvm::consumeError(PixelSignature.takeError());
     llvm::errs() << "FeMe WARP graphics pipeline: missing stage signature\n";
     return InvalidArgument;
   }
@@ -1511,6 +1543,14 @@ std::int32_t linkGraphicsInputs(GraphicsPipelineObject &Object,
     if (Consumed[I])
       Object.Elements[Count++] = Object.Elements[I];
   Object.ElementCount = Count;
+  if (!Object.Pixel)
+    return 0;
+  auto PixelSignature = feme::graphics::getStageSignature(*Object.Pixel->Stage);
+  if (!PixelSignature) {
+    llvm::consumeError(PixelSignature.takeError());
+    llvm::errs() << "FeMe WARP graphics pipeline: missing stage signature\n";
+    return InvalidArgument;
+  }
 
   // D3D links by semantic; the shared executor links by register and column.
   // The D3D12 runtime only accepts pixel inputs at the same register and
@@ -1552,38 +1592,57 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
                                void **Pipeline) {
   if (Pipeline)
     *Pipeline = nullptr;
-  if (!VertexShader || !PixelShader || !Desc || !Pipeline ||
-      Desc->Size != sizeof(*Desc) ||
+  if (!VertexShader || !Desc || !Pipeline || Desc->Size != sizeof(*Desc) ||
       Desc->Raster.Size != sizeof(Desc->Raster) || Desc->Raster.Cull > 2 ||
       Desc->Raster.FrontCounterClockwise > 1 || Desc->Raster.Wireframe > 1 ||
       Desc->Raster.DepthClamp > 1 || Desc->StripCut > 2 ||
-
       Desc->ElementCount > FeMeWarpMaxInputElements ||
-      (Desc->ElementCount && !Desc->Elements)) {
+      (Desc->ElementCount && !Desc->Elements) || Desc->DepthEnable > 1 ||
+      Desc->DepthWrite > 1 || Desc->DepthFunc < 1 || Desc->DepthFunc > 8 ||
+      Desc->StencilEnable > 1 || Desc->StencilReadMask > 0xff ||
+      Desc->StencilWriteMask > 0xff ||
+      llvm::any_of(std::array{Desc->FrontFace, Desc->BackFace},
+                   [](const FeMeWarpStencilFace &Face) {
+                     return Face.FailOp < 1 || Face.FailOp > 8 ||
+                            Face.DepthFailOp < 1 || Face.DepthFailOp > 8 ||
+                            Face.PassOp < 1 || Face.PassOp > 8 ||
+                            Face.Func < 1 || Face.Func > 8;
+                   })) {
     llvm::errs() << "FeMe WARP compiler: invalid graphics pipeline "
                     "descriptor\n";
     return InvalidArgument;
   }
   auto *Vertex = static_cast<CompiledShader *>(VertexShader)->Storage.get();
-  auto *Pixel = static_cast<CompiledShader *>(PixelShader)->Storage.get();
+  auto *Pixel = PixelShader
+                    ? static_cast<CompiledShader *>(PixelShader)->Storage.get()
+                    : nullptr;
   if (Vertex->Stage->getStage() != feme::ShaderStage::Vertex ||
-      Pixel->Stage->getStage() != feme::ShaderStage::Fragment) {
+      (Pixel && Pixel->Stage->getStage() != feme::ShaderStage::Fragment)) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline requires vertex "
                     "and pixel stages\n";
     return InvalidArgument;
   }
   // Graphics stages bind through materialized heaps only: no inline root
   // constants, native heap indexing or runtime-sized ranges yet.
-  auto BindingsSupported = [](const SharedShader &Shader) {
-    const auto &Info = Shader.Stage->getResourceInfo();
-    return !Info.RootConstantSize && !Shader.UsesNativeImageOrSamplerHeap &&
+  auto BindingsSupported = [](const SharedShader *Shader) {
+    if (!Shader)
+      return true;
+    const auto &Info = Shader->Stage->getResourceInfo();
+    return !Info.RootConstantSize && !Shader->UsesNativeImageOrSamplerHeap &&
            llvm::none_of(Info.BoundRanges, [](const auto &Range) {
              return Range.RangeSize == UINT32_MAX;
            });
   };
-  if (!BindingsSupported(*Vertex) || !BindingsSupported(*Pixel) ||
-      !isGraphicsTargetFormat(Desc->RenderTargetFormat) ||
-      Desc->Raster.Wireframe) {
+  bool Target = Desc->RenderTargetFormat != 0;
+  bool DepthTarget = Desc->DepthStencilFormat != 0;
+  // A render target needs a pixel shader; without one, only depth-stencil
+  // work remains.
+  if (!BindingsSupported(Vertex) || !BindingsSupported(Pixel) ||
+      (Target &&
+       (!Pixel || !isGraphicsTargetFormat(Desc->RenderTargetFormat))) ||
+      (DepthTarget && graphicsDepthFormat(Desc->DepthStencilFormat) ==
+                          feme::cpu::ResourceFormat::Unknown) ||
+      (!Target && !DepthTarget) || Desc->Raster.Wireframe) {
     llvm::errs() << "FeMe WARP compiler: graphics pipeline shape is not "
                     "implemented\n";
     return NotImplemented;
@@ -1639,11 +1698,41 @@ FeMeWarpCreateGraphicsPipeline(void *VertexShader, void *PixelShader,
   Object->Raster.Front = Desc->Raster.FrontCounterClockwise
                              ? FrontFace::CounterClockwise
                              : FrontFace::Clockwise;
-  Object->Raster.DepthClampEnable = Desc->Raster.DepthClamp != 0;
+  // D3D always clamps depth to the viewport range, even with depth clipping
+  // enabled, so clipping and clamping are independent.
+  Object->Raster.DepthClampEnable = true;
+  Object->Raster.DepthClipEnable = Desc->Raster.DepthClamp == 0;
+  if (Desc->DepthBias || Desc->SlopeScaledDepthBias != 0.0f) {
+    Object->Raster.DepthBiasEnable = true;
+    Object->Raster.DepthBiasConstantFactor =
+        static_cast<float>(Desc->DepthBias);
+    Object->Raster.DepthBiasClamp = Desc->DepthBiasClamp;
+    Object->Raster.DepthBiasSlopeFactor = Desc->SlopeScaledDepthBias;
+  }
   // D3D rasterizes aliased lines with the diamond-exit rule.
   Object->Raster.LineMode = LineRasterizationMode::D3DAliased;
   Object->SampleMask = Desc->Raster.SampleMask;
   Object->TargetFormat = Desc->RenderTargetFormat;
+  Object->DepthFormat = Desc->DepthStencilFormat;
+  if (DepthTarget) {
+    Object->Depth.TestEnable = Desc->DepthEnable != 0;
+    Object->Depth.WriteEnable = Desc->DepthEnable && Desc->DepthWrite;
+    Object->Depth.Compare = static_cast<CompareOp>(Desc->DepthFunc - 1);
+    Object->Depth.SinglePrecisionUnorm = true;
+    Object->Stencil.TestEnable =
+        Desc->StencilEnable &&
+        graphicsDepthHasStencil(Desc->DepthStencilFormat);
+    for (auto [Face, Source] :
+         {std::pair{&Object->Stencil.Front, &Desc->FrontFace},
+          std::pair{&Object->Stencil.Back, &Desc->BackFace}}) {
+      Face->Compare = static_cast<CompareOp>(Source->Func - 1);
+      Face->FailOp = static_cast<StencilOp>(Source->FailOp - 1);
+      Face->DepthFailOp = static_cast<StencilOp>(Source->DepthFailOp - 1);
+      Face->PassOp = static_cast<StencilOp>(Source->PassOp - 1);
+      Face->CompareMask = static_cast<std::uint8_t>(Desc->StencilReadMask);
+      Face->WriteMask = static_cast<std::uint8_t>(Desc->StencilWriteMask);
+    }
+  }
   Object->StripCut = Desc->StripCut;
   *Pipeline = Object.release();
   return 0;
@@ -1679,10 +1768,19 @@ static SharedShader *graphicsStage(void *Pipeline, std::uint32_t Stage) {
   return Stage ? Object.Pixel.get() : Object.Vertex.get();
 }
 
+// A depth-only pipeline's absent pixel stage binds nothing.
+static bool absentPixelStage(void *Pipeline, std::uint32_t Stage) {
+  return Pipeline && Stage == 1 &&
+         !static_cast<GraphicsPipelineObject *>(Pipeline)->Pixel;
+}
+
 std::int32_t
 FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
                                       std::uint32_t Index,
                                       FeMeWarpBindingRequirement *Requirement) {
+  if (absentPixelStage(Pipeline, Stage) && Requirement &&
+      Requirement->Size == sizeof(*Requirement))
+    return 1;
   auto *Shader = graphicsStage(Pipeline, Stage);
   if (!Shader || !Requirement || Requirement->Size != sizeof(*Requirement)) {
     llvm::errs() << "FeMe WARP graphics bindings: invalid input\n";
@@ -1694,6 +1792,9 @@ FeMeWarpGetGraphicsBindingRequirement(void *Pipeline, std::uint32_t Stage,
 std::int32_t FeMeWarpValidateGraphicsRootBufferAddress(
     void *Pipeline, std::uint32_t Stage, std::uint32_t Namespace,
     std::uint32_t Space, std::uint32_t Register, std::uint64_t Address) {
+  if (absentPixelStage(Pipeline, Stage) && Namespace >= 1 && Namespace <= 3 &&
+      !(Address % (Namespace == 3 ? 256 : 4)))
+    return 0;
   auto *Shader = graphicsStage(Pipeline, Stage);
   if (!Shader || Namespace < 1 || Namespace > 3 ||
       Address % (Namespace == 3 ? 256 : 4)) {
@@ -1717,7 +1818,7 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
       Desc->Version != FeMeWarpCompilerBridgeVersion ||
       Desc->VertexBufferCount > FeMeWarpMaxVertexBuffers ||
       (Desc->VertexBufferCount && !Desc->VertexBuffers) || Desc->Indexed > 1 ||
-      !Desc->RenderTarget) {
+      Desc->DepthStencilReadOnly > 3 || Desc->StencilRef > 0xff) {
     llvm::errs() << "FeMe WARP graphics draw: invalid descriptor\n";
     return InvalidArgument;
   }
@@ -1764,16 +1865,35 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     llvm::errs() << "FeMe WARP graphics draw: topology is not implemented\n";
     return NotImplemented;
   }
+  // Absent targets of the pipeline's shape write nothing.
+  bool HasTarget = Object.TargetFormat && Desc->RenderTarget;
+  bool HasDepth = Object.DepthFormat && Desc->DepthStencil;
+  if (!HasTarget && !HasDepth)
+    return 0;
   auto Target = typedBufferFormat(Object.TargetFormat);
   std::uint64_t TexelSize = typedBufferElementSize(Target);
-  if (Desc->RenderTargetFormat != Object.TargetFormat ||
-      !Desc->RenderTargetWidth || !Desc->RenderTargetHeight ||
-      Desc->RenderTargetRowPitch != Desc->RenderTargetWidth * TexelSize ||
-      Desc->RenderTargetSizeInBytes <
-          std::uint64_t(Desc->RenderTargetRowPitch) *
-              Desc->RenderTargetHeight) {
+  if (HasTarget &&
+      (Desc->RenderTargetFormat != Object.TargetFormat ||
+       !Desc->RenderTargetWidth || !Desc->RenderTargetHeight ||
+       Desc->RenderTargetRowPitch != Desc->RenderTargetWidth * TexelSize ||
+       Desc->RenderTargetSizeInBytes <
+           std::uint64_t(Desc->RenderTargetRowPitch) *
+               Desc->RenderTargetHeight)) {
     llvm::errs() << "FeMe WARP graphics draw: render target does not match "
                     "the pipeline\n";
+    return InvalidArgument;
+  }
+  auto DepthFormat = graphicsDepthFormat(Object.DepthFormat);
+  if (HasDepth && (Desc->DepthStencilFormat != Object.DepthFormat ||
+                   !Desc->DepthStencilWidth || !Desc->DepthStencilHeight ||
+                   Desc->DepthStencilRowPitch !=
+                       Desc->DepthStencilWidth *
+                           graphicsDepthTexelSize(Object.DepthFormat) ||
+                   Desc->DepthStencilSizeInBytes <
+                       std::uint64_t(Desc->DepthStencilRowPitch) *
+                           Desc->DepthStencilHeight)) {
+    llvm::errs() << "FeMe WARP graphics draw: depth-stencil target does not "
+                    "match the pipeline\n";
     return InvalidArgument;
   }
   IndexBufferBinding Index;
@@ -1837,23 +1957,56 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
         llvm::ArrayRef(static_cast<const std::uint8_t *>(View.Data) + Bytes,
                        static_cast<std::size_t>(View.SizeInBytes - Bytes));
   }
+  DepthState Depth = Object.Depth;
+  StencilState Stencil = Object.Stencil;
+  if (!HasDepth) {
+    Depth = DepthState{};
+    Stencil = StencilState{};
+  }
+  // Read-only DSVs keep their tests but never write the plane.
+  if (Desc->DepthStencilReadOnly & 1)
+    Depth.WriteEnable = false;
+  if (Desc->DepthStencilReadOnly & 2) {
+    Stencil.Front.WriteMask = 0;
+    Stencil.Back.WriteMask = 0;
+  }
+  Stencil.Front.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
+  Stencil.Back.Reference = static_cast<std::uint8_t>(Desc->StencilRef);
+  std::vector<AttachmentFormat> Formats;
+  if (HasTarget)
+    Formats.push_back(
+        {Target, Desc->RenderTargetWidth, Desc->RenderTargetHeight});
   GraphicsPipeline Graphics(
-      Object.Vertex->Stage, Object.Pixel->Stage, Topology, Object.Raster,
-      DepthState{}, BlendMode::Replace, 1,
-      std::vector<AttachmentFormat>{
-          {Target, Desc->RenderTargetWidth, Desc->RenderTargetHeight}},
-      StencilState{}, std::vector<BlendState>{BlendState{}},
+      Object.Vertex->Stage, Object.Pixel ? Object.Pixel->Stage : nullptr,
+      Topology, Object.Raster, Depth, BlendMode::Replace, 1, std::move(Formats),
+      Stencil, std::vector<BlendState>(HasTarget ? 1 : 0, BlendState{}),
       /*LogicOpEnable=*/false, LogicOp::Copy, {0.0f, 0.0f, 0.0f, 0.0f},
       /*PrimitiveRestartEnable=*/false);
   Graphics.setSampleMask(Object.SampleMask);
   AttachmentView Attachment;
-  Attachment.Data = llvm::MutableArrayRef(
-      static_cast<std::uint8_t *>(Desc->RenderTarget),
-      static_cast<std::size_t>(std::uint64_t(Desc->RenderTargetRowPitch) *
-                               Desc->RenderTargetHeight));
-  Attachment.Format = Target;
-  Attachment.Width = Desc->RenderTargetWidth;
-  Attachment.Height = Desc->RenderTargetHeight;
+  if (HasTarget) {
+    Attachment.Data = llvm::MutableArrayRef(
+        static_cast<std::uint8_t *>(Desc->RenderTarget),
+        static_cast<std::size_t>(std::uint64_t(Desc->RenderTargetRowPitch) *
+                                 Desc->RenderTargetHeight));
+    Attachment.Format = Target;
+    Attachment.Width = Desc->RenderTargetWidth;
+    Attachment.Height = Desc->RenderTargetHeight;
+  }
+  DepthStencilAttachment DepthStencil;
+  if (HasDepth) {
+    AttachmentView View;
+    View.Data = llvm::MutableArrayRef(
+        static_cast<std::uint8_t *>(Desc->DepthStencil),
+        static_cast<std::size_t>(std::uint64_t(Desc->DepthStencilRowPitch) *
+                                 Desc->DepthStencilHeight));
+    View.Format = DepthFormat;
+    View.Width = Desc->DepthStencilWidth;
+    View.Height = Desc->DepthStencilHeight;
+    DepthStencil.Depth = View;
+    if (graphicsDepthHasStencil(Object.DepthFormat))
+      DepthStencil.Stencil = View;
+  }
   DrawCommand Command;
   Command.VertexCount = Desc->CountPerInstance;
   Command.InstanceCount = Desc->InstanceCount;
@@ -1864,7 +2017,9 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
     Command.VertexIDExcludesVertexOffset = true;
   }
   PreparedDraw Draw;
-  Draw.Attachments = llvm::MutableArrayRef(Attachment);
+  if (HasTarget)
+    Draw.Attachments = llvm::MutableArrayRef(Attachment);
+  Draw.DepthStencil = DepthStencil;
   // D3D viewports grow downward from TopLeftY; the executor follows
   // Vulkan, where a negative height selects the same mapping.
   Draw.Viewports[0] = {Desc->Viewport[0], Desc->Viewport[1] + Desc->Viewport[3],
@@ -1891,12 +2046,14 @@ std::int32_t FeMeWarpDrawGraphics(void *Pipeline,
           Desc->VertexBindings ? Desc->VertexBindings : &Unbound, nullptr,
           VertexStorage, AccessFailure, Draw.Resources))
     return Result;
-  if (auto Result = prepareStageBindings(
-          Object.Pixel->Stage->getResourceInfo(),
-          Desc->PixelBindings ? Desc->PixelBindings : &Unbound, nullptr,
-          PixelStorage, AccessFailure, PixelResources))
-    return Result;
-  Draw.FragmentResources = &PixelResources;
+  if (Object.Pixel) {
+    if (auto Result = prepareStageBindings(
+            Object.Pixel->Stage->getResourceInfo(),
+            Desc->PixelBindings ? Desc->PixelBindings : &Unbound, nullptr,
+            PixelStorage, AccessFailure, PixelResources))
+      return Result;
+    Draw.FragmentResources = &PixelResources;
+  }
   auto ExecutionStatus = [&]() -> std::int32_t {
     for (const auto *Stage : {Desc->VertexBindings, Desc->PixelBindings})
       if (Stage && Stage->ValidateExecutionState) {

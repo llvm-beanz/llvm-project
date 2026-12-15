@@ -108,6 +108,9 @@ public:
               D3D12DDI_SUBRESOURCE_INFO &Info,
               D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT *Layout = nullptr,
               WarpTexelAccess *Texel = nullptr);
+  /// Copy an owned resource's creation description.
+  HRESULT description(D3D12DDI_HRESOURCE Resource,
+                      D3D12DDIARG_CREATERESOURCE_0003 &Desc);
   /// Check nonempty byte ranges against owned buffer or texture subresources.
   HRESULT validateBarrierRange(D3D12DDI_HRESOURCE Resource, UINT Subresource,
                                const D3D12DDI_RANGE &Range);

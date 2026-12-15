@@ -465,7 +465,8 @@ configure_file(RecordCounterShader.h.in
 add_executable(warp-prototype-harness
   ../windows-adapter-probe/WarpPrototypeProbe.cpp
   ../windows-adapter-probe/WarpGraphicsProbe.cpp
-  ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp)
+  ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp)
 target_include_directories(warp-prototype-harness PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}")
 set_target_properties(warp-prototype-harness PROPERTIES
@@ -549,7 +550,8 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
   add_executable(warp-compiler-harness
     ../windows-adapter-probe/WarpPrototypeProbe.cpp
     ../windows-adapter-probe/WarpGraphicsProbe.cpp
-    ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp)
+    ../windows-adapter-probe/WarpGraphicsPipelineProbe.cpp
+  ../windows-adapter-probe/WarpGraphicsDepthProbe.cpp)
   target_include_directories(warp-compiler-harness PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}")
   set_target_properties(warp-compiler-harness PROPERTIES
@@ -787,7 +789,7 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
       NAME os-routed-warp-compiler-${owner}-graphics-format-support
       COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/../windows-probe-tests/CheckProbeOutput.py"
-        --required "Graphics format support: 8 claimed formats PASS"
+        --required "Graphics format support: 12 claimed formats PASS"
         "$<TARGET_FILE:warp-compiler-harness>"
         "--${mode}graphics-format-support")
   endforeach()
@@ -1548,7 +1550,15 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     set(graphics_pipeline_bindings_source GraphicsBindings.hlsl)
     set(graphics_pipeline_bindings_entries TransformVS ConstantPS QuadVS
       BufferVS ColorPS LoadPS StaticSamplePS HeapSamplePS SamplePS WritePS)
-    foreach(pipeline_mode IN ITEMS topologies linkage bindings)
+    set(graphics_depth_entries DepthVS ColorPS DepthPS GreaterEqualPS
+      LessEqualPS DepthOnlyPS ReadDepthPS ReadStencilPS ReadOnlyPS LateUAVPS
+      EarlyUAVPS)
+    foreach(depth_mode IN ITEMS depth stencil depth-bias depth-output)
+      set(graphics_pipeline_${depth_mode}_source GraphicsDepth.hlsl)
+      set(graphics_pipeline_${depth_mode}_entries ${graphics_depth_entries})
+    endforeach()
+    foreach(pipeline_mode IN ITEMS topologies linkage bindings depth stencil
+        depth-bias depth-output)
       set(source
         "${CMAKE_CURRENT_SOURCE_DIR}/${graphics_pipeline_${pipeline_mode}_source}")
       set(prefix "${WARP_COMPILER_OUTPUT_DIR}/graphics-${pipeline_mode}")

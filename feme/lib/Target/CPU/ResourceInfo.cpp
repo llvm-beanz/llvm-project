@@ -19,6 +19,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicsDirectX.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Endian.h"
@@ -138,6 +139,17 @@ uint32_t feme::cpu::computeSideEffectFlags(const Function &F) {
   for (const BasicBlock &BB : F) {
     for (const Instruction &I : BB) {
       if (const auto *CI = dyn_cast<CallInst>(&I)) {
+        // Raised DXIL UAV writes stay resource intrinsics until lowering.
+        switch (CI->getIntrinsicID()) {
+        case Intrinsic::dx_resource_store_typedbuffer:
+        case Intrinsic::dx_resource_store_rawbuffer:
+        case Intrinsic::dx_resource_store_texture:
+        case Intrinsic::dx_resource_updatecounter:
+          Flags |= FEME_CPU_ARTIFACT_USES_MEMORY_SIDE_EFFECTS;
+          continue;
+        default:
+          break;
+        }
         StageOpKind Kind;
         if (!isStageOpCall(*CI, &Kind))
           continue;

@@ -638,4 +638,20 @@ TEST(ResourceInfoTest, ComputeSideEffectFlagsFindsResourceStoresAndAtomics) {
         << Name;
 }
 
+TEST(ResourceInfoTest, ComputeSideEffectFlagsFindsRaisedDXILResourceWrites) {
+  LLVMContext Ctx;
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    define void @storesRaw(target("dx.RawBuffer", i32, 1, 0) %h, i32 %v) {
+      call void @llvm.dx.resource.store.rawbuffer.tdx.RawBuffer_i32_1_0t.i32(
+          target("dx.RawBuffer", i32, 1, 0) %h, i32 0, i32 0, i32 %v)
+      ret void
+    }
+    declare void @llvm.dx.resource.store.rawbuffer.tdx.RawBuffer_i32_1_0t.i32(
+        target("dx.RawBuffer", i32, 1, 0), i32, i32, i32)
+  )");
+  ASSERT_TRUE(M);
+  EXPECT_EQ(computeSideEffectFlags(*M->getFunction("storesRaw")),
+            static_cast<uint32_t>(FEME_CPU_ARTIFACT_USES_MEMORY_SIDE_EFFECTS));
+}
+
 } // namespace

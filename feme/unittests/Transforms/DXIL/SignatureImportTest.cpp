@@ -90,6 +90,26 @@ TEST(SignatureImportTest, NullSignaturesConvertToEmpty) {
   EXPECT_TRUE(Sig.Elements.empty());
 }
 
+TEST(SignatureImportTest, UnpackedSystemValueStartsAtComponentZero) {
+  LLVMContext Ctx;
+  // DXIL gives `SV_Depth` (kind 17) StartRow/StartCol -1: it has no register.
+  std::unique_ptr<Module> M = parseIR(Ctx, R"(
+    !test = !{!0}
+    !0 = !{null, !1, null}
+    !1 = !{!2}
+    !2 = !{i32 0, !"SV_Depth", i8 9, i8 17, !3, i8 0, i32 1, i8 1, i32 -1, i8 -1, null}
+    !3 = !{i32 0}
+  )");
+  ASSERT_TRUE(M);
+  auto *Signatures = cast<MDNode>(M->getNamedMetadata("test")->getOperand(0));
+  EntrySignature Sig = convertEntrySignature(Signatures, ShaderStage::Fragment);
+  ASSERT_EQ(Sig.Elements.size(), 1u);
+  EXPECT_EQ(Sig.Elements[0].FirstComponent, 0u);
+  EXPECT_EQ(Sig.Elements[0].ComponentCount, 1u);
+  EXPECT_FALSE(Sig.Elements[0].Location.has_value());
+  EXPECT_TRUE(verifySignature(Sig));
+}
+
 TEST(SignatureImportTest, PatchConstantDirectionDependsOnStage) {
   LLVMContext Ctx;
   // A patch-constant list (`SV_TessFactor`, row 0) in the third Signatures

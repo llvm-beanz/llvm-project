@@ -701,17 +701,23 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
     bool RenderTarget;
     bool VertexBuffer;
     bool IndexBuffer;
+    bool DepthStencil;
   };
   // The formats the owned driver claims; stock WARP reports the same bits.
+  // The DDI has no depth-stencil bit: the runtime derives the public one.
   constexpr Case Claimed[] = {
-      {DXGI_FORMAT_R8G8B8A8_UNORM, true, true, false},
-      {DXGI_FORMAT_B8G8R8A8_UNORM, true, false, false},
-      {DXGI_FORMAT_R16G16B16A16_FLOAT, true, false, false},
-      {DXGI_FORMAT_R32G32B32A32_FLOAT, true, true, false},
-      {DXGI_FORMAT_R32G32B32_FLOAT, false, true, false},
-      {DXGI_FORMAT_R32G32_FLOAT, false, true, false},
-      {DXGI_FORMAT_R16_UINT, false, false, true},
-      {DXGI_FORMAT_R32_UINT, false, false, true}};
+      {DXGI_FORMAT_R8G8B8A8_UNORM, true, true, false, false},
+      {DXGI_FORMAT_B8G8R8A8_UNORM, true, false, false, false},
+      {DXGI_FORMAT_R16G16B16A16_FLOAT, true, false, false, false},
+      {DXGI_FORMAT_R32G32B32A32_FLOAT, true, true, false, false},
+      {DXGI_FORMAT_R32G32B32_FLOAT, false, true, false, false},
+      {DXGI_FORMAT_R32G32_FLOAT, false, true, false, false},
+      {DXGI_FORMAT_R16_UINT, false, false, true, false},
+      {DXGI_FORMAT_R32_UINT, false, false, true, false},
+      {DXGI_FORMAT_D16_UNORM, false, false, false, true},
+      {DXGI_FORMAT_D24_UNORM_S8_UINT, false, false, false, true},
+      {DXGI_FORMAT_D32_FLOAT, false, false, false, true},
+      {DXGI_FORMAT_D32_FLOAT_S8X24_UINT, false, false, false, true}};
   HRESULT Result = S_OK;
   for (UINT Value = 1; Value <= DXGI_FORMAT_B4G4R4A4_UNORM; ++Value) {
     auto Format = static_cast<DXGI_FORMAT>(Value);
@@ -722,22 +728,23 @@ HRESULT exerciseGraphicsFormatSupport(ID3D12Device *Device) {
     bool RT = Support.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET;
     bool VB = Support.Support1 & D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER;
     bool IB = Support.Support1 & D3D12_FORMAT_SUPPORT1_IA_INDEX_BUFFER;
+    bool DS = Support.Support1 & D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL;
     const Case *Found = nullptr;
     for (const auto &C : Claimed)
       if (C.Format == Format)
         Found = &C;
-    Case Want = Found ? *Found : Case{Format, false, false, false};
+    Case Want = Found ? *Found : Case{Format, false, false, false, false};
     // The runtime ORs in feature-level-required bits whatever the driver
     // reports, so both drivers must report at least the claimed set;
     // WarpCompilerDDITests pins the owned driver bits exactly.
     bool Good = (!Want.RenderTarget || RT) && (!Want.VertexBuffer || VB) &&
-                (!Want.IndexBuffer || IB);
+                (!Want.IndexBuffer || IB) && DS == Want.DepthStencil;
     if (!Good) {
       std::fprintf(stderr,
-                   "Format %u: render target %d vertex %d index %d, expected "
-                   "%d %d %d\n",
-                   Value, RT, VB, IB, Want.RenderTarget, Want.VertexBuffer,
-                   Want.IndexBuffer);
+                   "Format %u: render target %d vertex %d index %d depth %d, "
+                   "expected %d %d %d %d\n",
+                   Value, RT, VB, IB, DS, Want.RenderTarget, Want.VertexBuffer,
+                   Want.IndexBuffer, Want.DepthStencil);
       Result = E_FAIL;
     }
   }

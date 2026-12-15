@@ -264,7 +264,9 @@ convertSignatureElement(const Metadata *RowMD, feme::SignatureDirection Dir,
 
   std::tie(Elt.ComponentType, Elt.BitWidth) =
       getComponentType(static_cast<DXILComponentType>(*Type));
-  Elt.FirstComponent = static_cast<uint32_t>(*StartCol);
+  // System values without a packed register (SV_Depth*, SV_Coverage,
+  // SV_StencilRef) carry StartRow/StartCol -1, which getMDInt zero-extends.
+  Elt.FirstComponent = *StartCol < 4 ? static_cast<uint32_t>(*StartCol) : 0u;
   Elt.ComponentCount = static_cast<uint32_t>(*Cols);
   Elt.RowCount = static_cast<uint32_t>(*Rows);
   Elt.Interpolation = getInterpolationMode(*InterpMode);

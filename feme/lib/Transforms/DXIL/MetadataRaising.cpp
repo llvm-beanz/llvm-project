@@ -33,6 +33,7 @@ namespace {
 /// encoding -- see `DxilMDHelper::kDxil*Tag` in the DirectX Shader Compiler
 /// -- so hard-coding the handful this pass consumes is safe.
 enum EntryPropTag : unsigned {
+  ShaderFlagsTag = 0,
   NumThreadsTag = 4,
   ShaderKindTag = 8,
   WaveSizeTag = 11,
@@ -163,6 +164,17 @@ std::optional<Triple::EnvironmentType> applyEntryProps(Function &F,
     if (*Tag == ShaderKindTag) {
       if (std::optional<uint64_t> Kind = getMDInt(Value))
         Env = getEnvForShaderKind(*Kind);
+      continue;
+    }
+
+    if (*Tag == ShaderFlagsTag) {
+      // `ShaderFlags::ForceEarlyDepthStencil` is HLSL's
+      // `[earlydepthstencil]`, the same promise as SPIR-V's
+      // `EarlyFragmentTests` execution mode.
+      constexpr uint64_t ForceEarlyDepthStencil = 1u << 3;
+      if (std::optional<uint64_t> Flags = getMDInt(Value);
+          Flags && (*Flags & ForceEarlyDepthStencil))
+        F.addFnAttr("feme.fragment.early_fragment_tests");
       continue;
     }
 

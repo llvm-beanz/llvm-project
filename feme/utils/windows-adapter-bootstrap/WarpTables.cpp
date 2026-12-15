@@ -211,6 +211,20 @@ bool renderTargetFormat(DXGI_FORMAT Format) {
          Format == DXGI_FORMAT_R32G32B32A32_FLOAT;
 }
 
+// Depth-stencil view formats conventional draws test, write and clear.
+bool depthStencilFormat(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_D16_UNORM ||
+         Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+         Format == DXGI_FORMAT_D32_FLOAT ||
+         Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+}
+
+UINT depthStencilTexelSize(DXGI_FORMAT Format) {
+  return Format == DXGI_FORMAT_D16_UNORM              ? 2
+         : Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? 8
+                                                      : 4;
+}
+
 bool vertexBufferFormat(DXGI_FORMAT Format) {
   return Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
          Format == DXGI_FORMAT_R32G32B32_FLOAT ||
@@ -1623,13 +1637,15 @@ struct DescriptorSlot {
   UINT64 CounterOffset = 0;
   UINT Shader4ComponentMapping = FeMeWarpDefaultComponentMapping;
   bool Image = false;
-  // Render-target views: the selected subresource's texel extent.
+  // Render-target and depth-stencil views: the selected subresource's texel
+  // extent.
   UINT TargetWidth = 0;
   UINT TargetHeight = 0;
   union {
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 ImageView{};
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 UAVImageView;
     D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 TargetView;
+    D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW DepthView;
   };
   FeMeWarpSamplerBinding Sampler{};
 };
@@ -1734,7 +1750,8 @@ validateDescriptorHeap(const D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 *Args) {
       return E_INVALIDARG;
     return S_OK;
   }
-  if (Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV)
+  if (Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV ||
+      Args->Type == D3D12DDI_DESCRIPTOR_HEAP_TYPE_DSV)
     return Args->Flags & D3D12DDI_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
                ? E_INVALIDARG
                : S_OK;
@@ -2123,6 +2140,90 @@ void APIENTRY createRTV(D3D12DDI_HDEVICE Device,
   *Slot = Value;
 }
 
+// Depth-stencil views snapshot one tightly pitched 2D subresource with the
+// interleaved depth-stencil texel layout, consumed by OMSetRenderTargets and
+// ClearDepthStencilView at record time.
+HRESULT depthStencilSlot(feme::probe::WarpDeviceState *Owner,
+                         const D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW &Desc,
+                         DescriptorSlot &Value) {
+  Value.Namespace = 6;
+  Value.Image = true;
+  Value.DepthView = Desc;
+  Value.Resource = Desc.hDrvResource;
+  Value.Format = Desc.Format;
+  if (Desc.Flags & ~UINT(D3D12DDI_CREATE_DSV_FLAG_MASK))
+    return E_INVALIDARG;
+  if (!depthStencilFormat(Desc.Format))
+    return E_NOTIMPL;
+  if (!Desc.hDrvResource.pDrvPrivate)
+    return S_OK;
+  if (Desc.ResourceDimension != D3D12DDI_RD_TEXTURE2D)
+    return E_NOTIMPL;
+  feme::probe::WarpBufferAccess Access(Owner);
+  D3D12DDIARG_CREATERESOURCE_0003 Resource{};
+  HRESULT Result = Access.description(Desc.hDrvResource, Resource);
+  if (FAILED(Result))
+    return Result;
+  // Draws write the first slice; clears write every slice in the view.
+  auto &Slices = Value.DepthView.Tex2D.ArraySize;
+  if (Slices == UINT_MAX &&
+      Desc.Tex2D.FirstArraySlice < Resource.DepthOrArraySize)
+    Slices = Resource.DepthOrArraySize - Desc.Tex2D.FirstArraySlice;
+  Slices = std::max(Slices, 1u);
+  if (Resource.ResourceType != D3D12DDI_RT_TEXTURE2D ||
+      Desc.Tex2D.MipSlice >= Resource.MipLevels ||
+      Desc.Tex2D.FirstArraySlice >= Resource.DepthOrArraySize ||
+      Slices > Resource.DepthOrArraySize - Desc.Tex2D.FirstArraySlice ||
+      feme::probe::warpTextureFormatFamily(Resource.Format) !=
+          feme::probe::warpTextureFormatFamily(Desc.Format))
+    return E_INVALIDARG;
+  D3D12DDI_SUBRESOURCE_INFO Info{};
+  D3D12DDIARG_PHYSICAL_SUBRESOURCE_PITCHED_LAYOUT Layout{};
+  Result = Access.subresource(Desc.hDrvResource,
+                              Desc.Tex2D.MipSlice + Desc.Tex2D.FirstArraySlice *
+                                                        Resource.MipLevels,
+                              Info, &Layout);
+  if (FAILED(Result))
+    return Result;
+  if (Layout.Pitch != Layout.PhysicalWidth * depthStencilTexelSize(Desc.Format))
+    return E_NOTIMPL;
+  Value.ByteOffset = Info.Offset;
+  Value.ByteSize = UINT64(Layout.Pitch) * Layout.PhysicalHeight;
+  Value.Stride = Layout.Pitch;
+  Value.TargetWidth = Layout.PhysicalWidth;
+  Value.TargetHeight = Layout.PhysicalHeight;
+  return S_OK;
+}
+
+void APIENTRY createDSV(D3D12DDI_HDEVICE Device,
+                        const D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW *Desc,
+                        D3D12DDI_CPU_DESCRIPTOR_HANDLE Destination) {
+  auto *Owner = static_cast<feme::probe::WarpDeviceState *>(Device.pDrvPrivate);
+  if (!Owner || !Desc) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  DescriptorSlot Value;
+  HRESULT Result = depthStencilSlot(Owner, *Desc, Value);
+  if (FAILED(Result)) {
+    std::fprintf(stderr,
+                 "FeMe depth-stencil view rejected: format=%u dimension=%u "
+                 "result=0x%08lx\n",
+                 Desc->Format, Desc->ResourceDimension,
+                 static_cast<unsigned long>(Result));
+    reportError(Device, Result);
+    return;
+  }
+  DescriptorAccess Access;
+  auto *Slot = descriptorRange(Owner, Destination.ptr, 1, false,
+                               D3D12DDI_DESCRIPTOR_HEAP_TYPE_DSV);
+  if (!Slot) {
+    reportError(Device, E_INVALIDARG);
+    return;
+  }
+  *Slot = Value;
+}
+
 void APIENTRY
 copyDescriptors(D3D12DDI_HDEVICE Device, UINT DestinationCount,
                 const D3D12DDI_CPU_DESCRIPTOR_HANDLE *Destinations,
@@ -2133,7 +2234,8 @@ copyDescriptors(D3D12DDI_HDEVICE Device, UINT DestinationCount,
   if (!Owner ||
       (Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
        Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_SAMPLER &&
-       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV) ||
+       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV &&
+       Type != D3D12DDI_DESCRIPTOR_HEAP_TYPE_DSV) ||
       (DestinationCount && !Destinations) || (SourceCount && !Sources)) {
     reportError(Device, E_INVALIDARG);
     return;
@@ -2233,6 +2335,7 @@ void releaseCompiledPipeline(void *Compiled, bool Compute, bool Graphics) {
 /// The vertex plus pixel half of a conventional pipeline request.
 struct GraphicsPipelineRequest {
   const ShaderObject *Pixel = nullptr;
+  bool Graphics = false;
   FeMeWarpGraphicsPipelineDesc Desc;
   std::array<FeMeWarpInputElement, FeMeWarpMaxInputElements> Elements{};
 };
@@ -2253,8 +2356,10 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
                Args->ViewInstancingDesc.ViewInstanceCount);
   if (Args->LibraryReference.hLibrary.pDrvPrivate ||
       Args->LibraryReference.PipelineIndex || Args->NumRenderTargets > 1 ||
-      Args->DSVFormat != DXGI_FORMAT_UNKNOWN || Args->SampleDesc.Count != 1 ||
-      Args->SampleDesc.Quality || Args->ViewInstancingDesc.ViewInstanceCount)
+      (Args->DSVFormat != DXGI_FORMAT_UNKNOWN &&
+       !depthStencilFormat(Args->DSVFormat)) ||
+      Args->SampleDesc.Count != 1 || Args->SampleDesc.Quality ||
+      Args->ViewInstancingDesc.ViewInstanceCount)
     return E_NOTIMPL;
   RegistryReadAccess Access(Owner.RootSignatureLock);
   auto *Root = findRoot(Owner, Args->hRootSignature);
@@ -2291,9 +2396,12 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
   }
   if (OtherGraphics)
     return E_NOTIMPL;
-  // A vertex-only pipeline has no attachment; a pixel stage writes exactly
-  // one render target.
-  if ((Pixel != nullptr) != (Args->NumRenderTargets == 1))
+  // A pipeline without attachments is vertex-only; a pixel stage writes one
+  // render target, a depth-stencil target or both. Depth-stencil-only
+  // pipelines may omit the pixel stage.
+  bool HasDepth = Args->DSVFormat != DXGI_FORMAT_UNKNOWN;
+  if ((Args->NumRenderTargets == 1 && !Pixel) ||
+      (Args->NumRenderTargets == 0 && Pixel && !HasDepth))
     return E_NOTIMPL;
   RegistryReadAccess ImmutableAccess(ImmutableStateLock);
   auto *Raster = RasterState::find(&Owner, Args->hRasterizerState);
@@ -2304,12 +2412,14 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
       !Depth || !Blend || (Args->hElementLayout.pDrvPrivate && !Layout) ||
       (Pixel && Pixel->Info.Stage != 4))
     return E_INVALIDARG;
-  if (Layout && Layout->Count && !Pixel)
+  if (Layout && Layout->Count && !Pixel && !HasDepth)
     return E_NOTIMPL;
-  if (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
+  // Depth and stencil state and bias only matter with a depth-stencil target.
+  if ((!HasDepth && (Depth->Desc.DepthEnable || Depth->Desc.StencilEnable ||
+                     Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
+                     Raster->Desc.SlopeScaledDepthBias)) ||
       Depth->Desc.DepthBoundsTestEnable || Blend->Desc.AlphaToCoverageEnable ||
-      Raster->Desc.DepthBias || Raster->Desc.DepthBiasClamp ||
-      Raster->Desc.SlopeScaledDepthBias || Raster->Desc.ForcedSampleCount ||
+      Raster->Desc.ForcedSampleCount ||
       Raster->Desc.ConservativeRasterizationMode !=
           D3D12DDI_CONSERVATIVE_RASTERIZATION_MODE_OFF ||
       Raster->Desc.AntialiasedLineEnable ||
@@ -2361,24 +2471,55 @@ HRESULT pipelineDesc(feme::probe::WarpDeviceState &Owner,
               FeMeWarpValidateNormalizedComputeRoot(Shader->Compiled, &View);
           FAILED(Result))
         return Result;
-  if (!Pixel)
+  if (!Pixel && !HasDepth)
     return S_OK;
   // Blending, logic ops and partial write masks are later W3 slices.
   const auto &Target = Blend->Desc.RenderTarget[0];
-  if (Desc.Wireframe || !renderTargetFormat(Args->RTVFormats[0]) ||
-      Target.BlendEnable || Target.LogicOpEnable ||
-      (Target.RenderTargetWriteMask & 0xf) != D3D12DDI_COLOR_WRITE_ENABLE_ALL)
+  if (Desc.Wireframe ||
+      (Args->NumRenderTargets && (!renderTargetFormat(Args->RTVFormats[0]) ||
+                                  Target.BlendEnable || Target.LogicOpEnable ||
+                                  (Target.RenderTargetWriteMask & 0xf) !=
+                                      D3D12DDI_COLOR_WRITE_ENABLE_ALL)))
     return E_NOTIMPL;
   if (Graphics) {
     Graphics->Pixel = Pixel;
+    Graphics->Graphics = true;
     Graphics->Desc.Raster = Desc;
-    Graphics->Desc.RenderTargetFormat = Args->RTVFormats[0];
+    Graphics->Desc.RenderTargetFormat =
+        Args->NumRenderTargets ? Args->RTVFormats[0] : DXGI_FORMAT_UNKNOWN;
     Graphics->Desc.StripCut = Args->IBStripCutValue;
 
     Graphics->Desc.ElementCount = Layout ? Layout->Count : 0;
     if (Layout)
       Graphics->Elements = Layout->Elements;
     Graphics->Desc.Elements = Graphics->Elements.data();
+    if (HasDepth) {
+      const auto &State = Depth->Desc;
+      auto &Out = Graphics->Desc;
+      Out.DepthStencilFormat = Args->DSVFormat;
+      Out.DepthEnable = State.DepthEnable != FALSE;
+      Out.DepthWrite =
+          State.DepthWriteMask == D3D12DDI_DEPTH_WRITE_MASK_ALL ? 1 : 0;
+      Out.DepthFunc = State.DepthFunc;
+      Out.StencilEnable = State.StencilEnable != FALSE;
+      Out.StencilReadMask = State.StencilReadMask;
+      Out.StencilWriteMask = State.StencilWriteMask;
+      // A disabled face keeps its stencil value and always passes.
+      auto Face = [&](BOOL Enable, const D3D12DDI_DEPTH_STENCILOP_DESC &Op) {
+        FeMeWarpStencilFace Result;
+        if (Enable)
+          Result = {static_cast<std::uint32_t>(Op.StencilFailOp),
+                    static_cast<std::uint32_t>(Op.StencilDepthFailOp),
+                    static_cast<std::uint32_t>(Op.StencilPassOp),
+                    static_cast<std::uint32_t>(Op.StencilFunc)};
+        return Result;
+      };
+      Out.FrontFace = Face(State.FrontEnable, State.FrontFace);
+      Out.BackFace = Face(State.BackEnable, State.BackFace);
+      Out.DepthBias = Raster->Desc.DepthBias;
+      Out.DepthBiasClamp = Raster->Desc.DepthBiasClamp;
+      Out.SlopeScaledDepthBias = Raster->Desc.SlopeScaledDepthBias;
+    }
   }
   return S_OK;
 }
@@ -2428,17 +2569,17 @@ HRESULT APIENTRY createPipeline(
     HRESULT Result = pipelineDesc(*Owner, Args, Desc, Stage, Compute, &Request);
     if (FAILED(Result))
       return Result;
-    Graphics = Request.Pixel != nullptr;
+    Graphics = Request.Graphics;
     Result = Charge.reserve(sizeof(PipelineObject));
     if (FAILED(Result))
       return Result;
-    Result =
-        Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
-        : Graphics
-            ? FeMeWarpCreateGraphicsPipeline(Stage->Compiled,
-                                             Request.Pixel->Compiled,
-                                             &Request.Desc, &Compiled)
-            : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc, &Compiled);
+    Result = Compute ? FeMeWarpCreateComputePipeline(Stage->Compiled, &Compiled)
+             : Graphics ? FeMeWarpCreateGraphicsPipeline(
+                              Stage->Compiled,
+                              Request.Pixel ? Request.Pixel->Compiled : nullptr,
+                              &Request.Desc, &Compiled)
+                        : FeMeWarpCreateVertexPipeline(Stage->Compiled, &Desc,
+                                                       &Compiled);
     if (FAILED(Result))
       return Result;
     if (Compute)
@@ -2850,7 +2991,8 @@ HRESULT clearPayloadBytes(std::size_t Count, UINT64 &Bytes) {
   return S_OK;
 }
 
-/// One tightly pitched 2D render-target subresource, snapshotted from an RTV.
+/// One tightly pitched 2D render-target or depth-stencil subresource,
+/// snapshotted from an RTV or DSV. ReadOnly holds DSV read-only flags.
 struct RenderTargetBinding {
   D3D12DDI_HRESOURCE Resource{};
   DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
@@ -2858,6 +3000,11 @@ struct RenderTargetBinding {
   UINT Height = 0;
   UINT RowPitch = 0;
   UINT64 Offset = 0;
+  UINT ReadOnly = 0;
+  // Depth-stencil views: the selected mip and array slices.
+  UINT Mip = 0;
+  UINT FirstSlice = 0;
+  UINT Slices = 1;
 };
 
 /// Conventional-draw state captured at record time.
@@ -2872,9 +3019,14 @@ struct GraphicsBindings {
   D3D12DDI_RECT Scissor{};
   bool HasTarget = false;
   RenderTargetBinding Target{};
+  bool HasDepth = false;
+  RenderTargetBinding Depth{};
+  UINT StencilRef = 0;
 };
 
-/// A recorded draw or render-target clear. Draws retain their pipeline.
+/// A recorded draw or render-target or depth-stencil clear. Draws retain their
+/// pipeline. Depth-stencil clears hold the float depth and the stencil byte
+/// in Value.
 struct GraphicsCommand {
   GraphicsBindings Bindings{};
   void *Pipeline = nullptr;
@@ -2886,6 +3038,7 @@ struct GraphicsCommand {
   UINT StartInstance = 0;
   std::array<std::uint8_t, 16> Value{};
   UINT ElementSize = 0;
+  UINT ClearFlags = 0;
   FeMeWarpBindingStorage<D3D12DDI_RECT> Rects;
 
   ~GraphicsCommand() {
@@ -2909,7 +3062,8 @@ struct RecordedCommandData {
     EndQuery,
     ResolveQueries,
     Draw,
-    TargetClear
+    TargetClear,
+    DepthClear
   } Type = Kind::Dispatch;
   RecordedCommand *Next = nullptr;
   void *Pipeline = nullptr;
@@ -5580,7 +5734,11 @@ void APIENTRY setBlend(D3D12DDI_HCOMMANDLIST List, const FLOAT Factor[4]) {
 }
 
 void APIENTRY setStencil(D3D12DDI_HCOMMANDLIST List, UINT Reference) {
-  validateNeutralState(List, Reference == 0);
+  auto *State = graphicsList(List, Reference == 0);
+  if (!State)
+    return;
+  // The runtime masks the reference to the stencil width.
+  State->Graphics.StencilRef = Reference & 0xff;
 }
 
 void APIENTRY setIndexBuffer(D3D12DDI_HCOMMANDLIST List,
@@ -5629,6 +5787,18 @@ void APIENTRY setStreamOutput(D3D12DDI_HCOMMANDLIST List, UINT Start,
   validateNeutralState(List, Neutral);
 }
 
+RenderTargetBinding targetBinding(const DescriptorSlot &Slot) {
+  RenderTargetBinding Binding{Slot.Resource,     Slot.Format, Slot.TargetWidth,
+                              Slot.TargetHeight, Slot.Stride, Slot.ByteOffset};
+  if (Slot.Namespace == 6) {
+    Binding.ReadOnly = Slot.DepthView.Flags;
+    Binding.Mip = Slot.DepthView.Tex2D.MipSlice;
+    Binding.FirstSlice = Slot.DepthView.Tex2D.FirstArraySlice;
+    Binding.Slices = Slot.DepthView.Tex2D.ArraySize;
+  }
+  return Binding;
+}
+
 void APIENTRY setRenderTargets(D3D12DDI_HCOMMANDLIST List, UINT Count,
                                const D3D12DDI_CPU_DESCRIPTOR_HANDLE *Targets,
                                BOOL,
@@ -5636,8 +5806,8 @@ void APIENTRY setRenderTargets(D3D12DDI_HCOMMANDLIST List, UINT Count,
   auto *State = graphicsList(List, !Count && !Depth);
   if (!State)
     return;
-  // Multiple render targets and depth-stencil views are later W3 slices.
-  if (Count > 1 || Depth) {
+  // Multiple render targets are a later W3 slice.
+  if (Count > 1) {
     reportObjectError(List, E_NOTIMPL);
     return;
   }
@@ -5645,16 +5815,24 @@ void APIENTRY setRenderTargets(D3D12DDI_HCOMMANDLIST List, UINT Count,
     reportObjectError(List, E_INVALIDARG);
     return;
   }
-  RenderTargetBinding Target{};
+  RenderTargetBinding Target{}, DepthTarget{};
   bool Valid = true;
-  if (Count) {
+  {
     DescriptorAccess Access;
-    auto *Slot = descriptorRange(State->Owner, Targets[0].ptr, 1, false,
-                                 D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
-    Valid = Slot && Slot->Namespace == 5;
-    if (Valid)
-      Target = {Slot->Resource,     Slot->Format, Slot->TargetWidth,
-                Slot->TargetHeight, Slot->Stride, Slot->ByteOffset};
+    if (Count) {
+      auto *Slot = descriptorRange(State->Owner, Targets[0].ptr, 1, false,
+                                   D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
+      Valid = Slot && Slot->Namespace == 5;
+      if (Valid)
+        Target = targetBinding(*Slot);
+    }
+    if (Valid && Depth) {
+      auto *Slot = descriptorRange(State->Owner, Depth->ptr, 1, false,
+                                   D3D12DDI_DESCRIPTOR_HEAP_TYPE_DSV);
+      Valid = Slot && Slot->Namespace == 6;
+      if (Valid)
+        DepthTarget = targetBinding(*Slot);
+    }
   }
   if (!Valid) {
     reportObjectError(List, E_INVALIDARG);
@@ -5662,6 +5840,8 @@ void APIENTRY setRenderTargets(D3D12DDI_HCOMMANDLIST List, UINT Count,
   }
   State->Graphics.HasTarget = Count != 0;
   State->Graphics.Target = Target;
+  State->Graphics.HasDepth = Depth != nullptr;
+  State->Graphics.Depth = DepthTarget;
 }
 
 // Snapshot the bound conventional state into an admitted command node.
@@ -5772,8 +5952,7 @@ void APIENTRY clearRTV(D3D12DDI_HCOMMANDLIST List,
                                  D3D12DDI_DESCRIPTOR_HEAP_TYPE_RTV);
     Valid = Slot && Slot->Namespace == 5;
     if (Valid)
-      Target = {Slot->Resource,     Slot->Format, Slot->TargetWidth,
-                Slot->TargetHeight, Slot->Stride, Slot->ByteOffset};
+      Target = targetBinding(*Slot);
   }
   if (!Valid) {
     reportObjectError(List, E_INVALIDARG);
@@ -5802,6 +5981,58 @@ void APIENTRY clearRTV(D3D12DDI_HCOMMANDLIST List,
   Clear.Bindings.Target = Target;
   Clear.Value = Value;
   Clear.ElementSize = ElementSize;
+  if (Count)
+    std::copy_n(Rects, Count, Clear.Rects.data());
+  State->append(Command.release());
+}
+
+// Flags are D3D12_CLEAR_FLAG_DEPTH (1) and D3D12_CLEAR_FLAG_STENCIL (2).
+void APIENTRY clearDSV(D3D12DDI_HCOMMANDLIST List,
+                       D3D12DDI_CPU_DESCRIPTOR_HANDLE View, UINT Flags,
+                       FLOAT Depth, UINT8 Stencil, UINT Count,
+                       const D3D12DDI_RECT *Rects) {
+  auto *State = recordingList(List);
+  if (!State)
+    return;
+  if (State->Type != D3D12DDI_COMMAND_LIST_TYPE_DIRECT ||
+      !(State->Flags & D3D12DDI_COMMAND_QUEUE_FLAG_3D) || (Flags & ~3u) ||
+      (Count && !Rects)) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  RenderTargetBinding Target{};
+  bool Valid = true;
+  {
+    DescriptorAccess Access;
+    auto *Slot = descriptorRange(State->Owner, View.ptr, 1, false,
+                                 D3D12DDI_DESCRIPTOR_HEAP_TYPE_DSV);
+    Valid = Slot && Slot->Namespace == 6;
+    if (Valid)
+      Target = targetBinding(*Slot);
+  }
+  if (!Valid) {
+    reportObjectError(List, E_INVALIDARG);
+    return;
+  }
+  // A clear of a null view, or of a plane the format lacks, writes nothing.
+  if (Target.Format == DXGI_FORMAT_D16_UNORM ||
+      Target.Format == DXGI_FORMAT_D32_FLOAT)
+    Flags &= 1;
+  if (!Target.Resource.pDrvPrivate || !Flags)
+    return;
+  std::unique_ptr<RecordedCommand> Command;
+  HRESULT Result = recordGraphicsCommand(*State, Count, Command);
+  if (FAILED(Result)) {
+    reportRecordingError(State, Result);
+    return;
+  }
+  auto &Clear = *Command->Graphics;
+  Command->Type = RecordedCommand::Kind::DepthClear;
+  Clear.Bindings.HasDepth = true;
+  Clear.Bindings.Depth = Target;
+  Clear.ClearFlags = Flags;
+  std::memcpy(Clear.Value.data(), &Depth, sizeof(Depth));
+  Clear.Value[sizeof(Depth)] = Stencil;
   if (Count)
     std::copy_n(Rects, Count, Clear.Rects.data());
   State->append(Command.release());
@@ -6172,6 +6403,109 @@ HRESULT executeTargetClear(feme::probe::WarpBufferAccess &Access,
   return S_OK;
 }
 
+// Resolve the bound depth-stencil subresource for a data access. Draws through
+// a view that is read-only for every plane it holds only read it.
+HRESULT depthStorage(feme::probe::WarpBufferAccess &Access,
+                     const RenderTargetBinding &Target, bool Write,
+                     void *&Data) {
+  UINT Planes = Target.Format == DXGI_FORMAT_D24_UNORM_S8_UINT ||
+                        Target.Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                    ? 3
+                    : 1;
+  bool ReadOnly = !Write && (Target.ReadOnly & Planes) == Planes;
+  return Access.resourceRange(Target.Resource, Target.Offset,
+                              UINT64(Target.RowPitch) * Target.Height, Data,
+                              true,
+                              ReadOnly ? D3D12DDI_RESOURCE_STATE_DEPTH_READ
+                                       : D3D12DDI_RESOURCE_STATE_DEPTH_WRITE);
+}
+
+// Depth-stencil clears quantize like rasterized depth and keep the other
+// plane of interleaved formats.
+HRESULT clearDepthSlice(feme::probe::WarpBufferAccess &Access,
+                        const GraphicsCommand &Clear,
+                        const RenderTargetBinding &Target) {
+  void *Data = nullptr;
+  HRESULT Result = depthStorage(Access, Target, true, Data);
+  if (FAILED(Result))
+    return Result;
+  float Depth = 0;
+  std::memcpy(&Depth, Clear.Value.data(), sizeof(Depth));
+  Depth = std::clamp(Depth, 0.0f, 1.0f);
+  std::uint8_t Stencil = Clear.Value[sizeof(Depth)];
+  bool ClearDepth = Clear.ClearFlags & 1, ClearStencil = Clear.ClearFlags & 2;
+  UINT Texel = depthStencilTexelSize(Target.Format);
+  auto ClearTexel = [&](unsigned char *Out) {
+    switch (Target.Format) {
+    case DXGI_FORMAT_D16_UNORM: {
+      auto Value = static_cast<std::uint16_t>(std::nearbyint(Depth * 65535.0f));
+      std::memcpy(Out, &Value, sizeof(Value));
+      break;
+    }
+    case DXGI_FORMAT_D24_UNORM_S8_UINT: {
+      std::uint32_t Word = 0;
+      std::memcpy(&Word, Out, sizeof(Word));
+      if (ClearDepth)
+        Word = (Word & 0xff000000u) |
+               static_cast<std::uint32_t>(std::nearbyint(Depth * 16777215.0f));
+      if (ClearStencil)
+        Word = (Word & 0x00ffffffu) | (std::uint32_t(Stencil) << 24);
+      std::memcpy(Out, &Word, sizeof(Word));
+      break;
+    }
+    default:
+      if (ClearDepth)
+        std::memcpy(Out, &Depth, sizeof(Depth));
+      if (ClearStencil)
+        Out[4] = Stencil;
+      break;
+    }
+  };
+  auto ClearRect = [&](const D3D12DDI_RECT &Rect) {
+    LONG Left = std::max(0L, Rect.left), Top = std::max(0L, Rect.top);
+    LONG Right = std::min<LONG>(Target.Width, Rect.right);
+    LONG Bottom = std::min<LONG>(Target.Height, Rect.bottom);
+    for (LONG Y = Top; Y < Bottom; ++Y) {
+      auto *Row = static_cast<unsigned char *>(Data) + Y * Target.RowPitch;
+      for (LONG X = Left; X < Right; ++X)
+        ClearTexel(Row + X * Texel);
+    }
+  };
+  if (Clear.Rects.size())
+    for (size_t I = 0; I < Clear.Rects.size(); ++I)
+      ClearRect(Clear.Rects[I]);
+  else
+    ClearRect({0, 0, static_cast<LONG>(Target.Width),
+               static_cast<LONG>(Target.Height)});
+  return S_OK;
+}
+
+// Clear every array slice a depth-stencil view names.
+HRESULT executeDepthClear(feme::probe::WarpBufferAccess &Access,
+                          const GraphicsCommand &Clear) {
+  D3D12DDIARG_CREATERESOURCE_0003 Resource{};
+  if (Clear.Bindings.Depth.Slices > 1)
+    if (HRESULT Result =
+            Access.description(Clear.Bindings.Depth.Resource, Resource);
+        FAILED(Result))
+      return Result;
+  for (UINT Slice = 0; Slice != Clear.Bindings.Depth.Slices; ++Slice) {
+    RenderTargetBinding Target = Clear.Bindings.Depth;
+    if (Slice) {
+      D3D12DDI_SUBRESOURCE_INFO Info{};
+      HRESULT Result = Access.subresource(
+          Target.Resource,
+          Target.Mip + (Target.FirstSlice + Slice) * Resource.MipLevels, Info);
+      if (FAILED(Result))
+        return Result;
+      Target.Offset = Info.Offset;
+    }
+    if (HRESULT Result = clearDepthSlice(Access, Clear, Target); FAILED(Result))
+      return Result;
+  }
+  return S_OK;
+}
+
 // Borrow a GPU-VA range clipped to its live buffer, as fetched by the input
 // assembler. Out-of-range fetches read zero in the executor.
 HRESULT vertexInputRange(feme::probe::WarpBufferAccess &Access, UINT64 Address,
@@ -6196,10 +6530,13 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
                     const RecordedCommand &Command) {
   const auto &Draw = *Command.Graphics;
   const auto &Bindings = Draw.Bindings;
-  // Drawing with no render target, a null view or an empty viewport writes
-  // nothing.
-  if (!Bindings.HasTarget || !Bindings.Target.Resource.pDrvPrivate ||
-      !Bindings.ViewportCount)
+  // Drawing with no render target or depth-stencil target, null views or an
+  // empty viewport writes nothing.
+  bool HasTarget =
+      Bindings.HasTarget && Bindings.Target.Resource.pDrvPrivate != nullptr;
+  bool HasDepth =
+      Bindings.HasDepth && Bindings.Depth.Resource.pDrvPrivate != nullptr;
+  if ((!HasTarget && !HasDepth) || !Bindings.ViewportCount)
     return S_OK;
   FeMeWarpDrawDesc Desc;
   std::array<FeMeWarpVertexBufferView, FeMeWarpMaxVertexBuffers> Views{};
@@ -6241,17 +6578,35 @@ HRESULT executeDraw(CommandQueue *Queue, feme::probe::WarpBufferAccess &Access,
     Desc.Scissor[2] = Bindings.Scissor.right;
     Desc.Scissor[3] = Bindings.Scissor.bottom;
   }
-  const auto &Target = Bindings.Target;
-  void *Data = nullptr;
-  HRESULT Result = targetStorage(Access, Target, Data);
-  if (FAILED(Result))
-    return Result;
-  Desc.RenderTarget = Data;
-  Desc.RenderTargetSizeInBytes = UINT64(Target.RowPitch) * Target.Height;
-  Desc.RenderTargetFormat = Target.Format;
-  Desc.RenderTargetWidth = Target.Width;
-  Desc.RenderTargetHeight = Target.Height;
-  Desc.RenderTargetRowPitch = Target.RowPitch;
+  HRESULT Result = S_OK;
+  if (HasTarget) {
+    const auto &Target = Bindings.Target;
+    void *Data = nullptr;
+    Result = targetStorage(Access, Target, Data);
+    if (FAILED(Result))
+      return Result;
+    Desc.RenderTarget = Data;
+    Desc.RenderTargetSizeInBytes = UINT64(Target.RowPitch) * Target.Height;
+    Desc.RenderTargetFormat = Target.Format;
+    Desc.RenderTargetWidth = Target.Width;
+    Desc.RenderTargetHeight = Target.Height;
+    Desc.RenderTargetRowPitch = Target.RowPitch;
+  }
+  if (HasDepth) {
+    const auto &Depth = Bindings.Depth;
+    void *Data = nullptr;
+    Result = depthStorage(Access, Depth, false, Data);
+    if (FAILED(Result))
+      return Result;
+    Desc.DepthStencil = Data;
+    Desc.DepthStencilSizeInBytes = UINT64(Depth.RowPitch) * Depth.Height;
+    Desc.DepthStencilFormat = Depth.Format;
+    Desc.DepthStencilWidth = Depth.Width;
+    Desc.DepthStencilHeight = Depth.Height;
+    Desc.DepthStencilRowPitch = Depth.RowPitch;
+    Desc.DepthStencilReadOnly = Depth.ReadOnly;
+    Desc.StencilRef = Bindings.StencilRef;
+  }
   Desc.Indexed = Draw.Indexed;
   Desc.CountPerInstance = Draw.CountPerInstance;
   Desc.InstanceCount = Draw.InstanceCount;
@@ -6414,6 +6769,10 @@ HRESULT executeRecording(CommandQueue *State,
     }
     if (Command->Type == RecordedCommand::Kind::TargetClear) {
       Result = executeTargetClear(Access, *Command->Graphics);
+      continue;
+    }
+    if (Command->Type == RecordedCommand::Kind::DepthClear) {
+      Result = executeDepthClear(Access, *Command->Graphics);
       continue;
     }
     if (Command->Type == RecordedCommand::Kind::Draw) {
@@ -6902,6 +7261,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnCreateUnorderedAccessView = createUAV;
     Table.pfnCreateSampler = createSampler;
     Table.pfnCreateRenderTargetView = createRTV;
+    Table.pfnCreateDepthStencilView = createDSV;
     Table.pfnCalcPrivateElementLayoutSize = ElementLayoutState::size;
     Table.pfnCreateElementLayout = ElementLayoutState::create;
     Table.pfnDestroyElementLayout = ElementLayoutState::destroy;
@@ -6984,6 +7344,7 @@ HRESULT feme::probe::fillWarpPrototypeTable(D3D12DDI_TABLE_TYPE Type,
     Table.pfnDrawInstanced = drawInstanced;
     Table.pfnDrawIndexedInstanced = drawIndexedInstanced;
     Table.pfnClearRenderTargetView = clearRTV;
+    Table.pfnClearDepthStencilView = clearDSV;
     Table.pfnClearUnorderedAccessViewFloat = clearUAVFloat;
     Table.pfnClearUnorderedAccessViewUint = clearUAVUint;
     Table.pfnExecuteIndirect = executeIndirect;

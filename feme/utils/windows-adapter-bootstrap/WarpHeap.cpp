@@ -600,9 +600,9 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
       D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
       D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
       D3D12DDI_RESOURCE_STATE_COPY_DEST | D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
-      D3D12DDI_RESOURCE_STATE_RENDER_TARGET;
+      D3D12DDI_RESOURCE_STATE_RENDER_TARGET |
+      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ;
   constexpr UINT Unsupported =
-      D3D12DDI_RESOURCE_STATE_DEPTH_WRITE | D3D12DDI_RESOURCE_STATE_DEPTH_READ |
       D3D12DDI_RESOURCE_STATE_STREAM_OUT |
       D3D12DDI_RESOURCE_STATE_RESOLVE_DEST |
       D3D12DDI_RESOURCE_STATE_RESOLVE_SOURCE |
@@ -636,6 +636,10 @@ HRESULT validateResourceState(const D3D12DDIARG_CREATERESOURCE_0003 &Desc,
   if ((Bits & D3D12DDI_RESOURCE_STATE_RENDER_TARGET) &&
       !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET))
     return E_INVALIDARG;
+  if ((Bits & (D3D12DDI_RESOURCE_STATE_DEPTH_WRITE |
+               D3D12DDI_RESOURCE_STATE_DEPTH_READ)) &&
+      !(Desc.Flags & D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL))
+    return E_INVALIDARG;
   return S_OK;
 }
 
@@ -645,7 +649,8 @@ bool readOnlyState(D3D12DDI_RESOURCE_STATES State) {
                          D3D12DDI_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                          D3D12DDI_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                          D3D12DDI_RESOURCE_STATE_INDIRECT_ARGUMENT |
-                         D3D12DDI_RESOURCE_STATE_COPY_SOURCE;
+                         D3D12DDI_RESOURCE_STATE_COPY_SOURCE |
+                         D3D12DDI_RESOURCE_STATE_DEPTH_READ;
   return State && !(static_cast<UINT>(State) & ~Reads);
 }
 
@@ -833,7 +838,8 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
       D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS |
       D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
-      | D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET
+      | D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
+      D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL
 #endif
       ;
   if (static_cast<UINT>(Args->Flags) & ~AllowedFlags)
@@ -891,6 +897,27 @@ HRESULT validateResource(const D3D12DDIARG_CREATERESOURCE_0003 *Args,
          BlockWidth > 1 || isInterleavedDepthStencil(Args->Format) ||
          isSampledOnlyFormat(Args->Format)))
       return E_NOTIMPL;
+    // Depth-stencil targets are 2D depth-family textures in implicit storage;
+    // the runtime describes them as ROW_MAJOR without a required pitch.
+    if (Args->Flags & D3D12DDI_RESOURCE_FLAG_0003_DEPTH_STENCIL) {
+      if (Args->Flags & (D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET |
+                         D3D12DDI_RESOURCE_FLAG_0022_UNORDERED_ACCESS))
+        return E_INVALIDARG;
+      auto Family = warpTextureFormatFamily(Args->Format);
+      if (Family != DXGI_FORMAT_R16_TYPELESS &&
+          Family != DXGI_FORMAT_R24G8_TYPELESS &&
+          Family != DXGI_FORMAT_R32_TYPELESS &&
+          Family != DXGI_FORMAT_R32G8X24_TYPELESS)
+        return E_INVALIDARG;
+      if ((Family == DXGI_FORMAT_R16_TYPELESS &&
+           Args->Format != DXGI_FORMAT_R16_TYPELESS &&
+           Args->Format != DXGI_FORMAT_D16_UNORM) ||
+          (Family == DXGI_FORMAT_R32_TYPELESS &&
+           Args->Format != DXGI_FORMAT_R32_TYPELESS &&
+           Args->Format != DXGI_FORMAT_D32_FLOAT) ||
+          Args->ResourceType != D3D12DDI_RT_TEXTURE2D || Args->pRowMajorLayout)
+        return E_NOTIMPL;
+    }
     UINT DimensionLimit = Is3D ? 2048 : 16384;
     if (!Args->Height || !Args->DepthOrArraySize || !Args->MipLevels ||
         Args->Width > DimensionLimit || Args->Height > DimensionLimit ||
@@ -967,7 +994,7 @@ HRESULT validateHeap(const D3D12DDIARG_CREATEHEAP_0001 *Args) {
   if (!Args)
     return E_NOTIMPL;
   // Tier 2 heaps arrive with every attribution flag; resource validation
-  // still rejects depth-stencil and unsupported render-target resources.
+  // still rejects unsupported render-target and depth-stencil resources.
   constexpr UINT AllowedFlags = D3D12DDI_HEAP_FLAG_BUFFERS
 #ifdef FEME_BOOTSTRAP_WARP_COMPILER
                                 | D3D12DDI_HEAP_FLAG_NON_RT_DS_TEXTURES |
@@ -1030,6 +1057,7 @@ HRESULT validateCreation(const D3D12DDIARG_CREATEHEAP_0001 *Heap,
     Result = validateResource(Resource, Size);
     if (FAILED(Result))
       return Result;
+
     if (Size > Heap->ByteSize)
       return E_INVALIDARG;
   }
@@ -2522,6 +2550,19 @@ HRESULT WarpBufferAccess::validateBarrierRange(D3D12DDI_HRESOURCE Resource,
       return S_OK;
     return Range.End <= Extent ? S_OK : E_INVALIDARG;
   }
+  return E_INVALIDARG;
+}
+
+HRESULT WarpBufferAccess::description(D3D12DDI_HRESOURCE Resource,
+                                      D3D12DDIARG_CREATERESOURCE_0003 &Desc) {
+  if (!Owner || !Resource.pDrvPrivate)
+    return E_INVALIDARG;
+  for (auto *Entry = static_cast<ResourceState *>(Owner->ResourceList); Entry;
+       Entry = Entry->Next)
+    if (Entry == Resource.pDrvPrivate) {
+      Desc = Entry->Desc;
+      return S_OK;
+    }
   return E_INVALIDARG;
 }
 
