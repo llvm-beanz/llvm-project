@@ -913,6 +913,22 @@ if(FEME_WARP_COMPILER_DLL OR FEME_WARP_COMPILER_LIBRARY)
     COMMAND warp-compiler-harness --explicit-removal)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-explicit-removal
     COMMAND warp-compiler-harness --reference-explicit-removal)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-fence-process-shared
+    COMMAND warp-compiler-harness --shared-fence-process shared)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-shared-fence-process-shared
+    COMMAND warp-compiler-harness --reference-shared-fence-process shared)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-to-reference-shared-fence-process-shared
+    COMMAND warp-compiler-harness --shared-fence-to-reference shared)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-to-owned-shared-fence-process-shared
+    COMMAND warp-compiler-harness --reference-shared-fence-to-owned shared)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-shared-fence-process-cross-adapter
+    COMMAND warp-compiler-harness --shared-fence-process cross-adapter)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-shared-fence-process-cross-adapter
+    COMMAND warp-compiler-harness --reference-shared-fence-process cross-adapter)
+  feme_add_probe_test(NAME os-routed-warp-compiler-owned-to-reference-shared-fence-process-cross-adapter
+    COMMAND warp-compiler-harness --shared-fence-to-reference cross-adapter)
+  feme_add_probe_test(NAME os-routed-warp-compiler-reference-to-owned-shared-fence-process-cross-adapter
+    COMMAND warp-compiler-harness --reference-shared-fence-to-owned cross-adapter)
   feme_add_probe_test(NAME os-routed-warp-compiler-owned-compute-root-validation
     COMMAND warp-compiler-harness --compute-root-validation)
   feme_add_probe_test(NAME os-routed-warp-compiler-reference-compute-root-validation

@@ -2437,7 +2437,7 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   HRESULT Result = Device->QueryInterface(IID_PPV_ARGS(&Removable));
   if (FAILED(Result))
     return report("Query explicit device removal interface", Result);
-  ComPtr<ID3D12Fence> Gate, Completion[RemovalQueueCount];
+  ComPtr<ID3D12Fence> Gate, Idle, Completion[RemovalQueueCount];
   ComPtr<ID3D12CommandQueue> Queues[RemovalQueueCount];
   ComPtr<ID3D12CommandAllocator> Allocators[RemovalQueueCount];
   ComPtr<ID3D12GraphicsCommandList> Lists[RemovalQueueCount];
@@ -2469,6 +2469,8 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
     return report("Missing explicit removal upload mapping", E_FAIL);
   Heap.Type = D3D12_HEAP_TYPE_READBACK;
   Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Gate));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Idle));
   for (UINT I = 0; I < RemovalQueueCount && SUCCEEDED(Result); ++I) {
     D3D12_COMMAND_QUEUE_DESC Desc{};
     Desc.Type = RemovalQueueTypes[I];
@@ -2496,6 +2498,13 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
   HANDLE Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   if (!Event)
     return report("Create removal event", HRESULT_FROM_WIN32(GetLastError()));
+  SharedTextureHandle IdleOwner(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+  if (!IdleOwner) {
+    CloseHandle(Event);
+    return report("Create CPU-only removal event",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  }
+  HANDLE IdleEvent = IdleOwner.get();
   bool Removed = false;
   void *Guards[RemovalQueueCount]{};
   bool Mapped[RemovalQueueCount]{};
@@ -2534,6 +2543,12 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
             std::begin(Fences), std::end(Fences),
             [](ID3D12Fence *Fence) { return Fence->GetCompletedValue() != 0; }))
       return report("Explicit removal queues did not remain held", E_FAIL);
+    Status = Idle->SetEventOnCompletion(1, IdleEvent);
+    if (FAILED(Status))
+      return report("Arm CPU-only removal event", Status);
+    if (WaitForSingleObject(IdleEvent, 100) != WAIT_TIMEOUT ||
+        WaitForSingleObject(Event, 0) != WAIT_TIMEOUT)
+      return report("CPU-only removal event completed early", E_FAIL);
     Removable->RemoveDevice();
     Removed = true;
     if (WaitForSingleObject(Event, 5000) != WAIT_OBJECT_0 ||
@@ -2542,6 +2557,31 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
                       return Fence->GetCompletedValue() != UINT64_MAX;
                     }))
       return report("Explicit removal did not wake all held queues", E_FAIL);
+    // Removal also completes fences no queue references, ignores later CPU
+    // and queue signals, completes new registrations immediately and refuses
+    // new fences.
+    if (WaitForSingleObject(IdleEvent, 5000) != WAIT_OBJECT_0 ||
+        Gate->GetCompletedValue() != UINT64_MAX ||
+        Idle->GetCompletedValue() != UINT64_MAX)
+      return report("Explicit removal did not wake the CPU-only fence", E_FAIL);
+    Status = Idle->Signal(5);
+    if (FAILED(Status) || Idle->GetCompletedValue() != UINT64_MAX)
+      return report("CPU signal after removal changed the fence",
+                    FAILED(Status) ? Status : E_FAIL);
+    Status = Idle->SetEventOnCompletion(10, IdleEvent);
+    if (FAILED(Status) || WaitForSingleObject(IdleEvent, 5000) != WAIT_OBJECT_0)
+      return report("Fence registration after removal did not complete",
+                    FAILED(Status) ? Status : E_FAIL);
+    Status = Queues[0]->Wait(Idle.Get(), 20);
+    if (SUCCEEDED(Status))
+      Status = Queues[0]->Signal(Completion[0].Get(), 3);
+    if (FAILED(Status) || Completion[0]->GetCompletedValue() != UINT64_MAX)
+      return report("Queue fence operations after removal mismatch",
+                    FAILED(Status) ? Status : E_FAIL);
+    ComPtr<ID3D12Fence> Late;
+    Status = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Late));
+    if (Status != DXGI_ERROR_DEVICE_REMOVED || Late)
+      return report("Fence creation after removal was not refused", E_FAIL);
     Status = Device->GetDeviceRemovedReason();
     report("Explicit removal reason", Status);
     return Status == DXGI_ERROR_DEVICE_REMOVED
@@ -2564,6 +2604,353 @@ HRESULT exerciseExplicitDeviceRemoval(ID3D12Device *Device, bool Reference) {
     }
   if (!CloseHandle(Event))
     Result = report("Close removal event", HRESULT_FROM_WIN32(GetLastError()));
+  return Result;
+}
+
+HRESULT waitSharedFenceEvent(HANDLE Event, HANDLE Peer, const char *What) {
+  HANDLE Waits[] = {Event, Peer};
+  DWORD Wait = WaitForMultipleObjects(Peer ? 2 : 1, Waits, FALSE, 10000);
+  if (Wait == WAIT_OBJECT_0)
+    return S_OK;
+  return report(What, Wait == WAIT_FAILED ? HRESULT_FROM_WIN32(GetLastError())
+                      : Wait == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+                                             : E_FAIL);
+}
+
+// Long enough to observe a wait that must stay blocked, short enough to keep
+// the per-test budget.
+constexpr DWORD SharedFenceHoldMs = 100;
+
+// Child half of --[reference-]shared-fence-*: opens the inherited shared fence
+// and alternates with the parent through exact fence values 1..7.
+HRESULT exerciseSharedFenceChild(ID3D12Device *Device, HANDLE Shared) {
+  ComPtr<ID3D12Device1> Device1;
+  ComPtr<ID3D12Device5> Removable;
+  ComPtr<ID3D12Fence> Fence, Local;
+  ComPtr<ID3D12CommandQueue> Queue;
+  HRESULT Result = Device->OpenSharedHandle(Shared, IID_PPV_ARGS(&Fence));
+  if (!CloseHandle(Shared))
+    return report("Close inherited shared fence handle",
+                  HRESULT_FROM_WIN32(GetLastError()));
+  if (FAILED(Result))
+    return report("Open cross-process shared fence", Result);
+  Result = Device->QueryInterface(IID_PPV_ARGS(&Device1));
+  if (SUCCEEDED(Result))
+    Result = Device->QueryInterface(IID_PPV_ARGS(&Removable));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Local));
+  D3D12_COMMAND_QUEUE_DESC Desc{};
+  Desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Queue));
+  if (FAILED(Result))
+    return report("Create shared fence child objects", Result);
+  SharedTextureHandle Events[4];
+  for (auto &Event : Events) {
+    Event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!Event)
+      return report("Create shared fence child events",
+                    HRESULT_FROM_WIN32(GetLastError()));
+  }
+  HANDLE Progress = Events[0].get(), Any = Events[1].get(),
+         All = Events[2].get(), Held = Events[3].get();
+  if (Fence->GetCompletedValue() != 1)
+    return report("Child did not observe the exported fence value", E_FAIL);
+  // Removal releases every queued child wait if a later step fails.
+  struct RemoveOnFailure {
+    ID3D12Device5 *Device;
+    bool Armed = true;
+    ~RemoveOnFailure() {
+      if (Armed)
+        Device->RemoveDevice();
+    }
+  } Cleanup{Removable.Get()};
+  Result = Queue->Wait(Fence.Get(), 3);
+  if (SUCCEEDED(Result))
+    Result = Queue->Signal(Fence.Get(), 4);
+  if (SUCCEEDED(Result))
+    Result = Fence->SetEventOnCompletion(4, Progress);
+  ID3D12Fence *Members[] = {Fence.Get(), Local.Get()};
+  const UINT64 Values[] = {6, 1};
+  if (SUCCEEDED(Result))
+    Result = Device1->SetEventOnMultipleFenceCompletion(
+        Members, Values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY, Any);
+  if (SUCCEEDED(Result))
+    Result = Device1->SetEventOnMultipleFenceCompletion(
+        Members, Values, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, All);
+  if (SUCCEEDED(Result))
+    Result = Fence->Signal(2);
+  if (FAILED(Result))
+    return report("Queue child wait and CPU-signal the shared fence", Result);
+  Result = waitSharedFenceEvent(Progress, nullptr,
+                                "Child wait for the parent-released signal");
+  if (FAILED(Result))
+    return Result;
+  if (Fence->GetCompletedValue() != 4)
+    return report("Child queue signal value mismatch", E_FAIL);
+  if (WaitForSingleObject(Any, SharedFenceHoldMs) != WAIT_TIMEOUT ||
+      WaitForSingleObject(All, 0) != WAIT_TIMEOUT)
+    return report("Child ANY/ALL wait completed before its timeout", E_FAIL);
+  Result = Fence->Signal(5);
+  if (FAILED(Result))
+    return report("Child CPU signal releasing the parent queue", Result);
+  Result = waitSharedFenceEvent(Any, nullptr,
+                                "Child ANY wait for the parent CPU signal");
+  if (FAILED(Result))
+    return Result;
+  if (Fence->GetCompletedValue() != 6 || Local->GetCompletedValue() != 0 ||
+      WaitForSingleObject(All, SharedFenceHoldMs) != WAIT_TIMEOUT)
+    return report("Child ANY completion did not distinguish ALL", E_FAIL);
+  Result = Local->Signal(1);
+  if (FAILED(Result))
+    return report("Child CPU signal of the local ALL member", Result);
+  Result = waitSharedFenceEvent(All, nullptr, "Child ALL wait");
+  if (FAILED(Result))
+    return Result;
+
+  // A queue wait on a value no process will reach keeps later work held until
+  // device removal releases it.
+  Result = Queue->Wait(Fence.Get(), 8);
+  if (SUCCEEDED(Result))
+    Result = Queue->Signal(Local.Get(), 2);
+  if (SUCCEEDED(Result))
+    Result = Local->SetEventOnCompletion(2, Held);
+  if (SUCCEEDED(Result))
+    Result = Fence->SetEventOnCompletion(8, Progress);
+  if (SUCCEEDED(Result))
+    Result = Fence->Signal(7);
+  if (FAILED(Result))
+    return report("Queue the unreachable child shared fence wait", Result);
+  if (WaitForSingleObject(Held, SharedFenceHoldMs) != WAIT_TIMEOUT ||
+      WaitForSingleObject(Progress, 0) != WAIT_TIMEOUT ||
+      Local->GetCompletedValue() != 1)
+    return report("Unreachable child shared fence wait did not hold", E_FAIL);
+  Cleanup.Armed = false;
+  Removable->RemoveDevice();
+  if (WaitForSingleObject(Held, 5000) != WAIT_OBJECT_0 ||
+      WaitForSingleObject(Progress, 5000) != WAIT_OBJECT_0 ||
+      Local->GetCompletedValue() != UINT64_MAX ||
+      Fence->GetCompletedValue() != UINT64_MAX)
+    return report("Child removal did not release its shared fence waits",
+                  E_FAIL);
+  Result = Device->GetDeviceRemovedReason();
+  return Result == DXGI_ERROR_DEVICE_REMOVED
+             ? S_OK
+             : report("Unexpected child removal reason", E_FAIL);
+}
+
+HRESULT exerciseSharedFenceProcess(ID3D12Device *Device, bool CrossAdapter,
+                                   bool ReferenceChild) {
+  D3D12_FENCE_FLAGS Flags = D3D12_FENCE_FLAG_SHARED;
+  if (CrossAdapter)
+    Flags |= D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER;
+  ComPtr<ID3D12Fence> Fence, Local;
+  HRESULT Result = Device->CreateFence(1, Flags, IID_PPV_ARGS(&Fence));
+  if (FAILED(Result))
+    return report("Create cross-process shared fence", Result);
+  ComPtr<ID3D12CommandQueue> Queue, Waiter;
+  D3D12_COMMAND_QUEUE_DESC Desc{};
+  Desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+  Result = Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Local));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Queue));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandQueue(&Desc, IID_PPV_ARGS(&Waiter));
+  if (FAILED(Result))
+    return report("Create shared fence parent objects", Result);
+
+  // A guarded copy sits behind the wait on the child's CPU signal.
+  constexpr UINT Bytes = 256;
+  ComPtr<ID3D12Resource> Upload, Readback;
+  ComPtr<ID3D12CommandAllocator> Allocator;
+  ComPtr<ID3D12GraphicsCommandList> List;
+  D3D12_HEAP_PROPERTIES Heap{};
+  Heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  Heap.CreationNodeMask = Heap.VisibleNodeMask = 1;
+  D3D12_RESOURCE_DESC Buffer{};
+  Buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  Buffer.Width = Bytes;
+  Buffer.Height = Buffer.DepthOrArraySize = Buffer.MipLevels = 1;
+  Buffer.SampleDesc.Count = 1;
+  Buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  Result = Device->CreateCommittedResource(&Heap, D3D12_HEAP_FLAG_NONE, &Buffer,
+                                           D3D12_RESOURCE_STATE_GENERIC_READ,
+                                           nullptr, IID_PPV_ARGS(&Upload));
+  Heap.Type = D3D12_HEAP_TYPE_READBACK;
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommittedResource(
+        &Heap, D3D12_HEAP_FLAG_NONE, &Buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&Readback));
+  if (SUCCEEDED(Result))
+    Result =
+        Device->CreateCommandAllocator(Desc.Type, IID_PPV_ARGS(&Allocator));
+  if (SUCCEEDED(Result))
+    Result = Device->CreateCommandList(0, Desc.Type, Allocator.Get(), nullptr,
+                                       IID_PPV_ARGS(&List));
+  if (SUCCEEDED(Result)) {
+    List->CopyBufferRegion(Readback.Get(), 0, Upload.Get(), 0, Bytes);
+    Result = List->Close();
+  }
+  if (FAILED(Result))
+    return report("Create shared fence parent copy", Result);
+  D3D12_RANGE None{0, 0}, Full{0, Bytes};
+  void *Source = nullptr, *Target = nullptr;
+  Result = Upload->Map(0, &None, &Source);
+  if (FAILED(Result) || !Source)
+    return report("Map shared fence parent upload",
+                  FAILED(Result) ? Result : E_FAIL);
+  std::memset(Source, 0x5a, Bytes);
+  Upload->Unmap(0, &Full);
+  Result = Readback->Map(0, &Full, &Target);
+  if (FAILED(Result) || !Target)
+    return report("Map shared fence parent readback",
+                  FAILED(Result) ? Result : E_FAIL);
+  std::memset(Target, 0xcd, Bytes);
+  auto Filled = [&](unsigned char Value) {
+    const auto *Bytes0 = static_cast<const unsigned char *>(Target);
+    return std::all_of(Bytes0, Bytes0 + Bytes,
+                       [&](unsigned char Byte) { return Byte == Value; });
+  };
+  struct Unmapper {
+    ID3D12Resource *Resource;
+    ~Unmapper() {
+      D3D12_RANGE None{0, 0};
+      Resource->Unmap(0, &None);
+    }
+  } ReadbackMapping{Readback.Get()};
+  SECURITY_ATTRIBUTES Inherit{sizeof(Inherit), nullptr, TRUE};
+  HANDLE Shared = nullptr;
+  Result = Device->CreateSharedHandle(Fence.Get(), &Inherit, GENERIC_ALL,
+                                      nullptr, &Shared);
+  if (FAILED(Result))
+    return report("Export cross-process shared fence", Result);
+  SharedTextureHandle SharedOwner(Shared);
+  SharedTextureHandle Events[2];
+  for (auto &Event : Events) {
+    Event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!Event)
+      return report("Create shared fence parent events",
+                    HRESULT_FROM_WIN32(GetLastError()));
+  }
+  HANDLE Progress = Events[0].get(), Released = Events[1].get();
+  Result = Waiter->Wait(Fence.Get(), 5);
+  if (SUCCEEDED(Result)) {
+    ID3D12CommandList *Lists[] = {List.Get()};
+    Waiter->ExecuteCommandLists(1, Lists);
+    Result = Waiter->Signal(Local.Get(), 1);
+  }
+  if (SUCCEEDED(Result))
+    Result = Local->SetEventOnCompletion(1, Released);
+  if (SUCCEEDED(Result))
+    Result = Fence->SetEventOnCompletion(2, Progress);
+  if (FAILED(Result)) {
+    report("Release the parent shared fence wait", Fence->Signal(UINT64_MAX));
+    return report("Queue the parent wait on the child signal", Result);
+  }
+
+  wchar_t Path[32768];
+  DWORD Length = GetModuleFileNameW(nullptr, Path, ARRAYSIZE(Path));
+  if (!Length || Length >= ARRAYSIZE(Path))
+    Result = report("Locate shared fence child executable",
+                    HRESULT_FROM_WIN32(Length ? ERROR_INSUFFICIENT_BUFFER
+                                              : GetLastError()));
+  SharedTextureHandle Process;
+  if (SUCCEEDED(Result)) {
+    std::wstring Command = L"\"" + std::wstring(Path, Length) + L"\" --" +
+                           (ReferenceChild ? L"reference-" : L"") +
+                           L"shared-fence-child " +
+                           std::to_wstring(reinterpret_cast<UINT_PTR>(Shared));
+    STARTUPINFOW Startup{};
+    Startup.cb = sizeof(Startup);
+    PROCESS_INFORMATION Info{};
+    if (CreateProcessW(Path, Command.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                       nullptr, &Startup, &Info)) {
+      Process.reset(Info.hProcess);
+      CloseHandle(Info.hThread);
+    } else {
+      Result = report("Launch shared fence child",
+                      HRESULT_FROM_WIN32(GetLastError()));
+    }
+  }
+  SharedOwner.reset();
+  UINT64 Observed = 0;
+  auto Advance = [&](UINT64 Value, bool Exact) {
+    UINT64 Current = Fence->GetCompletedValue();
+    bool Valid =
+        Current >= Observed && (Exact ? Current == Value : Current >= Value);
+    Observed = Current;
+    return Valid;
+  };
+  if (SUCCEEDED(Result))
+    Result = [&]() -> HRESULT {
+      HRESULT Status = waitSharedFenceEvent(
+          Progress, Process.get(), "Parent wait for the child CPU signal");
+      if (FAILED(Status))
+        return Status;
+      if (!Advance(2, true) || Local->GetCompletedValue() != 0 || !Filled(0xcd))
+        return report("Parent child-CPU-signal value mismatch", E_FAIL);
+      Status = Fence->SetEventOnCompletion(4, Progress);
+      if (FAILED(Status))
+        return report("Arm parent wait on the child queue signal", Status);
+      if (WaitForSingleObject(Progress, SharedFenceHoldMs) != WAIT_TIMEOUT ||
+          WaitForSingleObject(Released, 0) != WAIT_TIMEOUT ||
+          !Advance(2, true) || !Filled(0xcd))
+        return report("Queued work passed an unreached shared wait", E_FAIL);
+      Status = Queue->Signal(Fence.Get(), 3);
+      if (FAILED(Status))
+        return report("Parent queue signal releasing the child queue", Status);
+      Status = waitSharedFenceEvent(Progress, Process.get(),
+                                    "Parent wait for the child queue signal");
+      if (FAILED(Status))
+        return Status;
+      if (!Advance(4, false))
+        return report("Parent child-queue-signal value mismatch", E_FAIL);
+      Status = waitSharedFenceEvent(
+          Released, Process.get(), "Parent queue wait on the child CPU signal");
+      if (FAILED(Status))
+        return Status;
+      if (!Advance(5, true) || Local->GetCompletedValue() != 1 || !Filled(0x5a))
+        return report("Parent queue released at the wrong value", E_FAIL);
+      Status = Fence->SetEventOnCompletion(7, Progress);
+      if (SUCCEEDED(Status))
+        Status = Fence->Signal(6);
+      if (FAILED(Status))
+        return report("Parent CPU signal releasing the child ANY wait", Status);
+      Status = waitSharedFenceEvent(Progress, Process.get(),
+                                    "Parent wait for the child final signal");
+      if (FAILED(Status))
+        return Status;
+      if (!Advance(7, false))
+        return report("Parent final shared value mismatch", E_FAIL);
+      DWORD Wait = WaitForSingleObject(Process.get(), 20000);
+      DWORD Exit = 1;
+      if (Wait != WAIT_OBJECT_0 || !GetExitCodeProcess(Process.get(), &Exit) ||
+          Exit != 0)
+        return report("Shared fence child failed", E_FAIL);
+      // Removing the child's device completes the shared fence at UINT64_MAX
+      // for every process without removing this device.
+      Status = Fence->SetEventOnCompletion(8, Progress);
+      if (FAILED(Status))
+        return report("Arm parent wait after child removal", Status);
+      if (WaitForSingleObject(Progress, 5000) != WAIT_OBJECT_0 ||
+          !Advance(UINT64_MAX, true))
+        return report("Child removal did not complete the shared fence",
+                      E_FAIL);
+      Status = Device->GetDeviceRemovedReason();
+      if (FAILED(Status))
+        return report("Child removal removed the parent device", Status);
+      return S_OK;
+    }();
+  if (FAILED(Result)) {
+    report("Release shared fence waits", Fence->Signal(UINT64_MAX));
+    if (Process && WaitForSingleObject(Process.get(), 5000) != WAIT_OBJECT_0)
+      TerminateProcess(Process.get(), 1);
+  }
+  if (SUCCEEDED(Result))
+    std::printf("Cross-process %s fence: queue/CPU signals and waits both "
+                "ways, ANY/ALL, timeouts and child removal PASS\n",
+                CrossAdapter ? "cross-adapter shared" : "shared");
   return Result;
 }
 
@@ -19199,6 +19586,24 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   bool ReferenceExplicitRemoval =
       Argc == 2 && std::wcscmp(Argv[1], L"--reference-explicit-removal") == 0;
+  bool SharedFenceChild =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--shared-fence-child") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-fence-child") == 0);
+  bool SharedFenceProcess =
+      Argc == 3 &&
+      (std::wcscmp(Argv[1], L"--shared-fence-process") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-fence-process") == 0 ||
+       std::wcscmp(Argv[1], L"--shared-fence-to-reference") == 0 ||
+       std::wcscmp(Argv[1], L"--reference-shared-fence-to-owned") == 0) &&
+      (std::wcscmp(Argv[2], L"shared") == 0 ||
+       std::wcscmp(Argv[2], L"cross-adapter") == 0);
+  bool ReferenceSharedFence = (SharedFenceChild || SharedFenceProcess) &&
+                              std::wcsncmp(Argv[1], L"--reference-", 12) == 0;
+  bool ReferenceFenceChild =
+      SharedFenceProcess &&
+      (std::wcscmp(Argv[1], L"--reference-shared-fence-process") == 0 ||
+       std::wcscmp(Argv[1], L"--shared-fence-to-reference") == 0);
   bool ExplicitRemoval =
       ReferenceExplicitRemoval ||
       (Argc == 2 && std::wcscmp(Argv[1], L"--explicit-removal") == 0);
@@ -19289,7 +19694,7 @@ int wmain(int Argc, wchar_t **Argv) {
       ReferenceConstants || ReferenceCBV || ReferenceIndirect ||
       ReferencePredication || ReferenceBufferCommands ||
       ReferencePlacedBuffers || ReferenceFootprints || ReferenceTextureViews ||
-      ReferenceFences || ReferenceExplicitRemoval ||
+      ReferenceFences || ReferenceExplicitRemoval || ReferenceSharedFence ||
       ReferenceComputeRootValidation || ReferenceSharedBuffer ||
       ReferenceSharedTexture || ReferenceSharedTextureLayout ||
       ReferenceSharedProcess || ReferenceFormatSupport || ReferenceGather ||
@@ -19317,14 +19722,15 @@ int wmain(int Argc, wchar_t **Argv) {
   bool ExpectShaderRejection =
       Argc == 2 && std::wcscmp(Argv[1], L"--expect-shader-rejection") == 0;
   if (Argc != 1 && !Reference && !ExpectShaderRejection && !Commands &&
-      !Fences && !ExplicitRemoval && !PlacedBuffers && !Footprints &&
-      !TextureViews && !TimestampQueries && !ImmediateWrites && !AtomicCopies &&
-      !IndirectConstants && !PipelineStatistics && !RecordCounters &&
-      !RootPromises && !ComputeRootValidation && !StaticSamplerBudget &&
-      !ReservedResource && !RejectMSAA && !RejectPlanar && !Planar &&
-      !BudgetedResidency && !SharedBuffer && !SharedTexture &&
-      !SharedTextureLayout && !SharedProcess && !UAVClear && !BufferAtomics &&
-      !UAVHistory && !MemoryAdmission && !ServiceCompilerAdmission &&
+      !Fences && !ExplicitRemoval && !SharedFenceChild && !SharedFenceProcess &&
+      !PlacedBuffers && !Footprints && !TextureViews && !TimestampQueries &&
+      !ImmediateWrites && !AtomicCopies && !IndirectConstants &&
+      !PipelineStatistics && !RecordCounters && !RootPromises &&
+      !ComputeRootValidation && !StaticSamplerBudget && !ReservedResource &&
+      !RejectMSAA && !RejectPlanar && !Planar && !BudgetedResidency &&
+      !SharedBuffer && !SharedTexture && !SharedTextureLayout &&
+      !SharedProcess && !UAVClear && !BufferAtomics && !UAVHistory &&
+      !MemoryAdmission && !ServiceCompilerAdmission &&
       !ServiceDispatchAdmission && !RejectMemoryBudget &&
       !DuplicateSubmissions && !SubmissionAdmission && !FormatSupport &&
       !Gather && !VideoDepth && !RangeFlags && !StructuredAppend) {
@@ -19339,6 +19745,9 @@ int wmain(int Argc, wchar_t **Argv) {
         "--buffer-commands|--dxil-commands FILE|"
         "--dxil-buffer-commands FILE|--[reference-]fences|"
         "--[reference-]explicit-removal|"
+        "--[reference-]shared-fence-process {shared,cross-adapter}|"
+        "--shared-fence-to-reference {shared,cross-adapter}|"
+        "--reference-shared-fence-to-owned {shared,cross-adapter}|"
         "--[reference-][ordered-][compute-]buffer-atomics FILE "
         "{raw-structured,typed} "
         "[legacy]|"
@@ -19711,6 +20120,14 @@ int wmain(int Argc, wchar_t **Argv) {
   }
   if (SUCCEEDED(Result) && ExplicitRemoval)
     Result = exerciseExplicitDeviceRemoval(Device.Get(), Reference);
+  if (SUCCEEDED(Result) && SharedFenceChild)
+    Result = exerciseSharedFenceChild(
+        Device.Get(), reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(
+                          std::wcstoull(Argv[2], nullptr, 10))));
+  if (SUCCEEDED(Result) && SharedFenceProcess)
+    Result = exerciseSharedFenceProcess(
+        Device.Get(), std::wcscmp(Argv[2], L"cross-adapter") == 0,
+        ReferenceFenceChild);
   if (SUCCEEDED(Result) && ComputeRootValidation)
     Result = exerciseComputeRootValidation(
         Device.Get(), Reference,
@@ -20040,8 +20457,9 @@ int wmain(int Argc, wchar_t **Argv) {
                            : SharedBuffer || SharedTexture ? 5
                            : ExplicitRemoval ? 2 + RemovalQueueCount
                            : CrossQueuePlacedBuffers || Fences ? 4
-                           : PlacedBuffers || Footprints       ? 3
-                                                               : 1;
+                           : PlacedBuffers || Footprints || SharedFenceProcess
+                               ? 3
+                               : 1;
       ValidOwned &=
           (!SharedQuotaAdmission ||
            (SharedQuotaImportCount >= 2 && SharedQuotaImportCount <= 512)) &&
@@ -20074,8 +20492,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : PlacedResidency                   ? 7u
                : ExplicitRemoval                   ? 3 + RemovalQueueCount
                : CrossQueuePlacedBuffers || Fences ? 5u
-               : PlacedBuffers || Footprints       ? 4u
-                                                   : 2u) &&
+               : PlacedBuffers || Footprints || SharedFenceProcess ? 4u
+                                                                   : 2u) &&
           Data.EvictCallbacks == (PlacedResidency ? 3u : 1u) &&
           Data.HasRuntimePagingQueue;
     } else
@@ -20085,7 +20503,7 @@ int wmain(int Argc, wchar_t **Argv) {
         IndirectConstants || PipelineStatistics || RecordCounters ||
         RootPromises || ExplicitRemoval || Planar || SharedBuffer ||
         SharedTexture || SharedTextureLayout || SharedProcess || Fences ||
-        BufferAtomics || UAVHistory) {
+        SharedFenceProcess || BufferAtomics || UAVHistory) {
       using CommandAuditFn = void(APIENTRY *)(UINT *, UINT *);
       auto Audit = reinterpret_cast<CommandAuditFn>(
           GetProcAddress(Module, "FeMeWarpGetCommandAudit"));
@@ -20168,7 +20586,8 @@ int wmain(int Argc, wchar_t **Argv) {
                : PipelineStatistics ? (OrderedStatistics ? 5u : 15u)
                : TimestampQueries || ImmediateWrites || AtomicCopies ||
                        ExplicitRemoval || SharedBuffer || SharedTexture ||
-                       SharedTextureLayout || SharedProcess || Fences
+                       SharedTextureLayout || SharedProcess || Fences ||
+                       SharedFenceProcess
                    ? 0u
                : Planar                      ? 2u * PlanarExecutions
                : TextureViews                ? (OrderedTextureViews ? 1u : 3u)
@@ -20209,6 +20628,7 @@ int wmain(int Argc, wchar_t **Argv) {
                : SharedProcess           ? SharedTextureSubresources *
                                                (TextureProcess.Child ? 2u : 1u)
                : SharedTextureLayout     ? 3 * SharedTextureSubresources
+               : SharedFenceProcess      ? 1u
                : PlacedBuffers || Footprints || SharedBuffer || Fences ? 2u
                                                                        : 0u);
     }
